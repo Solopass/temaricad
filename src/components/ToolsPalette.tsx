@@ -30,6 +30,7 @@ export function ToolsPalette() {
               <button
                 key={t.id}
                 title={`${t.label} (${t.key.toUpperCase()})${multi ? " – hold for methods" : ""}`}
+                aria-label={t.label}
                 aria-pressed={active}
                 className="relative flex h-[30px] w-[30px] items-center justify-center border-r border-b border-black"
                 style={{ background: active ? "#000" : "#fff", color: active ? "#fff" : "#000" }}

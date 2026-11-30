@@ -10,6 +10,8 @@ import { SymbolsPalette } from "./components/SymbolsPalette";
 import { CoordinatesHUD } from "./components/CoordinatesHUD";
 import { ShortcutBar } from "./components/ShortcutBar";
 import { ContextMenu } from "./components/ContextMenu";
+import { NoticeBanner } from "./components/NoticeBanner";
+import { WelcomeCard } from "./components/WelcomeCard";
 import { useAppLifecycle } from "./components/useAppLifecycle";
 
 export type PaletteId = "modifiers" | "layers" | "attributes" | "symbols";
@@ -18,7 +20,10 @@ export type PaletteState = Record<PaletteId, boolean>;
 const KEY = "temaricad.palettes.v1";
 const KEYS_OPEN = "temaricad.shortcuts.open";
 function loadOpen(): PaletteState {
-  const def: PaletteState = { modifiers: true, layers: true, attributes: true, symbols: false };
+  const narrow = typeof matchMedia !== "undefined" && matchMedia("(max-width: 800px)").matches;
+  const def: PaletteState = narrow
+    ? { modifiers: false, layers: false, attributes: false, symbols: false }
+    : { modifiers: true, layers: true, attributes: true, symbols: false };
   try {
     return { ...def, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
   } catch {
@@ -78,6 +83,8 @@ export default function App() {
       <MethodsBar />
       <div className="relative min-h-0 flex-1">
         <Viewport />
+        <NoticeBanner />
+        <WelcomeCard />
         <ToolsPalette />
         {open.modifiers && <ModifiersPalette onClose={() => setOpen("modifiers", false)} />}
         {open.layers && <LayersPalette onClose={() => setOpen("layers", false)} />}

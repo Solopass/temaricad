@@ -88,7 +88,7 @@ export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean;
   };
 
   return (
-    <div className="flex h-[26px] items-center gap-2 border-t border-black bg-white px-2">
+    <div className="hud flex h-[26px] items-center gap-2 border-t border-black bg-white px-2">
       {FIELDS.map((f) => (
         <label key={f.id} className="inline-flex items-center gap-1">
           <span className="text-[11px]">{f.label}</span>

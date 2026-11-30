@@ -33,6 +33,7 @@ const mod = (key: string, extra: Partial<Chord> = {}): Chord => ({ key, mod: tru
 
 const COMMANDS: Shortcut[] = [
   { id: "file.new", label: "New", section: "File", chord: mod("n"), remap: "Ctrl/⌘N is also the browser’s new window. The drawing takes it while a page is focused; if the browser still wins, use the File menu." },
+  { id: "file.template", label: "New from Template", section: "File", chord: { key: "n", alt: true, shift: true } },
   { id: "file.open", label: "Open", section: "File", chord: mod("o") },
   { id: "file.save", label: "Save", section: "File", chord: mod("s") },
   { id: "file.saveAs", label: "Save As", section: "File", chord: mod("s", { shift: true }) },
