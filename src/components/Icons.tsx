@@ -97,6 +97,13 @@ export function ToolIcon({ id }: { id: ToolId }) {
             <path d="M6 14 L6 6 M6 14 A 8 8 0 0 0 14 6" {...S} />
           </g>
         );
+      case "modify":
+        return (
+          <g>
+            <path d="M4 16 L10 4 L16 16" {...S} />
+            <path d="M7 12 L13 12" {...S} />
+          </g>
+        );
       case "measure":
         return (
           <g>

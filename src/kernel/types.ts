@@ -243,6 +243,8 @@ export interface Layer {
   visible: boolean;
   locked: boolean;
   color?: string;
+  /** Dash pattern for objects on this layer that do not set their own. Absent means solid. */
+  dash?: string;
   /**
    * Drawing scale as model units per paper unit, e.g. 48 for 1/4" = 1'-0".
    * All layers share one millimetre model space, so geometry, snapping and

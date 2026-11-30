@@ -11,6 +11,7 @@ import { type Transform2D, apply, multiply } from "../kernel/transform";
 import type { TextAlign } from "../kernel/textMetrics";
 import type { BBox } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
+import { effectiveDash } from "../kernel/linetype";
 
 export type Mark =
   | { t: "stroke"; pts: Vec2[]; closed: boolean; /** paper mm */ pen: number; color: string; /** paper mm */ dash?: number[] }
@@ -74,7 +75,8 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
       continue;
     }
     const pen = e.style?.penWeight ?? DEFAULT_PEN;
-    const dash = e.style?.dash ? PLOT_DASHES[e.style.dash] : undefined;
+    const dashName = effectiveDash(e.style?.dash, layer?.dash);
+    const dash = dashName !== "solid" ? PLOT_DASHES[dashName] : undefined;
     for (const p of primsOf(e, ctx)) {
       if (p.t === "xline") continue;
       const { pts } = flattenPrim(p, tol);

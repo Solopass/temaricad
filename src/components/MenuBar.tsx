@@ -14,6 +14,7 @@ import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { flipDoorSwings } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { alignSelection, booleanSelection, duplicate, flipSelection, polarArray, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
+import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
 import { describeSelection } from "../state/inspect";
@@ -171,6 +172,8 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           shortcut: sc("edit.selectAll"),
           run: () => runCommand("edit.selectAll", { zoomBy() {}, zoomFit() {}, fitSheet() {}, cancelTool() {} }),
         },
+        { label: "Select Similar", shortcut: sc("edit.similar"), disabled: !ds.selection.size, run: selectSimilar },
+        { label: "Join", shortcut: sc("edit.join"), disabled: ds.selection.size < 2, run: joinSelection },
         {
           label: "Get Info…",
           shortcut: sc("edit.info"),
