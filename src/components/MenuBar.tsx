@@ -6,7 +6,7 @@ import { useToolStore } from "../state/useToolStore";
 import { viewportRef } from "../canvas/controller";
 import { Dialog, type DialogField } from "./Dialog";
 import { PlotDialog } from "./PlotDialog";
-import { exportDxfFile, exportPngFile, newDrawing, openDrawing, saveDrawing, saveDrawingAs } from "../state/fileCommands";
+import { exportDxfFile, exportPngFile, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
 import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
 import { explodeSelection, makeSymbol } from "../state/symbols";
@@ -20,6 +20,8 @@ import { describeSelection } from "../state/inspect";
 import { SheetDialog } from "./SheetDialog";
 import { TitleBlockDialog } from "./TitleBlockDialog";
 import { GUIDE_SECTIONS, GuideDialog } from "./GuideDialog";
+import { TemplateDialog } from "./TemplateDialog";
+import { browserRecent, type RecentFile } from "../state/recentFiles";
 import { shortcutText } from "../input/keymap";
 import { runCommand } from "../input/runCommand";
 
@@ -59,6 +61,8 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
   const [sheetOpen, setSheetOpen] = useState(false);
   const [titleOpen, setTitleOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<number | null>(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
+  const [recent, setRecent] = useState<RecentFile[]>([]);
   useEffect(() => {
     const open = () => setPlotOpen(true);
     window.addEventListener("temaricad:plot", open);
@@ -75,6 +79,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
       else if (id === "layout.sheet") setSheetOpen(true);
       else if (id === "layout.title") setTitleOpen(true);
       else if (id === "guide.open") setGuideTab(0);
+      else if (id === "file.template") setTemplateOpen(true);
       else if (id === "arrange.step")
         setDialog({
           title: "Step and Repeat",
@@ -125,12 +130,18 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
   const lastRedo = ds.redoStack[ds.redoStack.length - 1];
   const sc = shortcutText;
 
+  useEffect(() => {
+    if (open === "File") setRecent(browserRecent());
+  }, [open]);
+
   const menus: Menu[] = [
     {
       title: "File",
       items: [
         { label: "New", shortcut: sc("file.new"), run: newDrawing },
+        { label: "New from Template…", shortcut: sc("file.template"), run: () => setTemplateOpen(true) },
         { label: "Open…", shortcut: sc("file.open"), run: () => void openDrawing() },
+        ...(recent.length ? (["-", ...recent.map((r) => ({ label: `Recent: ${r.name}`, run: () => reopenRecent(r.name, r.text) }))] as (Item | "-")[]) : []),
         "-",
         { label: "Save", shortcut: sc("file.save"), run: () => void saveDrawing() },
         { label: "Save As…", shortcut: sc("file.saveAs"), run: () => void saveDrawingAs() },
@@ -361,6 +372,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
   return (
     <>
     {plotOpen && <PlotDialog onClose={() => setPlotOpen(false)} />}
+    {templateOpen && <TemplateDialog onClose={() => setTemplateOpen(false)} />}
     {sheetOpen && <SheetDialog onClose={() => setSheetOpen(false)} />}
     {titleOpen && <TitleBlockDialog onClose={() => setTitleOpen(false)} />}
     {guideTab !== null && <GuideDialog initialTab={guideTab} onClose={() => setGuideTab(null)} />}
@@ -383,6 +395,8 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
         <div key={m.title} className="relative">
           <button
             className="h-full px-2"
+            aria-haspopup="menu"
+            aria-expanded={open === m.title}
             style={{ background: open === m.title ? "#000" : undefined, color: open === m.title ? "#fff" : undefined }}
             onPointerDown={() => setOpen(open === m.title ? null : m.title)}
             onPointerEnter={() => open && setOpen(m.title)}

@@ -5,6 +5,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { forgetFileHandle } from "../state/fileCommands";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { clearRecovery, readRecovery, writeRecovery } from "../io/recovery";
+import { postNotice } from "../state/notices";
 import { isTauri, setWindowTitle } from "../io/platform";
 
 const AUTOSAVE_MS = 30_000;
@@ -45,12 +46,19 @@ export function useAppLifecycle() {
   // Autosave while there are unsaved changes.
   useEffect(() => {
     let last: unknown = Symbol("nothing autosaved yet");
+    let warned = false;
     const t = setInterval(() => {
       const s = useDocumentStore.getState();
       const top = s.undoStack.at(-1) ?? null;
       if (!s.isDirty() || top === last) return;
       last = top;
-      void writeRecovery({ savedAt: new Date().toISOString(), fileName: s.fileName, text: serializeDocument(s.doc) });
+      void writeRecovery({ savedAt: new Date().toISOString(), fileName: s.fileName, text: serializeDocument(s.doc) }).then((ok) => {
+        if (ok) warned = false;
+        else if (!warned) {
+          warned = true;
+          postNotice("This drawing is too large to keep a recovery copy in the browser. Save it to a file.", "error");
+        }
+      });
     }, AUTOSAVE_MS);
     return () => clearInterval(t);
   }, []);

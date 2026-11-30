@@ -44,6 +44,9 @@ export function runCommand(id: string, host: CommandHost): boolean {
     case "file.new":
       newDrawing();
       return true;
+    case "file.template":
+      emit(id);
+      return true;
     case "file.open":
       void openDrawing();
       return true;

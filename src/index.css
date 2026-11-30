@@ -112,3 +112,23 @@ body,
   cursor: none;
   touch-action: none;
 }
+
+button:focus-visible,
+.mac-menu-item:focus-visible {
+  outline: 2px solid #000;
+  outline-offset: 1px;
+}
+
+[data-menubar] {
+  overflow-x: auto;
+}
+
+@media (max-width: 900px) {
+  .hud {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+}

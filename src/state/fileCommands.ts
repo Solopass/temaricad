@@ -13,6 +13,9 @@ import { titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, saveFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
+import { postNotice } from "./notices";
+import { storeRecent } from "./recentFiles";
+import { templateById } from "./templates";
 
 const store = () => useDocumentStore.getState();
 const DRAWING = { name: "TemariCad Drawing", extensions: [FILE_EXT] };
@@ -39,6 +42,39 @@ export function newDrawing() {
   void clearRecovery();
 }
 
+/** Replace the drawing with a template. False when the user keeps the current one. */
+export function startFromTemplate(id: string): boolean {
+  const t = templateById(id);
+  if (!t) return false;
+  if (!confirmDiscard("start a new drawing")) return false;
+  store().load(t.create(), { name: t.fileName });
+  docHandle = null;
+  void clearRecovery();
+  postNotice(`Started “${t.label}”.`);
+  return true;
+}
+
+function rememberOpenFile(name: string, text: string) {
+  storeRecent({ name, savedAt: new Date().toISOString(), text });
+}
+
+/** Open a drawing kept in the recent list. False when the user keeps the current one. */
+export function reopenRecent(name: string, text: string): boolean {
+  if (!confirmDiscard("open another drawing")) return false;
+  try {
+    const r = parseDocument(text);
+    store().load(r.doc, { name });
+    docHandle = null;
+    void clearRecovery();
+    rememberOpenFile(name, text);
+    if (r.warnings.length) postNotice(r.warnings.join(" "), "error");
+    return true;
+  } catch (e) {
+    postNotice((e as Error).message, "error");
+    return false;
+  }
+}
+
 export async function openDrawing() {
   if (!confirmDiscard("open another drawing")) return;
   const f = await openFile([DRAWING, DXF, { name: "All files", extensions: ["*"] }]);
@@ -50,16 +86,19 @@ export async function openDrawing() {
       store().load(r.doc, { name: `${stem(f.name)}.${FILE_EXT}`, path: null, dirty: true });
       docHandle = null;
       const n = r.doc.entities.length;
-      window.alert(`Imported ${n} object(s) and ${r.doc.symbols.length} block(s) from ${f.name}.${r.warnings.length ? "\n\n" + r.warnings.join("\n") : ""}`);
+      const warn = r.warnings.length ? ` ${r.warnings.join(" ")}` : "";
+      postNotice(`Imported ${n} object(s) and ${r.doc.symbols.length} block(s) from ${f.name}.${warn}`, r.warnings.length ? "error" : "info");
     } else {
-      const r = parseDocument(new TextDecoder("utf-8").decode(f.bytes));
+      const text = new TextDecoder("utf-8").decode(f.bytes);
+      const r = parseDocument(text);
       store().load(r.doc, { name: f.name, path: f.path });
       docHandle = f.handle ?? null;
-      if (r.warnings.length) window.alert(r.warnings.join("\n"));
+      rememberOpenFile(f.name, text);
+      if (r.warnings.length) postNotice(r.warnings.join(" "), "error");
     }
     void clearRecovery();
   } catch (e) {
-    window.alert((e as Error).message);
+    postNotice((e as Error).message, "error");
   }
 }
 
@@ -71,6 +110,7 @@ async function writeDrawing(ask: boolean) {
   if (r.handle) docHandle = r.handle;
   store().markSaved({ name: r.name, path: r.path ?? s.filePath });
   void clearRecovery();
+  rememberOpenFile(r.name, serializeDocument(store().doc));
   return true;
 }
 
