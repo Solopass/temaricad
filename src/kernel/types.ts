@@ -294,6 +294,26 @@ export interface TitleBlock {
   sheetNo: string;
 }
 
+/** A window on the model, placed on a paper-space sheet. `scale` is model millimetres per paper millimetre. */
+export interface PaperViewport {
+  id: Id;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Model point shown at the centre of the window. */
+  cx: number;
+  cy: number;
+  scale: number;
+}
+
+/** One paper sheet with one or more viewports. The sheet size comes from the drawing's paper. */
+export interface Layout {
+  id: Id;
+  name: string;
+  viewports: PaperViewport[];
+}
+
 /** A whole drawing, as saved in .tcad. */
 export interface SavedView {
   id: Id;
@@ -319,6 +339,8 @@ export interface CadDocument {
   titleBlock?: TitleBlock;
   /** Named camera views saved with the drawing. */
   views?: SavedView[];
+  /** Paper-space sheets. Absent means the drawing has model space only. */
+  layouts?: Layout[];
 }
 
 export const DOCUMENT_VERSION = 1;

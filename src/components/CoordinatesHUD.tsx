@@ -7,6 +7,7 @@ import { type Vec2, angleOf, dist, fromAngle, add } from "../kernel/vec";
 import { useCursorStore } from "../state/useCursorStore";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { zoomAtPaperSize } from "../state/sheetModel";
+import { useLayoutStore } from "../state/layouts";
 import { viewportRef } from "../canvas/controller";
 
 type Field = "x" | "y" | "dx" | "dy" | "len" | "ang";
@@ -28,7 +29,8 @@ export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean;
   const doc = useDocumentStore((s) => s.doc);
   const editing = doc.entities.some((e) => e.bufferOf);
   const view = useCursorStore((s) => s.view);
-  const zoomPct = Math.round((view.zoom / zoomAtPaperSize(doc)) * 100);
+  const onLayout = useLayoutStore((s) => !!s.activeId);
+  const zoomPct = Math.round((view.zoom / (onLayout ? 96 / 25.4 : zoomAtPaperSize(doc))) * 100);
   const [edits, setEdits] = useState<Partial<Record<Field, string>>>({});
   const [error, setError] = useState("");
   const refs = useRef<Partial<Record<Field, HTMLInputElement | null>>>({});

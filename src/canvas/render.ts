@@ -1,6 +1,6 @@
 // Canvas drawing of entities and overlay marks. All points go through the
 // camera in float64; the canvas only ever sees screen pixels.
-import type { CadDocument, DimensionEntity, Entity, Layer, SymbolDef, Id, UnitSystem } from "../kernel/types";
+import type { CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport, SymbolDef, Id, UnitSystem } from "../kernel/types";
 import { type DimStyle, dimGeometry } from "../kernel/dimensions";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { type GripCtx, gripsOf } from "../kernel/handles";
@@ -12,7 +12,7 @@ import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { effectiveDash } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
 import { titleBlockLocal } from "../state/titleBlock";
-import { activeScale, sheetPages } from "../state/sheetModel";
+import { activeScale, normalizeSheet, paperMm, sheetPages } from "../state/sheetModel";
 
 export const DASH_PATTERNS: Record<string, number[]> = {
   solid: [],
@@ -247,6 +247,11 @@ export interface DrawContext {
   showWeights: boolean;
   dimStyle: DimStyle;
   units: UnitSystem;
+  /**
+   * Screen pixels per paper millimetre. Set while drawing through a paper-space
+   * viewport so a pen stays the same thickness in every viewport. Absent in model space.
+   */
+  paperZoom?: number;
 }
 
 export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext, override?: { color?: string; width?: number; dash?: number[] }) {
@@ -256,7 +261,7 @@ export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawC
   const isGuide = e.kind === "guide";
   ctx.strokeStyle = override?.color ?? (isGuide ? dc.theme.guide : (e.style?.color ?? layer?.color ?? dc.theme.ink));
   // Pen weight is a paper size. On screen it grows and shrinks with the zoom, the way a printed line would.
-  const paperPx = (e.style?.penWeight ?? 0.25) * dc.cam.zoom * (layer?.scale ?? 1);
+  const paperPx = (e.style?.penWeight ?? 0.25) * (dc.paperZoom ?? dc.cam.zoom * (layer?.scale ?? 1));
   ctx.lineWidth = override?.width ?? (!isGuide && dc.showWeights ? Math.max(0.75, paperPx) : 1);
   const dashName = effectiveDash(e.style?.dash, dc.layers.get(e.layerId)?.dash);
   ctx.setLineDash(override?.dash ?? (isGuide ? [4, 4] : (DASH_PATTERNS[dashName] ?? [])));
@@ -546,17 +551,18 @@ export function drawCrosshair(ctx: CanvasRenderingContext2D, cam: Camera, p: Vec
 
 export const symbolsCtx = (defs: SymbolDef[]): PrimContext => ({ symbols: new Map(defs.map((d) => [d.id, d])) });
 
-/** Title block in the lower-right of every page. Same geometry the plot uses. */
-export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument) {
+/** Title block in the lower-right of every page. Same geometry the plot uses. `paperSpace` draws it at 1:1 on the sheet. */
+export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, paperSpace = false) {
   const local = titleBlockLocal(doc);
-  const k = activeScale(doc);
+  const k = paperSpace ? 1 : activeScale(doc);
+  const pages = paperSpace ? [{ x: 0, y: 0, ...paperMm(normalizeSheet(doc.sheet)) }] : sheetPages(doc);
   ctx.save();
   ctx.strokeStyle = "#000";
   ctx.fillStyle = "#000";
   ctx.lineWidth = 1;
   ctx.setLineDash([]);
   ctx.lineJoin = "miter";
-  for (const page of sheetPages(doc)) {
+  for (const page of pages) {
     const ox = page.x + page.w - (local.w + 8) * k;
     const oy = page.y + 8 * k;
     const W = (p: Vec2) => worldToScreen(cam, { x: ox + p.x * k, y: oy + p.y * k });
@@ -579,4 +585,37 @@ export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: 
     }
   }
   ctx.restore();
+}
+
+/** Model geometry through each viewport, clipped, then the viewport frames and the title block. */
+export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, doc: CadDocument, layout: Layout, entities: Entity[], base: Omit<DrawContext, "cam" | "paperZoom">) {
+  for (const vp of layout.viewports) {
+    const origin = worldToScreen(paperCam, { x: vp.x, y: vp.y + vp.h });
+    const sw = vp.w * paperCam.zoom;
+    const sh = vp.h * paperCam.zoom;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(origin.x, origin.y, sw, sh);
+    ctx.clip();
+    ctx.translate(origin.x, origin.y);
+    const cam: Camera = { cx: vp.cx, cy: vp.cy, zoom: paperCam.zoom / vp.scale, width: sw, height: sh };
+    drawEntities(ctx, entities, { ...base, cam, paperZoom: paperCam.zoom });
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([]);
+  for (const vp of layout.viewports) {
+    const r = pageScreenRect(paperCam, vp);
+    ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, r.w, r.h);
+  }
+  ctx.restore();
+  drawTitleBlock(ctx, paperCam, doc, true);
+}
+
+/** Screen rectangle of one viewport, for overlay clipping. */
+export function viewportScreen(paperCam: Camera, vp: PaperViewport) {
+  const origin = worldToScreen(paperCam, { x: vp.x, y: vp.y + vp.h });
+  return { x: origin.x, y: origin.y, w: vp.w * paperCam.zoom, h: vp.h * paperCam.zoom, cam: { cx: vp.cx, cy: vp.cy, zoom: paperCam.zoom / vp.scale, width: vp.w * paperCam.zoom, height: vp.h * paperCam.zoom } as Camera };
 }

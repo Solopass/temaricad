@@ -4,11 +4,13 @@ import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
 import { buildDisplayList } from "../io/plot";
 import { exportSvg, type PlotStyle } from "../io/svgExporter";
-import { plotPdf, sheetLayout, type PdfOptions } from "../io/pdfPlotter";
+import { layoutDisplayList } from "../io/layoutPlot";
+import { plotPaper, plotPdf, sheetLayout, type PdfOptions } from "../io/pdfPlotter";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { STANDARDS } from "../kernel/dimensions";
 import { CLASSIC, drawEntities } from "../canvas/render";
-import { sheetBounds } from "./sheetModel";
+import { activeLayout } from "./layouts";
+import { normalizeSheet, paperMm, sheetBounds } from "./sheetModel";
 import { titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, saveFile } from "../io/platform";
@@ -178,7 +180,9 @@ function displayList(scale: number) {
 
 export async function exportSvgFile(st: PlotStyle) {
   const s = store();
-  await saveFile({ suggestedName: `${stem(s.fileName)}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data: exportSvg(displayList(st.scale), st) });
+  const laid = layoutSheet();
+  const data = laid ? exportSvg(laid.dl, { ...st, scale: 1 }) : exportSvg(displayList(st.scale), st);
+  await saveFile({ suggestedName: `${stem(s.fileName)}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data });
 }
 
 /** Extent of what plots (visible, non-guide entities). */
@@ -197,7 +201,17 @@ export function plotExtent() {
 /** Sheets and scale for these options, without building any geometry. */
 export const plotLayout = (o: PdfOptions) => sheetLayout(plotExtent(), o);
 
+function layoutSheet() {
+  const s = store();
+  const layout = activeLayout(s.doc);
+  if (!layout) return null;
+  const paper = paperMm(normalizeSheet(s.doc.sheet));
+  return { paper, dl: layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05), title: titleBlockLocal(s.doc) };
+}
+
 export function previewPdf(o: PdfOptions) {
+  const laid = layoutSheet();
+  if (laid) return plotPaper(laid.dl, laid.paper, { ...o, title: stem(store().fileName), titleBlock: laid.title });
   const used = plotLayout(o).scale;
   return plotPdf(displayList(used), { ...o, title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc) });
 }

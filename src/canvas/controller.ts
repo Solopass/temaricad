@@ -5,7 +5,8 @@ import type { Entity, Id } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { STANDARDS } from "../kernel/dimensions";
-import { sheetBounds, sheetPages } from "../state/sheetModel";
+import { normalizeSheet, paperMm, sheetBounds, sheetPages } from "../state/sheetModel";
+import { activeLayout, paperToModel, useLayoutStore, viewportAt } from "../state/layouts";
 import { matchShortcut } from "../input/keymap";
 import { runCommand } from "../input/runCommand";
 import { type Vec2, dist } from "../kernel/vec";
@@ -23,6 +24,7 @@ import {
   drawCrosshair,
   drawEntities,
   drawGrid,
+  drawPaperSpace,
   drawTitleBlock,
   drawGuides,
   drawHandles,
@@ -30,6 +32,7 @@ import {
   handlePoints,
   setupCanvas,
   strokeEntity,
+  viewportScreen,
 } from "./render";
 
 const PICK_PX = 8;
@@ -74,6 +77,10 @@ export class ViewportController {
         }
         if (s.settings !== prev.settings) this.mark("grid", "static");
         this.mark("overlay");
+      }),
+      useLayoutStore.subscribe((s, prev) => {
+        if (s.activeId !== prev.activeId) this.fitSheet();
+        this.mark("grid", "static", "overlay");
       }),
     );
 
@@ -121,7 +128,7 @@ export class ViewportController {
       selection: () => useDocumentStore.getState().selection,
       setSelection: (ids) => useDocumentStore.getState().setSelection(ids),
       settings: () => useToolStore.getState().settings,
-      tolerance: () => PICK_PX / this.cam.zoom,
+      tolerance: () => PICK_PX / this.pickZoom(),
       newId: () => newId(),
       ask: (q, init) => window.prompt(q, init),
       openText: (pos, initial, onCommit) => this.openTextEditor(pos, initial, onCommit),
@@ -129,11 +136,12 @@ export class ViewportController {
   }
 
   private openTextEditor(worldPos: Vec2, initial: string, onCommit: (text: string) => void) {
-    const s = worldToScreen(this.cam, worldPos);
+    const s = this.screenOf(worldPos);
     const ts = useToolStore.getState().settings;
     const ds = useDocumentStore.getState().doc;
     const layer = ds.layers.find((l) => l.id === ds.activeLayerId);
-    const fontSizePx = Math.max(11, Math.min(48, ts.textHeight * (layer?.scale ?? 1) * this.cam.zoom));
+    const fontZoom = this.currentLayout() ? this.cam.zoom : this.cam.zoom * (layer?.scale ?? 1);
+    const fontSizePx = Math.max(11, Math.min(48, ts.textHeight * fontZoom));
     window.dispatchEvent(
       new CustomEvent("temaricad:text-edit", {
         detail: { x: s.x, y: s.y, initial, fontSizePx, onCommit },
@@ -189,6 +197,7 @@ export class ViewportController {
   }
 
   zoomFit() {
+    if (this.currentLayout()) return this.fitSheet();
     const { doc } = useDocumentStore.getState();
     let box = null;
     for (const e of doc.entities) {
@@ -203,6 +212,7 @@ export class ViewportController {
   }
 
   zoomSelection() {
+    if (this.currentLayout()) return this.fitSheet();
     const { doc, index, selection } = useDocumentStore.getState();
     let box = null;
     for (const e of doc.entities) {
@@ -244,9 +254,11 @@ export class ViewportController {
     this.mark("grid", "static", "overlay");
   }
 
-  /** Frame the sheet (every page), the way a new Claris drawing opens on the page. */
+  /** Frame the sheet (every page), or the paper when a layout tab is open. */
   fitSheet() {
-    const b = sheetBounds(useDocumentStore.getState().doc);
+    const doc = useDocumentStore.getState().doc;
+    const paper = this.currentLayout() ? paperMm(normalizeSheet(doc.sheet)) : null;
+    const b = paper ? { minX: 0, minY: 0, maxX: paper.w, maxY: paper.h } : sheetBounds(doc);
     this.cam = fitBox(this.cam, b, 28);
     this.publishView();
     this.mark("grid", "static", "overlay");
@@ -278,11 +290,47 @@ export class ViewportController {
     return this.computeInfo();
   }
 
+  private currentLayout() {
+    return activeLayout(useDocumentStore.getState().doc);
+  }
+
+  /** Camera-space point, and the model point when a layout viewport is under the cursor. */
+  private modelAt(screen: Vec2): { p: Vec2; inViewport: boolean; tolZoom: number } {
+    const cameraPt = screenToWorld(this.cam, screen);
+    const layout = this.currentLayout();
+    if (!layout) return { p: cameraPt, inViewport: true, tolZoom: this.cam.zoom };
+    const vp = viewportAt(layout, cameraPt);
+    if (!vp) return { p: cameraPt, inViewport: false, tolZoom: this.cam.zoom };
+    return { p: paperToModel(vp, cameraPt), inViewport: true, tolZoom: this.cam.zoom / vp.scale };
+  }
+
+  private pickZoom() {
+    if (!this.pointer) return this.cam.zoom;
+    return this.modelAt(this.pointer.screen).tolZoom;
+  }
+
+  /** Screen position of a model point. In a layout it goes through the viewport under the cursor. */
+  private screenOf(world: Vec2): Vec2 {
+    const layout = this.currentLayout();
+    if (!layout) return worldToScreen(this.cam, world);
+    const vp = (this.pointer && viewportAt(layout, screenToWorld(this.cam, this.pointer.screen))) || layout.viewports[0];
+    if (!vp) return worldToScreen(this.cam, world);
+    const box = viewportScreen(this.cam, vp);
+    const local = worldToScreen(box.cam, world);
+    return { x: box.x + local.x, y: box.y + local.y };
+  }
+
   /** Snap the current pointer. Shared by events and the frame loop. */
   private computeInfo(): PointerInfo | null {
     if (!this.pointer) return null;
     const { screen, shift, alt, ctrl } = this.pointer;
-    const raw = screenToWorld(this.cam, screen);
+    const placed = this.modelAt(screen);
+    if (!placed.inViewport) {
+      this.lastSnap = null;
+      this.lastInfo = null;
+      return null;
+    }
+    const raw = placed.p;
     const ts = useToolStore.getState();
     const ds = useDocumentStore.getState();
     const layers = new Map(ds.doc.layers.map((l) => [l.id, l]));
@@ -293,7 +341,7 @@ export class ViewportController {
     const angleStep = ((modifiers.angle && !ts.modifiers.angle ? 45 : ts.settings.angleStep) * Math.PI) / 180;
     const editing = new Set(ds.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
     const wantsSnap = this.tool.wantsSnap();
-    const snapped = snap(raw, ds.index, { modifiers, tolerance: PICK_PX / this.cam.zoom, grid: { spacing: ts.settings.gridSpacing }, angleStep }, {
+    const snapped = snap(raw, ds.index, { modifiers, tolerance: PICK_PX / placed.tolZoom, grid: { spacing: ts.settings.gridSpacing }, angleStep }, {
       from,
       anchors: this.anchors,
       exclude: this.tool.snapExclude() as Set<Id> | undefined,
@@ -304,7 +352,7 @@ export class ViewportController {
     // Earlier clicks of this command snap like endpoints, so a polygon can close on its first vertex.
     // The point just placed (`from`) is excluded, or the cursor would stick to it.
     if (busy && this.anchors.length) {
-      const tol = PICK_PX / this.cam.zoom;
+      const tol = PICK_PX / placed.tolZoom;
       let hit: Vec2 | null = null;
       let best = tol;
       for (const a of this.anchors) {
@@ -367,8 +415,8 @@ export class ViewportController {
     const coalesced = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [];
     if (coalesced.length > 1 && this.tool.busy()) {
       for (const c of coalesced) {
-        const raw = screenToWorld(this.cam, { x: c.clientX - r.left, y: c.clientY - r.top });
-        this.tool.move({ p: raw, raw, screen: { x: c.clientX - r.left, y: c.clientY - r.top }, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey });
+        const placed = this.modelAt({ x: c.clientX - r.left, y: c.clientY - r.top });
+        if (placed.inViewport) this.tool.move({ p: placed.p, raw: placed.p, screen: { x: c.clientX - r.left, y: c.clientY - r.top }, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey });
       }
     }
     this.mark("overlay");
@@ -419,7 +467,7 @@ export class ViewportController {
     // Double-clicking text with the Select tool edits it.
     if (this.tool instanceof SelectTool && !this.tool.busy()) {
       const ds = useDocumentStore.getState();
-      const hit = ds.index.nearest(info.raw, PICK_PX / this.cam.zoom)[0]?.entity;
+      const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom())[0]?.entity;
       if (hit?.kind === "text") {
         this.openTextEditor(hit.position, hit.text, (text) => {
           if (text !== hit.text) ds.commit({ label: "Edit Text", ops: [{ op: "replace", before: hit, after: { ...hit, text } }] });
@@ -456,7 +504,7 @@ export class ViewportController {
     const info = this.info(ev);
     if (info) {
       const ds = useDocumentStore.getState();
-      const hit = ds.index.nearest(info.raw, PICK_PX / this.cam.zoom)[0]?.entity;
+      const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom())[0]?.entity;
       if (hit && !ds.selection.has(hit.id)) ds.setSelection([hit.id]);
     }
     window.dispatchEvent(new CustomEvent("temaricad:contextmenu", { detail: { x: ev.clientX, y: ev.clientY } }));
@@ -544,10 +592,11 @@ export class ViewportController {
     this.mark("grid", "static", "overlay");
   }
 
-  private drawContext(): DrawContext {
+  private drawContext(cam: Camera = this.cam): DrawContext {
     const ds = useDocumentStore.getState();
     return {
-      cam: this.cam,
+      cam,
+      ...(this.currentLayout() ? { paperZoom: this.cam.zoom } : {}),
       theme: CLASSIC,
       layers: new Map(ds.doc.layers.map((l) => [l.id, l])),
       symbols: ds.index.ctx ?? {},
@@ -565,19 +614,26 @@ export class ViewportController {
   /** Draw whatever is dirty. Public so tests/devtools can drive frames when rAF is paused. */
   frame() {
     const { width, height } = this.cam;
+    const layout = this.currentLayout();
     if (this.dirty.grid) {
       const ctx = setupCanvas(this.grid, width, height);
       const s = useToolStore.getState().settings;
-      drawGrid(ctx, this.cam, CLASSIC, s.gridSpacing, s.gridVisible, sheetPages(useDocumentStore.getState().doc));
+      const doc = useDocumentStore.getState().doc;
+      const pages = layout ? [{ x: 0, y: 0, ...paperMm(normalizeSheet(doc.sheet)) }] : sheetPages(doc);
+      drawGrid(ctx, this.cam, CLASSIC, s.gridSpacing, layout ? false : s.gridVisible, pages);
       this.dirty.grid = false;
     }
     if (this.dirty.static) {
       const ctx = setupCanvas(this.stat, width, height);
       const ds = useDocumentStore.getState();
-      const visible = new Set(ds.index.spatial.search(viewBox(this.cam)));
       const editing = new Set(ds.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-      drawEntities(ctx, ds.doc.entities.filter((e) => visible.has(e.id) && !editing.has(e.id)), this.drawContext());
-      drawTitleBlock(ctx, this.cam, ds.doc);
+      const entities = ds.doc.entities.filter((e) => !editing.has(e.id));
+      if (layout) drawPaperSpace(ctx, this.cam, ds.doc, layout, entities, this.drawContext());
+      else {
+        const visible = new Set(ds.index.spatial.search(viewBox(this.cam)));
+        drawEntities(ctx, entities.filter((e) => visible.has(e.id)), this.drawContext());
+        drawTitleBlock(ctx, this.cam, ds.doc);
+      }
       this.dirty.static = false;
     }
     if (this.dirty.overlay) {
@@ -588,18 +644,45 @@ export class ViewportController {
 
   private drawOverlay() {
     const ctx = setupCanvas(this.over, this.cam.width, this.cam.height);
-    const dc = this.drawContext();
-    const ds = useDocumentStore.getState();
+    const layout = this.currentLayout();
     const info = this.pointer ? this.computeInfo() : null;
     // Drags (move, grip, marquee, lasso) see the snapped pointer once per frame.
     if (info && this.tool.busy()) this.tool.move(info);
+    if (!layout) this.paintOverlay(ctx, this.cam, info, true);
+    else {
+      for (const vp of layout.viewports) {
+        const box = viewportScreen(this.cam, vp);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(box.x, box.y, box.w, box.h);
+        ctx.clip();
+        ctx.translate(box.x, box.y);
+        this.paintOverlay(ctx, box.cam, info, false);
+        ctx.restore();
+      }
+      this.paintZoomWindow(ctx, this.cam);
+    }
+
+    const snapRes = this.lastSnap;
+    useCursorStore.getState().set({
+      point: info?.p ?? this.lastInfo?.p ?? { x: 0, y: 0 },
+      from: this.tool.from() ?? null,
+      snapLabel: snapRes && snapRes.kind !== "none" ? snapRes.label : "",
+      prompt: this.tool.prompt(),
+      zoom: this.cam.zoom,
+    });
+  }
+
+  private paintOverlay(ctx: CanvasRenderingContext2D, cam: Camera, info: PointerInfo | null, zoomWindow: boolean) {
+    const dc = this.drawContext(cam);
+    const ds = useDocumentStore.getState();
 
     // Selection handles.
     for (const id of ds.selection) {
       const e = ds.index.get(id);
       if (e) {
         const doc = ds.doc;
-        drawHandles(ctx, this.cam, handlePoints(e, { scale: doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1, units: doc.units, standard: doc.standard }));
+        drawHandles(ctx, cam, handlePoints(e, { scale: doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1, units: doc.units, standard: doc.standard }));
       }
     }
 
@@ -618,7 +701,7 @@ export class ViewportController {
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ov.outline.forEach((p, i) => {
-        const q = worldToScreen(this.cam, p);
+        const q = worldToScreen(cam, p);
         if (i === 0) ctx.moveTo(q.x, q.y);
         else ctx.lineTo(q.x, q.y);
       });
@@ -627,7 +710,7 @@ export class ViewportController {
       ctx.setLineDash([]);
     }
     for (const p of ov.points) {
-      const q = worldToScreen(this.cam, p);
+      const q = worldToScreen(cam, p);
       ctx.strokeStyle = "#000";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -637,18 +720,10 @@ export class ViewportController {
       ctx.lineTo(q.x - 3, q.y + 3);
       ctx.stroke();
     }
-    if (this.zoomWin?.start && this.zoomWin.cur) {
-      const a = worldToScreen(this.cam, this.zoomWin.start);
-      const b = worldToScreen(this.cam, this.zoomWin.cur);
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 2]);
-      ctx.strokeRect(Math.round(Math.min(a.x, b.x)) + 0.5, Math.round(Math.min(a.y, b.y)) + 0.5, Math.abs(b.x - a.x), Math.abs(b.y - a.y));
-      ctx.setLineDash([]);
-    }
+    if (zoomWindow) this.paintZoomWindow(ctx, cam);
     if (ov.marquee) {
-      const a = worldToScreen(this.cam, ov.marquee.a);
-      const b = worldToScreen(this.cam, ov.marquee.b);
+      const a = worldToScreen(cam, ov.marquee.a);
+      const b = worldToScreen(cam, ov.marquee.b);
       ctx.strokeStyle = "#000";
       ctx.lineWidth = 1;
       // Marching-ants look: dotted for crossing, solid for inside.
@@ -658,25 +733,28 @@ export class ViewportController {
     }
 
     for (const a of this.anchors) {
-      const s = worldToScreen(this.cam, a);
+      const s = worldToScreen(cam, a);
       ctx.strokeStyle = "#c45c26";
       ctx.lineWidth = 1;
       ctx.strokeRect(s.x - 3, s.y - 3, 6, 6);
     }
     const snapRes = this.lastSnap;
     if (info && snapRes) {
-      drawGuides(ctx, this.cam, snapRes.guides, CLASSIC);
-      if (snapRes.kind !== "none" && snapRes.kind !== "grid") drawSnapBadge(ctx, this.cam, snapRes.point, snapRes.label, CLASSIC);
+      drawGuides(ctx, cam, snapRes.guides, CLASSIC);
+      if (snapRes.kind !== "none" && snapRes.kind !== "grid") drawSnapBadge(ctx, cam, snapRes.point, snapRes.label, CLASSIC);
     }
-    if (info) drawCrosshair(ctx, this.cam, info.p);
+    if (info) drawCrosshair(ctx, cam, info.p);
+  }
 
-    useCursorStore.getState().set({
-      point: info?.p ?? this.lastInfo?.p ?? { x: 0, y: 0 },
-      from: this.tool.from() ?? null,
-      snapLabel: snapRes && snapRes.kind !== "none" ? snapRes.label : "",
-      prompt: this.tool.prompt(),
-      zoom: this.cam.zoom,
-    });
+  private paintZoomWindow(ctx: CanvasRenderingContext2D, cam: Camera) {
+    if (!this.zoomWin?.start || !this.zoomWin.cur) return;
+    const a = worldToScreen(cam, this.zoomWin.start);
+    const b = worldToScreen(cam, this.zoomWin.cur);
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 2]);
+    ctx.strokeRect(Math.round(Math.min(a.x, b.x)) + 0.5, Math.round(Math.min(a.y, b.y)) + 0.5, Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+    ctx.setLineDash([]);
   }
 }
 

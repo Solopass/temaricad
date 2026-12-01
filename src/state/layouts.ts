@@ -1,0 +1,121 @@
+// Paper-space layouts: tabs, viewports, and the conversion between paper millimetres
+// and model millimetres. Which tab is open is view state; the layouts themselves
+// are part of the drawing and undo.
+import { create } from "zustand";
+import type { CadDocument, Layout, PaperViewport } from "../kernel/types";
+import type { Vec2 } from "../kernel/vec";
+import { entityBBox, unionBox } from "../kernel/prims";
+import { newId, useDocumentStore } from "./useDocumentStore";
+import { activeScale, normalizeSheet, paperMm } from "./sheetModel";
+
+interface LayoutState {
+  activeId: string | null;
+  setActive(id: string | null): void;
+}
+
+export const useLayoutStore = create<LayoutState>((set) => ({
+  activeId: null,
+  setActive: (activeId) => set({ activeId }),
+}));
+
+/** The layout tab that is open, or null while the drawing is in model space. */
+export function activeLayout(doc: CadDocument): Layout | null {
+  const id = useLayoutStore.getState().activeId;
+  if (!id) return null;
+  return doc.layouts?.find((l) => l.id === id) ?? null;
+}
+
+export function paperToModel(vp: PaperViewport, paper: Vec2): Vec2 {
+  return {
+    x: vp.cx + (paper.x - (vp.x + vp.w / 2)) * vp.scale,
+    y: vp.cy + (paper.y - (vp.y + vp.h / 2)) * vp.scale,
+  };
+}
+
+export function modelToPaper(vp: PaperViewport, model: Vec2): Vec2 {
+  return {
+    x: vp.x + vp.w / 2 + (model.x - vp.cx) / vp.scale,
+    y: vp.y + vp.h / 2 + (model.y - vp.cy) / vp.scale,
+  };
+}
+
+/** The topmost viewport that contains a paper-space point. */
+export function viewportAt(layout: Layout, paper: Vec2): PaperViewport | null {
+  for (let i = layout.viewports.length - 1; i >= 0; i--) {
+    const vp = layout.viewports[i];
+    if (paper.x >= vp.x && paper.x <= vp.x + vp.w && paper.y >= vp.y && paper.y <= vp.y + vp.h) return vp;
+  }
+  return null;
+}
+
+function contentCenter(doc: CadDocument): Vec2 {
+  const ctx = useDocumentStore.getState().index.ctx;
+  let box: ReturnType<typeof entityBBox> = null;
+  for (const e of doc.entities) {
+    if (e.kind === "guide") continue;
+    const b = entityBBox(e, ctx);
+    if (b) box = box ? unionBox(box, b) : b;
+  }
+  if (box) return { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+  const paper = paperMm(normalizeSheet(doc.sheet));
+  const k = activeScale(doc);
+  return { x: (paper.w * k) / 2, y: (paper.h * k) / 2 };
+}
+
+/** A sheet with a general view and a closer detail view, plus room for the title block. */
+export function makeLayout(doc: CadDocument, name: string): Layout {
+  const paper = paperMm(normalizeSheet(doc.sheet));
+  const k = activeScale(doc);
+  const c = contentCenter(doc);
+  const margin = 10;
+  const bottom = 36;
+  const detailW = 70;
+  const gap = 6;
+  const mainW = Math.max(40, paper.w - margin * 2 - detailW - gap);
+  const mainH = Math.max(40, paper.h - bottom - margin);
+  return {
+    id: newId(),
+    name,
+    viewports: [
+      { id: newId(), x: margin, y: bottom, w: mainW, h: mainH, cx: c.x, cy: c.y, scale: k },
+      {
+        id: newId(),
+        x: paper.w - margin - detailW,
+        y: bottom + Math.max(0, mainH - 55),
+        w: detailW,
+        h: Math.min(55, mainH),
+        cx: c.x,
+        cy: c.y,
+        scale: Math.max(k / 4, 0.01),
+      },
+    ],
+  };
+}
+
+function commitLayouts(label: string, before: Layout[] | undefined, after: Layout[] | undefined) {
+  useDocumentStore.getState().commit({ label, ops: [{ op: "docProps", before: { layouts: before }, after: { layouts: after } }] });
+}
+
+export function addLayout(): Layout {
+  const doc = useDocumentStore.getState().doc;
+  const prev = doc.layouts;
+  const layout = makeLayout(doc, `Layout ${(prev?.length ?? 0) + 1}`);
+  commitLayouts("New Layout", prev, [...(prev ?? []), layout]);
+  return layout;
+}
+
+export function updateLayout(next: Layout) {
+  const prev = useDocumentStore.getState().doc.layouts ?? [];
+  commitLayouts(
+    "Change Layout",
+    prev,
+    prev.map((l) => (l.id === next.id ? next : l)),
+  );
+}
+
+export function removeLayout(id: string) {
+  const prev = useDocumentStore.getState().doc.layouts ?? [];
+  const next = prev.filter((l) => l.id !== id);
+  commitLayouts("Delete Layout", prev, next.length ? next : undefined);
+  if (useLayoutStore.getState().activeId === id) useLayoutStore.getState().setActive(null);
+}

@@ -1,0 +1,133 @@
+// Turn a paper-space layout into a display list in paper millimetres, one sheet.
+// Each viewport shows the model at its own scale and clips to its rectangle.
+import type { Layout, PaperViewport } from "../kernel/types";
+import type { CadDocument } from "../kernel/types";
+import type { Vec2 } from "../kernel/vec";
+import type { PrimContext } from "../kernel/prims";
+import { buildDisplayList, type DisplayList, type Mark } from "./plot";
+import { normalizeSheet, paperMm } from "../state/sheetModel";
+
+interface Rect {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+const toPaper = (vp: PaperViewport, p: Vec2): Vec2 => ({
+  x: vp.x + vp.w / 2 + (p.x - vp.cx) / vp.scale,
+  y: vp.y + vp.h / 2 + (p.y - vp.cy) / vp.scale,
+});
+
+function clipSegment(a: Vec2, b: Vec2, r: Rect): [Vec2, Vec2] | null {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let t0 = 0;
+  let t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [a.x - r.minX, r.maxX - a.x, a.y - r.minY, r.maxY - a.y];
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(p[i]) < 1e-12) {
+      if (q[i] < 0) return null;
+    } else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) {
+        if (t > t1) return null;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return null;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+  return [
+    { x: a.x + t0 * dx, y: a.y + t0 * dy },
+    { x: a.x + t1 * dx, y: a.y + t1 * dy },
+  ];
+}
+
+function clipPolyline(pts: Vec2[], r: Rect): Vec2[][] {
+  const out: Vec2[][] = [];
+  let cur: Vec2[] | null = null;
+  const same = (a: Vec2, b: Vec2) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+  for (let i = 1; i < pts.length; i++) {
+    const seg = clipSegment(pts[i - 1], pts[i], r);
+    if (!seg) {
+      if (cur && cur.length > 1) out.push(cur);
+      cur = null;
+      continue;
+    }
+    if (!cur || !same(cur[cur.length - 1], seg[0])) {
+      if (cur && cur.length > 1) out.push(cur);
+      cur = [seg[0]];
+    }
+    cur.push(seg[1]);
+  }
+  if (cur && cur.length > 1) out.push(cur);
+  return out;
+}
+
+function clipPolygon(pts: Vec2[], r: Rect): Vec2[] {
+  const hitX = (x: number) => (s: Vec2, e: Vec2) => {
+    const t = (x - s.x) / (e.x - s.x || 1e-12);
+    return { x, y: s.y + t * (e.y - s.y) };
+  };
+  const hitY = (y: number) => (s: Vec2, e: Vec2) => {
+    const t = (y - s.y) / (e.y - s.y || 1e-12);
+    return { x: s.x + t * (e.x - s.x), y };
+  };
+  const edges: [(p: Vec2) => boolean, (s: Vec2, e: Vec2) => Vec2][] = [
+    [(p) => p.x >= r.minX, hitX(r.minX)],
+    [(p) => p.x <= r.maxX, hitX(r.maxX)],
+    [(p) => p.y >= r.minY, hitY(r.minY)],
+    [(p) => p.y <= r.maxY, hitY(r.maxY)],
+  ];
+  let input = pts;
+  for (const [inside, inter] of edges) {
+    const next: Vec2[] = [];
+    for (let i = 0; i < input.length; i++) {
+      const s = input[i];
+      const e = input[(i + 1) % input.length];
+      const sin = inside(s);
+      const ein = inside(e);
+      if (sin && ein) next.push(e);
+      else if (sin && !ein) next.push(inter(s, e));
+      else if (!sin && ein) {
+        next.push(inter(s, e));
+        next.push(e);
+      }
+    }
+    input = next;
+    if (input.length < 3) return [];
+  }
+  return input;
+}
+
+function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
+  const r: Rect = { minX: vp.x, minY: vp.y, maxX: vp.x + vp.w, maxY: vp.y + vp.h };
+  const out: Mark[] = [];
+  const inside = (p: Vec2) => p.x >= r.minX && p.x <= r.maxX && p.y >= r.minY && p.y <= r.maxY;
+  for (const m of marks) {
+    if (m.t === "stroke") {
+      for (const pts of clipPolyline(m.pts.map((p) => toPaper(vp, p)), r)) out.push({ ...m, pts });
+    } else if (m.t === "fill") {
+      const rings = m.rings.map((ring) => clipPolygon(ring.map((p) => toPaper(vp, p)), r)).filter((ring) => ring.length >= 3);
+      if (rings.length) out.push({ ...m, rings });
+    } else if (m.t === "dot") {
+      const p = toPaper(vp, m.p);
+      if (inside(p)) out.push({ ...m, p });
+    } else {
+      const pos = toPaper(vp, m.pos);
+      if (inside(pos)) out.push({ ...m, pos, height: m.height / vp.scale });
+    }
+  }
+  return out;
+}
+
+/** Model geometry mapped into one sheet of paper, clipped to each viewport. */
+export function layoutDisplayList(doc: CadDocument, ctx: PrimContext, layout: Layout, tol = 0.05): DisplayList {
+  const model = buildDisplayList(doc, ctx, tol);
+  const marks = layout.viewports.flatMap((vp) => viewportMarks(model.marks, vp));
+  const paper = paperMm(normalizeSheet(doc.sheet));
+  return { marks, bbox: { minX: 0, minY: 0, maxX: paper.w, maxY: paper.h } };
+}
