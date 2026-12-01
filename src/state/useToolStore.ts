@@ -28,7 +28,8 @@ export type ToolId =
   | "cleanup"
   | "match"
   | "measure"
-  | "hatch";
+  | "hatch"
+  | "modify";
 
 export type TrimModeSetting = "both" | "first" | "none";
 
@@ -122,6 +123,7 @@ const DEFAULT_METHODS: Record<ToolId, string> = {
   match: "selection",
   measure: "distance",
   hatch: "region",
+  modify: "move",
 };
 
 const DEFAULT_MODIFIERS: Modifiers = {

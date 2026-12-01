@@ -157,7 +157,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(70, l.locked ? 4 : 0);
     const c = l.color ? hexToAci(l.color) : 7;
     g(62, l.visible ? c : -c); // negative colour = layer off
-    g(6, "CONTINUOUS");
+    g(6, l.dash && LTYPES[l.dash] ? LTYPES[l.dash].dxf : "CONTINUOUS");
   }
   g(0, "ENDTAB");
   g(0, "TABLE");
@@ -667,6 +667,8 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     l.visible = c >= 0 && (rec.num(70) & 1) === 0;
     const hex = aciToHex(c);
     if (hex && hex !== "#000000") l.color = hex;
+    const dash = DXF_TO_DASH[rec.str(6).toUpperCase()];
+    if (dash) l.dash = dash;
     if (rec.num(70) & 4) l.locked = true;
   }
   ensureLayer("0");

@@ -9,6 +9,7 @@ import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { flipDoorSwings } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { selectableIds } from "../state/selection";
+import { joinSelection, selectSimilar } from "../state/modify";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { TOOLS } from "../tools/defs";
@@ -106,6 +107,12 @@ export function runCommand(id: string, host: CommandHost): boolean {
       doc.setSelection(selectableIds(doc.doc, { filter: useToolStore.getState().settings.selectFilter }));
       return true;
     }
+    case "edit.similar":
+      selectSimilar();
+      return true;
+    case "edit.join":
+      joinSelection();
+      return true;
     case "view.zoomIn":
       host.zoomBy(1.5);
       return true;

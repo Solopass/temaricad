@@ -9,6 +9,7 @@ import { type Transform2D, apply, multiply } from "../kernel/transform";
 import { type Prim, type PrimContext, entityBBox, flattenPrim, primsOf, symbolTexts, symbolTransform } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
+import { effectiveDash } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
 import { titleBlockLocal } from "../state/titleBlock";
 import { activeScale, sheetPages } from "../state/sheetModel";
@@ -257,7 +258,8 @@ export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawC
   // Pen weight is a paper size. On screen it grows and shrinks with the zoom, the way a printed line would.
   const paperPx = (e.style?.penWeight ?? 0.25) * dc.cam.zoom * (layer?.scale ?? 1);
   ctx.lineWidth = override?.width ?? (!isGuide && dc.showWeights ? Math.max(0.75, paperPx) : 1);
-  ctx.setLineDash(override?.dash ?? (isGuide ? [4, 4] : (DASH_PATTERNS[e.style?.dash ?? "solid"] ?? [])));
+  const dashName = effectiveDash(e.style?.dash, dc.layers.get(e.layerId)?.dash);
+  ctx.setLineDash(override?.dash ?? (isGuide ? [4, 4] : (DASH_PATTERNS[dashName] ?? [])));
   ctx.beginPath();
   for (const p of primsOf(e, dc.symbols)) tracePrim(ctx, dc.cam, p);
   ctx.stroke();

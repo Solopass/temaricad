@@ -20,11 +20,12 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
 
   return (
     <Palette id="layers" title="Layers" initial={{ x: Math.max(96, window.innerWidth - 472), y: 24 }} onClose={onClose}>
-      <div className="w-[270px]">
-        <div className="grid grid-cols-[18px_18px_18px_1fr_88px] items-center gap-x-1 border-b border-black px-1 py-[1px] text-[10px] font-bold">
+      <div className="w-[318px]">
+        <div className="grid grid-cols-[18px_18px_18px_44px_1fr_88px] items-center gap-x-1 border-b border-black px-1 py-[1px] text-[10px] font-bold">
           <span title="Visible">👁</span>
           <span title="Locked">🔒</span>
           <span title="Colour">■</span>
+          <span title="Linetype">—</span>
           <span>Name</span>
           <span>Scale</span>
         </div>
@@ -32,7 +33,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
           {[...layers].reverse().map((l) => (
             <div
               key={l.id}
-              className="grid grid-cols-[18px_18px_18px_1fr_88px] items-center gap-x-1 px-1 py-[1px]"
+              className="grid grid-cols-[18px_18px_18px_44px_1fr_88px] items-center gap-x-1 px-1 py-[1px]"
               style={{ background: l.id === active ? "#000" : undefined, color: l.id === active ? "#fff" : undefined }}
               onClick={() => setActiveLayer(l.id)}
             >
@@ -51,6 +52,20 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                     {v ? name : "Black (default)"}
                   </option>
                 ))}
+              </select>
+              <select
+                title="Linetype. Objects with their own pattern keep it."
+                className="mac-field w-[44px] text-[10px] text-black"
+                value={l.dash ?? ""}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => updateLayer(l.id, { dash: e.target.value || undefined }, "Layer Linetype")}
+              >
+                <option value="">Solid</option>
+                <option value="dashed">Dash</option>
+                <option value="hidden">Hidden</option>
+                <option value="center">Center</option>
+                <option value="dotted">Dot</option>
+                <option value="dashdot">Dash dot</option>
               </select>
               {editing === l.id ? (
                 <input

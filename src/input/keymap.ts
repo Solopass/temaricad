@@ -49,6 +49,8 @@ const COMMANDS: Shortcut[] = [
   { id: "edit.paste", label: "Paste", section: "Edit", chord: mod("v") },
   { id: "edit.duplicate", label: "Duplicate", section: "Edit", chord: mod("d"), remap: "⌘D was Duplicate in Claris. Ctrl/⌘D is also Bookmark in the browser; the drawing takes it while the page is focused." },
   { id: "edit.selectAll", label: "Select All", section: "Edit", chord: mod("a") },
+  { id: "edit.similar", label: "Select Similar", section: "Edit", chord: { key: "a", alt: true, shift: true } },
+  { id: "edit.join", label: "Join", section: "Edit", chord: { key: "j", alt: true, shift: true } },
   { id: "edit.info", label: "Get Info", section: "Edit", chord: mod("i") },
   { id: "edit.clear", label: "Clear", section: "Edit", chord: { key: "Delete" }, hint: true },
   { id: "edit.clear2", label: "Clear", section: "Edit", chord: { key: "Backspace" }, hint: true },

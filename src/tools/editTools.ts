@@ -9,6 +9,7 @@ import { findEnclosedRegion, ringArea, ringPerimeter } from "../kernel/regionOps
 import { formatAngle, formatArea, formatLength } from "../kernel/units";
 import { type Vec2, add, angleOf, dist, normalize, perp, scale, sub } from "../kernel/vec";
 import { editPatch, replacePatch } from "../state/ops";
+import { boxOf, copyPatch, mirrorPatch, movePatch, stretchPatch } from "../state/modify";
 import { applyMatch } from "../state/match";
 import { findSymbol, placeSymbolPatch } from "../state/symbols";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -723,5 +724,74 @@ const MEASURE: ToolDef = {
   ],
 };
 
-export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE];
+const picked = () => {
+  const { doc, selection } = useDocumentStore.getState();
+  return doc.entities.filter((e) => selection.has(e.id) && !e.locked);
+};
+
+const MODIFY: ToolDef = {
+  id: "modify",
+  label: "Modify",
+  key: "p",
+  methods: [
+    {
+      id: "move",
+      label: "Move",
+      points: 2,
+      prompts: ["Base point of the selection", "New position of the base point"],
+      preview: ([base, dest]) => {
+        if (!base || !dest) return { shapes: picked().map(shapeOf) };
+        const d = sub(dest, base);
+        return { shapes: picked().map((e) => shapeOf({ ...e, ...shapeMoved(e, d) })) };
+      },
+      edit: ([base, dest]) => movePatch(picked(), sub(dest, base)),
+    },
+    {
+      id: "copy",
+      label: "Copy",
+      points: "many",
+      min: 2,
+      prompts: ["Base point", "Place a copy, then another, then Enter"],
+      preview: (pts) => {
+        const base = pts[0];
+        const dest = pts[pts.length - 1];
+        if (!base || !dest) return {};
+        const d = sub(dest, base);
+        return { shapes: picked().map((e) => shapeOf({ ...e, ...shapeMoved(e, d) })) };
+      },
+      edit: (pts) => copyPatch(useDocumentStore.getState().doc.entities.length, picked(), pts[0], pts.slice(1)),
+    },
+    {
+      id: "mirror",
+      label: "Mirror",
+      points: 2,
+      prompts: ["First point of the mirror line", "Second point of the mirror line"],
+      edit: ([a, b]) => mirrorPatch(picked(), a, b),
+    },
+    {
+      id: "stretch",
+      label: "Stretch",
+      points: 4,
+      prompts: ["First corner of the crossing window", "Opposite corner", "Base point", "New position"],
+      preview: (pts) => {
+        if (pts.length < 2) return { highlight: pts.length === 2 ? [{ kind: "rect", center: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, width: Math.abs(pts[1].x - pts[0].x), height: Math.abs(pts[1].y - pts[0].y), rotation: 0, cornerRadius: 0 }] : [] };
+        return {};
+      },
+      edit: ([c0, c1, base, dest]) => stretchPatch(picked(), boxOf(c0, c1), sub(dest, base)),
+    },
+  ],
+};
+
+/** A preview shape shifted by `d`, for the kinds the rubber band can show. */
+function shapeMoved(e: Entity, d: Vec2): Entity {
+  if (e.kind === "line" || e.kind === "wall" || e.kind === "doubleLine") return { ...e, a: add(e.a, d), b: add(e.b, d) };
+  if (e.kind === "polyline" || e.kind === "polygon" || e.kind === "spline") return { ...e, points: e.points.map((p) => add(p, d)) };
+  if (e.kind === "circle" || e.kind === "arc" || e.kind === "ellipse") return { ...e, center: add(e.center, d) };
+  if (e.kind === "rect") return { ...e, center: add(e.center, d) };
+  if (e.kind === "text") return { ...e, position: add(e.position, d) };
+  if (e.kind === "symbol") return { ...e, position: add(e.position, d) };
+  return e;
+}
+
+export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY];
 
