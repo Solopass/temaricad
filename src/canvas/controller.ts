@@ -45,7 +45,6 @@ export class ViewportController {
   private panning: { x: number; y: number } | null = null;
   private spaceDown = false;
   private anchors: Vec2[] = [];
-  private wasBusy = false;
   private unsubs: (() => void)[] = [];
   private ro: ResizeObserver;
 
@@ -151,6 +150,22 @@ export class ViewportController {
   /** Called by the HUD when the user types a point. */
   typedPoint(p: Vec2) {
     this.tool.typed(p);
+    this.mark("overlay");
+  }
+
+  toolBusy() {
+    return this.tool.busy();
+  }
+
+  /** Enter or Space from the command line: finish the command in progress. */
+  finishCommand() {
+    this.tool.key("Enter");
+    this.mark("overlay");
+  }
+
+  cancelCurrentTool() {
+    this.anchors = [];
+    this.tool.cancel();
     this.mark("overlay");
   }
 
@@ -278,18 +293,14 @@ export class ViewportController {
     const angleStep = ((modifiers.angle && !ts.modifiers.angle ? 45 : ts.settings.angleStep) * Math.PI) / 180;
     const editing = new Set(ds.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
     const wantsSnap = this.tool.wantsSnap();
-    let res = wantsSnap
-      ? snap(raw, ds.index, { modifiers, tolerance: PICK_PX / this.cam.zoom, grid: { spacing: ts.settings.gridSpacing }, angleStep }, {
-          from,
-          anchors: this.anchors,
-          exclude: this.tool.snapExclude() as Set<Id> | undefined,
-          filter: (e) => e.kind !== "dimension" && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false,
-        })
-      : null;
+    const snapped = snap(raw, ds.index, { modifiers, tolerance: PICK_PX / this.cam.zoom, grid: { spacing: ts.settings.gridSpacing }, angleStep }, {
+      from,
+      anchors: this.anchors,
+      exclude: this.tool.snapExclude() as Set<Id> | undefined,
+      filter: (e) => e.kind !== "dimension" && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false,
+    });
+    let res = wantsSnap ? snapped : null;
     const busy = this.tool.busy();
-    // Drop construction points once the command ends, but keep hovered endpoints for alignment.
-    if (!busy && this.wasBusy) this.anchors = [];
-    this.wasBusy = busy;
     // Earlier clicks of this command snap like endpoints, so a polygon can close on its first vertex.
     // The point just placed (`from`) is excluded, or the cursor would stick to it.
     if (busy && this.anchors.length) {
@@ -308,11 +319,11 @@ export class ViewportController {
         res = { point: hit, kind: "endpoint", label: "END", entityIds: [], guides: [] };
       }
     }
-    this.lastSnap = res;
-    if (res && ["endpoint", "midpoint", "center", "intersection", "quadrant"].includes(res.kind)) {
-      if (!this.anchors.some((a) => dist(a, res.point) < 1e-9)) this.anchors = [res.point, ...this.anchors].slice(0, 32);
+    this.lastSnap = wantsSnap ? res : snapped.guides.length ? snapped : null;
+    if (["endpoint", "midpoint", "center", "intersection", "quadrant"].includes(snapped.kind)) {
+      if (!this.anchors.some((a) => dist(a, snapped.point) < 1e-9)) this.anchors = [snapped.point, ...this.anchors].slice(0, 8);
     }
-    const info: PointerInfo = { p: res?.point ?? raw, raw, screen, shift, alt, ctrl, ids: res?.entityIds };
+    const info: PointerInfo = { p: wantsSnap ? (res?.point ?? raw) : raw, raw, screen, shift, alt, ctrl, ids: wantsSnap ? res?.entityIds : undefined };
     this.lastInfo = info;
     return info;
   }
@@ -470,6 +481,7 @@ export class ViewportController {
   private onKey = (ev: KeyboardEvent) => {
     const t = ev.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (ev.key === "Escape") this.anchors = [];
     if (ev.key === " ") {
       this.spaceDown = true;
       ev.preventDefault();
@@ -645,6 +657,12 @@ export class ViewportController {
       ctx.setLineDash([]);
     }
 
+    for (const a of this.anchors) {
+      const s = worldToScreen(this.cam, a);
+      ctx.strokeStyle = "#c45c26";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(s.x - 3, s.y - 3, 6, 6);
+    }
     const snapRes = this.lastSnap;
     if (info && snapRes) {
       drawGuides(ctx, this.cam, snapRes.guides, CLASSIC);

@@ -4,7 +4,7 @@
 // lock, grid), and otherwise the raw cursor point is used.
 import type { Entity, Id } from "./types";
 import { type Prim, closestOnPrim, primDeriv, primEnds, primPoint, primRange, primsOf } from "./prims";
-import { intersectPrims } from "./intersections";
+import { intersectPrims, lineLine } from "./intersections";
 import type { EntityIndex } from "./spatialIndex";
 import {
   type Vec2,
@@ -36,7 +36,8 @@ export type SnapKind =
   | "nearest"
   | "parallel"
   | "angle"
-  | "grid";
+  | "grid"
+  | "track";
 
 export const SNAP_LABEL: Record<SnapKind | "none", string> = {
   endpoint: "END",
@@ -53,6 +54,7 @@ export const SNAP_LABEL: Record<SnapKind | "none", string> = {
   parallel: "PAR",
   angle: "ANG",
   grid: "GRID",
+  track: "TRACK",
   none: "",
 };
 
@@ -68,6 +70,7 @@ const PRIORITY: Partial<Record<SnapKind, number>> = {
   tangent: 3,
   apparent: 4,
   alignment: 5,
+  track: 4,
   nearest: 6,
 };
 
@@ -85,7 +88,7 @@ export interface SnapSettings {
 export interface SnapContext {
   /** Previous point of the command in progress (enables PERP, TAN, angle lock, parallel). */
   from?: Vec2;
-  /** Recently hovered reference points for alignment guides. */
+  /** Recently hovered reference points for alignment guides and tracking rays. */
   anchors?: Vec2[];
   /** Locked direction for the parallel constraint. */
   direction?: Vec2;
@@ -300,6 +303,40 @@ export function snap(cursor: Vec2, index: EntityIndex, settings: SnapSettings, c
                 cands.push({ point: h.point, kind: "alignment", ids: [entity.id], guides: [{ a, b: h.point }] });
       }
     }
+  }
+
+  // Object-snap tracking: dotted ortho and polar rays from acquired points,
+  // and the intersections of those rays.
+  if (ctx.anchors?.length && settings.angleStep && settings.angleStep > 1e-6) {
+    const step = settings.angleStep;
+    const count = Math.max(4, Math.min(24, Math.round((2 * Math.PI) / step)));
+    const dirs = Array.from({ length: count }, (_, i) => fromAngle((i * 2 * Math.PI) / count));
+    const rays: { o: Vec2; d: Vec2 }[] = [];
+    for (const o of ctx.anchors) {
+      for (const d of dirs) {
+        const t = dot(sub(cursor, o), d);
+        const foot = add(o, scale(d, t));
+        if (dist(foot, cursor) > tol) continue;
+        const end = add(o, scale(d, t + Math.sign(t || 1) * Math.max(40, Math.abs(t) * 0.25)));
+        rays.push({ o, d });
+        cands.push({ point: foot, kind: "track", ids: [], guides: [{ a: o, b: end }] });
+      }
+    }
+    for (let i = 0; i < rays.length; i++)
+      for (let j = i + 1; j < rays.length; j++) {
+        if (dist(rays[i].o, rays[j].o) < 1e-6) continue;
+        const hit = lineLine(rays[i].o, rays[i].d, rays[j].o, rays[j].d);
+        if (!hit || dist(hit.point, cursor) > tol) continue;
+        cands.push({
+          point: hit.point,
+          kind: "intersection",
+          ids: [],
+          guides: [
+            { a: rays[i].o, b: hit.point },
+            { a: rays[j].o, b: hit.point },
+          ],
+        });
+      }
   }
 
   let best: Candidate | undefined;

@@ -1,0 +1,106 @@
+// Command line: type LINE, MOVE, or a point. Enter and Space do the same thing.
+// Up and down walk back through what you typed.
+import { useRef, useState } from "react";
+import { useCursorStore } from "../state/useCursorStore";
+import { useDocumentStore } from "../state/useDocumentStore";
+import { useToolStore } from "../state/useToolStore";
+import { viewportRef } from "../canvas/controller";
+import { runCommand } from "../input/runCommand";
+import { interpretInput, type CommandAction } from "../input/commandLine";
+
+export function CommandLine() {
+  const prompt = useCursorStore((s) => s.prompt);
+  const units = useDocumentStore((s) => s.doc.units);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const hist = useRef<string[]>([]);
+  const at = useRef(-1);
+  const last = useRef<CommandAction | null>(null);
+
+  const apply = (action: CommandAction) => {
+    last.current = action;
+    const v = viewportRef.current;
+    if (action.type === "tool") {
+      const tools = useToolStore.getState();
+      if (action.method) tools.setMethod(action.tool, action.method);
+      else tools.setTool(action.tool);
+      return;
+    }
+    runCommand(action.id, {
+      zoomBy: (f) => v?.zoomBy(f),
+      zoomFit: () => v?.zoomFit(),
+      zoomSelection: () => v?.zoomSelection(),
+      zoomWindow: () => v?.startZoomWindow(),
+      previousView: () => v?.previousView(),
+      fitSheet: () => v?.fitSheet(),
+      cancelTool: () => v?.cancelCurrentTool(),
+    });
+  };
+
+  const submit = (raw: string) => {
+    const base = viewportRef.current?.currentFrom() ?? { x: 0, y: 0 };
+    const busy = viewportRef.current?.toolBusy() ?? false;
+    const result = interpretInput(raw, { units, base, busy });
+    const trimmed = raw.trim();
+    if (trimmed) hist.current = [trimmed, ...hist.current.filter((h) => h !== trimmed)].slice(0, 40);
+    at.current = -1;
+    setText("");
+    if (result.type === "finish") viewportRef.current?.finishCommand();
+    else if (result.type === "repeat") {
+      if (last.current) apply(last.current);
+    } else if (result.type === "point") viewportRef.current?.typedPoint(result.p);
+    else if (result.type === "action") apply(result.action);
+    else {
+      setError(`Unknown command “${result.text}”. Try LINE, MOVE, COPY, TRIM.`);
+      return;
+    }
+    setError("");
+  };
+
+  return (
+    <form
+      className="flex h-[22px] items-center gap-2 border-t border-black bg-white px-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit(text);
+      }}
+    >
+      <span className="max-w-[40%] truncate text-[11px] text-[#333]" title={prompt}>
+        {error || prompt || "Command"}
+      </span>
+      <input
+        aria-label="Command line"
+        className="mac-field min-w-0 flex-1 font-mono text-[11px]"
+        style={{ color: error ? "#9b1c1c" : undefined }}
+        value={text}
+        placeholder="LINE, MOVE, 100,50, @10,0, @50<45"
+        onChange={(e) => {
+          setText(e.target.value);
+          setError("");
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            if (text) {
+              setText("");
+              setError("");
+            } else viewportRef.current?.cancelCurrentTool();
+            return;
+          }
+          if (e.key === " " && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            submit(text);
+            return;
+          }
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            const dir = e.key === "ArrowUp" ? 1 : -1;
+            const next = Math.max(-1, Math.min(hist.current.length - 1, at.current + dir));
+            at.current = next;
+            setText(next < 0 ? "" : hist.current[next]);
+          }
+        }}
+      />
+    </form>
+  );
+}
