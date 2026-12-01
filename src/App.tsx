@@ -8,6 +8,7 @@ import { LayersPalette } from "./components/LayersPalette";
 import { AttributesPalette } from "./components/AttributesPalette";
 import { SymbolsPalette } from "./components/SymbolsPalette";
 import { CoordinatesHUD } from "./components/CoordinatesHUD";
+import { CommandLine } from "./components/CommandLine";
 import { ShortcutBar } from "./components/ShortcutBar";
 import { ContextMenu } from "./components/ContextMenu";
 import { NoticeBanner } from "./components/NoticeBanner";
@@ -92,6 +93,7 @@ export default function App() {
         {open.symbols && <SymbolsPalette onClose={() => setOpen("symbols", false)} />}
       </div>
       {keysOpen && <ShortcutBar onClose={() => setKeys(false)} />}
+      <CommandLine />
       <CoordinatesHUD keysOpen={keysOpen} onToggleKeys={() => setKeys(!keysOpen)} />
       <ContextMenu />
     </div>
