@@ -245,6 +245,12 @@ export interface Layer {
   color?: string;
   /** Dash pattern for objects on this layer that do not set their own. Absent means solid. */
   dash?: string;
+  /** Hidden and not editable. Unlike lock, a frozen layer is not drawn or snapped to. */
+  frozen?: boolean;
+  /** When false, the layer is left out of plots. Absent means it plots. */
+  plot?: boolean;
+  /** Pen weight in paper millimetres for objects that do not set their own. */
+  lineWeight?: number;
   /**
    * Drawing scale as model units per paper unit, e.g. 48 for 1/4" = 1'-0".
    * All layers share one millimetre model space, so geometry, snapping and

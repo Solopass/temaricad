@@ -154,10 +154,12 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   for (const l of doc.layers) {
     g(0, "LAYER");
     g(2, layerNames.get(l.id)!);
-    g(70, l.locked ? 4 : 0);
+    g(70, (l.locked ? 4 : 0) | (l.frozen ? 1 : 0));
     const c = l.color ? hexToAci(l.color) : 7;
     g(62, l.visible ? c : -c); // negative colour = layer off
     g(6, l.dash && LTYPES[l.dash] ? LTYPES[l.dash].dxf : "CONTINUOUS");
+    if (l.lineWeight && l.lineWeight > 0) g(370, Math.round(l.lineWeight * 100));
+    if (l.plot === false) g(290, 0);
   }
   g(0, "ENDTAB");
   g(0, "TABLE");
@@ -576,6 +578,36 @@ class Rec {
   }
 }
 
+/** A DIMENSION written by another program, from the standard group codes. */
+function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) => { x: number; y: number }, f: boolean) {
+  const has = (code: number) => rec.items.some(([c]) => c === code);
+  if (!has(13) || !has(14)) {
+    if ((rec.num(70) & 15) !== 3 && (rec.num(70) & 15) !== 4) return null;
+  }
+  const type = rec.num(70) & 15;
+  const ang = rec.num(50);
+  const text = has(1) ? rec.str(1) : undefined;
+  const linePoint = P(rec.num(10), rec.num(20), f);
+  const p1 = P(rec.num(13), rec.num(23), f);
+  const p2 = P(rec.num(14), rec.num(24), f);
+  const common = { refs: [null, null] as (null)[], linePoint, ...(text ? { textOverride: text } : {}) };
+  if (type === 1) return { ...common, kind: "dimension" as const, dimType: "aligned" as const, points: [p1, p2] };
+  if (type === 0 && Math.abs(((ang % 180) + 180) % 180 - 90) < 1) return { ...common, kind: "dimension" as const, dimType: "vertical" as const, points: [p1, p2] };
+  if (type === 0) return { ...common, kind: "dimension" as const, dimType: "horizontal" as const, points: [p1, p2] };
+  if (type === 3 || type === 4) {
+    const center = has(15) ? P(rec.num(15), rec.num(25), f) : linePoint;
+    const edge = has(15) ? linePoint : p1;
+    return { ...common, kind: "dimension" as const, dimType: type === 4 ? ("radius" as const) : ("diameter" as const), points: [center, edge], refs: [null, null] };
+  }
+  if (type === 2 || type === 5) {
+    if (!has(15) || !has(16)) return null;
+    const p3 = P(rec.num(15), rec.num(25), f);
+    const p4 = P(rec.num(16), rec.num(26), f);
+    return { kind: "dimension" as const, dimType: "angular" as const, points: [p1, p2, p3, p4], refs: [null, null, null, null], linePoint, ...(text ? { textOverride: text } : {}) };
+  }
+  return null;
+}
+
 const unescapeText = (s: string) =>
   s
     .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
@@ -664,12 +696,18 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     if (rec.type !== "LAYER") continue;
     const l = ensureLayer(rec.str(2, "0"));
     const c = rec.num(62, 7);
-    l.visible = c >= 0 && (rec.num(70) & 1) === 0;
+    l.visible = c >= 0;
     const hex = aciToHex(c);
     if (hex && hex !== "#000000") l.color = hex;
     const dash = DXF_TO_DASH[rec.str(6).toUpperCase()];
     if (dash) l.dash = dash;
+    if (rec.num(70) & 1) l.frozen = true;
     if (rec.num(70) & 4) l.locked = true;
+    if (rec.items.some(([c]) => c === 370)) {
+      const w = rec.num(370);
+      if (w > 0) l.lineWeight = w / 100;
+    }
+    if (rec.items.some(([c]) => c === 290) && rec.num(290) === 0) l.plot = false;
   }
   ensureLayer("0");
 
@@ -890,6 +928,11 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
             ...(text !== undefined ? { textOverride: text } : {}),
             ...(textShift ? { textShift } : {}),
           });
+          return;
+        }
+        const standard = standardDimension(rec, P, f);
+        if (standard) {
+          out.push({ ...base, ...standard });
           return;
         }
         // No definition we understand: use the anonymous block's picture.

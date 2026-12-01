@@ -19,12 +19,15 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
   const [editing, setEditing] = useState<string | null>(null);
 
   return (
-    <Palette id="layers" title="Layers" initial={{ x: Math.max(96, window.innerWidth - 472), y: 24 }} onClose={onClose}>
-      <div className="w-[318px]">
-        <div className="grid grid-cols-[18px_18px_18px_44px_1fr_88px] items-center gap-x-1 border-b border-black px-1 py-[1px] text-[10px] font-bold">
+    <Palette id="layers" title="Layers" initial={{ x: Math.max(8, window.innerWidth - 560), y: 24 }} onClose={onClose}>
+      <div className="w-[400px]">
+        <div className="grid grid-cols-[16px_16px_16px_16px_16px_36px_44px_1fr_72px] items-center gap-x-1 border-b border-black px-1 py-[1px] text-[10px] font-bold">
           <span title="Visible">👁</span>
           <span title="Locked">🔒</span>
+          <span title="Frozen — hidden, and not editable">❄</span>
+          <span title="Plot">P</span>
           <span title="Colour">■</span>
+          <span title="Lineweight">W</span>
           <span title="Linetype">—</span>
           <span>Name</span>
           <span>Scale</span>
@@ -33,12 +36,14 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
           {[...layers].reverse().map((l) => (
             <div
               key={l.id}
-              className="grid grid-cols-[18px_18px_18px_44px_1fr_88px] items-center gap-x-1 px-1 py-[1px]"
+              className="grid grid-cols-[16px_16px_16px_16px_16px_36px_44px_1fr_72px] items-center gap-x-1 px-1 py-[1px]"
               style={{ background: l.id === active ? "#000" : undefined, color: l.id === active ? "#fff" : undefined }}
               onClick={() => setActiveLayer(l.id)}
             >
               <input type="checkbox" title="Visible" checked={l.visible} onClick={(e) => e.stopPropagation()} onChange={(e) => updateLayer(l.id, { visible: e.target.checked }, l.visible ? "Hide Layer" : "Show Layer")} />
               <input type="checkbox" title="Locked" checked={l.locked} onClick={(e) => e.stopPropagation()} onChange={(e) => updateLayer(l.id, { locked: e.target.checked }, l.locked ? "Unlock Layer" : "Lock Layer")} />
+              <input type="checkbox" title="Frozen" checked={!!l.frozen} onClick={(e) => e.stopPropagation()} onChange={(e) => updateLayer(l.id, { frozen: e.target.checked || undefined }, e.target.checked ? "Freeze Layer" : "Thaw Layer")} />
+              <input type="checkbox" title="Plot" checked={l.plot !== false} onClick={(e) => e.stopPropagation()} onChange={(e) => updateLayer(l.id, { plot: e.target.checked ? undefined : false }, e.target.checked ? "Plot Layer" : "Don't Plot Layer")} />
               <select
                 title="Colour"
                 className="w-[18px] appearance-none border border-black"
@@ -53,6 +58,17 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                   </option>
                 ))}
               </select>
+              <input
+                title="Lineweight, paper mm. Objects with their own pen keep it."
+                className="mac-field w-[36px] text-[10px] text-black"
+                defaultValue={l.lineWeight ?? ""}
+                placeholder="—"
+                onClick={(e) => e.stopPropagation()}
+                onBlur={(e) => {
+                  const v = e.target.value.trim();
+                  updateLayer(l.id, { lineWeight: v ? Math.max(0.05, Number(v)) || undefined : undefined }, "Layer Lineweight");
+                }}
+              />
               <select
                 title="Linetype. Objects with their own pattern keep it."
                 className="mac-field w-[44px] text-[10px] text-black"

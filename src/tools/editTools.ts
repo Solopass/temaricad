@@ -7,6 +7,7 @@ import { handleAt } from "../kernel/handles";
 import { breakForCrossing, extendToBar, fitOpening, wallParam } from "../kernel/wallSolver";
 import { findEnclosedRegion, ringArea, ringPerimeter } from "../kernel/regionOps";
 import { formatAngle, formatArea, formatLength } from "../kernel/units";
+import { lengthenArc, lengthenLine, nearestArcEnd, nearestLineEnd, type LengthenMode } from "../kernel/lengthen";
 import { type Vec2, add, angleOf, dist, normalize, perp, scale, sub } from "../kernel/vec";
 import { editPatch, replacePatch } from "../state/ops";
 import { boxOf, copyPatch, mirrorPatch, movePatch, stretchPatch } from "../state/modify";
@@ -793,5 +794,38 @@ function shapeMoved(e: Entity, d: Vec2): Entity {
   return e;
 }
 
-export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY];
+const lengthenValue = (mode: LengthenMode, s: BuildCtx["settings"]) => (mode === "percent" ? s.lengthenPercent : mode === "total" ? s.lengthenTotal : s.lengthenDelta);
+
+const lengthenOne = (mode: LengthenMode): MethodDef => ({
+  id: mode,
+  label: mode === "delta" ? "Delta" : mode === "percent" ? "Percent" : mode === "total" ? "Total" : "Dynamic",
+  points: mode === "dynamic" ? 2 : 1,
+  rawPicks: [0],
+  prompts: mode === "dynamic" ? ["Click the end to lengthen", "Drag along the object"] : ["Click the end to lengthen"],
+  edit: (pts, ctx) => {
+    const e = ctx.entityAt(pts[0]);
+    if (!e) return null;
+    const value = lengthenValue(mode, ctx.settings);
+    if (e.kind === "line") {
+      const which = nearestLineEnd(e, pts[0]);
+      const after = lengthenLine(e, which, mode, value, pts[1] ?? pts[0]);
+      return after ? replacePatch("Lengthen", [[e, after]]) : null;
+    }
+    if (e.kind === "arc" && mode !== "dynamic") {
+      const which = nearestArcEnd(e, pts[0]);
+      const after = lengthenArc(e, which, mode, value);
+      return after ? replacePatch("Lengthen", [[e, after]]) : null;
+    }
+    return null;
+  },
+});
+
+const LENGTHEN: ToolDef = {
+  id: "lengthen",
+  label: "Lengthen",
+  key: "2",
+  methods: [lengthenOne("delta"), lengthenOne("percent"), lengthenOne("total"), lengthenOne("dynamic")],
+};
+
+export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY, LENGTHEN];
 
