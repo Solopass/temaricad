@@ -121,6 +121,21 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
   return { pdf: buildPdf(pages, { title: o.title }), pages: total, scale };
 }
 
+/**
+ * One PDF page the size of the paper. `dl` is already in paper millimetres
+ * (a layout, with each viewport clipped). The title block sits in the corner.
+ */
+export function plotPaper(dl: DisplayList, paper: { w: number; h: number }, o: PdfOptions): PdfResult {
+  const X = (x: number) => x * PT;
+  const Y = (y: number) => y * PT;
+  const ops = ["q", "1 J 1 j"];
+  for (const m of dl.marks) ops.push(...markOps(m, X, Y, 1, o));
+  ops.push("Q");
+  ops.push(`0.4 w 0 G 0 0 ${n(paper.w * PT)} ${n(paper.h * PT)} re S`);
+  if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, paper.w));
+  return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops }], { title: o.title }), pages: 1, scale: 1 };
+}
+
 /** Title block in the lower-right of the paper, in the same arrangement as the sheet. */
 function titleBlockOps(block: TitleMark, sheetW: number): string[] {
   const ox = (sheetW - block.w - 8) * PT;

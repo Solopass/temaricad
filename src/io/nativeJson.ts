@@ -1,6 +1,6 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
-import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type SavedView, type TitleBlock } from "../kernel/types";
+import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
 import { normalizeSheet } from "../state/sheetModel";
 
 export const FILE_EXT = "tcad";
@@ -47,6 +47,32 @@ function readViews(raw: unknown): SavedView[] | undefined {
     if (typeof o.id === "string" && typeof o.name === "string" && typeof o.cx === "number" && typeof o.cy === "number" && typeof o.zoom === "number" && Number.isFinite(o.zoom) && o.zoom > 0) {
       out.push({ id: o.id, name: o.name, cx: o.cx, cy: o.cy, zoom: o.zoom });
     }
+  }
+  return out.length ? out : undefined;
+}
+
+function readLayouts(raw: unknown): Layout[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const num = (o: Record<string, unknown>, k: string) => (typeof o[k] === "number" && Number.isFinite(o[k] as number) ? (o[k] as number) : NaN);
+  const out: Layout[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    if (typeof o.id !== "string" || typeof o.name !== "string" || !Array.isArray(o.viewports)) continue;
+    const viewports: PaperViewport[] = [];
+    for (const vp of o.viewports) {
+      if (!vp || typeof vp !== "object") continue;
+      const p = vp as Record<string, unknown>;
+      const x = num(p, "x");
+      const y = num(p, "y");
+      const w = num(p, "w");
+      const h = num(p, "h");
+      const cx = num(p, "cx");
+      const cy = num(p, "cy");
+      const scale = num(p, "scale");
+      if (typeof p.id === "string" && w > 0 && h > 0 && scale > 0 && [x, y, cx, cy].every(Number.isFinite)) viewports.push({ id: p.id, x, y, w, h, cx, cy, scale });
+    }
+    if (viewports.length) out.push({ id: o.id, name: o.name, viewports });
   }
   return out.length ? out : undefined;
 }
@@ -204,6 +230,7 @@ export function parseDocument(text: string): LoadResult {
     sheet: normalizeSheet(d.sheet),
     ...(readTitle(d.titleBlock) ? { titleBlock: readTitle(d.titleBlock) } : {}),
     ...(readViews(d.views) ? { views: readViews(d.views) } : {}),
+    ...(readLayouts(d.layouts) ? { layouts: readLayouts(d.layouts) } : {}),
   };
   return { doc, warnings };
 }

@@ -24,6 +24,7 @@ import { GUIDE_SECTIONS, GuideDialog } from "./GuideDialog";
 import { TemplateDialog } from "./TemplateDialog";
 import { browserRecent, type RecentFile } from "../state/recentFiles";
 import { shortcutText } from "../input/keymap";
+import { addLayout, removeLayout, useLayoutStore } from "../state/layouts";
 import { runCommand } from "../input/runCommand";
 
 const STANDARD_LABELS: [DraftingStandard, string][] = [
@@ -63,6 +64,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
   const [titleOpen, setTitleOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<number | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const layoutId = useLayoutStore((s) => s.activeId);
   const [recent, setRecent] = useState<RecentFile[]>([]);
   useEffect(() => {
     const open = () => setPlotOpen(true);
@@ -321,6 +323,14 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
       items: [
         { label: "Rulers & Drawing Size…", shortcut: sc("layout.sheet"), run: () => setSheetOpen(true) },
         { label: "Title Block…", shortcut: sc("layout.title"), run: () => setTitleOpen(true) },
+        { label: "New Layout", run: () => useLayoutStore.getState().setActive(addLayout().id) },
+        {
+          label: "Delete Layout",
+          disabled: !layoutId,
+          run: () => {
+            if (layoutId) removeLayout(layoutId);
+          },
+        },
         "-",
         ...UNITS.map(([u, label]) => ({ label, checked: ds.doc.units === u, run: () => ds.setUnits(u) })),
         "-",

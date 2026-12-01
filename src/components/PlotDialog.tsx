@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { PAPER_SIZES } from "../io/plot";
 import { SCALE_PRESETS } from "../state/layers";
 import { useDocumentStore } from "../state/useDocumentStore";
+import { activeLayout } from "../state/layouts";
 import { exportPdfFile, exportSvgFile, plotLayout } from "../state/fileCommands";
 import { MAX_SHEETS } from "../io/pdfPlotter";
 import { PagePreview } from "./PagePreview";
@@ -12,6 +13,7 @@ const KEY = "temaricad.plot.v1";
 
 export function PlotDialog({ onClose }: { onClose(): void }) {
   const activeScale = useDocumentStore((s) => s.doc.layers.find((l) => l.id === s.doc.activeLayerId)?.scale ?? 1);
+  const layoutName = useDocumentStore((s) => activeLayout(s.doc)?.name ?? "");
   const [o, setO] = useState(() => {
     const def = { paper: "letter", landscape: true, scale: activeScale, fit: false, monochrome: false, penByColor: false };
     try {
@@ -46,6 +48,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
           </div>
           <div className="flex w-[280px] shrink-0 flex-col gap-2">
           <b>Plot</b>
+          {layoutName && <p className="text-[11px]">Plotting {layoutName} as one sheet. Each viewport keeps its own scale, and the title block is included. The picture on the left is the model sheet.</p>}
           <label className="flex items-center justify-between">
             Paper
             <select className="mac-field w-[200px]" value={o.paper} onChange={(e) => set({ paper: e.target.value })}>
@@ -89,9 +92,11 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
           <b className="mt-1">Title block</b>
           <TitleFields compact />
           <p className="text-[11px] text-[#444]">
-            {info.error
-              ? info.error
-              : `${info.pages} sheet${info.pages === 1 ? "" : "s"}${o.fit ? ` at 1:${+info.scale.toFixed(2)}` : ""}${info.pages > 1 ? " (tiled, with sheet labels)" : ""}`}
+            {layoutName
+              ? "1 sheet"
+              : info.error
+                ? info.error
+                : `${info.pages} sheet${info.pages === 1 ? "" : "s"}${o.fit ? ` at 1:${+info.scale.toFixed(2)}` : ""}${info.pages > 1 ? " (tiled, with sheet labels)" : ""}`}
           </p>
           <div className="mt-2 flex justify-end gap-3">
             <button className="mac-btn" onClick={onClose}>
@@ -109,7 +114,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
             <button
               className="mac-btn"
               style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }}
-              disabled={!!info.error}
+              disabled={!layoutName && !!info.error}
               onClick={async () => {
                 onClose();
                 try {
