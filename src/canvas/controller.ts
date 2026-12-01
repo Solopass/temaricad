@@ -345,7 +345,10 @@ export class ViewportController {
       from,
       anchors: this.anchors,
       exclude: this.tool.snapExclude() as Set<Id> | undefined,
-      filter: (e) => e.kind !== "dimension" && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false,
+      filter: (e) => {
+        const layer = layers.get(e.layerId);
+        return e.kind !== "dimension" && !editing.has(e.id) && layer?.visible !== false && !layer?.frozen;
+      },
     });
     let res = wantsSnap ? snapped : null;
     const busy = this.tool.busy();

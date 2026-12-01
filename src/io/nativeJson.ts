@@ -209,7 +209,12 @@ export function parseDocument(text: string): LoadResult {
     layers.push({ id: "layer-1", name: "Layer 1", visible: true, locked: false, scale: 1 });
     warnings.push("The drawing had no layers; one was added.");
   }
-  for (const l of layers) if (!(l.scale > 0)) l.scale = 1;
+  for (const l of layers) {
+    if (!(l.scale > 0)) l.scale = 1;
+    if (typeof l.frozen !== "boolean") delete l.frozen;
+    if (typeof l.plot !== "boolean") delete l.plot;
+    if (!(typeof l.lineWeight === "number" && l.lineWeight > 0)) delete l.lineWeight;
+  }
   const layerIds = new Set(layers.map((l) => l.id));
   const entities = (Array.isArray(d.entities) ? d.entities : []).filter((e) => {
     if (e?.bufferOf) return false;

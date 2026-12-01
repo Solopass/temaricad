@@ -159,6 +159,9 @@ export function MethodsBar() {
           </>
         )}
         {tool === "fillet" && <LengthField label="Radius" value={settings.filletRadius} min={0} onChange={(v) => set("filletRadius", v)} />}
+        {tool === "lengthen" && method === "delta" && <LengthField label="Delta" value={settings.lengthenDelta} onChange={(v) => set("lengthenDelta", v)} />}
+        {tool === "lengthen" && method === "percent" && <LengthField label="Percent" kind="count" width={56} value={settings.lengthenPercent} min={1} onChange={(v) => set("lengthenPercent", v)} />}
+        {tool === "lengthen" && method === "total" && <LengthField label="Total" value={settings.lengthenTotal} min={0.1} onChange={(v) => set("lengthenTotal", v)} />}
         {tool === "match" &&
           (
             [

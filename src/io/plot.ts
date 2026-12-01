@@ -11,7 +11,7 @@ import { type Transform2D, apply, multiply } from "../kernel/transform";
 import type { TextAlign } from "../kernel/textMetrics";
 import type { BBox } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
-import { effectiveDash } from "../kernel/linetype";
+import { effectiveDash, effectivePen } from "../kernel/linetype";
 
 export type Mark =
   | { t: "stroke"; pts: Vec2[]; closed: boolean; /** paper mm */ pen: number; color: string; /** paper mm */ dash?: number[] }
@@ -49,7 +49,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
 
   for (const e of doc.entities) {
     const layer = layers.get(e.layerId);
-    if (layer && !layer.visible) continue;
+    if (layer && (!layer.visible || layer.frozen || layer.plot === false)) continue;
     if (e.kind === "guide") continue;
     const k = layer?.scale ?? 1;
     const ink = e.style?.color ?? layer?.color ?? "#000000";
@@ -74,7 +74,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
       marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, color: ink });
       continue;
     }
-    const pen = e.style?.penWeight ?? DEFAULT_PEN;
+    const pen = effectivePen(e.style?.penWeight, layer?.lineWeight, DEFAULT_PEN);
     const dashName = effectiveDash(e.style?.dash, layer?.dash);
     const dash = dashName !== "solid" ? PLOT_DASHES[dashName] : undefined;
     for (const p of primsOf(e, ctx)) {

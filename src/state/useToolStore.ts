@@ -29,7 +29,8 @@ export type ToolId =
   | "match"
   | "measure"
   | "hatch"
-  | "modify";
+  | "modify"
+  | "lengthen";
 
 export type TrimModeSetting = "both" | "first" | "none";
 
@@ -84,6 +85,12 @@ export interface ToolSettings {
   matchEndings?: boolean;
   matchFill?: boolean;
   matchLayer?: boolean;
+  /** Lengthen tool, millimetres added to the current length. */
+  lengthenDelta: number;
+  /** Lengthen tool, percent of the current length (200 doubles it). */
+  lengthenPercent: number;
+  /** Lengthen tool, the length the object should become. */
+  lengthenTotal: number;
 }
 
 export interface ToolState {
@@ -124,6 +131,7 @@ const DEFAULT_METHODS: Record<ToolId, string> = {
   measure: "distance",
   hatch: "region",
   modify: "move",
+  lengthen: "delta",
 };
 
 const DEFAULT_MODIFIERS: Modifiers = {
@@ -177,6 +185,9 @@ const DEFAULT_SETTINGS: ToolSettings = {
   startEnding: "",
   endEnding: "",
   selectFilter: "all",
+  lengthenDelta: 10,
+  lengthenPercent: 200,
+  lengthenTotal: 100,
 };
 
 const KEY = "temaricad.tools.v1";

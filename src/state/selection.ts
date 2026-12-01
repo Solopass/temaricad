@@ -6,6 +6,7 @@ export function canSelect(doc: CadDocument, e: Entity, opts: { allowLocked?: boo
   if (opts.filter && opts.filter !== "all" && e.kind !== opts.filter) return false;
   if (e.locked && !opts.allowLocked) return false;
   const layer = doc.layers.find((l) => l.id === e.layerId);
+  if (layer?.frozen) return false;
   return !layer || (layer.visible && !layer.locked);
 }
 
