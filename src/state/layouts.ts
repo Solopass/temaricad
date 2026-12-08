@@ -10,12 +10,17 @@ import { activeScale, normalizeSheet, paperMm } from "./sheetModel";
 
 interface LayoutState {
   activeId: string | null;
+  /** Viewport frame selected on the open layout. Not an undo step. */
+  selectedVpId: string | null;
   setActive(id: string | null): void;
+  setSelected(id: string | null): void;
 }
 
 export const useLayoutStore = create<LayoutState>((set) => ({
   activeId: null,
-  setActive: (activeId) => set({ activeId }),
+  selectedVpId: null,
+  setActive: (activeId) => set({ activeId, selectedVpId: null }),
+  setSelected: (selectedVpId) => set({ selectedVpId }),
 }));
 
 /** The layout tab that is open, or null while the drawing is in model space. */
