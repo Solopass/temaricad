@@ -3,11 +3,16 @@ import { useEffect, useState } from "react";
 import type { Layout } from "../kernel/types";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { addLayout, removeLayout, updateLayout, useLayoutStore } from "../state/layouts";
+import { addViewport, deleteViewport } from "../state/viewportEdit";
+import { normalizeSheet, paperMm } from "../state/sheetModel";
 
 export function LayoutTabs() {
   const layouts = useDocumentStore((s) => s.doc.layouts);
+  const doc = useDocumentStore((s) => s.doc);
   const activeId = useLayoutStore((s) => s.activeId);
+  const selectedVpId = useLayoutStore((s) => s.selectedVpId);
   const setActive = useLayoutStore((s) => s.setActive);
+  const setSelected = useLayoutStore((s) => s.setSelected);
   const [scalesFor, setScalesFor] = useState<string | null>(null);
   useEffect(() => {
     if (activeId && !layouts?.some((l) => l.id === activeId)) setActive(null);
@@ -38,11 +43,36 @@ export function LayoutTabs() {
       </button>
       {active && (
         <>
+          <button
+            className="mac-btn px-1.5 py-0 text-[11px] leading-[16px]"
+            title="Add a viewport"
+            onClick={() => {
+              const next = addViewport(active, paperMm(normalizeSheet(doc.sheet)));
+              updateLayout(next);
+              setSelected(next.viewports[next.viewports.length - 1].id);
+            }}
+          >
+            Add view
+          </button>
+          <button
+            className="mac-btn px-1.5 py-0 text-[11px] leading-[16px]"
+            title="Delete the selected viewport"
+            disabled={!selectedVpId || active.viewports.length < 2}
+            onClick={() => {
+              if (!selectedVpId) return;
+              const next = deleteViewport(active, selectedVpId);
+              if (!next) return;
+              updateLayout(next);
+              setSelected(null);
+            }}
+          >
+            Delete view
+          </button>
           <button className="mac-btn px-1.5 py-0 text-[11px] leading-[16px]" onClick={() => setScalesFor(active.id)}>
             Scales
           </button>
           <button className="mac-btn px-1.5 py-0 text-[11px] leading-[16px]" onClick={() => removeLayout(active.id)}>
-            Delete
+            Delete layout
           </button>
         </>
       )}
@@ -67,20 +97,21 @@ function Tab({ on, children, onClick, onDoubleClick }: { on: boolean; children: 
 /** Each viewport's scale, as model millimetres per paper millimetre. */
 function ViewportScales({ layout, onClose }: { layout: Layout; onClose(): void }) {
   const [scales, setScales] = useState(layout.viewports.map((v) => String(v.scale)));
+  const [locks, setLocks] = useState(layout.viewports.map((v) => !!v.locked));
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-24" onPointerDown={onClose}>
-      <div className="mac-frame flex w-[280px] flex-col gap-2 p-3" onPointerDown={(e) => e.stopPropagation()}>
-        <b>Viewport scales</b>
-        <p className="text-[11px]">Model millimetres per paper millimetre. A smaller number looks closer.</p>
+      <div className="mac-frame flex w-[320px] flex-col gap-2 p-3" onPointerDown={(e) => e.stopPropagation()}>
+        <b>Viewports</b>
+        <p className="text-[11px]">Scale is model millimetres per paper millimetre. A locked viewport cannot be moved or resized. Drag a border to move it, or a corner to resize it.</p>
         {layout.viewports.map((vp, i) => (
-          <label key={vp.id} className="flex items-center justify-between text-[12px]">
-            Viewport {i + 1}
-            <input
-              className="mac-field w-[90px]"
-              value={scales[i]}
-              onChange={(e) => setScales(scales.map((s, j) => (j === i ? e.target.value : s)))}
-            />
-          </label>
+          <div key={vp.id} className="flex items-center justify-between gap-2 text-[12px]">
+            <span>Viewport {i + 1}</span>
+            <label className="flex items-center gap-1">
+              <input type="checkbox" checked={locks[i]} onChange={(e) => setLocks(locks.map((v, j) => (j === i ? e.target.checked : v)))} />
+              Lock
+            </label>
+            <input className="mac-field w-[72px]" value={scales[i]} onChange={(e) => setScales(scales.map((s, j) => (j === i ? e.target.value : s)))} />
+          </div>
         ))}
         <div className="flex justify-end gap-2">
           <button className="mac-btn px-3" onClick={onClose}>
@@ -91,7 +122,11 @@ function ViewportScales({ layout, onClose }: { layout: Layout; onClose(): void }
             onClick={() => {
               updateLayout({
                 ...layout,
-                viewports: layout.viewports.map((vp, i) => ({ ...vp, scale: Math.max(1e-3, Number(scales[i]) || vp.scale) })),
+                viewports: layout.viewports.map((vp, i) => ({
+                  ...vp,
+                  scale: Math.max(1e-3, Number(scales[i]) || vp.scale),
+                  locked: locks[i] || undefined,
+                })),
               });
               onClose();
             }}

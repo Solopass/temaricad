@@ -311,6 +311,8 @@ export interface PaperViewport {
   cx: number;
   cy: number;
   scale: number;
+  /** A locked viewport stays put: it cannot be moved or resized. */
+  locked?: boolean;
 }
 
 /** One paper sheet with one or more viewports. The sheet size comes from the drawing's paper. */
