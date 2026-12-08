@@ -143,6 +143,15 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 - **Export DXF**: Writes AutoCAD R12/2000-compatible ASCII DXF with layers, ACI colours, linetypes, blocks, bulges, line endings, `HATCH` entities, and real `DIMENSION` entities.
 - **Open DXF**: Reads `LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `POLYLINE`, `ELLIPSE`, `SPLINE`, `XLINE`/`RAY`, `TEXT`/`MTEXT`, `INSERT`/`BLOCKS`, `HATCH`, and `DIMENSION`.
 
+### Tracing a Raster Image
+A blueprint photo, JPG, or PNG is a picture, not geometry. Trace it to DXF with openvector, then import that file.
+1. Install the CLI (Node.js 22.19 or later): `npm install openvector`.
+2. Trace the image. The output suffix selects the format: `npx openvector vectorize blueprint.jpg --output blueprint.dxf`.
+3. The default `--dxf-mode` is `dense-lines`. For smoother curves, add `--dxf-mode splines`. Splines are heavier but smoother.
+4. Import the DXF with `File ▸ Open…` (`Ctrl+O`).
+
+Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool and is not included with TemariCad.
+
 ### Sheet Setup, Title Block & Plotting (`Ctrl+P`)
 - **Rulers & Drawing Size (`Ctrl+Alt+R`)**: Configure paper size (Letter, Legal, Tabloid, ANSI C/D, A4–A1), orientation, multi-page sheet grid (`Pages across × up`), and ruler scale.
 - **Title Block (`Alt+Shift+B`)**: Set **Title**, **Drawn by**, **Date**, **Scale**, and **Sheet no.**—rendered live on the sheet and in PDF plots.
