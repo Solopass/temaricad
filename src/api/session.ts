@@ -34,7 +34,7 @@ export function buildIndex(doc: CadDocument): EntityIndex {
 
 let counter = 0;
 /** Unique, sortable entity id. */
-export const newId = (prefix = "e") => `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`;
+export const newId = (prefix = "e") => `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export const UNDO_LIMIT = 500;
 
@@ -116,7 +116,6 @@ export function loadDocument(s: SessionState, doc: CadDocument, dirty = false): 
     selection: new Set(),
     savedTop: dirty ? NEVER_SAVED : null,
   };
-  host().emit("fit");
   return changes;
 }
 
@@ -155,6 +154,7 @@ export class Session {
   }
   load(doc: CadDocument, opts: { dirty?: boolean } = {}) {
     this.apply(loadDocument(this.state, doc, opts.dirty));
+    host().emit("fit");
   }
   setSelection(ids: Iterable<Id>) {
     this.apply({ selection: new Set(ids) });
