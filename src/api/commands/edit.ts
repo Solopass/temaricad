@@ -12,7 +12,7 @@ import { joinChains } from "../../state/modify";
 import { addPatch, editPatch, removePatch, type Op } from "../../state/ops";
 import { copyEntities } from "../../state/arrange";
 import { makeSymbolPatch, placeSymbolPatch } from "../../state/symbols";
-import { CommandError, angleArg, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register } from "../registry";
+import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId, type SessionLike } from "../session";
 
 const IDS = { description: "An entity id or a list of ids." };
@@ -180,6 +180,7 @@ register({
   run(s, a) {
     const ents = editableEntities(s, a.ids);
     const tol = a.tolerance === undefined ? 0.5 : lengthArg(a.tolerance, u(s), "tolerance");
+    if (tol < 0) throw new CommandError("bad_args", '"tolerance" cannot be negative.', { argument: "tolerance" });
     const joined = joinChains(ents, tol);
     if (!joined) throw new CommandError("no_result", "Nothing to join: no two of those entities meet end to end.");
     const remove = removePatch(s.doc, "Join", joined.remove.map((e) => e.id));
@@ -278,10 +279,11 @@ register({
       else if (type === "vertical") lp = { x: Math.max(p1.x, p2.x) + off, y: mid.y };
       else lp = { x: mid.x - ((p2.y - p1.y) / len) * off, y: mid.y + ((p2.x - p1.x) / len) * off };
     }
-    const id = a.id === undefined ? newId() : String(a.id);
+    if (a.id !== undefined && (typeof a.id !== "string" || !a.id)) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
+    const id = a.id === undefined ? newId() : (a.id as string);
     if (s.doc.entities.some((e) => e.id === id)) throw new CommandError("bad_args", `An entity with id "${id}" already exists.`, { id });
     const layer = a.layer === undefined ? s.doc.layers.find((l) => l.id === s.doc.activeLayerId)! : layerByRef(s, a.layer);
-    if (layer.locked) throw new CommandError("locked", `Layer "${layer.name}" is locked.`, { layer: layer.id });
+    assertLayerWritable(layer);
     const dim: DimensionEntity = { id, layerId: layer.id, kind: "dimension", dimType: type, points: [p1, p2], refs: refsFor(s, a.attach, [p1, p2]), linePoint: lp, ...(typeof a.text === "string" ? { textOverride: a.text } : {}) };
     s.commit(addPatch(s.doc, "Dimension", [dim]));
     return { created: [id] };
@@ -319,12 +321,14 @@ register({
   args: { type: "object", properties: { symbol: { type: "string", description: "Symbol id or name." }, at: POINT, scale: { type: "number", exclusiveMinimum: 0 }, rotationDeg: { type: "number" }, id: { type: "string" }, layer: { type: "string" } }, required: ["symbol", "at"], additionalProperties: false },
   run(s, a) {
     const layer = a.layer === undefined ? s.doc.layers.find((l) => l.id === s.doc.activeLayerId)! : layerByRef(s, a.layer);
-    if (layer.locked) throw new CommandError("locked", `Layer "${layer.name}" is locked.`, { layer: layer.id });
-    const k = a.scale === undefined ? 1 : Number(a.scale);
-    if (!(k > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
+    assertLayerWritable(layer);
+    const k = a.scale === undefined ? 1 : typeof a.scale === "number" ? a.scale : NaN;
+    if (!(Number.isFinite(k) && k > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
+    const rot = a.rotationDeg === undefined ? 0 : typeof a.rotationDeg === "number" ? a.rotationDeg : NaN;
+    if (!Number.isFinite(rot)) throw new CommandError("bad_args", '"rotationDeg" must be a finite number.', { argument: "rotationDeg" });
     if (a.id !== undefined && (typeof a.id !== "string" || !a.id)) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
     if (typeof a.id === "string" && s.doc.entities.some((e) => e.id === a.id)) throw new CommandError("bad_args", `An entity with id "${a.id}" already exists.`, { id: a.id });
-    const patch = placeSymbolPatch(s.doc, symbolRef(s, a.symbol), pointArg(a.at, u(s), "at"), k, a.rotationDeg === undefined ? 0 : Number(a.rotationDeg), null, layer.id, typeof a.id === "string" ? a.id : undefined);
+    const patch = placeSymbolPatch(s.doc, symbolRef(s, a.symbol), pointArg(a.at, u(s), "at"), k, rot, null, layer.id, typeof a.id === "string" ? a.id : undefined);
     if (!patch) throw new CommandError("not_found", `No symbol "${String(a.symbol)}".`, { symbol: a.symbol });
     s.commit(patch);
     const inst = patch.ops.find((o): o is Extract<Op, { op: "add" }> => o.op === "add");

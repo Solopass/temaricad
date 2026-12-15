@@ -168,6 +168,7 @@ register({
   mutates: true,
   args: { type: "object", properties: { text: { type: "string" }, units: { type: "string" } }, required: ["text"], additionalProperties: false },
   run(s, a) {
+    if (a.units !== undefined && !["architectural", "engineering", "inches", "feet", "mm", "cm", "m"].includes(String(a.units))) throw new CommandError("bad_args", `Unknown units "${String(a.units)}".`, { argument: "units" });
     const r = importDxf(String(a.text), a.units ? { units: a.units as CadDocument["units"] } : {});
     s.load(r.doc);
     return { imported: r.counts, warnings: r.warnings, entityCount: r.doc.entities.length };
