@@ -109,11 +109,19 @@ register({
 
 register({
   name: "render",
-  summary: "Draw the drawing to SVG so it can be looked at (same as export.svg). PNG is not available yet.",
+  summary: "Draw the drawing so it can be looked at: SVG by default, or PNG with as=png (CLI and MCP only).",
   mutates: false,
-  args: { type: "object", properties: { scale: { type: "number" }, layout: { type: "string" }, monochrome: { type: "boolean" }, margin: { type: "number" } }, additionalProperties: false },
+  args: { type: "object", properties: { as: { enum: ["svg", "png"] }, width: { type: "integer", description: "PNG pixels wide." }, scale: { type: "number" }, layout: { type: "string" }, monochrome: { type: "boolean" }, margin: { type: "number" } }, additionalProperties: false },
   run: (s, a) => {
-    return getCommand("export.svg")!.run(s, a);
+    const { as: format, ...rest } = a;
+    if (format === undefined || format === "svg") {
+      const { width: _w, ...svgArgs } = rest;
+      return getCommand("export.svg")!.run(s, svgArgs);
+    }
+    if (format !== "png") throw new CommandError("bad_args", '"as" must be svg or png.', { argument: "as" });
+    const png = getCommand("export.png");
+    if (!png) throw new CommandError("unknown_command", "PNG output is only available from the command line (tcad render --as png).");
+    return png.run(s, rest);
   },
 });
 

@@ -7,7 +7,7 @@ Spec and data model: `ARCHITECTURE.md`.
 - `bun install`
 - `bun test`: kernel test suites in `test/`
 - `bun run typecheck`
-- `bun run dev`: web UI at http://127.0.0.1:5183 (browser-pane preview config `temaricad` in `D:\Workspace\.claude\launch.json`)
+- `bun run dev`: web UI at http://127.0.0.1:5183
 - `bun run tauri dev`: desktop window (first Rust build takes about a minute)
 - Web version: every push to `main` runs the tests, builds and deploys to GitHub Pages
   (`.github/workflows/pages.yml`; the build uses relative asset paths so it works under `/temaricad/`).
@@ -94,8 +94,8 @@ Waiting on the owner's reference copy of the original program to match the look 
 New keys (M4): Y symbol. (M3:) W wall, M dimension, T trim, X extend, K split, O offset, I fillet, H chamfer, Ctrl+D duplicate.
 Dev hook: `window.__stores.doc` / `.tool` and `window.__cad` (use these from the console; `import()` can load a second copy).
 
-Known gaps: splines can't be trimmed/split/offset yet; ellipse offset unsupported; 3+ walls meeting at one point are
-left unmitred; extend works on lines, arcs and straight polyline ends; fillet of two arcs picks the minor fillet arc.
+Known gaps: extend works on lines, arcs and straight polyline ends; fillet of two arcs picks the minor fillet arc.
+(Spline trim/split/offset, ellipse offset and 3+ wall junctions are done; see the design notes.)
 
 Design notes (as built):
 
@@ -231,3 +231,21 @@ Checked against Claris CAD 2.0v3. Still open, on purpose or still out of reach:
 - Spline trim, split and offset, and ellipse offset, follow the curve with an interpolated spline. They are not an exact NURBS split.
 - Hatch lines are not written to DXF. Symbol editing is explode-and-remake. The menu bar stays inside the window so a native macOS menu would not fire the same shortcuts twice.
 - A few Claris keys are remapped because the browser owns them (view source, address bar, reload, tab switching). The shortcut panel lists the keys that are actually bound.
+
+## Agent CLI (`tcad`)
+
+Status as of 2026-12-15. One command registry (`src/api/`) serves the in-app command line, the CLI, a live bridge and an MCP server. See README.md for usage.
+
+- [x] Headless session, injectable host (prompt/confirm/events), registry with a JSON envelope and stable error codes
+- [x] File mode: new, every command, `batch` (all-or-nothing), `--dry-run`, `schema`/`help`, SVG/DXF/PDF/PNG export, DXF import
+- [x] Live mode through the dev server (browser and `tauri dev`), loopback + token; `tcad mcp --file|--live`
+- [x] Draw, modify, layers, symbols, openings, dimensions, arrays, booleans, offset/trim/extend/fillet/chamfer
+
+Not done:
+
+- Live bridge in installed (non-dev) Tauri builds: needs a Rust listener in `src-tauri`.
+- `undo` across separate CLI runs (a `.tcad.journal` sidecar); `export.png` over `--live`.
+- Commands for text, spline, guide, group/ungroup, explode, hatch, layouts and viewports, and `tag` on entities.
+- Regions with holes: Subtract that leaves a hole yields two closed polylines, so hatch fills the hole too.
+- `window.prompt`/`confirm`/`alert` remain in `src/components`, `src/canvas`, `src/tools` (about 14 places); WKWebView does not support `prompt`. Replace with the app's `Dialog`.
+- Real icons, code signing, macOS build.
