@@ -34,6 +34,8 @@ bun run tcad schema            # every command with its JSON Schema
 - One JSON object per command on stdout; exit codes 0 ok, 1 command error, 2 bad usage, 3 file error.
 - Bare numbers are millimetres; write units to get others (`12'-6"`, `3 m`). Angles are degrees.
 - `batch` reads JSON Lines (`{"command": "...", "args": {...}}`) from stdin and applies all of them or none. `--dry-run` reports the change without writing.
+- **Live mode:** with the app running from the dev server (`bun run dev` or `bun run tauri dev`), add `--live` to drive the open window instead of a file, e.g. `bun run tcad draw.circle --live --center 0,0 --r 500`. Changes appear in the window and are undoable there. The dev server writes `.tcad-bridge.json` (URL and a random token, git-ignored) on loopback only; set `TCAD_BRIDGE=0` to turn the bridge off. Installed (non-dev) builds don't have it yet.
+- **MCP:** `bun run tcad mcp --file plan.tcad` or `bun run tcad mcp --live` serves every command as an MCP tool over stdio (draw.line becomes `draw_line`, plus `batch`).
 - PNG output is not available yet; `render` and `export.svg` write SVG.
 
 ## More

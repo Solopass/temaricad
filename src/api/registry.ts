@@ -10,7 +10,7 @@ import type { SessionLike } from "./session";
 
 export type JsonSchema = Record<string, unknown>;
 
-export type ErrorCode = "bad_args" | "not_found" | "locked" | "no_result" | "unknown_command";
+export type ErrorCode = "bad_args" | "not_found" | "locked" | "no_result" | "unknown_command" | "no_app" | "timeout" | "batch_failed" | "internal";
 
 export class CommandError extends Error {
   constructor(
@@ -62,14 +62,15 @@ const emptyChange = (): Changed => ({ added: 0, removed: 0, replaced: 0 });
 export function execute(session: SessionLike, name: string, args: Record<string, unknown> = {}): Envelope {
   const cmd = commands.get(name);
   if (!cmd) return { ok: false, command: name, error: { code: "unknown_command", message: `No command named "${name}".` } };
-  const before = session.state.undoStack.at(-1);
+  const before = new Set(session.state.undoStack);
   try {
     checkArgs(cmd, args);
     const data = cmd.run(session, args);
     const changed = emptyChange();
     // A command that commits pushes exactly one patch (an undo step); count its ops.
-    if (session.state.undoStack.at(-1) !== before) {
-      for (const o of session.state.undoStack.at(-1)!.ops) {
+    const top = session.state.undoStack.at(-1);
+    if (top && !before.has(top)) {
+      for (const o of top.ops) {
         if (o.op === "add") changed.added++;
         else if (o.op === "remove") changed.removed++;
         else if (o.op === "replace") changed.replaced++;
@@ -78,7 +79,7 @@ export function execute(session: SessionLike, name: string, args: Record<string,
     return { ok: true, command: name, data, changed, warnings: [], doc: { revision: session.state.version } };
   } catch (e) {
     if (e instanceof CommandError) return { ok: false, command: name, error: { code: e.code, message: e.message, details: e.details } };
-    throw e;
+    return { ok: false, command: name, error: { code: "internal", message: `Unexpected error: ${e instanceof Error ? e.message : String(e)}` } };
   }
 }
 

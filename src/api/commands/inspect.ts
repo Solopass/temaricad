@@ -4,6 +4,7 @@ import { entityAreaAndPerimeter } from "../../kernel/regionOps";
 import { formatArea } from "../../kernel/units";
 import type { BBox, Entity } from "../../kernel/types";
 import { dist } from "../../kernel/vec";
+import { host } from "../host";
 import { CommandError, entityById, idsArg, lengthOut, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
 
@@ -134,5 +135,16 @@ register({
       return { distance: lengthOut(dist(p, q), u), angleDeg: (Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI };
     }
     throw new CommandError("bad_args", 'Give either "id" or both "from" and "to".');
+  },
+});
+
+register({
+  name: "view.fit",
+  summary: "Frame the whole drawing in the app window. Has no effect in file mode.",
+  mutates: false,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run() {
+    host().emit("fit");
+    return { requested: true };
   },
 });

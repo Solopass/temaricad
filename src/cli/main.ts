@@ -1,8 +1,25 @@
 #!/usr/bin/env bun
-// Entry point: `bun src/cli/main.ts <command> ...` (see run.ts).
-import { run } from "./run";
+// Entry point: `bun src/cli/main.ts <command> ...` (see run.ts, live.ts, mcp.ts).
+import { liveTarget, fileTarget, serveStdio } from "./mcp";
+import { parseArgv, run, runLive } from "./run";
 
-const r = run(process.argv.slice(2));
-process.stdout.write(r.stdout);
-if (r.stderr) process.stderr.write(r.stderr);
-process.exit(r.code);
+const argv = process.argv.slice(2);
+
+async function main(): Promise<number> {
+  const p = parseArgv(argv);
+  if (p.positionals[0] === "mcp") {
+    const file = typeof p.flags.file === "string" ? p.flags.file : undefined;
+    if (!file && p.flags.live !== true && p.reserved.live !== true) {
+      process.stderr.write("Usage: tcad mcp --file plan.tcad | tcad mcp --live\n");
+      return 2;
+    }
+    await serveStdio(file ? fileTarget(file) : liveTarget({ bridge: typeof p.reserved.bridge === "string" ? p.reserved.bridge : undefined }));
+    return 0;
+  }
+  const r = p.reserved.live === true ? await runLive(argv) : run(argv);
+  process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  return r.code;
+}
+
+process.exit(await main());

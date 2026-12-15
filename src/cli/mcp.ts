@@ -1,0 +1,126 @@
+// `tcad mcp`: every registry command as an MCP tool over stdio.
+//   tcad mcp --file plan.tcad     edit a drawing file (each call loads and saves it)
+//   tcad mcp --live               drive the open app window
+// Newline-delimited JSON-RPC 2.0, written by hand: initialize, tools/list, tools/call.
+import { describeCommands } from "../api/commands";
+import type { Envelope } from "../api/registry";
+import { run, runLive } from "./run";
+
+export interface McpTarget {
+  /** Run one command or a batch and return the envelope's JSON text and whether it succeeded. */
+  call(command: string, args: Record<string, unknown>): Promise<{ text: string; ok: boolean }>;
+  batch(steps: { command: string; args?: Record<string, unknown> }[]): Promise<{ text: string; ok: boolean }>;
+}
+
+const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const toolName = (command: string) => command.replace(/\./g, "_");
+
+export function fileTarget(file: string): McpTarget {
+  const wrap = (r: { stdout: string; code: number }) => ({ text: r.stdout.trim(), ok: r.code === 0 });
+  return {
+    call: async (command, args) => wrap(run([command, file, "--args", JSON.stringify(args)])),
+    batch: async (steps) => wrap(run(["batch", file], { stdin: () => steps.map((s) => JSON.stringify(s)).join("\n") })),
+  };
+}
+
+export function liveTarget(opts: { cwd?: string; bridge?: string } = {}): McpTarget {
+  const extra = opts.bridge ? ["--bridge", opts.bridge] : [];
+  const wrap = (r: { stdout: string; code: number }) => ({ text: r.stdout.trim(), ok: r.code === 0 });
+  return {
+    call: async (command, args) => wrap(await runLive([command, "--live", "--args", JSON.stringify(args), ...extra], { cwd: opts.cwd })),
+    batch: async (steps) => wrap(await runLive(["batch", "--live", ...extra], { cwd: opts.cwd, stdin: () => steps.map((s) => JSON.stringify(s)).join("\n") })),
+  };
+}
+
+export function tools() {
+  const list = describeCommands().map((c) => ({
+    name: toolName(c.name),
+    description: `${c.summary}${c.mutates ? "" : " (read-only)"}`,
+    inputSchema: c.args,
+  }));
+  list.push({
+    name: "batch",
+    description: "Run several commands all-or-nothing: if any step fails, nothing is changed.",
+    inputSchema: {
+      type: "object",
+      properties: { steps: { type: "array", items: { type: "object", properties: { command: { type: "string", description: "Command name, e.g. draw.line" }, args: { type: "object" } }, required: ["command"] } } },
+      required: ["steps"],
+      additionalProperties: false,
+    },
+  } as never);
+  return list;
+}
+
+type Json = Record<string, unknown>;
+const ok = (id: unknown, result: unknown) => ({ jsonrpc: "2.0", id, result });
+const err = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
+
+/** Answer one JSON-RPC message; null for notifications. */
+export async function handleMessage(msg: Json, target: McpTarget): Promise<Json | null> {
+  const { id, method } = msg as { id?: unknown; method?: string };
+  if (id === undefined) return null; // notification (initialized, cancelled, ...)
+  const params = (msg.params ?? {}) as Json;
+  switch (method) {
+    case "initialize": {
+      const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : SUPPORTED[0];
+      return ok(id, {
+        protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
+        capabilities: { tools: {} },
+        serverInfo: { name: "tcad", version: "0.1.0" },
+        instructions: "Draw and edit TemariCad drawings. Lengths are millimetres unless written with units (12'-6\"). Angles are degrees. Every command returns a JSON envelope with ok, data, changed and error.",
+      });
+    }
+    case "ping":
+      return ok(id, {});
+    case "tools/list":
+      return ok(id, { tools: tools() });
+    case "tools/call": {
+      const name = String(params.name ?? "");
+      const args = (params.arguments ?? {}) as Record<string, unknown>;
+      let r: { text: string; ok: boolean };
+      if (name === "batch") {
+        if (!Array.isArray(args.steps)) return err(id, -32602, '"steps" must be a list.');
+        r = await target.batch(args.steps as { command: string; args?: Record<string, unknown> }[]);
+      } else {
+        const cmd = describeCommands().find((c) => toolName(c.name) === name);
+        if (!cmd) return err(id, -32602, `Unknown tool "${name}".`);
+        r = await target.call(cmd.name, args);
+      }
+      return ok(id, { content: [{ type: "text", text: r.text }], isError: !r.ok });
+    }
+    default:
+      return err(id, -32601, `Method not found: ${method}`);
+  }
+}
+
+/** Read newline-delimited JSON-RPC from stdin until it closes. */
+export async function serveStdio(target: McpTarget) {
+  let buf = "";
+  const pending: Promise<void>[] = [];
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) {
+    buf += chunk as string;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      pending.push(
+        (async () => {
+          let msg: Json;
+          try {
+            msg = JSON.parse(line) as Json;
+          } catch {
+            process.stdout.write(JSON.stringify(err(null, -32700, "Parse error")) + "\n");
+            return;
+          }
+          const out = await handleMessage(msg, target);
+          if (out) process.stdout.write(JSON.stringify(out) + "\n");
+        })(),
+      );
+    }
+  }
+  await Promise.all(pending);
+}
+
+export type { Envelope };
