@@ -14,7 +14,7 @@ export function TemplateDialog({ onClose }: { onClose(): void }) {
                 <button
                   className="w-full border border-black px-2 py-1.5 text-left hover:bg-black hover:text-white"
                   onClick={() => {
-                    if (startFromTemplate(t.id)) onClose();
+                    void startFromTemplate(t.id).then((ok) => ok && onClose());
                   }}
                 >
                   <span className="block font-bold">{t.label}</span>

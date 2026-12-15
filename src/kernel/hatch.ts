@@ -173,14 +173,18 @@ export function fillRings(e: Entity, ctx?: PrimContext): Vec2[][] | null {
     default:
       return null;
   }
-  const prims = primsOf(e, ctx);
+  // A polyline's holes are separate rings; the outline alone is traced here.
+  const outer = e.kind === "polyline" && e.holes ? { ...e, holes: undefined } : e;
+  const prims = primsOf(outer, ctx);
   const ring: Vec2[] = [];
   for (const p of prims) {
     const { pts } = flattenPrim(p, Math.max(1e-6, sizeOf(prims) * 1e-3));
     for (const q of pts) if (!ring.length || dist(ring[ring.length - 1], q) > 1e-12) ring.push(q);
   }
   if (ring.length > 2 && dist(ring[0], ring[ring.length - 1]) < 1e-9) ring.pop();
-  return ring.length >= 3 ? [ring] : null;
+  if (ring.length < 3) return null;
+  const holes = e.kind === "polyline" ? (e.holes ?? []).filter((h) => h.length >= 3) : [];
+  return [ring, ...holes];
 }
 
 /** Extent of the outline (not its distance from the origin), for the flattening tolerance. */

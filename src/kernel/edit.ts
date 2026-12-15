@@ -13,6 +13,7 @@ export function translateEntity(e: Entity, d: Vec2): Entity {
     case "wall":
       return { ...e, a: mv(e.a, d), b: mv(e.b, d) };
     case "polyline":
+      return { ...e, points: e.points.map((p) => mv(p, d)), ...(e.holes ? { holes: e.holes.map((h) => h.map((p) => mv(p, d))) } : {}) };
     case "polygon":
     case "spline":
       return { ...e, points: e.points.map((p) => mv(p, d)) };
@@ -69,7 +70,12 @@ export function transformEntity(e: Entity, T: Transform2D): Entity {
         openings: e.openings?.map((o) => ({ ...o, at: o.at * s, width: o.width * s, ...(mirror ? { swingFlip: !o.swingFlip } : {}) })),
       };
     case "polyline":
-      return { ...e, points: e.points.map(m), bulges: mirror && e.bulges ? e.bulges.map((b) => -b) : e.bulges };
+      return {
+        ...e,
+        points: e.points.map(m),
+        bulges: mirror && e.bulges ? e.bulges.map((b) => -b) : e.bulges,
+        ...(e.holes ? { holes: e.holes.map((h) => h.map(m)) } : {}),
+      };
     case "polygon":
     case "spline":
       return { ...e, points: e.points.map(m) };

@@ -2,10 +2,10 @@
 // dialogs and window events; the CLI and tests answer with arguments or nothing.
 // State code calls these instead of touching `window` directly.
 export interface Host {
-  /** Ask for a line of text. null = cancelled. */
-  prompt(message: string, initial?: string): string | null;
+  /** Ask for a line of text. null = cancelled. The app answers later (a dialog); the CLI and tests answer at once. */
+  prompt(message: string, initial?: string): string | null | Promise<string | null>;
   /** Ask yes/no. */
-  confirm(message: string): boolean;
+  confirm(message: string): boolean | Promise<boolean>;
   /** Tell the view something happened (e.g. "fit" after a drawing loads). */
   emit(event: "fit" | "fit-sheet"): void;
 }

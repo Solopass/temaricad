@@ -121,7 +121,7 @@ export function explodeChild(
     case "spline":
       return [{ ...child, id, layerId, points: child.points.map(m) }];
     case "polyline":
-      if (!child.bulges?.some((b) => b !== 0)) return [{ ...child, id, layerId, points: child.points.map(m) }];
+      if (!child.bulges?.some((b) => b !== 0)) return [{ ...child, id, layerId, points: child.points.map(m), ...(child.holes ? { holes: child.holes.map((h) => h.map(m)) } : {}) }];
       break;
     case "circle":
       return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx: child.r * Math.abs(sx), ry: child.r * Math.abs(sy), rotation: rot }];

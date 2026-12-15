@@ -35,6 +35,15 @@
     ],
     "android": {
       "debugApplicationIdSuffix": ".debug"
+    },
+    "category": "GraphicsAndDesign",
+    "shortDescription": "2D CAD for drafting",
+    "longDescription": "TemariCad is a 2D CAD app for architectural and mechanical drafting, with an agent-friendly command line.",
+    "copyright": "Copyright (c) JC",
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "hardenedRuntime": true,
+      "signingIdentity": null
     }
   }
 }

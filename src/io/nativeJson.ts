@@ -128,6 +128,7 @@ function entityOk(e: Entity): boolean {
     case "polyline":
       def("closed", false);
       if (e.bulges !== undefined && !(Array.isArray(e.bulges) && e.bulges.every(isNum))) delete any.bulges;
+      if (e.holes !== undefined && !(Array.isArray(e.holes) && e.closed && e.holes.every((h) => isPts(h, 3)))) delete any.holes;
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":
       return isPts(e.points, 3);

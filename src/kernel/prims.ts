@@ -706,8 +706,11 @@ export function toPrims(e: Entity, ctx?: PrimContext, depth = 0): Prim[] {
       return [];
     case "line":
       return [{ t: "seg", a: e.a, b: e.b }];
-    case "polyline":
-      return polySegs(e.points, e.closed, e.bulges);
+    case "polyline": {
+      const out = polySegs(e.points, e.closed, e.bulges);
+      if (e.closed && e.holes) for (const h of e.holes) if (h.length >= 3) out.push(...polySegs(h, true));
+      return out;
+    }
     case "polygon":
       return polySegs(e.points, true);
     case "doubleLine":

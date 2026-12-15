@@ -26,6 +26,7 @@ import { browserRecent, type RecentFile } from "../state/recentFiles";
 import { shortcutText } from "../input/keymap";
 import { addLayout, removeLayout, useLayoutStore } from "../state/layouts";
 import { runCommand } from "../input/runCommand";
+import { askText } from "../state/dialogs";
 
 const STANDARD_LABELS: [DraftingStandard, string][] = [
   ["ANSI", "ANSI Y14.5"],
@@ -208,8 +209,9 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           run: () => {
             const v = viewportRef.current?.currentView();
             if (!v) return;
-            const name = window.prompt("View name", `View ${(ds.doc.views?.length ?? 0) + 1}`);
-            if (name?.trim()) ds.saveView({ id: `v-${Date.now().toString(36)}`, name: name.trim(), ...v });
+            void askText("View name", `View ${(ds.doc.views?.length ?? 0) + 1}`).then((name) => {
+              if (name?.trim()) ds.saveView({ id: `v-${Date.now().toString(36)}`, name: name.trim(), ...v });
+            });
           },
         },
         ...(ds.doc.views ?? []).map((v) => ({ label: `View: ${v.name}`, run: () => viewportRef.current?.restoreView(v) })),
@@ -313,8 +315,9 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
             shortcut: sc("arrange.symbol"),
             disabled: none,
             run: () => {
-              const name = prompt("Symbol name", `Symbol ${ds.doc.symbols.length + 1}`);
-              if (name) makeSymbol(name);
+              void askText("Symbol name", `Symbol ${ds.doc.symbols.length + 1}`).then((name) => {
+                if (name) makeSymbol(name);
+              });
             },
           },
           { label: "Explode Symbol", shortcut: sc("arrange.explode"), disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "symbol"), run: explodeSelection },

@@ -1,8 +1,8 @@
 [package]
 name = "app"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "TemariCad: 2D CAD for drafting"
+authors = ["JC"]
 license = ""
 repository = ""
 edition = "2024"

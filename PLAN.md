@@ -240,12 +240,12 @@ Status as of 2026-12-15. One command registry (`src/api/`) serves the in-app com
 - [x] File mode: new, every command, `batch` (all-or-nothing), `--dry-run`, `schema`/`help`, SVG/DXF/PDF/PNG export, DXF import
 - [x] Live mode through the dev server (browser and `tauri dev`), loopback + token; `tcad mcp --file|--live`
 - [x] Draw, modify, layers, symbols, openings, dimensions, arrays, booleans, offset/trim/extend/fillet/chamfer
+- [x] Regions with holes: a closed polyline can carry `holes`; Subtract leaves one shape with a hole, boundary hatch cuts out islands, and area/perimeter/DXF account for them. Offset/trim/fillet/vertex editing still work on the outline only.
+- [x] The browser `prompt`/`confirm`/`alert` calls are replaced by in-app dialogs (`src/state/dialogs.ts`, `AppDialogs`); `src/main.tsx` points the host at them.
+- [x] Real icons (`src-tauri/icons`, from a 1024 px master), macOS bundle config, and `.github/workflows/release-macos.yml`. Signing and notarization need JC's Apple Developer secrets (listed at the top of the workflow); without them the build is unsigned.
 
 Not done:
 
 - Live bridge in installed (non-dev) Tauri builds: needs a Rust listener in `src-tauri`.
 - `undo` across separate CLI runs (a `.tcad.journal` sidecar); `export.png` over `--live`.
 - Commands for text, spline, guide, group/ungroup, explode, hatch, layouts and viewports, and `tag` on entities.
-- Regions with holes: Subtract that leaves a hole yields two closed polylines, so hatch fills the hole too.
-- `window.prompt`/`confirm`/`alert` remain in `src/components`, `src/canvas`, `src/tools` (about 14 places); WKWebView does not support `prompt`. Replace with the app's `Dialog`.
-- Real icons, code signing, macOS build.

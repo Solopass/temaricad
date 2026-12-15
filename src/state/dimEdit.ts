@@ -13,11 +13,11 @@ const selectedDims = (): DimensionEntity[] => {
 };
 
 /** Prompt for one dimension, or for every selected dimension when none is passed. Blank restores the measured value. */
-export function editDimensionText(only?: DimensionEntity) {
+export async function editDimensionText(only?: DimensionEntity) {
   const dims = only ? [only] : selectedDims();
   if (!dims.length) return;
   const current = dims.length === 1 ? (dims[0].textOverride ?? "") : "";
-  const text = host().prompt("Dimension text. Leave blank for the measured value. <> stands for the measurement.", current);
+  const text = await host().prompt("Dimension text. Leave blank for the measured value. <> stands for the measurement.", current);
   if (text === null) return;
   const pairs = dims.map((d) => [d, { ...d, textOverride: text }] as [Entity, Entity]);
   store().commit(replacePatch(text === "" ? "Clear Dimension Text" : "Dimension Text", pairs));

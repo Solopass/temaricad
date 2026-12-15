@@ -75,6 +75,34 @@ export function entityToRing(e: Entity, ctx?: PrimContext, tol = 0.25): Vec2[] |
   return ring;
 }
 
+/** Outline of a closed entity plus any holes cut in it, as rings for the polygon booleans (null if open). */
+export function entityToRings(e: Entity, ctx?: PrimContext, tol = 0.25): Vec2[][] | null {
+  const outer = entityToRing(e.kind === "polyline" && e.holes ? { ...e, holes: undefined } : e, ctx, tol);
+  if (!outer) return null;
+  const holes = e.kind === "polyline" ? (e.holes ?? []).map((h) => cleanRing(h)).filter((h) => h.length >= 3) : [];
+  return [outer, ...holes];
+}
+
+/**
+ * Sort boolean-result loops into solid outlines and the holes inside them.
+ * Each hole goes to the smallest outline that contains it; a loop that is a hole
+ * of nothing becomes an outline of its own. Loops that nest inside a hole come out
+ * as separate shapes.
+ */
+export function groupLoops(loops: Vec2[][]): { outer: Vec2[]; holes: Vec2[][] }[] {
+  const solids = loops.filter((l) => ringArea(l) > 0).map((l) => ({ outer: l, holes: [] as Vec2[][], area: ringArea(l) }));
+  for (const l of loops) {
+    if (ringArea(l) > 0) continue;
+    // A vertex can sit on the outline's own edge; test a point just inside the hole instead.
+    const probe = interiorPoint([...l].reverse());
+    let home: (typeof solids)[number] | null = null;
+    for (const s of solids) if (pointInRing(probe, s.outer) && (!home || s.area < home.area)) home = s;
+    if (home) home.holes.push(l);
+    else solids.push({ outer: [...l].reverse(), holes: [], area: -ringArea(l) });
+  }
+  return solids.map(({ outer, holes }) => ({ outer, holes }));
+}
+
 /** Area and perimeter of a closed entity (null for open/non-area entities). */
 export function entityAreaAndPerimeter(e: Entity, ctx?: PrimContext): { area: number; perimeter: number } | null {
   if (e.kind === "circle") return { area: Math.PI * e.r * e.r, perimeter: 2 * Math.PI * e.r };
@@ -84,9 +112,16 @@ export function entityAreaAndPerimeter(e: Entity, ctx?: PrimContext): { area: nu
     const perim = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
     return { area: Math.PI * a * b, perimeter: perim };
   }
-  const ring = entityToRing(e, ctx, 0.05);
-  if (!ring) return null;
-  return { area: Math.abs(ringArea(ring)), perimeter: ringPerimeter(ring, true) };
+  const rings = entityToRings(e, ctx, 0.05);
+  if (!rings) return null;
+  // Holes take their area out of the outline and add their edges to the perimeter.
+  let area = Math.abs(ringArea(rings[0]));
+  let perimeter = ringPerimeter(rings[0], true);
+  for (const h of rings.slice(1)) {
+    area -= Math.abs(ringArea(h));
+    perimeter += ringPerimeter(h, true);
+  }
+  return { area, perimeter };
 }
 
 // ------------------------------------------------ planar segment arrangement
@@ -286,14 +321,30 @@ export function booleanPolygons(ringsA: Vec2[][], ringsB: Vec2[][], op: BooleanO
   if (!segs.length) return [];
   const arr = buildArrangement(segs, true);
   const keptEdges = new Set<number>();
-  for (const f of arr.faces) {
-    const pts = f.map((eid) => arr.verts[arr.edges[eid].u]);
-    if (ringArea(pts) <= 1e-6) continue;
-    const pt = interiorPoint(pts);
+  const keepAt = (pt: Vec2) => {
     const inA = pointInRings(pt, ringsA);
     const inB = pointInRings(pt, ringsB);
-    const keep = op === "union" ? inA || inB : op === "subtract" ? inA && !inB : inA && inB;
-    if (keep) for (const eid of f) keptEdges.add(eid);
+    return op === "union" ? inA || inB : op === "subtract" ? inA && !inB : inA && inB;
+  };
+  for (const f of arr.faces) {
+    const pts = f.map((eid) => arr.verts[arr.edges[eid].u]);
+    const area = ringArea(pts);
+    if (Math.abs(area) <= 1e-6) continue;
+    if (area < 0) {
+      // The outside of a separate piece (an island): it lies in whatever surrounds that piece,
+      // so test a point just outside its longest edge. This is what lets a hole survive.
+      let best = f[0];
+      for (const eid of f) if (dist(arr.verts[arr.edges[eid].u], arr.verts[arr.edges[eid].v]) > dist(arr.verts[arr.edges[best].u], arr.verts[arr.edges[best].v])) best = eid;
+      const a = arr.verts[arr.edges[best].u];
+      const b = arr.verts[arr.edges[best].v];
+      const len = dist(a, b);
+      const eps = Math.max(1e-4, Math.min(len * 1e-3, 0.01));
+      const probe = { x: (a.x + b.x) / 2 - ((b.y - a.y) / len) * eps, y: (a.y + b.y) / 2 + ((b.x - a.x) / len) * eps };
+      // The face is on the left of its half-edges, so the probe (offset to the left) is outside the piece.
+      if (keepAt(probe)) for (const eid of f) keptEdges.add(eid);
+      continue;
+    }
+    if (keepAt(interiorPoint(pts))) for (const eid of f) keptEdges.add(eid);
   }
   // Cancel internal edges shared by two kept faces.
   const boundary = new Set<number>();
@@ -353,4 +404,48 @@ export function findEnclosedRegion(p: Vec2, entities: Entity[], ctx?: PrimContex
     if (!best || area < best.area) best = { area, pts };
   }
   return best ? cleanRing(best.pts) : null;
+}
+
+/**
+ * Like findEnclosedRegion, but when closed shapes sit inside the region they are
+ * cut out of it: returns the outline followed by one ring per island (holes).
+ */
+export function findEnclosedRegionWithHoles(p: Vec2, entities: Entity[], ctx?: PrimContext): Vec2[][] | null {
+  const segs: Seg[] = [];
+  for (const e of entities) {
+    if (e.kind === "guide" || e.kind === "dimension" || e.kind === "text" || e.kind === "symbol") continue;
+    for (const pr of primsOf(e, ctx)) {
+      if (pr.t === "xline") continue;
+      const pts = flattenPrim(pr, 0.25).pts;
+      for (let i = 0; i + 1 < pts.length; i++) if (dist(pts[i], pts[i + 1]) > SNAP) segs.push([pts[i], pts[i + 1]]);
+    }
+  }
+  if (segs.length < 3) return null;
+  const arr = buildArrangement(segs, true);
+  let best: { area: number; pts: Vec2[] } | null = null;
+  const outsides: Vec2[][] = [];
+  for (const f of arr.faces) {
+    const pts = f.map((eid) => arr.verts[arr.edges[eid].u]);
+    const area = ringArea(pts);
+    if (area < -1e-5) {
+      outsides.push(pts);
+      continue;
+    }
+    if (area <= 1e-5 || !pointInRing(p, pts)) continue;
+    if (!best || area < best.area) best = { area, pts };
+  }
+  if (!best) return null;
+  const outer = cleanRing(best.pts);
+  // The outer boundary of a separate drawn shape (traced clockwise) that lies inside this region is an island.
+  const islands: Vec2[][] = [];
+  for (const o of outsides) {
+    const ring = cleanRing([...o].reverse());
+    if (ring.length < 3) continue;
+    const touches = ring.some((q) => outer.some((v) => dist(v, q) <= SNAP));
+    if (touches || !ring.every((q) => pointInRing(q, outer))) continue;
+    islands.push(ring);
+  }
+  // Islands inside other islands are their own shapes again, not holes.
+  const holes = islands.filter((a) => !islands.some((b) => b !== a && Math.abs(ringArea(b)) > Math.abs(ringArea(a)) && pointInRing(a[0], b)));
+  return [outer, ...holes.map((h) => [...h].reverse())];
 }

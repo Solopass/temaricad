@@ -6,7 +6,7 @@ import { translateEntity } from "../kernel/edit";
 import { chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt, trimPiece, type EditResult } from "../kernel/booleanOps";
 import { handleAt } from "../kernel/handles";
 import { breakForCrossing, extendToBar, fitOpening, wallParam } from "../kernel/wallSolver";
-import { findEnclosedRegion, ringArea, ringPerimeter } from "../kernel/regionOps";
+import { findEnclosedRegionWithHoles, ringArea, ringPerimeter } from "../kernel/regionOps";
 import { formatAngle, formatArea, formatLength } from "../kernel/units";
 import { lengthenArc, lengthenLine, lengthenPolyline, lengthenSpline, nearestArcEnd, nearestLineEnd, nearestPolylineEnd, nearestSplineEnd, type LengthenMode } from "../kernel/lengthen";
 import { type Vec2, add, angleOf, dist, normalize, perp, scale, sub } from "../kernel/vec";
@@ -18,6 +18,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { canEditLayer, canSelect } from "../state/selection";
 import { postNotice } from "../state/notices";
 import type { BuildCtx, MethodDef, Shape, ToolDef } from "./defs";
+import { showMessage } from "../state/dialogs";
 
 /** Strip id/layer so an entity can be shown as a preview shape. */
 export function shapeOf(e: Entity): Shape {
@@ -676,13 +677,14 @@ const HATCH: ToolDef = {
       points: 1,
       prompts: ["Click inside an enclosed boundary to hatch it"],
       preview: ([p], ctx) => {
-        const ring = findEnclosedRegion(p, allVisible(ctx), ctx.index().ctx);
-        return ring ? { highlight: [{ kind: "polyline", points: ring, closed: true }] } : {};
+        const rings = findEnclosedRegionWithHoles(p, allVisible(ctx), ctx.index().ctx);
+        return rings ? { highlight: rings.map((points) => ({ kind: "polyline" as const, points, closed: true })) } : {};
       },
       edit: ([p], ctx) => {
-        const ring = findEnclosedRegion(p, allVisible(ctx), ctx.index().ctx);
-        if (!ring) return null;
+        const rings = findEnclosedRegionWithHoles(p, allVisible(ctx), ctx.index().ctx);
+        if (!rings) return null;
         if (!activeLayerEditable(ctx)) return null;
+        const [ring, ...holes] = rings;
         const s = ctx.settings;
         const doc = ctx.doc();
         const fill = s.fill && s.fill !== "none" ? s.fill : "ansi31";
@@ -692,6 +694,7 @@ const HATCH: ToolDef = {
           kind: "polyline",
           points: ring,
           closed: true,
+          ...(holes.length ? { holes } : {}),
           style: {
             penWeight: s.penWeight,
             ...(s.color ? { color: s.color } : {}),
@@ -724,7 +727,7 @@ const MEASURE: ToolDef = {
         const last = pts[pts.length - 1];
         const prev = pts[pts.length - 2];
         const ang = angleOf(sub(last, prev));
-        window.alert(
+        void showMessage(
           `Path length: ${formatLength(total, u)}\nDirect distance: ${formatLength(direct, u)}\nLast segment: ${formatLength(dist(prev, last), u)} at ${formatAngle(ang)}`,
         );
         return null;
@@ -743,7 +746,7 @@ const MEASURE: ToolDef = {
         const u = ctx.doc().units;
         const area = Math.abs(ringArea(pts));
         const perim = ringPerimeter(pts, true);
-        window.alert(`Area: ${formatArea(area, u)}\nPerimeter: ${formatLength(perim, u)}`);
+        void showMessage(`Area: ${formatArea(area, u)}\nPerimeter: ${formatLength(perim, u)}`);
         return null;
       },
     },
