@@ -6,6 +6,7 @@ import { run } from "../src/cli/run";
 import { Session, newDocument } from "../src/api/session";
 import { execute } from "../src/api/commands";
 import { parseDocument } from "../src/io/nativeJson";
+import { BUILTIN_SYMBOLS as symbols } from "../src/kernel/builtinSymbols";
 
 let dir: string;
 beforeAll(() => {
@@ -217,5 +218,112 @@ describe("registry: modify, layers, history", () => {
     const r = execute(t, "import.dxf", { text });
     expect(r.ok).toBe(true);
     expect(t.doc.entities.length).toBe(2);
+  });
+});
+
+describe("registry: editing commands", () => {
+  const line = (s: Session, id: string, a: number[], b: number[]) => execute(s, "draw.line", { id, from: a, to: b });
+
+  test("offset, split, trim, extend", () => {
+    const s = new Session(newDocument());
+    line(s, "h", [0, 0], [100, 0]);
+    expect(execute(s, "offset", { id: "h", distance: 10, side: [50, 50] })).toMatchObject({ ok: true, changed: { added: 1 } });
+    const off = s.doc.entities.at(-1) as any;
+    expect([off.a.y, off.b.y]).toEqual([10, 10]);
+    expect(execute(s, "offset", { id: "h", distance: 0, side: [0, 1] })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+
+    line(s, "v", [50, -20], [50, 20]);
+    expect(execute(s, "trim", { id: "h", at: [80, 0], cutters: "v" })).toMatchObject({ ok: true });
+    const h = s.doc.entities.find((e) => e.id === "h") as any;
+    expect(Math.max(h.a.x, h.b.x)).toBeCloseTo(50, 6);
+    expect(execute(s, "trim", { id: "h", at: [10, 0], cutters: ["nope"] })).toMatchObject({ ok: false, error: { code: "not_found" } });
+
+    expect(execute(s, "split", { id: "v", at: [50, 0] })).toMatchObject({ ok: true, changed: { added: 1 } });
+    line(s, "short", [0, 50], [40, 50]);
+    line(s, "wall", [60, 0], [60, 100]);
+    expect(execute(s, "extend", { id: "short", at: [40, 50], boundaries: "wall" })).toMatchObject({ ok: true });
+    expect(Math.max((s.doc.entities.find((e) => e.id === "short") as any).b.x, (s.doc.entities.find((e) => e.id === "short") as any).a.x)).toBeCloseTo(60, 6);
+    expect(execute(s, "extend", { id: "short", at: [60, 50], boundaries: "v" }).ok).toBe(false);
+  });
+
+  test("fillet and chamfer a corner", () => {
+    const s = new Session(newDocument());
+    line(s, "a", [0, 0], [100, 0]);
+    line(s, "b", [0, 0], [0, 100]);
+    expect(execute(s, "fillet", { first: { id: "a", at: [80, 0] }, second: { id: "b", at: [0, 80] }, radius: 10 })).toMatchObject({ ok: true });
+    expect(s.doc.entities.some((e) => e.kind === "arc")).toBe(true);
+    const t = new Session(newDocument());
+    line(t, "a", [0, 0], [100, 0]);
+    line(t, "b", [0, 0], [0, 100]);
+    expect(execute(t, "chamfer", { first: { id: "a", at: [80, 0] }, second: { id: "b", at: [0, 80] }, d1: 10 })).toMatchObject({ ok: true, changed: { added: 1 } });
+    expect(execute(t, "chamfer", { first: { id: "a" }, second: { id: "b", at: [0, 80] }, d1: 10 })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+  });
+
+  test("arrays", () => {
+    const s = new Session(newDocument());
+    execute(s, "draw.circle", { id: "c", center: [100, 0], r: 5 });
+    expect(execute(s, "array.linear", { ids: "c", by: [20, 0], count: 3 })).toMatchObject({ ok: true, changed: { added: 3 } });
+    expect(s.doc.entities.length).toBe(4);
+    expect(execute(s, "array.polar", { ids: "c", center: [0, 0], count: 4 })).toMatchObject({ ok: true, changed: { added: 3 } });
+    const rot = s.doc.entities.at(-3) as any;
+    expect([Math.round(rot.center.x), Math.round(rot.center.y)]).toEqual([0, 100]);
+    expect(execute(s, "array.polar", { ids: "c", center: [0, 0], count: 1 }).ok).toBe(false);
+  });
+
+  test("join chains lines end to end", () => {
+    const s = new Session(newDocument());
+    line(s, "a", [0, 0], [10, 0]);
+    line(s, "b", [10, 0], [10, 10]);
+    expect(execute(s, "join", { ids: ["a", "b"] })).toMatchObject({ ok: true, changed: { added: 1, removed: 2 } });
+    expect(s.doc.entities.length).toBe(1);
+    line(s, "far", [500, 500], [600, 600]);
+    expect(execute(s, "join", { ids: [s.doc.entities[0].id, "far"] })).toMatchObject({ ok: false, error: { code: "no_result" } });
+  });
+
+  test("boolean: union, subtract, and an empty result changes nothing", () => {
+    const s = new Session(newDocument());
+    execute(s, "draw.rect", { id: "a", from: [0, 0], to: [100, 100] });
+    execute(s, "draw.rect", { id: "b", from: [50, 0], to: [150, 100] });
+    execute(s, "draw.rect", { id: "far", from: [500, 0], to: [600, 100] });
+    expect(execute(s, "boolean", { op: "intersect", ids: ["a", "far"] })).toMatchObject({ ok: false, error: { code: "no_result" } });
+    expect(s.doc.entities.length).toBe(3);
+    expect(execute(s, "boolean", { op: "union", ids: ["a", "b"] })).toMatchObject({ ok: true, changed: { added: 1, removed: 2 } });
+    expect(s.doc.entities.length).toBe(2);
+    expect(execute(s, "boolean", { op: "xor", ids: ["a", "b"] })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+    execute(s, "draw.line", { id: "ln", from: [0, 0], to: [1, 1] });
+    expect(execute(s, "boolean", { op: "union", ids: ["ln", "far"] })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+  });
+
+  test("dimensions attach to entities and keep a text override", () => {
+    const s = new Session(newDocument());
+    execute(s, "draw.line", { id: "w", from: [0, 0], to: [1000, 0] });
+    expect(execute(s, "draw.dim", { type: "horizontal", from: [0, 0], to: [1000, 0], offset: 200, attach: "w", text: "<> typ", id: "d1" })).toMatchObject({ ok: true });
+    const d = s.doc.entities.find((e) => e.id === "d1") as any;
+    expect(d).toMatchObject({ dimType: "horizontal", linePoint: { x: 500, y: 200 }, textOverride: "<> typ" });
+    expect(d.refs[0]).toMatchObject({ entityId: "w" });
+    expect(execute(s, "draw.dim", { type: "aligned", from: [0, 0], to: [0, 0] })).toMatchObject({ ok: false, error: { code: "bad_args" } });
+    const m = execute(s, "move", { ids: "w", by: [0, 50] });
+    expect(m.ok).toBe(true);
+    expect((s.doc.entities.find((e) => e.id === "d1") as any).points[0].y).toBe(50); // follows its line
+  });
+
+  test("symbols: make, place, and a door in a wall", () => {
+    const s = new Session(newDocument());
+    execute(s, "draw.rect", { id: "r", from: [0, 0], to: [100, 100] });
+    const made = execute(s, "symbol.make", { ids: "r", name: "Box", id: "box" });
+    expect(made).toMatchObject({ ok: true, data: { symbol: "box" } });
+    expect(s.doc.entities.length).toBe(1);
+    expect(execute(s, "symbol.make", { ids: "r", name: "Box" }).ok).toBe(false);
+    expect(execute(s, "symbol.place", { symbol: "Box", at: [500, 500], rotationDeg: 90 })).toMatchObject({ ok: true });
+    expect(s.doc.entities.length).toBe(2);
+    expect(execute(s, "symbol.place", { symbol: "nope", at: [0, 0] })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(execute(s, "symbol.list").ok).toBe(true);
+
+    execute(s, "draw.wall", { id: "wall", from: [0, 1000], to: [4000, 1000], thickness: 200 });
+    const door = (symbols as any[]).find((d) => d.opening);
+    expect(execute(s, "opening.add", { wall: "wall", symbol: door.id, at: 1000 })).toMatchObject({ ok: true });
+    expect((s.doc.entities.find((e) => e.id === "wall") as any).openings.length).toBe(1);
+    expect(execute(s, "opening.add", { wall: "wall", symbol: door.id, at: 99999 }).ok).toBe(false);
+    expect(execute(s, "opening.add", { wall: "r2", symbol: door.id, at: 1 }).ok).toBe(false);
   });
 });

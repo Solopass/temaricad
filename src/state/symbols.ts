@@ -1,6 +1,6 @@
 // Symbols: make, explode, place, import/export, and the built-in starter set.
 import type { CadDocument, Entity, Id, SymbolDef, WallEntity } from "../kernel/types";
-import { entityBBox, symbolTransform, toPrims, unionBox, flattenPrim } from "../kernel/prims";
+import { entityBBox, symbolTransform, toPrims, unionBox, flattenPrim, type PrimContext } from "../kernel/prims";
 import { similarityOf, transformEntity, uprightText } from "../kernel/edit";
 import { apply, multiply, type Transform2D } from "../kernel/transform";
 import { fitOpening, wallParam } from "../kernel/wallSolver";
@@ -36,10 +36,10 @@ export function ensureSymbolOps(doc: CadDocument, id: Id): Op[] {
 
 // ---------------------------------------------------------------- make / explode
 
-/** Turn the selection (dimensions excluded) into a symbol and replace it with one instance. */
-export function makeSymbol(name: string): Id | null {
-  const { doc, selection, index } = store();
-  const picked = doc.entities.filter((e) => selection.has(e.id) && e.kind !== "dimension" && e.kind !== "guide");
+/** Patch that turns these entities (dimensions and guides excluded) into a symbol and replaces them with one instance. */
+export function makeSymbolPatch(doc: CadDocument, index: { ctx?: PrimContext }, ids: Iterable<Id>, name: string, symbolId: Id = newId("sym"), instanceId: Id = newId()): { patch: Patch; symbolId: Id; instanceId: Id } | null {
+  const want = new Set(ids);
+  const picked = doc.entities.filter((e) => want.has(e.id) && e.kind !== "dimension" && e.kind !== "guide");
   if (!picked.length) return null;
   let box = null;
   for (const e of picked) {
@@ -48,17 +48,25 @@ export function makeSymbol(name: string): Id | null {
   }
   if (!box) return null;
   const origin = { x: box.minX, y: box.minY };
-  const def: SymbolDef = { id: newId("sym"), name, origin, entities: picked.map((e) => ({ ...e, id: newId("c") })) };
-  const inst: Entity = { id: newId(), layerId: doc.activeLayerId, kind: "symbol", symbolId: def.id, position: origin, rotation: 0, scaleX: 1, scaleY: 1 };
+  const def: SymbolDef = { id: symbolId, name, origin, entities: picked.map((e) => ({ ...e, id: newId("c") })) };
+  const inst: Entity = { id: instanceId, layerId: doc.activeLayerId, kind: "symbol", symbolId: def.id, position: origin, rotation: 0, scaleX: 1, scaleY: 1 };
   const rem = removePatch(
     doc,
     "",
     picked.map((e) => e.id),
   ).ops;
   const ops: Op[] = [{ op: "symbolDef", before: null, after: def, index: doc.symbols.length }, ...rem, { op: "add", entity: inst, index: doc.entities.length - rem.length }];
-  store().commit({ label: "Make Symbol", ops });
-  store().setSelection([inst.id]);
-  return def.id;
+  return { patch: { label: "Make Symbol", ops }, symbolId: def.id, instanceId: inst.id };
+}
+
+/** Turn the selection (dimensions excluded) into a symbol and replace it with one instance. */
+export function makeSymbol(name: string): Id | null {
+  const { doc, selection, index } = store();
+  const made = makeSymbolPatch(doc, index, selection, name);
+  if (!made) return null;
+  store().commit(made.patch);
+  store().setSelection([made.instanceId]);
+  return made.symbolId;
 }
 
 /**
