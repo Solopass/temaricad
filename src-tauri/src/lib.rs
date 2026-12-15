@@ -67,7 +67,7 @@ pub fn run() {
   app.run(move |_, event| {
     if let RunEvent::Exit = event {
       if let Some(path) = info_for_exit.lock().unwrap().take() {
-        let _ = std::fs::remove_file(path);
+        bridge::remove_info_if_ours(&path);
       }
     }
   });

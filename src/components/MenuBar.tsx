@@ -13,7 +13,7 @@ import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { flipDoorSwings } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
-import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
+import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, MAX_ARRAY, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
 import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
@@ -40,8 +40,9 @@ const STANDARD_LABELS: [DraftingStandard, string][] = [
 /** A message for invalid Step and Repeat / Polar Array / Scale input, or null when it is fine. */
 export function arrangeError(kind: "step" | "polar" | "scale", v: Record<string, number>): string | null {
   if (kind === "scale") return Number.isFinite(v.k) && v.k > 0 ? null : "Scale factor must be greater than 0.";
-  if (kind === "step") return Number.isFinite(v.n) && v.n >= 1 ? null : "Step and Repeat needs at least 1 copy.";
+  if (kind === "step") return Number.isFinite(v.n) && v.n >= 1 ? (v.n > MAX_ARRAY ? `Step and Repeat makes at most ${MAX_ARRAY} copies.` : null) : "Step and Repeat needs at least 1 copy.";
   if (!Number.isFinite(v.n) || v.n < 2) return "Polar Array needs at least 2 items.";
+  if (v.n > MAX_ARRAY) return `Polar Array makes at most ${MAX_ARRAY} items.`;
   if (!Number.isFinite(v.a) || v.a === 0) return "Polar Array fill angle can't be 0.";
   return null;
 }

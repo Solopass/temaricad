@@ -91,6 +91,8 @@ function pieces(path: Path, cuts: number[], pick: Vec2): { ranges: [number, numb
 
 /** Remove the piece of `target` under `pick`, bounded by its crossings with `cutters`. */
 export function trimAt(target: Entity, pick: Vec2, cutters: Entity[], newId: () => Id, ctx?: PrimContext): EditResult | null {
+  // The path form has no holes; rebuilding would silently drop them.
+  if (target.kind === "polyline" && target.holes?.length) return null;
   if (target.kind === "spline") {
     const poly = splineStandIn(target);
     if (!poly) return null;
@@ -137,6 +139,8 @@ export function trimAt(target: Entity, pick: Vec2, cutters: Entity[], newId: () 
 
 /** The piece trimAt would remove (for highlighting under the cursor). */
 export function trimPiece(target: Entity, pick: Vec2, cutters: Entity[], ctx?: PrimContext): Entity | null {
+  // The path form has no holes; rebuilding would silently drop them.
+  if (target.kind === "polyline" && target.holes?.length) return null;
   if (target.kind === "spline") {
     const poly = splineStandIn(target);
     return poly ? trimPiece(poly, pick, cutters, ctx) : null;
@@ -156,6 +160,8 @@ export function trimPiece(target: Entity, pick: Vec2, cutters: Entity[], ctx?: P
 
 /** Split `target` at the point nearest `at`. A closed shape opens there instead. */
 export function splitAt(target: Entity, at: Vec2, newId: () => Id): EditResult | null {
+  // The path form has no holes; rebuilding would silently drop them.
+  if (target.kind === "polyline" && target.holes?.length) return null;
   if (target.kind === "spline") {
     const poly = splineStandIn(target);
     if (!poly) return null;

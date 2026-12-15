@@ -105,9 +105,23 @@ function stretchOne(e: Entity, box: BBox, delta: Vec2): StretchResult | null {
         any = true;
         return add(p, delta);
       });
+      // Holes follow the same rule as the outline, point by point.
+      let holes: Vec2[][] | undefined;
+      if (e.kind === "polyline" && e.holes?.length) {
+        holes = e.holes.map((h) =>
+          h.map((p) => {
+            if (!inside(p, box)) {
+              all = false;
+              return p;
+            }
+            any = true;
+            return add(p, delta);
+          }),
+        );
+      }
       if (!any) return null;
       if (all) return { after: translateEntity(e, delta), transform: T };
-      return { after: { ...e, points } };
+      return { after: { ...e, points, ...(holes ? { holes } : {}) } };
     }
     case "circle":
     case "arc":

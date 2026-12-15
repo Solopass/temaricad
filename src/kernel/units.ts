@@ -94,7 +94,17 @@ class Parser {
     }
   }
 
+  private depth = 0;
   private factor(): Val {
+    if (++this.depth > 100) throw new ParseError("Expression is nested too deeply");
+    try {
+      return this.factorInner();
+    } finally {
+      this.depth--;
+    }
+  }
+
+  private factorInner(): Val {
     this.ws();
     const c = this.s[this.i];
     if (c === "-") {
@@ -197,6 +207,12 @@ export interface FormatOptions {
 const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
 
 export function formatLength(mm: number, system: UnitSystem, opts: FormatOptions = {}): string {
+  const out = formatLengthRaw(mm, system, opts);
+  // A tiny negative that rounds to zero prints as plain zero, not "-0.00 mm".
+  return out.startsWith("-") && !/[1-9]/.test(out) ? out.slice(1) : out;
+}
+
+function formatLengthRaw(mm: number, system: UnitSystem, opts: FormatOptions): string {
   const neg = mm < 0;
   const a = Math.abs(mm);
   const sign = neg ? "-" : "";

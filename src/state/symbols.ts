@@ -1,4 +1,5 @@
 // Symbols: make, explode, place, import/export, and the built-in starter set.
+import { entityOk as deepEntityOk } from "../io/nativeJson";
 import type { CadDocument, Entity, Id, SymbolDef, WallEntity } from "../kernel/types";
 import { entityBBox, symbolTransform, toPrims, unionBox, flattenPrim, type PrimContext } from "../kernel/prims";
 import { similarityOf, transformEntity, uprightText } from "../kernel/edit";
@@ -250,11 +251,13 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
     throw new Error("Not a TemariCad symbol library (.tcsym): the file is not valid JSON");
   }
   if (!file || typeof file !== "object" || file.format !== "tcsym" || !Array.isArray(file.symbols)) throw new Error("Not a TemariCad symbol library (.tcsym)");
-  const entityOk = (e: unknown): boolean => !!e && typeof e === "object" && typeof (e as Entity).id === "string" && typeof (e as Entity).kind === "string";
+  const entityOk = (e: unknown): boolean => !!e && typeof e === "object" && deepEntityOk(e as Entity);
   const defs: SymbolDef[] = file.symbols.map((d, i) => {
     if (!d || typeof d !== "object" || typeof d.id !== "string" || !d.id) throw new Error(`Symbol library: symbol ${i + 1} has no id`);
     if (!Array.isArray(d.entities)) throw new Error(`Symbol library: symbol "${d.id}" has no entities list`);
     if (!d.entities.every(entityOk)) throw new Error(`Symbol library: symbol "${d.id}" contains an invalid entity`);
+    if (typeof d.name !== "string" || !d.name) throw new Error(`Symbol library: symbol "${d.id}" has no name`);
+    if (!d.origin || !Number.isFinite(d.origin.x) || !Number.isFinite(d.origin.y)) throw new Error(`Symbol library: symbol "${d.id}" has no valid origin`);
     return d;
   });
   const existing = new Map(doc.symbols.map((s) => [s.id, s]));
