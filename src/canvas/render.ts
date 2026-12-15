@@ -82,6 +82,7 @@ const isImperial = (mm: number) => Math.abs(mm / (25.4 / 16) - Math.round(mm / (
  * lines at least `minPx` apart, so grid lines always land on snap points.
  */
 export function displayGridStep(base: number, zoom: number, minPx = 12): { step: number; major: number } {
+  if (!Number.isFinite(base) || !Number.isFinite(zoom) || base <= 0 || zoom <= 0) return { step: 1, major: 10 };
   const imperial = isImperial(base);
   const mults = imperial ? [1, 2, 4, 12, 24, 48, 120, 240, 480, 1200] : [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
   let step = base * mults[mults.length - 1];
@@ -92,7 +93,7 @@ export function displayGridStep(base: number, zoom: number, minPx = 12): { step:
     }
   }
   while (step * zoom < minPx) step *= 10;
-  const inchBased = imperial && Math.abs(304.8 % step) < 1e-9 && step < 304.8;
+  const inchBased = imperial && Math.abs(304.8 / step - Math.round(304.8 / step)) < 1e-9 && step < 304.8;
   return { step, major: inchBased ? 304.8 : step * 10 };
 }
 
@@ -354,13 +355,14 @@ function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind:
     const mapped = rings.map((r) => r.map((p) => apply(T, p)));
     const ink = child.style?.color ?? dc.layers.get(layerId)?.color ?? dc.theme.ink;
     ctx.beginPath();
-    for (const r of mapped)
+    for (const r of mapped) {
       r.forEach((p, i) => {
         const s = worldToScreen(dc.cam, p);
         if (i === 0) ctx.moveTo(s.x, s.y);
         else ctx.lineTo(s.x, s.y);
       });
-    ctx.closePath();
+      ctx.closePath();
+    }
     ctx.fillStyle = pat.solid ? (pat.solid === "#000000" ? ink : pat.solid) : "#c8c8c8";
     ctx.fill("evenodd");
   }
@@ -376,13 +378,14 @@ export function fillEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawCon
   if (!rings) return;
   const path = () => {
     ctx.beginPath();
-    for (const r of rings)
+    for (const r of rings) {
       r.forEach((p, i) => {
         const s = worldToScreen(dc.cam, p);
         if (i === 0) ctx.moveTo(s.x, s.y);
         else ctx.lineTo(s.x, s.y);
       });
-    ctx.closePath();
+      ctx.closePath();
+    }
   };
   const ink = e.style?.color ?? layer?.color ?? dc.theme.ink;
   const finest = pat.families ? Math.min(...pat.families.map((f) => f.spacing)) * k * dc.cam.zoom : Infinity;

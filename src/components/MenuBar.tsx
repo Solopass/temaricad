@@ -84,6 +84,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
       else if (id === "layout.title") setTitleOpen(true);
       else if (id === "guide.open") setGuideTab(0);
       else if (id === "file.template") setTemplateOpen(true);
+      else if (id.startsWith("arrange.") && ["arrange.step", "arrange.polar", "arrange.rotate", "arrange.scale"].includes(id) && !selectionCenter()) return;
       else if (id === "arrange.step")
         setDialog({
           title: "Step and Repeat",
@@ -438,7 +439,8 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
                     aria-disabled={it.disabled}
                     className="mac-menu-item flex cursor-default justify-between gap-6 whitespace-nowrap py-[1px] pr-3 pl-1"
                     style={{ color: it.disabled ? "#999" : undefined }}
-                    onPointerUp={() => {
+                    onPointerUp={(e) => {
+                      if (e.button !== 0) return;
                       if (it.disabled) return;
                       setOpen(null);
                       it.run?.();

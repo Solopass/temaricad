@@ -101,7 +101,8 @@ export function ContextMenu() {
             aria-disabled={it.disabled}
             className="mac-menu-item cursor-default whitespace-nowrap px-3 py-[1px]"
             style={{ color: it.disabled ? "#999" : undefined }}
-            onPointerUp={() => {
+            onPointerUp={(e) => {
+              if (e.button !== 0) return;
               if (it.disabled) return;
               setPos(null);
               it.run();

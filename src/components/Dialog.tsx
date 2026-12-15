@@ -41,7 +41,7 @@ export function Dialog({ title, fields, note, okLabel = "OK", onOk, onCancel }: 
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-24" onPointerDown={onCancel}>
-      <div className="mac-frame p-[3px]" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label={title} style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="min-w-[280px] p-4">
           <b className="mb-3 block">{title}</b>
           <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">

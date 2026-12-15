@@ -1,6 +1,6 @@
 // Symbol library: the drawing's own symbols plus the built-in set, with
 // previews. Click one to place it; make/explode/import/export from here.
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { SymbolDef } from "../kernel/types";
 import { primBBox, toPrims } from "../kernel/prims";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -52,7 +52,7 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
 
   const own = doc.symbols;
   const builtins = BUILTIN_SYMBOLS.filter((b) => !own.some((s) => s.id === b.id));
-  const all = new Map([...BUILTIN_SYMBOLS, ...own].map((s) => [s.id, s]));
+  const all = useMemo(() => new Map([...BUILTIN_SYMBOLS, ...own].map((s) => [s.id, s])), [own]);
   const hasInstances = doc.entities.some((e) => selection.has(e.id) && e.kind === "symbol");
 
   const pick = (id: string) => {
@@ -66,7 +66,8 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
     a.href = URL.createObjectURL(blob);
     a.download = "symbols.tcsym";
     a.click();
-    URL.revokeObjectURL(a.href);
+    const url = a.href;
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const row = (def: SymbolDef, builtin: boolean) => (

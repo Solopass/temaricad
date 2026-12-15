@@ -1,6 +1,6 @@
 // Numeric field that accepts unit expressions (12'-4 3/8", 24 + 3/16, 1.5m)
 // and shows its value in the drawing's units. Commits on Enter or blur.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatLength, parseAngle, parseLength, parseNumber } from "../kernel/units";
 import { useDocumentStore } from "../state/useDocumentStore";
 
@@ -21,7 +21,12 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
   const [bad, setBad] = useState(false);
   useEffect(() => setText(show(value)), [value, units]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const skipCommit = useRef(false);
   const commit = () => {
+    if (skipCommit.current) {
+      skipCommit.current = false;
+      return;
+    }
     try {
       let v = kind === "length" ? parseLength(text, units) : kind === "angle" ? (parseAngle(text) * 180) / Math.PI : kind === "number" ? parseNumber(text) : Math.round(parseNumber(text));
       if (min !== undefined) v = Math.max(min, v);
@@ -49,6 +54,7 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
             (e.target as HTMLInputElement).blur();
           }
           if (e.key === "Escape") {
+            skipCommit.current = true;
             setText(show(value));
             (e.target as HTMLInputElement).blur();
           }

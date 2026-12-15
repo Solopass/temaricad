@@ -12,10 +12,18 @@ interface Props {
 
 const key = (id: string) => `temaricad.palette.${id}`;
 
-function loadPos(id: string, fallback: { x: number; y: number }) {
+/** Keep a palette position inside a container of the given size. */
+export function clampPalettePos(p: { x: number; y: number }, pw: number, ph: number, w: number, h: number) {
+  return { x: Math.min(Math.max(0, p.x), Math.max(0, pw - w)), y: Math.min(Math.max(20, p.y), Math.max(20, ph - h)) };
+}
+
+export function loadPos(id: string, fallback: { x: number; y: number }) {
   try {
     const raw = localStorage.getItem(key(id));
-    if (raw) return JSON.parse(raw) as { x: number; y: number };
+    if (raw) {
+      const v = JSON.parse(raw) as { x?: unknown; y?: unknown } | null;
+      if (v && typeof v.x === "number" && typeof v.y === "number" && Number.isFinite(v.x) && Number.isFinite(v.y)) return { x: v.x, y: v.y };
+    }
   } catch {
     /* storage unavailable */
   }
@@ -68,7 +76,17 @@ export function Palette({ id, title, initial, onClose, children }: Props) {
   };
   const onMove = (e: React.PointerEvent) => {
     if (!drag.current) return;
-    setPos({ x: e.clientX - drag.current.dx, y: Math.max(20, e.clientY - drag.current.dy) });
+    const node = el.current;
+    const parent = node?.parentElement;
+    setPos(
+      clampPalettePos(
+        { x: e.clientX - drag.current.dx, y: e.clientY - drag.current.dy },
+        parent?.clientWidth ?? window.innerWidth,
+        parent?.clientHeight ?? window.innerHeight,
+        node?.offsetWidth ?? 100,
+        node?.offsetHeight ?? 40,
+      ),
+    );
   };
   const onUp = () => {
     drag.current = null;
@@ -90,6 +108,9 @@ export function Palette({ id, title, initial, onClose, children }: Props) {
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
+        onPointerCancel={() => {
+          drag.current = null;
+        }}
       >
         {onClose && <button className="mac-close" aria-label={`Close ${title}`} onClick={onClose} />}
         <span>{title}</span>
