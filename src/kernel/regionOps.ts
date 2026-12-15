@@ -1,7 +1,8 @@
 // Planar region operations: area/perimeter, 2D polygon booleans (Union,
 // Subtract, Intersect), and enclosed-region boundary detection for hatching.
 import type { Entity } from "./types";
-import { type PrimContext, flattenPrim, flattenWalk, primsOf } from "./prims";
+import { type PrimContext, entityBBox, flattenPrim, flattenWalk, primsOf } from "./prims";
+import type { BBox } from "./types";
 import { lineLine } from "./intersections";
 import { outlineOf } from "./hatch";
 import { type Vec2, dist, sub } from "./vec";
@@ -138,47 +139,94 @@ function ringsToSegs(rings: Vec2[][]): Seg[] {
 
 function splitAllSegments(segs: Seg[]): Seg[] {
   const cuts: number[][] = segs.map(() => [0, 1]);
-  for (let i = 0; i < segs.length; i++) {
+  const testPair = (i: number, j: number) => {
     const [a0, a1] = segs[i];
+    const [b0, b1] = segs[j];
     const da = sub(a1, a0);
-    const minAx = Math.min(a0.x, a1.x) - SNAP;
-    const maxAx = Math.max(a0.x, a1.x) + SNAP;
-    const minAy = Math.min(a0.y, a1.y) - SNAP;
-    const maxAy = Math.max(a0.y, a1.y) + SNAP;
-    for (let j = i + 1; j < segs.length; j++) {
-      const [b0, b1] = segs[j];
-      if (maxAx < Math.min(b0.x, b1.x) || Math.max(b0.x, b1.x) < minAx) continue;
-      if (maxAy < Math.min(b0.y, b1.y) || Math.max(b0.y, b1.y) < minAy) continue;
-      const db = sub(b1, b0);
-      const hit = lineLine(a0, da, b0, db);
-      if (hit) {
-        if (hit.t >= -1e-6 && hit.t <= 1 + 1e-6 && hit.u >= -1e-6 && hit.u <= 1 + 1e-6) {
-          cuts[i].push(Math.min(1, Math.max(0, hit.t)));
-          cuts[j].push(Math.min(1, Math.max(0, hit.u)));
-        }
-      } else {
-        // Collinear overlap: project endpoints of each segment onto the other.
-        const la2 = da.x * da.x + da.y * da.y;
-        const lb2 = db.x * db.x + db.y * db.y;
-        if (la2 > 0) {
-          const cross0 = (b0.x - a0.x) * da.y - (b0.y - a0.y) * da.x;
-          if (Math.abs(cross0) <= SNAP * Math.sqrt(la2)) {
-            for (const p of [b0, b1]) {
-              const t = ((p.x - a0.x) * da.x + (p.y - a0.y) * da.y) / la2;
-              if (t > 1e-6 && t < 1 - 1e-6) cuts[i].push(t);
-            }
-          }
-        }
-        if (lb2 > 0) {
-          const cross1 = (a0.x - b0.x) * db.y - (a0.y - b0.y) * db.x;
-          if (Math.abs(cross1) <= SNAP * Math.sqrt(lb2)) {
-            for (const p of [a0, a1]) {
-              const u = ((p.x - b0.x) * db.x + (p.y - b0.y) * db.y) / lb2;
-              if (u > 1e-6 && u < 1 - 1e-6) cuts[j].push(u);
-            }
-          }
+    if (Math.max(a0.x, a1.x) + SNAP < Math.min(b0.x, b1.x) || Math.max(b0.x, b1.x) < Math.min(a0.x, a1.x) - SNAP) return;
+    if (Math.max(a0.y, a1.y) + SNAP < Math.min(b0.y, b1.y) || Math.max(b0.y, b1.y) < Math.min(a0.y, a1.y) - SNAP) return;
+    const db = sub(b1, b0);
+    const hit = lineLine(a0, da, b0, db);
+    if (hit) {
+      if (hit.t >= -1e-6 && hit.t <= 1 + 1e-6 && hit.u >= -1e-6 && hit.u <= 1 + 1e-6) {
+        cuts[i].push(Math.min(1, Math.max(0, hit.t)));
+        cuts[j].push(Math.min(1, Math.max(0, hit.u)));
+      }
+      return;
+    }
+    // Collinear overlap: project endpoints of each segment onto the other.
+    const la2 = da.x * da.x + da.y * da.y;
+    const lb2 = db.x * db.x + db.y * db.y;
+    if (la2 > 0) {
+      const cross0 = (b0.x - a0.x) * da.y - (b0.y - a0.y) * da.x;
+      if (Math.abs(cross0) <= SNAP * Math.sqrt(la2)) {
+        for (const q of [b0, b1]) {
+          const t = ((q.x - a0.x) * da.x + (q.y - a0.y) * da.y) / la2;
+          if (t > 1e-6 && t < 1 - 1e-6) cuts[i].push(t);
         }
       }
+    }
+    if (lb2 > 0) {
+      const cross1 = (a0.x - b0.x) * db.y - (a0.y - b0.y) * db.x;
+      if (Math.abs(cross1) <= SNAP * Math.sqrt(lb2)) {
+        for (const q of [a0, a1]) {
+          const u = ((q.x - b0.x) * db.x + (q.y - b0.y) * db.y) / lb2;
+          if (u > 1e-6 && u < 1 - 1e-6) cuts[j].push(u);
+        }
+      }
+    }
+  };
+  if (segs.length <= 24) {
+    for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) testPair(i, j);
+  } else {
+    // Uniform-grid broadphase: only segments that share a cell are tested against each other.
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let total = 0;
+    for (const [p, q] of segs) {
+      minX = Math.min(minX, p.x, q.x);
+      minY = Math.min(minY, p.y, q.y);
+      maxX = Math.max(maxX, p.x, q.x);
+      maxY = Math.max(maxY, p.y, q.y);
+      total += dist(p, q);
+    }
+    const extent = Math.max(maxX - minX, maxY - minY, 1e-9);
+    // About two average segment lengths per cell, but never more than ~1024 cells along a side.
+    const cell = Math.max((2 * total) / segs.length, extent / 1024, 1e-9);
+    const cellOf = (v: number, o: number) => Math.floor((v - o) / cell);
+    const cols = Math.floor(extent / cell) + 3;
+    const grid = new Map<number, number[]>();
+    for (let i = 0; i < segs.length; i++) {
+      const [p, q] = segs[i];
+      const x0 = cellOf(Math.min(p.x, q.x) - SNAP, minX);
+      const x1 = cellOf(Math.max(p.x, q.x) + SNAP, minX);
+      const y0 = cellOf(Math.min(p.y, q.y) - SNAP, minY);
+      const y1 = cellOf(Math.max(p.y, q.y) + SNAP, minY);
+      for (let cx = x0; cx <= x1; cx++)
+        for (let cy = y0; cy <= y1; cy++) {
+          const key = (cx + 1) * cols + (cy + 1);
+          const l = grid.get(key);
+          if (l) l.push(i);
+          else grid.set(key, [i]);
+        }
+    }
+    // A pair sharing several cells is tested once: only in the cell holding the lower-left corner of their overlap.
+    for (const [key, list] of grid) {
+      const cx = Math.floor(key / cols) - 1;
+      const cy = (key % cols) - 1;
+      for (let a = 0; a < list.length; a++)
+        for (let b = a + 1; b < list.length; b++) {
+          const i = list[a];
+          const j = list[b];
+          const [ip, iq] = segs[i];
+          const [jp, jq] = segs[j];
+          const ox = Math.max(cellOf(Math.min(ip.x, iq.x) - SNAP, minX), cellOf(Math.min(jp.x, jq.x) - SNAP, minX));
+          const oy = Math.max(cellOf(Math.min(ip.y, iq.y) - SNAP, minY), cellOf(Math.min(jp.y, jq.y) - SNAP, minY));
+          if (ox !== cx || oy !== cy) continue;
+          testPair(i, j);
+        }
     }
   }
   const out: Seg[] = [];
@@ -211,6 +259,31 @@ interface Arrangement {
   verts: Vec2[];
   edges: HalfEdge[];
   faces: number[][];
+  /** Connected component of every vertex (separate drawn shapes have different components). */
+  comp: number[];
+}
+
+/**
+ * Split a face walk that passes through the same vertex twice (a pinch) into simple loops.
+ * Each loop is a list of half-edge ids, still with the face on its left.
+ */
+function splitPinches(arr: Arrangement, face: number[]): number[][] {
+  const out: number[][] = [];
+  const stack: number[] = [];
+  const at = new Map<number, number>(); // vertex -> index in stack of the edge leaving it
+  for (const eid of face) {
+    const u = arr.edges[eid].u;
+    const prior = at.get(u);
+    if (prior !== undefined) {
+      const loop = stack.splice(prior);
+      for (const e of loop) at.delete(arr.edges[e].u);
+      if (loop.length >= 3) out.push(loop);
+    }
+    at.set(u, stack.length);
+    stack.push(eid);
+  }
+  if (stack.length >= 3) out.push(stack);
+  return out;
 }
 
 function buildArrangement(rawSegs: Seg[], pruneDeadEnds = false): Arrangement {
@@ -303,7 +376,13 @@ function buildArrangement(rawSegs: Seg[], pruneDeadEnds = false): Arrangement {
     }
     if (face.length >= 3 && cur === i) faces.push(face);
   }
-  return { verts, edges, faces };
+  const parent = verts.map((_, i) => i);
+  const find = (x: number): number => {
+    while (parent[x] !== x) x = parent[x] = parent[parent[x]];
+    return x;
+  };
+  for (const e of edges) parent[find(e.u)] = find(e.v);
+  return { verts, edges, faces, comp: verts.map((_, i) => find(i)) };
 }
 
 function interiorPoint(pts: Vec2[]): Vec2 {
@@ -341,21 +420,27 @@ export function booleanPolygons(ringsA: Vec2[][], ringsB: Vec2[][], op: BooleanO
     const pts = f.map((eid) => arr.verts[arr.edges[eid].u]);
     const area = ringArea(pts);
     if (Math.abs(area) <= 1e-6) continue;
-    if (area < 0) {
-      // The outside of a separate piece (an island): it lies in whatever surrounds that piece,
-      // so test a point just outside its longest edge. This is what lets a hole survive.
-      let best = f[0];
-      for (const eid of f) if (dist(arr.verts[arr.edges[eid].u], arr.verts[arr.edges[eid].v]) > dist(arr.verts[arr.edges[best].u], arr.verts[arr.edges[best].v])) best = eid;
-      const a = arr.verts[arr.edges[best].u];
-      const b = arr.verts[arr.edges[best].v];
-      const len = dist(a, b);
-      const eps = Math.max(1e-4, Math.min(len * 1e-3, 0.01));
+    // Every face is on the left of its half-edges, so a point just left of its longest edge is in the face,
+    // next to its own boundary. (A point deep inside could land in an island or hole that is a separate
+    // piece, which is not part of this face's walk.) A thin wall or narrow gap beside the edge could put
+    // one probe on the far side of it, so probe at three distances and take the majority.
+    let best = f[0];
+    for (const eid of f) if (dist(arr.verts[arr.edges[eid].u], arr.verts[arr.edges[eid].v]) > dist(arr.verts[arr.edges[best].u], arr.verts[arr.edges[best].v])) best = eid;
+    const a = arr.verts[arr.edges[best].u];
+    const b = arr.verts[arr.edges[best].v];
+    const len = dist(a, b);
+    const e0 = Math.max(1e-4, Math.min(len * 1e-3, 0.01));
+    let votes = 0;
+    let valid = 0;
+    for (const eps of [e0 / 64, e0 / 8, e0]) {
       const probe = { x: (a.x + b.x) / 2 - ((b.y - a.y) / len) * eps, y: (a.y + b.y) / 2 + ((b.x - a.x) / len) * eps };
-      // The face is on the left of its half-edges, so the probe (offset to the left) is outside the piece.
-      if (keepAt(probe)) for (const eid of f) keptEdges.add(eid);
-      continue;
+      // The probe must be on the face's side of its own outline: inside it for a solid face, outside it for an island's outside.
+      if (pointInRing(probe, pts) !== area > 0) continue;
+      valid++;
+      if (keepAt(probe)) votes++;
     }
-    if (keepAt(interiorPoint(pts))) for (const eid of f) keptEdges.add(eid);
+    const keep = valid ? votes * 2 > valid : area > 0 && keepAt(interiorPoint(pts));
+    if (keep) for (const eid of f) keptEdges.add(eid);
   }
   // Cancel internal edges shared by two kept faces.
   const boundary = new Set<number>();
@@ -374,6 +459,24 @@ export function booleanPolygons(ringsA: Vec2[][], ringsB: Vec2[][], op: BooleanO
   }
   const visited = new Set<number>();
   const loops: Vec2[][] = [];
+  // At a vertex where several boundary edges leave (a pinch), turn as far left as possible: take the
+  // first outgoing edge clockwise from the way back. Each loop then hugs one face instead of
+  // wandering between two that only touch at a point.
+  const turnFrom = (cur: number): number | undefined => {
+    const back = arr.edges[arr.edges[cur].twin].ang;
+    let pick: number | undefined;
+    let bestTurn = Infinity;
+    for (const cand of outByVert.get(arr.edges[cur].v) ?? []) {
+      let turn = back - arr.edges[cand].ang;
+      while (turn <= 1e-12) turn += 2 * Math.PI;
+      while (turn > 2 * Math.PI) turn -= 2 * Math.PI;
+      if (turn < bestTurn) {
+        bestTurn = turn;
+        pick = cand;
+      }
+    }
+    return pick;
+  };
   for (const start of boundary) {
     if (visited.has(start)) continue;
     const loop: Vec2[] = [];
@@ -382,9 +485,7 @@ export function booleanPolygons(ringsA: Vec2[][], ringsB: Vec2[][], op: BooleanO
     while (cur !== undefined && !visited.has(cur) && guard++ <= boundary.size) {
       visited.add(cur);
       loop.push(arr.verts[arr.edges[cur].u]);
-      const v: number = arr.edges[cur].v;
-      const cand: number[] = outByVert.get(v) ?? [];
-      cur = cand.find((e) => !visited.has(e));
+      cur = turnFrom(cur);
     }
     const cleaned = cleanRing(loop);
     if (cleaned.length >= 3 && Math.abs(ringArea(cleaned)) > 1e-6) loops.push(cleaned);
@@ -392,29 +493,92 @@ export function booleanPolygons(ringsA: Vec2[][], ringsB: Vec2[][], op: BooleanO
   return loops;
 }
 
+const NOT_REGION = new Set(["guide", "dimension", "text", "symbol"]);
+
+function segsOf(e: Entity, ctx: PrimContext | undefined, out: Seg[]): void {
+  for (const pr of primsOf(e, ctx)) {
+    if (pr.t === "xline") continue;
+    const pts = flattenPrim(pr, 0.25).pts;
+    for (let i = 0; i + 1 < pts.length; i++) if (dist(pts[i], pts[i + 1]) > SNAP) out.push([pts[i], pts[i + 1]]);
+  }
+}
+
+const insideBox = (b: BBox, w: BBox) => b.minX >= w.minX && b.maxX <= w.maxX && b.minY >= w.minY && b.maxY <= w.maxY;
+
+/**
+ * Run `solve` on the segments of the entities near `p`, widening the window until the answer
+ * lies entirely inside it (nothing outside the window can then cut it), so a click in a big
+ * drawing doesn't flatten every far-away entity. Falls back to all entities.
+ */
+function solveNear<T>(p: Vec2, entities: Entity[], ctx: PrimContext | undefined, solve: (segs: Seg[]) => { value: T; box: BBox } | null): T | null {
+  const cands = entities.filter((e) => !NOT_REGION.has(e.kind));
+  const all = () => {
+    const segs: Seg[] = [];
+    for (const e of cands) segsOf(e, ctx, segs);
+    return solve(segs)?.value ?? null;
+  };
+  if (cands.length <= 64) return all();
+  const boxes = cands.map((e) => entityBBox(e, ctx));
+  let half = 500;
+  for (let round = 0; round < 6; round++, half *= 4) {
+    const win: BBox = { minX: p.x - half, minY: p.y - half, maxX: p.x + half, maxY: p.y + half };
+    const segs: Seg[] = [];
+    let skipped = false;
+    cands.forEach((e, i) => {
+      const b = boxes[i];
+      if (!b || (b.maxX >= win.minX && b.minX <= win.maxX && b.maxY >= win.minY && b.minY <= win.maxY)) segsOf(e, ctx, segs);
+      else skipped = true;
+    });
+    if (!skipped) break;
+    const r = solve(segs);
+    if (r && insideBox(r.box, win)) return r.value;
+  }
+  return all();
+}
+
+const boxOfRing = (pts: Vec2[]): BBox => {
+  const b: BBox = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const q of pts) {
+    b.minX = Math.min(b.minX, q.x);
+    b.minY = Math.min(b.minY, q.y);
+    b.maxX = Math.max(b.maxX, q.x);
+    b.maxY = Math.max(b.maxY, q.y);
+  }
+  return b;
+};
+
+interface FaceLoop {
+  pts: Vec2[];
+  area: number;
+  face: number;
+}
+
+/** The simple positive-area loops of the arrangement's faces that contain `p`, smallest first. */
+function loopsAround(p: Vec2, arr: Arrangement): { best: FaceLoop; faceOf: Map<number, number[][]> } | null {
+  let best: FaceLoop | null = null;
+  const faceOf = new Map<number, number[][]>();
+  arr.faces.forEach((f, fi) => {
+    const loops = splitPinches(arr, f);
+    faceOf.set(fi, loops);
+    for (const l of loops) {
+      const pts = l.map((eid) => arr.verts[arr.edges[eid].u]);
+      const area = ringArea(pts);
+      if (area <= 1e-5 || !pointInRing(p, pts)) continue;
+      if (!best || area < best.area) best = { pts, area, face: fi };
+    }
+  });
+  return best ? { best, faceOf } : null;
+}
+
 /** Find the minimal closed boundary loop enclosing point `p` from visible entities. */
 export function findEnclosedRegion(p: Vec2, entities: Entity[], ctx?: PrimContext): Vec2[] | null {
-  const segs: Seg[] = [];
-  for (const e of entities) {
-    if (e.kind === "guide" || e.kind === "dimension" || e.kind === "text" || e.kind === "symbol") continue;
-    for (const pr of primsOf(e, ctx)) {
-      if (pr.t === "xline") continue;
-      const pts = flattenPrim(pr, 0.25).pts;
-      for (let i = 0; i + 1 < pts.length; i++) if (dist(pts[i], pts[i + 1]) > SNAP) segs.push([pts[i], pts[i + 1]]);
-    }
-  }
-  if (segs.length < 3) return null;
-  const arr = buildArrangement(segs, true);
-  // Find the smallest positive-area face that contains `p`.
-  let best: { area: number; pts: Vec2[] } | null = null;
-  for (const f of arr.faces) {
-    const pts = f.map((eid) => arr.verts[arr.edges[eid].u]);
-    const area = ringArea(pts);
-    if (area <= 1e-5) continue;
-    if (!pointInRing(p, pts)) continue;
-    if (!best || area < best.area) best = { area, pts };
-  }
-  return best ? cleanRing(best.pts) : null;
+  return solveNear(p, entities, ctx, (segs) => {
+    if (segs.length < 3) return null;
+    const hit = loopsAround(p, buildArrangement(segs, true));
+    if (!hit) return null;
+    const value = cleanRing(hit.best.pts);
+    return { value, box: boxOfRing(value) };
+  });
 }
 
 /**
@@ -422,41 +586,36 @@ export function findEnclosedRegion(p: Vec2, entities: Entity[], ctx?: PrimContex
  * cut out of it: returns the outline followed by one ring per island (holes).
  */
 export function findEnclosedRegionWithHoles(p: Vec2, entities: Entity[], ctx?: PrimContext): Vec2[][] | null {
-  const segs: Seg[] = [];
-  for (const e of entities) {
-    if (e.kind === "guide" || e.kind === "dimension" || e.kind === "text" || e.kind === "symbol") continue;
-    for (const pr of primsOf(e, ctx)) {
-      if (pr.t === "xline") continue;
-      const pts = flattenPrim(pr, 0.25).pts;
-      for (let i = 0; i + 1 < pts.length; i++) if (dist(pts[i], pts[i + 1]) > SNAP) segs.push([pts[i], pts[i + 1]]);
+  return solveNear(p, entities, ctx, (segs) => {
+    if (segs.length < 3) return null;
+    const arr = buildArrangement(segs, true);
+    const hit = loopsAround(p, arr);
+    if (!hit) return null;
+    const outer = cleanRing(hit.best.pts);
+    const outerComp = arr.comp[arr.edges[arr.faces[hit.best.face][0]].u];
+    const islands: Vec2[][] = [];
+    // An island that touches the outline at a single point is part of the same face walk: it comes out
+    // of the pinch split as a clockwise loop of that face.
+    for (const l of hit.faceOf.get(hit.best.face) ?? []) {
+      const pts = l.map((eid) => arr.verts[arr.edges[eid].u]);
+      if (ringArea(pts) < -1e-5) islands.push(cleanRing([...pts].reverse()));
     }
-  }
-  if (segs.length < 3) return null;
-  const arr = buildArrangement(segs, true);
-  let best: { area: number; pts: Vec2[] } | null = null;
-  const outsides: Vec2[][] = [];
-  for (const f of arr.faces) {
-    const pts = f.map((eid) => arr.verts[arr.edges[eid].u]);
-    const area = ringArea(pts);
-    if (area < -1e-5) {
-      outsides.push(pts);
-      continue;
+    // The outer boundary of a separate drawn shape (traced clockwise) that lies inside this region is an island too.
+    for (const f of arr.faces) {
+      const pts = f.map((eid) => arr.verts[arr.edges[eid].u]);
+      if (ringArea(pts) >= -1e-5) continue;
+      if (arr.comp[arr.edges[f[0]].u] === outerComp) continue;
+      const ring = cleanRing([...pts].reverse());
+      if (ring.length < 3) continue;
+      // A shape that surrounds the region has a bigger outline; one inside it has a smaller one.
+      if (Math.abs(ringArea(ring)) >= hit.best.area || !pointInRing(interiorPoint(ring), outer)) continue;
+      islands.push(ring);
     }
-    if (area <= 1e-5 || !pointInRing(p, pts)) continue;
-    if (!best || area < best.area) best = { area, pts };
-  }
-  if (!best) return null;
-  const outer = cleanRing(best.pts);
-  // The outer boundary of a separate drawn shape (traced clockwise) that lies inside this region is an island.
-  const islands: Vec2[][] = [];
-  for (const o of outsides) {
-    const ring = cleanRing([...o].reverse());
-    if (ring.length < 3) continue;
-    const touches = ring.some((q) => outer.some((v) => dist(v, q) <= SNAP));
-    if (touches || !ring.every((q) => pointInRing(q, outer))) continue;
-    islands.push(ring);
-  }
-  // Islands inside other islands are their own shapes again, not holes.
-  const holes = islands.filter((a) => !islands.some((b) => b !== a && Math.abs(ringArea(b)) > Math.abs(ringArea(a)) && pointInRing(a[0], b)));
-  return [outer, ...holes.map((h) => [...h].reverse())];
+    // Islands inside other islands are their own shapes again, not holes.
+    const holes = islands.filter((a) => {
+      const ap = interiorPoint(a);
+      return !islands.some((b) => b !== a && Math.abs(ringArea(b)) > Math.abs(ringArea(a)) && pointInRing(ap, b));
+    });
+    return { value: [outer, ...holes.map((h) => [...h].reverse())], box: boxOfRing(outer) };
+  });
 }

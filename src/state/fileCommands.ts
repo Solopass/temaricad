@@ -199,7 +199,9 @@ function displayList(scale: number) {
 export async function exportSvgFile(st: PlotStyle) {
   const s = store();
   const laid = layoutSheet();
-  const data = laid ? exportSvg(laid.dl, { ...st, scale: 1 }) : exportSvg(displayList(st.scale), st);
+  const data = laid
+    ? exportSvg(laid.dl, { ...st, scale: 1, sheet: laid.paper, titleBlock: laid.title })
+    : exportSvg(displayList(st.scale), { ...st, titleBlock: titleBlockLocal(s.doc) });
   await saveFile({ suggestedName: `${stem(s.fileName)}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data });
 }
 
