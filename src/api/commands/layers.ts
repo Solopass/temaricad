@@ -1,0 +1,141 @@
+// Layers and document settings.
+import type { Layer } from "../../kernel/types";
+import { STANDARDS } from "../../kernel/dimensions";
+import { removePatch, type Op } from "../../state/ops";
+import { CommandError, layerByRef, register } from "../registry";
+import { newId } from "../session";
+
+const layerOut = (l: Layer) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, frozen: !!l.frozen, scale: l.scale, color: l.color, dash: l.dash });
+
+register({
+  name: "layer.list",
+  summary: "All layers, bottom to top, with the active one marked.",
+  mutates: false,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run: (s) => ({ active: s.doc.activeLayerId, layers: s.doc.layers.map(layerOut) }),
+});
+
+const LAYER_PROPS = {
+  name: { type: "string" },
+  visible: { type: "boolean" },
+  locked: { type: "boolean" },
+  frozen: { type: "boolean" },
+  scale: { type: "number", exclusiveMinimum: 0, description: "Model mm per paper mm (48 = 1/4\" = 1'-0\")." },
+  color: { type: "string" },
+  dash: { type: "string" },
+};
+
+register({
+  name: "layer.add",
+  summary: "Add a layer and make it the active layer.",
+  mutates: true,
+  args: { type: "object", properties: { id: { type: "string" }, ...LAYER_PROPS }, additionalProperties: false },
+  run(s, a) {
+    const { doc } = s;
+    const name = typeof a.name === "string" && a.name ? a.name : `Layer ${doc.layers.length + 1}`;
+    if (doc.layers.some((l) => l.name === name)) throw new CommandError("bad_args", `A layer named "${name}" already exists.`, { name });
+    const id = typeof a.id === "string" ? a.id : newId("layer");
+    if (doc.layers.some((l) => l.id === id)) throw new CommandError("bad_args", `A layer with id "${id}" already exists.`, { id });
+    const active = doc.layers.find((l) => l.id === doc.activeLayerId);
+    const scale = a.scale === undefined ? (active?.scale ?? 48) : Number(a.scale);
+    if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
+    const layer: Layer = { id, name, visible: a.visible !== false, locked: a.locked === true, scale, ...(a.frozen ? { frozen: true } : {}), ...(typeof a.color === "string" ? { color: a.color } : {}), ...(typeof a.dash === "string" ? { dash: a.dash } : {}) };
+    s.commit({
+      label: "New Layer",
+      ops: [
+        { op: "layer", before: null, after: layer, index: doc.layers.length },
+        { op: "activeLayer", before: doc.activeLayerId, after: id },
+      ],
+    });
+    return { created: [id] };
+  },
+});
+
+register({
+  name: "layer.set",
+  summary: "Change a layer's properties.",
+  mutates: true,
+  args: { type: "object", properties: { layer: { type: "string", description: "Layer id or name." }, ...LAYER_PROPS }, required: ["layer"], additionalProperties: false },
+  run(s, a) {
+    const before = layerByRef(s, a.layer);
+    const { layer: _ref, ...changes } = a;
+    if (!Object.keys(changes).length) throw new CommandError("bad_args", "Give at least one property to change.");
+    if (typeof changes.name === "string" && s.doc.layers.some((l) => l.id !== before.id && l.name === changes.name)) throw new CommandError("bad_args", `A layer named "${changes.name}" already exists.`, { name: changes.name });
+    if (changes.scale !== undefined && !(Number(changes.scale) > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
+    const after = { ...before, ...changes } as Layer;
+    if (JSON.stringify(before) !== JSON.stringify(after)) s.commit({ label: "Change Layer", ops: [{ op: "layer", before, after, index: s.doc.layers.findIndex((l) => l.id === before.id) }] });
+    return { layer: layerOut(after) };
+  },
+});
+
+register({
+  name: "layer.active",
+  summary: "Make a layer the one new objects land on.",
+  mutates: true,
+  args: { type: "object", properties: { layer: { type: "string" } }, required: ["layer"], additionalProperties: false },
+  run(s, a) {
+    const l = layerByRef(s, a.layer);
+    if (s.doc.activeLayerId !== l.id) s.commit({ label: "Set Active Layer", ops: [{ op: "activeLayer", before: s.doc.activeLayerId, after: l.id }] });
+    return { active: l.id };
+  },
+});
+
+register({
+  name: "layer.delete",
+  summary: "Delete a layer and everything on it. The last layer cannot be deleted.",
+  mutates: true,
+  args: { type: "object", properties: { layer: { type: "string" } }, required: ["layer"], additionalProperties: false },
+  run(s, a) {
+    const { doc } = s;
+    const l = layerByRef(s, a.layer);
+    if (doc.layers.length <= 1) throw new CommandError("bad_args", "The last layer cannot be deleted.");
+    const i = doc.layers.findIndex((x) => x.id === l.id);
+    const doomed = doc.entities.filter((e) => e.layerId === l.id).map((e) => e.id);
+    const ops: Op[] = [...removePatch(doc, "", doomed).ops];
+    if (doc.activeLayerId === l.id) ops.push({ op: "activeLayer", before: l.id, after: doc.layers[i === 0 ? 1 : i - 1].id });
+    ops.push({ op: "layer", before: l, after: null, index: i });
+    s.commit({ label: "Delete Layer", ops });
+    return { removed: doomed };
+  },
+});
+
+register({
+  name: "doc.set",
+  summary: "Change the drawing's display units or drafting standard.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      units: { enum: ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"] },
+      standard: { type: "string", description: "Drafting standard, e.g. ANSI." },
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    if (a.units === undefined && a.standard === undefined) throw new CommandError("bad_args", "Give units, standard or both.");
+    const before: Record<string, unknown> = {};
+    const after: Record<string, unknown> = {};
+    if (a.units !== undefined) {
+      if (!["architectural", "engineering", "inches", "feet", "mm", "cm", "m"].includes(String(a.units))) throw new CommandError("bad_args", `Unknown units "${String(a.units)}".`, { argument: "units" });
+      if (a.units !== s.doc.units) {
+        before.units = s.doc.units;
+        after.units = a.units;
+      }
+    }
+    if (a.standard !== undefined && !(String(a.standard) in STANDARDS)) throw new CommandError("bad_args", `Unknown standard "${String(a.standard)}". Choose one of: ${Object.keys(STANDARDS).join(", ")}.`, { argument: "standard" });
+    if (a.standard !== undefined && a.standard !== s.doc.standard) {
+      before.standard = s.doc.standard;
+      after.standard = a.standard;
+    }
+    if (Object.keys(after).length) s.commit({ label: "Change Document", ops: [{ op: "docProps", before, after }] });
+    return { units: s.doc.units, standard: s.doc.standard };
+  },
+});
+
+register({
+  name: "symbol.list",
+  summary: "Symbol definitions in the drawing.",
+  mutates: false,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run: (s) => ({ symbols: s.doc.symbols.map((d) => ({ id: d.id, name: d.name, entities: d.entities.length })) }),
+});

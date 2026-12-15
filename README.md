@@ -19,6 +19,23 @@ bun run typecheck
 
 Pull requests run both checks in CI (`.github/workflows/ci.yml`). Every push to `main` also builds and deploys the web version to GitHub Pages.
 
+## Command line (`tcad`)
+
+Agents and scripts can create and edit `.tcad` drawings with no app running:
+
+```sh
+bun run tcad new plan.tcad --units architectural
+bun run tcad draw.wall plan.tcad --from 0,0 --to 6000,0 --thickness 200 --id wall-south
+bun run tcad list plan.tcad --kind wall
+bun run tcad export.svg plan.tcad --out plan.svg
+bun run tcad schema            # every command with its JSON Schema
+```
+
+- One JSON object per command on stdout; exit codes 0 ok, 1 command error, 2 bad usage, 3 file error.
+- Bare numbers are millimetres; write units to get others (`12'-6"`, `3 m`). Angles are degrees.
+- `batch` reads JSON Lines (`{"command": "...", "args": {...}}`) from stdin and applies all of them or none. `--dry-run` reports the change without writing.
+- PNG output is not available yet; `render` and `export.svg` write SVG.
+
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): feature contract, data model and decisions

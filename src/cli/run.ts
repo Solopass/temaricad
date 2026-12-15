@@ -1,0 +1,240 @@
+// tcad: drive TemariCad drawings from a shell, with no app and no UI.
+//
+//   tcad new plan.tcad --units architectural
+//   tcad draw.line plan.tcad --from 0,0 --to 20',0
+//   tcad list plan.tcad --kind wall
+//   tcad batch plan.tcad < steps.jsonl          (all-or-nothing)
+//   tcad schema [command]     tcad help <command>
+//
+// Output is one JSON object on stdout (the registry envelope), logs go to
+// stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
+import { Session, newDocument } from "../api/session";
+import { describeCommands, execute, getCommand, type Changed, type Envelope } from "../api/commands";
+
+export interface CliResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface CliIo {
+  /** Text piped in on stdin (only read by `batch`). */
+  stdin?: () => string;
+}
+
+const RESERVED = new Set(["dry-run", "out", "args", "save-as", "format", "force", "help"]);
+const BOOLEAN_RESERVED = new Set(["dry-run", "force", "help"]);
+
+interface Parsed {
+  positionals: string[];
+  flags: Record<string, unknown>;
+  reserved: Record<string, string | boolean>;
+}
+
+const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+
+function value(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function parseArgv(argv: string[]): Parsed {
+  const out: Parsed = { positionals: [], flags: {}, reserved: {} };
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i];
+    if (!t.startsWith("--") || t === "--") {
+      out.positionals.push(t);
+      continue;
+    }
+    let key = t.slice(2);
+    let val: string | undefined;
+    const eq = key.indexOf("=");
+    if (eq >= 0) {
+      val = key.slice(eq + 1);
+      key = key.slice(0, eq);
+    } else if (!BOOLEAN_RESERVED.has(key) && i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
+      val = argv[++i];
+    }
+    if (RESERVED.has(key)) out.reserved[key] = val ?? true;
+    else out.flags[camel(key)] = val === undefined ? true : value(val);
+  }
+  return out;
+}
+
+const emptyChange = (): Changed => ({ added: 0, removed: 0, replaced: 0 });
+
+function fail(command: string, code: string, message: string, exit: number, details?: unknown): CliResult {
+  const env: Envelope = { ok: false, command, error: { code: code as never, message, ...(details === undefined ? {} : { details }) } };
+  return { code: exit, stdout: JSON.stringify(env) + "\n", stderr: `${message}\n` };
+}
+
+function render(env: Envelope, format: unknown, exit: number): CliResult {
+  if (format === "text") {
+    const lines = env.ok ? [`ok ${env.command}`, JSON.stringify(env.data, null, 2), `changed: +${env.changed.added} -${env.changed.removed} ~${env.changed.replaced}`] : [`error ${env.error.code}: ${env.error.message}`];
+    return { code: exit, stdout: lines.join("\n") + "\n", stderr: "" };
+  }
+  return { code: exit, stdout: JSON.stringify(env) + "\n", stderr: env.ok ? "" : `${env.error.message}\n` };
+}
+
+/** Write via a temp file in the same folder so a crash never leaves a half-written drawing. */
+function saveAtomic(path: string, text: string) {
+  const tmp = join(dirname(path), `.${Date.now().toString(36)}.tcad.tmp`);
+  writeFileSync(tmp, text);
+  renameSync(tmp, path);
+}
+
+function load(path: string): { session: Session; warnings: string[] } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    throw new FileFormatError(`Cannot read ${path}: ${(e as Error).message}`);
+  }
+  const r = parseDocument(text);
+  const session = new Session();
+  session.load(r.doc);
+  return { session, warnings: r.warnings };
+}
+
+const sum = (a: Changed, b: Changed): Changed => ({ added: a.added + b.added, removed: a.removed + b.removed, replaced: a.replaced + b.replaced });
+
+/** Pull a large export payload out of the result and into --out, when given. */
+function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult } {
+  if (!env.ok || typeof out !== "string") return { env };
+  const d = env.data as { content?: string; base64?: string } | null;
+  if (!d || (d.content === undefined && d.base64 === undefined)) return { env };
+  try {
+    if (d.content !== undefined) writeFileSync(out, d.content);
+    else writeFileSync(out, Buffer.from(d.base64!, "base64"));
+  } catch (e) {
+    return { env, error: fail(env.command, "file_format", `Cannot write ${out}: ${(e as Error).message}`, 3) };
+  }
+  const { content: _c, base64: _b, ...rest } = d;
+  return { env: { ...env, data: { ...rest, file: out } } };
+}
+
+export function run(argv: string[], io: CliIo = {}): CliResult {
+  const p = parseArgv(argv);
+  const [name, ...rest] = p.positionals;
+  const format = p.reserved.format;
+  if (!name) return fail("tcad", "bad_args", "Usage: tcad <command> <file.tcad> [--arg value ...]. Try `tcad schema`.", 2);
+
+  // Self-description.
+  if (name === "schema") {
+    const all = describeCommands();
+    const one = rest[0] ? all.filter((c) => c.name === rest[0]) : all;
+    if (!one.length) return fail("schema", "unknown_command", `No command named "${rest[0]}".`, 2);
+    return render({ ok: true, command: "schema", data: { commands: one }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+  }
+  if (name === "help") {
+    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    const c = describeCommands().find((x) => x.name === resolveName(rest[0]));
+    if (!c) return fail("help", "unknown_command", `No command named "${rest[0]}".`, 2);
+    return render({ ok: true, command: "help", data: c, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+  }
+
+  const file = rest[0];
+  if (!file) return fail(name, "bad_args", `Usage: tcad ${name} <file.tcad> [options]`, 2);
+
+  if (name === "new") {
+    if (existsSync(file) && p.reserved.force !== true) return fail("new", "file_format", `${file} already exists. Use --force to replace it.`, 3);
+    const session = new Session(newDocument());
+    const set: Record<string, unknown> = {};
+    for (const k of ["units", "standard"]) if (p.flags[k] !== undefined) set[k] = p.flags[k];
+    if (Object.keys(set).length) {
+      const r = execute(session, "doc.set", set);
+      if (!r.ok) return render(r, format, 2);
+    }
+    try {
+      saveAtomic(file, serializeDocument(session.doc));
+    } catch (e) {
+      return fail("new", "file_format", `Cannot write ${file}: ${(e as Error).message}`, 3);
+    }
+    return render({ ok: true, command: "new", data: { file, units: session.doc.units, standard: session.doc.standard }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+  }
+
+  let session: Session;
+  let warnings: string[];
+  try {
+    ({ session, warnings } = load(file));
+  } catch (e) {
+    if (e instanceof FileFormatError) return fail(name, "file_format", e.message, 3);
+    throw e;
+  }
+  const loadedVersion = session.state.version;
+  const dry = p.reserved["dry-run"] === true;
+
+  let env: Envelope;
+  if (name === "batch") {
+    let lines: string[];
+    try {
+      lines = (io.stdin ? io.stdin() : readFileSync(0, "utf8")).split("\n").map((l) => l.trim()).filter(Boolean);
+    } catch (e) {
+      return fail("batch", "bad_args", `Cannot read stdin: ${(e as Error).message}`, 2);
+    }
+    const steps: { command: string; args: Record<string, unknown> }[] = [];
+    for (const [i, line] of lines.entries()) {
+      try {
+        const o = JSON.parse(line) as { command?: unknown; args?: unknown };
+        if (typeof o.command !== "string") throw new Error('missing "command"');
+        steps.push({ command: resolveName(o.command), args: (o.args as Record<string, unknown>) ?? {} });
+      } catch (e) {
+        return fail("batch", "bad_args", `Line ${i + 1} is not a command: ${(e as Error).message}`, 2, { line: i + 1 });
+      }
+    }
+    const results: Envelope[] = [];
+    let changed = emptyChange();
+    for (const [i, step] of steps.entries()) {
+      const r = execute(session, step.command, step.args);
+      results.push(r);
+      if (!r.ok) {
+        const e = fail("batch", "batch_failed", `Step ${i + 1} (${step.command}) failed: ${r.error.message.replace(/\.$/, "")}. Nothing was changed.`, 1, { index: i, command: step.command, error: r.error, completed: i });
+        return { ...e, stdout: e.stdout };
+      }
+      changed = sum(changed, r.changed);
+    }
+    env = { ok: true, command: "batch", data: { results }, changed, warnings, doc: { revision: session.state.version } };
+  } else {
+    const cmdName = resolveName(name);
+    const args: Record<string, unknown> = { ...p.flags };
+    if (typeof p.reserved.args === "string") {
+      try {
+        Object.assign(args, JSON.parse(p.reserved.args));
+      } catch {
+        return fail(cmdName, "bad_args", "--args must be a JSON object.", 2);
+      }
+    }
+    env = execute(session, cmdName, args);
+    if (!env.ok) return render(env, format, env.error.code === "unknown_command" ? 2 : 1);
+    env = { ...env, warnings: [...warnings, ...env.warnings] };
+    const spilled = spill(env, p.reserved.out);
+    if (spilled.error) return spilled.error;
+    env = spilled.env;
+  }
+
+  const cmd = getCommand(name === "batch" ? "" : resolveName(name));
+  const mayWrite = name === "batch" || cmd?.mutates === true;
+  let target = file;
+  if (typeof p.reserved["save-as"] === "string") target = p.reserved["save-as"];
+  if (env.ok && mayWrite && !dry && session.state.version !== loadedVersion) {
+    try {
+      saveAtomic(target, serializeDocument(session.doc));
+    } catch (e) {
+      return fail(env.command, "file_format", `Cannot write ${target}: ${(e as Error).message}`, 3);
+    }
+  }
+  if (env.ok) env = { ...env, doc: { revision: session.state.version, path: target, ...(dry ? { dryRun: true } : {}) } };
+  return render(env, format, 0);
+}
+
+/** `line` means `draw.line` when no command has that exact name. */
+function resolveName(n: string): string {
+  if (getCommand(n)) return n;
+  return getCommand(`draw.${n}`) ? `draw.${n}` : n;
+}

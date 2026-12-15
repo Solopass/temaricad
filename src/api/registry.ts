@@ -3,7 +3,7 @@
 // explicit ids and coordinates, never "the current selection", and each
 // mutating command is one patch, so one undo step. The in-app command line,
 // the CLI and (later) a live bridge and MCP server all call `execute`.
-import type { Entity, Id, UnitSystem } from "../kernel/types";
+import type { Entity, Id, Layer, UnitSystem } from "../kernel/types";
 import { formatLength, parseAngle, parseLength } from "../kernel/units";
 import type { Vec2 } from "../kernel/vec";
 import type { SessionLike } from "./session";
@@ -38,7 +38,7 @@ export interface Changed {
 }
 
 export type Envelope =
-  | { ok: true; command: string; data: unknown; changed: Changed; warnings: string[]; doc: { revision: number } }
+  | { ok: true; command: string; data: unknown; changed: Changed; warnings: string[]; doc: { revision: number; path?: string; dryRun?: boolean } }
   | { ok: false; command: string; error: { code: ErrorCode; message: string; details?: unknown } };
 
 const commands = new Map<string, Command>();
@@ -95,12 +95,16 @@ function checkArgs(cmd: Command, args: Record<string, unknown>) {
 
 // ---------------------------------------------------------------- argument parsing
 
-/** A length: a number (mm) or text in the drawing's units, e.g. `12'-6"`, `24 + 3/16`, `3 m`. */
-export function lengthArg(v: unknown, units: UnitSystem, name: string): number {
+/**
+ * A length: a number, or text such as `12'-6"`, `3 m`, `24 + 3/16`. A bare number is
+ * always millimetres, whatever the drawing displays, so `100,0` means the same
+ * thing in every drawing. Write the unit to get anything else.
+ */
+export function lengthArg(v: unknown, _units: UnitSystem, name: string): number {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   if (typeof v === "string") {
     try {
-      const n = parseLength(v, units);
+      const n = parseLength(v, "mm");
       if (Number.isFinite(n)) return n;
     } catch {
       /* fall through */
@@ -144,6 +148,21 @@ export function entityById(session: SessionLike, id: Id): Entity {
   const e = session.doc.entities.find((x) => x.id === id);
   if (!e) throw new CommandError("not_found", `No entity with id "${id}".`, { id });
   return e;
+}
+
+/** Look up a layer by id or name, or fail with not_found. */
+export function layerByRef(session: SessionLike, ref: unknown): Layer {
+  const l = session.doc.layers.find((x) => x.id === ref || x.name === ref);
+  if (!l) throw new CommandError("not_found", `No layer "${String(ref)}".`, { layer: ref });
+  return l;
+}
+
+/** Entities for these ids; refuses locked ones, which the UI never lets you edit either. */
+export function editableEntities(session: SessionLike, ids: unknown, name = "ids"): Entity[] {
+  const ents = idsArg(ids, name).map((id) => entityById(session, id));
+  const locked = ents.filter((e) => e.locked || session.doc.layers.find((l) => l.id === e.layerId)?.locked);
+  if (locked.length) throw new CommandError("locked", `Locked: ${locked.map((e) => e.id).join(", ")}.`, { ids: locked.map((e) => e.id) });
+  return ents;
 }
 
 /** Millimetres plus the same length in the drawing's units. */
