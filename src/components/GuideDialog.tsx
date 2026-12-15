@@ -181,10 +181,14 @@ export function GuideDialog({ initialTab = 0, onClose }: { initialTab?: number; 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Capture phase so the canvas's bubbling Escape handler never sees it.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
   const q = query.trim().toLowerCase();
@@ -202,6 +206,9 @@ export function GuideDialog({ initialTab = 0, onClose }: { initialTab?: number; 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/15 p-4" onPointerDown={onClose}>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Guide"
         className="mac-frame flex h-[min(82vh,640px)] w-[min(92vw,840px)] flex-col p-[3px]"
         style={{ outline: "1px solid #000", outlineOffset: -4 }}
         onPointerDown={(e) => e.stopPropagation()}

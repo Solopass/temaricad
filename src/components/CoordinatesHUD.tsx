@@ -50,6 +50,7 @@ export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (e.key !== "Tab" || (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA"))) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) return;
       e.preventDefault();
       const f = useCursorStore.getState().from ? "len" : "x";
       refs.current[f]?.focus();

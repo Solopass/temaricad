@@ -108,7 +108,11 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
               className="mac-btn"
               onClick={async () => {
                 onClose();
-                await exportSvgFile({ scale: o.fit ? info.scale : o.scale, monochrome: o.monochrome, penByColor: o.penByColor });
+                try {
+                  await exportSvgFile({ scale: o.fit ? info.scale : o.scale, monochrome: o.monochrome, penByColor: o.penByColor });
+                } catch (e) {
+                  await showMessage(`The SVG could not be saved: ${(e as Error).message}`);
+                }
               }}
             >
               Save SVG…

@@ -71,7 +71,8 @@ export function ToolsPalette() {
               <div
                 key={m.id}
                 className="mac-menu-item cursor-default px-3 py-[1px] whitespace-nowrap"
-                onPointerUp={() => {
+                onPointerUp={(e) => {
+                  if (e.button !== 0) return;
                   setMethod(popup.id, m.id);
                   setPopup(null);
                 }}

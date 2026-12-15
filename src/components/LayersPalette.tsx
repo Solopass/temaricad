@@ -7,6 +7,14 @@ import { parseNumber } from "../kernel/units";
 import { Palette } from "./Palette";
 import { askConfirm, askText } from "../state/dialogs";
 
+/** Lineweight input: blank clears, a positive number is clamped to 0.05 mm, anything else is "invalid". */
+export function parseLineweight(text: string): number | undefined | "invalid" {
+  const v = text.trim();
+  if (!v) return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.max(0.05, n) : "invalid";
+}
+
 export function LayersPalette({ onClose }: { onClose(): void }) {
   const layers = useDocumentStore((s) => s.doc.layers);
   const active = useDocumentStore((s) => s.doc.activeLayerId);
@@ -22,7 +30,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
   return (
     <Palette id="layers" title="Layers" initial={{ x: Math.max(8, window.innerWidth - 560), y: 24 }} onClose={onClose}>
       <div className="w-[400px]">
-        <div className="grid grid-cols-[16px_16px_16px_16px_16px_36px_44px_1fr_72px] items-center gap-x-1 border-b border-black px-1 py-[1px] text-[10px] font-bold">
+        <div className="grid grid-cols-[16px_16px_16px_16px_16px_36px_44px_1fr_88px] items-center gap-x-1 border-b border-black px-1 py-[1px] text-[10px] font-bold">
           <span title="Visible">👁</span>
           <span title="Locked">🔒</span>
           <span title="Frozen — hidden, and not editable">❄</span>
@@ -37,7 +45,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
           {[...layers].reverse().map((l) => (
             <div
               key={l.id}
-              className="grid grid-cols-[16px_16px_16px_16px_16px_36px_44px_1fr_72px] items-center gap-x-1 px-1 py-[1px]"
+              className="grid grid-cols-[16px_16px_16px_16px_16px_36px_44px_1fr_88px] items-center gap-x-1 px-1 py-[1px]"
               style={{ background: l.id === active ? "#000" : undefined, color: l.id === active ? "#fff" : undefined }}
               onClick={() => setActiveLayer(l.id)}
             >
@@ -66,9 +74,16 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                 defaultValue={l.lineWeight ?? ""}
                 placeholder="—"
                 onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                }}
                 onBlur={(e) => {
-                  const v = e.target.value.trim();
-                  updateLayer(l.id, { lineWeight: v ? Math.max(0.05, Number(v)) || undefined : undefined }, "Layer Lineweight");
+                  const r = parseLineweight(e.target.value);
+                  if (r === "invalid") {
+                    e.target.value = l.lineWeight !== undefined ? String(l.lineWeight) : "";
+                    return;
+                  }
+                  updateLayer(l.id, { lineWeight: r }, "Layer Lineweight");
                 }}
               />
               <select

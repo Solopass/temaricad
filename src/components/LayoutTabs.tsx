@@ -7,6 +7,12 @@ import { addViewport, deleteViewport } from "../state/viewportEdit";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
 import { askText } from "../state/dialogs";
 
+/** A viewport scale must be a finite number above zero; anything else keeps the old value. */
+export function parseViewportScale(text: string, fallback: number): number {
+  const n = Number(text);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
 export function LayoutTabs() {
   const layouts = useDocumentStore((s) => s.doc.layouts);
   const doc = useDocumentStore((s) => s.doc);
@@ -102,7 +108,7 @@ function ViewportScales({ layout, onClose }: { layout: Layout; onClose(): void }
   const [locks, setLocks] = useState(layout.viewports.map((v) => !!v.locked));
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-24" onPointerDown={onClose}>
-      <div className="mac-frame flex w-[320px] flex-col gap-2 p-3" onPointerDown={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Viewports" className="mac-frame flex w-[320px] flex-col gap-2 p-3" onPointerDown={(e) => e.stopPropagation()}>
         <b>Viewports</b>
         <p className="text-[11px]">Scale is model millimetres per paper millimetre. A locked viewport cannot be moved or resized. Drag a border to move it, or a corner to resize it.</p>
         {layout.viewports.map((vp, i) => (
@@ -126,7 +132,7 @@ function ViewportScales({ layout, onClose }: { layout: Layout; onClose(): void }
                 ...layout,
                 viewports: layout.viewports.map((vp, i) => ({
                   ...vp,
-                  scale: Math.max(1e-3, Number(scales[i]) || vp.scale),
+                  scale: parseViewportScale(scales[i], vp.scale),
                   locked: locks[i] || undefined,
                 })),
               });
