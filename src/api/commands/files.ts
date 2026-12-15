@@ -7,7 +7,9 @@ import { plotPaper, plotPdf } from "../../io/pdfPlotter";
 import { exportSvg } from "../../io/svgExporter";
 import { entityBBox, unionBox } from "../../kernel/prims";
 import type { BBox, CadDocument } from "../../kernel/types";
-import { normalizeSheet, paperMm } from "../../state/sheetModel";
+import { activeScale, normalizeSheet, paperMm } from "../../state/sheetModel";
+import { newId } from "../session";
+import { pointArg } from "../registry";
 import { titleBlockLocal } from "../../state/titleBlock";
 import { CommandError, getCommand, register } from "../registry";
 import type { SessionLike } from "../session";
@@ -193,5 +195,69 @@ register({
     const r = importDxf(String(a.text), a.units ? { units: a.units as CadDocument["units"] } : {});
     s.load(r.doc, { dirty: true });
     return { imported: r.counts, warnings: r.warnings, entityCount: r.doc.entities.length };
+  },
+});
+
+const docProps = (s: SessionLike, label: string, before: Record<string, unknown>, after: Record<string, unknown>) => s.commit({ label, ops: [{ op: "docProps", before, after }] });
+
+register({
+  name: "doc.sheet",
+  summary: "Set the drawing's paper: a size id (letter, a4, ...) and/or landscape. Layouts and PDF export use it.",
+  mutates: true,
+  args: { type: "object", properties: { paper: { enum: PAPER_SIZES.map((p) => p.id) }, landscape: { type: "boolean" } }, additionalProperties: false },
+  run(s, a) {
+    if (a.paper === undefined && a.landscape === undefined) throw new CommandError("bad_args", "Give paper, landscape or both.");
+    if (a.paper !== undefined && !PAPER_SIZES.some((p) => p.id === a.paper)) throw new CommandError("bad_args", `Unknown paper "${String(a.paper)}".`, { argument: "paper" });
+    if (a.landscape !== undefined && typeof a.landscape !== "boolean") throw new CommandError("bad_args", '"landscape" must be true or false.', { argument: "landscape" });
+    const before = normalizeSheet(s.doc.sheet);
+    const after = { ...before, ...(a.paper !== undefined ? { paperId: String(a.paper) } : {}), ...(a.landscape !== undefined ? { landscape: a.landscape as boolean } : {}) };
+    if (JSON.stringify(before) !== JSON.stringify(after)) docProps(s, "Sheet", { sheet: s.doc.sheet }, { sheet: after });
+    return { sheet: after, mm: paperMm(after) };
+  },
+});
+
+register({
+  name: "layout.list",
+  summary: "Paper-space layouts and their viewports.",
+  mutates: false,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run: (s) => ({ layouts: (s.doc.layouts ?? []).map((l) => ({ id: l.id, name: l.name, viewports: l.viewports.map((v) => ({ id: v.id, x: v.x, y: v.y, w: v.w, h: v.h, cx: v.cx, cy: v.cy, scale: v.scale })) })) }),
+});
+
+register({
+  name: "layout.add",
+  summary: "Add a paper-space layout with one viewport on the drawing, leaving room for the title block. `scale` is model mm per paper mm (default: the active layer's); `center` is the model point at the middle of the viewport (default: the middle of the drawing). Plot it with export.svg / export.pdf / render using `layout`.",
+  mutates: true,
+  args: { type: "object", properties: { name: { type: "string" }, scale: { type: "number", exclusiveMinimum: 0 }, center: { description: "[x, y], \"x,y\" or {x, y}; mm or unit text." } }, additionalProperties: false },
+  run(s, a) {
+    if (a.scale !== undefined && !(typeof a.scale === "number" && Number.isFinite(a.scale) && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
+    const prev = s.doc.layouts ?? [];
+    const name = a.name === undefined ? `Layout ${prev.length + 1}` : String(a.name);
+    if (!name.trim()) throw new CommandError("bad_args", '"name" must not be empty.', { argument: "name" });
+    if (prev.some((l) => l.name === name)) throw new CommandError("bad_args", `A layout named "${name}" already exists.`, { name });
+    const ext = plotExtent(s);
+    const c = a.center !== undefined ? pointArg(a.center, s.doc.units, "center") : ext ? { x: (ext.minX + ext.maxX) / 2, y: (ext.minY + ext.maxY) / 2 } : { x: 0, y: 0 };
+    const paper = paperMm(normalizeSheet(s.doc.sheet));
+    const margin = 10;
+    const bottom = 36;
+    const vp = { id: newId("vp"), x: margin, y: bottom, w: Math.max(40, paper.w - 2 * margin), h: Math.max(40, paper.h - bottom - margin), cx: c.x, cy: c.y, scale: a.scale === undefined ? activeScale(s.doc) : (a.scale as number) };
+    const layout = { id: newId("layout"), name, viewports: [vp] };
+    docProps(s, "New Layout", { layouts: s.doc.layouts }, { layouts: [...prev, layout] });
+    return { layout: layout.id, name, viewport: vp };
+  },
+});
+
+register({
+  name: "layout.delete",
+  summary: "Delete a layout (id or name).",
+  mutates: true,
+  args: { type: "object", properties: { layout: { type: "string" } }, required: ["layout"], additionalProperties: false },
+  run(s, a) {
+    const prev = s.doc.layouts ?? [];
+    const l = prev.find((x) => x.id === a.layout || x.name === a.layout);
+    if (!l) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
+    const next = prev.filter((x) => x !== l);
+    docProps(s, "Delete Layout", { layouts: s.doc.layouts }, { layouts: next.length ? next : undefined });
+    return { removed: l.id };
   },
 });

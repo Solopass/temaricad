@@ -138,7 +138,7 @@ describe("DXF round trip of a drawing with an annotation scale", () => {
     ok(execute(s, "style", { ids: ["w"], fill: "solid" }));
     const dxf = exportDxf(s.doc, s.index.ctx ?? {});
     const back = importDxf(dxf, { units: "mm" }).doc;
-    const layer = back.layers.find((l) => l.name === "ANNOTATIONS")!;
+    const layer = back.layers.find((l) => l.name === "Annotations")!;
     expect(layer.scale).toBe(48);
     const t = back.entities.find((e) => e.kind === "text") as Extract<Entity, { kind: "text" }>;
     // Paper height 3 mm at scale 48 is 144 mm on the model; after the round trip it is still 3 on a scale-48 layer.
@@ -146,5 +146,44 @@ describe("DXF round trip of a drawing with an annotation scale", () => {
     const filled = back.entities.filter((e) => e.style?.fill === "solid");
     expect(filled.length).toBe(1);
     expect(filled[0].kind).toBe("polygon");
+  });
+});
+
+describe("DXF keeps exact layer names and colours", () => {
+  test("a name with spaces, an ampersand and lower case, and a colour off the AutoCAD palette, come back as written", () => {
+    const s = fresh();
+    ok(execute(s, "layer.add", { id: "dw", name: "Doors & Windows", color: "#0050a0" }));
+    ok(execute(s, "draw.line", { id: "l", from: [0, 0], to: [100, 0], style: { color: "#123456" } }));
+    const dxf = exportDxf(s.doc, s.index.ctx ?? {});
+    expect(dxf).toContain("DOORS_WINDOWS");
+    const back = importDxf(dxf, { units: "mm" }).doc;
+    const layer = back.layers.find((l) => l.name === "Doors & Windows")!;
+    expect(layer).toBeTruthy();
+    expect(layer.color).toBe("#0050a0");
+    expect(back.entities.find((e) => e.kind === "line")?.style?.color).toBe("#123456");
+  });
+});
+
+describe("layout and sheet commands", () => {
+  test("doc.sheet, layout.add, list, plot as SVG/PDF, delete", () => {
+    const s = fresh();
+    ok(execute(s, "draw.line", { from: [0, 0], to: [8000, 0] }));
+    ok(execute(s, "doc.titleBlock", { title: "SHEET" }));
+    const sh = ok(execute(s, "doc.sheet", { paper: "a4", landscape: true }));
+    expect(sh.mm.w).toBeCloseTo(297);
+    const l = ok(execute(s, "layout.add", { name: "A-101", scale: 40 }));
+    expect(l.viewport.cx).toBeCloseTo(4000);
+    expect(execute(s, "layout.add", { name: "A-101" }).ok).toBe(false);
+    expect((ok(execute(s, "layout.list", {})).layouts as unknown[]).length).toBe(1);
+    const svg = ok(execute(s, "export.svg", { layout: "A-101" })).content as string;
+    expect(svg).toContain("SHEET");
+    expect(svg).toContain('width="297mm"');
+    expect(ok(execute(s, "export.pdf", { layout: "A-101" })).pages).toBe(1);
+    s.undo();
+    expect(s.doc.layouts).toBeUndefined();
+    s.redo();
+    ok(execute(s, "layout.delete", { layout: "A-101" }));
+    expect(s.doc.layouts).toBeUndefined();
+    expect(execute(s, "layout.delete", { layout: "A-101" }).ok).toBe(false);
   });
 });

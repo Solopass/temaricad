@@ -167,9 +167,14 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     if (l.lineWeight && l.lineWeight > 0) g(370, Math.round(l.lineWeight * 100));
     if (l.plot === false) g(290, 0);
     // Annotation scale: text, dimensions and hatch patterns are sized from it, so it has to survive a round trip.
-    if (Number.isFinite(l.scale) && l.scale > 0 && l.scale !== 1) {
+    // The exact name and colour go along too: the DXF name is upper-cased and ASCII-only, the colour snaps to the AutoCAD palette.
+    const tags: string[] = [];
+    if (Number.isFinite(l.scale) && l.scale > 0 && l.scale !== 1) tags.push(`scale=${fmt(l.scale)}`);
+    if (layerNames.get(l.id) !== l.name) tags.push(`name=${escText(l.name)}`);
+    if (l.color && aciToHex(hexToAci(l.color))?.toLowerCase() !== l.color.toLowerCase()) tags.push(`color=${l.color}`);
+    if (tags.length) {
       g(1001, "TEMARICAD");
-      g(1000, `scale=${fmt(l.scale)}`);
+      for (const t of tags) g(1000, t);
     }
   }
   g(0, "ENDTAB");
@@ -228,6 +233,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
+    if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${e.style.color}`);
     if (!tags.length) return;
     g(1001, "TEMARICAD");
     for (const t of tags) g(1000, t);
@@ -835,6 +841,10 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       const v = Number(sc.slice(6));
       if (Number.isFinite(v) && v > 0) l.scale = v;
     }
+    const nm = rec.temari().find((t) => t.startsWith("name="));
+    if (nm && nm.length > 5) l.name = unescText(nm.slice(5));
+    const col = rec.temari().find((t) => /^color=#[0-9a-fA-F]{6}$/.test(t));
+    if (col) l.color = col.slice(6);
   }
   ensureLayer("0");
 
@@ -858,6 +868,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       if (t.startsWith("start=") && ending(start)) st.startEnding = start;
       if (t.startsWith("end=") && ending(end)) st.endEnding = end;
       if (t.startsWith("fill=") && t.length > 5) st.fill = t.slice(5);
+      if (/^color=#[0-9a-fA-F]{6}$/.test(t)) st.color = t.slice(6);
     }
     return Object.keys(st).length ? st : undefined;
   };
