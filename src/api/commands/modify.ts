@@ -120,7 +120,7 @@ register({
       const style: Record<string, unknown> = { ...(e.style ?? {}) };
       for (const k of keys) {
         if (a[k] === undefined) continue;
-        if (a[k] === null) delete style[k];
+        if (a[k] === null || a[k] === "") delete style[k];
         else style[k] = a[k];
       }
       const after = { ...e, style: style as StyleRef } as Entity;

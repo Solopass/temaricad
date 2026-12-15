@@ -83,10 +83,11 @@ function MarkdownView({ body, query }: { body: string; query: string }) {
       i++;
       continue;
     }
-    if (line.startsWith("### ")) {
+    const hm = /^(#{1,6}) /.exec(line);
+    if (hm) {
       nodes.push(
         <h3 key={k++} className="mt-3 mb-1 border-b border-dotted border-black/40 pb-0.5 text-[12px] font-bold">
-          {renderInline(line.slice(4), query)}
+          {renderInline(line.slice(hm[0].length), query)}
         </h3>,
       );
       i++;

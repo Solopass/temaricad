@@ -15,7 +15,7 @@ function tickLabel(mm: number, units: UnitSystem): string {
   const a = Math.abs(mm);
   if (units === "architectural" || units === "inches") {
     const inches = a / 25.4;
-    if (inches >= 12) {
+    if (units === "architectural" && inches >= 12) {
       const feet = Math.round((inches / 12) * 100) / 100;
       return `${sign}${feet}'`;
     }

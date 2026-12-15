@@ -260,7 +260,7 @@ export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawC
   if (e.kind === "text") return drawText(ctx, e, dc, override?.color);
   const layer = dc.layers.get(e.layerId);
   const isGuide = e.kind === "guide";
-  ctx.strokeStyle = override?.color ?? (isGuide ? dc.theme.guide : (e.style?.color ?? layer?.color ?? dc.theme.ink));
+  ctx.strokeStyle = override?.color || (isGuide ? dc.theme.guide : (e.style?.color || layer?.color || dc.theme.ink));
   // Pen weight is a paper size. On screen it grows and shrinks with the zoom, the way a printed line would.
   const paperPx = effectivePen(e.style?.penWeight, layer?.lineWeight) * (dc.paperZoom ?? dc.cam.zoom * (layer?.scale ?? 1));
   ctx.lineWidth = override?.width ?? (!isGuide && dc.showWeights ? Math.max(0.75, paperPx) : 1);
@@ -276,7 +276,7 @@ function drawEndings(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext) 
   if (!e.style?.startEnding && !e.style?.endEnding) return;
   const k = dc.layers.get(e.layerId)?.scale ?? 1;
   const size = 3.2 * k;
-  const color = e.style?.color ?? dc.layers.get(e.layerId)?.color ?? dc.theme.ink;
+  const color = e.style?.color || dc.layers.get(e.layerId)?.color || dc.theme.ink;
   for (const end of pathEnds(e)) {
     const kind = endingKind(e, end.at);
     if (!kind) continue;
@@ -353,7 +353,7 @@ function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind:
     const rings = pat && fillRings(child);
     if (!pat || !rings) continue;
     const mapped = rings.map((r) => r.map((p) => apply(T, p)));
-    const ink = child.style?.color ?? dc.layers.get(layerId)?.color ?? dc.theme.ink;
+    const ink = child.style?.color || dc.layers.get(layerId)?.color || dc.theme.ink;
     ctx.beginPath();
     for (const r of mapped) {
       r.forEach((p, i) => {
@@ -387,7 +387,7 @@ export function fillEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawCon
       ctx.closePath();
     }
   };
-  const ink = e.style?.color ?? layer?.color ?? dc.theme.ink;
+  const ink = e.style?.color || layer?.color || dc.theme.ink;
   const finest = pat.families ? Math.min(...pat.families.map((f) => f.spacing)) * k * dc.cam.zoom : Infinity;
   if (pat.solid || !result || result.dense || finest < 1.5) {
     path();
@@ -445,7 +445,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   ctx.font = `${px}px ${TEXT_FONT}`;
   ctx.textAlign = e.align;
   ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = color ?? e.style?.color ?? layer?.color ?? dc.theme.ink;
+  ctx.fillStyle = color || e.style?.color || layer?.color || dc.theme.ink;
   const lines = textLines(e.text);
   for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 0, i * LINE_HEIGHT * px);
   ctx.restore();
@@ -455,7 +455,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
 export function drawDimension(ctx: CanvasRenderingContext2D, e: DimensionEntity, dc: DrawContext, color?: string) {
   const layer = dc.layers.get(e.layerId);
   const g = dimGeometry(e, layer?.scale ?? 1, dc.dimStyle, dc.units);
-  const ink = color ?? e.style?.color ?? layer?.color ?? dc.theme.ink;
+  const ink = color || e.style?.color || layer?.color || dc.theme.ink;
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineWidth = 1;
@@ -476,9 +476,10 @@ export function drawDimension(ctx: CanvasRenderingContext2D, e: DimensionEntity,
       if (i === 0) ctx.moveTo(s.x, s.y);
       else ctx.lineTo(s.x, s.y);
     });
-    ctx.closePath();
-    if (g.filledArrows) ctx.fill();
-    else ctx.stroke();
+    if (g.filledArrows) {
+      ctx.closePath();
+      ctx.fill();
+    } else ctx.stroke();
   }
   const t = g.text;
   const px = t ? t.height * dc.cam.zoom : 0;

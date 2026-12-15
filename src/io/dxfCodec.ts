@@ -83,6 +83,10 @@ function nameMaker() {
   };
 }
 
+function isIntCode(c: number): boolean {
+  return (c >= 60 && c <= 79) || (c >= 90 && c <= 99) || (c >= 170 && c <= 179) || (c >= 270 && c <= 299) || (c >= 370 && c <= 389);
+}
+
 export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   const imperial = IMPERIAL.includes(doc.units);
   const u = imperial ? 1 / 25.4 : 1;
@@ -90,11 +94,11 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   let sink = out;
   const g = (code: number, value: string | number) => {
     sink.push(String(code));
-    sink.push(typeof value === "number" ? fmt(value) : value);
+    sink.push(typeof value === "number" ? (isIntCode(code) ? String(Math.round(Number.isFinite(value) ? value : 0)) : fmt(value)) : value);
   };
   const fmt = (v: number) => {
     if (!Number.isFinite(v)) return "0.0";
-    const s = (Math.round(v * 1e8) / 1e8).toString();
+    const s = (Math.abs(v) > 9e7 ? v : Math.round(v * 1e8) / 1e8).toString();
     return s.includes(".") || s.includes("e") ? s : `${s}.0`;
   };
   const X = (v: number) => v * u;
@@ -288,7 +292,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     const geo = dimGeometry(e, layerScale(e.layerId), style, doc.units);
     for (const [a, b] of geo.lines) line(e, layer, a, b);
     for (const a of geo.arcs) polyline(e, layer, flattenPrim({ t: "arc", ...a }, tol).pts, false);
-    for (const poly of geo.arrows) polyline(e, layer, poly, true);
+    for (const poly of geo.arrows) polyline(e, layer, poly, geo.filledArrows);
     if (geo.text) {
       const down = 0.28 * geo.text.height;
       const p = { x: geo.text.pos.x + Math.sin(geo.text.angle) * down, y: geo.text.pos.y - Math.cos(geo.text.angle) * down };

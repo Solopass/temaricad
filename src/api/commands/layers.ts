@@ -50,7 +50,7 @@ register({
     if (doc.layers.some((l) => l.id === id)) throw new CommandError("bad_args", `A layer with id "${id}" already exists.`, { id });
     const active = doc.layers.find((l) => l.id === doc.activeLayerId);
     const scale = a.scale === undefined ? (active?.scale ?? 48) : (a.scale as number);
-    const layer: Layer = { id, name, visible: a.visible !== false, locked: a.locked === true, scale, ...(a.frozen ? { frozen: true } : {}), ...(typeof a.color === "string" ? { color: a.color } : {}), ...(typeof a.dash === "string" ? { dash: a.dash } : {}) };
+    const layer: Layer = { id, name, visible: a.visible !== false, locked: a.locked === true, scale, ...(a.frozen ? { frozen: true } : {}), ...(typeof a.color === "string" && a.color ? { color: a.color } : {}), ...(typeof a.dash === "string" && a.dash ? { dash: a.dash } : {}) };
     s.commit({
       label: "New Layer",
       ops: [
@@ -74,6 +74,7 @@ register({
     checkLayerProps(changes);
     if (typeof changes.name === "string" && s.doc.layers.some((l) => l.id !== before.id && l.name === changes.name)) throw new CommandError("bad_args", `A layer named "${changes.name}" already exists.`, { name: changes.name });
     const after = { ...before, ...changes } as Layer;
+    for (const k of ["color", "dash"] as const) if (changes[k] === "") delete after[k];
     if (JSON.stringify(before) !== JSON.stringify(after)) s.commit({ label: "Change Layer", ops: [{ op: "layer", before, after, index: s.doc.layers.findIndex((l) => l.id === before.id) }] });
     return { layer: layerOut(after) };
   },

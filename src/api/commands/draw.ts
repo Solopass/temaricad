@@ -32,7 +32,9 @@ function styleArg(a: Record<string, unknown>): { style?: StyleRef } {
   for (const k of ["dash", "color", "fill"]) {
     if (st[k] !== undefined && typeof st[k] !== "string") throw new CommandError("bad_args", `"style.${k}" must be a string.`, { argument: "style" });
   }
-  return { style: a.style as StyleRef };
+  const clean: Record<string, unknown> = { ...st };
+  for (const k of ["dash", "color", "fill"]) if (clean[k] === "") delete clean[k];
+  return { style: clean as StyleRef };
 }
 
 /** An optional entity id: a non-empty string, or a generated one when omitted. */
