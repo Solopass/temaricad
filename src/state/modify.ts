@@ -141,23 +141,37 @@ export function stretchPatch(ents: Entity[], box: BBox, delta: Vec2): Patch | nu
 interface ChainSeg {
   entity: Entity;
   pts: Vec2[];
+  /** One bulge per segment (pts.length - 1). */
+  bulges: number[];
 }
 
+/** True when every point lies strictly further along the chord direction than the last (no fold-backs). */
 const collinear = (pts: Vec2[]) => {
   if (pts.length < 3) return true;
   const d = sub(pts[pts.length - 1], pts[0]);
   const len = Math.hypot(d.x, d.y);
   if (len < 1e-9) return false;
   const u = scale(d, 1 / len);
-  return pts.every((p) => Math.abs((p.x - pts[0].x) * u.y - (p.y - pts[0].y) * u.x) < 0.5);
+  let prev = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i];
+    if (Math.abs((p.x - pts[0].x) * u.y - (p.y - pts[0].y) * u.x) >= 0.5) return false;
+    const along = (p.x - pts[0].x) * u.x + (p.y - pts[0].y) * u.y;
+    if (along <= prev + 1e-9) return false;
+    prev = along;
+  }
+  return true;
 };
 
-/** Lines and open polylines that meet end to end, as one chain each. Closed shapes are left out. */
+/** Lines and open polylines that meet end to end, as one chain each. Splines and closed shapes are left out. */
 export function joinChains(ents: Entity[], tol = 0.5): { remove: Entity[]; add: Entity[] } | null {
   const segs: ChainSeg[] = [];
   for (const e of ents) {
-    if (e.kind === "line") segs.push({ entity: e, pts: [e.a, e.b] });
-    else if ((e.kind === "polyline" || e.kind === "spline") && !e.closed && e.points.length >= 2) segs.push({ entity: e, pts: e.points.slice() });
+    if (e.kind === "line") segs.push({ entity: e, pts: [e.a, e.b], bulges: [0] });
+    else if (e.kind === "polyline" && !e.closed && e.points.length >= 2) {
+      const bulges = e.points.slice(1).map((_, k) => e.bulges?.[k] ?? 0);
+      segs.push({ entity: e, pts: e.points.slice(), bulges });
+    }
   }
   if (segs.length < 2) return null;
   const used = new Set<number>();
@@ -168,23 +182,30 @@ export function joinChains(ents: Entity[], tol = 0.5): { remove: Entity[]; add: 
     if (used.has(i)) continue;
     used.add(i);
     const chain = segs[i].pts.slice();
+    const cb = segs[i].bulges.slice();
     const members = [segs[i].entity];
     let grew = true;
     while (grew) {
       grew = false;
       for (let j = 0; j < segs.length; j++) {
         if (used.has(j)) continue;
-        const pts = segs[j].pts;
+        const { pts, bulges } = segs[j];
+        const rpts = pts.slice().reverse();
+        const rb = bulges.map((b) => -b).reverse();
         const head = chain[0];
         const tail = chain[chain.length - 1];
         if (near(tail, pts[0])) {
           chain.push(...pts.slice(1));
+          cb.push(...bulges);
         } else if (near(tail, pts[pts.length - 1])) {
-          chain.push(...pts.slice(0, -1).reverse());
+          chain.push(...rpts.slice(1));
+          cb.push(...rb);
         } else if (near(head, pts[pts.length - 1])) {
           chain.unshift(...pts.slice(0, -1));
+          cb.unshift(...bulges);
         } else if (near(head, pts[0])) {
-          chain.unshift(...pts.slice(1).reverse());
+          chain.unshift(...rpts.slice(0, -1));
+          cb.unshift(...rb);
         } else continue;
         used.add(j);
         members.push(segs[j].entity);
@@ -195,11 +216,25 @@ export function joinChains(ents: Entity[], tol = 0.5): { remove: Entity[]; add: 
     removed.push(...members);
     const layerId = members[0].layerId;
     const style = members[0].style;
-    if (members.every((e) => e.kind === "line") && collinear(chain)) {
+    const curved = cb.some((b) => Math.abs(b) > 1e-9);
+    if (!curved && members.every((e) => e.kind === "line") && collinear(chain)) {
       made.push({ id: newId(), layerId, ...(style ? { style } : {}), kind: "line", a: chain[0], b: chain[chain.length - 1] });
-    } else {
-      made.push({ id: newId(), layerId, ...(style ? { style } : {}), kind: "polyline", points: chain, closed: false });
+      continue;
     }
+    let closed = false;
+    if (chain.length >= 4 && near(chain[0], chain[chain.length - 1])) {
+      chain.pop(); // the last segment now closes the loop and keeps its bulge
+      closed = true;
+    }
+    made.push({
+      id: newId(),
+      layerId,
+      ...(style ? { style } : {}),
+      kind: "polyline",
+      points: chain,
+      closed,
+      ...(curved ? { bulges: cb.slice(0, chain.length) } : {}),
+    });
   }
   if (!made.length) return null;
   return { remove: removed, add: made };

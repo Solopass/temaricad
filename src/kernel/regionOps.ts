@@ -3,6 +3,7 @@
 import type { Entity } from "./types";
 import { type PrimContext, flattenPrim, primsOf } from "./prims";
 import { lineLine } from "./intersections";
+import { outlineOf } from "./hatch";
 import { type Vec2, dist, sub } from "./vec";
 
 const SNAP = 1e-5;
@@ -52,6 +53,14 @@ export function entityToRing(e: Entity, ctx?: PrimContext, tol = 0.25): Vec2[] |
   if (e.kind === "line" || e.kind === "arc" || e.kind === "guide" || e.kind === "dimension" || e.kind === "text" || e.kind === "symbol" || e.kind === "doubleLine")
     return null;
   if (e.kind === "polyline" && !e.closed) return null;
+  if (e.kind === "spline" && !e.closed) return null;
+  if (e.kind === "wall") {
+    const rings = outlineOf(e, ctx);
+    const outline = rings?.[0] ? cleanRing(rings[0]) : [];
+    if (outline.length < 3) return null;
+    if (ringArea(outline) < 0) outline.reverse();
+    return outline;
+  }
   if (e.kind === "ellipse" && e.start !== undefined && e.end !== undefined && Math.abs(e.end - e.start) < 2 * Math.PI - 1e-6) return null;
   const prims = primsOf(e, ctx);
   if (!prims.length) return null;

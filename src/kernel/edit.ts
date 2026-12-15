@@ -97,7 +97,7 @@ export function transformEntity(e: Entity, T: Transform2D): Entity {
     case "guide":
       return { ...e, point: m(e.point), dir: normalize(applyDir(T, e.dir)) };
     case "dimension":
-      return { ...e, points: e.points.map(m), linePoint: m(e.linePoint) };
+      return { ...e, points: e.points.map(m), linePoint: m(e.linePoint), ...(e.textShift ? { textShift: applyDir(T, e.textShift) } : {}) };
     case "text": {
       // Text stays readable under a mirror: only its anchor and baseline direction move,
       // and it is turned the right way up (swapping left/right so it covers the same span).

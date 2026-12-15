@@ -367,7 +367,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
       case "polyline":
       case "polygon":
       case "rect": {
-        const path = toPath(e)!;
+        const path = toPath(e);
+        if (!path || !path.segs.length) return;
         const pts = path.segs.map((s) => (s.prim.t === "seg" ? s.prim.a : startOfArc(s)));
         if (!path.closed && path.segs.length) {
           const last = path.segs[path.segs.length - 1];
@@ -437,8 +438,11 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
       }
       default:
         // Walls (solved faces + door swings), double lines, ellipses, splines: geometry.
-        for (const p of primsOf(e, ctx)) {
-          if (p.t === "seg") line(e, layer, p.a, p.b);
+        // XDATA may only follow a single exported entity (never trail a POLYLINE's SEQEND or a multi-part entity).
+        const prims = primsOf(e, ctx);
+        const single = prims.length === 1;
+        for (const p of prims) {
+          if (p.t === "seg") line(e, layer, p.a, p.b, single);
           else if (p.t === "arc" && p.sweep >= TAU - 1e-9) {
             g(0, "CIRCLE");
             common(e, layer);
@@ -446,6 +450,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
             g(20, X(p.c.y));
             g(30, 0);
             g(40, X(p.r));
+            if (single) note(e);
           } else if (p.t === "arc") {
             g(0, "ARC");
             common(e, layer);
@@ -455,9 +460,9 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
             g(40, X(p.r));
             g(50, (normAngle(p.start) * 180) / Math.PI);
             g(51, (normAngle(p.start + p.sweep) * 180) / Math.PI);
-          } else if (p.t !== "xline") polyline(e, layer, flattenPrim(p, tol).pts, false);
+            if (single) note(e);
+          } else if (p.t !== "xline") polyline(e, layer, flattenPrim(p, tol).pts, false, undefined, single ? () => note(e) : undefined);
         }
-        note(e);
         emitEndings(e, layer);
         emitHatch(e, layer);
     }
@@ -576,6 +581,67 @@ class Rec {
     }
     return out;
   }
+}
+
+/**
+ * Outer boundary path of a HATCH, read strictly after the path count (group 91) so the
+ * elevation point (10/20/30) and the trailing seed points (after 98) are never vertices.
+ */
+function hatchBoundary(rec: Rec): { x: number; y: number }[] {
+  const it = rec.items;
+  let i = it.findIndex(([c]) => c === 91);
+  if (i < 0) return [];
+  i++;
+  while (i < it.length && it[i][0] !== 92) i++;
+  if (i >= it.length) return [];
+  const flags = parseInt(it[i][1], 10) || 0;
+  i++;
+  const pts: { x: number; y: number }[] = [];
+  const stop = (c: number) => c === 92 || c === 97 || c === 75 || c === 98;
+  if (flags & 2) {
+    // Polyline path: 72 has-bulge, 73 closed, 93 count, then (10, 20[, 42]) per vertex.
+    while (i < it.length && it[i][0] !== 93) i++;
+    const n = parseInt(it[i]?.[1] ?? "0", 10) || 0;
+    i++;
+    while (i < it.length && pts.length < n && !stop(it[i][0])) {
+      if (it[i][0] === 10) {
+        const x = parseFloat(it[i][1]);
+        const y = it[i + 1]?.[0] === 20 ? parseFloat(it[i + 1][1]) : 0;
+        pts.push({ x, y });
+      }
+      i++;
+    }
+    return pts;
+  }
+  // Edge path: 93 edge count; each edge has a type (72). Lines and arcs are supported.
+  while (i < it.length && it[i][0] !== 93) i++;
+  const edges = parseInt(it[i]?.[1] ?? "0", 10) || 0;
+  i++;
+  for (let n = 0; n < edges && i < it.length; n++) {
+    while (i < it.length && it[i][0] !== 72) i++;
+    const type = parseInt(it[i]?.[1] ?? "0", 10);
+    i++;
+    const vals = new Map<number, number>();
+    while (i < it.length && it[i][0] !== 72 && !stop(it[i][0])) {
+      if (!vals.has(it[i][0])) vals.set(it[i][0], parseFloat(it[i][1]));
+      i++;
+    }
+    if (type === 1) pts.push({ x: vals.get(10) ?? 0, y: vals.get(20) ?? 0 });
+    else if (type === 2) {
+      const [cx, cy, r] = [vals.get(10) ?? 0, vals.get(20) ?? 0, vals.get(40) ?? 0];
+      const a0 = ((vals.get(50) ?? 0) * Math.PI) / 180;
+      let a1 = ((vals.get(51) ?? 0) * Math.PI) / 180;
+      const ccw = (vals.get(73) ?? 1) !== 0;
+      if (ccw) while (a1 <= a0) a1 += TAU;
+      else while (a1 >= a0) a1 -= TAU;
+      const steps = 12;
+      for (let s = 0; s < steps; s++) {
+        const a = a0 + ((a1 - a0) * s) / steps;
+        pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
+      }
+    }
+  }
+  return pts;
 }
 
 /** A DIMENSION written by another program, from the standard group codes. */
@@ -737,6 +803,12 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
 
   /** Convert one entity record (and following VERTEX/SEQEND for POLYLINE). */
   const convert = (rec: Rec, layerId: Id, out: Entity[], blocks: Map<string, BlockRec>) => {
+    /** Count a degenerate record as skipped rather than imported. */
+    const degenerate = () => {
+      counts[rec.type]--;
+      if (!counts[rec.type]) delete counts[rec.type];
+      skipped[rec.type] = (skipped[rec.type] ?? 0) + 1;
+    };
     if (rec.temari().includes("role=ending")) return;
     const base = { id: id(), layerId, ...(style(rec) ? { style: style(rec) } : {}) };
     const f = rec.flip;
@@ -769,6 +841,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
           else if (c === 42 && cur >= 0) bulges[cur] = parseFloat(v);
         }
         const closed = (rec.num(70) & 1) === 1;
+        if (pts.length < 2) return degenerate();
         out.push({
           ...base,
           kind: "polyline",
@@ -781,6 +854,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       case "POLYLINE": {
         const v = rec.vertices ?? [];
         const closed = (rec.num(70) & 1) === 1;
+        if (v.length < 2) return degenerate();
         const pts = v.map((r) => P(r.num(10), r.num(20), f));
         const bulges = v.map((r) => (f ? -1 : 1) * r.num(42));
         out.push({ ...base, kind: "polyline", points: pts, closed, ...(bulges.some((b) => b) ? { bulges } : {}) });
@@ -796,6 +870,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         let e = rec.num(42, TAU);
         if (f) [s, e] = [-e, -s];
         const rx = Math.hypot(mx, my);
+        if (!(rx > 0 && ratio > 0)) return degenerate();
         const full = Math.abs(normAngle(e - s)) < 1e-9 || Math.abs(e - s - TAU) < 1e-9;
         out.push({ ...base, kind: "ellipse", center: c, rx, ry: rx * ratio, rotation: Math.atan2(my, mx), ...(full ? {} : { start: normAngle(s), end: normAngle(e) }) });
         return;
@@ -833,14 +908,18 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const h72 = rec.num(72);
         const anchor = h72 && (h72 === 1 || h72 === 2 || h72 === 4) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
-        out.push({ ...base, kind: "text", position: anchor, text: unescapeText(rec.str(1)), height: (rec.num(40, 2.5) * k) / 0.72, rotation: (rec.num(50) * Math.PI) / 180, align });
+        out.push({ ...base, kind: "text", position: anchor, text: unescapeText(rec.str(1)), height: (rec.num(40, 2.5) * k) / 0.72, rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
         return;
       }
       case "MTEXT": {
         const raw = rec.items.filter(([c]) => c === 3).map(([, v]) => v).join("") + rec.str(1);
         const lines = mtextLines(raw);
         const h = (rec.num(40, 2.5) * k) / 0.72;
-        const rot = rec.items.some(([c]) => c === 11) ? Math.atan2(rec.num(21), rec.num(11)) : (rec.num(50) * Math.PI) / 180;
+        const rot = rec.items.some(([c]) => c === 11)
+          ? Math.atan2(rec.num(21), f ? -rec.num(11) : rec.num(11))
+          : f
+            ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180)
+            : (rec.num(50) * Math.PI) / 180;
         const att = rec.num(71, 1);
         const align = [2, 5, 8].includes(att) ? "center" : [3, 6, 9].includes(att) ? "right" : "left";
         const p0 = P(rec.num(10), rec.num(20), f);
@@ -857,6 +936,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const p = [10, 11, 12, 13].map((c) => P(rec.num(c), rec.num(c + 10), f));
         // SOLID corner order is 1-2-4-3.
         const poly = [p[0], p[1], p[3], p[2]].filter((q, i, a) => i === 0 || q.x !== a[i - 1].x || q.y !== a[i - 1].y);
+        if (poly.length < 3) return degenerate();
         out.push({ ...base, kind: "polygon", points: poly, style: { ...base.style, fill: "solid" } });
         return;
       }
@@ -882,13 +962,13 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const fill = pattern.toUpperCase() === "SOLID" ? "solid" : pattern.toLowerCase();
         if (tags.includes("role=pattern")) {
           const prev = out[out.length - 1];
-          if (prev) prev.style = { ...prev.style, fill };
+          // Keep a fill restored from the entity's own note (gray25, gray50, ...).
+          if (prev && !prev.style?.fill) prev.style = { ...prev.style, fill };
           return;
         }
-        const xs = rec.all(10);
-        const ys = rec.all(20);
-        if (xs.length >= 3) {
-          out.push({ ...base, kind: "polygon", points: xs.map((x, i) => P(x, ys[i] ?? 0, f)), style: { ...base.style, fill } });
+        const boundary = hatchBoundary(rec);
+        if (boundary.length >= 3) {
+          out.push({ ...base, kind: "polygon", points: boundary.map((q) => P(q.x, q.y, f)), style: { ...base.style, fill } });
           return;
         }
         counts[rec.type]--;
