@@ -69,8 +69,8 @@ const COMMANDS: Shortcut[] = [
   { id: "arrange.ungroup", label: "Ungroup", section: "Arrange", chord: mod("g", { shift: true }), remap: "Ctrl/⌘U is View Source and cannot be overridden, so Ungroup is Ctrl/⌘Shift+G." },
   { id: "arrange.lock", label: "Lock", section: "Arrange", chord: mod("k", { shift: true }), remap: "Ctrl/⌘L focuses the address bar and Ctrl/⌘K focuses search. Lock is Ctrl/⌘Shift+K." },
   { id: "arrange.unlock", label: "Unlock", section: "Arrange", chord: mod("k", { alt: true }) },
-  { id: "arrange.front", label: "Bring to Front", section: "Arrange", chord: mod("]", { shift: true }) },
-  { id: "arrange.back", label: "Send to Back", section: "Arrange", chord: mod("[", { shift: true }) },
+  { id: "arrange.front", label: "Bring to Front", section: "Arrange", chord: mod("]", { shift: true, alias: ["}"] }) },
+  { id: "arrange.back", label: "Send to Back", section: "Arrange", chord: mod("[", { shift: true, alias: ["{"] }) },
   { id: "arrange.flipH", label: "Flip Horizontal", section: "Arrange", chord: { key: "h", alt: true }, remap: "Ctrl/⌘H is the browser’s history and cannot be overridden." },
   { id: "arrange.flipV", label: "Flip Vertical", section: "Arrange", chord: { key: "v", alt: true } },
   { id: "arrange.alignLeft", label: "Align Left", section: "Arrange", chord: { key: "ArrowLeft", mod: true, alt: true } },
@@ -125,13 +125,29 @@ export const SECTIONS: ShortcutSection[] = ["Tools", "File", "Edit", "View", "Ar
 
 const norm = (key: string) => (key.length === 1 ? key.toLowerCase() : key);
 
-export function matchShortcut(ev: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): Shortcut | undefined {
+/** Physical key to the character it types on a US layout (for Option+key on macOS). */
+export function codeToKey(code?: string): string | undefined {
+  if (!code) return undefined;
+  let m = /^Key([A-Z])$/.exec(code);
+  if (m) return m[1].toLowerCase();
+  m = /^Digit([0-9])$/.exec(code);
+  if (m) return m[1];
+  const map: Record<string, string> = { BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "-", Slash: "/" };
+  return map[code];
+}
+
+export function matchShortcut(ev: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }): Shortcut | undefined {
   const modOn = ev.ctrlKey || ev.metaKey;
   const key = norm(ev.key);
+  const physical = ev.altKey ? codeToKey(ev.code) : undefined;
   return SHORTCUTS.find((s) => {
     if (s.hint) return false;
     const names = [s.chord.key, ...(s.chord.alias ?? [])].map(norm);
-    return names.includes(key) && !!s.chord.mod === modOn && !!s.chord.shift === ev.shiftKey && !!s.chord.alt === ev.altKey;
+    if (!!s.chord.mod !== modOn || !!s.chord.alt !== ev.altKey) return false;
+    if (!names.includes(key) && !(physical !== undefined && names.includes(physical))) return false;
+    if (!!s.chord.shift === ev.shiftKey) return true;
+    // Ctrl/⌘+ + on the main keyboard needs Shift; the chord is "+" so allow it.
+    return s.id === "view.zoomIn" && ev.shiftKey && ev.key === "+";
   });
 }
 
