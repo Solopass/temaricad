@@ -70,7 +70,9 @@ function readLayouts(raw: unknown): Layout[] | undefined {
       const cx = num(p, "cx");
       const cy = num(p, "cy");
       const scale = num(p, "scale");
-      if (typeof p.id === "string" && w > 0 && h > 0 && scale > 0 && [x, y, cx, cy].every(Number.isFinite)) viewports.push({ id: p.id, x, y, w, h, cx, cy, scale });
+      if (typeof p.id === "string" && w > 0 && h > 0 && scale > 0 && [x, y, cx, cy].every(Number.isFinite)) {
+        viewports.push({ id: p.id, x, y, w, h, cx, cy, scale, ...(p.locked === true ? { locked: true } : {}) });
+      }
     }
     if (viewports.length) out.push({ id: o.id, name: o.name, viewports });
   }

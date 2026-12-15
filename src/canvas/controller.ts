@@ -1,12 +1,13 @@
 // Owns the three viewport canvases, the camera, pointer/keyboard input and
 // the requestAnimationFrame loop. Lives outside React: stores are read
 // directly and redraws are driven by dirty flags.
-import type { Entity, Id } from "../kernel/types";
+import type { Entity, Id, PaperViewport } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { STANDARDS } from "../kernel/dimensions";
 import { normalizeSheet, paperMm, sheetBounds, sheetPages } from "../state/sheetModel";
-import { activeLayout, paperToModel, useLayoutStore, viewportAt } from "../state/layouts";
+import { activeLayout, paperToModel, updateLayout, useLayoutStore, viewportAt } from "../state/layouts";
+import { dragViewport, hitViewportFrame, type ViewportGrip } from "../state/viewportEdit";
 import { matchShortcut } from "../input/keymap";
 import { runCommand } from "../input/runCommand";
 import { type Vec2, dist } from "../kernel/vec";
@@ -48,6 +49,9 @@ export class ViewportController {
   private panning: { x: number; y: number } | null = null;
   private spaceDown = false;
   private anchors: Vec2[] = [];
+  /** Paper-space drag of a viewport frame. Committed once, on release. */
+  private vpDrag: { grip: ViewportGrip; origin: PaperViewport; start: Vec2 } | null = null;
+  private vpLive: PaperViewport | null = null;
   private unsubs: (() => void)[] = [];
   private ro: ResizeObserver;
 
@@ -294,6 +298,47 @@ export class ViewportController {
     return activeLayout(useDocumentStore.getState().doc);
   }
 
+  /** The open layout, with an in-progress viewport drag drawn in place of the saved frame. */
+  private shownLayout() {
+    const layout = this.currentLayout();
+    if (!layout || !this.vpLive) return layout;
+    return { ...layout, viewports: layout.viewports.map((v) => (v.id === this.vpLive!.id ? this.vpLive! : v)) };
+  }
+
+  /** Border of a paper viewport: select it, and start a move or resize unless it is locked. */
+  private beginViewportDrag(ev: PointerEvent): boolean {
+    const layout = this.currentLayout();
+    if (!layout) return false;
+    const r = this.over.getBoundingClientRect();
+    const screen = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    this.pointer = { screen, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey };
+    const paper = screenToWorld(this.cam, screen);
+    const hit = hitViewportFrame(layout, paper);
+    if (!hit) {
+      if (useLayoutStore.getState().selectedVpId) useLayoutStore.getState().setSelected(null);
+      return false;
+    }
+    const vp = layout.viewports.find((v) => v.id === hit.id);
+    if (!vp) return false;
+    useLayoutStore.getState().setSelected(hit.id);
+    if (!vp.locked) this.vpDrag = { grip: hit.grip, origin: vp, start: paper };
+    ev.preventDefault();
+    this.mark("overlay");
+    return true;
+  }
+
+  private finishViewportDrag(): boolean {
+    if (!this.vpDrag) return false;
+    const layout = this.currentLayout();
+    if (layout && this.vpLive) {
+      updateLayout({ ...layout, viewports: layout.viewports.map((v) => (v.id === this.vpLive!.id ? this.vpLive! : v)) });
+    }
+    this.vpDrag = null;
+    this.vpLive = null;
+    this.mark("static", "overlay");
+    return true;
+  }
+
   /** Camera-space point, and the model point when a layout viewport is under the cursor. */
   private modelAt(screen: Vec2): { p: Vec2; inViewport: boolean; tolZoom: number } {
     const cameraPt = screenToWorld(this.cam, screen);
@@ -387,6 +432,7 @@ export class ViewportController {
       return;
     }
     if (ev.button !== 0) return;
+    if (this.beginViewportDrag(ev)) return;
     const info = this.info(ev);
     if (!info) return;
     if (this.zoomWin) {
@@ -409,6 +455,11 @@ export class ViewportController {
     }
     const r = this.over.getBoundingClientRect();
     this.pointer = { screen: { x: ev.clientX - r.left, y: ev.clientY - r.top }, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey };
+    if (this.vpDrag) {
+      this.vpLive = dragViewport(this.vpDrag.origin, this.vpDrag.grip, this.vpDrag.start, screenToWorld(this.cam, this.pointer.screen));
+      this.mark("static", "overlay");
+      return;
+    }
     if (this.zoomWin?.start) {
       this.zoomWin.cur = screenToWorld(this.cam, this.pointer.screen);
       this.mark("overlay");
@@ -431,6 +482,7 @@ export class ViewportController {
       return;
     }
     if (ev.button !== 0) return;
+    if (this.finishViewportDrag()) return;
     const info = this.info(ev);
     if (this.zoomWin) {
       if (this.zoomWin.start && info) {
@@ -617,7 +669,7 @@ export class ViewportController {
   /** Draw whatever is dirty. Public so tests/devtools can drive frames when rAF is paused. */
   frame() {
     const { width, height } = this.cam;
-    const layout = this.currentLayout();
+    const layout = this.shownLayout();
     if (this.dirty.grid) {
       const ctx = setupCanvas(this.grid, width, height);
       const s = useToolStore.getState().settings;
@@ -647,8 +699,8 @@ export class ViewportController {
 
   private drawOverlay() {
     const ctx = setupCanvas(this.over, this.cam.width, this.cam.height);
-    const layout = this.currentLayout();
-    const info = this.pointer ? this.computeInfo() : null;
+    const layout = this.shownLayout();
+    const info = this.pointer && !this.vpDrag ? this.computeInfo() : null;
     // Drags (move, grip, marquee, lasso) see the snapped pointer once per frame.
     if (info && this.tool.busy()) this.tool.move(info);
     if (!layout) this.paintOverlay(ctx, this.cam, info, true);
@@ -664,6 +716,7 @@ export class ViewportController {
         ctx.restore();
       }
       this.paintZoomWindow(ctx, this.cam);
+      this.drawViewportGrips(ctx, layout);
     }
 
     const snapRes = this.lastSnap;
@@ -747,6 +800,37 @@ export class ViewportController {
       if (snapRes.kind !== "none" && snapRes.kind !== "grid") drawSnapBadge(ctx, cam, snapRes.point, snapRes.label, CLASSIC);
     }
     if (info) drawCrosshair(ctx, cam, info.p);
+  }
+
+  private drawViewportGrips(ctx: CanvasRenderingContext2D, layout: { viewports: PaperViewport[] } | null) {
+    const id = useLayoutStore.getState().selectedVpId;
+    const vp = layout?.viewports.find((v) => v.id === id);
+    if (!vp) return;
+    const corners: Vec2[] = [
+      { x: vp.x, y: vp.y },
+      { x: vp.x + vp.w, y: vp.y },
+      { x: vp.x, y: vp.y + vp.h },
+      { x: vp.x + vp.w, y: vp.y + vp.h },
+      { x: vp.x + vp.w / 2, y: vp.y },
+      { x: vp.x + vp.w / 2, y: vp.y + vp.h },
+      { x: vp.x, y: vp.y + vp.h / 2 },
+      { x: vp.x + vp.w, y: vp.y + vp.h / 2 },
+    ];
+    ctx.save();
+    ctx.strokeStyle = vp.locked ? "#666" : "#000";
+    ctx.lineWidth = 1;
+    const a = worldToScreen(this.cam, { x: vp.x, y: vp.y + vp.h });
+    const b = worldToScreen(this.cam, { x: vp.x + vp.w, y: vp.y });
+    ctx.strokeRect(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5, b.x - a.x, b.y - a.y);
+    if (!vp.locked) {
+      ctx.fillStyle = "#fff";
+      for (const p of corners) {
+        const s = worldToScreen(this.cam, p);
+        ctx.fillRect(s.x - 3, s.y - 3, 6, 6);
+        ctx.strokeRect(s.x - 3, s.y - 3, 6, 6);
+      }
+    }
+    ctx.restore();
   }
 
   private paintZoomWindow(ctx: CanvasRenderingContext2D, cam: Camera) {
