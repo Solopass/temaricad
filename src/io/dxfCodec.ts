@@ -474,35 +474,67 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         if (e.textShift) g(1000, `shift=${fmt(X(e.textShift.x))},${fmt(X(e.textShift.y))}`);
         return;
       }
-      default:
-        // Walls (solved faces + door swings), double lines, ellipses, splines: geometry.
-        // XDATA may only follow a single exported entity (never trail a POLYLINE's SEQEND or a multi-part entity).
-        const prims = primsOf(e, ctx);
-        const single = prims.length === 1;
-        for (const p of prims) {
-          if (p.t === "seg") line(e, layer, p.a, p.b, single);
-          else if (p.t === "arc" && p.sweep >= TAU - 1e-9) {
-            g(0, "CIRCLE");
-            common(e, layer);
-            g(10, X(p.c.x));
-            g(20, X(p.c.y));
-            g(30, 0);
-            g(40, X(p.r));
-            if (single) note(e);
-          } else if (p.t === "arc") {
-            g(0, "ARC");
-            common(e, layer);
-            g(10, X(p.c.x));
-            g(20, X(p.c.y));
-            g(30, 0);
-            g(40, X(p.r));
-            g(50, (normAngle(p.start) * 180) / Math.PI);
-            g(51, (normAngle(p.start + p.sweep) * 180) / Math.PI);
-            if (single) note(e);
-          } else if (p.t !== "xline") polyline(e, layer, flattenPrim(p, tol).pts, p.t === "ell" && p.sweep >= TAU - 1e-9, undefined, single ? () => note(e) : undefined);
-        }
-        emitEndings(e, layer);
-        emitHatch(e, layer);
+      default: {
+        const explode = () => {
+          // Walls (solved faces + door swings), double lines, ellipses, splines: geometry.
+          // XDATA may only follow a single exported entity (never trail a POLYLINE's SEQEND or a multi-part entity).
+          const prims = primsOf(e, ctx);
+          const single = prims.length === 1;
+          for (const p of prims) {
+            if (p.t === "seg") line(e, layer, p.a, p.b, single);
+            else if (p.t === "arc" && p.sweep >= TAU - 1e-9) {
+              g(0, "CIRCLE");
+              common(e, layer);
+              g(10, X(p.c.x));
+              g(20, X(p.c.y));
+              g(30, 0);
+              g(40, X(p.r));
+              if (single) note(e);
+            } else if (p.t === "arc") {
+              g(0, "ARC");
+              common(e, layer);
+              g(10, X(p.c.x));
+              g(20, X(p.c.y));
+              g(30, 0);
+              g(40, X(p.r));
+              g(50, (normAngle(p.start) * 180) / Math.PI);
+              g(51, (normAngle(p.start + p.sweep) * 180) / Math.PI);
+              if (single) note(e);
+            } else if (p.t !== "xline") polyline(e, layer, flattenPrim(p, tol).pts, p.t === "ell" && p.sweep >= TAU - 1e-9, undefined, single ? () => note(e) : undefined);
+          }
+          emitEndings(e, layer);
+          emitHatch(e, layer);
+        };
+        if (e.kind !== "wall") return explode();
+        // A wall is written as its solved geometry (what other programs draw), preceded by a marker that
+        // carries the wall itself and how many records follow it, so the importer can turn them back into one wall.
+        const real = sink;
+        const buf: string[] = [];
+        sink = buf;
+        explode();
+        sink = real;
+        let n = 0;
+        for (let i = 0; i < buf.length; i += 2) if (buf[i] === "0" && buf[i + 1] !== "VERTEX" && buf[i + 1] !== "SEQEND") n++;
+        const payload = JSON.stringify({
+          a: [X(e.a.x), X(e.a.y)],
+          b: [X(e.b.x), X(e.b.y)],
+          t: X(e.thickness),
+          j: e.justify,
+          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId, h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0 })),
+          ...(e.style ? { st: e.style } : {}),
+        });
+        g(0, "POINT");
+        common(e, layer);
+        g(10, X(e.a.x));
+        g(20, X(e.a.y));
+        g(30, 0);
+        g(1001, "TEMARICAD");
+        g(1000, "role=wall");
+        g(1000, `n=${n}`);
+        for (let i = 0; i < payload.length; i += 200) g(1000, `wall=${payload.slice(i, i + 200)}`);
+        real.push(...buf);
+        return;
+      }
     }
   };
 
@@ -849,6 +881,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
   ensureLayer("0");
 
   let nid = 0;
+  let wallSkip = 0;
   const id = () => `dxf${(nid++).toString(36)}`;
   const P = (x: number, y: number, flip = false) => ({ x: (flip ? -x : x) * k, y: y * k });
 
@@ -881,6 +914,37 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       if (!counts[rec.type]) delete counts[rec.type];
       skipped[rec.type] = (skipped[rec.type] ?? 0) + 1;
     };
+    if (wallSkip > 0) {
+      wallSkip--;
+      return;
+    }
+    if (rec.type === "POINT" && rec.temari().includes("role=wall")) {
+      const tags = rec.temari();
+      const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
+      const json = tags.filter((t) => t.startsWith("wall=")).map((t) => t.slice(5)).join("");
+      try {
+        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; h: number; f: number }[]; st?: Entity["style"] };
+        if (!rec.flip && Number.isInteger(n) && n >= 0 && w.a.length === 2 && w.b.length === 2 && w.t > 0 && ["center", "left", "right"].includes(w.j)) {
+          wallSkip = n;
+          out.push({
+            id: id(),
+            layerId,
+            kind: "wall",
+            a: P(w.a[0], w.a[1]),
+            b: P(w.b[0], w.b[1]),
+            thickness: w.t * k,
+            justify: w.j as "center" | "left" | "right",
+            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(o.s && o.s.startsWith("builtin:") ? { symbolId: o.s } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
+            ...(w.st ? { style: w.st } : {}),
+          });
+          counts.WALL = (counts.WALL ?? 0) + 1;
+          return;
+        }
+      } catch {
+        /* a damaged marker: fall back to the plain geometry that follows it */
+      }
+      return;
+    }
     if (rec.temari().includes("role=ending")) return;
     const base = { id: id(), layerId, ...(style(rec) ? { style: style(rec) } : {}) };
     // DXF text heights are model size; a text entity stores paper mm that its layer's scale multiplies.

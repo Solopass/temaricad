@@ -145,7 +145,7 @@ describe("DXF round trip of a drawing with an annotation scale", () => {
     expect(t.height).toBeCloseTo(3, 3);
     const filled = back.entities.filter((e) => e.style?.fill === "solid");
     expect(filled.length).toBe(1);
-    expect(filled[0].kind).toBe("polygon");
+    expect(filled[0].kind).toBe("wall");
   });
 });
 
@@ -185,5 +185,39 @@ describe("layout and sheet commands", () => {
     ok(execute(s, "layout.delete", { layout: "A-101" }));
     expect(s.doc.layouts).toBeUndefined();
     expect(execute(s, "layout.delete", { layout: "A-101" }).ok).toBe(false);
+  });
+});
+
+describe("DXF round trip keeps walls as walls", () => {
+  test("a wall with its openings, thickness and justification comes back as one wall; its loose geometry does not", () => {
+    const s = fresh();
+    ok(execute(s, "draw.wall", { id: "w", from: [0, 0], to: [6000, 0], thickness: 150, justify: "left" }));
+    ok(execute(s, "opening.add", { wall: "w", symbol: "builtin:door-single", at: 1500, hingeFlip: true }));
+    ok(execute(s, "opening.add", { wall: "w", symbol: "builtin:window", at: 4000, swingFlip: true }));
+    ok(execute(s, "draw.line", { id: "after", from: [0, 500], to: [100, 500] }));
+    const back = importDxf(exportDxf(s.doc, s.index.ctx ?? {}), { units: "mm" }).doc;
+    expect(back.entities.map((e) => e.kind).sort()).toEqual(["line", "wall"]);
+    const w = back.entities.find((e) => e.kind === "wall") as Extract<Entity, { kind: "wall" }>;
+    expect(w.b.x).toBeCloseTo(6000, 3);
+    expect(w.thickness).toBeCloseTo(150, 3);
+    expect(w.justify).toBe("left");
+    expect(w.openings?.map((o) => [Math.round(o.at), Math.round(o.width), o.symbolId, !!o.hingeFlip, !!o.swingFlip])).toEqual([
+      [1500, 914, "builtin:door-single", true, false],
+      [4000, 914, "builtin:window", true, true],
+    ]);
+  });
+});
+
+describe("dimensions attach to wall faces", () => {
+  test("a dimension between two wall face corners follows the wall when it moves", () => {
+    const s = fresh();
+    ok(execute(s, "draw.wall", { id: "w1", from: [0, 0], to: [0, 3000], thickness: 100 }));
+    ok(execute(s, "draw.wall", { id: "w2", from: [4000, 0], to: [4000, 3000], thickness: 100 }));
+    // The clear span runs between faces (x = 50 and x = 3950), which are not on either wall's centre line.
+    ok(execute(s, "draw.dim", { id: "d", type: "horizontal", from: [50, 0], to: [3950, 0], offset: -400, attach: ["w1", "w2"] }));
+    const d = () => s.doc.entities.find((e) => e.id === "d") as Extract<Entity, { kind: "dimension" }>;
+    expect(d().refs.map((r) => r?.handle)).toEqual(["corner:a1", "corner:a2"]);
+    ok(execute(s, "move", { ids: ["w2"], by: [500, 0] }));
+    expect(d().points[1].x).toBeCloseTo(4450);
   });
 });

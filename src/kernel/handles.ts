@@ -2,7 +2,7 @@
 // associative dimension refs ("b", "vertex:2", "center", ...), and to
 // re-attach refs by position after an edit.
 import type { DraftingStandard, Entity, UnitSystem, WallEntity } from "./types";
-import { rectCorners } from "./prims";
+import { bandOffsets, rectCorners } from "./prims";
 import { STANDARDS, dimGeometry, textShiftFor } from "./dimensions";
 import { type Vec2, add, angleOf, dist, dot, fromAngle, mid, normAngle, perp, rotate, scale, sub } from "./vec";
 
@@ -63,6 +63,27 @@ export function handlesOf(e: Entity): Handle[] {
     case "text":
       return [{ name: "insert", p: e.position }];
   }
+}
+
+/**
+ * Points a dimension can follow: the handles, plus the four face corners of a wall or double line
+ * (`corner:a1`, `corner:a2` at the first end, `corner:b1`, `corner:b2` at the second; 1 is the left
+ * face of a→b, 2 the right). Corners are the nominal ones, ahead of any mitring at junctions.
+ */
+export function attachPointsOf(e: Entity): Handle[] {
+  const hs = handlesOf(e);
+  if (e.kind !== "wall" && e.kind !== "doubleLine") return hs;
+  const len = dist(e.a, e.b);
+  if (len < 1e-9) return hs;
+  const n = perp(scale(sub(e.b, e.a), 1 / len));
+  const [o1, o2] = bandOffsets(e.kind === "wall" ? e.thickness : e.width, e.justify);
+  return [
+    ...hs,
+    { name: "corner:a1", p: add(e.a, scale(n, o1)) },
+    { name: "corner:a2", p: add(e.a, scale(n, o2)) },
+    { name: "corner:b1", p: add(e.b, scale(n, o1)) },
+    { name: "corner:b2", p: add(e.b, scale(n, o2)) },
+  ];
 }
 
 /** Handles a user can drag. Adds the dimension text and the wall-opening grips. */
@@ -130,14 +151,14 @@ function placeOpening(e: WallEntity, id: string, at: number, width: number): { a
 }
 
 export function resolveHandle(e: Entity, name: string): Vec2 | null {
-  return handlesOf(e).find((h) => h.name === name)?.p ?? null;
+  return attachPointsOf(e).find((h) => h.name === name)?.p ?? null;
 }
 
 /** Name of the handle at `p` (within tol), preferring exact key points over "mid". */
 export function handleAt(e: Entity, p: Vec2, tol = 1e-6): string | null {
   let best: Handle | null = null;
   let bd = Infinity;
-  for (const h of handlesOf(e)) {
+  for (const h of attachPointsOf(e)) {
     const d = dist(h.p, p);
     if (d <= tol && d < bd) {
       best = h;
