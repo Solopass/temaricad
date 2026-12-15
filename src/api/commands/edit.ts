@@ -4,7 +4,7 @@
 import { chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt, type EditResult, type TrimMode } from "../../kernel/booleanOps";
 import { rotateAbout } from "../../kernel/edit";
 import { handleAt } from "../../kernel/handles";
-import { booleanPolygons, entityToRing, type BooleanOp } from "../../kernel/regionOps";
+import { booleanPolygons, entityToRings, groupLoops, type BooleanOp } from "../../kernel/regionOps";
 import { translation } from "../../kernel/transform";
 import type { DimRef, DimensionEntity, Entity, Id, WallEntity } from "../../kernel/types";
 import { dist, type Vec2 } from "../../kernel/vec";
@@ -204,9 +204,9 @@ register({
     const src = ids.map((id) => one(s, id, "ids"));
     const lists: Vec2[][][] = [];
     for (const e of src) {
-      const r = entityToRing(e, s.index.ctx);
+      const r = entityToRings(e, s.index.ctx);
       if (!r) throw new CommandError("bad_args", `"${e.id}" (${e.kind}) is not a closed shape.`, { id: e.id });
-      lists.push([r]);
+      lists.push(r);
     }
     let acc = lists[0];
     for (let i = 1; i < lists.length; i++) {
@@ -220,10 +220,10 @@ register({
     const ops: Op[] = ordered.map(({ e, i }) => ({ op: "remove" as const, entity: e, index: i }));
     const base = s.doc.entities.length - ordered.length;
     const created: Id[] = [];
-    acc.forEach((pts, k) => {
+    groupLoops(acc).forEach(({ outer, holes }, k) => {
       const id = newId();
       created.push(id);
-      ops.push({ op: "add", index: base + k, entity: { id, layerId: template.layerId, kind: "polyline", points: pts, closed: true, ...(template.style ? { style: template.style } : {}) } });
+      ops.push({ op: "add", index: base + k, entity: { id, layerId: template.layerId, kind: "polyline", points: outer, closed: true, ...(holes.length ? { holes } : {}), ...(template.style ? { style: template.style } : {}) } });
     });
     s.commit({ label: op[0].toUpperCase() + op.slice(1), ops });
     return { created, removed: ids };

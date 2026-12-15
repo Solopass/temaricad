@@ -3,11 +3,12 @@
 import { exportDxf, importDxf } from "../../io/dxfCodec";
 import { layoutDisplayList } from "../../io/layoutPlot";
 import { PAPER_SIZES, buildDisplayList, type DisplayList } from "../../io/plot";
-import { plotPdf } from "../../io/pdfPlotter";
+import { plotPaper, plotPdf } from "../../io/pdfPlotter";
 import { exportSvg } from "../../io/svgExporter";
 import { entityBBox, unionBox } from "../../kernel/prims";
 import type { BBox, CadDocument } from "../../kernel/types";
 import { normalizeSheet, paperMm } from "../../state/sheetModel";
+import { titleBlockLocal } from "../../state/titleBlock";
 import { CommandError, getCommand, register } from "../registry";
 import type { SessionLike } from "../session";
 
@@ -87,6 +88,7 @@ register({
       layout: { type: "string", description: "Layout id or name (paper space)." },
       monochrome: { type: "boolean" },
       margin: { type: "number", description: "Paper mm around the drawing. Default 10." },
+      titleBlock: { type: "boolean", description: "Draw the title block. Default: on for a layout (framed on its sheet), off for model space." },
     },
     additionalProperties: false,
   },
@@ -100,7 +102,8 @@ register({
       const layout = s.doc.layouts?.find((l) => l.id === a.layout || l.name === a.layout);
       if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
       const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
-      content = exportSvg(dl, { scale: 1, monochrome, margin });
+      const sheet = paperMm(normalizeSheet(s.doc.sheet));
+      content = exportSvg(dl, { scale: 1, monochrome, margin, sheet, ...(a.titleBlock !== false ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
     } else {
       const ext = plotExtent(s);
       if (!ext) throw new CommandError("no_result", "The drawing has nothing visible to export.");
@@ -108,7 +111,7 @@ register({
       scale = a.scale === undefined ? span / 270 : Number(a.scale);
       if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
       const dl: DisplayList = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
-      content = exportSvg(dl, { scale, monochrome, margin });
+      content = exportSvg(dl, { scale, monochrome, margin, ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
     }
     return { format: "svg", scale, bytes: bytesOf(content), content };
   },
@@ -143,14 +146,25 @@ register({
       landscape: { type: "boolean" },
       scale: { type: "number", exclusiveMinimum: 0 },
       monochrome: { type: "boolean" },
+      layout: { type: "string", description: "Layout id or name (paper space): one page the size of the sheet." },
+      titleBlock: { type: "boolean", description: "Draw the title block in the corner (default true, like the app)." },
     },
     additionalProperties: false,
   },
   run(s, a) {
     checkPlotArgs(a);
+    const titleBlock = a.titleBlock === false ? undefined : titleBlockLocal(s.doc);
     const sheet = paperMm(normalizeSheet(s.doc.sheet));
     const paper = a.paper === undefined ? (PAPER_SIZES.find((p) => Math.min(p.w, p.h) === Math.min(sheet.w, sheet.h) && Math.max(p.w, p.h) === Math.max(sheet.w, sheet.h)) ?? PAPER_SIZES[0]) : PAPER_SIZES.find((p) => p.id === a.paper);
     if (!paper) throw new CommandError("bad_args", `Unknown paper "${String(a.paper)}".`, { argument: "paper" });
+    if (a.layout !== undefined) {
+      const layout = s.doc.layouts?.find((l) => l.id === a.layout || l.name === a.layout);
+      if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
+      const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
+      const landscape = sheet.w >= sheet.h;
+      const r = plotPaper(dl, sheet, { paper, landscape, scale: 1, monochrome: a.monochrome === true, title: layout.name, ...(titleBlock ? { titleBlock } : {}) });
+      return { format: "pdf", pages: r.pages, scale: r.scale, bytes: r.pdf.length, base64: btoa(r.pdf) };
+    }
     const ext = plotExtent(s);
     if (!ext) throw new CommandError("no_result", "The drawing has nothing visible to export.");
     const fit = a.scale === undefined;
@@ -162,7 +176,7 @@ register({
     const areaH = (landscape ? paper.w : paper.h) - 2 * margin - 6;
     const fitScale = Math.max((ext.maxX - ext.minX) / Math.max(areaW, 1), (ext.maxY - ext.minY) / Math.max(areaH, 1), 1e-6);
     const dl = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? fitScale : scale)));
-    const r = plotPdf(dl, { paper, landscape, fit, scale, monochrome: a.monochrome === true, title: "drawing" });
+    const r = plotPdf(dl, { paper, landscape, fit, scale, monochrome: a.monochrome === true, title: "drawing", ...(titleBlock ? { titleBlock } : {}) });
     // pdfWriter emits 7-bit ASCII, so the string is already a binary string for btoa.
     const bytes = Uint8Array.from(r.pdf, (c) => c.charCodeAt(0));
     return { format: "pdf", pages: r.pages, scale: r.scale, bytes: bytes.length, base64: btoa(r.pdf) };

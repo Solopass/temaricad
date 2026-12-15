@@ -2,6 +2,7 @@
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import type { DisplayList, Mark } from "./plot";
 import { PEN_BY_COLOR } from "./plot";
+import type { TitleMark } from "../state/titleBlock";
 
 export interface PlotStyle {
   /** Model mm per paper mm (48 = 1/4" = 1'-0"). */
@@ -12,6 +13,13 @@ export interface PlotStyle {
   monochrome?: boolean;
   /** Use the colour → pen width table instead of each object's pen. */
   penByColor?: boolean;
+  /** Title block in paper millimetres. Drawn in the lower-right corner of the sheet (or under the drawing when there is no sheet). */
+  titleBlock?: TitleMark;
+  /**
+   * A paper-space sheet in mm. The display list is already in paper millimetres (origin lower left),
+   * so the SVG is exactly this size, framed with a border, instead of fitting to the drawing.
+   */
+  sheet?: { w: number; h: number };
 }
 
 const esc = (s: string) => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -24,13 +32,19 @@ export const colorFor = (c: string, st: PlotStyle) => (st.monochrome ? "#000000"
 
 export function exportSvg(dl: DisplayList, st: PlotStyle): string {
   const margin = st.margin ?? 10;
-  const b = dl.bbox ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 };
-  const s = st.scale;
-  const W = (b.maxX - b.minX) / s + 2 * margin;
-  const H = (b.maxY - b.minY) / s + 2 * margin;
+  const tb = st.titleBlock;
+  const sheet = st.sheet;
+  const b = sheet ? { minX: 0, minY: 0, maxX: sheet.w, maxY: sheet.h } : (dl.bbox ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 });
+  const s = sheet ? 1 : st.scale;
+  const gap = 4;
+  // Without a sheet the block goes in a strip under the drawing, wide enough to hold it.
+  const drawW = (b.maxX - b.minX) / s + 2 * margin;
+  const W = sheet ? sheet.w : tb ? Math.max(drawW, tb.w + 2 * margin) : drawW;
+  const strip = !sheet && tb ? tb.h + gap : 0;
+  const H = (sheet ? sheet.h : (b.maxY - b.minY) / s + 2 * margin) + strip;
   // Model (y up) → paper (y down) in mm.
-  const X = (x: number) => (x - b.minX) / s + margin;
-  const Y = (y: number) => (b.maxY - y) / s + margin;
+  const X = (x: number) => (x - b.minX) / s + (sheet ? 0 : margin + (W - drawW) / 2);
+  const Y = (y: number) => (b.maxY - y) / s + (sheet ? 0 : margin);
 
   const body: string[] = [];
   const mark = (m: Mark) => {
@@ -66,6 +80,19 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
     }
   };
   for (const m of dl.marks) mark(m);
+  if (sheet) body.push(`<rect x="0" y="0" width="${f(W)}" height="${f(H)}" fill="none" stroke="${colorFor("#000000", st)}" stroke-width="0.4"/>`);
+  if (tb) {
+    // Same corner as the PDF: 8 mm in from the lower-right of the sheet (or strip).
+    const ox = W - tb.w - (sheet ? 8 : margin);
+    const oy = H - (sheet ? 8 : gap / 2);
+    const bx = (x: number) => ox + x;
+    const by = (y: number) => oy - y;
+    const ink = colorFor("#000000", st);
+    for (const [p, q] of tb.lines) body.push(`<path d="M${f(bx(p.x))} ${f(by(p.y))}L${f(bx(q.x))} ${f(by(q.y))}" fill="none" stroke="${ink}" stroke-width="0.4"/>`);
+    for (const t of tb.texts) {
+      body.push(`<text x="${f(bx(t.pos.x))}" y="${f(by(t.pos.y))}" font-family="Helvetica, Arial, sans-serif" font-size="${f(t.h)}" text-anchor="${t.align === "center" ? "middle" : "start"}" fill="${ink}">${esc(t.str)}</text>`);
+    }
+  }
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${f(W)}mm" height="${f(H)}mm" viewBox="0 0 ${f(W)} ${f(H)}">
 <rect width="100%" height="100%" fill="#ffffff"/>
