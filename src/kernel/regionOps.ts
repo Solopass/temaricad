@@ -5,6 +5,7 @@ import { type PrimContext, entityBBox, flattenPrim, flattenWalk, primsOf } from 
 import type { BBox } from "./types";
 import { lineLine } from "./intersections";
 import { outlineOf } from "./hatch";
+import { apply } from "./transform";
 import { type Vec2, dist, sub } from "./vec";
 
 const SNAP = 1e-5;
@@ -496,6 +497,21 @@ export function booleanPolygons(ringsA: Vec2[][], ringsB: Vec2[][], op: BooleanO
 const NOT_REGION = new Set(["guide", "dimension", "text", "symbol"]);
 
 function segsOf(e: Entity, ctx: PrimContext | undefined, out: Seg[]): void {
+  if (e.kind === "wall") {
+    // A wall bounds a region by its solid parts only. A door or window swing drawn in an opening is not
+    // a boundary, and the opening itself is shut across its middle, so a room stays closed at its doorways.
+    const rings = outlineOf(e, ctx);
+    if (rings) {
+      for (const r of rings) for (let i = 0; i < r.length; i++) if (dist(r[i], r[(i + 1) % r.length]) > SNAP) out.push([r[i], r[(i + 1) % r.length]]);
+      const solved = ctx?.wallPrims?.get(e.id);
+      if (solved && solved.entity === e)
+        for (const { opening, T } of solved.frames) {
+          const h = opening.width / 2;
+          out.push([apply(T, { x: -h, y: 0 }), apply(T, { x: h, y: 0 })]);
+        }
+      return;
+    }
+  }
   for (const pr of primsOf(e, ctx)) {
     if (pr.t === "xline") continue;
     const pts = flattenPrim(pr, 0.25).pts;

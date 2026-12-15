@@ -166,6 +166,11 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(6, l.dash && LTYPES[l.dash] ? LTYPES[l.dash].dxf : "CONTINUOUS");
     if (l.lineWeight && l.lineWeight > 0) g(370, Math.round(l.lineWeight * 100));
     if (l.plot === false) g(290, 0);
+    // Annotation scale: text, dimensions and hatch patterns are sized from it, so it has to survive a round trip.
+    if (Number.isFinite(l.scale) && l.scale > 0 && l.scale !== 1) {
+      g(1001, "TEMARICAD");
+      g(1000, `scale=${fmt(l.scale)}`);
+    }
   }
   g(0, "ENDTAB");
   g(0, "TABLE");
@@ -825,6 +830,11 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       if (w > 0) l.lineWeight = w / 100;
     }
     if (rec.items.some(([c]) => c === 290) && rec.num(290) === 0) l.plot = false;
+    const sc = rec.temari().find((t) => t.startsWith("scale="));
+    if (sc) {
+      const v = Number(sc.slice(6));
+      if (Number.isFinite(v) && v > 0) l.scale = v;
+    }
   }
   ensureLayer("0");
 
@@ -862,6 +872,8 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     };
     if (rec.temari().includes("role=ending")) return;
     const base = { id: id(), layerId, ...(style(rec) ? { style: style(rec) } : {}) };
+    // DXF text heights are model size; a text entity stores paper mm that its layer's scale multiplies.
+    const textScale = (lid: string) => layers.find((l) => l.id === lid)?.scale || 1;
     const f = rec.flip;
     counts[rec.type] = (counts[rec.type] ?? 0) + 1;
     switch (rec.type) {
@@ -959,7 +971,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const h72 = rec.num(72);
         const anchor = h72 && (h72 === 1 || h72 === 2 || h72 === 4) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
-        out.push({ ...base, kind: "text", position: anchor, text: unescapeText(rec.str(1)), height: (rec.num(40, 2.5) * k) / 0.72, rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
+        out.push({ ...base, kind: "text", position: anchor, text: unescapeText(rec.str(1)), height: (rec.num(40, 2.5) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
         return;
       }
       case "MTEXT": {
@@ -979,7 +991,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         lines.forEach((ln, i) => {
           if (!ln.trim()) return;
           const dy = top + i * 1.4 * h;
-          out.push({ ...base, id: i ? id() : base.id, kind: "text", position: { x: p0.x + Math.sin(rot) * dy, y: p0.y - Math.cos(rot) * dy }, text: ln, height: h, rotation: rot, align });
+          out.push({ ...base, id: i ? id() : base.id, kind: "text", position: { x: p0.x + Math.sin(rot) * dy, y: p0.y - Math.cos(rot) * dy }, text: ln, height: h / textScale(layerId), rotation: rot, align });
         });
         return;
       }
@@ -1013,9 +1025,14 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const fill = pattern.toUpperCase() === "SOLID" ? "solid" : pattern.toLowerCase();
         if (tags.includes("role=pattern")) {
           const prev = out[out.length - 1];
-          // Keep a fill restored from the entity's own note (gray25, gray50, ...).
-          if (prev && !prev.style?.fill) prev.style = { ...prev.style, fill };
-          return;
+          // A pattern trails the shape it fills. An exploded wall or double line trails loose lines and arcs,
+          // which can't carry a fill: those fall through and come back as their own filled polygon.
+          const fillable = prev && (prev.kind === "polygon" || prev.kind === "rect" || prev.kind === "circle" || prev.kind === "ellipse" || (prev.kind === "polyline" && prev.closed));
+          if (fillable) {
+            // Keep a fill restored from the entity's own note (gray25, gray50, ...).
+            if (!prev.style?.fill) prev.style = { ...prev.style, fill };
+            return;
+          }
         }
         const loops = hatchBoundary(rec);
         if (loops.length) {

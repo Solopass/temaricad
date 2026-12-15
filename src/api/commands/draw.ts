@@ -2,6 +2,8 @@
 import type { Entity, Id, StyleRef } from "../../kernel/types";
 import { regularPolygon } from "../../kernel/construct";
 import { entityBBox, isUnbounded } from "../../kernel/prims";
+import { patternById } from "../../kernel/hatch";
+import { findEnclosedRegionWithHoles } from "../../kernel/regionOps";
 import { addPatch } from "../../state/ops";
 import { CommandError, angleArg, assertLayerWritable, lengthArg, lengthOut, pointArg, register, type Command } from "../registry";
 import { newId, type SessionLike } from "../session";
@@ -224,5 +226,64 @@ register({
     session.commit(addPatch(session.doc, "Add Entity", [entity]));
     if (!b) return { created: [id], entities: [{ id, kind: entity.kind }] };
     return { created: [id], entities: [{ id, kind: entity.kind, bbox: [b.minX, b.minY, b.maxX, b.maxY] }], width: lengthOut(b.maxX - b.minX, session.doc.units) };
+  },
+});
+
+register({
+  name: "draw.text",
+  summary: "A line of text (use \\n for more lines). `height` is the em size in paper mm (3 = about 1/8\"); in the model it is multiplied by the layer's scale.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      text: { type: "string", minLength: 1 },
+      at: { ...POINT, description: "Baseline anchor point: [x, y], \"x,y\" or {x, y}; each coordinate is mm or unit text." },
+      height: { type: "number", exclusiveMinimum: 0, description: "Paper mm. Default 3." },
+      align: { enum: ["left", "center", "right"], description: "Which end of the text sits on `at`. Default left." },
+      rotationDeg: { type: "number" },
+      ...COMMON,
+    },
+    required: ["text", "at"],
+    additionalProperties: false,
+  },
+  run(s, a) {
+    if (typeof a.text !== "string" || !a.text.trim()) throw new CommandError("bad_args", '"text" must be a non-empty string.', { argument: "text" });
+    const height = a.height === undefined ? 3 : a.height;
+    if (typeof height !== "number" || !Number.isFinite(height) || !(height > 0)) throw new CommandError("bad_args", '"height" must be a finite number greater than zero.', { argument: "height" });
+    const align = a.align === undefined ? "left" : a.align;
+    if (align !== "left" && align !== "center" && align !== "right") throw new CommandError("bad_args", '"align" must be left, center or right.', { argument: "align" });
+    const rot = a.rotationDeg === undefined ? 0 : a.rotationDeg;
+    if (typeof rot !== "number" || !Number.isFinite(rot)) throw new CommandError("bad_args", '"rotationDeg" must be a finite number.', { argument: "rotationDeg" });
+    const text = a.text.replace(/\\n/g, "\n");
+    return create(s, "Text", a, (b) => ({ ...b, kind: "text", position: pointArg(a.at, s.doc.units, "at"), text, height, rotation: (rot * Math.PI) / 180, align }));
+  },
+});
+
+register({
+  name: "draw.hatch",
+  summary: "Hatch the closed region around a point, like the Boundary Hatch tool: finds the smallest enclosed area from the visible drawing and fills it, leaving shapes inside it as holes. Fails with no_result when the point is not enclosed.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      at: { ...POINT, description: "A point inside the region to hatch." },
+      pattern: { type: "string", description: "solid, gray25, gray50, ansi31, crosshatch, steel, brick, concrete, insulation, wood, earth, sand. Default ansi31." },
+      scale: { type: "number", exclusiveMinimum: 0, description: "Pattern scale." },
+      ...COMMON,
+    },
+    required: ["at"],
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const pattern = a.pattern === undefined ? "ansi31" : a.pattern;
+    if (typeof pattern !== "string" || !patternById(pattern)) throw new CommandError("bad_args", `Unknown hatch pattern "${String(pattern)}".`, { argument: "pattern" });
+    if (a.scale !== undefined && !(typeof a.scale === "number" && Number.isFinite(a.scale) && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
+    const layers = new Map(s.doc.layers.map((l) => [l.id, l]));
+    const visible = s.doc.entities.filter((e) => e.kind !== "dimension" && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
+    const rings = findEnclosedRegionWithHoles(pointArg(a.at, s.doc.units, "at"), visible, s.index.ctx);
+    if (!rings) throw new CommandError("no_result", "That point is not inside a closed region. Close the gaps in the boundary or pick another point.", { argument: "at" });
+    const [outer, ...holes] = rings;
+    const style = { ...(styleArg(a).style ?? {}), fill: pattern, ...(a.scale !== undefined ? { fillScale: a.scale as number } : {}) } as StyleRef;
+    return create(s, "Boundary Hatch", { ...a, style: undefined }, (b) => ({ ...b, style, kind: "polyline", points: outer, closed: true, ...(holes.length ? { holes } : {}) }));
   },
 });

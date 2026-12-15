@@ -342,7 +342,7 @@ register({
   name: "opening.add",
   summary: "Cut a door or window symbol into a wall, `at` mm along the wall from its first end.",
   mutates: true,
-  args: { type: "object", properties: { wall: { type: "string" }, symbol: { type: "string", description: "A symbol with an opening, e.g. a door or window." }, at: LENGTH, scale: { type: "number", exclusiveMinimum: 0 }, swingFlip: { type: "boolean" } }, required: ["wall", "symbol", "at"], additionalProperties: false },
+  args: { type: "object", properties: { wall: { type: "string" }, symbol: { type: "string", description: "A symbol with an opening, e.g. a door or window." }, at: LENGTH, scale: { type: "number", exclusiveMinimum: 0 }, swingFlip: { type: "boolean", description: "Swing to the right of the wall line (looking from its first end to its second) instead of the left." }, hingeFlip: { type: "boolean", description: "Hinge at the far end of the opening instead of the end nearest the wall's first end. Default: the end of the wall the opening is nearer to." } }, required: ["wall", "symbol", "at"], additionalProperties: false },
   run(s, a) {
     const wall = one(s, a.wall, "wall");
     if (wall.kind !== "wall") throw new CommandError("bad_args", `"${wall.id}" is a ${wall.kind}, not a wall.`, { id: wall.id });
@@ -359,8 +359,22 @@ register({
     const click = { x: p.x + nx * side * 10, y: p.y + ny * side * 10 };
     const k = a.scale === undefined ? 1 : Number(a.scale);
     if (!(Number.isFinite(k) && k > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
-    const patch = placeSymbolPatch(s.doc, symbolRef(s, a.symbol), click, k, 0, wall as WallEntity, wall.layerId);
-    if (!patch) throw new CommandError("no_result", "That symbol has no opening, or it does not fit in the wall there.", { symbol: a.symbol });
+    if (a.hingeFlip !== undefined && typeof a.hingeFlip !== "boolean") throw new CommandError("bad_args", '"hingeFlip" must be true or false.', { argument: "hingeFlip" });
+    const symId = symbolRef(s, a.symbol);
+    const def = s.doc.symbols.find((d) => d.id === symId) ?? BUILTIN_SYMBOLS.find((d) => d.id === symId);
+    if (!def) throw new CommandError("not_found", `No symbol "${String(a.symbol)}". Try symbol.list.`, { symbol: a.symbol });
+    if (!def.opening) throw new CommandError("no_result", `Symbol "${def.name}" has no wall opening, so it can't be cut into a wall. Use symbol.place for it.`, { symbol: a.symbol });
+    const width = def.opening.width * k;
+    const patch = placeSymbolPatch(s.doc, symId, click, k, 0, wall as WallEntity, wall.layerId);
+    if (!patch) throw new CommandError("no_result", `The ${def.name} opening is ${Math.round(width * 10) / 10} mm wide at scale ${k}; it does not fit ${Math.round(along)} mm along the ${Math.round(len)} mm wall "${wall.id}" without overlapping an end or another opening. Move it, shrink it with scale, or use a longer wall.`, { symbol: a.symbol, width, wall: wall.id });
+    if (typeof a.hingeFlip === "boolean") {
+      for (const op of patch.ops) {
+        if (op.op === "replace" && op.after.kind === "wall") {
+          const ops = op.after.openings ?? [];
+          op.after = { ...op.after, openings: ops.map((o, i) => (i === ops.length - 1 ? { ...o, hingeFlip: a.hingeFlip as boolean } : o)) };
+        }
+      }
+    }
     s.commit(patch);
     return { wall: wall.id, changed: [wall.id] };
   },
