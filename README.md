@@ -13,7 +13,7 @@ bun run tauri dev    # desktop window (first Rust build takes about a minute)
 ## Check it
 
 ```sh
-bun test             # kernel, store and file-format tests in test/
+bun test             # kernel, store and file-format tests in test/; test/dom-*.test.ts run in a happy-dom DOM (see test/dom/setup.ts)
 bun run typecheck
 ```
 
