@@ -192,10 +192,33 @@ const DEFAULT_SETTINGS: ToolSettings = {
 
 const KEY = "temaricad.tools.v1";
 
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Keep only saved fields whose type matches the default's (numbers must be finite). */
+function pickTyped<T extends object>(saved: unknown, defaults: T): Partial<T> {
+  const out: Record<string, unknown> = {};
+  if (!isObj(saved)) return out as Partial<T>;
+  for (const [k, def] of Object.entries(defaults)) {
+    const v = saved[k];
+    if (v === undefined || typeof v !== typeof def) continue;
+    if (typeof v === "number" && !Number.isFinite(v)) continue;
+    out[k] = v;
+  }
+  return out as Partial<T>;
+}
+
 function loadSaved(): Partial<Pick<ToolState, "methods" | "modifiers" | "settings">> {
   try {
     const raw = globalThis.localStorage?.getItem(KEY);
-    return raw ? JSON.parse(raw) : {};
+    const data: unknown = raw ? JSON.parse(raw) : {};
+    if (!isObj(data)) return {};
+    const settings = pickTyped(data.settings, DEFAULT_SETTINGS);
+    if (settings.gridSpacing !== undefined && !(settings.gridSpacing > 0)) delete settings.gridSpacing;
+    return {
+      methods: pickTyped(data.methods, DEFAULT_METHODS) as ToolState["methods"],
+      modifiers: pickTyped(data.modifiers, DEFAULT_MODIFIERS) as ToolState["modifiers"],
+      settings: settings as ToolState["settings"],
+    };
   } catch {
     return {};
   }
