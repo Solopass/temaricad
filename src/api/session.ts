@@ -168,4 +168,4 @@ export class Session {
 }
 
 /** What commands need from a session. The Zustand store provides the same surface (see state/storeSession.ts). */
-export type SessionLike = Pick<Session, "state" | "doc" | "index" | "selection" | "commit" | "isDirty">;
+export type SessionLike = Pick<Session, "state" | "doc" | "index" | "selection" | "commit" | "isDirty" | "undo" | "redo" | "load">;

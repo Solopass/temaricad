@@ -20,4 +20,7 @@ export const storeSession: SessionLike = {
   },
   commit: (p) => store().commit(p),
   isDirty: () => store().isDirty(),
+  undo: () => store().undo(),
+  redo: () => store().redo(),
+  load: (doc, opts) => store().load(doc, { dirty: opts?.dirty }),
 };
