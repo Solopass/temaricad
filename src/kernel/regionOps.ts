@@ -1,7 +1,7 @@
 // Planar region operations: area/perimeter, 2D polygon booleans (Union,
 // Subtract, Intersect), and enclosed-region boundary detection for hatching.
 import type { Entity } from "./types";
-import { type PrimContext, flattenPrim, primsOf } from "./prims";
+import { type PrimContext, flattenPrim, flattenWalk, primsOf } from "./prims";
 import { lineLine } from "./intersections";
 import { outlineOf } from "./hatch";
 import { type Vec2, dist, sub } from "./vec";
@@ -64,11 +64,7 @@ export function entityToRing(e: Entity, ctx?: PrimContext, tol = 0.25): Vec2[] |
   if (e.kind === "ellipse" && e.start !== undefined && e.end !== undefined && Math.abs(e.end - e.start) < 2 * Math.PI - 1e-6) return null;
   const prims = primsOf(e, ctx);
   if (!prims.length) return null;
-  const pts: Vec2[] = [];
-  for (const p of prims) {
-    const f = flattenPrim(p, tol).pts;
-    for (const q of f) pts.push(q);
-  }
+  const pts = flattenWalk(prims, tol);
   const ring = cleanRing(pts);
   if (ring.length < 3) return null;
   if (ringArea(ring) < 0) ring.reverse();
@@ -220,9 +216,24 @@ interface Arrangement {
 function buildArrangement(rawSegs: Seg[], pruneDeadEnds = false): Arrangement {
   const split = splitAllSegments(rawSegs);
   const verts: Vec2[] = [];
+  // Spatial hash (cell = SNAP): only the 3x3 neighbouring cells can hold a vertex within SNAP.
+  const grid = new Map<string, number[]>();
+  const cellOf = (v: number) => Math.floor(v / SNAP);
   const vertKey = (p: Vec2): number => {
-    for (let i = 0; i < verts.length; i++) if (dist(verts[i], p) <= SNAP) return i;
+    const cx = cellOf(p.x);
+    const cy = cellOf(p.y);
+    let best = -1;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        const list = grid.get(`${cx + dx},${cy + dy}`);
+        if (list) for (const i of list) if ((best < 0 || i < best) && dist(verts[i], p) <= SNAP) best = i;
+      }
+    if (best >= 0) return best;
     verts.push(p);
+    const key = `${cx},${cy}`;
+    const l = grid.get(key);
+    if (l) l.push(verts.length - 1);
+    else grid.set(key, [verts.length - 1]);
     return verts.length - 1;
   };
   const edgeKeys = new Set<string>();

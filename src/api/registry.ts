@@ -63,13 +63,24 @@ export function execute(session: SessionLike, name: string, args: Record<string,
   const cmd = commands.get(name);
   if (!cmd) return { ok: false, command: name, error: { code: "unknown_command", message: `No command named "${name}".` } };
   const before = new Set(session.state.undoStack);
+  const beforeEntities = session.state.doc?.entities?.length ?? 0;
   try {
     checkArgs(cmd, args);
     const data = cmd.run(session, args);
     const changed = emptyChange();
     // A command that commits pushes exactly one patch (an undo step); count its ops.
     const top = session.state.undoStack.at(-1);
-    if (top && !before.has(top)) {
+    if (name === "undo") {
+      // The undone patch moved onto the redo stack; its inverse is what was applied.
+      for (const o of session.state.redoStack.at(-1)?.ops ?? []) {
+        if (o.op === "add") changed.removed++;
+        else if (o.op === "remove") changed.added++;
+        else if (o.op === "replace") changed.replaced++;
+      }
+    } else if (name === "import.dxf") {
+      changed.added = session.state.doc.entities.length;
+      changed.removed = beforeEntities;
+    } else if (top && !before.has(top)) {
       for (const o of top.ops) {
         if (o.op === "add") changed.added++;
         else if (o.op === "remove") changed.removed++;

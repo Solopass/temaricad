@@ -243,12 +243,24 @@ const sameContent = (a: SymbolDef, b: SymbolDef) => JSON.stringify({ ...a, id: "
  * id clashes with different content get fresh ids, and nested references follow.
  */
 export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; added: number } {
-  const file = JSON.parse(text) as Partial<SymbolLibraryFile>;
-  if (file.format !== "tcsym" || !Array.isArray(file.symbols)) throw new Error("Not a TemariCad symbol library (.tcsym)");
+  let file: Partial<SymbolLibraryFile>;
+  try {
+    file = JSON.parse(text) as Partial<SymbolLibraryFile>;
+  } catch {
+    throw new Error("Not a TemariCad symbol library (.tcsym): the file is not valid JSON");
+  }
+  if (!file || typeof file !== "object" || file.format !== "tcsym" || !Array.isArray(file.symbols)) throw new Error("Not a TemariCad symbol library (.tcsym)");
+  const entityOk = (e: unknown): boolean => !!e && typeof e === "object" && typeof (e as Entity).id === "string" && typeof (e as Entity).kind === "string";
+  const defs: SymbolDef[] = file.symbols.map((d, i) => {
+    if (!d || typeof d !== "object" || typeof d.id !== "string" || !d.id) throw new Error(`Symbol library: symbol ${i + 1} has no id`);
+    if (!Array.isArray(d.entities)) throw new Error(`Symbol library: symbol "${d.id}" has no entities list`);
+    if (!d.entities.every(entityOk)) throw new Error(`Symbol library: symbol "${d.id}" contains an invalid entity`);
+    return d;
+  });
   const existing = new Map(doc.symbols.map((s) => [s.id, s]));
   const remap = new Map<Id, Id>();
   const fresh: SymbolDef[] = [];
-  for (const def of file.symbols) {
+  for (const def of defs) {
     // Reuse any symbol already in the drawing with the same content, whatever its id.
     const same = [...existing.values()].find((s) => sameContent(s, def));
     if (same) {
@@ -257,7 +269,9 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
     }
     const id = existing.has(def.id) ? newId("sym") : def.id;
     remap.set(def.id, id);
-    fresh.push({ ...def, id });
+    const added = { ...def, id };
+    fresh.push(added);
+    existing.set(id, added);
   }
   const fix = (e: Entity): Entity => {
     if (e.kind === "symbol") return { ...e, symbolId: remap.get(e.symbolId) ?? e.symbolId };

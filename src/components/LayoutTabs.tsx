@@ -39,8 +39,10 @@ export function LayoutTabs() {
           on={l.id === activeId}
           onClick={() => setActive(l.id)}
           onDoubleClick={() => {
-            void askText("Layout name", l.name).then((name) => {
-              if (name && name !== l.name) updateLayout({ ...l, name });
+            void askText("Layout name", l.name).then((raw) => {
+              const name = raw?.trim();
+              const cur = useDocumentStore.getState().doc.layouts?.find((x) => x.id === l.id);
+              if (name && cur && name !== cur.name) updateLayout({ ...cur, name });
             });
           }}
         >

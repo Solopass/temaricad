@@ -111,6 +111,7 @@ export function addLayout(): Layout {
 
 export function updateLayout(next: Layout) {
   const prev = useDocumentStore.getState().doc.layouts ?? [];
+  if (!prev.some((l) => l.id === next.id)) return;
   commitLayouts(
     "Change Layout",
     prev,
@@ -120,6 +121,7 @@ export function updateLayout(next: Layout) {
 
 export function removeLayout(id: string) {
   const prev = useDocumentStore.getState().doc.layouts ?? [];
+  if (!prev.some((l) => l.id === id)) return;
   const next = prev.filter((l) => l.id !== id);
   commitLayouts("Delete Layout", prev, next.length ? next : undefined);
   if (useLayoutStore.getState().activeId === id) useLayoutStore.getState().setActive(null);

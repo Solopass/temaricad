@@ -1,6 +1,6 @@
 // Left tool palette. Each tool shows its current Method; press-and-hold
 // (or right-click) pops out the Method list, like the original's pop-out tools.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TOOLS } from "../tools/defs";
 import { useToolStore, type ToolId } from "../state/useToolStore";
 import { ToolIcon } from "./Icons";
@@ -15,6 +15,7 @@ export function ToolsPalette() {
   const [popup, setPopup] = useState<{ id: ToolId; x: number; y: number } | null>(null);
   const hold = useRef<number>(0);
   useEscape(() => setPopup(null), !!popup);
+  useEffect(() => () => clearTimeout(hold.current), []);
 
   const open = (id: ToolId, el: HTMLElement) => {
     const r = el.getBoundingClientRect();
@@ -50,6 +51,7 @@ export function ToolsPalette() {
                   if (!popup) setTool(t.id);
                 }}
                 onPointerLeave={() => clearTimeout(hold.current)}
+                onPointerCancel={() => clearTimeout(hold.current)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   if (multi) open(t.id, e.currentTarget);

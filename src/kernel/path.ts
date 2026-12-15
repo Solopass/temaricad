@@ -168,13 +168,21 @@ function mergeArcs(segs: PathSeg[]): PathSeg[] {
 export interface Base {
   layerId: Id;
   style?: StyleRef;
+  groups?: Id[];
+  locked?: boolean;
 }
 
 /** Rebuild an entity from path segments (dropping slivers). Null if nothing is left. */
 export function segsToEntity(segs: PathSeg[], id: Id, base: Base, closed = false): Entity | null {
   const kept = mergeArcs(segs.filter((s) => segLength(s) > 1e-9));
   if (!kept.length) return null;
-  const common = { id, layerId: base.layerId, ...(base.style ? { style: base.style } : {}) };
+  const common = {
+    id,
+    layerId: base.layerId,
+    ...(base.style ? { style: base.style } : {}),
+    ...(base.groups?.length ? { groups: base.groups } : {}),
+    ...(base.locked ? { locked: true as const } : {}),
+  };
   if (kept.length === 1) {
     const s = kept[0];
     const p = s.prim;

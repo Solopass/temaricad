@@ -1,7 +1,8 @@
 // Ready-made drawings. New still starts a blank architectural sheet; these are
 // the other ways to begin, so a metric sheet or a room does not have to be
 // built from an empty page.
-import type { CadDocument, Entity, WallEntity } from "../kernel/types";
+import type { CadDocument, Entity, SymbolDef, WallEntity } from "../kernel/types";
+import { ensureSymbolOps } from "./symbols";
 import { newDocument } from "./useDocumentStore";
 
 export interface DrawingTemplate {
@@ -51,6 +52,7 @@ function oneRoom(): CadDocument {
     wall("west", 0, d, 0, 0),
   ];
   doc.entities = walls;
+  doc.symbols = [...doc.symbols, ...ensureSymbolOps(doc, "builtin:door-single").map((o) => (o as { after: SymbolDef }).after)];
   doc.titleBlock = { title: "One room", drawnBy: "", date: "", scale: "", sheetNo: "1" };
   return doc;
 }

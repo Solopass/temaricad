@@ -51,7 +51,9 @@ export function updateLayer(id: Id, changes: Partial<Omit<Layer, "id">>, label =
   const i = doc.layers.findIndex((l) => l.id === id);
   if (i < 0) return;
   const before = doc.layers[i];
-  const after = { ...before, ...changes };
+  const safe = { ...changes };
+  if ("scale" in safe && !(typeof safe.scale === "number" && Number.isFinite(safe.scale) && safe.scale > 0)) delete safe.scale;
+  const after = { ...before, ...safe };
   if (JSON.stringify(before) === JSON.stringify(after)) return;
   store().commit({ label, ops: [{ op: "layer", before, after, index: i }] });
 }

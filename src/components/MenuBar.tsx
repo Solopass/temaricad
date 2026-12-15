@@ -419,6 +419,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
     {guideTab !== null && <GuideDialog initialTab={guideTab} onClose={() => setGuideTab(null)} />}
     {dialog && (
       <Dialog
+        key={dialog.title}
         title={dialog.title}
         fields={dialog.fields}
         note={dialog.note}

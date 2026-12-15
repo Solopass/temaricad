@@ -109,6 +109,9 @@ function entityOk(e: Entity): boolean {
   if (e.style) {
     ending("startEnding");
     ending("endEnding");
+    const st = e.style as Record<string, unknown>;
+    for (const k of ["color", "dash", "fill"]) if (st[k] !== undefined && typeof st[k] !== "string") delete st[k];
+    for (const k of ["penWeight", "fillScale"]) if (st[k] !== undefined && !isPos(st[k])) delete st[k];
   }
   const def = (k: string, v: unknown) => {
     if (any[k] === undefined) any[k] = v;
@@ -158,6 +161,13 @@ function entityOk(e: Entity): boolean {
       if (!Array.isArray(e.refs)) any.refs = [];
       else any.refs = e.refs.map((r) => (r && typeof r === "object" && typeof r.entityId === "string" && typeof r.handle === "string" ? r : null));
       if (e.textShift !== undefined && !isPt(e.textShift)) delete any.textShift;
+      if (!Array.isArray(e.points)) return false;
+      {
+        const refs = any.refs as unknown[];
+        const n = e.points.length;
+        if (refs.length > n) refs.length = n;
+        while (refs.length < n) refs.push(null);
+      }
       return DIM_TYPES.has(e.dimType) && isPts(e.points, e.dimType === "centerMark" ? 1 : e.dimType === "angular" ? 4 : 2) && isPt(e.linePoint);
     case "symbol":
       def("rotation", 0);
@@ -199,6 +209,9 @@ export function parseDocument(text: string): LoadResult {
   } catch {
     throw new FileFormatError("This file is damaged or is not a TemariCad drawing.");
   }
+  if (!file || typeof file !== "object" || Array.isArray(file) || !file.document || typeof file.document !== "object" || Array.isArray(file.document)) {
+    throw new FileFormatError("Not a TemariCad drawing (.tcad).");
+  }
   if (file.format !== "tcad" || !file.document) throw new FileFormatError("Not a TemariCad drawing (.tcad).");
   let raw = file.document as unknown as Record<string, unknown>;
   let v = typeof raw.version === "number" ? raw.version : 1;
@@ -221,6 +234,8 @@ export function parseDocument(text: string): LoadResult {
     if (typeof l.name !== "string" || !l.name) l.name = "Layer";
     if (typeof l.visible !== "boolean") l.visible = true;
     if (typeof l.locked !== "boolean") l.locked = false;
+    if (typeof l.color !== "string") delete l.color;
+    if (typeof l.dash !== "string") delete l.dash;
     if (typeof l.frozen !== "boolean") delete l.frozen;
     if (typeof l.plot !== "boolean") delete l.plot;
     if (!(typeof l.lineWeight === "number" && Number.isFinite(l.lineWeight) && l.lineWeight > 0)) delete l.lineWeight;

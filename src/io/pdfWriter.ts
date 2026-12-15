@@ -28,10 +28,11 @@ export function pdfString(text: string): string {
   for (const raw of text) {
     const ch = SUBSTITUTE[raw] ?? raw;
     let code = ch.codePointAt(0)!;
+    if (code >= 0x80 && code <= 0x9f) code = 0x3f; // C1 controls differ in WinAnsi
     if (code > 255) code = WIN_ANSI_EXTRA[ch] ?? 0x3f; // '?'
     if (ch === "(" || ch === ")" || ch === "\\") out += "\\" + ch;
     else if (code < 32 || code > 126) out += "\\" + code.toString(8).padStart(3, "0");
-    else out += ch;
+    else out += String.fromCharCode(code);
   }
   return out + ")";
 }

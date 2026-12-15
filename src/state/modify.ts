@@ -216,9 +216,12 @@ export function joinChains(ents: Entity[], tol = 0.5): { remove: Entity[]; add: 
     removed.push(...members);
     const layerId = members[0].layerId;
     const style = members[0].style;
+    const groups = members[0].groups;
+    const locked = members.some((e) => e.locked);
+    const extra = { ...(groups?.length ? { groups } : {}), ...(locked ? { locked: true as const } : {}) };
     const curved = cb.some((b) => Math.abs(b) > 1e-9);
     if (!curved && members.every((e) => e.kind === "line") && collinear(chain)) {
-      made.push({ id: newId(), layerId, ...(style ? { style } : {}), kind: "line", a: chain[0], b: chain[chain.length - 1] });
+      made.push({ id: newId(), layerId, ...(style ? { style } : {}), ...extra, kind: "line", a: chain[0], b: chain[chain.length - 1] });
       continue;
     }
     let closed = false;
@@ -230,6 +233,7 @@ export function joinChains(ents: Entity[], tol = 0.5): { remove: Entity[]; add: 
       id: newId(),
       layerId,
       ...(style ? { style } : {}),
+      ...extra,
       kind: "polyline",
       points: chain,
       closed,

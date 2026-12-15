@@ -49,12 +49,16 @@ export function sheetLayout(b: BBox, o: PdfOptions): SheetLayout {
   const dw = Math.max(b.maxX - b.minX, 1e-6);
   const dh = Math.max(b.maxY - b.minY, 1e-6);
   const scale = o.fit ? Math.max(dw / areaW, dh / areaH) : o.scale;
+  if (!(scale > 0) || !Number.isFinite(scale) || !(areaW > 0) || !(areaH > 0)) {
+    throw new Error("Invalid plot settings: the scale must be positive and the margins must leave room on the sheet.");
+  }
   const cols = Math.max(1, Math.ceil(dw / scale / areaW - 1e-9));
   const rows = Math.max(1, Math.ceil(dh / scale / areaH - 1e-9));
   return { scale, cols, rows, sheetW, sheetH, areaW, areaH, margin };
 }
 
 function rgb(hex: string): [number, number, number] {
+  if (typeof hex !== "string") return [0, 0, 0];
   const h = hex.replace("#", "");
   const v = h.length === 3 ? h.split("").map((c) => parseInt(c + c, 16)) : [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
   return v.map((x) => (Number.isFinite(x) ? x / 255 : 0)) as [number, number, number];
