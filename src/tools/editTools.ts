@@ -7,7 +7,7 @@ import { handleAt } from "../kernel/handles";
 import { breakForCrossing, extendToBar, fitOpening, wallParam } from "../kernel/wallSolver";
 import { findEnclosedRegion, ringArea, ringPerimeter } from "../kernel/regionOps";
 import { formatAngle, formatArea, formatLength } from "../kernel/units";
-import { lengthenArc, lengthenLine, nearestArcEnd, nearestLineEnd, type LengthenMode } from "../kernel/lengthen";
+import { lengthenArc, lengthenLine, lengthenPolyline, lengthenSpline, nearestArcEnd, nearestLineEnd, nearestPolylineEnd, nearestSplineEnd, type LengthenMode } from "../kernel/lengthen";
 import { type Vec2, add, angleOf, dist, normalize, perp, scale, sub } from "../kernel/vec";
 import { editPatch, replacePatch } from "../state/ops";
 import { boxOf, copyPatch, mirrorPatch, movePatch, stretchPatch } from "../state/modify";
@@ -814,6 +814,16 @@ const lengthenOne = (mode: LengthenMode): MethodDef => ({
     if (e.kind === "arc" && mode !== "dynamic") {
       const which = nearestArcEnd(e, pts[0]);
       const after = lengthenArc(e, which, mode, value);
+      return after ? replacePatch("Lengthen", [[e, after]]) : null;
+    }
+    if (e.kind === "polyline") {
+      const which = nearestPolylineEnd(e, pts[0]);
+      const after = lengthenPolyline(e, which, mode, value, pts[1] ?? pts[0]);
+      return after ? replacePatch("Lengthen", [[e, after]]) : null;
+    }
+    if (e.kind === "spline") {
+      const which = nearestSplineEnd(e, pts[0]);
+      const after = lengthenSpline(e, which, mode, value, pts[1] ?? pts[0]);
       return after ? replacePatch("Lengthen", [[e, after]]) : null;
     }
     return null;

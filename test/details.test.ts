@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { lengthenArc, lengthenLine } from "../src/kernel/lengthen";
+import { lengthenArc, lengthenLine, lengthenPolyline, lengthenSpline } from "../src/kernel/lengthen";
+import { splinePrim } from "../src/kernel/prims";
 import { effectivePen } from "../src/kernel/linetype";
 import { importDxf, exportDxf } from "../src/io/dxfCodec";
 import { buildDisplayList } from "../src/io/plot";
@@ -27,6 +28,58 @@ describe("lengthen", () => {
     const next = lengthenArc(arc, "end", "percent", 200)!;
     expect(next.end).toBeCloseTo(Math.PI, 6);
     expect(next.r).toBe(10);
+  });
+  test("an open polyline lengthens its end segment, including a bulge", () => {
+    const poly = {
+      id: "p",
+      layerId: "L",
+      kind: "polyline" as const,
+      closed: false,
+      points: [
+        { x: 0, y: 0 },
+        { x: 40, y: 0 },
+        { x: 40, y: 30 },
+      ],
+    };
+    const straight = lengthenPolyline(poly, "end", "delta", 10)!;
+    expect(straight.points[2]).toEqual({ x: 40, y: 40 });
+    expect(straight.points[0]).toEqual(poly.points[0]);
+    const bulged = {
+      ...poly,
+      points: [
+        { x: 0, y: 0 },
+        { x: 20, y: 0 },
+      ],
+      bulges: [0.4],
+    };
+    const grown = lengthenPolyline(bulged, "end", "percent", 150)!;
+    expect(grown.bulges?.[0]).toBeGreaterThan(0.4);
+    expect(grown.points[0]).toEqual(bulged.points[0]);
+    expect(grown.points[1].x).not.toBeCloseTo(20, 3);
+    expect(lengthenPolyline({ ...poly, closed: true }, "end", "delta", 10)).toBeNull();
+  });
+  test("an open spline grows along its end tangent to the requested length", () => {
+    const spline = {
+      id: "s",
+      layerId: "L",
+      kind: "spline" as const,
+      mode: "bspline" as const,
+      closed: false,
+      points: [
+        { x: 0, y: 0 },
+        { x: 30, y: 40 },
+        { x: 70, y: 10 },
+        { x: 100, y: 0 },
+      ],
+    };
+    const before = splinePrim(spline)!.pts;
+    const len = (pts: { x: number; y: number }[]) => pts.reduce((s, p, i) => (i ? s + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0), 0);
+    const current = len(before);
+    const next = lengthenSpline(spline, "end", "delta", 25)!;
+    const after = len(splinePrim(next)!.pts);
+    expect(after).toBeCloseTo(current + 25, 0);
+    expect(next.points[0]).toEqual(spline.points[0]);
+    expect(lengthenSpline({ ...spline, closed: true }, "end", "delta", 10)).toBeNull();
   });
 });
 

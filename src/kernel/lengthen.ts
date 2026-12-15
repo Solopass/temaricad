@@ -1,5 +1,7 @@
-// Lengthen a line or an arc from the end nearest the pick.
-import type { ArcEntity, LineEntity } from "./types";
+// Lengthen a line, arc, open polyline end, or open spline from the end nearest the pick.
+import type { ArcEntity, LineEntity, PolylineEntity, SplineEntity } from "./types";
+import { bulgeArc, splinePrim } from "./prims";
+import type { Vec2 } from "./vec";
 import { add, dist, normAngle, scale, sub } from "./vec";
 
 export type LengthenMode = "delta" | "percent" | "total" | "dynamic";
@@ -47,4 +49,124 @@ export function nearestArcEnd(e: ArcEntity, p: { x: number; y: number }): "start
   const s = { x: e.center.x + e.r * Math.cos(e.start), y: e.center.y + e.r * Math.sin(e.start) };
   const end = { x: e.center.x + e.r * Math.cos(e.end), y: e.center.y + e.r * Math.sin(e.end) };
   return dist(p, s) <= dist(p, end) ? "start" : "end";
+}
+
+export type CurveEnd = "start" | "end";
+
+function chainLength(pts: Vec2[]): number {
+  let s = 0;
+  for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]);
+  return s;
+}
+
+function targetLength(current: number, mode: LengthenMode, value: number): number | null {
+  const next = mode === "delta" ? current + value : mode === "percent" ? (current * value) / 100 : mode === "total" ? value : current;
+  return next > 1e-6 ? next : null;
+}
+
+/** Open polyline: grow or shrink only the end segment nearest the pick. Closed polylines are refused. */
+export function lengthenPolyline(e: PolylineEntity, which: CurveEnd, mode: LengthenMode, value: number, at: Vec2 = { x: 0, y: 0 }): PolylineEntity | null {
+  if (e.closed || e.points.length < 2) return null;
+  const n = e.points.length;
+  const seg = which === "start" ? 0 : n - 2;
+  const fixedI = which === "start" ? 1 : n - 2;
+  const moveI = which === "start" ? 0 : n - 1;
+  const fixed = e.points[fixedI];
+  const moving = e.points[moveI];
+  const bulge = e.bulges?.[seg] ?? 0;
+  const points = e.points.slice();
+  if (Math.abs(bulge) < 1e-9) {
+    const line: LineEntity = { id: e.id, layerId: e.layerId, kind: "line", a: which === "start" ? moving : fixed, b: which === "start" ? fixed : moving };
+    const next = lengthenLine(line, which === "start" ? "a" : "b", mode, value, at);
+    if (!next) return null;
+    points[moveI] = which === "start" ? next.a : next.b;
+    return { ...e, points };
+  }
+  const arc = bulgeArc(e.points[seg], e.points[seg + 1], bulge);
+  const center = arc.c;
+  const r = arc.r;
+  const arcLen = arc.sweep * r;
+  const sign = Math.sign(bulge) || 1;
+  const ang = (p: Vec2) => Math.atan2(p.y - center.y, p.x - center.x);
+  let sweep: number;
+  if (mode === "dynamic") {
+    const fixedAng = ang(fixed);
+    let raw = Math.atan2(Math.sin(ang(at) - fixedAng), Math.cos(ang(at) - fixedAng));
+    if (sign > 0 && raw < 0) raw += Math.PI * 2;
+    if (sign < 0 && raw > 0) raw -= Math.PI * 2;
+    sweep = raw;
+  } else {
+    const next = targetLength(arcLen, mode, value);
+    if (next === null) return null;
+    sweep = sign * Math.min(Math.PI * 2 - 1e-4, next / r);
+  }
+  if (Math.abs(sweep) < 1e-4) return null;
+  const base = which === "end" ? ang(fixed) : ang(fixed);
+  const nextAng = which === "end" ? base + sweep : base - sweep;
+  points[moveI] = { x: center.x + r * Math.cos(nextAng), y: center.y + r * Math.sin(nextAng) };
+  const bulges = (e.bulges ?? e.points.map(() => 0)).slice();
+  bulges[seg] = Math.tan(sweep / 4);
+  return { ...e, points, bulges };
+}
+
+export function nearestPolylineEnd(e: PolylineEntity, p: Vec2): CurveEnd {
+  return dist(p, e.points[0]) <= dist(p, e.points[e.points.length - 1]) ? "start" : "end";
+}
+
+function splineSamples(e: SplineEntity): Vec2[] | null {
+  const prim = splinePrim(e);
+  return prim && prim.pts.length >= 2 ? prim.pts : null;
+}
+
+function splineLen(e: SplineEntity): number | null {
+  const pts = splineSamples(e);
+  return pts ? chainLength(pts) : null;
+}
+
+function withEnd(e: SplineEntity, which: CurveEnd, p: Vec2): SplineEntity {
+  const points = e.points.slice();
+  points[which === "end" ? points.length - 1 : 0] = p;
+  return { ...e, points };
+}
+
+/** Open spline: slide the nearest end control along the end tangent until the curve is the requested length. */
+export function lengthenSpline(e: SplineEntity, which: CurveEnd, mode: LengthenMode, value: number, at: Vec2 = { x: 0, y: 0 }): SplineEntity | null {
+  if (e.closed || e.points.length < 2) return null;
+  const samples = splineSamples(e);
+  const current = samples ? chainLength(samples) : null;
+  if (!samples || current === null || current < 1e-6) return null;
+  const outward = which === "end" ? sub(samples[samples.length - 1], samples[samples.length - 2]) : sub(samples[0], samples[1]);
+  const n = Math.hypot(outward.x, outward.y);
+  if (n < 1e-9) return null;
+  const dir = { x: outward.x / n, y: outward.y / n };
+  const end = which === "end" ? e.points[e.points.length - 1] : e.points[0];
+  const moved = (extra: number) => withEnd(e, which, add(end, scale(dir, extra)));
+  if (mode === "dynamic") {
+    const t = (at.x - end.x) * dir.x + (at.y - end.y) * dir.y;
+    return moved(Math.max(t, 1e-3 - current));
+  }
+  const target = targetLength(current, mode, value);
+  if (target === null) return null;
+  let lo = Math.max(1e-3 - current, -current * 0.95);
+  let hi = Math.max(1, Math.abs(target - current) * 2);
+  for (let i = 0; i < 10; i++) {
+    const len = splineLen(moved(hi));
+    if (len !== null && len >= target) break;
+    hi *= 2;
+    if (hi > 1e7) return null;
+  }
+  for (let i = 0; i < 28; i++) {
+    const mid = (lo + hi) / 2;
+    const len = splineLen(moved(mid)) ?? 0;
+    if (len < target) lo = mid;
+    else hi = mid;
+  }
+  return moved((lo + hi) / 2);
+}
+
+export function nearestSplineEnd(e: SplineEntity, p: Vec2): CurveEnd {
+  const samples = splineSamples(e);
+  const a = samples?.[0] ?? e.points[0];
+  const b = samples?.[samples.length - 1] ?? e.points[e.points.length - 1];
+  return dist(p, a) <= dist(p, b) ? "start" : "end";
 }
