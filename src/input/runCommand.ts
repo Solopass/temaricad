@@ -193,6 +193,7 @@ export function runCommand(id: string, host: CommandHost): boolean {
       alignSelection("vcenter");
       return true;
     case "arrange.symbol": {
+      if (!doc.selection.size) return true;
       void askText("Symbol name", `Symbol ${doc.doc.symbols.length + 1}`).then((name) => {
         if (name) makeSymbol(name);
       });

@@ -1,5 +1,6 @@
 // Edit the five title-block fields. The sheet and the Plot dialog share them.
 import { useEffect, useRef, useState } from "react";
+import { useEscape } from "./useEscape";
 import type { TitleBlock } from "../kernel/types";
 import { setTitleBlock, titleBlockOf } from "../state/titleBlock";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -61,6 +62,7 @@ export function TitleFields({ compact = false }: { compact?: boolean }) {
 }
 
 export function TitleBlockDialog({ onClose }: { onClose(): void }) {
+  useEscape(onClose);
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-20" onPointerDown={onClose}>
       <div className="mac-frame p-[3px]" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>

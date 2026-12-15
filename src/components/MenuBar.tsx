@@ -26,7 +26,8 @@ import { browserRecent, type RecentFile } from "../state/recentFiles";
 import { shortcutText } from "../input/keymap";
 import { addLayout, removeLayout, useLayoutStore } from "../state/layouts";
 import { runCommand } from "../input/runCommand";
-import { askText } from "../state/dialogs";
+import { askText, showMessage } from "../state/dialogs";
+import { useEscape } from "./useEscape";
 
 const STANDARD_LABELS: [DraftingStandard, string][] = [
   ["ANSI", "ANSI Y14.5"],
@@ -35,6 +36,20 @@ const STANDARD_LABELS: [DraftingStandard, string][] = [
   ["JIS", "JIS"],
   ["BS308", "BS 308"],
 ];
+
+/** A message for invalid Step and Repeat / Polar Array / Scale input, or null when it is fine. */
+export function arrangeError(kind: "step" | "polar" | "scale", v: Record<string, number>): string | null {
+  if (kind === "scale") return Number.isFinite(v.k) && v.k > 0 ? null : "Scale factor must be greater than 0.";
+  if (kind === "step") return Number.isFinite(v.n) && v.n >= 1 ? null : "Step and Repeat needs at least 1 copy.";
+  if (!Number.isFinite(v.n) || v.n < 2) return "Polar Array needs at least 2 items.";
+  if (!Number.isFinite(v.a) || v.a === 0) return "Polar Array fill angle can't be 0.";
+  return null;
+}
+
+function guarded(error: string | null, run: () => void) {
+  if (error) void showMessage(error);
+  else run();
+}
 
 type DialogSpec = { title: string; fields: DialogField[]; note?: string; okLabel?: string; run(v: Record<string, number>): void };
 
@@ -66,6 +81,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
   const [guideTab, setGuideTab] = useState<number | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
   const layoutId = useLayoutStore((s) => s.activeId);
+  useEscape(() => setOpen(null), open !== null);
   const [recent, setRecent] = useState<RecentFile[]>([]);
   useEffect(() => {
     const open = () => setPlotOpen(true);
@@ -94,7 +110,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
             { key: "dx", label: "Horizontal offset", kind: "length", value: g * 12 },
             { key: "dy", label: "Vertical offset", kind: "length", value: 0 },
           ],
-          run: (v) => stepAndRepeat(v.n, { x: v.dx, y: v.dy }),
+          run: (v) => guarded(arrangeError("step", v), () => stepAndRepeat(v.n, { x: v.dx, y: v.dy })),
         });
       else if (id === "arrange.polar") {
         const c = center();
@@ -107,7 +123,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
             { key: "x", label: "Center X", kind: "length", value: c.x },
             { key: "y", label: "Center Y", kind: "length", value: c.y },
           ],
-          run: (v) => polarArray(v.n, (v.a * 180) / Math.PI, { x: v.x, y: v.y }),
+          run: (v) => guarded(arrangeError("polar", v), () => polarArray(v.n, (v.a * 180) / Math.PI, { x: v.x, y: v.y })),
         });
       } else if (id === "arrange.rotate")
         setDialog({
@@ -119,7 +135,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
         setDialog({
           title: "Scale (about the selection's center)",
           fields: [{ key: "k", label: "Factor", kind: "number", value: 2 }],
-          run: (v) => v.k > 0 && scaleSelection(v.k, center()),
+          run: (v) => guarded(arrangeError("scale", v), () => scaleSelection(v.k, center())),
         });
     };
     window.addEventListener("temaricad:command", onCmd);
@@ -253,7 +269,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
                   { key: "dx", label: "Horizontal offset", kind: "length", value: g * 12 },
                   { key: "dy", label: "Vertical offset", kind: "length", value: 0 },
                 ],
-                run: (v) => stepAndRepeat(v.n, { x: v.dx, y: v.dy }),
+                run: (v) => guarded(arrangeError("step", v), () => stepAndRepeat(v.n, { x: v.dx, y: v.dy })),
               }),
           },
           {
@@ -271,7 +287,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
                   { key: "x", label: "Center X", kind: "length", value: c.x },
                   { key: "y", label: "Center Y", kind: "length", value: c.y },
                 ],
-                run: (v) => polarArray(v.n, (v.a * 180) / Math.PI, { x: v.x, y: v.y }),
+                run: (v) => guarded(arrangeError("polar", v), () => polarArray(v.n, (v.a * 180) / Math.PI, { x: v.x, y: v.y })),
               });
             },
           },
@@ -295,7 +311,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
               setDialog({
                 title: "Scale (about the selection's center)",
                 fields: [{ key: "k", label: "Factor", kind: "number", value: 2 }],
-                run: (v) => v.k > 0 && scaleSelection(v.k, center()),
+                run: (v) => guarded(arrangeError("scale", v), () => scaleSelection(v.k, center())),
               }),
           },
           { label: "Flip Horizontal", shortcut: sc("arrange.flipH"), disabled: none, run: () => flipSelection("horizontal", center()) },

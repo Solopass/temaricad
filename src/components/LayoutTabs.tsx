@@ -6,6 +6,7 @@ import { addLayout, removeLayout, updateLayout, useLayoutStore } from "../state/
 import { addViewport, deleteViewport } from "../state/viewportEdit";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
 import { askText } from "../state/dialogs";
+import { useEscape } from "./useEscape";
 
 /** A viewport scale must be a finite number above zero; anything else keeps the old value. */
 export function parseViewportScale(text: string, fallback: number): number {
@@ -104,6 +105,7 @@ function Tab({ on, children, onClick, onDoubleClick }: { on: boolean; children: 
 
 /** Each viewport's scale, as model millimetres per paper millimetre. */
 function ViewportScales({ layout, onClose }: { layout: Layout; onClose(): void }) {
+  useEscape(onClose);
   const [scales, setScales] = useState(layout.viewports.map((v) => String(v.scale)));
   const [locks, setLocks] = useState(layout.viewports.map((v) => !!v.locked));
   return (

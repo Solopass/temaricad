@@ -46,7 +46,10 @@ export function shouldSubmitOnSpace(text: string, probe: RegistryProbe = default
     const cmd = probe.get(first);
     if (cmd && !probe.isAlias(first) && schemaInfo(cmd).accepts) return false;
   }
-  return true;
+  // Only a bare command word (or an empty line, for repeat) submits; coordinates and unit
+  // expressions such as `12'-4 3/8",0` or `3 m, 2 m` contain spaces and must stay typeable.
+  const t = text.trim();
+  return t === "" || resolveCommand(t) !== null;
 }
 
 export function CommandLine() {

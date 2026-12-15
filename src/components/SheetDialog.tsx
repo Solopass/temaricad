@@ -2,16 +2,25 @@
 // The ruler scale is the active layer's scale: it sizes the page and the annotations.
 // Geometry stays in one model space, so a line is the same length on every layer.
 import { useState } from "react";
+import { useEscape } from "./useEscape";
 import { PAPER_SIZES } from "../io/plot";
 import { SCALE_PRESETS, scaleLabel } from "../state/layers";
 import { applySheet } from "../state/sheet";
 import { normalizeSheet } from "../state/sheetModel";
 import { useDocumentStore } from "../state/useDocumentStore";
 
+/** Page counts are whole numbers from 1 to 25; empty or junk becomes 1. */
+export function clampPages(text: string): number {
+  return Math.max(1, Math.min(25, Math.round(Number(text) || 1)));
+}
+
 export function SheetDialog({ onClose }: { onClose(): void }) {
+  useEscape(onClose);
   const doc = useDocumentStore((s) => s.doc);
   const active = doc.layers.find((l) => l.id === doc.activeLayerId);
   const [sheet, setSheet] = useState(() => normalizeSheet(doc.sheet));
+  const [px, setPx] = useState(String(sheet.pagesX));
+  const [py, setPy] = useState(String(sheet.pagesY));
   const [scale, setScale] = useState(active?.scale ?? 48);
   const set = (p: Partial<typeof sheet>) => setSheet({ ...sheet, ...p });
   const known = SCALE_PRESETS.some(([, v]) => Math.abs(v - scale) < 1e-9);
@@ -46,16 +55,18 @@ export function SheetDialog({ onClose }: { onClose(): void }) {
             Pages across
             <input
               className="mac-field w-[210px]"
-              value={sheet.pagesX}
-              onChange={(e) => set({ pagesX: Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))) })}
+              value={px}
+              onChange={(e) => setPx(e.target.value)}
+              onBlur={() => setPx(String(clampPages(px)))}
             />
           </label>
           <label className="flex items-center justify-between">
             Pages up
             <input
               className="mac-field w-[210px]"
-              value={sheet.pagesY}
-              onChange={(e) => set({ pagesY: Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))) })}
+              value={py}
+              onChange={(e) => setPy(e.target.value)}
+              onBlur={() => setPy(String(clampPages(py)))}
             />
           </label>
           <label className="flex items-center justify-between">
@@ -77,7 +88,7 @@ export function SheetDialog({ onClose }: { onClose(): void }) {
               className="mac-btn"
               style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }}
               onClick={() => {
-                applySheet(sheet, scale);
+                applySheet({ ...sheet, pagesX: clampPages(px), pagesY: clampPages(py) }, scale);
                 onClose();
               }}
             >
