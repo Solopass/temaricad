@@ -62,7 +62,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                 onChange={(e) => updateLayer(l.id, { color: e.target.value || undefined }, "Layer Colour")}
               >
                 {COLORS.map(([v, name]) => (
-                  <option key={v} value={v}>
+                  <option key={v} value={v} style={{ color: "#000", background: "#fff" }}>
                     {v ? name : "Black (default)"}
                   </option>
                 ))}

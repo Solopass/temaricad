@@ -29,8 +29,10 @@ export function TitleFields({ compact = false }: { compact?: boolean }) {
   useEffect(
     () => () => {
       const { draft: d, current: c } = latest.current;
-      const dirty = FIELDS.some(([k]) => d[k] !== c[k]);
-      if (dirty) setTitleBlock({ ...titleBlockOf(useDocumentStore.getState().doc), ...Object.fromEntries(FIELDS.filter(([k]) => d[k] !== c[k]).map(([k]) => [k, d[k]])) } as TitleBlock);
+      const store = titleBlockOf(useDocumentStore.getState().doc);
+      // Skip fields a blur already committed (the store matches the draft).
+      const changed = FIELDS.filter(([k]) => d[k] !== c[k] && d[k] !== store[k]);
+      if (changed.length) setTitleBlock({ ...store, ...Object.fromEntries(changed.map(([k]) => [k, d[k]])) } as TitleBlock);
     },
     [],
   );

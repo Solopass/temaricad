@@ -33,17 +33,22 @@ export function loadPos(id: string, fallback: { x: number; y: number }) {
 export function Palette({ id, title, initial, onClose, children }: Props) {
   const [pos, setPos] = useState(() => loadPos(id, initial));
   const [shaded, setShaded] = useState(false);
-  const drag = useRef<{ dx: number; dy: number } | null>(null);
+  const drag = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
+  const posRef = useRef(pos);
+  posRef.current = pos;
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
   const el = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onReset = () => {
       setShaded(false);
-      setPos(initial);
+      posRef.current = initialRef.current;
+      setPos(initialRef.current);
     };
     window.addEventListener("temaricad:reset-palettes", onReset);
     return () => window.removeEventListener("temaricad:reset-palettes", onReset);
-  }, [initial]);
+  }, []);
 
   // Keep the palette inside its viewport container after window/panel resizes.
   useEffect(() => {
@@ -70,28 +75,31 @@ export function Palette({ id, title, initial, onClose, children }: Props) {
   }, []);
 
   const onDown = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest("button")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y };
+    drag.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y, moved: false };
   };
   const onMove = (e: React.PointerEvent) => {
     if (!drag.current) return;
     const node = el.current;
     const parent = node?.parentElement;
-    setPos(
-      clampPalettePos(
+    drag.current.moved = true;
+    const next = clampPalettePos(
         { x: e.clientX - drag.current.dx, y: e.clientY - drag.current.dy },
         parent?.clientWidth ?? window.innerWidth,
         parent?.clientHeight ?? window.innerHeight,
         node?.offsetWidth ?? 100,
         node?.offsetHeight ?? 40,
-      ),
     );
+    posRef.current = next;
+    setPos(next);
   };
   const onUp = () => {
+    const moved = drag.current?.moved;
     drag.current = null;
+    if (!moved) return;
     try {
-      localStorage.setItem(key(id), JSON.stringify(pos));
+      localStorage.setItem(key(id), JSON.stringify(posRef.current));
     } catch {
       /* storage unavailable */
     }
