@@ -5,6 +5,7 @@ import { TOOLS } from "../tools/defs";
 import { useToolStore, type ToolId } from "../state/useToolStore";
 import { ToolIcon } from "./Icons";
 import { Palette } from "./Palette";
+import { useEscape } from "./useEscape";
 
 export function ToolsPalette() {
   const tool = useToolStore((s) => s.tool);
@@ -13,6 +14,7 @@ export function ToolsPalette() {
   const setMethod = useToolStore((s) => s.setMethod);
   const [popup, setPopup] = useState<{ id: ToolId; x: number; y: number } | null>(null);
   const hold = useRef<number>(0);
+  useEscape(() => setPopup(null), !!popup);
 
   const open = (id: ToolId, el: HTMLElement) => {
     const r = el.getBoundingClientRect();

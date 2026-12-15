@@ -151,11 +151,18 @@ register({
     const sheet = paperMm(normalizeSheet(s.doc.sheet));
     const paper = a.paper === undefined ? (PAPER_SIZES.find((p) => Math.min(p.w, p.h) === Math.min(sheet.w, sheet.h) && Math.max(p.w, p.h) === Math.max(sheet.w, sheet.h)) ?? PAPER_SIZES[0]) : PAPER_SIZES.find((p) => p.id === a.paper);
     if (!paper) throw new CommandError("bad_args", `Unknown paper "${String(a.paper)}".`, { argument: "paper" });
-    if (!plotExtent(s)) throw new CommandError("no_result", "The drawing has nothing visible to export.");
+    const ext = plotExtent(s);
+    if (!ext) throw new CommandError("no_result", "The drawing has nothing visible to export.");
     const fit = a.scale === undefined;
     const scale = fit ? 1 : Number(a.scale);
-    const dl = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? 48 : scale)));
-    const r = plotPdf(dl, { paper, landscape: typeof a.landscape === "boolean" ? a.landscape : sheet.w >= sheet.h, fit, scale, monochrome: a.monochrome === true, title: "drawing" });
+    const landscape = typeof a.landscape === "boolean" ? a.landscape : sheet.w >= sheet.h;
+    // Fit scale (mm of drawing per mm of paper) from the extent against the usable sheet area.
+    const margin = 10;
+    const areaW = (landscape ? paper.h : paper.w) - 2 * margin;
+    const areaH = (landscape ? paper.w : paper.h) - 2 * margin - 6;
+    const fitScale = Math.max((ext.maxX - ext.minX) / Math.max(areaW, 1), (ext.maxY - ext.minY) / Math.max(areaH, 1), 1e-6);
+    const dl = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? fitScale : scale)));
+    const r = plotPdf(dl, { paper, landscape, fit, scale, monochrome: a.monochrome === true, title: "drawing" });
     // pdfWriter emits 7-bit ASCII, so the string is already a binary string for btoa.
     const bytes = Uint8Array.from(r.pdf, (c) => c.charCodeAt(0));
     return { format: "pdf", pages: r.pages, scale: r.scale, bytes: bytes.length, base64: btoa(r.pdf) };
@@ -170,7 +177,7 @@ register({
   run(s, a) {
     if (a.units !== undefined && !["architectural", "engineering", "inches", "feet", "mm", "cm", "m"].includes(String(a.units))) throw new CommandError("bad_args", `Unknown units "${String(a.units)}".`, { argument: "units" });
     const r = importDxf(String(a.text), a.units ? { units: a.units as CadDocument["units"] } : {});
-    s.load(r.doc);
+    s.load(r.doc, { dirty: true });
     return { imported: r.counts, warnings: r.warnings, entityCount: r.doc.entities.length };
   },
 });

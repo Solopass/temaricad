@@ -1,5 +1,6 @@
 // Plot dialog: paper, orientation, scale, pen options → PDF or SVG.
 import { useMemo, useState } from "react";
+import { useEscape } from "./useEscape";
 import { PAPER_SIZES } from "../io/plot";
 import { SCALE_PRESETS, scaleLabel } from "../state/layers";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -13,6 +14,7 @@ import { showMessage } from "../state/dialogs";
 const KEY = "temaricad.plot.v1";
 
 export function PlotDialog({ onClose }: { onClose(): void }) {
+  useEscape(onClose);
   const activeScale = useDocumentStore((s) => s.doc.layers.find((l) => l.id === s.doc.activeLayerId)?.scale ?? 1);
   const layoutName = useDocumentStore((s) => activeLayout(s.doc)?.name ?? "");
   const [o, setO] = useState(() => {

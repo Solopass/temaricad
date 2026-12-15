@@ -44,6 +44,7 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
         <label className="flex items-center justify-between">
           Pen
           <select className="mac-field w-[100px]" value={String(pen)} onChange={(e) => apply({ penWeight: +e.target.value }, () => set("penWeight", +e.target.value))}>
+            {!PEN_WEIGHTS.includes(pen) && <option value={String(pen)}>{pen.toFixed(2)} mm</option>}
             {PEN_WEIGHTS.map((w) => (
               <option key={w} value={w}>
                 {w.toFixed(2)} mm
@@ -64,6 +65,7 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
         <label className="flex items-center justify-between">
           Colour
           <select className="mac-field w-[100px]" value={color} onChange={(e) => apply({ color: e.target.value }, () => set("color", e.target.value))}>
+            {!COLORS.some(([v]) => v === color) && <option value={color}>{color}</option>}
             {COLORS.map(([v, name]) => (
               <option key={v} value={v}>
                 {name}

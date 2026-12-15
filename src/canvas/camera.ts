@@ -45,9 +45,10 @@ export const panBy = (c: Camera, dx: number, dy: number): Camera => ({ ...c, cx:
 
 /** Fit a world box into the viewport with a margin (px). */
 export function fitBox(c: Camera, b: BBox, margin = 40): Camera {
+  margin = Math.min(margin, c.width * 0.25, c.height * 0.25);
   const w = Math.max(b.maxX - b.minX, 1e-6);
   const h = Math.max(b.maxY - b.minY, 1e-6);
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((c.width - 2 * margin) / w, (c.height - 2 * margin) / h)));
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min(Math.max(1, c.width - 2 * margin) / w, Math.max(1, c.height - 2 * margin) / h)));
   return { ...c, zoom, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2 };
 }
 

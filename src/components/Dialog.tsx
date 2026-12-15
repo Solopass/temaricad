@@ -1,5 +1,6 @@
 // Small modal dialog with numeric fields (classic Mac double-bordered box).
 import { useState } from "react";
+import { useEscape } from "./useEscape";
 import { formatLength, parseAngle, parseLength, parseNumber } from "../kernel/units";
 import { useDocumentStore } from "../state/useDocumentStore";
 
@@ -25,6 +26,7 @@ export function Dialog({ title, fields, note, okLabel = "OK", onOk, onCancel }: 
   const show = (f: DialogField) => (f.kind === "length" ? formatLength(f.value, units) : f.kind === "angle" ? `${+((f.value * 180) / Math.PI).toFixed(4)}°` : String(f.value));
   const [text, setText] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, show(f)])));
   const [error, setError] = useState("");
+  useEscape(onCancel);
 
   const submit = () => {
     try {
@@ -56,7 +58,6 @@ export function Dialog({ title, fields, note, okLabel = "OK", onOk, onCancel }: 
                   onChange={(e) => setText({ ...text, [f.key]: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") submit();
-                    if (e.key === "Escape") onCancel();
                   }}
                 />
               </label>

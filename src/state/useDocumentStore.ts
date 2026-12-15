@@ -6,6 +6,7 @@ import { type CadDocument, type DraftingStandard, type Id, type SavedView, type 
 import { EntityIndex } from "../kernel/spatialIndex";
 import { type Patch } from "./ops";
 import { NEVER_SAVED, buildIndex, commitPatch, initialSessionState, isDirtyState, loadDocument, newDocument, newId, redoPatch, undoPatch } from "../api/session";
+import { host } from "../api/host";
 
 // The document, index, undo rules and id generator live in src/api/session.ts
 // so they run without React; they are re-exported here for existing imports.
@@ -77,6 +78,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
 
     load(doc, file = {}) {
       set({ ...loadDocument(get(), doc, file.dirty), fileName: file.name ?? "Untitled", filePath: file.path ?? null });
+      host().emit("fit");
     },
 
     setSelection(ids) {

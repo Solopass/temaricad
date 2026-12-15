@@ -6,6 +6,7 @@ import { displayGridStep } from "../canvas/render";
 import type { ViewSnap } from "../state/useCursorStore";
 import { useCursorStore } from "../state/useCursorStore";
 import { useDocumentStore } from "../state/useDocumentStore";
+import { useLayoutStore } from "../state/layouts";
 import { useToolStore } from "../state/useToolStore";
 
 function tickLabel(mm: number, units: UnitSystem): string {
@@ -28,6 +29,11 @@ function tickLabel(mm: number, units: UnitSystem): string {
   if (units === "mm") return `${sign}${Math.round(a)}`;
   if (units === "cm") return `${sign}${(a / 10).toFixed(a >= 100 ? 0 : 1)}`;
   return `${sign}${(a / 1000).toFixed(a >= 10000 ? 0 : 2)}`;
+}
+
+/** Ruler setup: paper layouts read in paper mm with a 10 mm base step; the model uses doc units and the grid. */
+export function rulerSetup(paper: boolean, units: UnitSystem, grid: number): { units: UnitSystem; grid: number } {
+  return paper ? { units: "mm", grid: 10 } : { units, grid };
 }
 
 function paint(canvas: HTMLCanvasElement, view: ViewSnap, units: UnitSystem, grid: number, side: "top" | "left") {
@@ -90,16 +96,18 @@ export function Ruler({ side }: { side: "top" | "left" }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const view = useCursorStore((s) => s.view);
   const units = useDocumentStore((s) => s.doc.units);
-  const grid = useToolStore((s) => s.settings.gridSpacing);
+  const modelGrid = useToolStore((s) => s.settings.gridSpacing);
+  const paper = useLayoutStore((s) => !!s.activeId);
+  const { units: rUnits, grid } = rulerSetup(paper, units, modelGrid);
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    const draw = () => paint(c, view, units, grid, side);
+    const draw = () => paint(c, view, rUnits, grid, side);
     draw();
     const ro = new ResizeObserver(draw);
     ro.observe(c);
     return () => ro.disconnect();
-  }, [view, units, grid, side]);
+  }, [view, rUnits, grid, side]);
   return (
     <canvas
       ref={ref}

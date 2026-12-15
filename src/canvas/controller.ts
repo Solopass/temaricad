@@ -154,7 +154,9 @@ export class ViewportController {
     const ts = useToolStore.getState().settings;
     const ds = useDocumentStore.getState().doc;
     const layer = ds.layers.find((l) => l.id === ds.activeLayerId);
-    const fontZoom = this.currentLayout() ? this.cam.zoom : this.cam.zoom * (layer?.scale ?? 1);
+    const layout = this.currentLayout();
+    const vp = layout ? (this.pointer && viewportAt(layout, screenToWorld(this.cam, this.pointer.screen))) || layout.viewports[0] : undefined;
+    const fontZoom = vp ? (this.cam.zoom / vp.scale) * (layer?.scale ?? 1) : this.cam.zoom * (layer?.scale ?? 1);
     const fontSizePx = Math.max(11, Math.min(48, ts.textHeight * fontZoom));
     window.dispatchEvent(
       new CustomEvent("temaricad:text-edit", {
@@ -444,7 +446,7 @@ export class ViewportController {
   }
 
   private onDown = (ev: PointerEvent) => {
-    this.over.setPointerCapture(ev.pointerId);
+    if (ev.button === 0 || ev.button === 1) this.over.setPointerCapture(ev.pointerId);
     if (ev.button === 1 || (ev.button === 0 && this.spaceDown)) {
       this.panning = { x: ev.clientX, y: ev.clientY };
       ev.preventDefault();
@@ -547,7 +549,7 @@ export class ViewportController {
   private pickable() {
     const ds = useDocumentStore.getState();
     const editing = new Set(ds.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-    return (e: Entity) => !editing.has(e.id) && !e.bufferInst && canSelect(ds.doc, e);
+    return (e: Entity) => !editing.has(e.id) && canSelect(ds.doc, e);
   }
 
   private onDbl = (ev: MouseEvent) => {
