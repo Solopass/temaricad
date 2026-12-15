@@ -7,6 +7,7 @@ import { entityBBox, unionBox } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
 import { booleanPolygons, entityToRing, type BooleanOp } from "../kernel/regionOps";
 import { addPatch, replacePatch, type Op, type Patch } from "./ops";
+import { postNotice } from "./notices";
 import { newId, useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
@@ -172,6 +173,11 @@ export function booleanSelection(op: BooleanOp): boolean {
   for (let i = 1; i < ringsList.length; i++) {
     acc = booleanPolygons(acc, ringsList[i], op);
     if (!acc.length) break;
+  }
+  // An empty result would just delete the sources; leave the drawing alone.
+  if (!acc.length) {
+    postNotice(op === "intersect" ? "The shapes don't overlap." : "Nothing is left after that operation.");
+    return false;
   }
   const template = src[0];
   const ops: Op[] = [];
