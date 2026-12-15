@@ -67,9 +67,10 @@ export function useAppLifecycle() {
   useEffect(() => {
     if (isTauri()) {
       let un: (() => void) | undefined;
+      let active = true;
       void (async () => {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        un = await getCurrentWindow().onCloseRequested(async (ev) => {
+        const off = await getCurrentWindow().onCloseRequested(async (ev) => {
           const s = useDocumentStore.getState();
           if (s.isDirty() && !window.confirm(`"${s.fileName}" has unsaved changes. Quit without saving?`)) {
             ev.preventDefault();
@@ -77,8 +78,13 @@ export function useAppLifecycle() {
           }
           await clearRecovery();
         });
+        if (active) un = off;
+        else off();
       })();
-      return () => un?.();
+      return () => {
+        active = false;
+        un?.();
+      };
     }
     const before = (e: BeforeUnloadEvent) => {
       if (useDocumentStore.getState().isDirty()) e.preventDefault();

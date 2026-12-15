@@ -2,7 +2,7 @@
 // previews. Click one to place it; make/explode/import/export from here.
 import { useEffect, useRef } from "react";
 import type { SymbolDef } from "../kernel/types";
-import { toPrims } from "../kernel/prims";
+import { primBBox, toPrims } from "../kernel/prims";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { BUILTIN_SYMBOLS, deleteSymbol, explodeSelection, exportLibrary, importLibraryOps, makeSymbol, symbolInUse } from "../state/symbols";
@@ -21,13 +21,14 @@ function Preview({ def, symbols }: { def: SymbolDef; symbols: Map<string, Symbol
     ctx.clearRect(0, 0, 40, 40);
     const prims = def.entities.flatMap((e) => toPrims(e, { symbols }));
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of prims)
-      for (const q of p.t === "seg" ? [p.a, p.b] : p.t === "arc" ? [{ x: p.c.x - p.r, y: p.c.y - p.r }, { x: p.c.x + p.r, y: p.c.y + p.r }] : []) {
-        minX = Math.min(minX, q.x);
-        minY = Math.min(minY, q.y);
-        maxX = Math.max(maxX, q.x);
-        maxY = Math.max(maxY, q.y);
-      }
+    for (const p of prims) {
+      const b = primBBox(p);
+      if (!b) continue;
+      minX = Math.min(minX, b.minX);
+      minY = Math.min(minY, b.minY);
+      maxX = Math.max(maxX, b.maxX);
+      maxY = Math.max(maxY, b.maxY);
+    }
     if (!Number.isFinite(minX)) return;
     const zoom = 32 / Math.max(maxX - minX, maxY - minY, 1e-9);
     const cam = { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, zoom, width: 40, height: 40 };

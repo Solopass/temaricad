@@ -83,7 +83,10 @@ export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean;
       setError("");
       // Stay in the HUD for the next point of a multi-point command.
       const f = viewportRef.current?.currentFrom() ? "len" : "x";
-      requestAnimationFrame(() => refs.current[f]?.select());
+      requestAnimationFrame(() => {
+        refs.current[f]?.focus();
+        refs.current[f]?.select();
+      });
     } catch (e) {
       setError((e as Error).message);
     }

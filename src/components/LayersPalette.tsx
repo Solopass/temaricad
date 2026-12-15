@@ -59,6 +59,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                 ))}
               </select>
               <input
+                key={`${l.id}:${l.lineWeight ?? ""}`}
                 title="Lineweight, paper mm. Objects with their own pen keep it."
                 className="mac-field w-[36px] text-[10px] text-black"
                 defaultValue={l.lineWeight ?? ""}

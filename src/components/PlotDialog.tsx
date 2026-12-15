@@ -1,7 +1,7 @@
 // Plot dialog: paper, orientation, scale, pen options → PDF or SVG.
 import { useMemo, useState } from "react";
 import { PAPER_SIZES } from "../io/plot";
-import { SCALE_PRESETS } from "../state/layers";
+import { SCALE_PRESETS, scaleLabel } from "../state/layers";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { activeLayout } from "../state/layouts";
 import { exportPdfFile, exportSvgFile, plotLayout } from "../state/fileCommands";
@@ -74,6 +74,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
               onChange={(e) => (e.target.value === "fit" ? set({ fit: true }) : set({ fit: false, scale: +e.target.value }))}
             >
               <option value="fit">Fit to one sheet</option>
+              {!o.fit && !SCALE_PRESETS.some(([, v]) => v === o.scale) && <option value={String(o.scale)}>{scaleLabel(o.scale)}</option>}
               {SCALE_PRESETS.map(([label, v]) => (
                 <option key={v} value={v}>
                   {label}

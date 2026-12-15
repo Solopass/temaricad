@@ -119,10 +119,6 @@ button:focus-visible,
   outline-offset: 1px;
 }
 
-[data-menubar] {
-  overflow-x: auto;
-}
-
 @media (max-width: 900px) {
   .hud {
     height: auto;

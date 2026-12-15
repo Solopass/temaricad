@@ -91,7 +91,7 @@ const COMMANDS: Shortcut[] = [
   { id: "symbol.edit", label: "Edit Symbol", section: "Arrange", chord: { key: "e", alt: true, shift: true }, remap: "Ctrl/⌘Shift+E is Export DXF." },
   { id: "layout.title", label: "Title Block", section: "Layout", chord: { key: "b", alt: true, shift: true } },
 
-  { id: "layout.sheet", label: "Rulers & Drawing Size", section: "Layout", chord: mod("r", { alt: true }), remap: "Ctrl/⌘R reloads the page, so the rulers dialog is Ctrl/⌘Alt+R." },
+  { id: "layout.sheet", label: "Rulers & Drawing Size", section: "Layout", chord: { key: "r", alt: true, shift: true } },
 
   { id: "window.shortcuts", label: "Shortcuts", section: "Window", chord: mod("/") },
   { id: "window.modifiers", label: "Modifiers", section: "Window", chord: { key: "1", alt: true }, remap: "Ctrl/⌘1 switches browser tabs and cannot be overridden. Palette keys use Alt." },
