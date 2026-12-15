@@ -2,6 +2,7 @@
 // fillet, chamfer), defined the same declarative way as the drawing tools.
 import type { DimRef, DimensionType, Entity, Id, WallEntity } from "../kernel/types";
 import { entityBBox, primsOf, closestOnPrim } from "../kernel/prims";
+import { translateEntity } from "../kernel/edit";
 import { chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt, trimPiece, type EditResult } from "../kernel/booleanOps";
 import { handleAt } from "../kernel/handles";
 import { breakForCrossing, extendToBar, fitOpening, wallParam } from "../kernel/wallSolver";
@@ -14,6 +15,8 @@ import { boxOf, copyPatch, mirrorPatch, movePatch, stretchPatch } from "../state
 import { applyMatch } from "../state/match";
 import { findSymbol, placeSymbolPatch } from "../state/symbols";
 import { useDocumentStore } from "../state/useDocumentStore";
+import { canEditLayer, canSelect } from "../state/selection";
+import { postNotice } from "../state/notices";
 import type { BuildCtx, MethodDef, Shape, ToolDef } from "./defs";
 
 /** Strip id/layer so an entity can be shown as a preview shape. */
@@ -24,6 +27,20 @@ export function shapeOf(e: Entity): Shape {
 
 const resultShapes = (r: EditResult | null): Shape[] => (r ? [...r.replace, ...r.add].map(shapeOf) : []);
 
+/** Hidden and frozen layers never trim, extend or bound anything. */
+function usableLayer(layers: Map<string, { visible: boolean; frozen?: boolean }>, e: Entity): boolean {
+  const l = layers.get(e.layerId);
+  return l?.visible !== false && !l?.frozen;
+}
+
+/** Refuse (with a notice) to create objects on a locked or frozen active layer. */
+function activeLayerEditable(ctx: BuildCtx): boolean {
+  const doc = ctx.doc();
+  if (canEditLayer(doc, doc.activeLayerId)) return true;
+  postNotice("The active layer is locked or frozen. Unlock it to add objects.", "error");
+  return false;
+}
+
 /** Entities near `target` that could cut or bound it. */
 function neighbours(target: Entity, ctx: BuildCtx): Entity[] {
   const index = ctx.index();
@@ -33,13 +50,13 @@ function neighbours(target: Entity, ctx: BuildCtx): Entity[] {
   return index.spatial
     .search(box)
     .map((id) => index.get(id)!)
-    .filter((e) => e && e.id !== target.id && e.kind !== "dimension" && layers.get(e.layerId)?.visible !== false);
+    .filter((e) => e && e.id !== target.id && e.kind !== "dimension" && usableLayer(layers, e));
 }
 
 /** Every visible entity (extend may reach far). */
 function allVisible(ctx: BuildCtx): Entity[] {
   const layers = new Map(ctx.doc().layers.map((l) => [l.id, l]));
-  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && layers.get(e.layerId)?.visible !== false);
+  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && usableLayer(layers, e));
 }
 
 const distanceTo = (e: Entity, p: Vec2, ctx: BuildCtx) => Math.min(...primsOf(e, ctx.index().ctx).map((q) => closestOnPrim(q, p).distance));
@@ -433,6 +450,7 @@ const SYMBOL: ToolDef = {
         const s = ctx.settings;
         const def = findSymbol(ctx.doc(), s.symbolId);
         if (!def) return null;
+        if (!activeLayerEditable(ctx)) return null;
         const hit = ctx.entityAt(p);
         return placeSymbolPatch(ctx.doc(), s.symbolId, p, s.symbolScale, s.symbolRotation, def.opening && hit?.kind === "wall" ? hit : null, ctx.doc().activeLayerId);
       },
@@ -455,8 +473,9 @@ const TEXT: ToolDef = {
       }),
       edit: ([p], ctx) => {
         const s = ctx.settings;
+        if (!activeLayerEditable(ctx)) return null;
         const makePatch = (text: string) => {
-          const doc = useDocumentStore.getState().doc;
+          const doc = ctx.doc();
           const e: Entity = {
             id: ctx.newId(),
             layerId: doc.activeLayerId,
@@ -471,7 +490,9 @@ const TEXT: ToolDef = {
           return { label: "New Text", ops: [{ op: "add" as const, entity: e, index: doc.entities.length }] };
         };
         if (ctx.openText) {
-          ctx.openText(p, "", (text) => useDocumentStore.getState().commit(makePatch(text)));
+          ctx.openText(p, "", (text) => {
+            if (activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(text));
+          });
           return null;
         }
         const text = ctx.ask("Text", "");
@@ -487,6 +508,7 @@ const TEXT: ToolDef = {
       preview: (pts) => (pts.length >= 2 ? { shapes: [{ kind: "polyline", points: pts, closed: false, style: { startEnding: "arrow" } }] } : {}),
       edit: (pts, ctx) => {
         if (pts.length < 2) return null;
+        if (!activeLayerEditable(ctx)) return null;
         const s = ctx.settings;
         const doc0 = ctx.doc();
         const layer = doc0.layers.find((l) => l.id === doc0.activeLayerId);
@@ -497,7 +519,7 @@ const TEXT: ToolDef = {
         const gap = (right ? 1.5 : -1.5) * k;
         const textPos = { x: end.x + gap, y: end.y - 0.3 * s.textHeight * k };
         const makePatch = (text: string) => {
-          const doc = useDocumentStore.getState().doc;
+          const doc = ctx.doc();
           const leader: Entity = {
             id: ctx.newId(),
             layerId: doc.activeLayerId,
@@ -526,7 +548,9 @@ const TEXT: ToolDef = {
           };
         };
         if (ctx.openText) {
-          ctx.openText(textPos, "", (text) => useDocumentStore.getState().commit(makePatch(text)));
+          ctx.openText(textPos, "", (text) => {
+            if (activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(text));
+          });
           return null;
         }
         const text = ctx.ask("Callout text", "");
@@ -609,7 +633,7 @@ const MATCH: ToolDef = {
         const { doc, selection } = useDocumentStore.getState();
         const pairs: [Entity, Entity][] = [];
         for (const e of doc.entities) {
-          if (!selection.has(e.id)) continue;
+          if (!selection.has(e.id) || !canSelect(doc, e)) continue;
           const after = applyMatch(src, e, matchFlags(ctx.settings));
           if (after) pairs.push([e, after]);
         }
@@ -658,6 +682,7 @@ const HATCH: ToolDef = {
       edit: ([p], ctx) => {
         const ring = findEnclosedRegion(p, allVisible(ctx), ctx.index().ctx);
         if (!ring) return null;
+        if (!activeLayerEditable(ctx)) return null;
         const s = ctx.settings;
         const doc = ctx.doc();
         const fill = s.fill && s.fill !== "none" ? s.fill : "ansi31";
@@ -727,7 +752,7 @@ const MEASURE: ToolDef = {
 
 const picked = () => {
   const { doc, selection } = useDocumentStore.getState();
-  return doc.entities.filter((e) => selection.has(e.id) && !e.locked);
+  return doc.entities.filter((e) => selection.has(e.id) && canSelect(doc, e));
 };
 
 const MODIFY: ToolDef = {
@@ -743,7 +768,7 @@ const MODIFY: ToolDef = {
       preview: ([base, dest]) => {
         if (!base || !dest) return { shapes: picked().map(shapeOf) };
         const d = sub(dest, base);
-        return { shapes: picked().map((e) => shapeOf({ ...e, ...shapeMoved(e, d) })) };
+        return { shapes: picked().map((e) => shapeOf(translateEntity(e, d))) };
       },
       edit: ([base, dest]) => movePatch(picked(), sub(dest, base)),
     },
@@ -758,7 +783,7 @@ const MODIFY: ToolDef = {
         const dest = pts[pts.length - 1];
         if (!base || !dest) return {};
         const d = sub(dest, base);
-        return { shapes: picked().map((e) => shapeOf({ ...e, ...shapeMoved(e, d) })) };
+        return { shapes: picked().map((e) => shapeOf(translateEntity(e, d))) };
       },
       edit: (pts) => copyPatch(useDocumentStore.getState().doc.entities.length, picked(), pts[0], pts.slice(1)),
     },
@@ -775,24 +800,23 @@ const MODIFY: ToolDef = {
       points: 4,
       prompts: ["First corner of the crossing window", "Opposite corner", "Base point", "New position"],
       preview: (pts) => {
-        if (pts.length < 2) return { highlight: pts.length === 2 ? [{ kind: "rect", center: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }, width: Math.abs(pts[1].x - pts[0].x), height: Math.abs(pts[1].y - pts[0].y), rotation: 0, cornerRadius: 0 }] : [] };
-        return {};
+        if (pts.length < 2) return {};
+        const box = boxOf(pts[0], pts[1]);
+        const width = box.maxX - box.minX;
+        const height = box.maxY - box.minY;
+        const out: { shapes?: Shape[]; highlight?: Shape[] } = {};
+        if (width > 0 && height > 0)
+          out.highlight = [{ kind: "rect", center: { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }, width, height, rotation: 0, cornerRadius: 0 }];
+        if (pts.length === 4) {
+          const patch = stretchPatch(picked(), box, sub(pts[3], pts[2]));
+          if (patch) out.shapes = patch.ops.flatMap((o) => (o.op === "replace" ? [shapeOf(o.after)] : []));
+        }
+        return out;
       },
       edit: ([c0, c1, base, dest]) => stretchPatch(picked(), boxOf(c0, c1), sub(dest, base)),
     },
   ],
 };
-
-/** A preview shape shifted by `d`, for the kinds the rubber band can show. */
-function shapeMoved(e: Entity, d: Vec2): Entity {
-  if (e.kind === "line" || e.kind === "wall" || e.kind === "doubleLine") return { ...e, a: add(e.a, d), b: add(e.b, d) };
-  if (e.kind === "polyline" || e.kind === "polygon" || e.kind === "spline") return { ...e, points: e.points.map((p) => add(p, d)) };
-  if (e.kind === "circle" || e.kind === "arc" || e.kind === "ellipse") return { ...e, center: add(e.center, d) };
-  if (e.kind === "rect") return { ...e, center: add(e.center, d) };
-  if (e.kind === "text") return { ...e, position: add(e.position, d) };
-  if (e.kind === "symbol") return { ...e, position: add(e.position, d) };
-  return e;
-}
 
 const lengthenValue = (mode: LengthenMode, s: BuildCtx["settings"]) => (mode === "percent" ? s.lengthenPercent : mode === "total" ? s.lengthenTotal : s.lengthenDelta);
 

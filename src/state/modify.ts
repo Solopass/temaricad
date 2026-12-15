@@ -217,7 +217,7 @@ export function selectSimilar() {
 /** Join the selection into chains. One undo step. */
 export function joinSelection() {
   const { doc, selection, commit, setSelection } = useDocumentStore.getState();
-  const joined = joinChains(doc.entities.filter((e) => selection.has(e.id)));
+  const joined = joinChains(doc.entities.filter((e) => selection.has(e.id) && canSelect(doc, e)));
   if (!joined) return;
   const remove = removePatch(doc, "Join", joined.remove.map((e) => e.id));
   const n = doc.entities.length - joined.remove.length;

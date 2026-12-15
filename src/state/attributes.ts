@@ -2,6 +2,7 @@
 import type { Entity, StyleRef } from "../kernel/types";
 import { useDocumentStore } from "./useDocumentStore";
 import { replacePatch } from "./ops";
+import { canSelect } from "./selection";
 
 export const PEN_WEIGHTS = [0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0];
 export const COLORS: [string, string][] = [
@@ -21,7 +22,7 @@ export function styleSelection(changes: Partial<StyleRef>) {
   const { doc, selection, commit } = useDocumentStore.getState();
   const pairs: [Entity, Entity][] = [];
   for (const e of doc.entities) {
-    if (!selection.has(e.id)) continue;
+    if (!selection.has(e.id) || !canSelect(doc, e)) continue;
     const style: StyleRef = { ...e.style };
     for (const [k, v] of Object.entries(changes) as [keyof StyleRef, StyleRef[keyof StyleRef]][]) {
       if (v === "" || v === undefined) delete style[k];

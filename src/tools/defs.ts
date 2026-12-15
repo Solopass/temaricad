@@ -188,6 +188,7 @@ const DRAW_TOOLS: ToolDef[] = [
         id: "ttr",
         label: "Tangent-Tangent-Radius",
         points: 2,
+        rawPicks: [0, 1],
         prompts: ["Pick the first line or circle", "Pick the second line or circle (radius in Methods bar)"],
         build: ([a, b], ctx) => {
           const pa = ctx.primAt(a);
