@@ -7,6 +7,10 @@ const argv = process.argv.slice(2);
 
 async function main(): Promise<number> {
   const p = parseArgv(argv);
+  if (p.missing.length) {
+    process.stderr.write(`--${p.missing[0]} needs a value.\n`);
+    return 2;
+  }
   if (p.positionals[0] === "mcp") {
     const file = typeof p.flags.file === "string" ? p.flags.file : undefined;
     if (!file && p.flags.live !== true && p.reserved.live !== true) {

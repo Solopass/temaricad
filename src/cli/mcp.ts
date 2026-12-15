@@ -57,8 +57,10 @@ const err = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", i
 
 /** Answer one JSON-RPC message; null for notifications. */
 export async function handleMessage(msg: Json, target: McpTarget): Promise<Json | null> {
+  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return err(null, -32600, "Invalid Request");
   const { id, method } = msg as { id?: unknown; method?: string };
   if (id === undefined) return null; // notification (initialized, cancelled, ...)
+  if (msg.params !== undefined && (typeof msg.params !== "object" || msg.params === null || Array.isArray(msg.params))) return err(id, -32602, '"params" must be an object.');
   const params = (msg.params ?? {}) as Json;
   switch (method) {
     case "initialize": {
@@ -76,6 +78,7 @@ export async function handleMessage(msg: Json, target: McpTarget): Promise<Json 
       return ok(id, { tools: tools() });
     case "tools/call": {
       const name = String(params.name ?? "");
+      if (params.arguments !== undefined && (typeof params.arguments !== "object" || params.arguments === null || Array.isArray(params.arguments))) return err(id, -32602, '"arguments" must be an object.');
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       let r: { text: string; ok: boolean };
       if (name === "batch") {
@@ -134,6 +137,8 @@ export async function serveStdio(target: McpTarget) {
       if (line) void handler.push(line);
     }
   }
+  const rest = buf.trim();
+  if (rest) void handler.push(rest);
   await handler.done();
 }
 
