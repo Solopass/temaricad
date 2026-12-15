@@ -433,12 +433,16 @@ function primOf(e: Entity): SegPrim | ArcPrim | null {
 
 /** Arc trimmed so tangency point T becomes an end, keeping the side with the pick. */
 function arcTo(a: ArcEntity, T: Vec2, pick: Vec2): ArcEntity {
-  const t = normAngle(angleOf(sub(T, a.center)));
-  const p = normAngle(angleOf(sub(pick, a.center)));
+  if (!(a.r > 0)) return a;
   const s = normAngle(a.start);
+  const sw = normAngle(a.end - a.start) || TAU;
+  const t = Math.min(sw, normAngle(angleOf(sub(T, a.center)) - s));
+  let p = normAngle(angleOf(sub(pick, a.center)) - s);
+  // A pick just outside the arc snaps to the nearer endpoint instead of wrapping to ~2π.
+  if (p > sw) p = p - sw < TAU - p ? sw : 0;
   // Option 1: start → t. Option 2: t → end. Keep the one containing the pick.
-  const inFirst = normAngle(p - s) <= normAngle(t - s);
-  return inFirst ? { ...a, end: t } : { ...a, start: t };
+  const tAng = normAngle(s + t);
+  return p <= t ? { ...a, end: tAng } : { ...a, start: tAng };
 }
 
 function trimPart(e: Entity, X: Vec2 | null, u: Vec2 | null, T: Vec2, pick: Vec2): Entity | null {
@@ -506,6 +510,10 @@ export type ChamferSpec = { d1: number; d2: number } | { d1: number; angle: numb
 /** Chamfer two lines: distances from the corner, or a distance and an angle (radians, from the first line). */
 export function chamfer(e1: Entity, pick1: Vec2, e2: Entity, pick2: Vec2, spec: ChamferSpec, mode: TrimMode, newId: () => Id): EditResult | null {
   if (e1.kind !== "line" || e2.kind !== "line" || e1.id === e2.id) return null;
+  if (!(spec.d1 >= 0) || !Number.isFinite(spec.d1)) return null;
+  if ("angle" in spec) {
+    if (!(spec.angle > 1e-6 && spec.angle < Math.PI - 1e-6)) return null;
+  } else if (!(spec.d2 >= 0) || !Number.isFinite(spec.d2)) return null;
   const X = lineLine(e1.a, lineDir(e1), e2.a, lineDir(e2))?.point;
   if (!X) return null;
   const u1 = towardPick(e1, X, pick1);

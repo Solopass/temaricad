@@ -1,6 +1,7 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
 import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
+import { STANDARDS } from "../kernel/dimensions";
 import { normalizeSheet } from "../state/sheetModel";
 
 export const FILE_EXT = "tcad";
@@ -30,6 +31,7 @@ const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFin
 const isPos = (v: unknown) => isNum(v) && v > 0;
 const isPt = (p: unknown) => !!p && typeof p === "object" && isNum((p as { x: unknown }).x) && isNum((p as { y: unknown }).y);
 const isPts = (v: unknown, min: number) => Array.isArray(v) && v.length >= min && v.every(isPt);
+const UNITS = new Set<string>(["architectural", "engineering", "inches", "feet", "mm", "cm", "m"]);
 const ALIGNS = new Set(["left", "center", "right"]);
 const JUSTIFY = new Set(["center", "left", "right"]);
 const DIM_TYPES = new Set(["horizontal", "vertical", "aligned", "angular", "radius", "diameter", "centerMark"]);
@@ -91,14 +93,15 @@ function entityOk(e: Entity): boolean {
   const any = e as unknown as Record<string, unknown>;
   if (e.locked !== undefined && typeof e.locked !== "boolean") delete any.locked;
   if (e.kind !== "dimension" && typeof any.groupId === "string") {
-    e.groups = [any.groupId as string, ...(e.groups ?? [])];
+    e.groups = [any.groupId as string, ...(Array.isArray(e.groups) ? e.groups : [])];
     delete any.groupId;
   }
   if (e.groups !== undefined) {
-    const ids = e.groups.filter((id) => typeof id === "string");
+    const ids = Array.isArray(e.groups) ? e.groups.filter((id) => typeof id === "string") : [];
     if (ids.length) e.groups = ids;
     else delete any.groups;
   }
+  if (e.style !== undefined && (!e.style || typeof e.style !== "object" || Array.isArray(e.style))) delete any.style;
   const ending = (k: "startEnding" | "endEnding") => {
     const v = e.style?.[k];
     if (v !== undefined && v !== "arrow" && v !== "open" && v !== "tick" && v !== "dot") delete (e.style as Record<string, unknown>)[k];
@@ -110,7 +113,6 @@ function entityOk(e: Entity): boolean {
   const def = (k: string, v: unknown) => {
     if (any[k] === undefined) any[k] = v;
   };
-  if (e.style && typeof e.style !== "object") delete any.style;
   switch (e.kind) {
     case "line":
       return isPt(e.a) && isPt(e.b);
@@ -153,6 +155,8 @@ function entityOk(e: Entity): boolean {
       return isPt(e.point) && isPt(e.dir) && (e.dir.x !== 0 || e.dir.y !== 0);
     case "dimension":
       if (!Array.isArray(e.refs)) any.refs = [];
+      else any.refs = e.refs.map((r) => (r && typeof r === "object" && typeof r.entityId === "string" && typeof r.handle === "string" ? r : null));
+      if (e.textShift !== undefined && !isPt(e.textShift)) delete any.textShift;
       return DIM_TYPES.has(e.dimType) && isPts(e.points, e.dimType === "centerMark" ? 1 : e.dimType === "angular" ? 4 : 2) && isPt(e.linePoint);
     case "symbol":
       def("rotation", 0);
@@ -212,10 +216,13 @@ export function parseDocument(text: string): LoadResult {
     warnings.push("The drawing had no layers; one was added.");
   }
   for (const l of layers) {
-    if (!(l.scale > 0)) l.scale = 1;
+    if (!(Number.isFinite(l.scale) && l.scale > 0)) l.scale = 1;
+    if (typeof l.name !== "string" || !l.name) l.name = "Layer";
+    if (typeof l.visible !== "boolean") l.visible = true;
+    if (typeof l.locked !== "boolean") l.locked = false;
     if (typeof l.frozen !== "boolean") delete l.frozen;
     if (typeof l.plot !== "boolean") delete l.plot;
-    if (!(typeof l.lineWeight === "number" && l.lineWeight > 0)) delete l.lineWeight;
+    if (!(typeof l.lineWeight === "number" && Number.isFinite(l.lineWeight) && l.lineWeight > 0)) delete l.lineWeight;
   }
   const layerIds = new Set(layers.map((l) => l.id));
   const entities = (Array.isArray(d.entities) ? d.entities : []).filter((e) => {
@@ -228,8 +235,8 @@ export function parseDocument(text: string): LoadResult {
   if (dropped) warnings.push(`${dropped} damaged object(s) were left out.`);
   const doc: CadDocument = {
     version: DOCUMENT_VERSION,
-    units: d.units ?? "architectural",
-    standard: d.standard ?? "ANSI",
+    units: UNITS.has(d.units) ? d.units : "architectural",
+    standard: Object.prototype.hasOwnProperty.call(STANDARDS, d.standard) ? d.standard : "ANSI",
     layers,
     activeLayerId: layerIds.has(d.activeLayerId) ? d.activeLayerId : layers[0].id,
     entities,

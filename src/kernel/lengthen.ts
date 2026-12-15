@@ -91,10 +91,15 @@ export function lengthenPolyline(e: PolylineEntity, which: CurveEnd, mode: Lengt
   let sweep: number;
   if (mode === "dynamic") {
     const fixedAng = ang(fixed);
-    let raw = Math.atan2(Math.sin(ang(at) - fixedAng), Math.cos(ang(at) - fixedAng));
-    if (sign > 0 && raw < 0) raw += Math.PI * 2;
-    if (sign < 0 && raw > 0) raw -= Math.PI * 2;
-    sweep = raw;
+    const dirSign = which === "end" ? sign : -sign;
+    const TAU = Math.PI * 2;
+    let raw = (ang(at) - fixedAng) % TAU;
+    if (dirSign > 0) {
+      if (raw <= 0) raw += TAU;
+    } else if (raw >= 0) raw -= TAU;
+    const mag = Math.min(TAU - 1e-4, Math.max(1e-4, Math.abs(raw)));
+    // raw is the swept angle seen from `fixed` toward the moving end; convert to the arc's own sweep sign.
+    sweep = sign * mag;
   } else {
     const next = targetLength(arcLen, mode, value);
     if (next === null) return null;
