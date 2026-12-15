@@ -104,10 +104,14 @@ export function duplicate(offset: Vec2) {
   commitAndSelect(addPatch(store().doc, "Duplicate", copies), copies.map((e) => e.id));
 }
 
+/** Most copies one array command may make. */
+export const MAX_ARRAY = 10000;
+
 /** `n` more copies, each `d` further along. */
 export function stepAndRepeat(n: number, d: Vec2) {
   const src = selected();
   if (!src.length || n < 1) return;
+  if (n * src.length > MAX_ARRAY) throw new Error(`Step and Repeat: at most ${MAX_ARRAY} objects (asked for ${n * src.length}).`);
   const all: Entity[] = [];
   for (let k = 1; k <= n; k++) all.push(...copyEntities(src, translation(d.x * k, d.y * k)));
   commitAndSelect(addPatch(store().doc, "Step and Repeat", all), all.map((e) => e.id));
@@ -121,6 +125,7 @@ export function stepAndRepeat(n: number, d: Vec2) {
 export function polarArray(count: number, totalDeg: number, center: Vec2) {
   const src = selected();
   if (!src.length || count < 2) return;
+  if ((count - 1) * src.length > MAX_ARRAY) throw new Error(`Polar Array: at most ${MAX_ARRAY} objects (asked for ${(count - 1) * src.length}).`);
   const full = Math.abs(Math.abs(totalDeg) - 360) < 1e-9;
   const step = ((full ? totalDeg / count : totalDeg / (count - 1)) * Math.PI) / 180;
   const all: Entity[] = [];

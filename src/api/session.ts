@@ -86,8 +86,12 @@ export function commitPatch(s: SessionState, p: Patch): Changes {
     next = applyOps(next, s.index, [extra]);
     recorded = [...full.ops, extra];
   }
-  const undoStack = [...s.undoStack, { label: p.label, ops: recorded }].slice(-UNDO_LIMIT);
-  return { doc: next, version: s.version + 1, undoStack, redoStack: [], selection: pruneSelection(s.selection, s.index) };
+  const full2 = [...s.undoStack, { label: p.label, ops: recorded }];
+  const undoStack = full2.slice(-UNDO_LIMIT);
+  // Entries dropped off the cap: if the saved state was among them (or the
+  // "nothing done" start), undoing back never reaches it again.
+  const lost = full2.length > undoStack.length && (s.savedTop === null || (s.savedTop !== NEVER_SAVED && !undoStack.includes(s.savedTop)));
+  return { doc: next, version: s.version + 1, undoStack, redoStack: [], selection: pruneSelection(s.selection, s.index), ...(lost ? { savedTop: NEVER_SAVED } : {}) };
 }
 
 export function undoPatch(s: SessionState): Changes {

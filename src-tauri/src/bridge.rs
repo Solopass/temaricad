@@ -39,6 +39,8 @@ const MAX_CONNECTIONS: usize = 16;
 const STALE: Duration = Duration::from_secs(20);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Reading a request: short, so slow clients cannot hold the few connection slots.
+/// The whole request (head and body) must arrive within this, however slowly it trickles.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a command may take in the window. The CLI waits a little longer (30 s).
 pub const EXEC_TIMEOUT: Duration = Duration::from_secs(15);
@@ -152,7 +154,12 @@ fn read_line(r: &mut impl BufRead) -> Result<String, Reply> {
   Ok(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string())
 }
 
-fn read_request(r: &mut impl BufRead) -> Result<Request, Reply> {
+fn timed_out() -> Reply {
+  reply(408, json!({ "error": "request took too long" }))
+}
+
+/// Reads one request. `check` sees the headers before any body memory is allocated.
+fn read_request(r: &mut impl BufRead, deadline: Instant, check: &dyn Fn(&HashMap<String, String>) -> Option<Reply>) -> Result<Request, Reply> {
   let line = read_line(r)?;
   let mut parts = line.split_whitespace();
   let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next()) else {
@@ -163,6 +170,9 @@ fn read_request(r: &mut impl BufRead) -> Result<Request, Reply> {
   }
   let mut headers = HashMap::new();
   loop {
+    if Instant::now() > deadline {
+      return Err(timed_out());
+    }
     let h = read_line(r)?;
     if h.is_empty() {
       break;
@@ -177,6 +187,9 @@ fn read_request(r: &mut impl BufRead) -> Result<Request, Reply> {
   if headers.contains_key("transfer-encoding") {
     return Err(reply(400, json!({ "error": "chunked bodies are not supported; send Content-Length" })));
   }
+  if let Some(denied) = check(&headers) {
+    return Err(denied);
+  }
   let len: usize = match headers.get("content-length") {
     None => 0,
     Some(v) => v.parse().map_err(|_| reply(400, json!({ "error": "bad Content-Length" })))?,
@@ -184,14 +197,40 @@ fn read_request(r: &mut impl BufRead) -> Result<Request, Reply> {
   if len > MAX_BODY {
     return Err(reply(413, json!({ "error": "body too large" })));
   }
-  let mut body = vec![0u8; len];
-  r.read_exact(&mut body).map_err(|_| reply(400, json!({ "error": "body shorter than Content-Length" })))?;
+  let mut body = Vec::with_capacity(len.min(64 * 1024));
+  let mut chunk = [0u8; 16 * 1024];
+  while body.len() < len {
+    if Instant::now() > deadline {
+      return Err(timed_out());
+    }
+    let want = (len - body.len()).min(chunk.len());
+    match r.read(&mut chunk[..want]) {
+      Ok(0) | Err(_) => return Err(reply(400, json!({ "error": "body shorter than Content-Length" }))),
+      Ok(n) => body.extend_from_slice(&chunk[..n]),
+    }
+  }
   Ok(Request { method: method.to_string(), path: target.split('?').next().unwrap_or("").to_string(), headers, body })
 }
 
 /// Compare without stopping at the first difference.
 fn same(a: &str, b: &str) -> bool {
   a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Host, Origin and token checks (run on the headers alone, before the body is read).
+fn authorize(bridge: &Bridge, port: u16, headers: &HashMap<String, String>) -> Option<Reply> {
+  let host = headers.get("host").map(|h| h.to_ascii_lowercase()).unwrap_or_default();
+  if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+    return Some(reply(403, json!({ "error": "forbidden host" })));
+  }
+  // The CLI sends no Origin; a browser always does. Refuse web pages outright.
+  if headers.contains_key("origin") {
+    return Some(reply(403, json!({ "error": "forbidden origin" })));
+  }
+  if !headers.get("authorization").is_some_and(|a| same(a, &format!("Bearer {}", bridge.token))) {
+    return Some(reply(401, json!({ "error": "missing or wrong token" })));
+  }
+  None
 }
 
 fn route(bridge: &Bridge, port: u16, req: &Request, send: &dyn Fn(Value) -> Result<(), String>) -> Reply {
@@ -226,6 +265,7 @@ fn status_text(code: u16) -> &'static str {
   match code {
     200 => "OK",
     400 => "Bad Request",
+    408 => "Request Timeout",
     401 => "Unauthorized",
     403 => "Forbidden",
     404 => "Not Found",
@@ -239,7 +279,7 @@ fn serve(mut stream: TcpStream, bridge: &Bridge, port: u16, send: &dyn Fn(Value)
   let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
   let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
   let out = match stream.try_clone().map(BufReader::new) {
-    Ok(mut r) => match read_request(&mut r) {
+    Ok(mut r) => match read_request(&mut r, Instant::now() + REQUEST_DEADLINE, &|h| authorize(bridge, port, h)) {
       Ok(req) => route(bridge, port, &req, send),
       Err(e) => e,
     },
@@ -311,6 +351,18 @@ pub fn write_info(dir: &Path, port: u16, token: &str) -> std::io::Result<PathBuf
   }
   f.write_all(json!({ "url": format!("http://127.0.0.1:{port}"), "token": token, "pid": std::process::id() }).to_string().as_bytes())?;
   Ok(path)
+}
+
+/// Delete the info file, but only if it still names this process (another instance may have replaced it).
+pub fn remove_info_if_ours(path: &Path) {
+  let ours = std::fs::read_to_string(path)
+    .ok()
+    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    .and_then(|v| v.get("pid").and_then(Value::as_u64))
+    .is_some_and(|pid| pid == u64::from(std::process::id()));
+  if ours {
+    let _ = std::fs::remove_file(path);
+  }
 }
 
 #[cfg(test)]

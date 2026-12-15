@@ -62,6 +62,8 @@ export class ViewportController {
   private panning: { x: number; y: number } | null = null;
   private spaceDown = false;
   private anchors: Vec2[] = [];
+  /** Vertices clicked or typed during the active command; snap as END only while a tool is busy. */
+  private commandPoints: Vec2[] = [];
   /** Paper-space drag of a viewport frame. Committed once, on release. */
   private vpDrag: { grip: ViewportGrip; origin: PaperViewport; start: Vec2 } | null = null;
   private vpLive: PaperViewport | null = null;
@@ -83,7 +85,10 @@ export class ViewportController {
 
     this.unsubs.push(
       useDocumentStore.subscribe((s, prev) => {
-        if (s.version !== prev.version) this.mark("grid", "static", "overlay");
+        if (s.version !== prev.version) {
+          this.anchors = [];
+          this.mark("grid", "static", "overlay");
+        }
         if (s.selection !== prev.selection) this.mark("overlay");
       }),
       useToolStore.subscribe((s, prev) => {
@@ -91,6 +96,7 @@ export class ViewportController {
           this.tool.cancel();
           this.tool = this.makeTool();
           this.anchors = [];
+          this.commandPoints = [];
         }
         if (s.settings !== prev.settings) this.mark("grid", "static");
         this.mark("overlay");
@@ -180,7 +186,17 @@ export class ViewportController {
   /** Called by the HUD when the user types a point. */
   typedPoint(p: Vec2) {
     this.tool.typed(p);
+    this.recordCommandPoint();
     this.mark("overlay");
+  }
+
+  private recordCommandPoint() {
+    if (!this.tool.busy()) {
+      this.commandPoints = [];
+      return;
+    }
+    const f = this.tool.from();
+    if (f) this.commandPoints = [f, ...this.commandPoints.filter((a) => dist(a, f) > 1e-9)].slice(0, 6);
   }
 
   private isFreehand(): boolean {
@@ -196,11 +212,13 @@ export class ViewportController {
   /** Enter or Space from the command line: finish the command in progress. */
   finishCommand() {
     this.tool.key("Enter");
+    if (!this.tool.busy()) this.commandPoints = [];
     this.mark("overlay");
   }
 
   cancelCurrentTool() {
     this.anchors = [];
+    this.commandPoints = [];
     this.tool.cancel();
     this.mark("overlay");
   }
@@ -426,11 +444,11 @@ export class ViewportController {
     const busy = this.tool.busy();
     // Earlier clicks of this command snap like endpoints, so a polygon can close on its first vertex.
     // The point just placed (`from`) is excluded, or the cursor would stick to it.
-    if (busy && this.anchors.length) {
+    if (busy && this.commandPoints.length) {
       const tol = PICK_PX / placed.tolZoom;
       let hit: Vec2 | null = null;
       let best = tol;
-      for (const a of this.anchors) {
+      for (const a of this.commandPoints) {
         if (from && dist(a, from) <= 1e-6) continue;
         const d = dist(raw, a);
         if (d <= best) {
@@ -473,7 +491,7 @@ export class ViewportController {
     const info = this.info(ev);
     if (!info) return;
     this.tool.down(info);
-    if (this.tool.from()) this.anchors = [this.tool.from()!, ...this.anchors.filter((a) => dist(a, this.tool.from()!) > 1e-9)].slice(0, 6);
+    this.recordCommandPoint();
     this.mark("overlay");
   };
 
@@ -653,7 +671,10 @@ export class ViewportController {
       ev.preventDefault();
       return;
     }
-    if (ev.key === "Escape") this.anchors = [];
+    if (ev.key === "Escape") {
+      this.anchors = [];
+      this.commandPoints = [];
+    }
     if (ev.key === " ") {
       if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) this.spaceDown = true;
       ev.preventDefault();

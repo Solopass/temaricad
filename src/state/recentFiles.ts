@@ -18,9 +18,11 @@ export interface RecentStorage {
 
 /** Newest first, one entry per file name, dropping anything too large. */
 export function rememberRecent(list: RecentFile[], entry: RecentFile): RecentFile[] {
-  if (!entry.name || entry.text.length > MAX_TEXT) return list;
-  const next = [entry, ...list.filter((e) => e.name !== entry.name)];
-  return next.slice(0, MAX);
+  if (!entry.name) return list;
+  const others = list.filter((e) => e.name !== entry.name);
+  // Too large to keep: the older copy under this name is stale, so it goes anyway.
+  if (entry.text.length > MAX_TEXT) return others.length === list.length ? list : others;
+  return [entry, ...others].slice(0, MAX);
 }
 
 export function readRecent(storage: RecentStorage): RecentFile[] {

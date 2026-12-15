@@ -36,7 +36,8 @@ export interface DocumentState {
    * saved state counts as clean again.
    */
   savedTop: Patch | null | typeof NEVER_SAVED;
-  markSaved(file: { name: string; path?: string | null }): void;
+  /** `top` = undo-stack top captured when the save began (default: now). */
+  markSaved(file: { name: string; path?: string | null }, top?: Patch | null): void;
   isDirty(): boolean;
   /** Display units (undoable). */
   setUnits(u: UnitSystem): void;
@@ -53,8 +54,8 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     fileName: "Untitled",
     filePath: null,
 
-    markSaved(file) {
-      set({ fileName: file.name, filePath: file.path ?? get().filePath, savedTop: get().undoStack.at(-1) ?? null });
+    markSaved(file, top) {
+      set({ fileName: file.name, filePath: file.path ?? get().filePath, savedTop: top === undefined ? (get().undoStack.at(-1) ?? null) : top });
     },
 
     isDirty() {

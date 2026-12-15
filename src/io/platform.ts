@@ -95,7 +95,10 @@ export async function saveFile(opts: {
       } catch {
         /* nothing to clean up */
       }
-      throw err;
+      // The fs scope may only cover the picked path itself, not its ".tmp" sibling.
+      if (!/forbidden|scope|not allowed|permission/i.test(String((err as Error)?.message ?? err))) throw err;
+      if (typeof data === "string") await writeTextFile(path, data);
+      else await writeFile(path, data);
     }
     return { name: baseName(path), path };
   }

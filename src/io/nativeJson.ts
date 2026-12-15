@@ -88,7 +88,7 @@ function readTitle(t: unknown): TitleBlock | undefined {
   return { title: s("title"), drawnBy: s("drawnBy"), date: s("date"), scale: s("scale"), sheetNo: s("sheetNo") || "1" };
 }
 
-function entityOk(e: Entity): boolean {
+export function entityOk(e: Entity): boolean {
   if (!e || typeof e !== "object" || typeof e.id !== "string" || typeof e.layerId !== "string" || !KINDS.has(e.kind)) return false;
   const any = e as unknown as Record<string, unknown>;
   if (e.locked !== undefined && typeof e.locked !== "boolean") delete any.locked;
@@ -161,6 +161,7 @@ function entityOk(e: Entity): boolean {
       if (!Array.isArray(e.refs)) any.refs = [];
       else any.refs = e.refs.map((r) => (r && typeof r === "object" && typeof r.entityId === "string" && typeof r.handle === "string" ? r : null));
       if (e.textShift !== undefined && !isPt(e.textShift)) delete any.textShift;
+      if (e.textOverride !== undefined && typeof e.textOverride !== "string") delete any.textOverride;
       if (!Array.isArray(e.points)) return false;
       {
         const refs = any.refs as unknown[];
@@ -224,7 +225,17 @@ export function parseDocument(text: string): LoadResult {
   }
   const d = raw as unknown as CadDocument;
   const warnings: string[] = [];
-  const layers = Array.isArray(d.layers) ? d.layers.filter((l) => l && typeof l.id === "string") : [];
+  const seenLayers = new Set<string>();
+  let dupLayers = 0;
+  const layers = (Array.isArray(d.layers) ? d.layers.filter((l) => l && typeof l.id === "string") : []).filter((l) => {
+    if (seenLayers.has(l.id)) {
+      dupLayers++;
+      return false;
+    }
+    seenLayers.add(l.id);
+    return true;
+  });
+  if (dupLayers) warnings.push(`${dupLayers} layer(s) with a repeated id were left out.`);
   if (!layers.length) {
     layers.push({ id: "layer-1", name: "Layer 1", visible: true, locked: false, scale: 1 });
     warnings.push("The drawing had no layers; one was added.");
@@ -241,14 +252,22 @@ export function parseDocument(text: string): LoadResult {
     if (!(typeof l.lineWeight === "number" && Number.isFinite(l.lineWeight) && l.lineWeight > 0)) delete l.lineWeight;
   }
   const layerIds = new Set(layers.map((l) => l.id));
+  const seenIds = new Set<string>();
+  let dupEntities = 0;
   const entities = (Array.isArray(d.entities) ? d.entities : []).filter((e) => {
     if (e?.bufferOf) return false;
     const ok = entityOk(e);
+    if (ok && seenIds.has(e.id)) {
+      dupEntities++;
+      return false;
+    }
+    if (ok) seenIds.add(e.id);
     if (ok && !layerIds.has(e.layerId)) e.layerId = layers[0].id;
     return ok;
   });
   const dropped = (Array.isArray(d.entities) ? d.entities.length : 0) - entities.length;
-  if (dropped) warnings.push(`${dropped} damaged object(s) were left out.`);
+  if (dropped - dupEntities > 0) warnings.push(`${dropped - dupEntities} damaged object(s) were left out.`);
+  if (dupEntities) warnings.push(`${dupEntities} object(s) with a repeated id were left out.`);
   const doc: CadDocument = {
     version: DOCUMENT_VERSION,
     units: UNITS.has(d.units) ? d.units : "architectural",
