@@ -3,7 +3,7 @@
 // the document only through ToolContext, so they run headless in tests.
 import type { BBox, CadDocument, Entity, Id } from "../kernel/types";
 import type { EntityIndex } from "../kernel/spatialIndex";
-import { type Prim, flattenPrim, primsOf, closestOnPrim } from "../kernel/prims";
+import { type Prim, flattenPrim, primsOf, closestOnPrim, textCorners } from "../kernel/prims";
 import { intersectPrims } from "../kernel/intersections";
 import { translateEntity } from "../kernel/edit";
 import { translation } from "../kernel/transform";
@@ -11,8 +11,9 @@ import { type GripCtx, gripsOf, moveHandle } from "../kernel/handles";
 import { simplifyPolyline } from "../kernel/simplify";
 import { type Vec2, dist, sub } from "../kernel/vec";
 import { expandSelection } from "../state/groups";
-import { canSelect } from "../state/selection";
-import { type Patch, addPatch, removePatch, replacePatch } from "../state/ops";
+import { canEditLayer, canSelect, deleteEditablePatch } from "../state/selection";
+import { postNotice } from "../state/notices";
+import { type Patch, addPatch, replacePatch } from "../state/ops";
 import type { ToolSettings } from "../state/useToolStore";
 import type { BuildCtx, MethodDef, Shape } from "./defs";
 
@@ -187,6 +188,10 @@ export class DrawTool implements Tool {
     this.pts = [];
     this.ids = [];
     const bctx = this.buildCtx(ids);
+    if (!this.method.edit && !canEditLayer(this.ctx.doc(), this.ctx.doc().activeLayerId)) {
+      postNotice("The active layer is locked or frozen. Unlock it to draw.", "error");
+      return;
+    }
     if (this.method.edit) {
       const patch = this.method.edit(pts, bctx);
       if (patch && patch.ops.length) this.ctx.commit(patch);
@@ -340,6 +345,14 @@ export function entityTouchesBox(e: Entity, box: BBox, index: EntityIndex): bool
   ];
   const edges: Prim[] = corners.map((a, i) => ({ t: "seg", a, b: corners[(i + 1) % 4] }));
   const inside = (p: Vec2) => p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY;
+  if (e.kind === "text") {
+    const tc = textCorners(e, index.ctx);
+    if (tc.some(inside)) return true;
+    const tEdges: Prim[] = tc.map((a, i) => ({ t: "seg", a, b: tc[(i + 1) % tc.length] }));
+    for (const te of tEdges) for (const edge of edges) if (intersectPrims(te, edge).length) return true;
+    // The box sits wholly inside the text's box.
+    return inPolygon({ x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }, tc);
+  }
   for (const prim of primsOf(e, index.ctx)) {
     if (prim.t !== "xline" && inside(flattenPrim(prim).pts[0])) return true;
     for (const edge of edges) if (intersectPrims(prim, edge).length) return true;
@@ -370,7 +383,10 @@ export function entitiesInPolygon(poly: Vec2[], index: EntityIndex, ok: (e: Enti
   return index.spatial.searchInside(box).filter((id) => {
     const e = index.get(id);
     if (!e || !ok(e)) return false;
-    return primsOf(e, index.ctx).every((prim) => prim.t !== "xline" && flattenPrim(prim, 1e-3).pts.every((q) => inPolygon(q, poly)));
+    if (e.kind === "text") return textCorners(e, index.ctx).every((q) => inPolygon(q, poly));
+    const prims = primsOf(e, index.ctx);
+    if (!prims.length) return false;
+    return prims.every((prim) => prim.t !== "xline" && flattenPrim(prim, 1e-3).pts.every((q) => inPolygon(q, poly)));
   });
 }
 
@@ -613,8 +629,11 @@ export class SelectTool implements Tool {
       return false;
     }
     if ((key === "Delete" || key === "Backspace") && this.ctx.selection().size) {
-      this.ctx.commit(removePatch(this.ctx.doc(), "Delete", this.ctx.selection()));
-      this.ctx.setSelection([]);
+      const patch = deleteEditablePatch(this.ctx.doc(), this.ctx.selection());
+      if (patch) {
+        this.ctx.commit(patch);
+        this.ctx.setSelection([]);
+      }
       return true;
     }
     const arrows: Record<string, Vec2> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: 1 }, ArrowDown: { x: 0, y: -1 } };
@@ -641,9 +660,10 @@ export class SelectTool implements Tool {
     if (this.mode === "polygon") out.outline = this.cursor ? [...this.path, this.cursor] : this.path;
     const index = this.ctx.index();
     if (this.mode === "move") {
+      const ok = this.ok();
       for (const id of this.ctx.selection()) {
         const ent = index.get(id);
-        if (ent) out.shapes.push(stripId(translateEntity(ent, this.delta)));
+        if (ent && ok(ent)) out.shapes.push(stripId(translateEntity(ent, this.delta)));
       }
     }
     if (this.mode === "grip" && this.grip && this.gripTarget) {

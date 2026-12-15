@@ -9,12 +9,13 @@ import { booleanPolygons, entityToRing, type BooleanOp } from "../kernel/regionO
 import { addPatch, replacePatch, type Op, type Patch } from "./ops";
 import { postNotice } from "./notices";
 import { newId, useDocumentStore } from "./useDocumentStore";
+import { deleteEditablePatch, editableSelected } from "./selection";
 
 const store = () => useDocumentStore.getState();
 
 function selected(): Entity[] {
   const { doc, selection } = store();
-  return doc.entities.filter((e) => selection.has(e.id));
+  return editableSelected(doc, selection);
 }
 
 /** Centre of the selection's bounding box (guides excluded). */
@@ -161,7 +162,13 @@ const OP_LABEL: Record<BooleanOp, string> = { union: "Union", subtract: "Subtrac
 /** Combine two or more closed shapes with Union, Subtract (first minus rest), or Intersect. */
 export function booleanSelection(op: BooleanOp): boolean {
   const { doc, index, selection } = store();
-  const src = doc.entities.filter((e) => selection.has(e.id));
+  // Selection (Set insertion) order, so "Subtract (First − Rest)" subtracts from the first-picked shape.
+  const byId = new Map(editableSelected(doc, selection).map((e) => [e.id, e]));
+  const src: Entity[] = [];
+  for (const id of selection) {
+    const e = byId.get(id);
+    if (e) src.push(e);
+  }
   if (src.length < 2) return false;
   const ringsList: Vec2[][][] = [];
   for (const e of src) {
@@ -183,9 +190,10 @@ export function booleanSelection(op: BooleanOp): boolean {
   const ops: Op[] = [];
   const nextIds: Id[] = [];
   // Remove in descending draw-order index so undo restores exact positions.
+  const used = new Set(src.map((e) => e.id));
   const ordered = doc.entities
     .map((e, i) => ({ e, i }))
-    .filter(({ e }) => selection.has(e.id))
+    .filter(({ e }) => used.has(e.id))
     .sort((a, b) => b.i - a.i);
   for (const { e, i } of ordered) ops.push({ op: "remove", entity: e, index: i });
   const baseIdx = doc.entities.length - ordered.length;
@@ -209,3 +217,13 @@ export function booleanSelection(op: BooleanOp): boolean {
   return true;
 }
 
+
+/** Delete the selected entities that are not locked (or on a locked or frozen layer). */
+export function deleteSelection(): boolean {
+  const { doc, selection } = store();
+  const patch = deleteEditablePatch(doc, selection);
+  if (!patch) return false;
+  store().commit(patch);
+  store().setSelection([]);
+  return true;
+}

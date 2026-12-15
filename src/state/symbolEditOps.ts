@@ -1,8 +1,9 @@
 // Pure part of in-place symbol editing: no store import, so commit() can call it.
 import type { CadDocument, Entity, SymbolDef, SymbolInstanceEntity } from "../kernel/types";
 import { symbolTransform } from "../kernel/prims";
-import { invert } from "../kernel/transform";
+import { invert, multiply, rotation, scaling, translation } from "../kernel/transform";
 import type { Op } from "./ops";
+import { transformEntity } from "../kernel/edit";
 import { explodeChild } from "./symbols";
 
 export function editingSymbol(doc: CadDocument): { defId: string; instanceId: string } | null {
@@ -27,12 +28,28 @@ function roundVal(v: unknown): unknown {
   return v;
 }
 
-function toLocal(inst: SymbolInstanceEntity, def: SymbolDef, bufs: Entity[]): Entity[] {
-  const T = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
-  const inv = invert(T);
+function toLocal(inst: SymbolInstanceEntity, def: SymbolDef, bufs: Entity[], doc: CadDocument): Entity[] {
+  const { scaleX, scaleY, rotation: rot, position } = inst;
+  if (!Number.isFinite(scaleX) || !Number.isFinite(scaleY) || Math.abs(scaleX) < 1e-9 || Math.abs(scaleY) < 1e-9) return def.entities;
+  const T = symbolTransform(def.origin, position, rot, scaleX, scaleY);
+  const det = T.a * T.d - T.b * T.c;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-18) return def.entities;
+  const env = { doc };
+  if (scaleX === scaleY) {
+    const inv = invert(T);
+    return bufs.flatMap((e) => {
+      const clean = strip(e);
+      return explodeChild(clean, inv, 1 / scaleX, 1 / scaleY, -rot, () => clean.id, clean.layerId, 0, env).map(strip);
+    });
+  }
+  // Non-uniform scale: undo the rotation first (so circles, arcs and ellipses are axis-aligned
+  // when the inverse scaling hits them), then undo the scaling and the placement.
+  const unrotate = multiply(translation(position.x, position.y), multiply(rotation(-rot), translation(-position.x, -position.y)));
+  const rest = multiply(translation(def.origin.x, def.origin.y), multiply(scaling(1 / scaleX, 1 / scaleY), translation(-position.x, -position.y)));
   return bufs.flatMap((e) => {
     const clean = strip(e);
-    return explodeChild(clean, inv, 1 / inst.scaleX, 1 / inst.scaleY, -inst.rotation, () => clean.id, clean.layerId).map(strip);
+    const upright = { ...transformEntity(clean, unrotate), id: clean.id } as Entity;
+    return explodeChild(upright, rest, 1 / scaleX, 1 / scaleY, 0, () => clean.id, clean.layerId, 0, env).map(strip);
   });
 }
 
@@ -51,7 +68,7 @@ export function symbolEditOp(before: CadDocument, after: CadDocument, label: str
     if (!before.entities.some((e) => e.bufferOf === session.defId)) return null;
     return { op: "symbolDef", before: def, after: { ...def, entities: [] }, index };
   }
-  const local = toLocal(inst, def, bufs);
+  const local = toLocal(inst, def, bufs, after);
   if (JSON.stringify(roundVal(def.entities)) === JSON.stringify(roundVal(local))) return null;
   return { op: "symbolDef", before: def, after: { ...def, entities: local }, index };
 }

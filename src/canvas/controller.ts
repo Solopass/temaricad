@@ -12,6 +12,8 @@ import { matchShortcut } from "../input/keymap";
 import { runCommand } from "../input/runCommand";
 import { type Vec2, dist } from "../kernel/vec";
 import { useDocumentStore, newId } from "../state/useDocumentStore";
+import { canSelect } from "../state/selection";
+import { expandSelection } from "../state/groups";
 import { editDimensionText } from "../state/dimEdit";
 import { enterSymbolEdit } from "../state/symbolEdit";
 import { useToolStore } from "../state/useToolStore";
@@ -204,7 +206,10 @@ export class ViewportController {
     if (this.currentLayout()) return this.fitSheet();
     const { doc } = useDocumentStore.getState();
     let box = null;
+    const layers = new Map(doc.layers.map((l) => [l.id, l]));
     for (const e of doc.entities) {
+      const layer = layers.get(e.layerId);
+      if (layer?.visible === false || layer?.frozen || e.bufferInst) continue;
       const b = entityBBox(e, useDocumentStore.getState().index.ctx);
       if (b) box = box ? unionBox(box, b) : b;
     }
@@ -432,14 +437,19 @@ export class ViewportController {
       return;
     }
     if (ev.button !== 0) return;
-    if (this.beginViewportDrag(ev)) return;
-    const info = this.info(ev);
-    if (!info) return;
+    // Zoom Window works in camera space (paper on a layout tab, model otherwise), so handle it first.
     if (this.zoomWin) {
-      this.zoomWin = { start: info.raw, cur: info.raw };
+      const r = this.over.getBoundingClientRect();
+      const screen = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+      this.pointer = { screen, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey };
+      const w = screenToWorld(this.cam, screen);
+      this.zoomWin = { start: w, cur: w };
       this.mark("overlay");
       return;
     }
+    if (this.beginViewportDrag(ev)) return;
+    const info = this.info(ev);
+    if (!info) return;
     this.tool.down(info);
     if (this.tool.from()) this.anchors = [this.tool.from()!, ...this.anchors.filter((a) => dist(a, this.tool.from()!) > 1e-9)].slice(0, 6);
     this.mark("overlay");
@@ -482,12 +492,13 @@ export class ViewportController {
       return;
     }
     if (ev.button !== 0) return;
-    if (this.finishViewportDrag()) return;
-    const info = this.info(ev);
     if (this.zoomWin) {
-      if (this.zoomWin.start && info) {
+      const r = this.over.getBoundingClientRect();
+      const screen = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+      this.pointer = { screen, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey };
+      if (this.zoomWin.start) {
         const a = this.zoomWin.start;
-        const b = info.raw;
+        const b = screenToWorld(this.cam, screen);
         if (Math.abs(a.x - b.x) > 1e-3 && Math.abs(a.y - b.y) > 1e-3) {
           this.pushView();
           this.cam = fitBox(this.cam, { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) }, 16);
@@ -500,6 +511,8 @@ export class ViewportController {
       this.mark("overlay");
       return;
     }
+    if (this.finishViewportDrag()) return;
+    const info = this.info(ev);
     if (info) {
       // Deliver the final position before the release (moves are otherwise once per frame).
       if (this.tool.busy()) this.tool.move(info);
@@ -516,16 +529,27 @@ export class ViewportController {
     }
   };
 
+  /** Entities a double-click or right-click may pick: selectable, and not the in-place symbol edit copies. */
+  private pickable() {
+    const ds = useDocumentStore.getState();
+    const editing = new Set(ds.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
+    return (e: Entity) => !editing.has(e.id) && !e.bufferInst && canSelect(ds.doc, e);
+  }
+
   private onDbl = (ev: MouseEvent) => {
     const info = this.info(ev);
     if (!info) return;
     // Double-clicking text with the Select tool edits it.
     if (this.tool instanceof SelectTool && !this.tool.busy()) {
       const ds = useDocumentStore.getState();
-      const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom())[0]?.entity;
+      const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom(), this.pickable())[0]?.entity;
       if (hit?.kind === "text") {
         this.openTextEditor(hit.position, hit.text, (text) => {
-          if (text !== hit.text) ds.commit({ label: "Edit Text", ops: [{ op: "replace", before: hit, after: { ...hit, text } }] });
+          // The entity may have been deleted or changed while the editor was open.
+          const live = useDocumentStore.getState().doc.entities.find((e) => e.id === hit.id);
+          if (live?.kind === "text" && text !== live.text) {
+            useDocumentStore.getState().commit({ label: "Edit Text", ops: [{ op: "replace", before: live, after: { ...live, text } }] });
+          }
         });
         return;
       }
@@ -559,8 +583,14 @@ export class ViewportController {
     const info = this.info(ev);
     if (info) {
       const ds = useDocumentStore.getState();
-      const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom())[0]?.entity;
-      if (hit && !ds.selection.has(hit.id)) ds.setSelection([hit.id]);
+      const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom(), this.pickable())[0]?.entity;
+      if (hit && !ds.selection.has(hit.id)) {
+        const members = expandSelection(ds.doc, [hit.id], "click").filter((id) => {
+          const m = ds.doc.entities.find((e) => e.id === id);
+          return !!m && canSelect(ds.doc, m);
+        });
+        ds.setSelection(members.length ? members : [hit.id]);
+      }
     }
     window.dispatchEvent(new CustomEvent("temaricad:contextmenu", { detail: { x: ev.clientX, y: ev.clientY } }));
   };
@@ -584,6 +614,13 @@ export class ViewportController {
   private onKey = (ev: KeyboardEvent) => {
     const t = ev.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (ev.key === "Escape" && this.zoomWin) {
+      this.zoomWin = null;
+      this.over.style.cursor = "";
+      this.mark("overlay");
+      ev.preventDefault();
+      return;
+    }
     if (ev.key === "Escape") this.anchors = [];
     if (ev.key === " ") {
       this.spaceDown = true;

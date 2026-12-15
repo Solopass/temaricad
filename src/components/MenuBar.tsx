@@ -13,7 +13,7 @@ import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { flipDoorSwings } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
-import { alignSelection, booleanSelection, duplicate, flipSelection, polarArray, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
+import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
 import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
@@ -157,8 +157,16 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
     {
       title: "Edit",
       items: [
-        { label: lastUndo ? `Undo ${lastUndo.label}` : "Can't Undo", shortcut: sc("edit.undo"), disabled: !lastUndo, run: ds.undo },
-        { label: lastRedo ? `Redo ${lastRedo.label}` : "Can't Redo", shortcut: sc("edit.redo"), disabled: !lastRedo, run: ds.redo },
+        { label: lastUndo ? `Undo ${lastUndo.label}` : "Can't Undo", shortcut: sc("edit.undo"), disabled: !lastUndo, run: () => {
+            viewportRef.current?.cancelCurrentTool();
+            ds.undo();
+          },
+        },
+        { label: lastRedo ? `Redo ${lastRedo.label}` : "Can't Redo", shortcut: sc("edit.redo"), disabled: !lastRedo, run: () => {
+            viewportRef.current?.cancelCurrentTool();
+            ds.redo();
+          },
+        },
         "-",
         { label: "Cut", shortcut: sc("edit.cut"), disabled: !ds.selection.size, run: cutSelection },
         { label: "Copy", shortcut: sc("edit.copy"), disabled: !ds.selection.size, run: copySelection },
@@ -167,7 +175,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           label: "Clear",
           shortcut: "Del",
           disabled: !ds.selection.size,
-          run: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" })),
+          run: () => void deleteSelection(),
         },
         {
           label: "Select All",

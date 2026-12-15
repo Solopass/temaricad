@@ -1,10 +1,9 @@
 // Right-click canvas context menu (shown when no multi-point command is finishing).
 import { useEffect, useState } from "react";
 import { viewportRef } from "../canvas/controller";
-import { booleanSelection, duplicate, flipSelection, reorder, selectionCenter } from "../state/arrange";
+import { booleanSelection, deleteSelection, duplicate, flipSelection, reorder, selectionCenter } from "../state/arrange";
 import { pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection } from "../state/groups";
-import { removePatch } from "../state/ops";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -70,7 +69,7 @@ export function ContextMenu() {
         { label: "Lock", run: lockSelection },
         {
           label: "Delete",
-          run: () => ds.commit(removePatch(ds.doc, "Delete", sel.map((e) => e.id))),
+          run: () => void deleteSelection(),
         },
       ]
     : [

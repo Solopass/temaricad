@@ -7,6 +7,8 @@ import { removePatch } from "./ops";
 import { copyEntities } from "./arrange";
 import { useDocumentStore } from "./useDocumentStore";
 import { useToolStore } from "./useToolStore";
+import { canEditLayer, editableSelected } from "./selection";
+import { postNotice } from "./notices";
 
 const KEY = "temaricad.clip.v1";
 let memory: string | null = null;
@@ -16,6 +18,11 @@ const store = () => useDocumentStore.getState();
 function selected(): Entity[] {
   const { doc, selection } = store();
   return doc.entities.filter((e) => selection.has(e.id));
+}
+
+function editable(): Entity[] {
+  const { doc, selection } = store();
+  return editableSelected(doc, selection);
 }
 
 function write(entities: Entity[]) {
@@ -49,7 +56,7 @@ export function copySelection(): boolean {
 }
 
 export function cutSelection(): boolean {
-  const src = selected();
+  const src = editable();
   if (!src.length) return false;
   write(src);
   const { doc } = store();
@@ -62,6 +69,10 @@ export function cutSelection(): boolean {
 export function pasteSelection(): boolean {
   const src = read();
   if (!src?.length) return false;
+  if (!canEditLayer(store().doc, store().doc.activeLayerId)) {
+    postNotice("The active layer is locked or frozen. Unlock it to paste.", "error");
+    return false;
+  }
   const g = useToolStore.getState().settings.gridSpacing || 25.4;
   const copies = copyEntities(src, translation(g, -g));
   const { doc } = store();

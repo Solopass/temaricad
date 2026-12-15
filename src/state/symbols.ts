@@ -74,7 +74,20 @@ export function makeSymbol(name: string): Id | null {
  * explode). Nested symbols stay symbols under similarity transforms and are
  * exploded recursively otherwise.
  */
-export function explodeChild(child: Entity, T: Transform2D, sx: number, sy: number, rot: number, idFn: () => Id, layerId: Id, depth = 0): Entity[] {
+export function explodeChild(
+  child: Entity,
+  T: Transform2D,
+  sx: number,
+  sy: number,
+  rot: number,
+  idFn: () => Id,
+  layerId: Id,
+  depth = 0,
+  /** The drawing to read nested symbols and geometry context from. Without it the global store is used. */
+  env?: { doc: CadDocument; ctx?: PrimContext },
+): Entity[] {
+  const docOf = () => env?.doc ?? store().doc;
+  const ctxOf = (): PrimContext | undefined => env?.ctx ?? (env ? { symbols: Object.fromEntries(env.doc.symbols.map((s) => [s.id, s])) } : store().index.ctx);
   let isSim = true;
   try {
     similarityOf(T);
@@ -86,10 +99,10 @@ export function explodeChild(child: Entity, T: Transform2D, sx: number, sy: numb
   const m = (p: Vec2) => apply(T, p);
   switch (child.kind) {
     case "symbol": {
-      const def = findSymbol(store().doc, child.symbolId);
+      const def = findSymbol(docOf(), child.symbolId);
       if (!def || depth > 8) return [];
       const inner = multiply(T, symbolTransform(def.origin, child.position, child.rotation, child.scaleX, child.scaleY));
-      return def.entities.flatMap((c) => explodeChild(c, inner, sx * child.scaleX, sy * child.scaleY, rot + child.rotation, idFn, layerId, depth + 1));
+      return def.entities.flatMap((c) => explodeChild(c, inner, sx * child.scaleX, sy * child.scaleY, rot + child.rotation, idFn, layerId, depth + 1, env));
     }
     case "wall":
       // Bands keep their width as the geometric mean of the two scales.
@@ -112,6 +125,28 @@ export function explodeChild(child: Entity, T: Transform2D, sx: number, sy: numb
       break;
     case "circle":
       return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx: child.r * Math.abs(sx), ry: child.r * Math.abs(sy), rotation: rot }];
+    case "ellipse": {
+      // An affine map takes a full ellipse to an ellipse: take the SVD of (linear part · axes).
+      if (child.start !== undefined || child.end !== undefined) break;
+      const c = Math.cos(child.rotation);
+      const s = Math.sin(child.rotation);
+      const m11 = T.a * c * child.rx + T.c * s * child.rx;
+      const m21 = T.b * c * child.rx + T.d * s * child.rx;
+      const m12 = -T.a * s * child.ry + T.c * c * child.ry;
+      const m22 = -T.b * s * child.ry + T.d * c * child.ry;
+      const E = (m11 + m22) / 2;
+      const F = (m11 - m22) / 2;
+      const G = (m21 + m12) / 2;
+      const H = (m21 - m12) / 2;
+      const Q = Math.hypot(E, H);
+      const R = Math.hypot(F, G);
+      const rx = Q + R;
+      const ry = Math.abs(Q - R);
+      if (!(rx > 1e-12) || !(ry > 1e-12)) break;
+      const phi = (Math.atan2(H, E) + Math.atan2(G, F)) / 2;
+      if (Math.abs(rx - ry) <= 1e-9 * rx) return [{ id, layerId, style: child.style, kind: "circle", center: m(child.center), r: rx }];
+      return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx, ry, rotation: phi }];
+    }
     case "arc": {
       // Scaling (sx, sy) in the symbol's frame turns a circular arc into an elliptical one;
       // a mirror in one axis reverses its direction.
@@ -124,7 +159,7 @@ export function explodeChild(child: Entity, T: Transform2D, sx: number, sy: numb
   }
   // Anything else (ellipses, bulged polylines, rects...): each primitive as a mapped polyline.
   const out: Entity[] = [];
-  for (const p of toPrims(child, store().index.ctx)) {
+  for (const p of toPrims(child, ctxOf())) {
     const pts: Vec2[] = [];
     for (const q of flattenPrim(p, 1).pts) {
       const mq = m(q);
@@ -139,7 +174,7 @@ export function explodeChild(child: Entity, T: Transform2D, sx: number, sy: numb
 
 /** Replace selected symbol instances with their (transformed) contents. */
 export function explodeSelection() {
-  const { doc, selection } = store();
+  const { doc, selection, index } = store();
   const insts = doc.entities.filter((e): e is Extract<Entity, { kind: "symbol" }> => selection.has(e.id) && e.kind === "symbol");
   if (!insts.length) return;
   const added: Entity[] = [];
@@ -147,7 +182,7 @@ export function explodeSelection() {
     const def = findSymbol(doc, inst.symbolId);
     if (!def) continue;
     const T = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
-    for (const c of def.entities) added.push(...explodeChild(c, T, inst.scaleX, inst.scaleY, inst.rotation, () => newId(), inst.layerId));
+    for (const c of def.entities) added.push(...explodeChild(c, T, inst.scaleX, inst.scaleY, inst.rotation, () => newId(), inst.layerId, 0, { doc, ctx: index.ctx }));
   }
   const rem = removePatch(
     doc,

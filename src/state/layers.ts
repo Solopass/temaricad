@@ -2,6 +2,8 @@
 import type { Entity, Id, Layer } from "../kernel/types";
 import { type Op, removePatch } from "./ops";
 import { newId, useDocumentStore } from "./useDocumentStore";
+import { canEditLayer, canSelect } from "./selection";
+import { postNotice } from "./notices";
 
 const store = () => useDocumentStore.getState();
 
@@ -91,8 +93,12 @@ export function moveLayer(id: Id, delta: -1 | 1) {
 
 export function moveSelectionToLayer(id: Id) {
   const { doc, selection } = store();
+  if (!canEditLayer(doc, id)) {
+    postNotice("That layer is locked or frozen.", "error");
+    return;
+  }
   const ops: Op[] = [];
   for (const e of doc.entities)
-    if (selection.has(e.id) && e.layerId !== id) ops.push({ op: "replace", before: e, after: { ...e, layerId: id } as Entity });
+    if (selection.has(e.id) && e.layerId !== id && canSelect(doc, e)) ops.push({ op: "replace", before: e, after: { ...e, layerId: id } as Entity });
   if (ops.length) store().commit({ label: "Move to Layer", ops });
 }
