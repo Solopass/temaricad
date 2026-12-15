@@ -7,6 +7,10 @@ import { useToolStore } from "../state/useToolStore";
 import { viewportRef } from "../canvas/controller";
 import { runCommand } from "../input/runCommand";
 import { interpretInput, type CommandAction } from "../input/commandLine";
+import { execute, getCommand } from "../api/commands";
+import { parseCall } from "../api/lineSyntax";
+import { storeSession } from "../state/storeSession";
+import { postNotice } from "../state/notices";
 
 export function CommandLine() {
   const prompt = useCursorStore((s) => s.prompt);
@@ -37,6 +41,21 @@ export function CommandLine() {
     });
   };
 
+  /** `name key=value ...` calls into the command registry (the same commands the CLI uses). */
+  const runRegistryLine = (line: string): boolean => {
+    const call = parseCall(line);
+    if (!call || !getCommand(call.name)) return false;
+    const res = execute(storeSession, call.name, call.args);
+    if (!res.ok) {
+      setError(res.error.message);
+      return true;
+    }
+    const created = (res.data as { created?: string[] } | null)?.created;
+    postNotice(created?.length ? `${call.name}: ${created.join(", ")}` : `${call.name}: done`);
+    setError("");
+    return true;
+  };
+
   const submit = (raw: string) => {
     const base = viewportRef.current?.currentFrom() ?? { x: 0, y: 0 };
     const busy = viewportRef.current?.toolBusy() ?? false;
@@ -50,6 +69,7 @@ export function CommandLine() {
       if (last.current) apply(last.current);
     } else if (result.type === "point") viewportRef.current?.typedPoint(result.p);
     else if (result.type === "action") apply(result.action);
+    else if (runRegistryLine(trimmed)) return;
     else {
       setError(`Unknown command “${result.text}”. Try LINE, MOVE, COPY, TRIM.`);
       return;
@@ -87,7 +107,7 @@ export function CommandLine() {
             } else viewportRef.current?.cancelCurrentTool();
             return;
           }
-          if (e.key === " " && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === " " && !/[.=]/.test(text) && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
             submit(text);
             return;

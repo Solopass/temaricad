@@ -1,6 +1,7 @@
 // Dimension text and side, without redrawing the dimension.
 import type { DimensionEntity, Entity } from "../kernel/types";
 import { flipDimension } from "../kernel/dimensions";
+import { host } from "../api/host";
 import { replacePatch } from "./ops";
 import { useDocumentStore } from "./useDocumentStore";
 
@@ -16,7 +17,7 @@ export function editDimensionText(only?: DimensionEntity) {
   const dims = only ? [only] : selectedDims();
   if (!dims.length) return;
   const current = dims.length === 1 ? (dims[0].textOverride ?? "") : "";
-  const text = window.prompt("Dimension text. Leave blank for the measured value. <> stands for the measurement.", current);
+  const text = host().prompt("Dimension text. Leave blank for the measured value. <> stands for the measurement.", current);
   if (text === null) return;
   const pairs = dims.map((d) => [d, { ...d, textOverride: text }] as [Entity, Entity]);
   store().commit(replacePatch(text === "" ? "Clear Dimension Text" : "Dimension Text", pairs));

@@ -1,4 +1,5 @@
 // Undoable change of the sheet and the active layer's ruler scale.
+import { host } from "../api/host";
 import type { Sheet } from "../kernel/types";
 import type { Op } from "./ops";
 import { normalizeSheet } from "./sheetModel";
@@ -19,5 +20,5 @@ export function applySheet(sheet: Sheet, scale?: number) {
     }
   }
   if (ops.length) useDocumentStore.getState().commit({ label: "Rulers & Drawing Size", ops });
-  if (typeof window !== "undefined") window.dispatchEvent(new Event("temaricad:fit-sheet"));
+  host().emit("fit-sheet");
 }
