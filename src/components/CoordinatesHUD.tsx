@@ -20,6 +20,30 @@ const FIELDS: { id: Field; label: string; angle?: boolean }[] = [
   { id: "ang", label: "Angle", angle: true },
 ];
 
+/** Resolve typed HUD fields to a point; blank fields are unset and only the active branch's fields are parsed. */
+export function resolveTypedPoint(
+  edits: Partial<Record<Field, string>>,
+  units: Parameters<typeof parseLength>[1],
+  base: Vec2,
+  point: Vec2,
+): Vec2 {
+  const set = (f: Field) => edits[f] !== undefined && edits[f]!.trim() !== "";
+  const num = (f: Field) => (set(f) ? (f === "ang" ? parseAngle(edits[f]!) : parseLength(edits[f]!, units)) : undefined);
+  if (set("len") || set("ang")) {
+    const len = num("len");
+    const ang = num("ang");
+    const L = len ?? dist(base, point);
+    const A = ang ?? angleOf({ x: point.x - base.x, y: point.y - base.y });
+    return add(base, fromAngle(A, L));
+  }
+  if (set("dx") || set("dy")) {
+    const dx = num("dx");
+    const dy = num("dy");
+    return { x: base.x + (dx ?? point.x - base.x), y: base.y + (dy ?? point.y - base.y) };
+  }
+  return { x: num("x") ?? point.x, y: num("y") ?? point.y };
+}
+
 export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean; onToggleKeys?(): void }) {
   const point = useCursorStore((s) => s.point);
   const from = useCursorStore((s) => s.from);
@@ -49,7 +73,7 @@ export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.key !== "Tab" || (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA"))) return;
+      if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || t?.isContentEditable || (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA"))) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) return;
       e.preventDefault();
       const f = useCursorStore.getState().from ? "len" : "x";
@@ -62,23 +86,7 @@ export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean;
 
   const submit = () => {
     try {
-      const num = (f: Field) => (edits[f] !== undefined ? (f === "ang" ? parseAngle(edits[f]!) : parseLength(edits[f]!, units)) : undefined);
-      const x = num("x");
-      const y = num("y");
-      const dx = num("dx");
-      const dy = num("dy");
-      const len = num("len");
-      const ang = num("ang");
-      let p: Vec2;
-      if (len !== undefined || ang !== undefined) {
-        const L = len ?? dist(base, point);
-        const A = ang ?? angleOf({ x: point.x - base.x, y: point.y - base.y });
-        p = add(base, fromAngle(A, L));
-      } else if (dx !== undefined || dy !== undefined) {
-        p = { x: base.x + (dx ?? point.x - base.x), y: base.y + (dy ?? point.y - base.y) };
-      } else {
-        p = { x: x ?? point.x, y: y ?? point.y };
-      }
+      const p = resolveTypedPoint(edits, units, base, point);
       viewportRef.current?.typedPoint(p);
       setEdits({});
       setError("");

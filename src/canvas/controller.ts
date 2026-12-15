@@ -41,6 +41,12 @@ import {
 const PICK_PX = 8;
 
 /** True while a modal dialog or overlay is open (canvas shortcuts must stand down). */
+/** Zoom factor for a wheel event: pixels, lines (deltaMode 1) or pages (deltaMode 2). */
+export function wheelZoomFactor(deltaY: number, deltaMode: number, ctrl: boolean): number {
+  const k = deltaMode === 2 ? 0.5 : deltaMode === 1 ? 0.05 : 0.0015;
+  return Math.exp(-deltaY * k * (ctrl ? 4 : 1));
+}
+
 export function modalOpen(doc: Document = document): boolean {
   return !!doc.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal-overlay');
 }
@@ -618,8 +624,7 @@ export class ViewportController {
     // Pinch (ctrl) and a mouse-wheel tick zoom. A trackpad's two-finger slide pans, including a long flick.
     const wheelZoom = ev.ctrlKey || ev.deltaMode !== 0 || (ev.deltaX === 0 && Math.abs(ev.deltaY) >= 50);
     if (wheelZoom) {
-      const k = ev.deltaMode === 1 ? 0.05 : 0.0015;
-      this.cam = zoomAt(this.cam, s, Math.exp(-ev.deltaY * k * (ev.ctrlKey ? 4 : 1)));
+      this.cam = zoomAt(this.cam, s, wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey));
     } else {
       this.cam = panBy(this.cam, -ev.deltaX, -ev.deltaY);
     }
@@ -650,7 +655,7 @@ export class ViewportController {
     }
     if (ev.key === "Escape") this.anchors = [];
     if (ev.key === " ") {
-      this.spaceDown = true;
+      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) this.spaceDown = true;
       ev.preventDefault();
       return;
     }
