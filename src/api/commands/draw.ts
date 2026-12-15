@@ -24,6 +24,14 @@ function layerFor(session: SessionLike, a: Record<string, unknown>): Id {
 function styleArg(a: Record<string, unknown>): { style?: StyleRef } {
   if (a.style === undefined) return {};
   if (!a.style || typeof a.style !== "object" || Array.isArray(a.style)) throw new CommandError("bad_args", '"style" must be an object.', { argument: "style" });
+  const st = a.style as Record<string, unknown>;
+  for (const k of Object.keys(st)) {
+    if (!["penWeight", "dash", "color", "fill"].includes(k)) throw new CommandError("bad_args", `Unknown style key "${k}".`, { argument: "style", key: k });
+  }
+  if (st.penWeight !== undefined && (typeof st.penWeight !== "number" || !Number.isFinite(st.penWeight) || !(st.penWeight > 0))) throw new CommandError("bad_args", '"style.penWeight" must be a finite number greater than zero.', { argument: "style" });
+  for (const k of ["dash", "color", "fill"]) {
+    if (st[k] !== undefined && typeof st[k] !== "string") throw new CommandError("bad_args", `"style.${k}" must be a string.`, { argument: "style" });
+  }
   return { style: a.style as StyleRef };
 }
 
@@ -191,6 +199,7 @@ register({
     if (raw.id !== undefined && (typeof raw.id !== "string" || !raw.id)) throw new CommandError("bad_args", 'Entity "id" must be a non-empty string.', { argument: "id" });
     const id = typeof raw.id === "string" ? raw.id : newId();
     if (session.doc.entities.some((e) => e.id === id)) throw new CommandError("bad_args", `An entity with id "${id}" already exists.`, { id });
+    if (raw.layerId !== undefined && typeof raw.layerId !== "string") throw new CommandError("bad_args", 'Entity "layerId" must be a string.', { argument: "layerId" });
     const layerId = typeof raw.layerId === "string" ? raw.layerId : session.doc.activeLayerId;
     const layer = session.doc.layers.find((l) => l.id === layerId);
     if (!layer) throw new CommandError("not_found", `No layer "${layerId}".`, { layer: layerId });
@@ -208,6 +217,7 @@ register({
       const fin = (v: unknown): v is { x: number; y: number } => !!v && typeof (v as { x: unknown }).x === "number" && typeof (v as { y: unknown }).y === "number" && Number.isFinite((v as { x: number }).x) && Number.isFinite((v as { y: number }).y);
       guideOk = fin(point) && fin(dir) && (dir.x !== 0 || dir.y !== 0);
     }
+    if (b && ![b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite)) b = null;
     if (!b && !guideOk) throw new CommandError("bad_args", `Not a valid "${String(raw.kind)}" entity: it has no usable geometry.`, { kind: raw.kind });
     session.commit(addPatch(session.doc, "Add Entity", [entity]));
     if (!b) return { created: [id], entities: [{ id, kind: entity.kind }] };
