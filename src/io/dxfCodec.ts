@@ -35,12 +35,14 @@ const ACI: [number, string][] = [
 ];
 
 const rgbOf = (hex: string) => {
-  const h = hex.replace("#", "");
+  let h = hex.replace("#", "");
+  if (h.length === 3) h = h.replace(/./g, "$&$&");
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
 };
 
 export function hexToAci(hex: string): number {
   const [r, g, b] = rgbOf(hex);
+  if (![r, g, b].every(Number.isFinite)) return 7;
   let best = 7;
   let bd = Infinity;
   for (const [i, h] of ACI) {
@@ -369,10 +371,10 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
       case "rect": {
         const path = toPath(e);
         if (!path || !path.segs.length) return;
-        const pts = path.segs.map((s) => (s.prim.t === "seg" ? s.prim.a : startOfArc(s)));
+        const pts = path.segs.map((s) => (s.prim.t === "seg" ? (s.reversed ? s.prim.b : s.prim.a) : startOfArc(s)));
         if (!path.closed && path.segs.length) {
           const last = path.segs[path.segs.length - 1];
-          pts.push(last.prim.t === "seg" ? last.prim.b : endOfArc(last));
+          pts.push(last.prim.t === "seg" ? (last.reversed ? last.prim.a : last.prim.b) : endOfArc(last));
         }
         const bulges = path.segs.map((s) => (s.prim.t === "arc" ? Math.tan(s.prim.sweep / 4) * (s.reversed ? -1 : 1) : 0));
         polyline(e, layer, pts, path.closed, bulges, () => note(e));
@@ -405,8 +407,14 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         common(e, layer);
         g(100, "AcDbDimension");
         g(2, name);
-        g(10, X(e.linePoint.x));
-        g(20, X(e.linePoint.y));
+        const defPt =
+          e.dimType === "radius" && e.points[0]
+            ? e.points[0]
+            : e.dimType === "diameter" && e.points[0] && e.points[1]
+              ? { x: 2 * e.points[0].x - e.points[1].x, y: 2 * e.points[0].y - e.points[1].y }
+              : e.linePoint;
+        g(10, X(defPt.x));
+        g(20, X(defPt.y));
         g(30, 0);
         if (geo.text) {
           g(11, X(geo.text.pos.x));
@@ -414,21 +422,35 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           g(31, 0);
         }
         const code = e.dimType === "aligned" ? 1 : e.dimType === "angular" ? 2 : e.dimType === "diameter" ? 3 : e.dimType === "radius" ? 4 : 0;
-        g(70, code);
-        if (e.points[0]) {
-          g(13, X(e.points[0].x));
-          g(23, X(e.points[0].y));
-          g(33, 0);
-        }
-        if (e.points[1]) {
-          g(14, X(e.points[1].x));
-          g(24, X(e.points[1].y));
-          g(34, 0);
-        }
-        if (e.dimType === "horizontal") g(50, 0);
-        if (e.dimType === "vertical") g(50, 90);
+        const pt = (c: number, p: { x: number; y: number }) => {
+          g(c, X(p.x));
+          g(c + 10, X(p.y));
+          g(c + 20, 0);
+        };
         if (e.textOverride) g(1, e.textOverride);
-        g(100, e.dimType === "aligned" ? "AcDbAlignedDimension" : "AcDbRotatedDimension");
+        g(70, code);
+        if (e.dimType === "aligned") {
+          g(100, "AcDbAlignedDimension");
+          if (e.points[0]) pt(13, e.points[0]);
+          if (e.points[1]) pt(14, e.points[1]);
+        } else if (e.dimType === "angular") {
+          g(100, "AcDb3PointAngularDimension");
+          if (e.points[0]) pt(13, e.points[0]);
+          if (e.points[1]) pt(14, e.points[1]);
+          if (e.points[2]) pt(15, e.points[2]);
+          if (e.points[3]) pt(16, e.points[3]);
+        } else if (e.dimType === "radius" || e.dimType === "diameter") {
+          g(100, e.dimType === "radius" ? "AcDbRadialDimension" : "AcDbDiametricDimension");
+          if (e.points[1]) pt(15, e.points[1]);
+          g(40, 0);
+        } else {
+          g(100, "AcDbAlignedDimension");
+          if (e.points[0]) pt(13, e.points[0]);
+          if (e.points[1]) pt(14, e.points[1]);
+          if (e.dimType === "horizontal") g(50, 0);
+          if (e.dimType === "vertical") g(50, 90);
+          g(100, "AcDbRotatedDimension");
+        }
         g(1001, "TEMARICAD");
         g(1000, `dim=${e.dimType}`);
         g(1000, `pts=${e.points.map((p) => `${fmt(X(p.x))},${fmt(X(p.y))}`).join(";")}`);
@@ -662,8 +684,9 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
   if (type === 0 && Math.abs(((ang % 180) + 180) % 180 - 90) < 1) return { ...common, kind: "dimension" as const, dimType: "vertical" as const, points: [p1, p2] };
   if (type === 0) return { ...common, kind: "dimension" as const, dimType: "horizontal" as const, points: [p1, p2] };
   if (type === 3 || type === 4) {
-    const center = has(15) ? P(rec.num(15), rec.num(25), f) : linePoint;
-    const edge = has(15) ? linePoint : p1;
+    const q = has(15) ? P(rec.num(15), rec.num(25), f) : p1;
+    const center = type === 4 ? linePoint : { x: (linePoint.x + q.x) / 2, y: (linePoint.y + q.y) / 2 };
+    const edge = q;
     return { ...common, kind: "dimension" as const, dimType: type === 4 ? ("radius" as const) : ("diameter" as const), points: [center, edge], refs: [null, null] };
   }
   if (type === 2 || type === 5) {
@@ -685,13 +708,15 @@ const unescapeText = (s: string) =>
 
 /** Strip MTEXT formatting codes; returns lines. */
 function mtextLines(raw: string): string[] {
+  const BS = "\u0001";
   const s = raw
+    .replace(/\\\\/g, BS)
     .replace(/\\[Pp]/g, "\n")
     .replace(/\\[ACFHQTWfhcaqtw][^;]*;/g, "")
     .replace(/\\[LlOoKk]/g, "")
     .replace(/\\S([^^;]*)\^([^;]*);/g, "$1/$2")
     .replace(/[{}]/g, "")
-    .replace(/\\\\/g, "\\");
+    .replaceAll(BS, "\\");
   return unescapeText(s).split("\n");
 }
 
@@ -739,8 +764,8 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     k = 25.4;
     if (!opts.units) units = "architectural";
     warnings.push("The file doesn't state its units; imperial (inches) assumed from $MEASUREMENT.");
-  } else if (opts.units && IMPERIAL.includes(opts.units)) {
-    k = 25.4;
+  } else if (opts.units) {
+    k = opts.units === "architectural" || opts.units === "inches" || opts.units === "feet" || opts.units === "engineering" ? (opts.units === "feet" || opts.units === "engineering" ? 304.8 : 25.4) : opts.units === "cm" ? 10 : opts.units === "m" ? 1000 : 1;
   } else {
     warnings.push("The file doesn't state its units; millimetres assumed.");
   }
