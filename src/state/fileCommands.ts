@@ -108,31 +108,47 @@ export async function openDrawing() {
 async function writeDrawing(ask: boolean) {
   const s = store();
   const name = /\.tcad$/i.test(s.fileName) ? s.fileName : `${stem(s.fileName)}.${FILE_EXT}`;
-  const r = await saveFile({ suggestedName: name, filters: [DRAWING], data: serializeDocument(s.doc), path: s.filePath, handle: docHandle, ask });
+  const savedTop = s.undoStack.at(-1) ?? null;
+  const savedDoc = s.doc;
+  const text = serializeDocument(savedDoc);
+  const r = await saveFile({ suggestedName: name, filters: [DRAWING], data: text, path: s.filePath, handle: docHandle, ask });
   if (!r) return false;
   if (r.handle) docHandle = r.handle;
-  store().markSaved({ name: r.name, path: r.path ?? s.filePath });
-  void clearRecovery();
-  rememberOpenFile(r.name, serializeDocument(store().doc));
+  store().markSaved({ name: r.name, path: r.path ?? s.filePath }, savedTop);
+  // Edits made while the picker was open stay dirty and keep their recovery copy.
+  if (store().doc === savedDoc) void clearRecovery();
+  rememberOpenFile(r.name, text);
   return true;
 }
 
+/** Run a file command; report a failure instead of dropping the rejection. */
+async function reported<T>(what: string, fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch (e) {
+    postNotice(`${what} failed: ${(e as Error)?.message ?? String(e)}`, "error");
+    return undefined;
+  }
+}
+
 /** Save to the current file (asks where the first time). */
-export const saveDrawing = () => {
+export const saveDrawing = async (): Promise<boolean> => {
   const s = store();
   // Ask where unless this drawing has its own file (desktop: a path; browser: a handle).
   const ask = isTauri() ? !s.filePath : !docHandle;
-  return writeDrawing(ask);
+  return (await reported("Save", () => writeDrawing(ask))) ?? false;
 };
-export const saveDrawingAs = () => writeDrawing(true);
+export const saveDrawingAs = async (): Promise<boolean> => (await reported("Save As", () => writeDrawing(true))) ?? false;
 
-export async function exportDxfFile() {
+export const exportDxfFile = () => reported("Export DXF", exportDxfFileRaw);
+async function exportDxfFileRaw() {
   const s = store();
   await saveFile({ suggestedName: `${stem(s.fileName)}.dxf`, filters: [DXF], data: exportDxf(s.doc, s.index.ctx ?? {}) });
 }
 
 /** A picture of the drawing (white background, true pen weights). Guides are left out. */
-export async function exportPngFile() {
+export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
+async function exportPngFileRaw() {
   const s = store();
   const off = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
   const real = s.doc.entities.some((e) => e.kind !== "guide" && !off.has(e.layerId));

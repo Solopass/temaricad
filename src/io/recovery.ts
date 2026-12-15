@@ -64,7 +64,14 @@ export async function readRecovery(): Promise<Recovery | null> {
   }
 }
 
-export async function clearRecovery(): Promise<void> {
+/** Runs after any queued autosave, so a late write can't resurrect a cleared copy. */
+export function clearRecovery(): Promise<void> {
+  const next = writeChain.then(clearRecoveryNow);
+  writeChain = next.catch(() => undefined);
+  return next;
+}
+
+async function clearRecoveryNow(): Promise<void> {
   try {
     if (isTauri()) {
       const fs = await import("@tauri-apps/plugin-fs");
