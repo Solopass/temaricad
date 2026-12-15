@@ -154,13 +154,13 @@ export function MethodsBar() {
               options={[...symbolChoices()]}
               onChange={(v) => set("symbolId", v)}
             />
-            <LengthField label="Scale" kind="count" width={40} value={settings.symbolScale} min={0.01} onChange={(v) => set("symbolScale", v)} />
+            <LengthField label="Scale" kind="number" width={40} value={settings.symbolScale} min={0.01} onChange={(v) => set("symbolScale", v)} />
             <LengthField label="Rotation" kind="angle" width={60} value={settings.symbolRotation} onChange={(v) => set("symbolRotation", v)} />
           </>
         )}
         {tool === "fillet" && <LengthField label="Radius" value={settings.filletRadius} min={0} onChange={(v) => set("filletRadius", v)} />}
         {tool === "lengthen" && method === "delta" && <LengthField label="Delta" value={settings.lengthenDelta} onChange={(v) => set("lengthenDelta", v)} />}
-        {tool === "lengthen" && method === "percent" && <LengthField label="Percent" kind="count" width={56} value={settings.lengthenPercent} min={1} onChange={(v) => set("lengthenPercent", v)} />}
+        {tool === "lengthen" && method === "percent" && <LengthField label="Percent" kind="number" width={56} value={settings.lengthenPercent} min={1} onChange={(v) => set("lengthenPercent", v)} />}
         {tool === "lengthen" && method === "total" && <LengthField label="Total" value={settings.lengthenTotal} min={0.1} onChange={(v) => set("lengthenTotal", v)} />}
         {tool === "match" &&
           (

@@ -153,7 +153,7 @@ A blueprint photo, JPG, or PNG is a picture, not geometry. Trace it to DXF with 
 Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool and is not included with TemariCad.
 
 ### Sheet Setup, Title Block & Plotting (`Ctrl+P`)
-- **Rulers & Drawing Size (`Ctrl+Alt+R`)**: Configure paper size (Letter, Legal, Tabloid, ANSI C/D, A4–A1), orientation, multi-page sheet grid (`Pages across × up`), and ruler scale.
+- **Rulers & Drawing Size (`Alt+Shift+R`)**: Configure paper size (Letter, Legal, Tabloid, ANSI C/D, A4–A1), orientation, multi-page sheet grid (`Pages across × up`), and ruler scale.
 - **Title Block (`Alt+Shift+B`)**: Set **Title**, **Drawn by**, **Date**, **Scale**, and **Sheet no.**—rendered live on the sheet and in PDF plots.
 - **Plot (`Ctrl+P`)**: Preview the sheet, choose plot scale or **Fit to one sheet**, toggle **Black and white** or **Pen widths by colour** (MacPlot-style), and export **Vector PDF** (with automatic multi-page tiling) or **True-size SVG**.
 - **Export PNG (`Ctrl+Alt+E`)**: Save a crisp raster image of the drawing.

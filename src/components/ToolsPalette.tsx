@@ -16,7 +16,10 @@ export function ToolsPalette() {
 
   const open = (id: ToolId, el: HTMLElement) => {
     const r = el.getBoundingClientRect();
-    setPopup({ id, x: r.right + 2, y: r.top });
+    const count = TOOLS.find((t) => t.id === id)?.methods.length ?? 1;
+    const w = 200;
+    const h = count * 18 + 4;
+    setPopup({ id, x: Math.max(0, Math.min(r.right + 2, window.innerWidth - w)), y: Math.max(0, Math.min(r.top, window.innerHeight - h)) });
   };
 
   return (
@@ -35,10 +38,12 @@ export function ToolsPalette() {
                 className="relative flex h-[30px] w-[30px] items-center justify-center border-r border-b border-black"
                 style={{ background: active ? "#000" : "#fff", color: active ? "#fff" : "#000" }}
                 onPointerDown={(e) => {
+                  if (e.button !== 0) return;
                   const el = e.currentTarget;
                   hold.current = window.setTimeout(() => multi && open(t.id, el), 350);
                 }}
-                onPointerUp={() => {
+                onPointerUp={(e) => {
+                  if (e.button !== 0) return;
                   clearTimeout(hold.current);
                   if (!popup) setTool(t.id);
                 }}

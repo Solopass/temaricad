@@ -1,5 +1,5 @@
 // Edit the five title-block fields. The sheet and the Plot dialog share them.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TitleBlock } from "../kernel/types";
 import { setTitleBlock, titleBlockOf } from "../state/titleBlock";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -22,6 +22,17 @@ export function TitleFields({ compact = false }: { compact?: boolean }) {
     setKey(live);
     setDraft(current);
   }
+  // Flush edits that never got a blur (backdrop click, Enter, dialog unmount).
+  const latest = useRef({ draft, current });
+  latest.current = { draft, current };
+  useEffect(
+    () => () => {
+      const { draft: d, current: c } = latest.current;
+      const dirty = FIELDS.some(([k]) => d[k] !== c[k]);
+      if (dirty) setTitleBlock({ ...titleBlockOf(useDocumentStore.getState().doc), ...Object.fromEntries(FIELDS.filter(([k]) => d[k] !== c[k]).map(([k]) => [k, d[k]])) } as TitleBlock);
+    },
+    [],
+  );
   const commit = (next: TitleBlock) => {
     setDraft(next);
     setTitleBlock(next);
@@ -36,6 +47,9 @@ export function TitleFields({ compact = false }: { compact?: boolean }) {
             value={draft[k]}
             placeholder={k === "scale" ? "layer scale" : k === "title" ? "Untitled" : ""}
             onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && draft[k] !== current[k]) commit({ ...current, [k]: draft[k] });
+            }}
             onBlur={() => {
               if (draft[k] !== current[k]) commit({ ...current, [k]: draft[k] });
             }}

@@ -7,7 +7,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 interface Props {
   value: number;
   onChange(v: number): void;
-  kind?: "length" | "angle" | "count";
+  kind?: "length" | "angle" | "count" | "number";
   width?: number;
   min?: number;
   max?: number;
@@ -16,14 +16,14 @@ interface Props {
 
 export function LengthField({ value, onChange, kind = "length", width = 80, min, max, label }: Props) {
   const units = useDocumentStore((s) => s.doc.units);
-  const show = (v: number) => (kind === "length" ? formatLength(v, units) : kind === "angle" ? `${+v.toFixed(4)}°` : String(v));
+  const show = (v: number) => (kind === "length" ? formatLength(v, units) : kind === "angle" ? `${+v.toFixed(4)}°` : kind === "number" ? String(+v.toFixed(4)) : String(v));
   const [text, setText] = useState(show(value));
   const [bad, setBad] = useState(false);
   useEffect(() => setText(show(value)), [value, units]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const commit = () => {
     try {
-      let v = kind === "length" ? parseLength(text, units) : kind === "angle" ? (parseAngle(text) * 180) / Math.PI : Math.round(parseNumber(text));
+      let v = kind === "length" ? parseLength(text, units) : kind === "angle" ? (parseAngle(text) * 180) / Math.PI : kind === "number" ? parseNumber(text) : Math.round(parseNumber(text));
       if (min !== undefined) v = Math.max(min, v);
       if (max !== undefined) v = Math.min(max, v);
       setBad(false);

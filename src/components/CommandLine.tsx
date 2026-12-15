@@ -43,7 +43,7 @@ export function CommandLine() {
 
   /** `name key=value ...` calls into the command registry (the same commands the CLI uses). */
   const runRegistryLine = (line: string): boolean => {
-    const call = parseCall(line);
+    const call = parseCall(line, (n) => !!getCommand(n));
     if (!call || !getCommand(call.name)) return false;
     const res = execute(storeSession, call.name, call.args);
     if (!res.ok) {
@@ -59,17 +59,24 @@ export function CommandLine() {
   const submit = (raw: string) => {
     const base = viewportRef.current?.currentFrom() ?? { x: 0, y: 0 };
     const busy = viewportRef.current?.toolBusy() ?? false;
-    const result = interpretInput(raw, { units, base, busy });
     const trimmed = raw.trim();
     if (trimmed) hist.current = [trimmed, ...hist.current.filter((h) => h !== trimmed)].slice(0, 40);
     at.current = -1;
     setText("");
+    // Registry calls first, so `draw.circle center=100,50 r=24` is not read as a point.
+    if (trimmed && runRegistryLine(trimmed)) return;
+    let result: ReturnType<typeof interpretInput>;
+    try {
+      result = interpretInput(raw, { units, base, busy });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return;
+    }
     if (result.type === "finish") viewportRef.current?.finishCommand();
     else if (result.type === "repeat") {
       if (last.current) apply(last.current);
     } else if (result.type === "point") viewportRef.current?.typedPoint(result.p);
     else if (result.type === "action") apply(result.action);
-    else if (runRegistryLine(trimmed)) return;
     else {
       setError(`Unknown command “${result.text}”. Try LINE, MOVE, COPY, TRIM.`);
       return;

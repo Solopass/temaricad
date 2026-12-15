@@ -12,10 +12,13 @@ function tokens(text: string): string[] {
   let cur = "";
   let quote = "";
   let depth = 0;
+  let escaped = false;
   for (const ch of text) {
     if (quote) {
       cur += ch;
-      if (ch === quote) quote = "";
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = "";
     } else if (ch === '"' && cur.endsWith("=") ) {
       quote = ch;
       cur += ch;
@@ -43,9 +46,10 @@ function value(raw: string): unknown {
 }
 
 /** Parse `name key=value ...`; null when the text is not shaped like a call. */
-export function parseCall(text: string): ParsedCall | null {
+export function parseCall(text: string, isCommand?: (name: string) => boolean): ParsedCall | null {
   const [name, ...rest] = tokens(text.trim());
-  if (!name || !/^[a-z][\w.]*$/i.test(name) || !(name.includes(".") || rest.length)) return null;
+  if (!name || !/^[a-z][\w.-]*$/i.test(name)) return null;
+  if (!(name.includes(".") || rest.length || isCommand?.(name))) return null;
   const args: Record<string, unknown> = {};
   for (const t of rest) {
     const eq = t.indexOf("=");
