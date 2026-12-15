@@ -14,7 +14,7 @@ export interface PlotStyle {
   penByColor?: boolean;
 }
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const esc = (s: string) => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
 
 export function penFor(m: { pen: number; color: string }, st: PlotStyle): number {

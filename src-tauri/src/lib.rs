@@ -21,7 +21,10 @@ fn tcad_respond(bridge: State<'_, Arc<Bridge>>, id: String, envelope: Value) -> 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   // Created up front so the commands always have state; the listener starts in setup, if enabled.
-  let state = Arc::new(Bridge::new(bridge::new_token().unwrap_or_default()));
+  let state = Arc::new(Bridge::new(bridge::new_token().unwrap_or_else(|e| {
+    eprintln!("live bridge: cannot create a token ({e}); it stays off");
+    String::new()
+  })));
   let info_file = Arc::new(std::sync::Mutex::new(None::<std::path::PathBuf>));
   let info_for_exit = info_file.clone();
 

@@ -17,6 +17,9 @@ export interface OpenedFile {
   handle?: unknown;
 }
 
+/** The user dismissed a browser file picker. */
+const isAbort = (err: unknown) => !!err && typeof err === "object" && (err as { name?: unknown }).name === "AbortError";
+
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 type Handle = { createWritable(): Promise<{ write(d: BlobPart): Promise<void>; close(): Promise<void> }>; getFile(): Promise<File>; name: string };
@@ -41,8 +44,9 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
       const [h] = await w.showOpenFilePicker({ types: pickerTypes(filters), multiple: false });
       const file = await h.getFile();
       return { name: file.name, path: null, bytes: new Uint8Array(await file.arrayBuffer()), handle: h };
-    } catch {
-      return null; // cancelled
+    } catch (err) {
+      if (isAbort(err)) return null; // cancelled
+      throw err;
     }
   }
   return new Promise((resolve) => {
@@ -53,6 +57,7 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
       const f = input.files?.[0];
       resolve(f ? { name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) } : null);
     };
+    input.addEventListener("cancel", () => resolve(null));
     input.click();
   });
 }
@@ -77,8 +82,21 @@ export async function saveFile(opts: {
     let path = opts.ask === false ? opts.path : null;
     if (!path) path = await save({ defaultPath: opts.suggestedName, filters: opts.filters });
     if (!path) return null;
-    if (typeof data === "string") await writeTextFile(path, data);
-    else await writeFile(path, data);
+    // Write beside the target, then rename over it, so a failed write can't truncate the existing file.
+    const { rename, remove } = await import("@tauri-apps/plugin-fs");
+    const tmp = `${path}.tmp`;
+    try {
+      if (typeof data === "string") await writeTextFile(tmp, data);
+      else await writeFile(tmp, data);
+      await rename(tmp, path);
+    } catch (err) {
+      try {
+        await remove(tmp);
+      } catch {
+        /* nothing to clean up */
+      }
+      throw err;
+    }
     return { name: baseName(path), path };
   }
   const w = fsa();
@@ -87,14 +105,24 @@ export async function saveFile(opts: {
   if (!h && w.showSaveFilePicker) {
     try {
       h = await w.showSaveFilePicker({ suggestedName: opts.suggestedName, types: pickerTypes(opts.filters) });
-    } catch {
-      return null; // cancelled
+    } catch (err) {
+      if (isAbort(err)) return null; // cancelled
+      throw err;
     }
   }
   if (h) {
     const ws = await h.createWritable();
-    await ws.write(blob);
-    await ws.close();
+    try {
+      await ws.write(blob);
+      await ws.close();
+    } catch (err) {
+      try {
+        await (ws as unknown as { abort?: () => Promise<void> }).abort?.();
+      } catch {
+        /* already closed */
+      }
+      throw err;
+    }
     return { name: h.name, path: null, handle: h };
   }
   // Plain download.

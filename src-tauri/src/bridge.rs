@@ -38,6 +38,8 @@ const MAX_CONNECTIONS: usize = 16;
 /// A window that has not said hello for this long is treated as gone.
 const STALE: Duration = Duration::from_secs(20);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Reading a request: short, so slow clients cannot hold the few connection slots.
+const READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a command may take in the window. The CLI waits a little longer (30 s).
 pub const EXEC_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -234,7 +236,7 @@ fn status_text(code: u16) -> &'static str {
 }
 
 fn serve(mut stream: TcpStream, bridge: &Bridge, port: u16, send: &dyn Fn(Value) -> Result<(), String>) {
-  let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+  let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
   let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
   let out = match stream.try_clone().map(BufReader::new) {
     Ok(mut r) => match read_request(&mut r) {
@@ -264,12 +266,20 @@ pub fn new_token() -> Result<String, getrandom::Error> {
 
 /// Listen on 127.0.0.1 (random port) and serve until the process ends. Returns the port.
 pub fn listen(bridge: Arc<Bridge>, send: Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync>) -> std::io::Result<u16> {
+  if bridge.token.is_empty() {
+    return Err(std::io::Error::new(std::io::ErrorKind::Other, "no auth token available"));
+  }
   let listener = TcpListener::bind(("127.0.0.1", 0))?;
   let port = listener.local_addr()?.port();
   *bridge.on.lock().unwrap() = true;
   let active = Arc::new(AtomicUsize::new(0));
   std::thread::spawn(move || {
-    for stream in listener.incoming().flatten() {
+    for stream in listener.incoming() {
+      let Ok(stream) = stream else {
+        // Repeated accept errors (e.g. out of file descriptors) must not spin.
+        std::thread::sleep(Duration::from_millis(50));
+        continue;
+      };
       if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
         active.fetch_sub(1, Ordering::SeqCst);
         continue; // over the limit: drop the connection
@@ -293,6 +303,12 @@ pub fn write_info(dir: &Path, port: u16, token: &str) -> std::io::Result<PathBuf
   #[cfg(unix)]
   std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
   let mut f = opts.open(&path)?;
+  // `mode` only applies when the file is created; tighten a pre-existing file too.
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+  }
   f.write_all(json!({ "url": format!("http://127.0.0.1:{port}"), "token": token, "pid": std::process::id() }).to_string().as_bytes())?;
   Ok(path)
 }
@@ -471,6 +487,25 @@ mod tests {
     let (a, b) = (new_token().unwrap(), new_token().unwrap());
     assert_eq!(a.len(), 48);
     assert_ne!(a, b);
+  }
+
+  #[test]
+  fn refuses_to_listen_without_a_token() {
+    let send: Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync> = Arc::new(|_| Ok(()));
+    assert!(listen(Arc::new(Bridge::new(String::new())), send).is_err());
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn info_file_is_private_even_if_it_existed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("tcad-info-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(BRIDGE_FILE), "old").unwrap();
+    std::fs::set_permissions(dir.join(BRIDGE_FILE), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let path = write_info(&dir, 1234, "tok").unwrap();
+    assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+    let _ = std::fs::remove_dir_all(&dir);
   }
 
   #[test]
