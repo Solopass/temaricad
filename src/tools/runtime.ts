@@ -318,16 +318,27 @@ export class DrawTool implements Tool {
     const live = cur ? [...this.pts, cur] : this.pts;
     const ids = cursor ? [...this.ids, cursor.ids] : this.ids;
     if (!live.length) return out;
+    // Without a cursor the live points are just the placed ones: too few to build from.
+    const need = typeof this.method.points === "number" ? this.method.points : (this.method.min ?? 2);
+    if (!cursor && live.length < need) return out;
     const bctx = this.buildCtx(ids);
     if (this.method.preview) {
-      const pv = this.method.preview(live, bctx);
-      out.shapes.push(...(pv.shapes ?? []));
-      out.highlight.push(...(pv.highlight ?? []));
+      try {
+        const pv = this.method.preview(live, bctx);
+        out.shapes.push(...(pv.shapes ?? []));
+        out.highlight.push(...(pv.highlight ?? []));
+      } catch {
+        /* a preview must never break rendering */
+      }
       return out;
     }
     if (this.method.build && (this.pts.length > 0 || this.method.points === 1)) {
-      const s = this.method.build(live, bctx);
-      if (s) out.shapes.push(...(Array.isArray(s) ? s : [s]));
+      try {
+        const s = this.method.build(live, bctx);
+        if (s) out.shapes.push(...(Array.isArray(s) ? s : [s]));
+      } catch {
+        /* incomplete input: nothing to preview */
+      }
     }
     return out;
   }

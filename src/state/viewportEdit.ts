@@ -113,6 +113,7 @@ export function setViewportLock(layout: Layout, id: string, locked: boolean): La
 }
 
 export function setViewportScale(layout: Layout, id: string, scale: number): Layout {
+  if (!Number.isFinite(scale) || scale <= 0) return layout;
   const next = Math.max(1e-3, scale);
   return { ...layout, viewports: layout.viewports.map((v) => (v.id === id ? { ...v, scale: next } : v)) };
 }

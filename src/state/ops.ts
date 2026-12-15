@@ -88,6 +88,9 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
   const own = () => {
     if (entities === doc.entities) entities = entities.slice();
   };
+  // Index mutations are deferred until every op has applied, so a throwing op
+  // leaves the EntityIndex untouched (atomic with the unchanged document).
+  const indexActs: Array<() => void> = [];
 
   for (const o of ops) {
     if ((o.op === "add" || o.op === "remove") && o.entity.kind === "wall") wallsTouched = true;
@@ -97,7 +100,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
         own();
         if (FREEZE) deepFreeze(o.entity);
         entities.splice(Math.min(o.index, entities.length), 0, o.entity);
-        index.upsert(o.entity);
+        { const ent = o.entity; indexActs.push(() => index.upsert(ent)); }
         break;
       }
       case "remove": {
@@ -105,7 +108,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
         const i = entities[o.index]?.id === o.entity.id ? o.index : entities.findIndex((e) => e.id === o.entity.id);
         if (i < 0) throw new Error(`remove: entity ${o.entity.id} not found`);
         entities.splice(i, 1);
-        index.remove(o.entity.id);
+        { const rid = o.entity.id; indexActs.push(() => index.remove(rid)); }
         break;
       }
       case "replace": {
@@ -114,16 +117,19 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
         if (i < 0) throw new Error(`replace: entity ${o.before.id} not found`);
         if (FREEZE) deepFreeze(o.after);
         entities[i] = o.after;
-        index.upsert(o.after);
+        { const ent = o.after; indexActs.push(() => index.upsert(ent)); }
         break;
       }
       case "reorder": {
         const byId = new Map(entities.map((e) => [e.id, e]));
-        entities = o.after.map((id) => {
+        const ordered = o.after.map((id) => {
           const e = byId.get(id);
           if (!e) throw new Error(`reorder: entity ${id} not found`);
           return e;
         });
+        // Entities missing from `after` keep their relative order at the end.
+        const seen = new Set(ordered);
+        entities = [...ordered, ...entities.filter((e) => !seen.has(e))];
         break;
       }
       case "layer": {
@@ -135,7 +141,9 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
       }
       case "layerOrder": {
         const byId = new Map(layers.map((l) => [l.id, l]));
-        layers = o.after.map((id) => byId.get(id)!).filter(Boolean);
+        const ordered = o.after.map((id) => byId.get(id)!).filter(Boolean);
+        const seen = new Set(ordered);
+        layers = [...ordered, ...layers.filter((l) => !seen.has(l))];
         break;
       }
       case "symbolDef": {
@@ -147,7 +155,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
       }
       case "docProps":
         props = { ...props, ...o.after };
-        layersTouched = true;
+        if ("units" in o.after || "standard" in o.after) layersTouched = true;
         break;
       case "activeLayer":
         activeLayerId = o.after;
@@ -155,6 +163,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
     }
   }
 
+  for (const act of indexActs) act();
   const next = {
     ...doc,
     entities,

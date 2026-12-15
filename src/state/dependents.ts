@@ -38,15 +38,16 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
   for (const orig of doc.entities) {
     if (orig.kind !== "dimension" || removed.has(orig.id)) continue;
     const movedItself = dimAfter.has(orig.id);
-    const touches = orig.refs.some((r) => r && changed(r.entityId));
+    const touches = (orig.refs ?? []).some((r) => r && changed(r.entityId));
     if (!touches && !movedItself) continue;
     const basis = dimAfter.get(orig.id) ?? orig;
     const points = basis.points.slice();
-    const refs: (DimRef | null)[] = basis.refs.slice();
+    const refs: (DimRef | null)[] = (basis.refs ?? []).slice();
     let dirty = false;
 
-    basis.refs.forEach((ref, i) => {
-      if (!ref) return;
+    // A loaded dimension may carry more or fewer refs than points: only paired ones are tracked.
+    (basis.refs ?? []).forEach((ref, i) => {
+      if (!ref || i >= points.length) return;
       const target = byId.get(ref.entityId);
       if (!changed(ref.entityId)) {
         // The dimension moved but what it measures did not: it is no longer attached there.
@@ -57,7 +58,7 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
         }
         return;
       }
-      const oldPt: Vec2 = (target && resolveHandle(target, ref.handle)) ?? orig.points[i];
+      const oldPt: Vec2 = (target && resolveHandle(target, ref.handle)) ?? orig.points[i] ?? points[i];
       const r = replaced.get(ref.entityId);
       let want = oldPt;
       if (r?.transform) want = apply(r.transform, oldPt);
@@ -91,7 +92,7 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
     if (!dirty) continue;
     // If everything it measures went through one transform (and the dimension itself did
     // not move), the dimension line goes through it too — mirrors keep their side.
-    const Ts = basis.refs.map((r) => (r ? replaced.get(r.entityId)?.transform : undefined));
+    const Ts = (basis.refs ?? []).map((r) => (r ? replaced.get(r.entityId)?.transform : undefined));
     const oneT = !movedItself && Ts.length > 0 && Ts.every((t) => t && t === Ts[0]) ? Ts[0] : undefined;
     const linePoint = oneT ? apply(oneT, basis.linePoint) : relocateLinePoint(basis, points);
     // A dragged text offset is in model space. A rigid move of the measured geometry
