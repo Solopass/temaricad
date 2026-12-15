@@ -38,6 +38,8 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 const send = (res: ServerResponse, status: number, body: unknown) => {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
@@ -90,12 +92,16 @@ export function tcadBridge(opts: { relay?: Relay } = {}): Plugin {
         if (req.method === "POST" && path === "/exec") {
           let body: { command?: unknown; args?: unknown; batch?: unknown };
           try {
-            body = JSON.parse(await readBody(req));
+            const parsed: unknown = JSON.parse(await readBody(req));
+            if (!isObj(parsed)) return send(res, 400, { error: "body must be a JSON object" });
+            body = parsed;
           } catch {
             return send(res, 400, { error: "body must be JSON" });
           }
           const batch = Array.isArray(body.batch) ? (body.batch as { command: string; args?: Record<string, unknown> }[]) : undefined;
+          if (batch && !batch.every((st) => isObj(st) && typeof st.command === "string" && (st.args === undefined || isObj(st.args)))) return send(res, 400, { error: 'every "batch" step must be {command: string, args?: object}' });
           if (!batch && typeof body.command !== "string") return send(res, 400, { error: 'give "command" or "batch"' });
+          if (!batch && body.args !== undefined && !isObj(body.args)) return send(res, 400, { error: '"args" must be an object' });
           const env = await relay.exec(batch ? { batch } : { command: body.command as string, args: (body.args as Record<string, unknown>) ?? {} });
           return send(res, 200, env);
         }

@@ -16,15 +16,21 @@ export function handleRequest(req: BridgeRequest): Envelope {
   const saved = { doc: snap.doc, selection: snap.selection, undoStack: snap.undoStack, redoStack: snap.redoStack, savedTop: snap.savedTop, fileName: snap.fileName, filePath: snap.filePath, version: snap.version };
   const results: Envelope[] = [];
   let changed: Changed = { added: 0, removed: 0, replaced: 0 };
+  const restore = () => useDocumentStore.setState({ ...(saved as Partial<typeof snap>), index: buildIndex(snap.doc), version: store().version + 1 });
+  try {
   for (const [i, step] of req.batch.entries()) {
     const r = execute(storeSession, step.command, step.args ?? {});
     results.push(r);
     if (!r.ok) {
       // Restore the whole snapshot: undo cannot, once the stack is full or a step ran undo/import.
-      useDocumentStore.setState({ ...(saved as Partial<typeof snap>), index: buildIndex(snap.doc), version: store().version + 1 });
+      restore();
       return { ok: false, command: "batch", error: { code: "batch_failed", message: `Step ${i + 1} (${step.command}) failed: ${r.error.message.replace(/\.$/, "")}. Nothing was changed.`, details: { index: i, command: step.command, error: r.error } } };
     }
     changed = sum(changed, r.changed);
+  }
+  } catch (e) {
+    restore();
+    throw e;
   }
   return { ok: true, command: "batch", data: { results }, changed, warnings: [], doc: { revision: store().version } };
 }
@@ -37,7 +43,7 @@ export function startBridgeClient(hot: NonNullable<ImportMeta["hot"]>) {
     try {
       envelope = handleRequest(req);
     } catch (e) {
-      envelope = { ok: false, command: req.command ?? "batch", error: { code: "bad_args", message: `Unexpected error: ${(e as Error).message}` } };
+      envelope = { ok: false, command: req.command ?? "batch", error: { code: "internal", message: `Unexpected error: ${(e as Error).message}` } };
     }
     hot.send("tcad:response", { id: req.id, envelope });
   });

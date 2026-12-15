@@ -33,7 +33,13 @@ export interface Parsed {
   positionals: string[];
   flags: Record<string, unknown>;
   reserved: Record<string, string | boolean>;
+  /** Value-taking reserved flags (--args, --out, ...) that were given no value. */
+  missing: string[];
 }
+
+const VALUE_RESERVED = new Set(["args", "out", "save-as", "bridge", "format"]);
+
+export const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
@@ -45,20 +51,31 @@ function value(raw: string): unknown {
   }
 }
 
-/** Names (as typed, kebab or camel) of the boolean properties in a command's schema. */
-function booleanFlags(argv: string[]): Set<string> {
-  const first = argv.find((t) => !t.startsWith("--"));
-  const props = first ? (getCommand(resolveName(first))?.args as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties : undefined;
+/** Names (camelCase) of the schema properties of the given JSON type in the command named by argv. */
+function propsOfType(argv: string[], type: string): Set<string> {
+  const dd = argv.indexOf("--");
+  const head = dd >= 0 ? argv.slice(0, dd) : argv;
+  const first = head.find((t) => !t.startsWith("--"));
   const out = new Set<string>();
-  for (const [k, v] of Object.entries(props ?? {})) if (v?.type === "boolean") out.add(k);
+  if (!first) return out;
+  if (first === "mcp") {
+    if (type === "string") out.add("file");
+    return out;
+  }
+  const props = (getCommand(resolveName(first))?.args as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties;
+  for (const [k, v] of Object.entries(props ?? {})) if (v?.type === type) out.add(k);
   return out;
 }
 
-export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = booleanFlags(argv)): Parsed {
-  const out: Parsed = { positionals: [], flags: {}, reserved: {} };
+export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = propsOfType(argv, "boolean"), strFlags: ReadonlySet<string> = propsOfType(argv, "string")): Parsed {
+  const out: Parsed = { positionals: [], flags: {}, reserved: {}, missing: [] };
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
-    if (!t.startsWith("--") || t === "--") {
+    if (t === "--") {
+      out.positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (!t.startsWith("--")) {
       out.positionals.push(t);
       continue;
     }
@@ -76,8 +93,15 @@ export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = boole
     } else if (i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
       val = argv[++i];
     }
-    if (RESERVED.has(key)) out.reserved[key] = val ?? true;
-    else out.flags[camel(key)] = val === undefined ? true : value(val);
+    if (RESERVED.has(key)) {
+      if (VALUE_RESERVED.has(key) && val === undefined) out.missing.push(key);
+      out.reserved[key] = val ?? true;
+    } else if (val === undefined) out.flags[camel(key)] = true;
+    else if (strFlags.has(camel(key)) || strFlags.has(key)) out.flags[camel(key)] = val;
+    else if (camel(key) === "ids" || key === "ids") {
+      const v = value(val);
+      out.flags.ids = Array.isArray(v) && v.every((x) => typeof x === "string") ? v : val;
+    } else out.flags[camel(key)] = value(val);
   }
   return out;
 }
@@ -139,12 +163,13 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
   const p = parseArgv(argv);
   const [name, ...rest] = p.positionals;
   const format = p.reserved.format;
+  if (p.missing.length) return fail(name ?? "tcad", "bad_args", `--${p.missing[0]} needs a value.`, 2);
   if (!name) return fail("tcad", "bad_args", "Usage: tcad <command> <file.tcad> [--arg value ...]. Try `tcad schema`.", 2);
 
   // Self-description.
   if (name === "schema") {
     const all = describeCommands();
-    const one = rest[0] ? all.filter((c) => c.name === rest[0]) : all;
+    const one = rest[0] ? all.filter((c) => c.name === resolveName(rest[0])) : all;
     if (!one.length) return fail("schema", "unknown_command", `No command named "${rest[0]}".`, 2);
     return render({ ok: true, command: "schema", data: { commands: one }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
   }
@@ -221,7 +246,9 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const args: Record<string, unknown> = { ...p.flags };
     if (typeof p.reserved.args === "string") {
       try {
-        Object.assign(args, JSON.parse(p.reserved.args));
+        const a: unknown = JSON.parse(p.reserved.args);
+        if (!isPlainObject(a)) throw new Error("not an object");
+        Object.assign(args, a);
       } catch {
         return fail(cmdName, "bad_args", "--args must be a JSON object.", 2);
       }
@@ -238,7 +265,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
   const mayWrite = name === "batch" || cmd?.mutates === true;
   let target = file;
   if (typeof p.reserved["save-as"] === "string") target = p.reserved["save-as"];
-  if (env.ok && mayWrite && !dry && session.state.version !== loadedVersion) {
+  if (env.ok && mayWrite && !dry && (session.state.version !== loadedVersion || target !== file)) {
     try {
       saveAtomic(target, serializeDocument(session.doc));
     } catch (e) {
@@ -261,6 +288,7 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
   const p = parseArgv(argv);
   const [name, ...rest] = p.positionals;
   const format = p.reserved.format;
+  if (p.missing.length) return fail(name ?? "tcad", "bad_args", `--${p.missing[0]} needs a value.`, 2);
   if (!name) return fail("tcad", "bad_args", "Usage: tcad <command> --live [options]", 2);
   let info;
   try {
@@ -293,7 +321,9 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       const args: Record<string, unknown> = { ...p.flags };
       if (typeof p.reserved.args === "string") {
         try {
-          Object.assign(args, JSON.parse(p.reserved.args));
+          const a: unknown = JSON.parse(p.reserved.args);
+          if (!isPlainObject(a)) throw new Error("not an object");
+          Object.assign(args, a);
         } catch {
           return fail(name, "bad_args", "--args must be a JSON object.", 2);
         }
