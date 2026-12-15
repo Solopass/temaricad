@@ -93,10 +93,37 @@ export async function handleMessage(msg: Json, target: McpTarget): Promise<Json 
   }
 }
 
+/** Handle one JSON-RPC line at a time, in arrival order, so tool calls never interleave. */
+export function createLineHandler(target: McpTarget, write: (text: string) => void) {
+  let queue: Promise<void> = Promise.resolve();
+  const handle = async (line: string) => {
+    let msg: Json;
+    try {
+      msg = JSON.parse(line) as Json;
+    } catch {
+      write(JSON.stringify(err(null, -32700, "Parse error")) + "\n");
+      return;
+    }
+    try {
+      const out = await handleMessage(msg, target);
+      if (out) write(JSON.stringify(out) + "\n");
+    } catch (e) {
+      write(JSON.stringify(err(null, -32603, `Internal error: ${(e as Error).message}`)) + "\n");
+    }
+  };
+  return {
+    push(line: string): Promise<void> {
+      queue = queue.then(() => handle(line));
+      return queue;
+    },
+    done: () => queue,
+  };
+}
+
 /** Read newline-delimited JSON-RPC from stdin until it closes. */
 export async function serveStdio(target: McpTarget) {
   let buf = "";
-  const pending: Promise<void>[] = [];
+  const handler = createLineHandler(target, (t) => process.stdout.write(t));
   process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) {
     buf += chunk as string;
@@ -104,23 +131,10 @@ export async function serveStdio(target: McpTarget) {
     while ((nl = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
-      if (!line) continue;
-      pending.push(
-        (async () => {
-          let msg: Json;
-          try {
-            msg = JSON.parse(line) as Json;
-          } catch {
-            process.stdout.write(JSON.stringify(err(null, -32700, "Parse error")) + "\n");
-            return;
-          }
-          const out = await handleMessage(msg, target);
-          if (out) process.stdout.write(JSON.stringify(out) + "\n");
-        })(),
-      );
+      if (line) void handler.push(line);
     }
   }
-  await Promise.all(pending);
+  await handler.done();
 }
 
 export type { Envelope };

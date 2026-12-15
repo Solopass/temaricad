@@ -165,7 +165,7 @@ export function explodeSelection() {
  * Patch that places symbol `id` at `p`. Door/window symbols clicked on a wall go into
  * a new opening there instead (hinge side and swing side from where the click is).
  */
-export function placeSymbolPatch(doc: CadDocument, id: Id, p: Vec2, scaleK: number, rotDeg: number, wall: WallEntity | null, layerId: Id): Patch | null {
+export function placeSymbolPatch(doc: CadDocument, id: Id, p: Vec2, scaleK: number, rotDeg: number, wall: WallEntity | null, layerId: Id, entityId?: Id): Patch | null {
   const def = findSymbol(doc, id);
   if (!def) return null;
   const ops = ensureSymbolOps(doc, id);
@@ -183,7 +183,7 @@ export function placeSymbolPatch(doc: CadDocument, id: Id, p: Vec2, scaleK: numb
     ops.push({ op: "replace", before: wall, after });
     return { label: `Place ${def.name}`, ops };
   }
-  const inst: Entity = { id: newId(), layerId, kind: "symbol", symbolId: id, position: p, rotation: (rotDeg * Math.PI) / 180, scaleX: scaleK, scaleY: scaleK };
+  const inst: Entity = { id: entityId ?? newId(), layerId, kind: "symbol", symbolId: id, position: p, rotation: (rotDeg * Math.PI) / 180, scaleX: scaleK, scaleY: scaleK };
   ops.push({ op: "add", entity: inst, index: doc.entities.length });
   return { label: `Place ${def.name}`, ops };
 }

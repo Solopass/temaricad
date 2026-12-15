@@ -41,6 +41,8 @@ register({
   args: { type: "object", properties: { id: { type: "string" }, distance: LENGTH, side: POINT }, required: ["id", "distance", "side"], additionalProperties: false },
   run(s, a) {
     const e = entityById(s, String(a.id));
+    const lay = s.doc.layers.find((l) => l.id === e.layerId);
+    if (lay && (lay.locked || lay.frozen)) throw new CommandError("locked", `Layer "${lay.name}" is ${lay.locked ? "locked" : "frozen"}.`, { layer: lay.id });
     const d = lengthArg(a.distance, u(s), "distance");
     if (!(d > 0)) throw new CommandError("bad_args", '"distance" must be greater than zero.', { argument: "distance" });
     return commitResult(s, "Offset", offsetEntity(e, d, pointArg(a.side, u(s), "side"), nextId), `A ${e.kind} cannot be offset by that distance.`);
@@ -117,9 +119,17 @@ register({
   run(s, a) {
     const { f, g, mode } = pair(s, a);
     const d1 = lengthArg(a.d1, u(s), "d1");
+    if (!(d1 >= 0)) throw new CommandError("bad_args", '"d1" must not be negative.', { argument: "d1" });
     let spec;
-    if (a.angleDeg !== undefined) spec = { d1, angle: angleArg(a.angleDeg, "angleDeg") };
-    else spec = { d1, d2: a.d2 === undefined ? d1 : lengthArg(a.d2, u(s), "d2") };
+    if (a.angleDeg !== undefined) {
+      const angle = angleArg(a.angleDeg, "angleDeg");
+      if (!(angle > 1e-6 && angle < Math.PI - 1e-6)) throw new CommandError("bad_args", '"angleDeg" must be between 0 and 180 degrees.', { argument: "angleDeg" });
+      spec = { d1, angle };
+    } else {
+      const d2 = a.d2 === undefined ? d1 : lengthArg(a.d2, u(s), "d2");
+      if (!(d2 >= 0)) throw new CommandError("bad_args", '"d2" must not be negative.', { argument: "d2" });
+      spec = { d1, d2 };
+    }
     return commitResult(s, "Chamfer", chamfer(f.e, f.p, g.e, g.p, spec, mode, nextId), "Those two entities cannot be chamfered like that.");
   },
 });
@@ -289,7 +299,8 @@ register({
     const made = makeSymbolPatch(s.doc, s.index, ents.map((e) => e.id), String(a.name), a.id === undefined ? undefined : String(a.id));
     if (!made) throw new CommandError("no_result", "Nothing to make a symbol from (dimensions and guides are left out).");
     s.commit(made.patch);
-    return { symbol: made.symbolId, created: [made.instanceId], removed: ents.map((e) => e.id) };
+    const removed = made.patch.ops.flatMap((o) => (o.op === "remove" ? [o.entity.id] : []));
+    return { symbol: made.symbolId, created: [made.instanceId], removed };
   },
 });
 
@@ -311,7 +322,9 @@ register({
     if (layer.locked) throw new CommandError("locked", `Layer "${layer.name}" is locked.`, { layer: layer.id });
     const k = a.scale === undefined ? 1 : Number(a.scale);
     if (!(k > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
-    const patch = placeSymbolPatch(s.doc, symbolRef(s, a.symbol), pointArg(a.at, u(s), "at"), k, a.rotationDeg === undefined ? 0 : Number(a.rotationDeg), null, layer.id);
+    if (a.id !== undefined && (typeof a.id !== "string" || !a.id)) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
+    if (typeof a.id === "string" && s.doc.entities.some((e) => e.id === a.id)) throw new CommandError("bad_args", `An entity with id "${a.id}" already exists.`, { id: a.id });
+    const patch = placeSymbolPatch(s.doc, symbolRef(s, a.symbol), pointArg(a.at, u(s), "at"), k, a.rotationDeg === undefined ? 0 : Number(a.rotationDeg), null, layer.id, typeof a.id === "string" ? a.id : undefined);
     if (!patch) throw new CommandError("not_found", `No symbol "${String(a.symbol)}".`, { symbol: a.symbol });
     s.commit(patch);
     const inst = patch.ops.find((o): o is Extract<Op, { op: "add" }> => o.op === "add");
@@ -329,6 +342,7 @@ register({
     if (wall.kind !== "wall") throw new CommandError("bad_args", `"${wall.id}" is a ${wall.kind}, not a wall.`, { id: wall.id });
     const along = lengthArg(a.at, u(s), "at");
     const len = dist(wall.a, wall.b);
+    if (!(len > 1e-9)) throw new CommandError("bad_args", `Wall "${wall.id}" has no length.`, { id: wall.id });
     if (along < 0 || along > len) throw new CommandError("bad_args", `"at" must be between 0 and the wall's length (${len} mm).`, { argument: "at" });
     const t = along / len;
     const p = { x: wall.a.x + (wall.b.x - wall.a.x) * t, y: wall.a.y + (wall.b.y - wall.a.y) * t };
@@ -338,6 +352,7 @@ register({
     const side = a.swingFlip === true ? -1 : 1;
     const click = { x: p.x + nx * side * 10, y: p.y + ny * side * 10 };
     const k = a.scale === undefined ? 1 : Number(a.scale);
+    if (!(Number.isFinite(k) && k > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
     const patch = placeSymbolPatch(s.doc, symbolRef(s, a.symbol), click, k, 0, wall as WallEntity, wall.layerId);
     if (!patch) throw new CommandError("no_result", "That symbol has no opening, or it does not fit in the wall there.", { symbol: a.symbol });
     s.commit(patch);

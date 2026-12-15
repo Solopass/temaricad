@@ -140,7 +140,7 @@ export function angleArg(v: unknown, name: string): number {
 
 export function idsArg(v: unknown, name: string): Id[] {
   if (typeof v === "string") return [v];
-  if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v as Id[];
+  if (Array.isArray(v) && v.every((x) => typeof x === "string")) return [...new Set(v as Id[])];
   throw new CommandError("bad_args", `"${name}" must be an id or a list of ids.`, { argument: name });
 }
 
