@@ -11,7 +11,11 @@ async function main(): Promise<number> {
     process.stderr.write(`--${p.missing[0]} needs a value.\n`);
     return 2;
   }
-  if (p.positionals[0] === "mcp") {
+  if (p.invalid.length) {
+    process.stderr.write(`${p.invalid[0]}: boolean flags take true or false.\n`);
+    return 2;
+  }
+  if (p.positionals[0] === "mcp" && p.reserved.help !== true) {
     const file = typeof p.flags.file === "string" ? p.flags.file : undefined;
     if (!file && p.flags.live !== true && p.reserved.live !== true) {
       process.stderr.write("Usage: tcad mcp --file plan.tcad | tcad mcp --live\n");

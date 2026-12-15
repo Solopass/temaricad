@@ -38,7 +38,10 @@ export function handleRequest(req: BridgeRequest): Envelope {
 export function startBridgeClient(hot: NonNullable<ImportMeta["hot"]>) {
   const app = `w${Math.random().toString(36).slice(2, 10)}`;
   const hello = () => hot.send("tcad:hello", { app });
-  hot.on("tcad:request", (req: BridgeRequest) => {
+  // Single active-handler guard: after dispose (HMR) a stale listener must never run a command a second time.
+  let active = true;
+  const onRequest = (req: BridgeRequest) => {
+    if (!active) return;
     let envelope: Envelope;
     try {
       envelope = handleRequest(req);
@@ -46,13 +49,20 @@ export function startBridgeClient(hot: NonNullable<ImportMeta["hot"]>) {
       envelope = { ok: false, command: req.command ?? "batch", error: { code: "internal", message: `Unexpected error: ${(e as Error).message}` } };
     }
     hot.send("tcad:response", { id: req.id, envelope });
-  });
-  hot.on("vite:ws:connect", hello);
+  };
+  const onConnect = () => {
+    if (active) hello();
+  };
+  hot.on("tcad:request", onRequest);
+  hot.on("vite:ws:connect", onConnect);
   hello();
   const timer = setInterval(hello, 5000);
   const bye = () => hot.send("tcad:bye", { app });
   window.addEventListener("beforeunload", bye);
   hot.dispose(() => {
+    active = false;
+    hot.off?.("tcad:request", onRequest);
+    hot.off?.("vite:ws:connect", onConnect);
     clearInterval(timer);
     window.removeEventListener("beforeunload", bye);
     bye();
