@@ -138,19 +138,19 @@ describe("store session and command-line syntax", () => {
 });
 
 describe("host", () => {
-  test("state code asks the host, not window", () => {
+  test("state code asks the host, not window", async () => {
     const restore = setHost({ confirm: () => false, prompt: () => "TEXT" });
     try {
       const ds = useDocumentStore.getState();
       ds.load(newDocument());
       execute(storeSession, "draw.line", { from: [0, 0], to: [1, 1] });
       expect(useDocumentStore.getState().isDirty()).toBe(true);
-      expect(confirmDiscard("continue")).toBe(false);
+      expect(await confirmDiscard("continue")).toBe(false);
       useDocumentStore.getState().setSelection([]);
       editDimensionText(); // nothing selected: no prompt, no change
     } finally {
       restore();
     }
-    expect(confirmDiscard("continue")).toBe(true); // no window: default host agrees
+    expect(await confirmDiscard("continue")).toBe(true); // no window: default host agrees
   });
 });

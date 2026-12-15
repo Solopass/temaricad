@@ -136,7 +136,6 @@ export class ViewportController {
       settings: () => useToolStore.getState().settings,
       tolerance: () => PICK_PX / this.pickZoom(),
       newId: () => newId(),
-      ask: (q, init) => window.prompt(q, init),
       openText: (pos, initial, onCommit) => this.openTextEditor(pos, initial, onCommit),
     };
   }

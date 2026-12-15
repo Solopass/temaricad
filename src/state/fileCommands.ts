@@ -33,23 +33,23 @@ export const forgetFileHandle = () => {
 };
 
 /** OK to throw away the current drawing? */
-export function confirmDiscard(action = "continue"): boolean {
+export async function confirmDiscard(action = "continue"): Promise<boolean> {
   if (!store().isDirty()) return true;
   return host().confirm(`"${store().fileName}" has unsaved changes. Discard them and ${action}?`);
 }
 
-export function newDrawing() {
-  if (!confirmDiscard("start a new drawing")) return;
+export async function newDrawing() {
+  if (!(await confirmDiscard("start a new drawing"))) return;
   store().load(newDocument());
   docHandle = null;
   void clearRecovery();
 }
 
 /** Replace the drawing with a template. False when the user keeps the current one. */
-export function startFromTemplate(id: string): boolean {
+export async function startFromTemplate(id: string): Promise<boolean> {
   const t = templateById(id);
   if (!t) return false;
-  if (!confirmDiscard("start a new drawing")) return false;
+  if (!(await confirmDiscard("start a new drawing"))) return false;
   store().load(t.create(), { name: t.fileName });
   docHandle = null;
   void clearRecovery();
@@ -62,8 +62,8 @@ function rememberOpenFile(name: string, text: string) {
 }
 
 /** Open a drawing kept in the recent list. False when the user keeps the current one. */
-export function reopenRecent(name: string, text: string): boolean {
-  if (!confirmDiscard("open another drawing")) return false;
+export async function reopenRecent(name: string, text: string): Promise<boolean> {
+  if (!(await confirmDiscard("open another drawing"))) return false;
   try {
     const r = parseDocument(text);
     store().load(r.doc, { name });
@@ -79,7 +79,7 @@ export function reopenRecent(name: string, text: string): boolean {
 }
 
 export async function openDrawing() {
-  if (!confirmDiscard("open another drawing")) return;
+  if (!(await confirmDiscard("open another drawing"))) return;
   const f = await openFile([DRAWING, DXF, { name: "All files", extensions: ["*"] }]);
   if (!f) return;
   try {

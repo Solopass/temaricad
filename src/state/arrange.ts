@@ -5,7 +5,7 @@ import { translation } from "../kernel/transform";
 import { mirrorAcross, rotateAbout, scaleAbout, transformEntity, translateEntity } from "../kernel/edit";
 import { entityBBox, unionBox } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
-import { booleanPolygons, entityToRing, type BooleanOp } from "../kernel/regionOps";
+import { booleanPolygons, entityToRings, groupLoops, type BooleanOp } from "../kernel/regionOps";
 import { addPatch, replacePatch, type Op, type Patch } from "./ops";
 import { postNotice } from "./notices";
 import { newId, useDocumentStore } from "./useDocumentStore";
@@ -172,9 +172,9 @@ export function booleanSelection(op: BooleanOp): boolean {
   if (src.length < 2) return false;
   const ringsList: Vec2[][][] = [];
   for (const e of src) {
-    const r = entityToRing(e, index.ctx);
+    const r = entityToRings(e, index.ctx);
     if (!r) return false;
-    ringsList.push([r]);
+    ringsList.push(r);
   }
   let acc = ringsList[0];
   for (let i = 1; i < ringsList.length; i++) {
@@ -197,7 +197,7 @@ export function booleanSelection(op: BooleanOp): boolean {
     .sort((a, b) => b.i - a.i);
   for (const { e, i } of ordered) ops.push({ op: "remove", entity: e, index: i });
   const baseIdx = doc.entities.length - ordered.length;
-  acc.forEach((pts, k) => {
+  groupLoops(acc).forEach(({ outer: pts, holes }, k) => {
     const id = newId();
     nextIds.push(id);
     ops.push({
@@ -209,6 +209,7 @@ export function booleanSelection(op: BooleanOp): boolean {
         kind: "polyline",
         points: pts,
         closed: true,
+        ...(holes.length ? { holes } : {}),
         ...(template.style ? { style: template.style } : {}),
       },
     });

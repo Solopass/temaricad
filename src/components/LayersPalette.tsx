@@ -5,6 +5,7 @@ import { SCALE_PRESETS, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, 
 import { COLORS } from "../state/attributes";
 import { parseNumber } from "../kernel/units";
 import { Palette } from "./Palette";
+import { askConfirm, askText } from "../state/dialogs";
 
 export function LayersPalette({ onClose }: { onClose(): void }) {
   const layers = useDocumentStore((s) => s.doc.layers);
@@ -109,16 +110,19 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                 value={SCALE_PRESETS.some(([, v]) => v === l.scale) ? String(l.scale) : "custom"}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
-                  let v = Number(e.target.value);
                   if (e.target.value === "custom") {
-                    const t = prompt("Drawing scale as 1:N — enter N", String(l.scale));
-                    if (!t) return;
-                    try {
-                      v = parseNumber(t);
-                    } catch {
-                      return;
-                    }
+                    void askText("Drawing scale as 1:N — enter N", String(l.scale)).then((t) => {
+                      if (!t) return;
+                      try {
+                        const n = parseNumber(t);
+                        if (n > 0) updateLayer(l.id, { scale: n }, "Layer Scale");
+                      } catch {
+                        /* not a number: leave the scale alone */
+                      }
+                    });
+                    return;
                   }
+                  const v = Number(e.target.value);
                   if (v > 0) updateLayer(l.id, { scale: v }, "Layer Scale");
                 }}
               >
@@ -142,7 +146,9 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
             onClick={() => {
               const l = layers.find((x) => x.id === active);
               const n = count.get(active) ?? 0;
-              if (l && (n === 0 || confirm(`Delete "${l.name}" and the ${n} object(s) on it?`))) deleteLayer(active);
+              if (!l) return;
+              if (n === 0) deleteLayer(active);
+              else void askConfirm(`Delete "${l.name}" and the ${n} object(s) on it?`, "Delete").then((yes) => yes && deleteLayer(active));
             }}
           >
             Delete

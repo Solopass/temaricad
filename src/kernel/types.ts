@@ -63,6 +63,12 @@ export interface PolylineEntity extends EntityBase {
    * positive = CCW. Missing or 0 = straight.
    */
   bulges?: number[];
+  /**
+   * Holes cut out of a closed polyline: straight-sided rings inside the outline.
+   * Fills and hatches skip them (even-odd rule); they are drawn and snapped like the outline.
+   * Made by Subtract when the result has an island of empty space.
+   */
+  holes?: Vec2[][];
 }
 
 export interface DoubleLineEntity extends EntityBase {

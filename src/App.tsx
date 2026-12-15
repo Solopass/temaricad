@@ -12,6 +12,7 @@ import { CommandLine } from "./components/CommandLine";
 import { LayoutTabs } from "./components/LayoutTabs";
 import { ShortcutBar } from "./components/ShortcutBar";
 import { ContextMenu } from "./components/ContextMenu";
+import { AppDialogs } from "./components/AppDialogs";
 import { NoticeBanner } from "./components/NoticeBanner";
 import { WelcomeCard } from "./components/WelcomeCard";
 import { useAppLifecycle } from "./components/useAppLifecycle";
@@ -98,6 +99,7 @@ export default function App() {
       <CommandLine />
       <CoordinatesHUD keysOpen={keysOpen} onToggleKeys={() => setKeys(!keysOpen)} />
       <ContextMenu />
+      <AppDialogs />
     </div>
   );
 }

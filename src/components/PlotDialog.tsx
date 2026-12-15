@@ -8,6 +8,7 @@ import { exportPdfFile, exportSvgFile, plotLayout } from "../state/fileCommands"
 import { MAX_SHEETS } from "../io/pdfPlotter";
 import { PagePreview } from "./PagePreview";
 import { TitleFields } from "./TitleBlockDialog";
+import { showMessage } from "../state/dialogs";
 
 const KEY = "temaricad.plot.v1";
 
@@ -121,7 +122,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
                 try {
                   await exportPdfFile(opts);
                 } catch (e) {
-                  window.alert((e as Error).message);
+                  void showMessage((e as Error).message);
                 }
               }}
             >

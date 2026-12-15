@@ -106,8 +106,8 @@ function stretchOne(e: Entity, box: BBox, delta: Vec2): StretchResult | null {
         return add(p, delta);
       });
       if (!any) return null;
-      const after = { ...e, points };
-      return all ? { after, transform: T } : { after };
+      if (all) return { after: translateEntity(e, delta), transform: T };
+      return { after: { ...e, points } };
     }
     case "circle":
     case "arc":

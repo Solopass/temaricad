@@ -376,6 +376,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         }
         const bulges = path.segs.map((s) => (s.prim.t === "arc" ? Math.tan(s.prim.sweep / 4) * (s.reversed ? -1 : 1) : 0));
         polyline(e, layer, pts, path.closed, bulges, () => note(e));
+        if (e.kind === "polyline" && path.closed) for (const h of e.holes ?? []) polyline(e, layer, h, true);
         if (!path.closed) emitEndings(e, layer);
         else emitHatch(e, layer);
         return;

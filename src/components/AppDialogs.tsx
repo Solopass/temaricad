@@ -1,0 +1,70 @@
+// Text prompt, yes/no and message boxes, in the app's own style (see state/dialogs.ts).
+import { useEffect, useState } from "react";
+import { settle, useDialogStore, type DialogRequest } from "../state/dialogs";
+
+function Box({ req }: { req: DialogRequest }) {
+  const [text, setText] = useState(req.kind === "prompt" ? req.initial : "");
+  const cancel = () => settle(req.id, req.kind === "prompt" ? null : false);
+  const ok = () => settle(req.id, req.kind === "prompt" ? text : true);
+
+  // Enter and Escape work even when no field has focus (confirm and message boxes).
+  useEffect(() => {
+    if (req.kind === "prompt") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        ok();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        cancel();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [req.id]);
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/10 pt-24" onPointerDown={cancel}>
+      <div
+        className="mac-frame p-[3px]"
+        style={{ outline: "1px solid #000", outlineOffset: -4 }}
+        role={req.kind === "message" ? "alertdialog" : "dialog"}
+        aria-label={req.message}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="min-w-[300px] max-w-[420px] p-4">
+          <p className="mb-3 whitespace-pre-wrap">{req.message}</p>
+          {req.kind === "prompt" && (
+            <input
+              autoFocus
+              className="mac-field w-full"
+              value={text}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") ok();
+                if (e.key === "Escape") cancel();
+              }}
+            />
+          )}
+          <div className="mt-4 flex justify-end gap-3">
+            {req.kind !== "message" && (
+              <button className="mac-btn" onClick={cancel}>
+                Cancel
+              </button>
+            )}
+            <button className="mac-btn" style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} autoFocus={req.kind !== "prompt"} onClick={ok}>
+              {req.kind === "confirm" ? req.okLabel : "OK"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AppDialogs() {
+  const req = useDialogStore((s) => s.queue[0]);
+  return req ? <Box key={req.id} req={req} /> : null;
+}

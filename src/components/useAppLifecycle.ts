@@ -7,6 +7,7 @@ import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { clearRecovery, readRecovery, writeRecovery } from "../io/recovery";
 import { postNotice } from "../state/notices";
 import { isTauri, setWindowTitle } from "../io/platform";
+import { askConfirm, showMessage } from "../state/dialogs";
 
 const AUTOSAVE_MS = 30_000;
 
@@ -28,7 +29,7 @@ export function useAppLifecycle() {
       const r = await readRecovery();
       if (!r) return;
       const when = new Date(r.savedAt).toLocaleString();
-      if (window.confirm(`A drawing that was not saved ("${r.fileName}", ${when}) was recovered. Restore it?`)) {
+      if (await askConfirm(`A drawing that was not saved ("${r.fileName}", ${when}) was recovered. Restore it?`, "Restore")) {
         try {
           const { doc } = parseDocument(r.text);
           forgetFileHandle();
@@ -36,7 +37,7 @@ export function useAppLifecycle() {
           // Keep the recovery copy until this drawing is saved.
           return;
         } catch (e) {
-          window.alert(`The recovered copy could not be read: ${(e as Error).message}`);
+          await showMessage(`The recovered copy could not be read: ${(e as Error).message}`);
         }
       }
       await clearRecovery();
@@ -72,7 +73,7 @@ export function useAppLifecycle() {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const off = await getCurrentWindow().onCloseRequested(async (ev) => {
           const s = useDocumentStore.getState();
-          if (s.isDirty() && !window.confirm(`"${s.fileName}" has unsaved changes. Quit without saving?`)) {
+          if (s.isDirty() && !(await askConfirm(`"${s.fileName}" has unsaved changes. Quit without saving?`, "Quit"))) {
             ev.preventDefault();
             return;
           }

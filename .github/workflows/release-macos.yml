@@ -1,0 +1,50 @@
+# Build the macOS app (universal: Apple silicon + Intel) and attach it to a draft GitHub release.
+# Run it by hand from the Actions tab, or push a tag like v0.1.0.
+#
+# Signing and notarization are optional. Without the secrets below the app is built
+# unsigned (it opens after right-click > Open). To sign it, add these repository secrets:
+#   APPLE_CERTIFICATE            base64 of the "Developer ID Application" .p12 (base64 -i cert.p12)
+#   APPLE_CERTIFICATE_PASSWORD   the password the .p12 was exported with
+#   APPLE_SIGNING_IDENTITY       e.g. "Developer ID Application: Your Name (TEAMID)"
+# and, to notarize as well:
+#   APPLE_ID                     the Apple ID email
+#   APPLE_PASSWORD               an app-specific password for that Apple ID
+#   APPLE_TEAM_ID                the 10-character team id
+name: Release macOS
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          args: --target universal-apple-darwin
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          releaseName: ${{ github.ref_type == 'tag' && format('TemariCad {0}', github.ref_name) || '' }}
+          releaseDraft: true

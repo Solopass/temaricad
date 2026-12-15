@@ -13,6 +13,7 @@ import { joinSelection, selectSimilar } from "../state/modify";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { TOOLS } from "../tools/defs";
+import { askText } from "../state/dialogs";
 
 export interface CommandHost {
   zoomBy(factor: number): void;
@@ -192,8 +193,9 @@ export function runCommand(id: string, host: CommandHost): boolean {
       alignSelection("vcenter");
       return true;
     case "arrange.symbol": {
-      const name = prompt("Symbol name", `Symbol ${doc.doc.symbols.length + 1}`);
-      if (name) makeSymbol(name);
+      void askText("Symbol name", `Symbol ${doc.doc.symbols.length + 1}`).then((name) => {
+        if (name) makeSymbol(name);
+      });
       return true;
     }
     case "arrange.explode":

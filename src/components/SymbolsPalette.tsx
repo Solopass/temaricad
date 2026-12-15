@@ -8,6 +8,7 @@ import { useToolStore } from "../state/useToolStore";
 import { BUILTIN_SYMBOLS, deleteSymbol, explodeSelection, exportLibrary, importLibraryOps, makeSymbol, symbolInUse } from "../state/symbols";
 import { tracePrim } from "../canvas/render";
 import { Palette } from "./Palette";
+import { askText, showMessage } from "../state/dialogs";
 
 function Preview({ def, symbols }: { def: SymbolDef; symbols: Map<string, SymbolDef> }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -109,8 +110,9 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
             className="mac-btn"
             disabled={!selection.size}
             onClick={() => {
-              const name = prompt("Symbol name", `Symbol ${own.length + 1}`);
-              if (name) makeSymbol(name);
+              void askText("Symbol name", `Symbol ${own.length + 1}`).then((name) => {
+                if (name) makeSymbol(name);
+              });
             }}
           >
             Make
@@ -137,9 +139,9 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
                 const s = useDocumentStore.getState();
                 const { ops, added } = importLibraryOps(s.doc, await f.text());
                 if (ops.length) s.commit({ label: "Import Symbols", ops });
-                alert(added ? `Imported ${added} symbol(s).` : "Those symbols are already in this drawing.");
+                void showMessage(added ? `Imported ${added} symbol(s).` : "Those symbols are already in this drawing.");
               } catch (err) {
-                alert((err as Error).message);
+                void showMessage((err as Error).message);
               }
             }}
           />

@@ -5,6 +5,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { addLayout, removeLayout, updateLayout, useLayoutStore } from "../state/layouts";
 import { addViewport, deleteViewport } from "../state/viewportEdit";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
+import { askText } from "../state/dialogs";
 
 export function LayoutTabs() {
   const layouts = useDocumentStore((s) => s.doc.layouts);
@@ -31,8 +32,9 @@ export function LayoutTabs() {
           on={l.id === activeId}
           onClick={() => setActive(l.id)}
           onDoubleClick={() => {
-            const name = window.prompt("Layout name", l.name);
-            if (name && name !== l.name) updateLayout({ ...l, name });
+            void askText("Layout name", l.name).then((name) => {
+              if (name && name !== l.name) updateLayout({ ...l, name });
+            });
           }}
         >
           {l.name}
