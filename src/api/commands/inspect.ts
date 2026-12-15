@@ -71,7 +71,7 @@ register({
     let win: BBox | null = null;
     if (a.bbox !== undefined) {
       const v = a.bbox;
-      if (!Array.isArray(v) || v.length !== 4 || v.some((n) => typeof n !== "number")) throw new CommandError("bad_args", '"bbox" must be [minX, minY, maxX, maxY] in mm.', { argument: "bbox" });
+      if (!Array.isArray(v) || v.length !== 4 || v.some((n) => typeof n !== "number" || !Number.isFinite(n))) throw new CommandError("bad_args", '"bbox" must be [minX, minY, maxX, maxY] in mm.', { argument: "bbox" });
       win = { minX: Math.min(v[0], v[2]), minY: Math.min(v[1], v[3]), maxX: Math.max(v[0], v[2]), maxY: Math.max(v[1], v[3]) };
     }
     let out = d.entities.filter((e) => (!a.kind || e.kind === a.kind) && (!layerId || e.layerId === layerId));
@@ -83,6 +83,7 @@ register({
       });
     }
     const total = out.length;
+    if (a.limit !== undefined && (typeof a.limit !== "number" || !Number.isInteger(a.limit) || a.limit < 1)) throw new CommandError("bad_args", '"limit" must be an integer of at least 1.', { argument: "limit" });
     if (typeof a.limit === "number") out = out.slice(0, a.limit);
     return { total, entities: out.map((e) => summarize(session, e)) };
   },

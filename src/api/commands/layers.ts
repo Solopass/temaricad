@@ -25,6 +25,15 @@ const LAYER_PROPS = {
   dash: { type: "string" },
 };
 
+/** Type-check the optional layer properties shared by layer.add and layer.set. */
+function checkLayerProps(a: Record<string, unknown>) {
+  const bad = (k: string, what: string) => new CommandError("bad_args", `"${k}" must be ${what}.`, { argument: k });
+  if (a.name !== undefined && (typeof a.name !== "string" || !a.name)) throw bad("name", "a non-empty string");
+  for (const k of ["visible", "locked", "frozen"]) if (a[k] !== undefined && typeof a[k] !== "boolean") throw bad(k, "a boolean");
+  if (a.scale !== undefined && (typeof a.scale !== "number" || !Number.isFinite(a.scale) || !(a.scale > 0))) throw bad("scale", "a finite number greater than zero");
+  for (const k of ["color", "dash"]) if (a[k] !== undefined && typeof a[k] !== "string") throw bad(k, "a string");
+}
+
 register({
   name: "layer.add",
   summary: "Add a layer and make it the active layer.",
@@ -32,13 +41,15 @@ register({
   args: { type: "object", properties: { id: { type: "string" }, ...LAYER_PROPS }, additionalProperties: false },
   run(s, a) {
     const { doc } = s;
-    const name = typeof a.name === "string" && a.name ? a.name : `Layer ${doc.layers.length + 1}`;
+    if (a.name !== undefined && (typeof a.name !== "string" || !a.name)) throw new CommandError("bad_args", '"name" must be a non-empty string.', { argument: "name" });
+    if (a.id !== undefined && (typeof a.id !== "string" || !a.id)) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
+    checkLayerProps(a);
+    const name = typeof a.name === "string" ? a.name : `Layer ${doc.layers.length + 1}`;
     if (doc.layers.some((l) => l.name === name)) throw new CommandError("bad_args", `A layer named "${name}" already exists.`, { name });
     const id = typeof a.id === "string" ? a.id : newId("layer");
     if (doc.layers.some((l) => l.id === id)) throw new CommandError("bad_args", `A layer with id "${id}" already exists.`, { id });
     const active = doc.layers.find((l) => l.id === doc.activeLayerId);
-    const scale = a.scale === undefined ? (active?.scale ?? 48) : Number(a.scale);
-    if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
+    const scale = a.scale === undefined ? (active?.scale ?? 48) : (a.scale as number);
     const layer: Layer = { id, name, visible: a.visible !== false, locked: a.locked === true, scale, ...(a.frozen ? { frozen: true } : {}), ...(typeof a.color === "string" ? { color: a.color } : {}), ...(typeof a.dash === "string" ? { dash: a.dash } : {}) };
     s.commit({
       label: "New Layer",
@@ -60,8 +71,8 @@ register({
     const before = layerByRef(s, a.layer);
     const { layer: _ref, ...changes } = a;
     if (!Object.keys(changes).length) throw new CommandError("bad_args", "Give at least one property to change.");
+    checkLayerProps(changes);
     if (typeof changes.name === "string" && s.doc.layers.some((l) => l.id !== before.id && l.name === changes.name)) throw new CommandError("bad_args", `A layer named "${changes.name}" already exists.`, { name: changes.name });
-    if (changes.scale !== undefined && !(Number(changes.scale) > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
     const after = { ...before, ...changes } as Layer;
     if (JSON.stringify(before) !== JSON.stringify(after)) s.commit({ label: "Change Layer", ops: [{ op: "layer", before, after, index: s.doc.layers.findIndex((l) => l.id === before.id) }] });
     return { layer: layerOut(after) };
