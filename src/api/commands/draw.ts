@@ -1,7 +1,7 @@
 // Commands that create geometry. Lengths are mm numbers or unit text; angles are degrees.
 import type { Entity, Id, StyleRef } from "../../kernel/types";
 import { regularPolygon } from "../../kernel/construct";
-import { entityBBox } from "../../kernel/prims";
+import { entityBBox, isUnbounded } from "../../kernel/prims";
 import { addPatch } from "../../state/ops";
 import { CommandError, angleArg, lengthArg, lengthOut, pointArg, register, type Command } from "../registry";
 import { newId, type SessionLike } from "../session";
@@ -193,8 +193,15 @@ register({
     } catch {
       /* malformed geometry: reported below */
     }
-    if (!b) throw new CommandError("bad_args", `Not a valid "${String(raw.kind)}" entity: it has no usable geometry.`, { kind: raw.kind });
+    let guideOk = false;
+    if (isUnbounded(entity) && entity.kind === "guide") {
+      const { point, dir } = entity;
+      const fin = (v: unknown): v is { x: number; y: number } => !!v && typeof (v as { x: unknown }).x === "number" && typeof (v as { y: unknown }).y === "number" && Number.isFinite((v as { x: number }).x) && Number.isFinite((v as { y: number }).y);
+      guideOk = fin(point) && fin(dir) && (dir.x !== 0 || dir.y !== 0);
+    }
+    if (!b && !guideOk) throw new CommandError("bad_args", `Not a valid "${String(raw.kind)}" entity: it has no usable geometry.`, { kind: raw.kind });
     session.commit(addPatch(session.doc, "Add Entity", [entity]));
+    if (!b) return { created: [id], entities: [{ id, kind: entity.kind }] };
     return { created: [id], entities: [{ id, kind: entity.kind, bbox: [b.minX, b.minY, b.maxX, b.maxY] }], width: lengthOut(b.maxX - b.minX, session.doc.units) };
   },
 });

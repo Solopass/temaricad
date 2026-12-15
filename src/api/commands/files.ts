@@ -46,8 +46,8 @@ register({
 });
 
 /** Extent of what plots: visible, non-guide entities. */
-function plotExtent(s: SessionLike): BBox | null {
-  const hidden = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
+export function plotExtent(s: SessionLike): BBox | null {
+  const hidden = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   let box: BBox | null = null;
   for (const e of s.doc.entities) {
     if (e.kind === "guide" || hidden.has(e.layerId)) continue;
@@ -55,6 +55,12 @@ function plotExtent(s: SessionLike): BBox | null {
     if (b) box = box ? unionBox(box, b) : b;
   }
   return box;
+}
+
+/** Validate optional positive `scale` and non-negative `margin` args. */
+function checkPlotArgs(a: Record<string, unknown>) {
+  if (a.scale !== undefined && !(typeof a.scale === "number" && Number.isFinite(a.scale) && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
+  if (a.margin !== undefined && !(typeof a.margin === "number" && Number.isFinite(a.margin) && a.margin >= 0)) throw new CommandError("bad_args", '"margin" must be a finite number of at least zero.', { argument: "margin" });
 }
 
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
@@ -85,6 +91,7 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
+    checkPlotArgs(a);
     const monochrome = a.monochrome === true;
     const margin = typeof a.margin === "number" ? a.margin : 10;
     let content: string;
@@ -140,6 +147,7 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
+    checkPlotArgs(a);
     const sheet = paperMm(normalizeSheet(s.doc.sheet));
     const paper = a.paper === undefined ? (PAPER_SIZES.find((p) => Math.min(p.w, p.h) === Math.min(sheet.w, sheet.h) && Math.max(p.w, p.h) === Math.max(sheet.w, sheet.h)) ?? PAPER_SIZES[0]) : PAPER_SIZES.find((p) => p.id === a.paper);
     if (!paper) throw new CommandError("bad_args", `Unknown paper "${String(a.paper)}".`, { argument: "paper" });
@@ -148,8 +156,9 @@ register({
     const scale = fit ? 1 : Number(a.scale);
     const dl = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? 48 : scale)));
     const r = plotPdf(dl, { paper, landscape: typeof a.landscape === "boolean" ? a.landscape : sheet.w >= sheet.h, fit, scale, monochrome: a.monochrome === true, title: "drawing" });
+    // pdfWriter emits 7-bit ASCII, so the string is already a binary string for btoa.
     const bytes = Uint8Array.from(r.pdf, (c) => c.charCodeAt(0));
-    return { format: "pdf", pages: r.pages, scale: r.scale, bytes: bytes.length, base64: Buffer.from(bytes).toString("base64") };
+    return { format: "pdf", pages: r.pages, scale: r.scale, bytes: bytes.length, base64: btoa(r.pdf) };
   },
 });
 

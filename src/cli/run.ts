@@ -45,7 +45,16 @@ function value(raw: string): unknown {
   }
 }
 
-export function parseArgv(argv: string[]): Parsed {
+/** Names (as typed, kebab or camel) of the boolean properties in a command's schema. */
+function booleanFlags(argv: string[]): Set<string> {
+  const first = argv.find((t) => !t.startsWith("--"));
+  const props = first ? (getCommand(resolveName(first))?.args as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties : undefined;
+  const out = new Set<string>();
+  for (const [k, v] of Object.entries(props ?? {})) if (v?.type === "boolean") out.add(k);
+  return out;
+}
+
+export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = booleanFlags(argv)): Parsed {
   const out: Parsed = { positionals: [], flags: {}, reserved: {} };
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
@@ -59,7 +68,12 @@ export function parseArgv(argv: string[]): Parsed {
     if (eq >= 0) {
       val = key.slice(eq + 1);
       key = key.slice(0, eq);
-    } else if (!BOOLEAN_RESERVED.has(key) && i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
+    } else if (BOOLEAN_RESERVED.has(key)) {
+      /* never takes a value without `=` */
+    } else if (boolFlags.has(camel(key)) || boolFlags.has(key)) {
+      // A boolean flag only takes an explicit true/false, never a following positional such as the file.
+      if (argv[i + 1] === "true" || argv[i + 1] === "false") val = argv[++i];
+    } else if (i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
       val = argv[++i];
     }
     if (RESERVED.has(key)) out.reserved[key] = val ?? true;
@@ -84,8 +98,9 @@ export function render(env: Envelope, format: unknown, exit: number): CliResult 
 }
 
 /** Write via a temp file in the same folder so a crash never leaves a half-written drawing. */
+let tmpCounter = 0;
 function saveAtomic(path: string, text: string) {
-  const tmp = join(dirname(path), `.${Date.now().toString(36)}.tcad.tmp`);
+  const tmp = join(dirname(path), `.${process.pid}.${Date.now().toString(36)}.${(tmpCounter++).toString(36)}.${Math.random().toString(36).slice(2, 8)}.tcad.tmp`);
   writeFileSync(tmp, text);
   renameSync(tmp, path);
 }
@@ -195,8 +210,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       const r = execute(session, step.command, step.args);
       results.push(r);
       if (!r.ok) {
-        const e = fail("batch", "batch_failed", `Step ${i + 1} (${step.command}) failed: ${r.error.message.replace(/\.$/, "")}. Nothing was changed.`, 1, { index: i, command: step.command, error: r.error, completed: i });
-        return { ...e, stdout: e.stdout };
+        const failed: Envelope = { ok: false, command: "batch", error: { code: "batch_failed", message: `Step ${i + 1} (${step.command}) failed: ${r.error.message.replace(/\.$/, "")}. Nothing was changed.`, details: { index: i, command: step.command, error: r.error, completed: i } } };
+        return render(failed, format, 1);
       }
       changed = sum(changed, r.changed);
     }
@@ -256,7 +271,12 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
   try {
     let env: Envelope;
     if (name === "batch") {
-      const lines = (io.stdin ? io.stdin() : readFileSync(0, "utf8")).split("\n").map((l) => l.trim()).filter(Boolean);
+      let lines: string[];
+      try {
+        lines = (io.stdin ? io.stdin() : readFileSync(0, "utf8")).split("\n").map((l) => l.trim()).filter(Boolean);
+      } catch (e) {
+        return fail("batch", "bad_args", `Cannot read stdin: ${(e as Error).message}`, 2);
+      }
       const batch: { command: string; args: Record<string, unknown> }[] = [];
       for (const [i, line] of lines.entries()) {
         try {

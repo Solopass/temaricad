@@ -4,7 +4,7 @@ import { mirrorAcross, rotateAbout, scaleAbout, transformEntity } from "../../ke
 import { translation, type Transform2D } from "../../kernel/transform";
 import { addPatch, removePatch, replacePatch } from "../../state/ops";
 import { copyEntities } from "../../state/arrange";
-import { CommandError, angleArg, editableEntities, layerByRef, pointArg, register } from "../registry";
+import { CommandError, angleArg, editableEntities, entityById, idsArg, layerByRef, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
 
 const IDS = { description: "An entity id or a list of ids." };
@@ -80,12 +80,9 @@ register({
   run(s, a) {
     // Unlocking has to reach entities that are locked, so look them up directly.
     const want = a.locked !== false;
-    const ids = Array.isArray(a.ids) ? a.ids : [a.ids];
-    const ents = ids.map((id) => {
-      const e = s.doc.entities.find((x) => x.id === id);
-      if (!e) throw new CommandError("not_found", `No entity with id "${String(id)}".`, { id });
-      return e;
-    });
+    const ents = idsArg(a.ids, "ids").map((id) => entityById(s, id));
+    const onLockedLayer = ents.filter((e) => s.doc.layers.find((l) => l.id === e.layerId)?.locked);
+    if (onLockedLayer.length) throw new CommandError("locked", `On a locked layer: ${onLockedLayer.map((e) => e.id).join(", ")}.`, { ids: onLockedLayer.map((e) => e.id) });
     const pairs = ents
       .filter((e) => !!e.locked !== want)
       .map((e) => {

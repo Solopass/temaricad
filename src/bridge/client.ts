@@ -3,7 +3,7 @@
 // person can see and take back.
 import { execute, type Changed, type Envelope } from "../api/commands";
 import { storeSession } from "../state/storeSession";
-import { useDocumentStore } from "../state/useDocumentStore";
+import { buildIndex, useDocumentStore } from "../state/useDocumentStore";
 import type { BridgeRequest } from "./relay";
 
 const sum = (a: Changed, b: Changed): Changed => ({ added: a.added + b.added, removed: a.removed + b.removed, replaced: a.replaced + b.replaced });
@@ -12,14 +12,16 @@ const sum = (a: Changed, b: Changed): Changed => ({ added: a.added + b.added, re
 export function handleRequest(req: BridgeRequest): Envelope {
   if (!req.batch) return execute(storeSession, req.command ?? "", req.args ?? {});
   const store = useDocumentStore.getState;
-  const startDepth = store().undoStack.length;
+  const snap = store();
+  const saved = { doc: snap.doc, selection: snap.selection, undoStack: snap.undoStack, redoStack: snap.redoStack, savedTop: snap.savedTop, fileName: snap.fileName, filePath: snap.filePath, version: snap.version };
   const results: Envelope[] = [];
   let changed: Changed = { added: 0, removed: 0, replaced: 0 };
   for (const [i, step] of req.batch.entries()) {
     const r = execute(storeSession, step.command, step.args ?? {});
     results.push(r);
     if (!r.ok) {
-      while (store().undoStack.length > startDepth) store().undo();
+      // Restore the whole snapshot: undo cannot, once the stack is full or a step ran undo/import.
+      useDocumentStore.setState({ ...(saved as Partial<typeof snap>), index: buildIndex(snap.doc), version: store().version + 1 });
       return { ok: false, command: "batch", error: { code: "batch_failed", message: `Step ${i + 1} (${step.command}) failed: ${r.error.message.replace(/\.$/, "")}. Nothing was changed.`, details: { index: i, command: step.command, error: r.error } } };
     }
     changed = sum(changed, r.changed);
@@ -41,6 +43,12 @@ export function startBridgeClient(hot: NonNullable<ImportMeta["hot"]>) {
   });
   hot.on("vite:ws:connect", hello);
   hello();
-  setInterval(hello, 5000);
-  window.addEventListener("beforeunload", () => hot.send("tcad:bye", { app }));
+  const timer = setInterval(hello, 5000);
+  const bye = () => hot.send("tcad:bye", { app });
+  window.addEventListener("beforeunload", bye);
+  hot.dispose(() => {
+    clearInterval(timer);
+    window.removeEventListener("beforeunload", bye);
+    bye();
+  });
 }

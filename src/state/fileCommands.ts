@@ -134,7 +134,8 @@ export async function exportDxfFile() {
 /** A picture of the drawing (white background, true pen weights). Guides are left out. */
 export async function exportPngFile() {
   const s = store();
-  const real = s.doc.entities.some((e) => e.kind !== "guide");
+  const off = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
+  const real = s.doc.entities.some((e) => e.kind !== "guide" && !off.has(e.layerId));
   let box = real ? plotExtent() : sheetBounds(s.doc);
   const span = Math.max(box.maxX - box.minX, box.maxY - box.minY, 1);
   const pad = span * 0.04;
@@ -189,7 +190,7 @@ export async function exportSvgFile(st: PlotStyle) {
 /** Extent of what plots (visible, non-guide entities). */
 export function plotExtent() {
   const s = store();
-  const hidden = new Set(s.doc.layers.filter((l) => !l.visible).map((l) => l.id));
+  const hidden = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   let box: ReturnType<typeof entityBBox> = null;
   for (const e of s.doc.entities) {
     if (e.kind === "guide" || hidden.has(e.layerId)) continue;

@@ -58,10 +58,21 @@ export function tcadBridge(opts: { relay?: Relay } = {}): Plugin {
       const root = server.config.root;
       file = join(root, BRIDGE_FILE);
 
-      // Window side.
+      // Window side. One close listener per socket, however many heartbeats arrive.
+      const socketApps = new WeakMap<object, Set<string>>();
       server.ws.on("tcad:hello", (data: { app: string }, client) => {
         relay.hello(data.app, (req) => client.send("tcad:request", req));
-        client.socket.once("close", () => relay.bye(data.app));
+        let apps = socketApps.get(client.socket);
+        if (!apps) {
+          const mine = new Set<string>();
+          apps = mine;
+          socketApps.set(client.socket, mine);
+          client.socket.once("close", () => {
+            for (const id of mine) relay.bye(id);
+            mine.clear();
+          });
+        }
+        apps.add(data.app);
       });
       server.ws.on("tcad:bye", (data: { app: string }) => relay.bye(data.app));
       server.ws.on("tcad:response", (data: BridgeResponse) => relay.respond(data));
