@@ -8,7 +8,7 @@
 //
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
 import { Session, newDocument } from "../api/session";
@@ -35,6 +35,8 @@ export interface Parsed {
   reserved: Record<string, string | boolean>;
   /** Value-taking reserved flags (--args, --out, ...) that were given no value. */
   missing: string[];
+  /** Boolean reserved flags given as `--flag=value` where value is not true or false. */
+  invalid: string[];
 }
 
 const VALUE_RESERVED = new Set(["args", "out", "save-as", "bridge", "format"]);
@@ -55,7 +57,16 @@ function value(raw: string): unknown {
 function propsOfType(argv: string[], type: string): Set<string> {
   const dd = argv.indexOf("--");
   const head = dd >= 0 ? argv.slice(0, dd) : argv;
-  const first = head.find((t) => !t.startsWith("--"));
+  // Skip value-taking flags (and their values) so `--format text draw.polyline ...` finds the command.
+  let first: string | undefined;
+  for (let i = 0; i < head.length; i++) {
+    const t = head[i];
+    if (!t.startsWith("--")) {
+      first = t;
+      break;
+    }
+    if (!t.includes("=") && (VALUE_RESERVED.has(t.slice(2)) || t === "--file") && i + 1 < head.length && !head[i + 1].startsWith("--")) i++;
+  }
   const out = new Set<string>();
   if (!first) return out;
   if (first === "mcp") {
@@ -68,7 +79,7 @@ function propsOfType(argv: string[], type: string): Set<string> {
 }
 
 export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = propsOfType(argv, "boolean"), strFlags: ReadonlySet<string> = propsOfType(argv, "string")): Parsed {
-  const out: Parsed = { positionals: [], flags: {}, reserved: {}, missing: [] };
+  const out: Parsed = { positionals: [], flags: {}, reserved: {}, missing: [], invalid: [] };
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
     if (t === "--") {
@@ -94,6 +105,11 @@ export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = props
       val = argv[++i];
     }
     if (RESERVED.has(key)) {
+      if (BOOLEAN_RESERVED.has(key) && val !== undefined) {
+        if (val === "true" || val === "false") out.reserved[key] = val === "true";
+        else out.invalid.push(`--${key}=${val}`);
+        continue;
+      }
       if (VALUE_RESERVED.has(key) && val === undefined) out.missing.push(key);
       out.reserved[key] = val ?? true;
     } else if (val === undefined) out.flags[camel(key)] = true;
@@ -125,8 +141,17 @@ export function render(env: Envelope, format: unknown, exit: number): CliResult 
 let tmpCounter = 0;
 function saveAtomic(path: string, text: string) {
   const tmp = join(dirname(path), `.${process.pid}.${Date.now().toString(36)}.${(tmpCounter++).toString(36)}.${Math.random().toString(36).slice(2, 8)}.tcad.tmp`);
-  writeFileSync(tmp, text);
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, text);
+    renameSync(tmp, path);
+  } catch (e) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      /* nothing to clean */
+    }
+    throw e;
+  }
 }
 
 function load(path: string): { session: Session; warnings: string[] } {
@@ -159,11 +184,22 @@ function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult 
   return { env: { ...env, data: { ...rest, file: out } } };
 }
 
+/** The `help` result for `tcad --help` (no command) or `tcad <cmd> --help`. */
+function helpResult(cmd: string | undefined, format: unknown): CliResult {
+  const env = (data: unknown): Envelope => ({ ok: true, command: "help", data, changed: emptyChange(), warnings: [], doc: { revision: 0 } });
+  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "batch", "schema", "help"] }), format, 0);
+  const c = describeCommands().find((x) => x.name === resolveName(cmd));
+  if (!c) return fail("help", "unknown_command", `No command named "${cmd}".`, 2);
+  return render(env(c), format, 0);
+}
+
 export function run(argv: string[], io: CliIo = {}): CliResult {
   const p = parseArgv(argv);
   const [name, ...rest] = p.positionals;
   const format = p.reserved.format;
   if (p.missing.length) return fail(name ?? "tcad", "bad_args", `--${p.missing[0]} needs a value.`, 2);
+  if (p.invalid.length) return fail(name ?? "tcad", "bad_args", `${p.invalid[0]}: boolean flags take true or false.`, 2);
+  if (p.reserved.help === true) return helpResult(name, format);
   if (!name) return fail("tcad", "bad_args", "Usage: tcad <command> <file.tcad> [--arg value ...]. Try `tcad schema`.", 2);
 
   // Self-description.
@@ -289,7 +325,11 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
   const [name, ...rest] = p.positionals;
   const format = p.reserved.format;
   if (p.missing.length) return fail(name ?? "tcad", "bad_args", `--${p.missing[0]} needs a value.`, 2);
+  if (p.invalid.length) return fail(name ?? "tcad", "bad_args", `${p.invalid[0]}: boolean flags take true or false.`, 2);
+  if (p.reserved.help === true) return helpResult(name, format);
   if (!name) return fail("tcad", "bad_args", "Usage: tcad <command> --live [options]", 2);
+  if (p.reserved["dry-run"] === true) return fail(name, "bad_args", "--dry-run is not supported with --live.", 2);
+  if (p.reserved["save-as"] !== undefined) return fail(name, "bad_args", "--save-as is not supported with --live (the app owns the drawing).", 2);
   let info;
   try {
     info = findBridge(io.cwd ?? process.cwd(), typeof p.reserved.bridge === "string" ? p.reserved.bridge : undefined);

@@ -16,7 +16,7 @@ export const INSTALLED_BRIDGE_FILE = "tcad-bridge.json";
 /** Where an installed build keeps tcad-bridge.json on this platform (Tauri's app local data folder). */
 export function installedBridgePath(platform: string = process.platform, env: Record<string, string | undefined> = process.env, home: string = homedir()): string {
   if (platform === "darwin") return join(home, "Library", "Application Support", APP_IDENTIFIER, INSTALLED_BRIDGE_FILE);
-  if (platform === "win32") return join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), APP_IDENTIFIER, INSTALLED_BRIDGE_FILE);
+  if (platform === "win32") return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), APP_IDENTIFIER, INSTALLED_BRIDGE_FILE);
   return join(env.XDG_DATA_HOME || join(home, ".local", "share"), APP_IDENTIFIER, INSTALLED_BRIDGE_FILE);
 }
 
@@ -30,18 +30,34 @@ export function findBridge(from: string, explicit?: string, installed: string = 
   }
   // A dev server wins; an installed app is the fallback (only when it was started with the bridge on).
   if (!explicit) candidates.push(installed);
-  const hit = candidates.find((c) => existsSync(c));
-  if (!hit)
-    throw new BridgeError(
-      "No running TemariCad found (no .tcad-bridge.json, and no installed app with its bridge on). Start the dev server with `bun run dev` or `bun run tauri dev`, " +
-        "or start the installed app with TCAD_BRIDGE=1 (or create a `bridge-enabled` file in its data folder).",
-    );
-  try {
-    const info = JSON.parse(readFileSync(hit, "utf8")) as BridgeInfo;
-    if (typeof info.url !== "string" || typeof info.token !== "string") throw new Error("missing url or token");
+  let sawStale = false;
+  for (const hit of candidates.filter((c) => existsSync(c))) {
+    let info: BridgeInfo;
+    try {
+      info = JSON.parse(readFileSync(hit, "utf8")) as BridgeInfo;
+      if (typeof info.url !== "string" || typeof info.token !== "string") throw new Error("missing url or token");
+    } catch (e) {
+      throw new BridgeError(`Cannot read ${hit}: ${(e as Error).message}`);
+    }
+    // Automatic search: skip a stale file left by a dev server that is gone, so the installed app can still be found.
+    if (!explicit && typeof info.pid === "number" && !pidAlive(info.pid)) {
+      sawStale = true;
+      continue;
+    }
     return info;
+  }
+  throw new BridgeError(
+    `No running TemariCad found (${sawStale ? "only stale bridge files from programs that have exited" : "no .tcad-bridge.json, and no installed app with its bridge on"}). Start the dev server with \`bun run dev\` or \`bun run tauri dev\`, ` +
+      "or start the installed app with TCAD_BRIDGE=1 (or create a `bridge-enabled` file in its data folder).",
+  );
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
   } catch (e) {
-    throw new BridgeError(`Cannot read ${hit}: ${(e as Error).message}`);
+    return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 

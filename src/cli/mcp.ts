@@ -4,7 +4,18 @@
 // Newline-delimited JSON-RPC 2.0, written by hand: initialize, tools/list, tools/call.
 import { describeCommands } from "../api/commands";
 import type { Envelope } from "../api/registry";
+import { createRequire } from "node:module";
 import { run, runLive } from "./run";
+
+const nodeRequire = createRequire(import.meta.url);
+
+/** Rasterise an SVG with resvg, like the export.png command does (the app window has no PNG command). */
+function rasterize(svg: string, width: number, background: string): { width: number; height: number; bytes: number; base64: string } {
+  const { Resvg } = nodeRequire("@resvg/resvg-js") as typeof import("@resvg/resvg-js");
+  const img = new Resvg(svg, { fitTo: { mode: "width", value: width }, ...(background === "none" ? {} : { background }) }).render();
+  const png = img.asPng();
+  return { width: img.width, height: img.height, bytes: png.length, base64: Buffer.from(png).toString("base64") };
+}
 
 export interface McpTarget {
   /** Run one command or a batch and return the envelope's JSON text and whether it succeeded. */
@@ -27,7 +38,24 @@ export function liveTarget(opts: { cwd?: string; bridge?: string } = {}): McpTar
   const extra = opts.bridge ? ["--bridge", opts.bridge] : [];
   const wrap = (r: { stdout: string; code: number }) => ({ text: r.stdout.trim(), ok: r.code === 0 });
   return {
-    call: async (command, args) => wrap(await runLive([command, "--live", "--args", JSON.stringify(args), ...extra], { cwd: opts.cwd })),
+    call: async (command, args) => {
+      const png = command === "export.png" || (command === "render" && args.as === "png");
+      if (!png) return wrap(await runLive([command, "--live", "--args", JSON.stringify(args), ...extra], { cwd: opts.cwd }));
+      // The window cannot make PNGs: fetch its SVG and rasterise it here.
+      const { width, background, as: _as, ...svgArgs } = args;
+      const r = wrap(await runLive(["export.svg", "--live", "--args", JSON.stringify(svgArgs), ...extra], { cwd: opts.cwd }));
+      if (!r.ok) return r;
+      try {
+        const env = JSON.parse(r.text) as Envelope;
+        if (!env.ok) return r;
+        const w = width === undefined ? 1600 : Number(width);
+        if (!Number.isInteger(w) || w < 16 || w > 8000) throw new Error('"width" must be an integer from 16 to 8000.');
+        const img = rasterize((env.data as { content: string }).content, w, background === undefined ? "#ffffff" : String(background));
+        return { ok: true, text: JSON.stringify({ ...env, command, data: { format: "png", ...img } }) };
+      } catch (e) {
+        return { ok: false, text: JSON.stringify({ ok: false, command, error: { code: "bad_args", message: `PNG output failed: ${(e as Error).message}` } }) };
+      }
+    },
     batch: async (steps) => wrap(await runLive(["batch", "--live", ...extra], { cwd: opts.cwd, stdin: () => steps.map((s) => JSON.stringify(s)).join("\n") })),
   };
 }
@@ -49,6 +77,12 @@ export function tools() {
     },
   } as never);
   return list;
+}
+
+/** `draw_line` means `draw.line`: map a tool name (or a dotted name) to its command name when one matches. */
+export function normalizeCommand(n: string): string {
+  const cmds = describeCommands();
+  return cmds.find((c) => c.name === n)?.name ?? cmds.find((c) => toolName(c.name) === n)?.name ?? cmds.find((c) => c.name === `draw.${n}`)?.name ?? n;
 }
 
 type Json = Record<string, unknown>;
@@ -83,7 +117,14 @@ export async function handleMessage(msg: Json, target: McpTarget): Promise<Json 
       let r: { text: string; ok: boolean };
       if (name === "batch") {
         if (!Array.isArray(args.steps)) return err(id, -32602, '"steps" must be a list.');
-        r = await target.batch(args.steps as { command: string; args?: Record<string, unknown> }[]);
+        const steps: { command: string; args?: Record<string, unknown> }[] = [];
+        for (const [i, st] of args.steps.entries()) {
+          const o = st as { command?: unknown; args?: unknown } | null;
+          if (typeof o !== "object" || o === null || Array.isArray(o) || typeof o.command !== "string") return err(id, -32602, `Step ${i + 1} must be an object with a "command" string.`);
+          if (o.args !== undefined && (typeof o.args !== "object" || o.args === null || Array.isArray(o.args))) return err(id, -32602, `Step ${i + 1}: "args" must be an object.`);
+          steps.push({ command: normalizeCommand(o.command), args: o.args as Record<string, unknown> | undefined });
+        }
+        r = await target.batch(steps);
       } else {
         const cmd = describeCommands().find((c) => toolName(c.name) === name);
         if (!cmd) return err(id, -32602, `Unknown tool "${name}".`);
