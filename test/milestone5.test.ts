@@ -126,8 +126,9 @@ describe("DXF", () => {
     expect(r.doc.symbols[0].origin).toEqual({ x: 1, y: 1 });
     const t = r.doc.entities.find((e) => e.kind === "text") as Extract<Entity, { kind: "text" }>;
     expect(t.align).toBe("center");
-    // Text height: em size × layer scale out, cap height in the file, em size back in.
-    expect(t.height).toBeCloseTo(3 * S().doc.layers[0].scale, 6);
+    // Text height: em size × layer scale out, cap height in the file; the layer scale comes back too, so the paper size does.
+    expect(r.doc.layers.find((l) => l.id === t.layerId)?.scale).toBe(S().doc.layers[0].scale);
+    expect(t.height).toBeCloseTo(3, 6);
   });
 
   test("imperial drawings are written in inches and read back in mm", () => {

@@ -121,7 +121,7 @@ register({
   name: "render",
   summary: "Draw the drawing so it can be looked at: SVG by default, or PNG with as=png (CLI and MCP only).",
   mutates: false,
-  args: { type: "object", properties: { as: { enum: ["svg", "png"] }, width: { type: "integer", description: "PNG pixels wide." }, scale: { type: "number" }, layout: { type: "string" }, monochrome: { type: "boolean" }, margin: { type: "number" } }, additionalProperties: false },
+  args: { type: "object", properties: { as: { enum: ["svg", "png"] }, width: { type: "integer", description: "PNG pixels wide." }, scale: { type: "number" }, layout: { type: "string" }, monochrome: { type: "boolean" }, margin: { type: "number" }, titleBlock: { type: "boolean", description: "Draw the title block (default on for a layout, off for model space)." } }, additionalProperties: false },
   run: (s, a) => {
     const { as: format, ...rest } = a;
     if (format === undefined || format === "svg") {

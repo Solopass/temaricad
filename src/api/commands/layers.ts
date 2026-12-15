@@ -1,6 +1,8 @@
 // Layers and document settings.
 import type { Layer } from "../../kernel/types";
 import { STANDARDS } from "../../kernel/dimensions";
+import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
+import { titleBlockOf } from "../../state/titleBlock";
 import { removePatch, type Op } from "../../state/ops";
 import { CommandError, layerByRef, register } from "../registry";
 import { newId } from "../session";
@@ -146,8 +148,45 @@ register({
 
 register({
   name: "symbol.list",
-  summary: "Symbol definitions in the drawing.",
+  summary: "Symbols you can place: the drawing's own, then the built-ins (doors, window, north arrow, section mark) marked builtin. `opening` is the wall opening width in mm.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
-  run: (s) => ({ symbols: s.doc.symbols.map((d) => ({ id: d.id, name: d.name, entities: d.entities.length })) }),
+  run: (s) => ({
+    symbols: [
+      ...s.doc.symbols.map((d) => ({ id: d.id, name: d.name, entities: d.entities.length, ...(d.opening ? { opening: d.opening.width } : {}) })),
+      // Built-ins can be placed by id or name without being in the drawing yet.
+      ...BUILTIN_SYMBOLS.filter((b) => !s.doc.symbols.some((d) => d.id === b.id)).map((d) => ({ id: d.id, name: d.name, entities: d.entities.length, builtin: true, ...(d.opening ? { opening: d.opening.width } : {}) })),
+    ],
+  }),
+});
+
+register({
+  name: "doc.titleBlock",
+  summary: "Set the fields of the title block drawn on every sheet and in PDF/SVG exports (only the fields you give change). With no fields, returns the current block.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      drawnBy: { type: "string" },
+      date: { type: "string" },
+      scale: { type: "string", description: "Blank shows the active layer's scale." },
+      sheetNo: { type: "string" },
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const before = s.doc.titleBlock;
+    const cur = titleBlockOf(s.doc);
+    const next = { ...cur };
+    let given = 0;
+    for (const k of ["title", "drawnBy", "date", "scale", "sheetNo"] as const) {
+      if (a[k] === undefined) continue;
+      if (typeof a[k] !== "string") throw new CommandError("bad_args", `"${k}" must be a string.`, { argument: k });
+      next[k] = a[k] as string;
+      given++;
+    }
+    if (given && JSON.stringify(next) !== JSON.stringify(cur)) s.commit({ label: "Title Block", ops: [{ op: "docProps", before: { titleBlock: before }, after: { titleBlock: next } }] });
+    return { titleBlock: given ? next : cur };
+  },
 });

@@ -19,6 +19,7 @@ register({
       layout: { type: "string" },
       monochrome: { type: "boolean" },
       margin: { type: "number" },
+      titleBlock: { type: "boolean", description: "Draw the title block (default on for a layout, off for model space)." },
     },
     additionalProperties: false,
   },
