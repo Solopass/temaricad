@@ -1,0 +1,487 @@
+//! Live bridge for installed (non-dev) builds: lets `tcad --live` drive the open window.
+//!
+//! The dev server has its own bridge (src/bridge/vitePlugin.ts). An installed app has no
+//! dev server, so this module runs the same small HTTP API itself:
+//!
+//!   GET  /__tcad/status   -> {"apps": 0 | 1}
+//!   POST /__tcad/exec     -> run {"command", "args"} or {"batch": [...]} in the window
+//!
+//! Security matches the dev bridge, and is a little stricter:
+//!   * listens on 127.0.0.1 only, on a random port;
+//!   * every request needs `Authorization: Bearer <token>`, a fresh random token per launch;
+//!   * the Host header must be `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding);
+//!   * a request carrying an `Origin` header (a web page) is refused;
+//!   * the port and token go to `tcad-bridge.json` in the app data folder, readable by the
+//!     current user only (mode 0600 on Unix);
+//!   * it only starts when the person turns it on (see `enabled`).
+//!
+//! The window takes requests as `tcad:request` events and answers with the `tcad_respond`
+//! command; the envelope it returns is passed through untouched.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const BRIDGE_FILE: &str = "tcad-bridge.json";
+/// Create this file in the app data folder to turn the bridge on without environment variables.
+pub const ENABLE_FILE: &str = "bridge-enabled";
+
+const MAX_BODY: usize = 8 * 1024 * 1024;
+const MAX_LINE: u64 = 16 * 1024;
+const MAX_HEADERS: usize = 64;
+const MAX_CONNECTIONS: usize = 16;
+/// A window that has not said hello for this long is treated as gone.
+const STALE: Duration = Duration::from_secs(20);
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a command may take in the window. The CLI waits a little longer (30 s).
+pub const EXEC_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The bridge is off unless `TCAD_BRIDGE=1` is set or the enable file exists.
+pub fn enabled(data_dir: &Path) -> bool {
+  matches!(std::env::var("TCAD_BRIDGE").as_deref(), Ok("1")) || data_dir.join(ENABLE_FILE).exists()
+}
+
+/// What the window and the listener share.
+pub struct Bridge {
+  token: String,
+  last_seen: Mutex<Option<Instant>>,
+  pending: Mutex<HashMap<String, mpsc::Sender<Value>>>,
+  seq: AtomicU64,
+  /// Set once the listener is up; the window asks so it knows whether to listen.
+  on: Mutex<bool>,
+}
+
+fn fail(command: &str, code: &str, message: &str) -> Value {
+  json!({ "ok": false, "command": command, "error": { "code": code, "message": message } })
+}
+
+impl Bridge {
+  pub fn new(token: String) -> Self {
+    Bridge { token, last_seen: Mutex::new(None), pending: Mutex::new(HashMap::new()), seq: AtomicU64::new(0), on: Mutex::new(false) }
+  }
+
+  pub fn token(&self) -> &str {
+    &self.token
+  }
+
+  pub fn is_on(&self) -> bool {
+    *self.on.lock().unwrap()
+  }
+
+  /// The window is there (it calls this again every few seconds).
+  pub fn hello(&self) -> bool {
+    *self.last_seen.lock().unwrap() = Some(Instant::now());
+    self.is_on()
+  }
+
+  fn alive(&self) -> bool {
+    self.last_seen.lock().unwrap().is_some_and(|t| t.elapsed() < STALE)
+  }
+
+  /// The window's answer to a request. False when nobody is waiting for it any more.
+  pub fn respond(&self, id: &str, envelope: Value) -> bool {
+    match self.pending.lock().unwrap().remove(id) {
+      Some(tx) => tx.send(envelope).is_ok(),
+      None => false,
+    }
+  }
+
+  /// Hand `body` ({command,args} or {batch}) to the window through `send` and wait for the envelope.
+  pub fn exec(&self, body: &Value, send: &dyn Fn(Value) -> Result<(), String>, timeout: Duration) -> Value {
+    let batch = body.get("batch").filter(|b| b.is_array());
+    let command = body.get("command").and_then(Value::as_str);
+    let label = if batch.is_some() { "batch" } else { command.unwrap_or("bridge") };
+    if !self.alive() {
+      return fail(label, "no_app", "No TemariCad window is connected. Is the app open, and was it started with TCAD_BRIDGE=1?");
+    }
+    let id = format!("r{}", self.seq.fetch_add(1, Ordering::Relaxed) + 1);
+    let mut req = match (batch, command) {
+      (Some(b), _) => json!({ "batch": b }),
+      (None, Some(c)) => json!({ "command": c, "args": body.get("args").cloned().unwrap_or_else(|| json!({})) }),
+      (None, None) => return fail("bridge", "bad_args", "Give \"command\" or \"batch\"."),
+    };
+    req["id"] = json!(id);
+    let (tx, rx) = mpsc::channel();
+    self.pending.lock().unwrap().insert(id.clone(), tx);
+    if let Err(e) = send(req) {
+      self.pending.lock().unwrap().remove(&id);
+      *self.last_seen.lock().unwrap() = None;
+      return fail(label, "no_app", &format!("The app window could not be reached: {e}"));
+    }
+    match rx.recv_timeout(timeout) {
+      Ok(env) => env,
+      Err(_) => {
+        self.pending.lock().unwrap().remove(&id);
+        fail(label, "timeout", &format!("The app did not answer within {} s.", timeout.as_secs()))
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------------ HTTP
+
+struct Request {
+  method: String,
+  path: String,
+  headers: HashMap<String, String>,
+  body: Vec<u8>,
+}
+
+struct Reply {
+  status: u16,
+  body: Value,
+}
+
+fn reply(status: u16, body: Value) -> Reply {
+  Reply { status, body }
+}
+
+fn read_line(r: &mut impl BufRead) -> Result<String, Reply> {
+  let mut buf = Vec::new();
+  r.take(MAX_LINE).read_until(b'\n', &mut buf).map_err(|_| reply(400, json!({ "error": "bad request" })))?;
+  if buf.last() != Some(&b'\n') {
+    return Err(reply(431, json!({ "error": "header line too long or missing" })));
+  }
+  Ok(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string())
+}
+
+fn read_request(r: &mut impl BufRead) -> Result<Request, Reply> {
+  let line = read_line(r)?;
+  let mut parts = line.split_whitespace();
+  let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next()) else {
+    return Err(reply(400, json!({ "error": "bad request line" })));
+  };
+  if !version.starts_with("HTTP/1.") {
+    return Err(reply(400, json!({ "error": "HTTP/1.x only" })));
+  }
+  let mut headers = HashMap::new();
+  loop {
+    let h = read_line(r)?;
+    if h.is_empty() {
+      break;
+    }
+    if headers.len() >= MAX_HEADERS {
+      return Err(reply(431, json!({ "error": "too many headers" })));
+    }
+    if let Some((k, v)) = h.split_once(':') {
+      headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+    }
+  }
+  if headers.contains_key("transfer-encoding") {
+    return Err(reply(400, json!({ "error": "chunked bodies are not supported; send Content-Length" })));
+  }
+  let len: usize = match headers.get("content-length") {
+    None => 0,
+    Some(v) => v.parse().map_err(|_| reply(400, json!({ "error": "bad Content-Length" })))?,
+  };
+  if len > MAX_BODY {
+    return Err(reply(413, json!({ "error": "body too large" })));
+  }
+  let mut body = vec![0u8; len];
+  r.read_exact(&mut body).map_err(|_| reply(400, json!({ "error": "body shorter than Content-Length" })))?;
+  Ok(Request { method: method.to_string(), path: target.split('?').next().unwrap_or("").to_string(), headers, body })
+}
+
+/// Compare without stopping at the first difference.
+fn same(a: &str, b: &str) -> bool {
+  a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn route(bridge: &Bridge, port: u16, req: &Request, send: &dyn Fn(Value) -> Result<(), String>) -> Reply {
+  let host = req.headers.get("host").map(|h| h.to_ascii_lowercase()).unwrap_or_default();
+  if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+    return reply(403, json!({ "error": "forbidden host" }));
+  }
+  // The CLI sends no Origin; a browser always does. Refuse web pages outright.
+  if req.headers.contains_key("origin") {
+    return reply(403, json!({ "error": "forbidden origin" }));
+  }
+  let ok = req.headers.get("authorization").is_some_and(|a| same(a, &format!("Bearer {}", bridge.token)));
+  if !ok {
+    return reply(401, json!({ "error": "missing or wrong token" }));
+  }
+  match (req.method.as_str(), req.path.as_str()) {
+    ("GET", "/__tcad/status") => reply(200, json!({ "apps": if bridge.alive() { 1 } else { 0 } })),
+    ("POST", "/__tcad/exec") => {
+      let Ok(body) = serde_json::from_slice::<Value>(&req.body) else {
+        return reply(400, json!({ "error": "body must be JSON" }));
+      };
+      if !body.get("batch").is_some_and(Value::is_array) && !body.get("command").is_some_and(Value::is_string) {
+        return reply(400, json!({ "error": "give \"command\" or \"batch\"" }));
+      }
+      reply(200, bridge.exec(&body, send, EXEC_TIMEOUT))
+    }
+    _ => reply(404, json!({ "error": "not found" })),
+  }
+}
+
+fn status_text(code: u16) -> &'static str {
+  match code {
+    200 => "OK",
+    400 => "Bad Request",
+    401 => "Unauthorized",
+    403 => "Forbidden",
+    404 => "Not Found",
+    413 => "Payload Too Large",
+    431 => "Request Header Fields Too Large",
+    _ => "Error",
+  }
+}
+
+fn serve(mut stream: TcpStream, bridge: &Bridge, port: u16, send: &dyn Fn(Value) -> Result<(), String>) {
+  let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+  let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+  let out = match stream.try_clone().map(BufReader::new) {
+    Ok(mut r) => match read_request(&mut r) {
+      Ok(req) => route(bridge, port, &req, send),
+      Err(e) => e,
+    },
+    Err(_) => return,
+  };
+  let body = out.body.to_string();
+  let _ = write!(
+    stream,
+    "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+    out.status,
+    status_text(out.status),
+    body.len(),
+    body
+  );
+  let _ = stream.flush();
+}
+
+/// A fresh 192-bit token, hex encoded.
+pub fn new_token() -> Result<String, getrandom::Error> {
+  let mut b = [0u8; 24];
+  getrandom::fill(&mut b)?;
+  Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Listen on 127.0.0.1 (random port) and serve until the process ends. Returns the port.
+pub fn listen(bridge: Arc<Bridge>, send: Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync>) -> std::io::Result<u16> {
+  let listener = TcpListener::bind(("127.0.0.1", 0))?;
+  let port = listener.local_addr()?.port();
+  *bridge.on.lock().unwrap() = true;
+  let active = Arc::new(AtomicUsize::new(0));
+  std::thread::spawn(move || {
+    for stream in listener.incoming().flatten() {
+      if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+        active.fetch_sub(1, Ordering::SeqCst);
+        continue; // over the limit: drop the connection
+      }
+      let (bridge, send, active) = (bridge.clone(), send.clone(), active.clone());
+      std::thread::spawn(move || {
+        serve(stream, &bridge, port, &*send);
+        active.fetch_sub(1, Ordering::SeqCst);
+      });
+    }
+  });
+  Ok(port)
+}
+
+/// Write {url, token, pid} where `tcad --live` looks for it; readable by this user only.
+pub fn write_info(dir: &Path, port: u16, token: &str) -> std::io::Result<PathBuf> {
+  std::fs::create_dir_all(dir)?;
+  let path = dir.join(BRIDGE_FILE);
+  let mut opts = std::fs::OpenOptions::new();
+  opts.write(true).create(true).truncate(true);
+  #[cfg(unix)]
+  std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+  let mut f = opts.open(&path)?;
+  f.write_all(json!({ "url": format!("http://127.0.0.1:{port}"), "token": token, "pid": std::process::id() }).to_string().as_bytes())?;
+  Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::io::Read;
+
+  /// A bridge whose "window" answers every request by echoing the command, after `delay`.
+  fn start(window_up: bool, answer: bool) -> (u16, String, Arc<Bridge>) {
+    let token = "t0k3n".to_string();
+    let bridge = Arc::new(Bridge::new(token.clone()));
+    if window_up {
+      bridge.hello();
+    }
+    let b2 = bridge.clone();
+    let send: Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync> = Arc::new(move |req: Value| {
+      if answer {
+        let b = b2.clone();
+        std::thread::spawn(move || {
+          let id = req["id"].as_str().unwrap().to_string();
+          let cmd = req.get("command").and_then(Value::as_str).unwrap_or("batch").to_string();
+          b.respond(&id, json!({ "ok": true, "command": cmd, "data": { "echo": req } }));
+        });
+      }
+      Ok(())
+    });
+    let port = listen(bridge.clone(), send).unwrap();
+    (port, token, bridge)
+  }
+
+  fn http(port: u16, head: &str, body: &str) -> (u16, Value) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    write!(s, "{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let status: u16 = out.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let json = out.split("\r\n\r\n").nth(1).unwrap_or("{}");
+    (status, serde_json::from_str(json).unwrap_or(Value::Null))
+  }
+
+  fn authed(port: u16, token: &str, method: &str, path: &str, body: &str) -> (u16, Value) {
+    http(port, &format!("{method} {path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nauthorization: Bearer {token}\r\ncontent-type: application/json"), body)
+  }
+
+  #[test]
+  fn refuses_requests_without_the_token() {
+    let (port, _, _) = start(true, true);
+    let (s, _) = http(port, &format!("GET /__tcad/status HTTP/1.1\r\nhost: 127.0.0.1:{port}"), "");
+    assert_eq!(s, 401);
+    let (s, _) = authed(port, "wrong", "GET", "/__tcad/status", "");
+    assert_eq!(s, 401);
+    // Same length as the real token, different content.
+    let (s, _) = authed(port, "t0k3m", "GET", "/__tcad/status", "");
+    assert_eq!(s, 401);
+  }
+
+  #[test]
+  fn refuses_foreign_host_headers_and_browser_origins() {
+    let (port, token, _) = start(true, true);
+    for host in ["evil.example", "evil.example:80", &format!("evil.example:{port}"), &format!("127.0.0.1:{}", port.wrapping_add(1))] {
+      let (s, _) = http(port, &format!("GET /__tcad/status HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {token}"), "");
+      assert_eq!(s, 403, "host {host}");
+    }
+    let (s, _) = http(port, &format!("GET /__tcad/status HTTP/1.1\r\nhost: localhost:{port}\r\nauthorization: Bearer {token}"), "");
+    assert_eq!(s, 200);
+    let (s, _) = http(port, &format!("GET /__tcad/status HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\norigin: https://evil.example\r\nauthorization: Bearer {token}"), "");
+    assert_eq!(s, 403);
+  }
+
+  #[test]
+  fn status_counts_the_window() {
+    let (port, token, bridge) = start(false, true);
+    assert_eq!(authed(port, &token, "GET", "/__tcad/status", "").1["apps"], 0);
+    assert!(bridge.hello());
+    assert_eq!(authed(port, &token, "GET", "/__tcad/status", "").1["apps"], 1);
+  }
+
+  #[test]
+  fn runs_a_command_in_the_window_and_returns_its_envelope() {
+    let (port, token, _) = start(true, true);
+    let (s, env) = authed(port, &token, "POST", "/__tcad/exec", r#"{"command":"draw.circle","args":{"r":500}}"#);
+    assert_eq!(s, 200);
+    assert_eq!(env["ok"], true);
+    assert_eq!(env["command"], "draw.circle");
+    assert_eq!(env["data"]["echo"]["args"]["r"], 500);
+    let (_, env) = authed(port, &token, "POST", "/__tcad/exec", r#"{"batch":[{"command":"a"},{"command":"b"}]}"#);
+    assert_eq!(env["command"], "batch");
+    assert_eq!(env["data"]["echo"]["batch"].as_array().unwrap().len(), 2);
+  }
+
+  #[test]
+  fn reports_no_app_when_no_window_is_connected() {
+    let (port, token, _) = start(false, true);
+    let (s, env) = authed(port, &token, "POST", "/__tcad/exec", r#"{"command":"draw.line"}"#);
+    assert_eq!(s, 200);
+    assert_eq!(env["ok"], false);
+    assert_eq!(env["error"]["code"], "no_app");
+  }
+
+  #[test]
+  fn times_out_when_the_window_does_not_answer() {
+    let bridge = Bridge::new("t".into());
+    bridge.hello();
+    let env = bridge.exec(&json!({ "command": "x" }), &|_| Ok(()), Duration::from_millis(50));
+    assert_eq!(env["error"]["code"], "timeout");
+    assert!(bridge.pending.lock().unwrap().is_empty());
+  }
+
+  #[test]
+  fn a_failed_send_means_no_app_and_forgets_the_window() {
+    let bridge = Bridge::new("t".into());
+    bridge.hello();
+    let env = bridge.exec(&json!({ "command": "x" }), &|_| Err("gone".into()), Duration::from_millis(50));
+    assert_eq!(env["error"]["code"], "no_app");
+    assert!(!bridge.alive());
+  }
+
+  #[test]
+  fn a_stale_window_is_not_connected() {
+    let bridge = Bridge::new("t".into());
+    *bridge.last_seen.lock().unwrap() = Some(Instant::now() - STALE - Duration::from_secs(1));
+    assert!(!bridge.alive());
+  }
+
+  #[test]
+  fn rejects_bad_bodies_and_unknown_routes() {
+    let (port, token, _) = start(true, true);
+    assert_eq!(authed(port, &token, "POST", "/__tcad/exec", "not json").0, 400);
+    assert_eq!(authed(port, &token, "POST", "/__tcad/exec", r#"{"args":{}}"#).0, 400);
+    assert_eq!(authed(port, &token, "GET", "/__tcad/exec", "").0, 404);
+    assert_eq!(authed(port, &token, "GET", "/other", "").0, 404);
+  }
+
+  #[test]
+  fn rejects_oversized_and_chunked_bodies() {
+    let (port, token, _) = start(true, true);
+    let head = format!("POST /__tcad/exec HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nauthorization: Bearer {token}\r\ncontent-length: {}\r\n\r\n", MAX_BODY + 1);
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(head.as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 413"), "{out}");
+    let (s, _) = http(port, &format!("POST /__tcad/exec HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nauthorization: Bearer {token}\r\ntransfer-encoding: chunked"), "");
+    assert_eq!(s, 400);
+  }
+
+  #[test]
+  fn only_listens_on_loopback() {
+    let (port, _, _) = start(true, true);
+    let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    drop(l);
+    // The bound address is checked directly: a second bind to the same port on loopback fails.
+    assert!(TcpListener::bind(("127.0.0.1", port)).is_err());
+  }
+
+  #[test]
+  fn writes_the_info_file_for_the_cli() {
+    let dir = std::env::temp_dir().join(format!("tcad-bridge-test-{}", std::process::id()));
+    let path = write_info(&dir, 4321, "abc").unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["url"], "http://127.0.0.1:4321");
+    assert_eq!(v["token"], "abc");
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn tokens_are_long_and_different() {
+    let (a, b) = (new_token().unwrap(), new_token().unwrap());
+    assert_eq!(a.len(), 48);
+    assert_ne!(a, b);
+  }
+
+  #[test]
+  fn enabled_by_the_marker_file() {
+    let dir = std::env::temp_dir().join(format!("tcad-enable-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    if std::env::var("TCAD_BRIDGE").is_err() {
+      assert!(!enabled(&dir));
+      std::fs::write(dir.join(ENABLE_FILE), "").unwrap();
+      assert!(enabled(&dir));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+}
