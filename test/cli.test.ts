@@ -116,6 +116,22 @@ describe("tcad file mode", () => {
     expect(existsSync(f("h.svg"))).toBe(true);
   });
 
+  test("PNG export and render --as png", () => {
+    const out = f("h.png");
+    const r = run(["export.png", f("h.tcad"), "--width", "400", "--out", out]);
+    expect(r.code).toBe(0);
+    expect(json(r).data).toMatchObject({ format: "png", width: 400, file: out });
+    const bytes = readFileSync(out);
+    expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(bytes.readUInt32BE(16)).toBe(400); // IHDR width
+    expect(run(["render", f("h.tcad"), "--as", "png", "--width", "200", "--out", f("r.png")]).code).toBe(0);
+    expect(readFileSync(f("r.png")).readUInt32BE(16)).toBe(200);
+    expect(run(["export.png", f("h.tcad"), "--width", "5"]).code).toBe(1);
+    expect(run(["render", f("h.tcad"), "--as", "gif"]).code).toBe(1);
+    run(["new", f("empty.tcad")]);
+    expect(json(run(["export.png", f("empty.tcad")])).error.code).toBe("no_result");
+  });
+
   test("a CLI session through the spawned process works the same", () => {
     const p = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "doc.info", f("h.tcad")]);
     expect(p.exitCode).toBe(0);

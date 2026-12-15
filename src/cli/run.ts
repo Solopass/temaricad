@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
 import { Session, newDocument } from "../api/session";
 import { describeCommands, execute, getCommand, type Changed, type Envelope } from "../api/commands";
+import "../api/commands/png"; // CLI only: needs the native rasteriser
 
 export interface CliResult {
   code: number;
