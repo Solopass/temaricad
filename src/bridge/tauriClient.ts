@@ -20,7 +20,7 @@ export async function startTauriBridge(): Promise<(() => void) | undefined> {
     try {
       envelope = handleRequest(req);
     } catch (e) {
-      envelope = { ok: false, command: req.command ?? "batch", error: { code: "bad_args", message: `Unexpected error: ${(e as Error).message}` } };
+      envelope = { ok: false, command: req.command ?? "batch", error: { code: "internal", message: `Unexpected error: ${(e as Error).message}` } };
     }
     void invoke("tcad_respond", { id: req.id, envelope });
   });
