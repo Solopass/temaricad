@@ -25,10 +25,10 @@ export interface CliIo {
   stdin?: () => string;
 }
 
-const RESERVED = new Set(["dry-run", "out", "args", "save-as", "format", "force", "help"]);
-const BOOLEAN_RESERVED = new Set(["dry-run", "force", "help"]);
+const RESERVED = new Set(["dry-run", "out", "args", "save-as", "format", "force", "help", "live", "bridge"]);
+const BOOLEAN_RESERVED = new Set(["dry-run", "force", "help", "live"]);
 
-interface Parsed {
+export interface Parsed {
   positionals: string[];
   flags: Record<string, unknown>;
   reserved: Record<string, string | boolean>;
@@ -44,7 +44,7 @@ function value(raw: string): unknown {
   }
 }
 
-function parseArgv(argv: string[]): Parsed {
+export function parseArgv(argv: string[]): Parsed {
   const out: Parsed = { positionals: [], flags: {}, reserved: {} };
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
@@ -67,14 +67,14 @@ function parseArgv(argv: string[]): Parsed {
   return out;
 }
 
-const emptyChange = (): Changed => ({ added: 0, removed: 0, replaced: 0 });
+export const emptyChange = (): Changed => ({ added: 0, removed: 0, replaced: 0 });
 
-function fail(command: string, code: string, message: string, exit: number, details?: unknown): CliResult {
+export function fail(command: string, code: string, message: string, exit: number, details?: unknown): CliResult {
   const env: Envelope = { ok: false, command, error: { code: code as never, message, ...(details === undefined ? {} : { details }) } };
   return { code: exit, stdout: JSON.stringify(env) + "\n", stderr: `${message}\n` };
 }
 
-function render(env: Envelope, format: unknown, exit: number): CliResult {
+export function render(env: Envelope, format: unknown, exit: number): CliResult {
   if (format === "text") {
     const lines = env.ok ? [`ok ${env.command}`, JSON.stringify(env.data, null, 2), `changed: +${env.changed.added} -${env.changed.removed} ~${env.changed.replaced}`] : [`error ${env.error.code}: ${env.error.message}`];
     return { code: exit, stdout: lines.join("\n") + "\n", stderr: "" };
@@ -234,7 +234,58 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
 }
 
 /** `line` means `draw.line` when no command has that exact name. */
-function resolveName(n: string): string {
+export function resolveName(n: string): string {
   if (getCommand(n)) return n;
   return getCommand(`draw.${n}`) ? `draw.${n}` : n;
+}
+
+/** `tcad <command> --live [--args JSON] [--flag value ...]`, or `tcad batch --live` with JSON Lines on stdin. */
+export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {}): Promise<CliResult> {
+  const { findBridge, bridgeExec, BridgeError } = await import("./live");
+  const p = parseArgv(argv);
+  const [name, ...rest] = p.positionals;
+  const format = p.reserved.format;
+  if (!name) return fail("tcad", "bad_args", "Usage: tcad <command> --live [options]", 2);
+  let info;
+  try {
+    info = findBridge(io.cwd ?? process.cwd(), typeof p.reserved.bridge === "string" ? p.reserved.bridge : undefined);
+  } catch (e) {
+    return fail(name, "no_app", (e as Error).message, 3);
+  }
+  try {
+    let env: Envelope;
+    if (name === "batch") {
+      const lines = (io.stdin ? io.stdin() : readFileSync(0, "utf8")).split("\n").map((l) => l.trim()).filter(Boolean);
+      const batch: { command: string; args: Record<string, unknown> }[] = [];
+      for (const [i, line] of lines.entries()) {
+        try {
+          const o = JSON.parse(line) as { command?: unknown; args?: unknown };
+          if (typeof o.command !== "string") throw new Error('missing "command"');
+          batch.push({ command: resolveName(o.command), args: (o.args as Record<string, unknown>) ?? {} });
+        } catch (e) {
+          return fail("batch", "bad_args", `Line ${i + 1} is not a command: ${(e as Error).message}`, 2, { line: i + 1 });
+        }
+      }
+      env = await bridgeExec(info, { batch });
+    } else {
+      if (rest.length) return fail(name, "bad_args", `Unexpected argument "${rest[0]}". Flags look like --name value; in live mode there is no file.`, 2);
+      const args: Record<string, unknown> = { ...p.flags };
+      if (typeof p.reserved.args === "string") {
+        try {
+          Object.assign(args, JSON.parse(p.reserved.args));
+        } catch {
+          return fail(name, "bad_args", "--args must be a JSON object.", 2);
+        }
+      }
+      env = await bridgeExec(info, { command: resolveName(name), args });
+      const spilled = spill(env, p.reserved.out);
+      if (spilled.error) return spilled.error;
+      env = spilled.env;
+    }
+    const exit = env.ok ? 0 : env.error.code === "unknown_command" ? 2 : env.error.code === "no_app" || env.error.code === "timeout" ? 3 : 1;
+    return render(env, format, exit);
+  } catch (e) {
+    if (e instanceof BridgeError) return fail(name, "no_app", e.message, 3);
+    throw e;
+  }
 }

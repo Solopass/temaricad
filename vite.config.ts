@@ -1,9 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { tcadBridge } from "./src/bridge/vitePlugin";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), tcadBridge()],
   // Relative asset URLs: the same build works at any path — GitHub Pages
   // (https://<user>.github.io/temaricad/) and inside the Tauri app.
   base: "./",

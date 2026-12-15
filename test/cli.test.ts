@@ -156,6 +156,13 @@ describe("registry: modify, layers, history", () => {
     expect(execute(new Session(newDocument()), "undo")).toMatchObject({ ok: false, error: { code: "no_result" } });
   });
 
+  test("undoing back to an empty history works", () => {
+    const s = new Session(newDocument());
+    execute(s, "draw.line", { from: [0, 0], to: [1, 1] });
+    expect(execute(s, "undo")).toMatchObject({ ok: true, changed: { added: 0, removed: 0, replaced: 0 } });
+    expect(s.state.undoStack.length).toBe(0);
+  });
+
   test("locked entities refuse edits until unlocked", () => {
     const s = fresh();
     execute(s, "lock", { ids: "r" });
