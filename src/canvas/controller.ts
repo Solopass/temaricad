@@ -40,6 +40,11 @@ import {
 
 const PICK_PX = 8;
 
+/** True while a modal dialog or overlay is open (canvas shortcuts must stand down). */
+export function modalOpen(doc: Document = document): boolean {
+  return !!doc.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal-overlay');
+}
+
 export class ViewportController {
   cam: Camera = { cx: 0, cy: 0, zoom: 1, width: 1, height: 1 };
   private tool: Tool;
@@ -97,6 +102,8 @@ export class ViewportController {
     over.addEventListener("dblclick", this.onDbl);
     over.addEventListener("wheel", this.onWheel, { passive: false });
     over.addEventListener("contextmenu", this.onContext);
+    window.addEventListener("blur", this.onBlur);
+    over.addEventListener("pointercancel", this.onCancel);
     window.addEventListener("keydown", this.onKey);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("temaricad:fit", this.onFit);
@@ -118,6 +125,8 @@ export class ViewportController {
     o.removeEventListener("dblclick", this.onDbl);
     o.removeEventListener("wheel", this.onWheel);
     o.removeEventListener("contextmenu", this.onContext);
+    window.removeEventListener("blur", this.onBlur);
+    o.removeEventListener("pointercancel", this.onCancel);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("temaricad:fit", this.onFit);
@@ -164,6 +173,12 @@ export class ViewportController {
   typedPoint(p: Vec2) {
     this.tool.typed(p);
     this.mark("overlay");
+  }
+
+  private isFreehand(): boolean {
+    const { tool, methods } = useToolStore.getState();
+    if (tool === "select") return false;
+    return !!methodDef(tool, methods[tool]).freehand;
   }
 
   toolBusy() {
@@ -476,10 +491,10 @@ export class ViewportController {
     }
     // Freehand needs every sample; everything else snaps once per frame.
     const coalesced = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [];
-    if (coalesced.length > 1 && this.tool.busy()) {
+    if (coalesced.length > 1 && this.tool.busy() && this.isFreehand()) {
       for (const c of coalesced) {
         const placed = this.modelAt({ x: c.clientX - r.left, y: c.clientY - r.top });
-        if (placed.inViewport) this.tool.move({ p: placed.p, raw: placed.p, screen: { x: c.clientX - r.left, y: c.clientY - r.top }, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey });
+        if (placed.inViewport) this.tool.move({ p: placed.p, raw: placed.p, screen: { x: c.clientX - r.left, y: c.clientY - r.top }, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey });
       }
     }
     this.mark("overlay");
@@ -610,9 +625,20 @@ export class ViewportController {
     this.mark("grid", "static", "overlay");
   };
 
+  private resetDrags() {
+    this.spaceDown = false;
+    this.panning = null;
+    this.vpDrag = null;
+    this.vpLive = null;
+    this.mark("overlay");
+  }
+  private onBlur = () => this.resetDrags();
+  private onCancel = () => this.resetDrags();
+
   private onKey = (ev: KeyboardEvent) => {
     const t = ev.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (modalOpen()) return;
     if (ev.key === "Escape" && this.zoomWin) {
       this.zoomWin = null;
       this.over.style.cursor = "";

@@ -2,6 +2,14 @@
 import { useEffect, useState } from "react";
 import { settle, useDialogStore, type DialogRequest } from "../state/dialogs";
 
+/** Decide what a global key does in a dialog: "ok" for Enter (not on a focused button or in the prompt field), else null. */
+export function shouldHandleDialogKey(key: string, kind: string, targetTag?: string): "ok" | null {
+  if (key !== "Enter") return null;
+  if (kind === "prompt") return null;
+  if (targetTag === "BUTTON") return null;
+  return "ok";
+}
+
 function Box({ req }: { req: DialogRequest }) {
   const [text, setText] = useState(req.kind === "prompt" ? req.initial : "");
   const cancel = () => settle(req.id, req.kind === "prompt" ? null : false);
@@ -9,13 +17,14 @@ function Box({ req }: { req: DialogRequest }) {
 
   // Enter and Escape work even when no field has focus (confirm and message boxes).
   useEffect(() => {
-    if (req.kind === "prompt") return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Enter") {
+      if (shouldHandleDialogKey(e.key, req.kind, (e.target as HTMLElement | null)?.tagName) === "ok") {
         e.preventDefault();
+        e.stopPropagation();
         ok();
       } else if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         cancel();
       }
     };

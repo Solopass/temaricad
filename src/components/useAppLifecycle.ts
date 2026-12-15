@@ -1,6 +1,6 @@
 // App-wide file housekeeping: window title, autosave + recovery, close
 // protection, and the File shortcuts (Ctrl/⌘ N, O, S, Shift+S, P).
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { forgetFileHandle } from "../state/fileCommands";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
@@ -12,6 +12,7 @@ import { askConfirm, showMessage } from "../state/dialogs";
 const AUTOSAVE_MS = 30_000;
 
 export function useAppLifecycle() {
+  const recoveryChecked = useRef(false);
   // Title: "Plan.tcad • — TemariCad" while unsaved.
   useEffect(() => {
     const update = () => {
@@ -25,6 +26,9 @@ export function useAppLifecycle() {
 
   // Offer to restore an autosaved drawing on start.
   useEffect(() => {
+    // React StrictMode runs effects twice in dev; only queue one recovery dialog.
+    if (recoveryChecked.current) return;
+    recoveryChecked.current = true;
     void (async () => {
       const r = await readRecovery();
       if (!r) return;
@@ -50,12 +54,13 @@ export function useAppLifecycle() {
     let warned = false;
     const t = setInterval(() => {
       const s = useDocumentStore.getState();
-      const top = s.undoStack.at(-1) ?? null;
-      if (!s.isDirty() || top === last) return;
-      last = top;
+      const version = s.version;
+      if (!s.isDirty() || version === last) return;
       void writeRecovery({ savedAt: new Date().toISOString(), fileName: s.fileName, text: serializeDocument(s.doc) }).then((ok) => {
-        if (ok) warned = false;
-        else if (!warned) {
+        if (ok) {
+          warned = false;
+          last = version;
+        } else if (!warned) {
           warned = true;
           postNotice("This drawing is too large to keep a recovery copy in the browser. Save it to a file.", "error");
         }
