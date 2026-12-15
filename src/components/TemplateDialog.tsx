@@ -1,7 +1,9 @@
 import { TEMPLATES } from "../state/templates";
+import { useEscape } from "./useEscape";
 import { startFromTemplate } from "../state/fileCommands";
 
 export function TemplateDialog({ onClose }: { onClose(): void }) {
+  useEscape(onClose);
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-16" onPointerDown={onClose}>
       <div className="mac-frame p-[3px]" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label="New from template">

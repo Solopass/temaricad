@@ -1,5 +1,6 @@
 // Context bar under the menus: the active tool's Methods plus the settings
 // that Method uses (width, sides, radius, angle).
+import { useEffect } from "react";
 import { toolDef } from "../tools/defs";
 import { useToolStore } from "../state/useToolStore";
 import { LengthField } from "./LengthField";
@@ -28,6 +29,11 @@ function symbolChoices(): [string, string][] {
   return [...own, ...BUILTIN_SYMBOLS.filter((b) => !seen.has(b.id))].map((s) => [s.id, s.name]);
 }
 
+/** The symbol to show: the setting, or the first available one when it names a deleted symbol. */
+export function effectiveSymbolId(id: string, choices: [string, string][]): string {
+  return choices.some(([v]) => v === id) ? id : (choices[0]?.[0] ?? id);
+}
+
 export function MethodsBar() {
   useDocumentStore((s) => s.doc.symbols); // re-render when symbols change
   const tool = useToolStore((s) => s.tool);
@@ -36,6 +42,10 @@ export function MethodsBar() {
   const setMethod = useToolStore((s) => s.setMethod);
   const set = useToolStore((s) => s.setSetting);
   const def = toolDef(tool);
+  const symbolId = effectiveSymbolId(settings.symbolId, symbolChoices());
+  useEffect(() => {
+    if (symbolId !== settings.symbolId) set("symbolId", symbolId);
+  }, [symbolId, settings.symbolId, set]);
 
   return (
     <div className="flex h-[28px] items-center gap-2 border-b border-black bg-white px-2">
@@ -150,7 +160,7 @@ export function MethodsBar() {
           <>
             <Choice
               label="Symbol"
-              value={settings.symbolId}
+              value={symbolId}
               options={[...symbolChoices()]}
               onChange={(v) => set("symbolId", v)}
             />
