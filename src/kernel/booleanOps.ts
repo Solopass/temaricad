@@ -26,11 +26,18 @@ import { type Vec2, TAU, add, angleInSweep, angleOf, cross, dist, dot, normAngle
 function splineStandIn(e: Extract<Entity, { kind: "spline" }>): Entity | null {
   const prim = splinePrim(e);
   if (!prim || prim.pts.length < 2) return null;
-  const span = Math.max(...prim.pts.map((p) => Math.hypot(p.x, p.y)), 1);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of prim.pts) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  const span = Math.max(maxX - minX, maxY - minY, 1);
   let pts = simplifyPolyline(prim.pts, Math.max(0.05, span * 1e-4));
   if (e.closed && pts.length > 2 && dist(pts[0], pts[pts.length - 1]) < 1e-6) pts = pts.slice(0, -1);
   if (pts.length < 2) return null;
-  return { id: e.id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), kind: "polyline", points: pts, closed: !!e.closed };
+  return { id: e.id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.groups ? { groups: e.groups } : {}), ...(e.locked ? { locked: true } : {}), kind: "polyline", points: pts, closed: !!e.closed };
 }
 
 function backToSpline(e: Entity): Entity {
@@ -50,7 +57,7 @@ export interface EditResult {
 }
 
 const none = (): EditResult => ({ replace: [], remove: [], add: [] });
-const base = (e: Entity) => ({ layerId: e.layerId, style: e.style });
+const base = (e: Entity) => ({ layerId: e.layerId, style: e.style, groups: e.groups, locked: e.locked });
 
 // ---------------------------------------------------------------- cuts
 
@@ -258,7 +265,12 @@ function tangentAt(seg: PathSeg, p: Vec2): Vec2 {
 export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id): EditResult | null {
   if (!(d > 0)) return null;
   const id = newId();
-  const add1 = (x: Entity | null) => (x ? { replace: [], remove: [], add: [x] } : null);
+  // An offset copy is a new object: it does not join the source's groups or inherit its lock.
+  const add1 = (x: Entity | null) => {
+    if (!x) return null;
+    const { groups: _g, locked: _l, ...rest } = x;
+    return { replace: [], remove: [], add: [rest as Entity] };
+  };
   switch (e.kind) {
     case "line": {
       const n = perp(normalize(sub(e.b, e.a)));

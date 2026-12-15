@@ -398,6 +398,16 @@ export function entityBBox(e: Entity, ctx?: PrimContext): BBox | null {
     const b = emptyBox();
     for (const p of e.points) grow(b, p);
     grow(b, e.linePoint);
+    // Text above the line, outside radius text and angular arcs come from the dimension builder.
+    if (ctx?.dimPrims) {
+      for (const p of ctx.dimPrims(e)) {
+        const pb = primBBox(p);
+        if (pb) {
+          grow(b, { x: pb.minX, y: pb.minY });
+          grow(b, { x: pb.maxX, y: pb.maxY });
+        }
+      }
+    }
     out = b.minX <= b.maxX ? b : null;
   }
   if (e.kind === "wall" && ctx?.wallPrims?.get(e.id)?.entity === e) {
@@ -563,6 +573,39 @@ export function splinePrim(a: SplineDef | Vec2[], mode?: "bspline" | "interpolat
     pts.push(ev(u));
   }
   return { t: "curve", ev, u0: 0, u1: nseg, closed: isClosed, pts, params };
+}
+
+/**
+ * Flatten consecutive prims into one point walk, orienting each piece to the walk direction
+ * (a clockwise bulge arc is stored counter-clockwise, running b → a).
+ */
+export function flattenWalk(prims: Prim[], tol: number): Vec2[] {
+  const out: Vec2[] = [];
+  const flat = prims.map((p) => flattenPrim(p, tol).pts);
+  for (let i = 0; i < flat.length; i++) {
+    let f = flat[i];
+    if (f.length < 2) {
+      out.push(...f);
+      continue;
+    }
+    const first = f[0];
+    const last = f[f.length - 1];
+    let reverse = false;
+    if (out.length) {
+      const cur = out[out.length - 1];
+      reverse = dist(last, cur) < dist(first, cur) - 1e-12;
+    } else if (i + 1 < flat.length && flat[i + 1].length >= 2) {
+      const n = flat[i + 1];
+      const nf = n[0];
+      const nl = n[n.length - 1];
+      const fwd = Math.min(dist(last, nf), dist(last, nl));
+      const bwd = Math.min(dist(first, nf), dist(first, nl));
+      reverse = bwd < fwd - 1e-12;
+    }
+    if (reverse) f = f.slice().reverse();
+    out.push(...f);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- entities → prims

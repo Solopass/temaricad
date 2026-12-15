@@ -42,7 +42,9 @@ export const near = (a: Vec2, b: Vec2, eps = EPS): boolean => dist(a, b) <= eps;
 /** Normalize an angle into [0, 2π). */
 export function normAngle(a: number): number {
   const r = a % TAU;
-  return r < 0 ? r + TAU : r;
+  if (r >= 0) return r;
+  const w = r + TAU;
+  return w >= TAU ? 0 : w;
 }
 
 /** True if angle `theta` lies on the CCW sweep that starts at `start` and spans `sweep` (> 0) radians. */

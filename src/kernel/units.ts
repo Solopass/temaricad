@@ -169,13 +169,16 @@ class Parser {
 export function parseLength(text: string, system: UnitSystem = "mm"): number {
   const def = MM_PER[DEFAULT_UNIT[system]];
   const v = new Parser(text.trim(), def).parse();
-  return v.len ? v.v : v.v * def;
+  const out = v.len ? v.v : v.v * def;
+  if (!Number.isFinite(out)) throw new ParseError("Number out of range");
+  return out;
 }
 
 /** Parse a plain number expression (no units), e.g. "360/7". */
 export function parseNumber(text: string): number {
   const v = new Parser(text.trim(), 1).parse();
   if (v.len) throw new ParseError("Units are not allowed here");
+  if (!Number.isFinite(v.v)) throw new ParseError("Number out of range");
   return v.v;
 }
 
