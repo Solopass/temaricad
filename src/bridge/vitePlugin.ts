@@ -6,7 +6,7 @@
 // rides Vite's own websocket (custom events). `tauri dev` loads this same dev
 // server, so the desktop app is covered too.
 import { randomBytes } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
@@ -22,6 +22,8 @@ export interface BridgeInfo {
 
 const MAX_BODY = 8 * 1024 * 1024;
 
+class BodyTooLarge extends Error {}
+
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -29,8 +31,7 @@ function readBody(req: IncomingMessage): Promise<string> {
     req.on("data", (c: Buffer) => {
       size += c.length;
       if (size > MAX_BODY) {
-        reject(new Error("body too large"));
-        req.destroy();
+        if (size - c.length <= MAX_BODY) reject(new BodyTooLarge());
       } else chunks.push(c);
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
@@ -95,7 +96,11 @@ export function tcadBridge(opts: { relay?: Relay } = {}): Plugin {
             const parsed: unknown = JSON.parse(await readBody(req));
             if (!isObj(parsed)) return send(res, 400, { error: "body must be a JSON object" });
             body = parsed;
-          } catch {
+          } catch (err) {
+            if (err instanceof BodyTooLarge) {
+              res.setHeader("connection", "close");
+              return send(res, 413, { error: "body too large" });
+            }
             return send(res, 400, { error: "body must be JSON" });
           }
           const batch = Array.isArray(body.batch) ? (body.batch as { command: string; args?: Record<string, unknown> }[]) : undefined;
@@ -118,7 +123,8 @@ export function tcadBridge(opts: { relay?: Relay } = {}): Plugin {
       else server.httpServer?.once("listening", write);
       const cleanup = () => {
         try {
-          rmSync(file, { force: true });
+          const cur = JSON.parse(readFileSync(file, "utf8")) as { pid?: number };
+          if (cur.pid === process.pid) rmSync(file, { force: true });
         } catch {
           /* already gone */
         }

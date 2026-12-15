@@ -427,7 +427,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           g(c + 10, X(p.y));
           g(c + 20, 0);
         };
-        if (e.textOverride) g(1, e.textOverride);
+        if (e.textOverride) g(1, e.textOverride.replace(/\r\n|\r|\n/g, "\\P"));
         g(70, code);
         if (e.dimType === "aligned") {
           g(100, "AcDbAlignedDimension");
@@ -455,7 +455,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1000, `dim=${e.dimType}`);
         g(1000, `pts=${e.points.map((p) => `${fmt(X(p.x))},${fmt(X(p.y))}`).join(";")}`);
         g(1000, `lp=${fmt(X(e.linePoint.x))},${fmt(X(e.linePoint.y))}`);
-        if (e.textOverride !== undefined) g(1000, `text=${e.textOverride}`);
+        if (e.textOverride !== undefined) g(1000, `text=${escText(e.textOverride)}`);
         if (e.textShift) g(1000, `shift=${fmt(X(e.textShift.x))},${fmt(X(e.textShift.y))}`);
         return;
       }
@@ -612,13 +612,22 @@ class Rec {
  * Outer boundary path of a HATCH, read strictly after the path count (group 91) so the
  * elevation point (10/20/30) and the trailing seed points (after 98) are never vertices.
  */
-function hatchBoundary(rec: Rec): { x: number; y: number }[] {
+function hatchBoundary(rec: Rec): { x: number; y: number }[][] {
   const it = rec.items;
-  let i = it.findIndex(([c]) => c === 91);
-  if (i < 0) return [];
-  i++;
-  while (i < it.length && it[i][0] !== 92) i++;
-  if (i >= it.length) return [];
+  const start = it.findIndex(([c]) => c === 91);
+  if (start < 0) return [];
+  const loops: { x: number; y: number }[][] = [];
+  for (let k = start + 1; k < it.length; k++) {
+    if (it[k][0] === 98) break;
+    if (it[k][0] !== 92) continue;
+    const pts = hatchLoop(it, k);
+    if (pts.length >= 3) loops.push(pts);
+  }
+  return loops;
+}
+
+/** One boundary path of a HATCH, starting at its group 92 (path type flags) at index `i`. */
+function hatchLoop(it: [number, string][], i: number): { x: number; y: number }[] {
   const flags = parseInt(it[i][1], 10) || 0;
   i++;
   const pts: { x: number; y: number }[] = [];
@@ -669,6 +678,10 @@ function hatchBoundary(rec: Rec): { x: number; y: number }[] {
   return pts;
 }
 
+/** Keep dimension text on one DXF line: backslash, CR and LF are escaped in XDATA. */
+const escText = (t: string) => t.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
+const unescText = (t: string) => t.replace(/\\([\\rn])/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : "\\"));
+
 /** A DIMENSION written by another program, from the standard group codes. */
 function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) => { x: number; y: number }, f: boolean) {
   const has = (code: number) => rec.items.some(([c]) => c === code);
@@ -678,7 +691,7 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
   }
   const type = rec.num(70) & 7;
   const ang = rec.num(50);
-  const text = has(1) ? rec.str(1) : undefined;
+  const text = has(1) ? rec.str(1).replace(/\\P/g, "\n") : undefined;
   const linePoint = P(rec.num(10), rec.num(20), f);
   const p1 = P(rec.num(13), rec.num(23), f);
   const p2 = P(rec.num(14), rec.num(24), f);
@@ -1000,9 +1013,11 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
           if (prev && !prev.style?.fill) prev.style = { ...prev.style, fill };
           return;
         }
-        const boundary = hatchBoundary(rec);
-        if (boundary.length >= 3) {
-          out.push({ ...base, kind: "polygon", points: boundary.map((q) => P(q.x, q.y, f)), style: { ...base.style, fill } });
+        const loops = hatchBoundary(rec);
+        if (loops.length) {
+          const rings = loops.map((l) => l.map((q) => P(q.x, q.y, f)));
+          if (rings.length > 1) out.push({ ...base, kind: "polyline", points: rings[0], closed: true, holes: rings.slice(1), style: { ...base.style, fill } });
+          else out.push({ ...base, kind: "polygon", points: rings[0], style: { ...base.style, fill } });
           return;
         }
         counts[rec.type]--;
@@ -1025,7 +1040,8 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         if (known && points.length) {
           const lp = tags.find((t) => t.startsWith("lp="))?.slice(3) ?? "0,0";
           const [lx, ly] = lp.split(",").map(Number);
-          const text = tags.find((t) => t.startsWith("text="))?.slice(5);
+          const rawText = tags.find((t) => t.startsWith("text="))?.slice(5);
+          const text = rawText === undefined ? undefined : unescText(rawText);
           const shift = tags.find((t) => t.startsWith("shift="))?.slice(6);
           let textShift: { x: number; y: number } | undefined;
           if (shift) {

@@ -32,7 +32,7 @@ const fail = (command: string, code: "no_app" | "timeout", message: string): Env
 
 export class Relay {
   private apps = new Map<string, AppEntry>();
-  private pending = new Map<string, { resolve(e: Envelope): void; app: string; timer: ReturnType<typeof setTimeout> }>();
+  private pending = new Map<string, { resolve(e: Envelope): void; app: string; label: string; timer: ReturnType<typeof setTimeout> }>();
   private seq = 0;
   private timeoutMs: number;
   private staleMs: number;
@@ -56,7 +56,7 @@ export class Relay {
       if (p.app !== appId) continue;
       clearTimeout(p.timer);
       this.pending.delete(id);
-      p.resolve(fail("bridge", "no_app", "The app window closed before it answered."));
+      p.resolve(fail(p.label, "no_app", "The app window closed before it answered."));
     }
   }
 
@@ -93,7 +93,7 @@ export class Relay {
         this.pending.delete(id);
         resolve(fail(label, "timeout", `The app did not answer within ${Math.round(this.timeoutMs / 1000)} s.`));
       }, this.timeoutMs);
-      this.pending.set(id, { resolve, app: appId, timer });
+      this.pending.set(id, { resolve, app: appId, label, timer });
       try {
         app.send({ ...req, id });
       } catch {
