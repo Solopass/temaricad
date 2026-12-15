@@ -158,10 +158,21 @@ export function layerByRef(session: SessionLike, ref: unknown): Layer {
   return l;
 }
 
+/** Throws a `locked` error when the layer is locked or frozen: nothing may be created, changed or moved there. */
+export function assertLayerWritable(layer: Layer): void {
+  if (layer.locked || layer.frozen) {
+    throw new CommandError("locked", `Layer "${layer.name}" is ${layer.locked ? "locked" : "frozen"}.`, { layer: layer.id });
+  }
+}
+
 /** Entities for these ids; refuses locked ones, which the UI never lets you edit either. */
 export function editableEntities(session: SessionLike, ids: unknown, name = "ids"): Entity[] {
   const ents = idsArg(ids, name).map((id) => entityById(session, id));
-  const locked = ents.filter((e) => e.locked || session.doc.layers.find((l) => l.id === e.layerId)?.locked);
+  const layerBlocked = (e: Entity) => {
+    const l = session.doc.layers.find((x) => x.id === e.layerId);
+    return !!l && !!(l.locked || l.frozen);
+  };
+  const locked = ents.filter((e) => e.locked || layerBlocked(e));
   if (locked.length) throw new CommandError("locked", `Locked: ${locked.map((e) => e.id).join(", ")}.`, { ids: locked.map((e) => e.id) });
   return ents;
 }

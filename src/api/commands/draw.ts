@@ -3,7 +3,7 @@ import type { Entity, Id, StyleRef } from "../../kernel/types";
 import { regularPolygon } from "../../kernel/construct";
 import { entityBBox, isUnbounded } from "../../kernel/prims";
 import { addPatch } from "../../state/ops";
-import { CommandError, angleArg, lengthArg, lengthOut, pointArg, register, type Command } from "../registry";
+import { CommandError, angleArg, assertLayerWritable, lengthArg, lengthOut, pointArg, register, type Command } from "../registry";
 import { newId, type SessionLike } from "../session";
 
 const POINT = { description: "[x, y], \"x,y\" or {x, y}; each coordinate is mm or unit text." };
@@ -17,7 +17,7 @@ const COMMON = {
 function layerFor(session: SessionLike, a: Record<string, unknown>): Id {
   const l = a.layer === undefined ? session.doc.layers.find((x) => x.id === session.doc.activeLayerId) : session.doc.layers.find((x) => x.id === a.layer || x.name === a.layer);
   if (!l) throw new CommandError("not_found", `No layer "${String(a.layer)}".`, { layer: a.layer });
-  if (l.locked) throw new CommandError("locked", `Layer "${l.name}" is locked.`, { layer: l.id });
+  assertLayerWritable(l);
   return l.id;
 }
 
@@ -27,6 +27,13 @@ function styleArg(a: Record<string, unknown>): { style?: StyleRef } {
   return { style: a.style as StyleRef };
 }
 
+/** An optional entity id: a non-empty string, or a generated one when omitted. */
+export function idArg(v: unknown): Id {
+  if (v === undefined) return newId();
+  if (typeof v !== "string" || !v) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
+  return v;
+}
+
 function positive(v: number, name: string): number {
   if (!(v > 0)) throw new CommandError("bad_args", `"${name}" must be greater than zero.`, { argument: name });
   return v;
@@ -34,7 +41,7 @@ function positive(v: number, name: string): number {
 
 /** Add one entity as one undo step and describe it. */
 function create(session: SessionLike, label: string, a: Record<string, unknown>, build: (base: { id: Id; layerId: Id } & { style?: StyleRef }) => Entity) {
-  const id = a.id === undefined ? newId() : String(a.id);
+  const id = idArg(a.id);
   if (session.doc.entities.some((e) => e.id === id)) throw new CommandError("bad_args", `An entity with id "${id}" already exists.`, { id });
   const entity = build({ id, layerId: layerFor(session, a), ...styleArg(a) });
   session.commit(addPatch(session.doc, label, [entity]));
@@ -81,6 +88,7 @@ draw(
   (s, a, b) => {
     const u = units(s);
     const cornerRadius = a.cornerRadius === undefined ? 0 : lengthArg(a.cornerRadius, u, "cornerRadius");
+    if (cornerRadius < 0) throw new CommandError("bad_args", '"cornerRadius" cannot be negative.', { argument: "cornerRadius" });
     if (a.from !== undefined || a.to !== undefined) {
       if (a.from === undefined || a.to === undefined) throw new CommandError("bad_args", 'Give both "from" and "to".');
       const p = pointArg(a.from, u, "from");
@@ -180,12 +188,13 @@ register({
   run(session, a) {
     const raw = a.entity as Record<string, unknown> | null;
     if (!raw || typeof raw !== "object" || typeof raw.kind !== "string") throw new CommandError("bad_args", '"entity" must be an object with a "kind".', { argument: "entity" });
+    if (raw.id !== undefined && (typeof raw.id !== "string" || !raw.id)) throw new CommandError("bad_args", 'Entity "id" must be a non-empty string.', { argument: "id" });
     const id = typeof raw.id === "string" ? raw.id : newId();
     if (session.doc.entities.some((e) => e.id === id)) throw new CommandError("bad_args", `An entity with id "${id}" already exists.`, { id });
     const layerId = typeof raw.layerId === "string" ? raw.layerId : session.doc.activeLayerId;
     const layer = session.doc.layers.find((l) => l.id === layerId);
     if (!layer) throw new CommandError("not_found", `No layer "${layerId}".`, { layer: layerId });
-    if (layer.locked) throw new CommandError("locked", `Layer "${layer.name}" is locked.`, { layer: layerId });
+    assertLayerWritable(layer);
     const entity = { ...raw, id, layerId } as unknown as Entity;
     let b: ReturnType<typeof entityBBox> = null;
     try {

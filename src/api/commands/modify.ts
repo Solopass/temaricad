@@ -4,7 +4,7 @@ import { mirrorAcross, rotateAbout, scaleAbout, transformEntity } from "../../ke
 import { translation, type Transform2D } from "../../kernel/transform";
 import { addPatch, removePatch, replacePatch } from "../../state/ops";
 import { copyEntities } from "../../state/arrange";
-import { CommandError, angleArg, editableEntities, entityById, idsArg, layerByRef, pointArg, register } from "../registry";
+import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
 
 const IDS = { description: "An entity id or a list of ids." };
@@ -33,7 +33,7 @@ transformCmd("rotate", "Rotate entities about a point (counter-clockwise degrees
   rotateAbout(pointArg(a.about, s.doc.units, "about"), angleArg(a.deg, "deg")),
 );
 transformCmd("scale", "Scale entities about a point.", "Scale", { about: POINT, factor: { type: "number", exclusiveMinimum: 0 } }, ["about", "factor"], (s, a) => {
-  if (typeof a.factor !== "number" || !(a.factor > 0)) throw new CommandError("bad_args", '"factor" must be a number greater than zero.', { argument: "factor" });
+  if (typeof a.factor !== "number" || !Number.isFinite(a.factor) || !(a.factor > 0)) throw new CommandError("bad_args", '"factor" must be a number greater than zero.', { argument: "factor" });
   return scaleAbout(pointArg(a.about, s.doc.units, "about"), a.factor);
 });
 transformCmd("mirror", "Mirror entities across the line through two points.", "Mirror", { from: POINT, to: POINT }, ["from", "to"], (s, a) => {
@@ -81,8 +81,11 @@ register({
     // Unlocking has to reach entities that are locked, so look them up directly.
     const want = a.locked !== false;
     const ents = idsArg(a.ids, "ids").map((id) => entityById(s, id));
-    const onLockedLayer = ents.filter((e) => s.doc.layers.find((l) => l.id === e.layerId)?.locked);
-    if (onLockedLayer.length) throw new CommandError("locked", `On a locked layer: ${onLockedLayer.map((e) => e.id).join(", ")}.`, { ids: onLockedLayer.map((e) => e.id) });
+    const onLockedLayer = ents.filter((e) => {
+      const l = s.doc.layers.find((x) => x.id === e.layerId);
+      return !!l && !!(l.locked || l.frozen);
+    });
+    if (onLockedLayer.length) throw new CommandError("locked", `On a locked or frozen layer: ${onLockedLayer.map((e) => e.id).join(", ")}.`, { ids: onLockedLayer.map((e) => e.id) });
     const pairs = ents
       .filter((e) => !!e.locked !== want)
       .map((e) => {
@@ -109,6 +112,10 @@ register({
     const ents = editableEntities(s, a.ids);
     const keys = ["penWeight", "dash", "color", "fill"] as const;
     if (!keys.some((k) => a[k] !== undefined)) throw new CommandError("bad_args", "Give at least one of penWeight, dash, color, fill.");
+    if (a.penWeight !== undefined && a.penWeight !== null && (typeof a.penWeight !== "number" || !Number.isFinite(a.penWeight) || !(a.penWeight > 0))) throw new CommandError("bad_args", '"penWeight" must be a finite number greater than zero.', { argument: "penWeight" });
+    for (const k of ["dash", "color", "fill"] as const) {
+      if (a[k] !== undefined && a[k] !== null && typeof a[k] !== "string") throw new CommandError("bad_args", `"${k}" must be a string.`, { argument: k });
+    }
     const pairs = ents.map((e) => {
       const style: Record<string, unknown> = { ...(e.style ?? {}) };
       for (const k of keys) {
@@ -133,7 +140,7 @@ register({
   run(s, a) {
     const ents = editableEntities(s, a.ids);
     const layer: Layer = layerByRef(s, a.layer);
-    if (layer.locked) throw new CommandError("locked", `Layer "${layer.name}" is locked.`, { layer: layer.id });
+    assertLayerWritable(layer);
     const pairs = ents.filter((e) => e.layerId !== layer.id).map((e) => [e, { ...e, layerId: layer.id } as Entity] as [Entity, Entity]);
     if (pairs.length) s.commit(replacePatch("Move to Layer", pairs));
     return { changed: pairs.map(([e]) => e.id) };
