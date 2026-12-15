@@ -2,43 +2,14 @@
 // mutable object kept outside reactive state; `version` bumps on every
 // change so views know to redraw.
 import { create } from "zustand";
-import { DEFAULT_SHEET, DOCUMENT_VERSION, type CadDocument, type DraftingStandard, type Id, type Layer, type SavedView, type UnitSystem } from "../kernel/types";
-import { normalizeSheet } from "./sheetModel";
+import { type CadDocument, type DraftingStandard, type Id, type SavedView, type UnitSystem } from "../kernel/types";
 import { EntityIndex } from "../kernel/spatialIndex";
-import { type Patch, applyOps, invert, syncContext } from "./ops";
-import { withDependents } from "./dependents";
-import { editingSymbol, symbolEditOp } from "./symbolEditOps";
+import { type Patch } from "./ops";
+import { NEVER_SAVED, buildIndex, commitPatch, initialSessionState, isDirtyState, loadDocument, newDocument, newId, redoPatch, undoPatch } from "../api/session";
 
-export function newDocument(): CadDocument {
-  const layer: Layer = { id: "layer-1", name: "Layer 1", visible: true, locked: false, scale: 48 };
-  return {
-    version: DOCUMENT_VERSION,
-    units: "architectural",
-    standard: "ANSI",
-    layers: [layer],
-    activeLayerId: layer.id,
-    entities: [],
-    symbols: [],
-    sheet: DEFAULT_SHEET,
-  };
-}
-
-/** Fresh index with its geometry context (symbols, wall solve, dimension geometry) in place. */
-export function buildIndex(doc: CadDocument): EntityIndex {
-  const index = new EntityIndex([], {});
-  syncContext(doc, index, { symbols: "all", walls: true, dims: true });
-  for (const e of doc.entities) index.upsert(e);
-  return index;
-}
-
-let counter = 0;
-/** Unique, sortable entity id. */
-export const newId = (prefix = "e") => `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`;
-
-const UNDO_LIMIT = 500;
-
-/** Marker for "has never matched any undo state" (a restored, unsaved drawing). */
-export const NEVER_SAVED = Symbol("never-saved");
+// The document, index, undo rules and id generator live in src/api/session.ts
+// so they run without React; they are re-exported here for existing imports.
+export { NEVER_SAVED, buildIndex, newDocument, newId };
 
 export interface DocumentState {
   doc: CadDocument;
@@ -75,82 +46,37 @@ export interface DocumentState {
 }
 
 export const useDocumentStore = create<DocumentState>((set, get) => {
-  const doc = newDocument();
+  const init = initialSessionState();
   return {
-    doc,
-    index: buildIndex(doc),
-    version: 0,
-    selection: new Set(),
-    undoStack: [],
-    redoStack: [],
+    ...init,
     fileName: "Untitled",
     filePath: null,
-    savedTop: null,
 
     markSaved(file) {
       set({ fileName: file.name, filePath: file.path ?? get().filePath, savedTop: get().undoStack.at(-1) ?? null });
     },
 
     isDirty() {
-      const s = get();
-      return (s.undoStack.at(-1) ?? null) !== s.savedTop;
+      return isDirtyState(get());
     },
 
     commit(p) {
-      if (!p.ops.length) return;
-      const s = get();
-      const session = editingSymbol(s.doc);
-      const ops = session
-        ? p.ops.map((o) => (o.op === "add" && !o.entity.bufferOf ? { ...o, entity: { ...o.entity, bufferOf: session.defId, bufferInst: session.instanceId } } : o))
-        : p.ops;
-      // Associated dimensions follow in the same undo step. An in-place symbol
-      // edit writes the definition in that same step, so every instance updates.
-      const full = withDependents(s.doc, { ...p, ops });
-      let next = applyOps(s.doc, s.index, full.ops);
-      let recorded = full.ops;
-      const extra = symbolEditOp(s.doc, next, p.label);
-      if (extra) {
-        next = applyOps(next, s.index, [extra]);
-        recorded = [...full.ops, extra];
-      }
-      const undoStack = [...s.undoStack, { label: p.label, ops: recorded }].slice(-UNDO_LIMIT);
-      set({ doc: next, version: s.version + 1, undoStack, redoStack: [], selection: pruneSelection(s.selection, s.index) });
+      const c = commitPatch(get(), p);
+      if (c.doc) set(c);
     },
 
     undo() {
-      const s = get();
-      const p = s.undoStack[s.undoStack.length - 1];
-      if (!p) return;
-      const next = applyOps(s.doc, s.index, invert(p).ops);
-      set({ doc: next, version: s.version + 1, undoStack: s.undoStack.slice(0, -1), redoStack: [...s.redoStack, p], selection: pruneSelection(s.selection, s.index) });
+      const c = undoPatch(get());
+      if (c.doc) set(c);
     },
 
     redo() {
-      const s = get();
-      const p = s.redoStack[s.redoStack.length - 1];
-      if (!p) return;
-      const next = applyOps(s.doc, s.index, p.ops);
-      set({ doc: next, version: s.version + 1, undoStack: [...s.undoStack, p], redoStack: s.redoStack.slice(0, -1), selection: pruneSelection(s.selection, s.index) });
+      const c = redoPatch(get());
+      if (c.doc) set(c);
     },
 
     load(doc, file = {}) {
-      const next = { ...doc, sheet: normalizeSheet(doc.sheet) };
-      set({
-        doc: next,
-        index: buildIndex(next),
-        version: get().version + 1,
-        undoStack: [],
-        redoStack: [],
-        selection: new Set(),
-        fileName: file.name ?? "Untitled",
-        filePath: file.path ?? null,
-        savedTop: file.dirty ? NEVER_SAVED : null,
-      });
-      try {
-        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") window.dispatchEvent(new Event("temaricad:fit"));
-      } catch {
-        /* no window in tests */
-      }
+      set({ ...loadDocument(get(), doc, file.dirty), fileName: file.name ?? "Untitled", filePath: file.path ?? null });
     },
 
     setSelection(ids) {
@@ -182,13 +108,3 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     },
   };
 });
-
-function pruneSelection(sel: ReadonlySet<Id>, index: EntityIndex): ReadonlySet<Id> {
-  let changed = false;
-  const out = new Set<Id>();
-  for (const id of sel) {
-    if (index.get(id)) out.add(id);
-    else changed = true;
-  }
-  return changed ? out : sel;
-}

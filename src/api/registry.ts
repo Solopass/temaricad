@@ -1,0 +1,150 @@
+// The command registry: every action defined once, with a name, a JSON Schema
+// for its arguments and a handler that runs on a Session. Commands take
+// explicit ids and coordinates, never "the current selection", and each
+// mutating command is one patch, so one undo step. The in-app command line,
+// the CLI and (later) a live bridge and MCP server all call `execute`.
+import type { Entity, Id, UnitSystem } from "../kernel/types";
+import { formatLength, parseAngle, parseLength } from "../kernel/units";
+import type { Vec2 } from "../kernel/vec";
+import type { SessionLike } from "./session";
+
+export type JsonSchema = Record<string, unknown>;
+
+export type ErrorCode = "bad_args" | "not_found" | "locked" | "no_result" | "unknown_command";
+
+export class CommandError extends Error {
+  constructor(
+    public code: ErrorCode,
+    message: string,
+    public details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+export interface Command {
+  name: string;
+  summary: string;
+  /** JSON Schema of the argument object. */
+  args: JsonSchema;
+  mutates: boolean;
+  run(session: SessionLike, args: Record<string, unknown>): unknown;
+}
+
+export interface Changed {
+  added: number;
+  removed: number;
+  replaced: number;
+}
+
+export type Envelope =
+  | { ok: true; command: string; data: unknown; changed: Changed; warnings: string[]; doc: { revision: number } }
+  | { ok: false; command: string; error: { code: ErrorCode; message: string; details?: unknown } };
+
+const commands = new Map<string, Command>();
+
+export function register(cmd: Command) {
+  if (commands.has(cmd.name)) throw new Error(`command ${cmd.name} registered twice`);
+  commands.set(cmd.name, cmd);
+}
+
+export const listCommands = (): Command[] => [...commands.values()].sort((a, b) => a.name.localeCompare(b.name));
+export const getCommand = (name: string): Command | undefined => commands.get(name);
+
+/** Every command with its schema, for `tcad schema` and for generating tool definitions. */
+export function describeCommands() {
+  return listCommands().map(({ name, summary, args, mutates }) => ({ name, summary, args, mutates }));
+}
+
+const emptyChange = (): Changed => ({ added: 0, removed: 0, replaced: 0 });
+
+/** Run one command and wrap the outcome in the standard envelope. Never throws. */
+export function execute(session: SessionLike, name: string, args: Record<string, unknown> = {}): Envelope {
+  const cmd = commands.get(name);
+  if (!cmd) return { ok: false, command: name, error: { code: "unknown_command", message: `No command named "${name}".` } };
+  const before = session.state.undoStack.at(-1);
+  try {
+    checkArgs(cmd, args);
+    const data = cmd.run(session, args);
+    const changed = emptyChange();
+    // A command that commits pushes exactly one patch (an undo step); count its ops.
+    if (session.state.undoStack.at(-1) !== before) {
+      for (const o of session.state.undoStack.at(-1)!.ops) {
+        if (o.op === "add") changed.added++;
+        else if (o.op === "remove") changed.removed++;
+        else if (o.op === "replace") changed.replaced++;
+      }
+    }
+    return { ok: true, command: name, data, changed, warnings: [], doc: { revision: session.state.version } };
+  } catch (e) {
+    if (e instanceof CommandError) return { ok: false, command: name, error: { code: e.code, message: e.message, details: e.details } };
+    throw e;
+  }
+}
+
+function checkArgs(cmd: Command, args: Record<string, unknown>) {
+  const schema = cmd.args as { properties?: Record<string, unknown>; required?: string[] };
+  for (const key of schema.required ?? []) {
+    if (args[key] === undefined) throw new CommandError("bad_args", `Missing argument "${key}".`, { argument: key });
+  }
+  const known = schema.properties ?? {};
+  for (const key of Object.keys(args)) {
+    if (!(key in known)) throw new CommandError("bad_args", `Unknown argument "${key}".`, { argument: key, allowed: Object.keys(known) });
+  }
+}
+
+// ---------------------------------------------------------------- argument parsing
+
+/** A length: a number (mm) or text in the drawing's units, e.g. `12'-6"`, `24 + 3/16`, `3 m`. */
+export function lengthArg(v: unknown, units: UnitSystem, name: string): number {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string") {
+    try {
+      const n = parseLength(v, units);
+      if (Number.isFinite(n)) return n;
+    } catch {
+      /* fall through */
+    }
+  }
+  throw new CommandError("bad_args", `"${name}" must be a length (mm number or unit text), got ${JSON.stringify(v)}.`, { argument: name });
+}
+
+/** A point: [x, y], "x,y" or {x, y}. */
+export function pointArg(v: unknown, units: UnitSystem, name: string): Vec2 {
+  let parts: unknown[] | null = null;
+  if (Array.isArray(v) && v.length === 2) parts = v;
+  else if (typeof v === "string" && v.split(",").length === 2) parts = v.split(",");
+  else if (v && typeof v === "object" && "x" in v && "y" in v) parts = [(v as Vec2).x, (v as Vec2).y];
+  if (!parts) throw new CommandError("bad_args", `"${name}" must be a point: [x, y], "x,y" or {x, y}.`, { argument: name });
+  return { x: lengthArg(parts[0], units, name), y: lengthArg(parts[1], units, name) };
+}
+
+/** An angle in degrees (number or text such as "45°"); returned in radians. */
+export function angleArg(v: unknown, name: string): number {
+  if (typeof v === "number" && Number.isFinite(v)) return (v * Math.PI) / 180;
+  if (typeof v === "string") {
+    try {
+      const a = parseAngle(v);
+      if (Number.isFinite(a)) return a;
+    } catch {
+      /* fall through */
+    }
+  }
+  throw new CommandError("bad_args", `"${name}" must be an angle in degrees.`, { argument: name });
+}
+
+export function idsArg(v: unknown, name: string): Id[] {
+  if (typeof v === "string") return [v];
+  if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v as Id[];
+  throw new CommandError("bad_args", `"${name}" must be an id or a list of ids.`, { argument: name });
+}
+
+/** Look up an entity by id or fail with not_found. */
+export function entityById(session: SessionLike, id: Id): Entity {
+  const e = session.doc.entities.find((x) => x.id === id);
+  if (!e) throw new CommandError("not_found", `No entity with id "${id}".`, { id });
+  return e;
+}
+
+/** Millimetres plus the same length in the drawing's units. */
+export const lengthOut = (mm: number, units: UnitSystem) => ({ mm, text: formatLength(mm, units) });

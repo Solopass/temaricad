@@ -15,6 +15,7 @@ import { titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, saveFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
+import { host } from "../api/host";
 import { postNotice } from "./notices";
 import { storeRecent } from "./recentFiles";
 import { templateById } from "./templates";
@@ -34,7 +35,7 @@ export const forgetFileHandle = () => {
 /** OK to throw away the current drawing? */
 export function confirmDiscard(action = "continue"): boolean {
   if (!store().isDirty()) return true;
-  return window.confirm(`"${store().fileName}" has unsaved changes. Discard them and ${action}?`);
+  return host().confirm(`"${store().fileName}" has unsaved changes. Discard them and ${action}?`);
 }
 
 export function newDrawing() {
