@@ -4,4 +4,5 @@ import "./draw";
 import "./modify";
 import "./layers";
 import "./files";
+import "./edit";
 export * from "../registry";
