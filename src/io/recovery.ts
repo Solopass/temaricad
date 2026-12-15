@@ -17,7 +17,16 @@ async function tauriPaths() {
   return { dir, file: await join(dir, "autosave.tcad"), tmp: await join(dir, "autosave.tmp") };
 }
 
-export async function writeRecovery(r: Recovery): Promise<boolean> {
+let writeChain: Promise<unknown> = Promise.resolve();
+
+/** Autosaves share one temp file, so overlapping writes run one after another. */
+export function writeRecovery(r: Recovery): Promise<boolean> {
+  const next = writeChain.then(() => writeRecoveryNow(r));
+  writeChain = next.catch(() => undefined);
+  return next;
+}
+
+async function writeRecoveryNow(r: Recovery): Promise<boolean> {
   const payload = JSON.stringify(r);
   if (isTauri()) {
     try {

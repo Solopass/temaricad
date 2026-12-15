@@ -103,13 +103,21 @@ function clipPolygon(pts: Vec2[], r: Rect): Vec2[] {
   return input;
 }
 
-function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
+export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
   const r: Rect = { minX: vp.x, minY: vp.y, maxX: vp.x + vp.w, maxY: vp.y + vp.h };
   const out: Mark[] = [];
   const inside = (p: Vec2) => p.x >= r.minX && p.x <= r.maxX && p.y >= r.minY && p.y <= r.maxY;
   for (const m of marks) {
     if (m.t === "stroke") {
-      for (const pts of clipPolyline(m.pts.map((p) => toPaper(vp, p)), r)) out.push({ ...m, pts });
+      const paper = m.pts.map((p) => toPaper(vp, p));
+      if (m.closed && paper.length > 1) paper.push(paper[0]);
+      const pieces = clipPolyline(paper, r);
+      // An unbroken whole ring stays closed; anything cut becomes open pieces.
+      const whole = !!m.closed && pieces.length === 1 && pieces[0].length === paper.length && pieces[0].every((p, i) => Math.abs(p.x - paper[i].x) < 1e-6 && Math.abs(p.y - paper[i].y) < 1e-6);
+      for (const pts of pieces) {
+        if (whole) out.push({ ...m, pts: pts.slice(0, -1), closed: true });
+        else out.push({ ...m, pts, closed: false });
+      }
     } else if (m.t === "fill") {
       const rings = m.rings.map((ring) => clipPolygon(ring.map((p) => toPaper(vp, p)), r)).filter((ring) => ring.length >= 3);
       if (rings.length) out.push({ ...m, rings });
