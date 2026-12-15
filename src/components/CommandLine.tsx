@@ -6,11 +6,48 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { viewportRef } from "../canvas/controller";
 import { runCommand } from "../input/runCommand";
-import { interpretInput, type CommandAction } from "../input/commandLine";
+import { interpretInput, resolveCommand, type CommandAction } from "../input/commandLine";
 import { execute, getCommand } from "../api/commands";
 import { parseCall } from "../api/lineSyntax";
 import { storeSession } from "../state/storeSession";
 import { postNotice } from "../state/notices";
+
+interface RegistryProbe {
+  get: (name: string) => { args?: unknown } | undefined;
+  isAlias: (name: string) => boolean;
+}
+
+const defaultProbe: RegistryProbe = {
+  get: (n) => getCommand(n) as { args?: unknown } | undefined,
+  isAlias: (n) => !!resolveCommand(n),
+};
+
+function schemaInfo(cmd: { args?: unknown }): { accepts: boolean; required: boolean } {
+  const a = (cmd.args ?? {}) as { properties?: Record<string, unknown>; required?: unknown[] };
+  return { accepts: Object.keys(a.properties ?? {}).length > 0, required: (a.required?.length ?? 0) > 0 };
+}
+
+/** Should this typed line go to the registry rather than the interactive command line? */
+export function shouldRunRegistryLine(line: string, probe: RegistryProbe = defaultProbe): boolean {
+  const t = line.trim();
+  if (!t) return false;
+  const first = t.split(/\s+/)[0];
+  if (first.includes(".") || /\S=/.test(t.slice(first.length))) return true;
+  const cmd = probe.get(first);
+  if (!cmd || probe.isAlias(first)) return false;
+  return !schemaInfo(cmd).required;
+}
+
+/** Should Space submit the line (as Enter does)? Not while typing arguments to a registry command. */
+export function shouldSubmitOnSpace(text: string, probe: RegistryProbe = defaultProbe): boolean {
+  if (/[.=]/.test(text)) return false;
+  const first = text.trim().split(/\s+/)[0];
+  if (first && /^[a-z][\w-]*$/i.test(first)) {
+    const cmd = probe.get(first);
+    if (cmd && !probe.isAlias(first) && schemaInfo(cmd).accepts) return false;
+  }
+  return true;
+}
 
 export function CommandLine() {
   const prompt = useCursorStore((s) => s.prompt);
@@ -43,6 +80,7 @@ export function CommandLine() {
 
   /** `name key=value ...` calls into the command registry (the same commands the CLI uses). */
   const runRegistryLine = (line: string): boolean => {
+    if (!shouldRunRegistryLine(line)) return false;
     const call = parseCall(line, (n) => !!getCommand(n));
     if (!call || !getCommand(call.name)) return false;
     const res = execute(storeSession, call.name, call.args);
@@ -114,7 +152,7 @@ export function CommandLine() {
             } else viewportRef.current?.cancelCurrentTool();
             return;
           }
-          if (e.key === " " && !/[.=]/.test(text) && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === " " && shouldSubmitOnSpace(text) && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
             submit(text);
             return;

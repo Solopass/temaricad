@@ -19,7 +19,7 @@ function tokens(text: string): string[] {
       if (escaped) escaped = false;
       else if (ch === "\\") escaped = true;
       else if (ch === quote) quote = "";
-    } else if (ch === '"' && cur.endsWith("=") ) {
+    } else if (ch === '"' && (cur.endsWith("=") || depth > 0)) {
       quote = ch;
       cur += ch;
     } else if (ch === "[" || ch === "{") {
