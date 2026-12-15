@@ -484,7 +484,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
             g(50, (normAngle(p.start) * 180) / Math.PI);
             g(51, (normAngle(p.start + p.sweep) * 180) / Math.PI);
             if (single) note(e);
-          } else if (p.t !== "xline") polyline(e, layer, flattenPrim(p, tol).pts, false, undefined, single ? () => note(e) : undefined);
+          } else if (p.t !== "xline") polyline(e, layer, flattenPrim(p, tol).pts, p.t === "ell" && p.sweep >= TAU - 1e-9, undefined, single ? () => note(e) : undefined);
         }
         emitEndings(e, layer);
         emitHatch(e, layer);
@@ -552,13 +552,15 @@ export function decodeDxf(bytes: Uint8Array): string {
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, Math.min(bytes.length, 4096)));
   const m = /\$ACADVER\s*\r?\n\s*1\s*\r?\n\s*AC(\d{4})/.exec(head);
   const ver = m ? +m[1] : 1009;
+  const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  if (bom) return new TextDecoder("utf-8").decode(bytes.subarray(3));
   return new TextDecoder(ver >= 1021 ? "utf-8" : "windows-1252").decode(bytes);
 }
 
 type Pair = [number, string];
 
 function pairs(text: string): Pair[] {
-  const lines = text.split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF+/, "").split(/\r?\n/);
   const out: Pair[] = [];
   for (let i = 0; i + 1 < lines.length; i += 2) {
     const code = parseInt(lines[i].trim(), 10);
@@ -637,7 +639,7 @@ function hatchBoundary(rec: Rec): { x: number; y: number }[] {
     return pts;
   }
   // Edge path: 93 edge count; each edge has a type (72). Lines and arcs are supported.
-  while (i < it.length && it[i][0] !== 93) i++;
+  while (i < it.length && it[i][0] !== 93 && !stop(it[i][0])) i++;
   const edges = parseInt(it[i]?.[1] ?? "0", 10) || 0;
   i++;
   for (let n = 0; n < edges && i < it.length; n++) {
@@ -671,9 +673,10 @@ function hatchBoundary(rec: Rec): { x: number; y: number }[] {
 function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) => { x: number; y: number }, f: boolean) {
   const has = (code: number) => rec.items.some(([c]) => c === code);
   if (!has(13) || !has(14)) {
-    if ((rec.num(70) & 15) !== 3 && (rec.num(70) & 15) !== 4) return null;
+    const t = rec.num(70) & 7;
+    if (t !== 3 && t !== 4 && t !== 5) return null;
   }
-  const type = rec.num(70) & 15;
+  const type = rec.num(70) & 7;
   const ang = rec.num(50);
   const text = has(1) ? rec.str(1) : undefined;
   const linePoint = P(rec.num(10), rec.num(20), f);
@@ -689,7 +692,12 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
     const edge = q;
     return { ...common, kind: "dimension" as const, dimType: type === 4 ? ("radius" as const) : ("diameter" as const), points: [center, edge], refs: [null, null] };
   }
-  if (type === 2 || type === 5) {
+  if (type === 5) {
+    if (!has(15)) return null;
+    const v = P(rec.num(15), rec.num(25), f);
+    return { kind: "dimension" as const, dimType: "angular" as const, points: [v, p1, v, p2], refs: [null, null, null, null], linePoint, ...(text ? { textOverride: text } : {}) };
+  }
+  if (type === 2) {
     if (!has(15) || !has(16)) return null;
     const p3 = P(rec.num(15), rec.num(25), f);
     const p4 = P(rec.num(16), rec.num(26), f);

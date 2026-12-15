@@ -11,6 +11,7 @@ import { dist, type Vec2 } from "../../kernel/vec";
 import { joinChains } from "../../state/modify";
 import { addPatch, editPatch, removePatch, type Op } from "../../state/ops";
 import { copyEntities } from "../../state/arrange";
+import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { makeSymbolPatch, placeSymbolPatch } from "../../state/symbols";
 import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId, type SessionLike } from "../session";
@@ -310,7 +311,8 @@ function symbolRef(s: SessionLike, ref: unknown) {
   const all = s.doc.symbols;
   const def = all.find((d) => d.id === ref || d.name === ref);
   if (def) return def.id;
-  // Built-ins (doors, windows) are found by id through placeSymbolPatch; check by trying.
+  const builtin = BUILTIN_SYMBOLS.find((d) => d.id === ref || d.name === ref);
+  if (builtin) return builtin.id;
   return String(ref);
 }
 
