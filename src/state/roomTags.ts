@@ -46,6 +46,8 @@ export function roomTagOps(doc: CadDocument, ops: readonly Op[], ctx?: PrimConte
   const shift = new Map<string, Vec2>();
   for (const o of ops) {
     if (o.op !== "replace" || !isRoomTag(o.after) || o.before.kind !== "text") continue;
+    // A transform already carried the seed with the tag; only plain edits (grip drags) shift it here.
+    if (o.transform) continue;
     const dx = o.after.position.x - o.before.position.x;
     const dy = o.after.position.y - o.before.position.y;
     const sameSeed = o.before.room && o.before.room.seed.x === o.after.room.seed.x && o.before.room.seed.y === o.after.room.seed.y;
