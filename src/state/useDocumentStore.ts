@@ -24,6 +24,8 @@ export interface DocumentState {
   undo(): void;
   redo(): void;
   /** Replace the drawing. `dirty` marks it unsaved (e.g. a restored recovery copy). */
+  /** Counts load() calls, so an async save can tell that another drawing replaced its own. */
+  loadSeq: number;
   load(doc: CadDocument, file?: { name?: string; path?: string | null; dirty?: boolean }): void;
   setSelection(ids: Iterable<Id>): void;
   /** File name shown in the title ("Untitled" until saved). */
@@ -51,6 +53,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
   const init = initialSessionState();
   return {
     ...init,
+    loadSeq: 0,
     fileName: "Untitled",
     filePath: null,
 
@@ -78,7 +81,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     },
 
     load(doc, file = {}) {
-      set({ ...loadDocument(get(), doc, file.dirty), fileName: file.name ?? "Untitled", filePath: file.path ?? null });
+      set({ ...loadDocument(get(), doc, file.dirty), loadSeq: get().loadSeq + 1, fileName: file.name ?? "Untitled", filePath: file.path ?? null });
       host().emit("fit");
     },
 
