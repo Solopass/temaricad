@@ -80,9 +80,9 @@ export async function reopenRecent(name: string, text: string): Promise<boolean>
 
 export async function openDrawing() {
   if (!(await confirmDiscard("open another drawing"))) return;
-  const f = await openFile([DRAWING, DXF, { name: "All files", extensions: ["*"] }]);
-  if (!f) return;
   try {
+    const f = await openFile([DRAWING, DXF, { name: "All files", extensions: ["*"] }]);
+    if (!f) return;
     if (/\.dxf$/i.test(f.name)) {
       const r = importDxf(decodeDxf(f.bytes));
       // An imported DXF is a new, unsaved drawing.
@@ -150,7 +150,7 @@ async function exportDxfFileRaw() {
 export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
 async function exportPngFileRaw() {
   const s = store();
-  const off = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
+  const off = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   const real = s.doc.entities.some((e) => e.kind !== "guide" && !off.has(e.layerId));
   let box = real ? plotExtent() : sheetBounds(s.doc);
   const span = Math.max(box.maxX - box.minX, box.maxY - box.minY, 1);
@@ -170,7 +170,7 @@ async function exportPngFileRaw() {
   ctx.fillRect(0, 0, width, height);
   drawEntities(
     ctx,
-    s.doc.entities.filter((e) => e.kind !== "guide"),
+    s.doc.entities.filter((e) => e.kind !== "guide" && !off.has(e.layerId)),
     {
       cam: { cx: (box.minX + box.maxX) / 2, cy: (box.minY + box.maxY) / 2, zoom, width, height },
       theme: CLASSIC,

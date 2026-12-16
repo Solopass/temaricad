@@ -14,7 +14,7 @@ import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { outlineOf } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
-import type { DimensionEntity, LineEnding } from "../kernel/types";
+import type { DimensionEntity, LineEnding, WallEntity } from "../kernel/types";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
 
@@ -95,7 +95,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   let sink = out;
   const g = (code: number, value: string | number) => {
     sink.push(String(code));
-    sink.push(typeof value === "number" ? (isIntCode(code) ? String(Math.round(Number.isFinite(value) ? value : 0)) : fmt(value)) : value);
+    sink.push(typeof value === "number" ? (isIntCode(code) ? String(Math.round(Number.isFinite(value) ? value : 0)) : fmt(value)) : value.replace(/[\r\n]+/g, " "));
   };
   const fmt = (v: number) => {
     if (!Number.isFinite(v)) return "0.0";
@@ -172,7 +172,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     const tags: string[] = [];
     if (Number.isFinite(l.scale) && l.scale > 0 && l.scale !== 1) tags.push(`scale=${fmt(l.scale)}`);
     if (layerNames.get(l.id) !== l.name) tags.push(`name=${escText(l.name)}`);
-    if (l.color && aciToHex(hexToAci(l.color))?.toLowerCase() !== l.color.toLowerCase()) tags.push(`color=${l.color}`);
+    if (l.color && aciToHex(hexToAci(l.color))?.toLowerCase() !== l.color.toLowerCase()) tags.push(`color=${escText(l.color)}`);
     if (tags.length) {
       g(1001, "TEMARICAD");
       for (const t of tags) g(1000, t);
@@ -234,8 +234,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
-    if (e.tags?.length) tags.push(`tags=${e.tags.join(",")}`);
-    if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${e.style.color}`);
+    if (e.tags?.length) tags.push(`tags=${escText(e.tags.join(","))}`);
+    if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${escText(e.style.color)}`);
     if (!tags.length) return;
     g(1001, "TEMARICAD");
     for (const t of tags) g(1000, t);
@@ -349,6 +349,14 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(11, X(px));
         g(21, X(py));
         g(31, 0);
+      }
+      // A room tag is several TEXT lines: the first carries the tag (and the full label), the rest are skipped on import.
+      if (i === 0 && e.kind === "text" && e.room) {
+        const payload = JSON.stringify({ n: String(lines.length), nm: e.room.name, sd: [X(e.room.seed.x), X(e.room.seed.y)], sa: e.room.showArea === false ? 0 : 1, ar: e.room.area, tx: str });
+        g(1001, "TEMARICAD");
+        g(1000, "role=room");
+        g(1000, `n=${lines.length}`);
+        for (let j = 0; j < payload.length; j += 200) g(1000, `room=${payload.slice(j, j + 200)}`);
       }
     });
   };
@@ -525,6 +533,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           j: e.justify,
           o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId, h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0 })),
           ...(e.style ? { st: e.style } : {}),
+          ...(e.assembly ? { as: e.assembly } : {}),
         });
         g(0, "POINT");
         common(e, layer);
@@ -926,7 +935,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
       const json = tags.filter((t) => t.startsWith("wall=")).map((t) => t.slice(5)).join("");
       try {
-        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; h: number; f: number }[]; st?: Entity["style"] };
+        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; h: number; f: number }[]; st?: Entity["style"]; as?: { name: string; layers: unknown[] } };
         if (!rec.flip && Number.isInteger(n) && n >= 0 && w.a.length === 2 && w.b.length === 2 && w.t > 0 && ["center", "left", "right"].includes(w.j)) {
           wallSkip = n;
           out.push({
@@ -939,6 +948,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
             justify: w.j as "center" | "left" | "right",
             ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(o.s && o.s.startsWith("builtin:") ? { symbolId: o.s } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
             ...(w.st ? { style: w.st } : {}),
+            ...(w.as && typeof w.as.name === "string" && Array.isArray(w.as.layers) ? { assembly: w.as as unknown as WallEntity["assembly"] } : {}),
           });
           counts.WALL = (counts.WALL ?? 0) + 1;
           return;
@@ -947,6 +957,36 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         /* a damaged marker: fall back to the plain geometry that follows it */
       }
       return;
+    }
+    if (rec.type === "TEXT" && rec.temari().includes("role=room")) {
+      const tags = rec.temari();
+      try {
+        const r = JSON.parse(tags.filter((t) => t.startsWith("room=")).map((t) => t.slice(5)).join("")) as { nm: string; sd: number[]; sa: number; ar?: number; tx: string };
+        const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
+        if (typeof r.nm === "string" && r.sd?.length === 2 && typeof r.tx === "string" && Number.isInteger(n) && n >= 1) {
+          const h72 = rec.num(72);
+          const f = rec.flip;
+          const anchor = h72 === 1 || h72 === 2 || h72 === 4 ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
+          const lid = layers.find((l) => l.id === layerId)?.scale || 1;
+          wallSkip = n - 1;
+          counts.TEXT = (counts.TEXT ?? 0) + 1;
+          out.push({
+            id: id(),
+            layerId,
+            ...(style(rec) ? { style: style(rec) } : {}),
+            kind: "text",
+            position: anchor,
+            text: r.tx,
+            height: (rec.num(40, 2.5) * k) / 0.72 / lid,
+            rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180,
+            align: h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left",
+            room: { name: r.nm, seed: P(r.sd[0], r.sd[1], f), ...(r.sa ? {} : { showArea: false }), ...(typeof r.ar === "number" ? { area: r.ar } : {}) },
+          });
+          return;
+        }
+      } catch {
+        /* damaged tag: fall through to plain text */
+      }
     }
     if (rec.temari().includes("role=ending")) return;
     const base = { id: id(), layerId, ...(style(rec) ? { style: style(rec) } : {}) };
@@ -1224,7 +1264,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     // Semantic tags ride along as TEMARICAD extended data (`tags=a,b`).
     const t = rec.temari().find((x) => x.startsWith("tags="));
     if (t && entities.length > before) {
-      const list = t.slice(5).split(",").map((x) => x.trim()).filter(Boolean);
+      const list = unescText(t.slice(5)).split(",").map((x) => x.trim()).filter(Boolean);
       if (list.length) for (let i = before; i < entities.length; i++) entities[i] = { ...entities[i], tags: list };
     }
   }
