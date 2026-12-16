@@ -205,7 +205,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(11, X(b.x));
     g(21, X(b.y));
     g(31, 0);
-    if (annotate) note(e);
+    if (annotate || e.tags?.length) note(e);
   };
   const polyline = (e: Entity, layer: string, pts: { x: number; y: number }[], closed: boolean, bulges?: number[], tail?: () => void) => {
     if (pts.length < 2) return;
@@ -233,6 +233,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
+    if (e.tags?.length) tags.push(`tags=${e.tags.join(",")}`);
     if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${e.style.color}`);
     if (!tags.length) return;
     g(1001, "TEMARICAD");
@@ -1200,7 +1201,16 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
   };
 
   const entities: Entity[] = [];
-  for (const rec of records(sections.get("ENTITIES") ?? [])) convert(rec, ensureLayer(rec.str(8, "0")).id, entities, blocks);
+  for (const rec of records(sections.get("ENTITIES") ?? [])) {
+    const before = entities.length;
+    convert(rec, ensureLayer(rec.str(8, "0")).id, entities, blocks);
+    // Semantic tags ride along as TEMARICAD extended data (`tags=a,b`).
+    const t = rec.temari().find((x) => x.startsWith("tags="));
+    if (t && entities.length > before) {
+      const list = t.slice(5).split(",").map((x) => x.trim()).filter(Boolean);
+      if (list.length) for (let i = before; i < entities.length; i++) entities[i] = { ...entities[i], tags: list };
+    }
+  }
 
   // Symbols for every block that an INSERT used (directly or nested).
   const symbols: SymbolDef[] = [];

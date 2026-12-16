@@ -7,6 +7,7 @@ import { findEnclosedRegionWithHoles } from "../../kernel/regionOps";
 import { addPatch } from "../../state/ops";
 import { CommandError, angleArg, assertLayerWritable, lengthArg, lengthOut, pointArg, register, type Command } from "../registry";
 import { newId, type SessionLike } from "../session";
+import { tagsArg } from "./tags";
 
 const POINT = { description: "[x, y], \"x,y\" or {x, y}; each coordinate is mm or unit text." };
 const LENGTH = { description: "mm number or unit text, e.g. 12'-6\"." };
@@ -14,6 +15,7 @@ const COMMON = {
   id: { type: "string", description: "Id to give the new entity (generated when omitted)." },
   layer: { type: "string", description: "Layer id or name (the active layer when omitted)." },
   style: { type: "object", description: "Optional {penWeight, dash, color, fill}." },
+  tags: { type: "array", items: { type: "string" }, description: "Semantic tags for the new entity, e.g. [\"exterior-wall\"]." },
 };
 
 function layerFor(session: SessionLike, a: Record<string, unknown>): Id {
@@ -56,6 +58,10 @@ function create(session: SessionLike, label: string, a: Record<string, unknown>,
   const id = idArg(a.id);
   if (session.doc.entities.some((e) => e.id === id)) throw new CommandError("bad_args", `An entity with id "${id}" already exists.`, { id });
   const entity = build({ id, layerId: layerFor(session, a), ...styleArg(a) });
+  if (a.tags !== undefined) {
+    const tags = tagsArg(a.tags);
+    if (tags.length) entity.tags = tags;
+  }
   session.commit(addPatch(session.doc, label, [entity]));
   const b = entityBBox(entity, session.index.ctx);
   return { created: [id], entities: [{ id, kind: entity.kind, bbox: b ? [b.minX, b.minY, b.maxX, b.maxY] : null }] };
@@ -287,3 +293,43 @@ register({
     return create(s, "Boundary Hatch", { ...a, style: undefined }, (b) => ({ ...b, style, kind: "polyline", points: outer, closed: true, ...(holes.length ? { holes } : {}) }));
   },
 });
+
+draw(
+  "draw.spline",
+  "A spline. `interpolated` (default) passes through the points; `bspline` treats them as control points.",
+  { points: { type: "array", minItems: 2, items: POINT }, mode: { type: "string", enum: ["interpolated", "bspline"] }, closed: { type: "boolean" }, degree: { type: "integer", minimum: 1, maximum: 9 } },
+  ["points"],
+  (s, a, b) => {
+    if (!Array.isArray(a.points) || a.points.length < 2) throw new CommandError("bad_args", '"points" needs at least two points.', { argument: "points" });
+    const pts = a.points.map((p, i) => pointArg(p, units(s), `points[${i}]`));
+    if (a.closed === true && pts.length < 3) throw new CommandError("bad_args", "A closed spline needs at least three points.", { argument: "points" });
+    const mode = a.mode === undefined ? "interpolated" : a.mode;
+    if (mode !== "interpolated" && mode !== "bspline") throw new CommandError("bad_args", '"mode" must be interpolated or bspline.', { argument: "mode" });
+    return { ...b, kind: "spline", points: pts, mode, closed: a.closed === true, ...(typeof a.degree === "number" ? { degree: a.degree } : {}) };
+  },
+);
+
+draw(
+  "draw.guide",
+  "An infinite construction line through `point`, along `angle` (degrees, 0 = +x) or towards `to`. Use `horizontal` or `vertical` as shortcuts.",
+  { point: POINT, angle: { type: "number", description: "Degrees." }, to: POINT, horizontal: { type: "boolean" }, vertical: { type: "boolean" } },
+  ["point"],
+  (s, a, b) => {
+    const point = pointArg(a.point, units(s), "point");
+    const given = [a.angle !== undefined, a.to !== undefined, a.horizontal === true, a.vertical === true].filter(Boolean).length;
+    if (given !== 1) throw new CommandError("bad_args", 'Give exactly one of "angle", "to", "horizontal" or "vertical".');
+    let dir: { x: number; y: number };
+    if (a.to !== undefined) {
+      const q = pointArg(a.to, units(s), "to");
+      const len = Math.hypot(q.x - point.x, q.y - point.y);
+      if (!(len > 0)) throw new CommandError("bad_args", '"to" is the same point as "point".');
+      dir = { x: (q.x - point.x) / len, y: (q.y - point.y) / len };
+    } else if (a.horizontal === true) dir = { x: 1, y: 0 };
+    else if (a.vertical === true) dir = { x: 0, y: 1 };
+    else {
+      const r = angleArg(a.angle, "angle");
+      dir = { x: Math.cos(r), y: Math.sin(r) };
+    }
+    return { ...b, kind: "guide", point, dir };
+  },
+);
