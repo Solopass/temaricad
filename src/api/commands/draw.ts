@@ -38,6 +38,7 @@ function styleArg(a: Record<string, unknown>): { style?: StyleRef } {
   }
   const clean: Record<string, unknown> = { ...st };
   for (const k of ["dash", "color", "fill"]) if (clean[k] === "") delete clean[k];
+  if (clean.fill && !patternById(clean.fill as string)) throw new CommandError("bad_args", `Unknown hatch pattern "${String(clean.fill)}".`, { argument: "style" });
   return { style: clean as StyleRef };
 }
 
@@ -215,6 +216,19 @@ register({
     if (!layer) throw new CommandError("not_found", `No layer "${layerId}".`, { layer: layerId });
     assertLayerWritable(layer);
     const entity = { ...raw, id, layerId } as unknown as Entity;
+    if (raw.style !== undefined) {
+      const style = styleArg({ style: raw.style }).style;
+      if (style && Object.keys(style).length) entity.style = style;
+      else delete entity.style;
+    }
+    if (raw.tags !== undefined) {
+      if (!Array.isArray(raw.tags)) throw new CommandError("bad_args", 'Entity "tags" must be a list of tag names.', { argument: "tags" });
+      const tags = tagsArg(raw.tags, "tags");
+      if (tags.length) entity.tags = tags;
+      else delete entity.tags;
+    }
+    if (raw.groups !== undefined && (!Array.isArray(raw.groups) || raw.groups.some((g) => typeof g !== "string" || !g))) throw new CommandError("bad_args", 'Entity "groups" must be a list of non-empty strings.', { argument: "groups" });
+    if (raw.locked !== undefined && typeof raw.locked !== "boolean") throw new CommandError("bad_args", 'Entity "locked" must be true or false.', { argument: "locked" });
     let b: ReturnType<typeof entityBBox> = null;
     try {
       b = entityBBox(entity, session.index.ctx);

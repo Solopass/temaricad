@@ -17,6 +17,7 @@ export function tagsArg(v: unknown, name = "tags"): string[] {
   const out: string[] = [];
   for (const t of list) {
     if (typeof t !== "string" || !t.trim()) throw new CommandError("bad_args", `"${name}" needs non-empty strings.`, { argument: name });
+    if (/[\r\n]/.test(t)) throw new CommandError("bad_args", `Tag "${t.replace(/[\r\n]+/g, " ")}" contains a line break.`, { argument: name });
     if (t.includes(",")) throw new CommandError("bad_args", `Tag "${t}" contains a comma.`, { argument: name });
     if (!out.includes(t.trim())) out.push(t.trim());
   }

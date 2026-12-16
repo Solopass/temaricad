@@ -170,6 +170,7 @@ export interface Base {
   style?: StyleRef;
   groups?: Id[];
   locked?: boolean;
+  tags?: string[];
 }
 
 /** Rebuild an entity from path segments (dropping slivers). Null if nothing is left. */
@@ -182,6 +183,7 @@ export function segsToEntity(segs: PathSeg[], id: Id, base: Base, closed = false
     ...(base.style ? { style: base.style } : {}),
     ...(base.groups?.length ? { groups: base.groups } : {}),
     ...(base.locked ? { locked: true as const } : {}),
+    ...(base.tags?.length ? { tags: base.tags } : {}),
   };
   if (kept.length === 1) {
     const s = kept[0];
@@ -208,7 +210,7 @@ export function segsToEntity(segs: PathSeg[], id: Id, base: Base, closed = false
 /** The path as one entity (used after offsetting). Polygons stay polygons when they have no arcs. */
 export function pathToEntity(path: Path, id: Id, base: Base, prefer?: Entity["kind"]): Entity | null {
   const e = segsToEntity(path.segs, id, base, path.closed);
-  if (e && prefer === "polygon" && e.kind === "polyline" && !e.bulges && e.closed) return { id, layerId: e.layerId, style: e.style, kind: "polygon", points: e.points };
+  if (e && prefer === "polygon" && e.kind === "polyline" && !e.bulges && e.closed) return { id, layerId: e.layerId, style: e.style, ...(e.groups ? { groups: e.groups } : {}), ...(e.locked ? { locked: true } : {}), ...(e.tags?.length ? { tags: e.tags } : {}), kind: "polygon", points: e.points };
   return e;
 }
 

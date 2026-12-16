@@ -10,6 +10,7 @@ import { entityAreaAndPerimeter } from "../kernel/regionOps";
 import { angleOf, dist } from "../kernel/vec";
 import type { DialogField } from "../components/Dialog";
 import { replacePatch } from "./ops";
+import { canSelect, editableSelected } from "./selection";
 import { useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
@@ -23,9 +24,18 @@ export interface InfoSpec {
 
 const deg = (rad: number) => `${+(((rad * 180) / Math.PI + 360) % 360).toFixed(2)}°`;
 
+/** The entity as it is in the document now, or null when it was deleted, locked or edited while the dialog was open. */
+function liveUnchanged(before: Entity): Entity | null {
+  const { doc } = store();
+  const live = doc.entities.find((x) => x.id === before.id);
+  return live && canSelect(doc, live) && JSON.stringify(live) === JSON.stringify(before) ? live : null;
+}
+
 function commitOne(before: Entity, after: Entity, transform?: Transform2D) {
   if (JSON.stringify(before) === JSON.stringify(after)) return;
-  store().commit(replacePatch("Get Info", [[before, after]], transform ? { transform } : {}));
+  const live = liveUnchanged(before);
+  if (!live) return;
+  store().commit(replacePatch("Get Info", [[live, after]], transform ? { transform } : {}));
 }
 
 function centerOf(ents: Entity[]): { x: number; y: number } | null {
@@ -41,11 +51,17 @@ function centerOf(ents: Entity[]): { x: number; y: number } | null {
 function moveAll(ents: Entity[], from: { x: number; y: number }, to: { x: number; y: number }) {
   const d = { x: to.x - from.x, y: to.y - from.y };
   if (d.x === 0 && d.y === 0) return;
+  const live: Entity[] = [];
+  for (const e of ents) {
+    const l = liveUnchanged(e);
+    if (!l) return;
+    live.push(l);
+  }
   const T = translation(d.x, d.y);
   store().commit(
     replacePatch(
       "Get Info",
-      ents.map((e) => [e, translateEntity(e, d)]),
+      live.map((e) => [e, translateEntity(e, d)]),
       { transform: T },
     ),
   );
@@ -54,7 +70,7 @@ function moveAll(ents: Entity[], from: { x: number; y: number }, to: { x: number
 /** Dialog contents for the current selection, or null when nothing is selected. */
 export function describeSelection(): InfoSpec | null {
   const { doc, selection } = store();
-  const ents = doc.entities.filter((e) => selection.has(e.id));
+  const ents = editableSelected(doc, selection);
   if (!ents.length) return null;
   const units = doc.units;
 

@@ -37,12 +37,12 @@ function splineStandIn(e: Extract<Entity, { kind: "spline" }>): Entity | null {
   let pts = simplifyPolyline(prim.pts, Math.max(0.05, span * 1e-4));
   if (e.closed && pts.length > 2 && dist(pts[0], pts[pts.length - 1]) < 1e-6) pts = pts.slice(0, -1);
   if (pts.length < 2) return null;
-  return { id: e.id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.groups ? { groups: e.groups } : {}), ...(e.locked ? { locked: true } : {}), kind: "polyline", points: pts, closed: !!e.closed };
+  return { id: e.id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.groups ? { groups: e.groups } : {}), ...(e.locked ? { locked: true } : {}), ...(e.tags?.length ? { tags: e.tags } : {}), kind: "polyline", points: pts, closed: !!e.closed };
 }
 
 function backToSpline(e: Entity): Entity {
   if (e.kind !== "polyline" || e.bulges?.some((b) => b !== 0)) return e;
-  return { id: e.id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.groups ? { groups: e.groups } : {}), ...(e.locked ? { locked: true } : {}), kind: "spline", points: e.points, mode: "interpolated", closed: e.closed };
+  return { id: e.id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.groups ? { groups: e.groups } : {}), ...(e.locked ? { locked: true } : {}), ...(e.tags?.length ? { tags: e.tags } : {}), kind: "spline", points: e.points, mode: "interpolated", closed: e.closed };
 }
 
 function mapSpline(r: EditResult): EditResult {
@@ -57,7 +57,7 @@ export interface EditResult {
 }
 
 const none = (): EditResult => ({ replace: [], remove: [], add: [] });
-const base = (e: Entity) => ({ layerId: e.layerId, style: e.style, groups: e.groups, locked: e.locked });
+const base = (e: Entity) => ({ layerId: e.layerId, style: e.style, groups: e.groups, locked: e.locked, tags: e.tags });
 
 // ---------------------------------------------------------------- cuts
 
@@ -318,7 +318,7 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
       }
       if (full && pts.length > 2) pts.pop();
       if (pts.length < 2) return null;
-      return add1({ id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), kind: "spline", points: simplifyPolyline(pts, d * 0.05), mode: "interpolated", closed: full });
+      return add1({ id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.tags?.length ? { tags: e.tags } : {}), kind: "spline", points: simplifyPolyline(pts, d * 0.05), mode: "interpolated", closed: full });
     }
     case "spline": {
       const prim = splinePrim(e);
@@ -341,7 +341,7 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
       }
       const simple = simplifyPolyline(pts, Math.max(0.05, d * 0.05));
       if (simple.length < 2) return null;
-      return add1({ id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), kind: "spline", points: simple, mode: "interpolated", closed: !!e.closed });
+      return add1({ id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.tags?.length ? { tags: e.tags } : {}), kind: "spline", points: simple, mode: "interpolated", closed: !!e.closed });
     }
     case "polyline":
     case "polygon": {

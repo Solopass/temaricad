@@ -1,11 +1,10 @@
 // Planar region operations: area/perimeter, 2D polygon booleans (Union,
 // Subtract, Intersect), and enclosed-region boundary detection for hatching.
 import type { Entity } from "./types";
-import { type PrimContext, entityBBox, flattenPrim, flattenWalk, primsOf } from "./prims";
+import { type PrimContext, bandOffsets, entityBBox, flattenPrim, flattenWalk, primsOf } from "./prims";
 import type { BBox } from "./types";
 import { lineLine } from "./intersections";
 import { outlineOf } from "./hatch";
-import { apply } from "./transform";
 import { type Vec2, dist, sub } from "./vec";
 
 const SNAP = 1e-5;
@@ -75,6 +74,14 @@ export function entityToRing(e: Entity, ctx?: PrimContext, tol = 0.25): Vec2[] |
 
 /** Outline of a closed entity plus any holes cut in it, as rings for the polygon booleans (null if open). */
 export function entityToRings(e: Entity, ctx?: PrimContext, tol = 0.25): Vec2[][] | null {
+  if (e.kind === "wall") {
+    // An opening splits a wall into separate solid pieces: every piece is its own outline.
+    const pieces = (outlineOf(e, ctx) ?? [])
+      .map((r) => cleanRing(r))
+      .filter((r) => r.length >= 3)
+      .map((r) => (ringArea(r) < 0 ? r.reverse() : r));
+    return pieces.length ? pieces : null;
+  }
   const outer = entityToRing(e.kind === "polyline" && e.holes ? { ...e, holes: undefined } : e, ctx, tol);
   if (!outer) return null;
   const holes = e.kind === "polyline" ? (e.holes ?? []).map((h) => cleanRing(h)).filter((h) => h.length >= 3) : [];
@@ -112,6 +119,15 @@ export function entityAreaAndPerimeter(e: Entity, ctx?: PrimContext): { area: nu
   }
   const rings = entityToRings(e, ctx, 0.05);
   if (!rings) return null;
+  if (e.kind === "wall") {
+    let area = 0;
+    let perimeter = 0;
+    for (const r of rings) {
+      area += Math.abs(ringArea(r));
+      perimeter += ringPerimeter(r, true);
+    }
+    return { area, perimeter };
+  }
   // Holes take their area out of the outline and add their edges to the perimeter.
   let area = Math.abs(ringArea(rings[0]));
   let perimeter = ringPerimeter(rings[0], true);
@@ -138,7 +154,7 @@ function ringsToSegs(rings: Vec2[][]): Seg[] {
   return segs;
 }
 
-function splitAllSegments(segs: Seg[]): Seg[] {
+export function splitAllSegments(segs: Seg[]): Seg[] {
   const cuts: number[][] = segs.map(() => [0, 1]);
   const testPair = (i: number, j: number) => {
     const [a0, a1] = segs[i];
@@ -195,9 +211,9 @@ function splitAllSegments(segs: Seg[]): Seg[] {
     }
     const extent = Math.max(maxX - minX, maxY - minY, 1e-9);
     // About two average segment lengths per cell, but never more than ~1024 cells along a side.
-    const cell = Math.max((2 * total) / segs.length, extent / 1024, 1e-9);
+    const cell = Math.max((2 * total) / segs.length, extent / 1024, SNAP);
     const cellOf = (v: number, o: number) => Math.floor((v - o) / cell);
-    const cols = Math.floor(extent / cell) + 3;
+    const cols = Math.floor((extent + 2 * SNAP) / cell) + 3;
     const grid = new Map<number, number[]>();
     for (let i = 0; i < segs.length; i++) {
       const [p, q] = segs[i];
@@ -503,12 +519,22 @@ function segsOf(e: Entity, ctx: PrimContext | undefined, out: Seg[]): void {
     const rings = outlineOf(e, ctx);
     if (rings) {
       for (const r of rings) for (let i = 0; i < r.length; i++) if (dist(r[i], r[(i + 1) % r.length]) > SNAP) out.push([r[i], r[(i + 1) % r.length]]);
-      const solved = ctx?.wallPrims?.get(e.id);
-      if (solved && solved.entity === e)
-        for (const { opening, T } of solved.frames) {
-          const h = opening.width / 2;
-          out.push([apply(T, { x: -h, y: 0 }), apply(T, { x: h, y: 0 })]);
+      const len = dist(e.a, e.b);
+      if (e.openings?.length && len > SNAP) {
+        const d = { x: (e.b.x - e.a.x) / len, y: (e.b.y - e.a.y) / len };
+        const [lo, hi] = bandOffsets(e.thickness, e.justify);
+        const mid = (lo + hi) / 2;
+        const o = { x: e.a.x - d.y * mid, y: e.a.y + d.x * mid };
+        for (const op of e.openings) {
+          if (op.width <= SNAP) continue;
+          const s = op.at - op.width / 2;
+          const t = op.at + op.width / 2;
+          out.push([
+            { x: o.x + d.x * s, y: o.y + d.y * s },
+            { x: o.x + d.x * t, y: o.y + d.y * t },
+          ]);
         }
+      }
       return;
     }
   }
@@ -614,7 +640,10 @@ export function findEnclosedRegionWithHoles(p: Vec2, entities: Entity[], ctx?: P
     // of the pinch split as a clockwise loop of that face.
     for (const l of hit.faceOf.get(hit.best.face) ?? []) {
       const pts = l.map((eid) => arr.verts[arr.edges[eid].u]);
-      if (ringArea(pts) < -1e-5) islands.push(cleanRing([...pts].reverse()));
+      if (ringArea(pts) < -1e-5) {
+        const ring = cleanRing([...pts].reverse());
+        if (ring.length >= 3) islands.push(ring);
+      }
     }
     // The outer boundary of a separate drawn shape (traced clockwise) that lies inside this region is an island too.
     for (const f of arr.faces) {

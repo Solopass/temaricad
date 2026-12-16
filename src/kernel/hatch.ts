@@ -156,8 +156,9 @@ export function hatchRings(rings: Vec2[][], pattern: HatchPattern, k: number): H
 export function fillRings(e: Entity, ctx?: PrimContext): Vec2[][] | null {
   switch (e.kind) {
     case "wall": {
-      const [f1, f2] = bandPrims(e.a, e.b, e.thickness, e.justify, false, false);
-      return [[f1.a, f1.b, f2.b, f2.a]];
+      const faces = bandPrims(e.a, e.b, e.thickness, e.justify, false, false);
+      if (faces.length < 2 || dist(e.a, e.b) < 1e-9) return null;
+      return [[faces[0].a, faces[0].b, faces[1].b, faces[1].a]];
     }
     case "rect":
     case "polygon":
