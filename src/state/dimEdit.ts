@@ -3,23 +3,32 @@ import type { DimensionEntity, Entity } from "../kernel/types";
 import { flipDimension } from "../kernel/dimensions";
 import { host } from "../api/host";
 import { replacePatch } from "./ops";
+import { canSelect, editableSelected } from "./selection";
 import { useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
 
 const selectedDims = (): DimensionEntity[] => {
   const { doc, selection } = store();
-  return doc.entities.filter((e): e is DimensionEntity => e.kind === "dimension" && selection.has(e.id));
+  return editableSelected(doc, selection).filter((e): e is DimensionEntity => e.kind === "dimension");
 };
 
 /** Prompt for one dimension, or for every selected dimension when none is passed. Blank restores the measured value. */
 export async function editDimensionText(only?: DimensionEntity) {
+  if (only && !canSelect(store().doc, only)) return;
   const dims = only ? [only] : selectedDims();
   if (!dims.length) return;
   const current = dims.length === 1 ? (dims[0].textOverride ?? "") : "";
   const text = await host().prompt("Dimension text. Leave blank for the measured value. <> stands for the measurement.", current);
   if (text === null) return;
-  const pairs = dims.map((d) => [d, { ...d, textOverride: text }] as [Entity, Entity]);
+  // The prompt is async: act on the dimensions as they are now, not as they were when it opened.
+  const { doc } = store();
+  const pairs: [Entity, Entity][] = [];
+  for (const d of dims) {
+    const live = doc.entities.find((e): e is DimensionEntity => e.id === d.id && e.kind === "dimension" && canSelect(doc, e));
+    if (live) pairs.push([live, { ...live, textOverride: text }]);
+  }
+  if (!pairs.length) return;
   store().commit(replacePatch(text === "" ? "Clear Dimension Text" : "Dimension Text", pairs));
 }
 

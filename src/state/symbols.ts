@@ -10,6 +10,7 @@ import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 
 export { BUILTIN_SYMBOLS };
 import { type Op, type Patch, removePatch } from "./ops";
+import { editableSelected } from "./selection";
 import { newId, useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
@@ -176,14 +177,18 @@ export function explodeChild(
 /** Replace selected symbol instances with their (transformed) contents. */
 export function explodeSelection() {
   const { doc, selection, index } = store();
-  const insts = doc.entities.filter((e): e is Extract<Entity, { kind: "symbol" }> => selection.has(e.id) && e.kind === "symbol");
+  const insts = editableSelected(doc, selection).filter((e): e is Extract<Entity, { kind: "symbol" }> => e.kind === "symbol");
   if (!insts.length) return;
   const added: Entity[] = [];
   for (const inst of insts) {
     const def = findSymbol(doc, inst.symbolId);
     if (!def) continue;
     const T = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
-    for (const c of def.entities) added.push(...explodeChild(c, T, inst.scaleX, inst.scaleY, inst.rotation, () => newId(), inst.layerId, 0, { doc, ctx: index.ctx }));
+    for (const c of def.entities) {
+      for (const e of explodeChild(c, T, inst.scaleX, inst.scaleY, inst.rotation, () => newId(), inst.layerId, 0, { doc, ctx: index.ctx })) {
+        added.push({ ...e, ...(inst.tags ? { tags: inst.tags } : {}), ...(inst.groups ? { groups: inst.groups } : {}) } as Entity);
+      }
+    }
   }
   const rem = removePatch(
     doc,
