@@ -432,6 +432,15 @@ export function entityBBox(e: Entity, ctx?: PrimContext): BBox | null {
     const b = primBBox(p);
     if (b) out = out ? unionBox(out, b) : b;
   }
+  if (e.kind === "symbol") {
+    // Text inside a symbol has no prims; grow over its box too.
+    for (const t of symbolTexts(e, ctx)) {
+      if (!t.text) continue;
+      const b = emptyBox();
+      for (const p of textCorners(t, ctx)) grow(b, p);
+      out = out ? unionBox(out, b) : b;
+    }
+  }
   return out;
 }
 
@@ -636,7 +645,9 @@ function polySegs(points: Vec2[], closed: boolean, bulges?: number[]): Prim[] {
     else out.push({ t: "seg", a: points[i], b: points[j] });
   };
   for (let i = 0; i + 1 < points.length; i++) edge(i, i + 1);
-  if (closed && points.length > 2) edge(points.length - 1, 0);
+  // A 2-vertex closed polyline only has a closing edge worth emitting when it bulges (circle / capsule).
+  const hasBulge = (bulges?.[0] ?? 0) !== 0 || (bulges?.[1] ?? 0) !== 0;
+  if (closed && (points.length > 2 || (points.length === 2 && hasBulge))) edge(points.length - 1, 0);
   return out;
 }
 

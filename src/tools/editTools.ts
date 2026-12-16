@@ -1,7 +1,7 @@
 // Walls, dimensions and the editing tools (trim, extend, split, offset,
 // fillet, chamfer), defined the same declarative way as the drawing tools.
 import type { DimRef, DimensionType, Entity, Id, WallEntity } from "../kernel/types";
-import { entityBBox, primsOf, closestOnPrim } from "../kernel/prims";
+import { bandOffsets, entityBBox, primsOf, closestOnPrim } from "../kernel/prims";
 import { translateEntity } from "../kernel/edit";
 import { chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt, trimPiece, type EditResult } from "../kernel/booleanOps";
 import { handleAt } from "../kernel/handles";
@@ -96,10 +96,13 @@ const WALL: ToolDef = {
         const at = openingAt(w, p, ctx.settings.openingWidth);
         if (at === null) return {};
         const d = normalize(sub(w.b, w.a));
-        const n = scale(perp(d), w.thickness);
+        const n = perp(d);
+        const [o1, o2] = bandOffsets(w.thickness, w.justify);
+        const midOff = (o1 + o2) / 2;
+        const halfSpan = w.thickness * 0.75;
         const jamb = (u: number): Shape => {
-          const c = add(w.a, scale(d, u));
-          return { kind: "line", a: add(c, scale(n, -0.75)), b: add(c, scale(n, 0.75)) };
+          const c = add(add(w.a, scale(n, midOff)), scale(d, u));
+          return { kind: "line", a: add(c, scale(n, -halfSpan)), b: add(c, scale(n, halfSpan)) };
         };
         return { highlight: [jamb(at - ctx.settings.openingWidth / 2), jamb(at + ctx.settings.openingWidth / 2)] };
       },

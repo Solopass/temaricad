@@ -24,7 +24,8 @@ const EPS = 1e-9;
 function polyPath(points: Vec2[], closed: boolean, bulges?: number[]): Path {
   const segs: PathSeg[] = [];
   const n = points.length;
-  const count = closed ? n : n - 1;
+  // A 2-vertex closed polyline only closes when it bulges (circle / capsule).
+  const count = closed ? (n > 2 || (n === 2 && ((bulges?.[0] ?? 0) !== 0 || (bulges?.[1] ?? 0) !== 0)) ? n : n - 1) : n - 1;
   for (let i = 0; i < count; i++) {
     const a = points[i];
     const b = points[(i + 1) % n];

@@ -2,7 +2,7 @@
 // Guides) live in a side list and are returned by every query.
 import RBush from "rbush";
 import type { BBox, Entity, Id } from "./types";
-import { type PrimContext, bandOffsets, closestOnPrim, entityBBox, isUnbounded, primsOf, textCorners } from "./prims";
+import { type PrimContext, bandOffsets, closestOnPrim, entityBBox, isUnbounded, primsOf, symbolTexts, textCorners } from "./prims";
 import type { Vec2 } from "./vec";
 
 interface Item extends BBox {
@@ -85,6 +85,16 @@ export class SpatialIndex {
   }
 }
 
+/** Distance to a text box: 0 inside, else to its nearest edge. */
+function textDistance(e: Extract<Entity, { kind: "text" }>, p: Vec2, ctx?: PrimContext): number {
+  const c = textCorners(e, ctx);
+  let inside = false;
+  for (let i = 0, j = 3; i < 4; j = i++)
+    if (c[i].y > p.y !== c[j].y > p.y && p.x < ((c[j].x - c[i].x) * (p.y - c[i].y)) / (c[j].y - c[i].y) + c[i].x) inside = !inside;
+  if (inside) return 0;
+  return Math.min(...c.map((a, i) => closestOnPrim({ t: "seg", a, b: c[(i + 1) % 4] }, p).distance));
+}
+
 /** Spatial index that also knows the entities, so it can answer exact-distance queries. */
 export class EntityIndex {
   readonly spatial = new SpatialIndex();
@@ -139,15 +149,7 @@ export class EntityIndex {
 
   /** Exact distance from a point to an entity's geometry. */
   distanceTo(e: Entity, p: Vec2): number {
-    if (e.kind === "text") {
-      // Inside the text box counts as a hit; otherwise distance to its edges.
-      const c = textCorners(e, this.ctx);
-      let inside = false;
-      for (let i = 0, j = 3; i < 4; j = i++)
-        if (c[i].y > p.y !== c[j].y > p.y && p.x < ((c[j].x - c[i].x) * (p.y - c[i].y)) / (c[j].y - c[i].y) + c[i].x) inside = !inside;
-      if (inside) return 0;
-      return Math.min(...c.map((a, i) => closestOnPrim({ t: "seg", a, b: c[(i + 1) % 4] }, p).distance));
-    }
+    if (e.kind === "text") return textDistance(e, p, this.ctx);
     if (e.kind === "wall") {
       const len = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
       if (len > 0) {
@@ -161,6 +163,7 @@ export class EntityIndex {
     }
     let best = Infinity;
     for (const prim of primsOf(e, this.ctx)) best = Math.min(best, closestOnPrim(prim, p).distance);
+    if (e.kind === "symbol") for (const t of symbolTexts(e, this.ctx)) if (t.text) best = Math.min(best, textDistance(t, p, this.ctx));
     return best;
   }
 
