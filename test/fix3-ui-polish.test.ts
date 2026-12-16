@@ -44,6 +44,9 @@ describe("helpers", () => {
     expect(arrangeError("polar", { n: 1, a: 1 })).not.toBeNull();
     expect(arrangeError("polar", { n: 3, a: 0 })).not.toBeNull();
     expect(arrangeError("polar", { n: 3, a: 1 })).toBeNull();
+    expect(arrangeError("step", { n: 1000 }, 20)).not.toBeNull();
+    expect(arrangeError("step", { n: 1000 }, 5)).toBeNull();
+    expect(arrangeError("polar", { n: 1000, a: Math.PI * 2 }, 20)).not.toBeNull();
   });
   test("rulerSetup uses paper mm in a layout", () => {
     expect(rulerSetup(true, "architectural", 25.4)).toEqual({ units: "mm", grid: 10 });

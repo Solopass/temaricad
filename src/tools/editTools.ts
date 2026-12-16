@@ -882,22 +882,28 @@ const lengthenOne = (mode: LengthenMode): MethodDef => ({
     if (e.kind === "line") {
       const which = nearestLineEnd(e, pts[0]);
       const after = lengthenLine(e, which, mode, value, pts[1] ?? pts[0]);
-      return after ? replacePatch("Lengthen", [[e, after]]) : null;
+      return after ? replacePatch("Lengthen", [[e, after]], { grip: { handle: which, to: which === "a" ? after.a : after.b } }) : null;
     }
     if (e.kind === "arc" && mode !== "dynamic") {
       const which = nearestArcEnd(e, pts[0]);
       const after = lengthenArc(e, which, mode, value);
-      return after ? replacePatch("Lengthen", [[e, after]]) : null;
+      if (!after) return null;
+      const to = { x: after.center.x + after.r * Math.cos(after[which]), y: after.center.y + after.r * Math.sin(after[which]) };
+      return replacePatch("Lengthen", [[e, after]], { grip: { handle: which, to } });
     }
     if (e.kind === "polyline") {
       const which = nearestPolylineEnd(e, pts[0]);
       const after = lengthenPolyline(e, which, mode, value, pts[1] ?? pts[0]);
-      return after ? replacePatch("Lengthen", [[e, after]]) : null;
+      if (!after) return null;
+      const idx = which === "start" ? 0 : after.points.length - 1;
+      return replacePatch("Lengthen", [[e, after]], { grip: { handle: `vertex:${idx}`, to: after.points[idx] } });
     }
     if (e.kind === "spline") {
       const which = nearestSplineEnd(e, pts[0]);
       const after = lengthenSpline(e, which, mode, value, pts[1] ?? pts[0]);
-      return after ? replacePatch("Lengthen", [[e, after]]) : null;
+      if (!after) return null;
+      const idx = which === "start" ? 0 : after.points.length - 1;
+      return replacePatch("Lengthen", [[e, after]], { grip: { handle: `vertex:${idx}`, to: after.points[idx] } });
     }
     return null;
   },
