@@ -132,6 +132,13 @@ export function entityOk(e: Entity): boolean {
     case "wall":
       def("justify", "center");
       if (e.openings !== undefined && !(Array.isArray(e.openings) && e.openings.every((o) => o && isNum(o.at) && isPos(o.width)))) delete any.openings;
+      if (any.assembly !== undefined) {
+        const a = any.assembly as { name?: unknown; layers?: unknown } | null;
+        const ok = !!a && typeof a === "object" && Array.isArray(a.layers) && a.layers.length > 0 && a.layers.every((l) => l && typeof l.name === "string" && isPos(l.thickness) && (l.fill === undefined || typeof l.fill === "string"));
+        // A damaged assembly is dropped; the wall stays a plain wall.
+        if (!ok) delete any.assembly;
+        else if (typeof a!.name !== "string") a!.name = "Custom";
+      }
       return isPt(e.a) && isPt(e.b) && isPos(e.thickness) && JUSTIFY.has(e.justify);
     case "polyline":
       def("closed", false);

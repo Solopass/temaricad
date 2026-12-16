@@ -4,7 +4,8 @@ import type { CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport
 import { type DimStyle, dimGeometry } from "../kernel/dimensions";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { type GripCtx, gripsOf } from "../kernel/handles";
-import { entityHatch, fillRings, patternById } from "../kernel/hatch";
+import { entityHatch, fillRings, outlineOf, patternById } from "../kernel/hatch";
+import { wallLayerFills } from "../kernel/wallSolver";
 import { type Transform2D, apply, multiply } from "../kernel/transform";
 import { type Prim, type PrimContext, entityBBox, flattenPrim, primsOf, symbolTexts, symbolTransform } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
@@ -317,6 +318,7 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
     const layer = dc.layers.get(e.layerId);
     if (layer && (!layer.visible || layer.frozen)) continue;
     if (e.style?.fill) fillEntity(ctx, e, dc);
+    if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, dc.symbols))) fillEntity(ctx, v, dc);
     if (e.kind === "symbol") fillSymbol(ctx, e, dc);
     strokeEntity(ctx, e, dc);
     drawEndings(ctx, e, dc);

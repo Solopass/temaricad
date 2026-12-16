@@ -83,6 +83,15 @@ export interface DoubleLineEntity extends EntityBase {
   capEnd: boolean;
 }
 
+/** One layer of a wall assembly, e.g. brick, cavity, insulation. */
+export interface WallLayer {
+  name: string;
+  /** Model mm. The wall's `thickness` is the sum; if it is edited the layers scale with it. */
+  thickness: number;
+  /** Hatch pattern id drawn in this layer's band (see kernel/hatch). */
+  fill?: string;
+}
+
 export interface WallEntity extends EntityBase {
   kind: "wall";
   a: Vec2;
@@ -91,6 +100,12 @@ export interface WallEntity extends EntityBase {
   justify: Justify;
   /** Door/window openings: `at` = distance from `a` along the wall to the opening's centre. */
   openings?: WallOpening[];
+  /**
+   * Wall assembly (double-cavity, insulated, ...): layers from the right-hand face (negative
+   * offset) to the left-hand one, with their own thicknesses and fills. Boundary lines between
+   * layers are drawn as part of the wall, so render, plot and DXF export include them.
+   */
+  assembly?: { name: string; layers: WallLayer[] };
 }
 
 export interface WallOpening {

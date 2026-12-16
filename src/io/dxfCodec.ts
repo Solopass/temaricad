@@ -12,6 +12,7 @@ import { type PrimContext, flattenPrim, primsOf } from "../kernel/prims";
 import { STANDARDS, dimGeometry } from "../kernel/dimensions";
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { outlineOf } from "../kernel/hatch";
+import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
 import type { DimensionEntity, LineEnding } from "../kernel/types";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
@@ -505,6 +506,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           }
           emitEndings(e, layer);
           emitHatch(e, layer);
+          if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, ctx))) emitHatch(v, layer);
         };
         if (e.kind !== "wall") return explode();
         // A wall is written as its solved geometry (what other programs draw), preceded by a marker that

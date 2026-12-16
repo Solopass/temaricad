@@ -6,4 +6,5 @@ import "./layers";
 import "./files";
 import "./edit";
 import "./tags";
+import "./wallstyles";
 export * from "../registry";
