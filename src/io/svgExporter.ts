@@ -28,7 +28,7 @@ const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
 export function penFor(m: { pen: number; color: string }, st: PlotStyle): number {
   return st.penByColor ? (PEN_BY_COLOR[m.color.toLowerCase()] ?? m.pen) : m.pen;
 }
-export const colorFor = (c: string, st: PlotStyle) => (st.monochrome ? "#000000" : c);
+export const colorFor = (c: string, st: PlotStyle) => esc(st.monochrome ? "#000000" : String(c));
 
 export function exportSvg(dl: DisplayList, st: PlotStyle): string {
   const margin = st.margin ?? 10;

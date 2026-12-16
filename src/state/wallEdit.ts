@@ -2,14 +2,15 @@
 import type { Entity, WallEntity } from "../kernel/types";
 import { WALL_STYLES, wallStyleRef } from "../kernel/wallStyles";
 import { replacePatch } from "./ops";
+import { editableSelected } from "./selection";
 import { useDocumentStore } from "./useDocumentStore";
 
 /** Toggle the swing of every opening on the selected walls. */
 export function flipDoorSwings() {
   const { doc, selection } = useDocumentStore.getState();
   const pairs: [Entity, Entity][] = [];
-  for (const e of doc.entities) {
-    if (!selection.has(e.id) || e.kind !== "wall" || !e.openings?.length) continue;
+  for (const e of editableSelected(doc, selection)) {
+    if (e.kind !== "wall" || !e.openings?.length) continue;
     const after: WallEntity = { ...e, openings: e.openings.map((o) => ({ ...o, swingFlip: !o.swingFlip })) };
     pairs.push([e, after]);
   }
@@ -22,8 +23,8 @@ export function setWallStyle(styleId: string | null) {
   const preset = styleId ? wallStyleRef(styleId) : undefined;
   if (styleId && !preset) return;
   const pairs: [Entity, Entity][] = [];
-  for (const e of doc.entities) {
-    if (!selection.has(e.id) || e.kind !== "wall") continue;
+  for (const e of editableSelected(doc, selection)) {
+    if (e.kind !== "wall") continue;
     const after: WallEntity = { ...e };
     if (preset) {
       after.assembly = { name: preset.name, layers: preset.layers.map((l) => ({ ...l })) };
