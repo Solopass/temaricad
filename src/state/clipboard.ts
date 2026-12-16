@@ -11,6 +11,13 @@ import { useDocumentStore } from "./useDocumentStore";
 import { useToolStore } from "./useToolStore";
 import { canEditLayer, editableSelected } from "./selection";
 import { postNotice } from "./notices";
+import { entityOk } from "../io/nativeJson";
+
+/** Entities without in-place symbol-edit buffer metadata, which means nothing outside that session. */
+function stripBuffer<T extends Entity>(e: T): T {
+  const { bufferOf: _bo, bufferInst: _bi, ...rest } = e as T & { bufferOf?: Id; bufferInst?: Id };
+  return rest as unknown as T;
+}
 
 const KEY = "temaricad.clip.v1";
 let memory: string | null = null;
@@ -52,7 +59,7 @@ function neededDefs(entities: Entity[]): SymbolDef[] {
 }
 
 function write(entities: Entity[]) {
-  const text = JSON.stringify({ format: "temaricad-clip", entities, symbols: neededDefs(entities) });
+  const text = JSON.stringify({ format: "temaricad-clip", entities: entities.map(stripBuffer), symbols: neededDefs(entities) });
   memory = text;
   try {
     localStorage.setItem(KEY, text);
@@ -61,8 +68,6 @@ function write(entities: Entity[]) {
   }
   void navigator.clipboard?.writeText(text).catch(() => {});
 }
-
-const entityOk = (e: unknown): e is Entity => !!e && typeof e === "object" && typeof (e as Entity).id === "string" && typeof (e as Entity).kind === "string";
 
 function read(): { entities: Entity[]; symbols: SymbolDef[] } | null {
   // Another tab may have copied since: the shared store is newer than this tab's memory.
@@ -77,11 +82,23 @@ function read(): { entities: Entity[]; symbols: SymbolDef[] } | null {
   try {
     const data = JSON.parse(text) as { format?: string; entities?: unknown[]; symbols?: unknown[] };
     if (!data || data.format !== "temaricad-clip" || !Array.isArray(data.entities)) return null;
-    const entities = data.entities.filter(entityOk);
+    // Validate clones: entityOk normalizes in place.
+    const ok = (e: unknown): Entity | null => {
+      if (!e || typeof e !== "object") return null;
+      const c = structuredClone(e) as Entity;
+      return entityOk(c) ? stripBuffer(c) : null;
+    };
+    const entities = data.entities.map(ok).filter((e): e is Entity => !!e);
     if (!entities.length) return null;
-    const symbols = (Array.isArray(data.symbols) ? data.symbols : []).filter(
-      (d): d is SymbolDef => !!d && typeof d === "object" && typeof (d as SymbolDef).id === "string" && Array.isArray((d as SymbolDef).entities),
-    );
+    const symbols: SymbolDef[] = [];
+    for (const raw of Array.isArray(data.symbols) ? data.symbols : []) {
+      const d = raw as SymbolDef;
+      if (!d || typeof d !== "object" || typeof d.id !== "string" || !Array.isArray(d.entities)) continue;
+      if (!d.origin || !Number.isFinite(d.origin.x) || !Number.isFinite(d.origin.y)) continue;
+      const es = d.entities.map(ok);
+      if (es.some((e) => !e)) continue;
+      symbols.push({ ...structuredClone(d), entities: es as Entity[] });
+    }
     return { entities, symbols };
   } catch {
     return null;

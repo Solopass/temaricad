@@ -46,7 +46,12 @@ register({
     if (a.name !== undefined && (typeof a.name !== "string" || !a.name)) throw new CommandError("bad_args", '"name" must be a non-empty string.', { argument: "name" });
     if (a.id !== undefined && (typeof a.id !== "string" || !a.id)) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
     checkLayerProps(a);
-    const name = typeof a.name === "string" ? a.name : `Layer ${doc.layers.length + 1}`;
+    let name = typeof a.name === "string" ? a.name : "";
+    if (typeof a.name !== "string") {
+      let n = doc.layers.length + 1;
+      while (doc.layers.some((x) => x.name === `Layer ${n}`)) n++;
+      name = `Layer ${n}`;
+    }
     if (doc.layers.some((l) => l.name === name)) throw new CommandError("bad_args", `A layer named "${name}" already exists.`, { name });
     const id = typeof a.id === "string" ? a.id : newId("layer");
     if (doc.layers.some((l) => l.id === id)) throw new CommandError("bad_args", `A layer with id "${id}" already exists.`, { id });

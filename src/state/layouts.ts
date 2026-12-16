@@ -105,7 +105,9 @@ function commitLayouts(label: string, before: Layout[] | undefined, after: Layou
 export function addLayout(): Layout {
   const doc = useDocumentStore.getState().doc;
   const prev = doc.layouts;
-  const layout = makeLayout(doc, `Layout ${(prev?.length ?? 0) + 1}`);
+  let n = (prev?.length ?? 0) + 1;
+  while (prev?.some((x) => x.name === `Layout ${n}`)) n++;
+  const layout = makeLayout(doc, `Layout ${n}`);
   commitLayouts("New Layout", prev, [...(prev ?? []), layout]);
   return layout;
 }
