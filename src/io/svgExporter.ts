@@ -20,6 +20,8 @@ export interface PlotStyle {
    * so the SVG is exactly this size, framed with a border, instead of fitting to the drawing.
    */
   sheet?: { w: number; h: number };
+  /** CSS colour behind the drawing, or "none" for transparent. Default "#ffffff". */
+  background?: string;
 }
 
 const esc = (s: string) => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -93,10 +95,11 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
       body.push(`<text x="${f(bx(t.pos.x))}" y="${f(by(t.pos.y))}" font-family="Helvetica, Arial, sans-serif" font-size="${f(t.h)}" text-anchor="${t.align === "center" ? "middle" : "start"}" fill="${ink}">${esc(t.str)}</text>`);
     }
   }
+  const bg = st.background === undefined ? "#ffffff" : st.background;
+  const bgRect = bg !== "none" ? `<rect width="100%" height="100%" fill="${esc(bg)}"/>\n` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${f(W)}mm" height="${f(H)}mm" viewBox="0 0 ${f(W)} ${f(H)}">
-<rect width="100%" height="100%" fill="#ffffff"/>
-${body.join("\n")}
+${bgRect}${body.join("\n")}
 </svg>
 `;
 }

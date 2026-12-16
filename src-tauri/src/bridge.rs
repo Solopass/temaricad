@@ -20,7 +20,7 @@
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -145,9 +145,21 @@ fn reply(status: u16, body: Value) -> Reply {
   Reply { status, body }
 }
 
-fn read_line(r: &mut impl BufRead) -> Result<String, Reply> {
+fn read_line(r: &mut impl BufRead, deadline: Instant) -> Result<String, Reply> {
   let mut buf = Vec::new();
-  r.take(MAX_LINE).read_until(b'\n', &mut buf).map_err(|_| reply(400, json!({ "error": "bad request" })))?;
+  loop {
+    // Bytes read before a timeout stay in `buf`, so a slow sender is waited for until the deadline.
+    let left = MAX_LINE.saturating_sub(buf.len() as u64);
+    match r.take(left).read_until(b'\n', &mut buf) {
+      Ok(_) => break,
+      Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+        if Instant::now() > deadline {
+          return Err(timed_out());
+        }
+      }
+      Err(_) => return Err(reply(400, json!({ "error": "bad request" }))),
+    }
+  }
   if buf.last() != Some(&b'\n') {
     return Err(reply(431, json!({ "error": "header line too long or missing" })));
   }
@@ -160,7 +172,7 @@ fn timed_out() -> Reply {
 
 /// Reads one request. `check` sees the headers before any body memory is allocated.
 fn read_request(r: &mut impl BufRead, deadline: Instant, check: &dyn Fn(&HashMap<String, String>) -> Option<Reply>) -> Result<Request, Reply> {
-  let line = read_line(r)?;
+  let line = read_line(r, deadline)?;
   let mut parts = line.split_whitespace();
   let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next()) else {
     return Err(reply(400, json!({ "error": "bad request line" })));
@@ -173,7 +185,7 @@ fn read_request(r: &mut impl BufRead, deadline: Instant, check: &dyn Fn(&HashMap
     if Instant::now() > deadline {
       return Err(timed_out());
     }
-    let h = read_line(r)?;
+    let h = read_line(r, deadline)?;
     if h.is_empty() {
       break;
     }
@@ -205,8 +217,15 @@ fn read_request(r: &mut impl BufRead, deadline: Instant, check: &dyn Fn(&HashMap
     }
     let want = (len - body.len()).min(chunk.len());
     match r.read(&mut chunk[..want]) {
-      Ok(0) | Err(_) => return Err(reply(400, json!({ "error": "body shorter than Content-Length" }))),
+      Ok(0) => return Err(reply(400, json!({ "error": "body shorter than Content-Length" }))),
       Ok(n) => body.extend_from_slice(&chunk[..n]),
+      // A quiet moment is not an error: keep waiting until the request deadline.
+      Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+        if Instant::now() > deadline {
+          return Err(timed_out());
+        }
+      }
+      Err(_) => return Err(reply(400, json!({ "error": "body shorter than Content-Length" }))),
     }
   }
   Ok(Request { method: method.to_string(), path: target.split('?').next().unwrap_or("").to_string(), headers, body })
@@ -252,8 +271,25 @@ fn route(bridge: &Bridge, port: u16, req: &Request, send: &dyn Fn(Value) -> Resu
       let Ok(body) = serde_json::from_slice::<Value>(&req.body) else {
         return reply(400, json!({ "error": "body must be JSON" }));
       };
-      if !body.get("batch").is_some_and(Value::is_array) && !body.get("command").is_some_and(Value::is_string) {
-        return reply(400, json!({ "error": "give \"command\" or \"batch\"" }));
+      if !body.is_object() {
+        return reply(400, json!({ "error": "body must be a JSON object" }));
+      }
+      let step_ok = |s: &Value| s.is_object() && s.get("command").is_some_and(Value::is_string) && s.get("args").is_none_or(Value::is_object);
+      match body.get("batch") {
+        Some(Value::Array(steps)) => {
+          if !steps.iter().all(step_ok) {
+            return reply(400, json!({ "error": "every \"batch\" step must be {command: string, args?: object}" }));
+          }
+        }
+        Some(_) => return reply(400, json!({ "error": "\"batch\" must be an array" })),
+        None => {
+          if !body.get("command").is_some_and(Value::is_string) {
+            return reply(400, json!({ "error": "give \"command\" or \"batch\"" }));
+          }
+          if !body.get("args").is_none_or(Value::is_object) {
+            return reply(400, json!({ "error": "\"args\" must be an object" }));
+          }
+        }
       }
       reply(200, bridge.exec(&body, send, EXEC_TIMEOUT))
     }
@@ -580,6 +616,66 @@ mod tests {
       assert!(enabled(&dir));
     }
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn rejects_malformed_batches_and_args() {
+    let (port, token, _) = start(true, true);
+    for body in [
+      "[1]",
+      r#"{"batch":"x"}"#,
+      r#"{"batch":[1]}"#,
+      r#"{"batch":[{"args":{}}]}"#,
+      r#"{"batch":[{"command":5}]}"#,
+      r#"{"batch":[{"command":"a","args":[1]}]}"#,
+      r#"{"command":"a","args":[1]}"#,
+      r#"{"command":"a","args":"x"}"#,
+    ] {
+      let (s, _) = authed(port, &token, "POST", "/__tcad/exec", body);
+      assert_eq!(s, 400, "body {body}");
+    }
+    let (s, _) = authed(port, &token, "POST", "/__tcad/exec", r#"{"batch":[{"command":"a","args":{}},{"command":"b"}]}"#);
+    assert_eq!(s, 200);
+  }
+
+  /// Yields one byte per call, with a `WouldBlock` in between, like a slow client with a read timeout.
+  struct Trickle {
+    data: Vec<u8>,
+    pos: usize,
+    block: bool,
+  }
+  impl Read for Trickle {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+      self.block = !self.block;
+      if self.block {
+        return Err(io::ErrorKind::WouldBlock.into());
+      }
+      if self.pos >= self.data.len() {
+        return Err(io::ErrorKind::WouldBlock.into());
+      }
+      buf[0] = self.data[self.pos];
+      self.pos += 1;
+      Ok(1)
+    }
+  }
+
+  #[test]
+  fn waits_through_read_timeouts_until_the_deadline() {
+    let head = b"GET /__tcad/status HTTP/1.1\r\nhost: x\r\n\r\n".to_vec();
+    // A trickle that finishes inside the deadline is served.
+    let mut r = BufReader::new(Trickle { data: head.clone(), pos: 0, block: false });
+    let ok = read_request(&mut r, Instant::now() + Duration::from_secs(5), &|_| None);
+    assert_eq!(ok.ok().expect("served").path, "/__tcad/status");
+    // A client that stalls halfway hits the deadline: 408, not 400.
+    let mut r = BufReader::new(Trickle { data: head[..10].to_vec(), pos: 0, block: false });
+    let err = read_request(&mut r, Instant::now() + Duration::from_millis(50), &|_| None).err().unwrap();
+    assert_eq!(err.status, 408);
+    // Same while waiting for the body.
+    let mut data = b"POST /__tcad/exec HTTP/1.1\r\nhost: x\r\ncontent-length: 50\r\n\r\n".to_vec();
+    data.extend_from_slice(b"{}");
+    let mut r = BufReader::new(Trickle { data, pos: 0, block: false });
+    let err = read_request(&mut r, Instant::now() + Duration::from_millis(50), &|_| None).err().unwrap();
+    assert_eq!(err.status, 408);
   }
 
   #[test]
