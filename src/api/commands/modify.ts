@@ -63,7 +63,7 @@ register({
 
 register({
   name: "delete",
-  summary: "Delete entities. Dimensions that measure them go too.",
+  summary: "Delete entities. Dimensions that measured them stay, detached from the deleted geometry.",
   mutates: true,
   args: { type: "object", properties: { ids: IDS }, required: ["ids"], additionalProperties: false },
   run(s, a) {

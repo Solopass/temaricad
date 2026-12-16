@@ -1,6 +1,7 @@
 // Named key points of entities. Used for grip editing (drag a handle), for
 // associative dimension refs ("b", "vertex:2", "center", ...), and to
 // re-attach refs by position after an edit.
+import { reseatOpenings } from "./wallSolver";
 import type { DraftingStandard, Entity, UnitSystem, WallEntity } from "./types";
 import { bandOffsets, rectCorners } from "./prims";
 import { STANDARDS, dimGeometry, textShiftFor } from "./dimensions";
@@ -166,22 +167,6 @@ export function handleAt(e: Entity, p: Vec2, tol = 1e-6): string | null {
     }
   }
   return best?.name ?? null;
-}
-
-/**
- * Openings after a wall end moves: each keeps its position in the world (projected
- * onto the new wall line); ones that no longer fit are dropped.
- */
-function reseatOpenings(before: Extract<Entity, { kind: "wall" }>, after: Extract<Entity, { kind: "wall" }>) {
-  if (!before.openings?.length) return before.openings;
-  const len0 = dist(before.a, before.b);
-  const len1 = dist(after.a, after.b);
-  if (len0 === 0 || len1 === 0) return [];
-  const d0 = scale(sub(before.b, before.a), 1 / len0);
-  const d1 = scale(sub(after.b, after.a), 1 / len1);
-  return before.openings
-    .map((o) => ({ ...o, at: dot(sub(add(before.a, scale(d0, o.at)), after.a), d1) }))
-    .filter((o) => o.at - o.width / 2 >= 0 && o.at + o.width / 2 <= len1);
 }
 
 /** Entity with handle `name` dragged to `p` (same id). Returns the entity unchanged for unknown handles. */

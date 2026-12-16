@@ -287,6 +287,22 @@ export function wallParam(w: WallEntity, p: Vec2): number {
 }
 
 /**
+ * Openings after a wall end moves: each keeps its position in the world (projected
+ * onto the new wall line); ones that no longer fit are dropped.
+ */
+export function reseatOpenings(before: WallEntity, after: WallEntity) {
+  if (!before.openings?.length) return before.openings;
+  const len0 = dist(before.a, before.b);
+  const len1 = dist(after.a, after.b);
+  if (len0 === 0 || len1 === 0) return [];
+  const d0 = scale(sub(before.b, before.a), 1 / len0);
+  const d1 = scale(sub(after.b, after.a), 1 / len1);
+  return before.openings
+    .map((o) => ({ ...o, at: dot(sub(add(before.a, scale(d0, o.at)), after.a), d1) }))
+    .filter((o) => o.at - o.width / 2 >= 0 && o.at + o.width / 2 <= len1);
+}
+
+/**
  * Pull the end of `stem` nearest the crossing onto `bar`'s centre line, so a near-miss
  * becomes a T the solver can clean. Null when the lines miss the bar or already cross it.
  */
@@ -297,11 +313,13 @@ export function extendToBar(stem: WallEntity, bar: WallEntity): WallEntity | nul
   if (!hit || hit.u < -0.02 || hit.u > 1.02) return null;
   const len = dist(stem.a, stem.b);
   if (len < EPS) return null;
-  if (hit.t > 1.02) return { ...stem, b: hit.point };
-  if (hit.t < -0.02) return { ...stem, a: hit.point };
+  const reseat = (next: WallEntity): WallEntity =>
+    stem.openings?.length ? { ...next, openings: reseatOpenings(stem, next) } : next;
+  if (hit.t > 1.02) return reseat({ ...stem, b: hit.point });
+  if (hit.t < -0.02) return reseat({ ...stem, a: hit.point });
   const gap = Math.min(hit.t, 1 - hit.t) * len;
   if (gap > Math.max(stem.thickness, bar.thickness)) return null;
-  return hit.t < 0.5 ? { ...stem, a: hit.point } : { ...stem, b: hit.point };
+  return reseat(hit.t < 0.5 ? { ...stem, a: hit.point } : { ...stem, b: hit.point });
 }
 
 /**

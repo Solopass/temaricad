@@ -53,7 +53,7 @@ export function plotExtent(s: SessionLike): BBox | null {
   const hidden = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   let box: BBox | null = null;
   for (const e of s.doc.entities) {
-    if (e.kind === "guide" || hidden.has(e.layerId)) continue;
+    if (e.kind === "guide" || e.bufferOf || hidden.has(e.layerId)) continue;
     const b = entityBBox(e, s.index.ctx);
     if (b) box = box ? unionBox(box, b) : b;
   }

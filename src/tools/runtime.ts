@@ -288,7 +288,7 @@ export class DrawTool implements Tool {
       this.ids.pop();
       return true;
     }
-    if ((key === "c" || key === "C") && this.method.points === "many" && this.pts.length >= 3) {
+    if ((key === "c" || key === "C") && this.method.points === "many" && (this.method.closes || this.method.closable) && this.pts.length >= 3) {
       this.finish(true);
       return true;
     }
