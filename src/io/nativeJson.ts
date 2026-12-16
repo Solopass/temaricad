@@ -46,7 +46,7 @@ function readViews(raw: unknown): SavedView[] | undefined {
   for (const v of raw) {
     if (!v || typeof v !== "object") continue;
     const o = v as Record<string, unknown>;
-    if (typeof o.id === "string" && typeof o.name === "string" && typeof o.cx === "number" && typeof o.cy === "number" && typeof o.zoom === "number" && Number.isFinite(o.zoom) && o.zoom > 0) {
+    if (typeof o.id === "string" && typeof o.name === "string" && typeof o.cx === "number" && Number.isFinite(o.cx) && typeof o.cy === "number" && Number.isFinite(o.cy) && typeof o.zoom === "number" && Number.isFinite(o.zoom) && o.zoom > 0) {
       out.push({ id: o.id, name: o.name, cx: o.cx, cy: o.cy, zoom: o.zoom });
     }
   }

@@ -384,7 +384,7 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
         const { width, background, as: _as, ...svgArgs } = args;
         try {
           const w = pngWidth(width);
-          const svgEnv = await bridgeExec(info, { command: "export.svg", args: svgArgs });
+          const svgEnv = await bridgeExec(info, { command: "export.svg", args: { ...svgArgs, background: "none" } });
           env = svgEnv.ok ? { ...svgEnv, command: cmd, data: rasterize((svgEnv.data as { content: string }).content, w, background === undefined ? "#ffffff" : String(background)) } : svgEnv;
         } catch (e) {
           if (!(e instanceof CommandError)) throw e;

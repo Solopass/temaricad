@@ -10,6 +10,9 @@ const sum = (a: Changed, b: Changed): Changed => ({ added: a.added + b.added, re
 
 /** Run one request. A batch is all-or-nothing: on a failed step every earlier step is undone. */
 export function handleRequest(req: BridgeRequest): Envelope {
+  if (req.batch !== undefined && (!Array.isArray(req.batch) || !req.batch.every((st) => typeof st?.command === "string" && (st.args === undefined || (typeof st.args === "object" && st.args !== null && !Array.isArray(st.args)))))) {
+    return { ok: false, command: "batch", error: { code: "bad_args", message: 'Every "batch" step must be {command: string, args?: object}.' } };
+  }
   if (!req.batch) return execute(storeSession, req.command ?? "", req.args ?? {});
   const store = useDocumentStore.getState;
   const snap = store();

@@ -24,7 +24,7 @@ register({
   run(s, a) {
     const { width, background, ...svgArgs } = a;
     const w = pngWidth(width);
-    const svg = getCommand("export.svg")!.run(s, svgArgs) as { content: string };
+    const svg = getCommand("export.svg")!.run(s, { ...svgArgs, background: "none" }) as { content: string };
     return rasterize(svg.content, w, background === undefined ? "#ffffff" : String(background));
   },
 });

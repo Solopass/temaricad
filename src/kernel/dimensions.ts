@@ -77,6 +77,7 @@ function arrowAt(tip: Vec2, dir: Vec2, st: DimStyle, k: number): Vec2[] {
   }
   const n = perp(d);
   const back = add(tip, scale(d, -L));
+  if (st.arrow === "open") return [add(back, scale(n, L / 6)), tip, add(back, scale(n, -L / 6))];
   return [tip, add(back, scale(n, L / 6)), add(back, scale(n, -L / 6))];
 }
 
@@ -330,7 +331,10 @@ export function geometryPrims(g: DimGeometry): Prim[] {
   const out: Prim[] = [];
   for (const [a, b] of g.lines) out.push({ t: "seg", a, b });
   for (const a of g.arcs) out.push({ t: "arc", c: a.c, r: a.r, start: a.start, sweep: a.sweep });
-  for (const poly of g.arrows) poly.forEach((p, i) => out.push({ t: "seg", a: p, b: poly[(i + 1) % poly.length] }));
+  for (const poly of g.arrows) {
+    const n = g.filledArrows ? poly.length : poly.length - 1; // open arrowheads are chevrons, not closed
+    for (let i = 0; i < n; i++) out.push({ t: "seg", a: poly[i], b: poly[(i + 1) % poly.length] });
+  }
   if (g.text) {
     const box = textBox(g.text);
     box.forEach((p, i) => out.push({ t: "seg", a: p, b: box[(i + 1) % 4] }));

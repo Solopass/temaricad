@@ -8,6 +8,7 @@ import { addPatch } from "../../state/ops";
 import { CommandError, angleArg, assertLayerWritable, lengthArg, lengthOut, pointArg, register, type Command } from "../registry";
 import { newId, type SessionLike } from "../session";
 import { tagsArg } from "./tags";
+import { entityOk } from "../../io/nativeJson";
 
 const POINT = { description: "[x, y], \"x,y\" or {x, y}; each coordinate is mm or unit text." };
 const LENGTH = { description: "mm number or unit text, e.g. 12'-6\"." };
@@ -215,7 +216,10 @@ register({
     const layer = session.doc.layers.find((l) => l.id === layerId);
     if (!layer) throw new CommandError("not_found", `No layer "${layerId}".`, { layer: layerId });
     assertLayerWritable(layer);
-    const entity = { ...raw, id, layerId } as unknown as Entity;
+    // Clone so entityOk's default-filling never touches the caller's object.
+    const entity = structuredClone({ ...raw, id, layerId }) as unknown as Entity;
+    delete (entity as { bufferOf?: unknown }).bufferOf;
+    delete (entity as { bufferInst?: unknown }).bufferInst;
     if (raw.style !== undefined) {
       const style = styleArg({ style: raw.style }).style;
       if (style && Object.keys(style).length) entity.style = style;
@@ -229,6 +233,7 @@ register({
     }
     if (raw.groups !== undefined && (!Array.isArray(raw.groups) || raw.groups.some((g) => typeof g !== "string" || !g))) throw new CommandError("bad_args", 'Entity "groups" must be a list of non-empty strings.', { argument: "groups" });
     if (raw.locked !== undefined && typeof raw.locked !== "boolean") throw new CommandError("bad_args", 'Entity "locked" must be true or false.', { argument: "locked" });
+    if (!entityOk(entity)) throw new CommandError("bad_args", `Not a valid "${String(raw.kind)}" entity.`, { kind: raw.kind });
     let b: ReturnType<typeof entityBBox> = null;
     try {
       b = entityBBox(entity, session.index.ctx);
