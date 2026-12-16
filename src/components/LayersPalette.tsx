@@ -1,6 +1,7 @@
 // Layers palette: visibility, lock, colour, name, drawing scale, active layer.
 import { useState } from "react";
 import { useDocumentStore } from "../state/useDocumentStore";
+import { setViewportLayerOverride, useLayoutStore } from "../state/layouts";
 import { SCALE_PRESETS, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, scaleLabel, setActiveLayer, updateLayer } from "../state/layers";
 import { COLORS } from "../state/attributes";
 import { parseNumber } from "../kernel/units";
@@ -13,6 +14,47 @@ export function parseLineweight(text: string): number | undefined | "invalid" {
   if (!v) return undefined;
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? Math.max(0.05, n) : "invalid";
+}
+
+/** With a layout open and a viewport selected: freeze or recolour layers in that viewport only. */
+function ViewportOverrides() {
+  const layers = useDocumentStore((s) => s.doc.layers);
+  const layoutId = useLayoutStore((s) => s.activeId);
+  const vpId = useLayoutStore((s) => s.selectedVpId);
+  const vp = useDocumentStore((s) => s.doc.layouts?.find((l) => l.id === layoutId)?.viewports.find((v) => v.id === vpId));
+  if (!layoutId || !vp) return null;
+  return (
+    <div className="border-t border-black p-1 text-[10px]">
+      <div className="font-bold">Layers in the selected viewport</div>
+      <div className="max-h-[110px] overflow-y-auto">
+        {[...layers].reverse().map((l) => {
+          const o = vp.layerOverrides?.[l.id];
+          return (
+            <div key={l.id} className="grid grid-cols-[16px_1fr_22px] items-center gap-x-1">
+              <input type="checkbox" title="Freeze in this viewport only" checked={!!o?.frozen} onChange={(e) => setViewportLayerOverride(layoutId, vp.id, l.id, { ...o, frozen: e.target.checked })} />
+              <span className="truncate">{l.name}</span>
+              <select
+                title="Colour in this viewport only"
+                className="w-[18px] appearance-none border border-black"
+                style={{ background: o?.color ?? l.color ?? "#000", color: "transparent" }}
+                value={o?.color ?? ""}
+                onChange={(e) => setViewportLayerOverride(layoutId, vp.id, l.id, { ...o, color: e.target.value || undefined })}
+              >
+                <option value="" style={{ color: "#000", background: "#fff" }}>
+                  Layer colour
+                </option>
+                {COLORS.filter(([v]) => v).map(([v, name]) => (
+                  <option key={v} value={v} style={{ color: "#000", background: "#fff" }}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export function LayersPalette({ onClose }: { onClose(): void }) {
@@ -151,6 +193,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
             </div>
           ))}
         </div>
+        <ViewportOverrides />
         <div className="flex flex-wrap gap-1 border-t border-black p-1">
           <button className="mac-btn" onClick={() => addLayer()}>
             New

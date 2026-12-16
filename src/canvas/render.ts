@@ -4,6 +4,7 @@ import type { CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport
 import { type DimStyle, dimGeometry } from "../kernel/dimensions";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { type GripCtx, gripsOf } from "../kernel/handles";
+import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
 import { entityHatch, fillRings, patternById } from "../kernel/hatch";
 import { type Transform2D, apply, multiply } from "../kernel/transform";
 import { type Prim, type PrimContext, entityBBox, flattenPrim, primsOf, symbolTexts, symbolTransform } from "../kernel/prims";
@@ -603,7 +604,8 @@ export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, 
     ctx.clip();
     ctx.translate(origin.x, origin.y);
     const cam: Camera = { cx: vp.cx, cy: vp.cy, zoom: paperCam.zoom / vp.scale, width: sw, height: sh };
-    drawEntities(ctx, entities, { ...base, cam, paperZoom: paperCam.zoom });
+    const layers = hasLayerOverrides(vp) ? new Map(layersForViewport([...base.layers.values()], vp).map((l) => [l.id, l] as const)) : base.layers;
+    drawEntities(ctx, entities, { ...base, layers, cam, paperZoom: paperCam.zoom });
     ctx.restore();
   }
   ctx.save();

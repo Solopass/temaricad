@@ -321,6 +321,18 @@ export interface PaperViewport {
   scale: number;
   /** A locked viewport stays put: it cannot be moved or resized. */
   locked?: boolean;
+  /**
+   * Per-viewport layer overrides, by layer id: freeze a layer or give it another colour in this
+   * window only. Applies to the layer's own colour (objects with their own colour keep it).
+   * Used by the canvas, plots, SVG/PDF export and PNG render.
+   */
+  layerOverrides?: Record<Id, LayerOverride>;
+}
+
+export interface LayerOverride {
+  /** Hide the layer in this viewport. */
+  frozen?: boolean;
+  color?: string;
 }
 
 /** One paper sheet with one or more viewports. The sheet size comes from the drawing's paper. */
