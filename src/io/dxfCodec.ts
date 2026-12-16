@@ -95,7 +95,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   let sink = out;
   const g = (code: number, value: string | number) => {
     sink.push(String(code));
-    sink.push(typeof value === "number" ? (isIntCode(code) ? String(Math.round(Number.isFinite(value) ? value : 0)) : fmt(value)) : value);
+    sink.push(typeof value === "number" ? (isIntCode(code) ? String(Math.round(Number.isFinite(value) ? value : 0)) : fmt(value)) : value.replace(/[\r\n]+/g, " "));
   };
   const fmt = (v: number) => {
     if (!Number.isFinite(v)) return "0.0";
@@ -172,7 +172,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     const tags: string[] = [];
     if (Number.isFinite(l.scale) && l.scale > 0 && l.scale !== 1) tags.push(`scale=${fmt(l.scale)}`);
     if (layerNames.get(l.id) !== l.name) tags.push(`name=${escText(l.name)}`);
-    if (l.color && aciToHex(hexToAci(l.color))?.toLowerCase() !== l.color.toLowerCase()) tags.push(`color=${l.color}`);
+    if (l.color && aciToHex(hexToAci(l.color))?.toLowerCase() !== l.color.toLowerCase()) tags.push(`color=${escText(l.color)}`);
     if (tags.length) {
       g(1001, "TEMARICAD");
       for (const t of tags) g(1000, t);
@@ -234,8 +234,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
-    if (e.tags?.length) tags.push(`tags=${e.tags.join(",")}`);
-    if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${e.style.color}`);
+    if (e.tags?.length) tags.push(`tags=${escText(e.tags.join(","))}`);
+    if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${escText(e.style.color)}`);
     if (!tags.length) return;
     g(1001, "TEMARICAD");
     for (const t of tags) g(1000, t);
@@ -1209,7 +1209,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     // Semantic tags ride along as TEMARICAD extended data (`tags=a,b`).
     const t = rec.temari().find((x) => x.startsWith("tags="));
     if (t && entities.length > before) {
-      const list = t.slice(5).split(",").map((x) => x.trim()).filter(Boolean);
+      const list = unescText(t.slice(5)).split(",").map((x) => x.trim()).filter(Boolean);
       if (list.length) for (let i = before; i < entities.length; i++) entities[i] = { ...entities[i], tags: list };
     }
   }

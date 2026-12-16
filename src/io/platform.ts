@@ -27,8 +27,16 @@ const fsa = () => window as unknown as {
   showOpenFilePicker?: (o: unknown) => Promise<Handle[]>;
   showSaveFilePicker?: (o: unknown) => Promise<Handle>;
 };
+/** Picker `types` option; "*" (match anything) isn't a valid extension, so it is left to the picker's accept-all. */
 const pickerTypes = (filters: FileFilter[]) =>
-  filters.map((f) => ({ description: f.name, accept: { "application/octet-stream": f.extensions.map((e) => `.${e}`) } }));
+  filters
+    .map((f) => ({ name: f.name, exts: f.extensions.filter((e) => e !== "*") }))
+    .filter((f) => f.exts.length)
+    .map((f) => ({ description: f.name, accept: { "application/octet-stream": f.exts.map((e) => `.${e}`) } }));
+const typesOption = (filters: FileFilter[]) => {
+  const types = pickerTypes(filters);
+  return types.length ? { types } : {};
+};
 
 export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null> {
   if (isTauri()) {
@@ -41,7 +49,7 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
   const w = fsa();
   if (w.showOpenFilePicker) {
     try {
-      const [h] = await w.showOpenFilePicker({ types: pickerTypes(filters), multiple: false });
+      const [h] = await w.showOpenFilePicker({ ...typesOption(filters), multiple: false });
       const file = await h.getFile();
       return { name: file.name, path: null, bytes: new Uint8Array(await file.arrayBuffer()), handle: h };
     } catch (err) {
@@ -52,7 +60,7 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = filters.flatMap((f) => f.extensions.map((e) => `.${e}`)).join(",");
+    if (!filters.some((f) => f.extensions.includes("*"))) input.accept = filters.flatMap((f) => f.extensions.map((e) => `.${e}`)).join(",");
     input.onchange = async () => {
       const f = input.files?.[0];
       resolve(f ? { name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) } : null);
@@ -107,7 +115,7 @@ export async function saveFile(opts: {
   let h = opts.ask === false ? (opts.handle as Handle | undefined) : undefined;
   if (!h && w.showSaveFilePicker) {
     try {
-      h = await w.showSaveFilePicker({ suggestedName: opts.suggestedName, types: pickerTypes(opts.filters) });
+      h = await w.showSaveFilePicker({ suggestedName: opts.suggestedName, ...typesOption(opts.filters) });
     } catch (err) {
       if (isAbort(err)) return null; // cancelled
       throw err;
