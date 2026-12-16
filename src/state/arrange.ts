@@ -49,6 +49,8 @@ export function copyEntities(ents: Entity[], T: Transform2D, idFn: () => Id = ne
     const chain = c.kind === "dimension" ? c.groupId : undefined;
     const rest: Entity = { ...c, id: map.get(e.id)! };
     delete rest.groups;
+    delete rest.bufferOf;
+    delete rest.bufferInst;
     if (rest.kind === "dimension") delete rest.groupId;
     const nested = e.groups?.map(groupOf);
     const chainId = chain ? groupOf(chain) : undefined;

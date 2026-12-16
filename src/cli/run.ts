@@ -81,6 +81,8 @@ function propsOfType(argv: string[], type: string): Set<string> {
   return out;
 }
 
+const STRING_OR_LIST_FLAGS = new Set(["ids", "cutters", "boundaries", "attach", "tag"]);
+
 export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = propsOfType(argv, "boolean"), strFlags: ReadonlySet<string> = propsOfType(argv, "string")): Parsed {
   const out: Parsed = { positionals: [], flags: {}, reserved: {}, missing: [], invalid: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -117,9 +119,9 @@ export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = props
       out.reserved[key] = val ?? true;
     } else if (val === undefined) out.flags[camel(key)] = true;
     else if (strFlags.has(camel(key)) || strFlags.has(key)) out.flags[camel(key)] = val;
-    else if (camel(key) === "ids" || key === "ids") {
+    else if (STRING_OR_LIST_FLAGS.has(camel(key))) {
       const v = value(val);
-      out.flags.ids = Array.isArray(v) && v.every((x) => typeof x === "string") ? v : val;
+      out.flags[camel(key)] = Array.isArray(v) && v.every((x) => typeof x === "string") ? v : val;
     } else out.flags[camel(key)] = value(val);
   }
   return out;

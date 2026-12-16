@@ -126,7 +126,7 @@ register({
   name: "render",
   summary: "Draw the drawing so it can be looked at: SVG by default, or PNG with as=png (CLI and MCP only).",
   mutates: false,
-  args: { type: "object", properties: { as: { enum: ["svg", "png"] }, width: { type: "integer", description: "PNG pixels wide." }, scale: { type: "number" }, layout: { type: "string" }, monochrome: { type: "boolean" }, margin: { type: "number" }, titleBlock: { type: "boolean", description: "Draw the title block (default on for a layout, off for model space)." } }, additionalProperties: false },
+  args: { type: "object", properties: { as: { enum: ["svg", "png"] }, width: { type: "integer", description: "PNG pixels wide." }, scale: { type: "number" }, layout: { type: "string" }, monochrome: { type: "boolean" }, margin: { type: "number" }, titleBlock: { type: "boolean", description: "Draw the title block (default on for a layout, off for model space)." }, background: { type: "string", description: 'Background color behind the drawing, or "none" for transparent. Default white.' } }, additionalProperties: false },
   run: (s, a) => {
     const { as: format, ...rest } = a;
     if (format === undefined || format === "svg") {
@@ -235,7 +235,12 @@ register({
   run(s, a) {
     if (a.scale !== undefined && !(typeof a.scale === "number" && Number.isFinite(a.scale) && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
     const prev = s.doc.layouts ?? [];
-    const name = a.name === undefined ? `Layout ${prev.length + 1}` : String(a.name);
+    let name: string;
+    if (a.name === undefined) {
+      let n = prev.length + 1;
+      while (prev.some((x) => x.name === `Layout ${n}`)) n++;
+      name = `Layout ${n}`;
+    } else name = String(a.name);
     if (!name.trim()) throw new CommandError("bad_args", '"name" must not be empty.', { argument: "name" });
     if (prev.some((l) => l.name === name)) throw new CommandError("bad_args", `A layout named "${name}" already exists.`, { name });
     const ext = plotExtent(s);

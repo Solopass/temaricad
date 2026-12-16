@@ -92,7 +92,7 @@ export async function saveFile(opts: {
     if (!path) return null;
     // Write beside the target, then rename over it, so a failed write can't truncate the existing file.
     const { rename, remove } = await import("@tauri-apps/plugin-fs");
-    const tmp = `${path}.tmp`;
+    const tmp = `${path}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 6)}.tmp`;
     try {
       if (typeof data === "string") await writeTextFile(tmp, data);
       else await writeFile(tmp, data);

@@ -51,7 +51,11 @@ export function makeSymbolPatch(doc: CadDocument, index: { ctx?: PrimContext }, 
   }
   if (!box) return null;
   const origin = { x: box.minX, y: box.minY };
-  const def: SymbolDef = { id: symbolId, name, origin, entities: picked.map((e) => ({ ...e, id: newId("c") })) };
+  const def: SymbolDef = { id: symbolId, name, origin, entities: picked.map((e) => {
+      const { bufferOf: _bo, bufferInst: _bi, groups: _g, ...rest } = e as Entity & { groups?: Id[] };
+      return { ...rest, id: newId("c") } as Entity;
+    }),
+  };
   const inst: Entity = { id: instanceId, layerId: doc.activeLayerId, kind: "symbol", symbolId: def.id, position: origin, rotation: 0, scaleX: 1, scaleY: 1 };
   const rem = removePatch(
     doc,
@@ -151,16 +155,18 @@ export function explodeChild(
       if (!child.bulges?.some((b) => b !== 0)) return [{ ...child, id, layerId, points: child.points.map(m), ...(child.holes ? { holes: child.holes.map((h) => h.map(m)) } : {}) }];
       break;
     case "circle":
-      return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx: child.r * Math.abs(sx), ry: child.r * Math.abs(sy), rotation: rot }];
     case "ellipse": {
       // An affine map takes a full ellipse to an ellipse: take the SVD of (linear part · axes).
-      if (child.start !== undefined || child.end !== undefined) break;
-      const c = Math.cos(child.rotation);
-      const s = Math.sin(child.rotation);
-      const m11 = T.a * c * child.rx + T.c * s * child.rx;
-      const m21 = T.b * c * child.rx + T.d * s * child.rx;
-      const m12 = -T.a * s * child.ry + T.c * c * child.ry;
-      const m22 = -T.b * s * child.ry + T.d * c * child.ry;
+      if (child.kind === "ellipse" && (child.start !== undefined || child.end !== undefined)) break;
+      const crx = child.kind === "circle" ? child.r : child.rx;
+      const cry = child.kind === "circle" ? child.r : child.ry;
+      const crot = child.kind === "circle" ? 0 : child.rotation;
+      const c = Math.cos(crot);
+      const s = Math.sin(crot);
+      const m11 = T.a * c * crx + T.c * s * crx;
+      const m21 = T.b * c * crx + T.d * s * crx;
+      const m12 = -T.a * s * cry + T.c * c * cry;
+      const m22 = -T.b * s * cry + T.d * c * cry;
       const E = (m11 + m22) / 2;
       const F = (m11 - m22) / 2;
       const G = (m21 + m12) / 2;
@@ -175,6 +181,7 @@ export function explodeChild(
       return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx, ry, rotation: phi }];
     }
     case "arc": {
+      if (Math.abs(T.a * T.c + T.b * T.d) > 1e-9) break; // sheared: flatten below
       // Scaling (sx, sy) in the symbol's frame turns a circular arc into an elliptical one;
       // a mirror in one axis reverses its direction.
       const map = (u: number) => Math.atan2(Math.sign(sy) * Math.sin(u), Math.sign(sx) * Math.cos(u));
@@ -288,6 +295,8 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
     if (!d.entities.every(entityOk)) throw new Error(`Symbol library: symbol "${d.id}" contains an invalid entity`);
     if (typeof d.name !== "string" || !d.name) throw new Error(`Symbol library: symbol "${d.id}" has no name`);
     if (!d.origin || !Number.isFinite(d.origin.x) || !Number.isFinite(d.origin.y)) throw new Error(`Symbol library: symbol "${d.id}" has no valid origin`);
+    if (d.opening !== undefined && !(d.opening && typeof d.opening === "object" && Number.isFinite((d.opening as { width?: number }).width) && (d.opening as { width: number }).width > 0))
+      throw new Error(`Symbol library: symbol "${d.id}" has an invalid opening (width must be a positive number)`);
     return d;
   });
   const existing = new Map(doc.symbols.map((s) => [s.id, s]));
@@ -300,7 +309,7 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
       remap.set(def.id, same.id);
       continue;
     }
-    const id = existing.has(def.id) ? newId("sym") : def.id;
+    const id = existing.has(def.id) || BUILTIN_SYMBOLS.some((b) => b.id === def.id) ? newId("sym") : def.id;
     remap.set(def.id, id);
     const added = { ...def, id };
     fresh.push(added);
@@ -311,11 +320,12 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
     if (e.kind === "wall" && e.openings) return { ...e, openings: e.openings.map((o) => (o.symbolId ? { ...o, symbolId: remap.get(o.symbolId) ?? o.symbolId } : o)) };
     return e;
   };
-  const ops: Op[] = fresh.map((def, k) => ({ op: "symbolDef", before: null, after: { ...def, entities: def.entities.map(fix) }, index: doc.symbols.length + k }));
+  const remapped = fresh.map((def) => ({ ...def, entities: def.entities.map(fix) }));
+  const ops: Op[] = remapped.map((def, k) => ({ op: "symbolDef", before: null, after: def, index: doc.symbols.length + k }));
   // Built-ins the library refers to but does not include are copied in too.
-  const working: CadDocument = { ...doc, symbols: [...doc.symbols, ...fresh] };
-  for (const def of fresh)
-    for (const e of def.entities.map(fix)) {
+  const working: CadDocument = { ...doc, symbols: [...doc.symbols, ...remapped] };
+  for (const def of remapped)
+    for (const e of def.entities) {
       const refs = e.kind === "symbol" ? [e.symbolId] : e.kind === "wall" ? (e.openings ?? []).map((o) => o.symbolId).filter((x): x is string => !!x) : [];
       for (const r of refs)
         for (const o of ensureSymbolOps(working, r)) {

@@ -164,7 +164,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
               )}
               <select
                 className="mac-field w-[88px] text-[10px] text-black"
-                value={SCALE_PRESETS.some(([, v]) => v === l.scale) ? String(l.scale) : "custom"}
+                value={String(l.scale)}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   if (e.target.value === "custom") {
@@ -188,7 +188,8 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                     {label}
                   </option>
                 ))}
-                <option value="custom">{SCALE_PRESETS.some(([, v]) => v === l.scale) ? "Custom…" : scaleLabel(l.scale)}</option>
+                {!SCALE_PRESETS.some(([, v]) => v === l.scale) && <option value={String(l.scale)}>{scaleLabel(l.scale)}</option>}
+                <option value="custom">Custom…</option>
               </select>
             </div>
           ))}
