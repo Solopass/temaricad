@@ -14,6 +14,9 @@ import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJ
 import { Session, newDocument } from "../api/session";
 import { describeCommands, execute, getCommand, type Changed, type Envelope } from "../api/commands";
 import "../api/commands/png"; // CLI only: needs the native rasteriser
+import { pngWidth, rasterize } from "../api/rasterize";
+import { readJournal, removeJournal, writeJournal } from "./journal";
+import { CommandError } from "../api/registry";
 
 export interface CliResult {
   code: number;
@@ -154,7 +157,7 @@ function saveAtomic(path: string, text: string) {
   }
 }
 
-function load(path: string): { session: Session; warnings: string[] } {
+function load(path: string): { session: Session; warnings: string[]; text: string } {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -164,7 +167,10 @@ function load(path: string): { session: Session; warnings: string[] } {
   const r = parseDocument(text);
   const session = new Session();
   session.load(r.doc);
-  return { session, warnings: r.warnings };
+  // Undo history from earlier runs (see journal.ts); ignored when the file changed since.
+  const saved = readJournal(path, text);
+  session.state = { ...session.state, undoStack: saved.undo, redoStack: saved.redo };
+  return { session, warnings: r.warnings, text };
 }
 
 const sum = (a: Changed, b: Changed): Changed => ({ added: a.added + b.added, removed: a.removed + b.removed, replaced: a.replaced + b.replaced });
@@ -233,6 +239,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     } catch (e) {
       return fail("new", "file_format", `Cannot write ${file}: ${(e as Error).message}`, 3);
     }
+    removeJournal(file);
     return render({ ok: true, command: "new", data: { file, units: session.doc.units, standard: session.doc.standard }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
   }
 
@@ -302,11 +309,13 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
   let target = file;
   if (typeof p.reserved["save-as"] === "string") target = p.reserved["save-as"];
   if (env.ok && mayWrite && !dry && (session.state.version !== loadedVersion || target !== file)) {
+    const text = serializeDocument(session.doc);
     try {
-      saveAtomic(target, serializeDocument(session.doc));
+      saveAtomic(target, text);
     } catch (e) {
       return fail(env.command, "file_format", `Cannot write ${target}: ${(e as Error).message}`, 3);
     }
+    if (target === file) writeJournal(file, text, session.state.undoStack, session.state.redoStack);
   }
   if (env.ok) env = { ...env, doc: { revision: session.state.version, path: target, ...(dry ? { dryRun: true } : {}) } };
   return render(env, format, 0);
@@ -368,7 +377,20 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
           return fail(name, "bad_args", "--args must be a JSON object.", 2);
         }
       }
-      env = await bridgeExec(info, { command: resolveName(name), args });
+      const cmd = resolveName(name);
+      const wantsPng = cmd === "export.png" || (cmd === "render" && args.as === "png");
+      if (wantsPng) {
+        // The app window has no PNG command: fetch its SVG and rasterise it here.
+        const { width, background, as: _as, ...svgArgs } = args;
+        try {
+          const w = pngWidth(width);
+          const svgEnv = await bridgeExec(info, { command: "export.svg", args: svgArgs });
+          env = svgEnv.ok ? { ...svgEnv, command: cmd, data: rasterize((svgEnv.data as { content: string }).content, w, background === undefined ? "#ffffff" : String(background)) } : svgEnv;
+        } catch (e) {
+          if (!(e instanceof CommandError)) throw e;
+          env = { ok: false, command: cmd, error: { code: e.code, message: e.message, details: e.details } };
+        }
+      } else env = await bridgeExec(info, { command: cmd, args });
       const spilled = spill(env, p.reserved.out);
       if (spilled.error) return spilled.error;
       env = spilled.env;

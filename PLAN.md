@@ -245,7 +245,7 @@ Status as of 2026-12-15. One command registry (`src/api/`) serves the in-app com
 - [x] Real icons (`src-tauri/icons`, from a 1024 px master), macOS bundle config, and `.github/workflows/release-macos.yml`. Signing and notarization need JC's Apple Developer secrets (listed at the top of the workflow); without them the build is unsigned.
 - [x] Live bridge in installed Tauri builds: `src-tauri/src/bridge.rs` (opt-in with `TCAD_BRIDGE=1` or a `bridge-enabled` file), window side in `src/bridge/tauriClient.ts`.
 - [x] First-class commands for text, hatch, spline, guide, group/ungroup, `symbol.explode`, layouts and `viewport.*`; entity `tags` (`tag.add/remove/list`, `tags` on every `draw.*`, `list --tag`, saved in .tcad and as DXF extended data).
+- [x] `tcad undo`/`redo` across separate CLI runs through a `<file>.tcad.journal` sidecar (hash-guarded, so a file changed elsewhere drops the history), and `export.png` / `render --as png` over `--live` in the CLI itself (the window's SVG is rasterised locally, same as MCP).
 
-Not done:
+Nothing is outstanding in the agent CLI plan.
 
-- `undo` across separate CLI runs (a `.tcad.journal` sidecar); `export.png` over `--live`.
