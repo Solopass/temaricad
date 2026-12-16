@@ -104,7 +104,8 @@ export function addViewport(layout: Layout, paper: { w: number; h: number }): La
 
 /** Drop one viewport. The last remaining window stays. */
 export function deleteViewport(layout: Layout, id: string): Layout | null {
-  if (layout.viewports.length < 2) return null;
+  const vp = layout.viewports.find((v) => v.id === id);
+  if (!vp || vp.locked || layout.viewports.length < 2) return null;
   return { ...layout, viewports: layout.viewports.filter((v) => v.id !== id) };
 }
 
