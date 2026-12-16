@@ -533,7 +533,12 @@ export function splinePrim(a: SplineDef | Vec2[], mode?: "bspline" | "interpolat
     let ctrl = points;
     let w = def.weights && def.weights.length === n ? def.weights : points.map(() => 1);
     let knots = def.knots;
-    if (!knots || knots.length !== ctrl.length + p + 1) {
+    const validKnots =
+      !!knots &&
+      knots.length === ctrl.length + p + 1 &&
+      knots[ctrl.length] > knots[p] &&
+      knots.every((v, i) => Number.isFinite(v) && (i === 0 || v >= knots![i - 1]));
+    if (!validKnots) {
       if (isClosed) {
         ctrl = [...points, ...points.slice(0, p)];
         w = [...w, ...w.slice(0, p)];
@@ -545,7 +550,7 @@ export function splinePrim(a: SplineDef | Vec2[], mode?: "bspline" | "interpolat
         for (let i = 0; i <= p; i++) knots.push(n - p);
       }
     }
-    const { ev, lo, hi, params } = nurbs(ctrl, w, knots, p);
+    const { ev, lo, hi, params } = nurbs(ctrl, w, knots!, p);
     return { t: "curve", ev, u0: lo, u1: hi, closed: isClosed, pts: params.map(ev), params };
   }
 

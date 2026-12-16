@@ -26,7 +26,13 @@ export function rasterize(svg: string, width: number, background: string): PngRe
   } catch (e) {
     throw new CommandError("internal", `PNG output needs @resvg/resvg-js, which could not be loaded: ${(e as Error).message}`);
   }
-  const img = new Resvg(svg, { fitTo: { mode: "width", value: width }, ...(background === "none" ? {} : { background }) }).render();
-  const png = img.asPng();
+  let img: ReturnType<InstanceType<typeof Resvg>["render"]>;
+  let png: Uint8Array;
+  try {
+    img = new Resvg(svg, { fitTo: { mode: "width", value: width }, ...(background === "none" ? {} : { background }) }).render();
+    png = img.asPng();
+  } catch (e) {
+    throw new CommandError("bad_args", `Could not rasterise PNG: ${(e as Error).message}`);
+  }
   return { format: "png", width: img.width, height: img.height, bytes: png.length, base64: Buffer.from(png).toString("base64") };
 }

@@ -2,7 +2,7 @@
 // EditResult describing what to replace, remove and add (or null when the
 // edit does not apply), and the tools turn that into one undoable patch.
 import type { ArcEntity, Entity, Id, LineEntity } from "./types";
-import { type ArcPrim, type Prim, type PrimContext, type SegPrim, primDeriv, primPoint, primsOf, splinePrim } from "./prims";
+import { type ArcPrim, type Prim, type PrimContext, type SegPrim, primContains, primDeriv, primPoint, primsOf, splinePrim } from "./prims";
 import { simplifyPolyline } from "./simplify";
 import { intersectPrims, lineLine } from "./intersections";
 import { tangentTangentRadius } from "./construct";
@@ -20,7 +20,7 @@ import {
   subPath,
   toPath,
 } from "./path";
-import { type Vec2, TAU, add, angleInSweep, angleOf, cross, dist, dot, normAngle, normalize, perp, rotate, scale, sub } from "./vec";
+import { type Vec2, TAU, add, angleOf, cross, dist, dot, normAngle, normalize, perp, rotate, scale, sub } from "./vec";
 
 /** A spline edited as the polyline the rest of the kernel already flattens it to, then put back. */
 function splineStandIn(e: Extract<Entity, { kind: "spline" }>): Entity | null {
@@ -188,7 +188,7 @@ export function splitAt(target: Entity, at: Vec2, newId: () => Id): EditResult |
 /** Extend the end of `target` nearest `pick` to the first boundary it reaches. */
 export function extendTo(target: Entity, pick: Vec2, boundaries: Entity[], ctx?: PrimContext): EditResult | null {
   const path = toPath(target);
-  if (!path || path.closed) return null;
+  if (!path || path.closed || !path.segs.length) return null;
   const n = path.segs.length;
   const atEnd = paramOf(path, pick).s > n / 2;
   const seg = atEnd ? path.segs[n - 1] : path.segs[0];
@@ -201,7 +201,7 @@ export function extendTo(target: Entity, pick: Vec2, boundaries: Entity[], ctx?:
     for (const bp of primsOf(bnd, ctx)) {
       for (const h of intersectPrims(prim, bp, { extend: true })) {
         // Only hits on the boundary itself (not on its extension) count.
-        if (!onPrim(bp, h.point)) continue;
+        if (!primContains(bp, h.u2, 1e-7)) continue;
         let score: number;
         if (prim.t === "seg") score = atEnd ? h.u1 - 1 : -h.u1;
         else {
@@ -227,23 +227,6 @@ export function extendTo(target: Entity, pick: Vec2, boundaries: Entity[], ctx?:
     e = { ...target, points: pts };
   } else return null;
   return { replace: [e], remove: [], add: [] };
-}
-
-/** Is `q` on the primitive itself (not its extension)? Curves other than seg/arc are assumed yes. */
-function onPrim(p: Prim, q: Vec2): boolean {
-  const tol = 1e-7;
-  switch (p.t) {
-    case "seg": {
-      const d = sub(p.b, p.a);
-      const l2 = dot(d, d);
-      const t = l2 ? dot(sub(q, p.a), d) / l2 : 0;
-      return t >= -1e-9 && t <= 1 + 1e-9 && dist(add(p.a, scale(d, t)), q) <= tol * Math.max(1, Math.sqrt(l2));
-    }
-    case "arc":
-      return Math.abs(dist(q, p.c) - p.r) <= tol * Math.max(1, p.r) && angleInSweep(angleOf(sub(q, p.c)), p.start, p.sweep, 1e-9);
-    default:
-      return true;
-  }
 }
 
 // ---------------------------------------------------------------- offset
@@ -449,18 +432,22 @@ function primOf(e: Entity): SegPrim | ArcPrim | null {
   return null;
 }
 
-/** Arc trimmed so tangency point T becomes an end, keeping the side with the pick. */
-function arcTo(a: ArcEntity, T: Vec2, pick: Vec2): ArcEntity {
+/** Arc trimmed (or extended) so tangency point T becomes an end, keeping the side with the pick. Null if nothing is left. */
+function arcTo(a: ArcEntity, T: Vec2, pick: Vec2): ArcEntity | null {
   if (!(a.r > 0)) return a;
   const s = normAngle(a.start);
   const sw = normAngle(a.end - a.start) || TAU;
-  const t = Math.min(sw, normAngle(angleOf(sub(T, a.center)) - s));
+  const rawT = normAngle(angleOf(sub(T, a.center)) - s);
+  const tAng = normAngle(s + rawT);
+  // T lies on the arc's extension: grow the nearer end out to it.
+  if (rawT > sw + 1e-9) return rawT - sw < TAU - rawT ? { ...a, end: tAng } : { ...a, start: tAng };
+  const t = Math.min(sw, rawT);
   let p = normAngle(angleOf(sub(pick, a.center)) - s);
   // A pick just outside the arc snaps to the nearer endpoint instead of wrapping to ~2π.
   if (p > sw) p = p - sw < TAU - p ? sw : 0;
   // Option 1: start → t. Option 2: t → end. Keep the one containing the pick.
-  const tAng = normAngle(s + t);
-  return p <= t ? { ...a, end: tAng } : { ...a, start: tAng };
+  if (p <= t) return t <= 1e-9 ? null : { ...a, end: normAngle(s + t) };
+  return sw - t <= 1e-9 ? null : { ...a, start: normAngle(s + t) };
 }
 
 function trimPart(e: Entity, X: Vec2 | null, u: Vec2 | null, T: Vec2, pick: Vec2): Entity | null {
