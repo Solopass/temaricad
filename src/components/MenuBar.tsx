@@ -11,7 +11,7 @@ import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
 import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
-import { flipDoorSwings } from "../state/wallEdit";
+import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, MAX_ARRAY, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
 import { joinSelection, selectSimilar } from "../state/modify";
@@ -343,6 +343,8 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           { label: "Flip Dimension", shortcut: sc("dim.flip"), disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "dimension"), run: flipSelectedDimensions },
           { label: "Dimension Text…", shortcut: sc("dim.text"), disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "dimension"), run: () => editDimensionText() },
           { label: "Flip Door Swing", shortcut: sc("wall.swing"), disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "wall" && e.openings?.length), run: flipDoorSwings },
+          ...WALL_STYLE_CHOICES.map((c) => ({ label: `Wall Style: ${c.name}`, disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "wall"), run: () => setWallStyle(c.id) })),
+          { label: "Wall Style: Plain Wall", disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "wall" && e.assembly), run: () => setWallStyle(null) },
           { label: ds.doc.entities.some((e) => e.bufferOf) ? "Finish Symbol" : "Edit Symbol", shortcut: sc("symbol.edit"), disabled: !ds.doc.entities.some((e) => e.bufferOf) && !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "symbol"), run: toggleSymbolEdit },
         ] as (Item | "-")[];
       })(),

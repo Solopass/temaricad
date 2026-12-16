@@ -84,6 +84,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 ### Symbols & Openings (`Y`)
 - **Built-in Starter Library**: Open `Window ▸ Symbols` (`Alt+4`) for architectural doors (single/double), windows, north arrow, and section mark.
 - **Dropping Doors/Windows on Walls**: Placing a door or window symbol onto a wall automatically inserts a wall opening sized to the symbol. Click side sets the swing; nearer end sets the hinge.
+- **Wall Styles**: Select walls and choose `Arrange ▸ Wall Style: …` (stud wall, insulated exterior, double cavity masonry, brick and block cavity). The wall's thickness becomes the sum of its layers, and layer boundaries and hatches draw on screen, in plots and in DXF export. CLI/MCP: `wall.styles`, `wall.style` (built-in or custom layers).
 - **Opening Grips**: Select a wall with openings to drag the **centre** (slide along wall), **jamb** (resize width), or **swing** grip. Press `Alt+Shift+S` to flip the door swing.
 - **Custom Symbols**: Select objects and run `Arrange ▸ Make Symbol` (`Ctrl+Shift+Y`). Export/import `.tcsym` symbol libraries from the Symbols palette.
 - **Edit Symbol in Place**: Double-click a symbol (or press `Alt+Shift+E`) to edit its geometry directly—every instance updates live in the same undo step. Press `Alt+Shift+E` again to exit.

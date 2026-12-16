@@ -10,7 +10,7 @@
 // Each face is a line a + d·u + n·o (u along the wall, o the face offset). We find each
 // face's [u0, u1] from the end conditions, subtract the intervals that lie inside other
 // walls' bands, and emit the remaining pieces plus caps and jambs as segments.
-import type { Id, WallEntity, WallOpening } from "./types";
+import type { Entity, Id, WallEntity, WallOpening } from "./types";
 import type { Transform2D } from "./transform";
 import { type Prim, bandOffsets } from "./prims";
 import { lineLine } from "./intersections";
@@ -181,7 +181,16 @@ export function solveWalls(walls: WallEntity[]): Map<Id, WallSolve> {
     for (const op of w.e.openings ?? [])
       for (const u of [op.at - op.width / 2, op.at + op.width / 2])
         if (u > 0 && u < w.len) prims.push({ t: "seg", a: facePoint(w, w.off[0], u), b: facePoint(w, w.off[1], u) });
-    out.set(w.e.id, { prims, fill: fillOutlines(w, s, e), frames: openingFrames(w) });
+    const fill = fillOutlines(w, s, e);
+    // Assembly: a line between each pair of layers, along every solid piece.
+    for (const f of layerFractions(w.e).slice(1, -1))
+      for (const q of fill) {
+        if (q.length !== 4) continue;
+        const a = lerp(q[0], q[3], f);
+        const b = lerp(q[1], q[2], f);
+        if (dist(a, b) > EPS) prims.push({ t: "seg", a, b });
+      }
+    out.set(w.e.id, { prims, fill, frames: openingFrames(w) });
   }
   return out;
 }
@@ -313,4 +322,47 @@ export function breakForCrossing(target: WallEntity, cutter: WallEntity): WallEn
   if ((target.openings ?? []).some((o) => Math.abs(o.at - along) < (o.width + width) / 2)) return target;
   const id = `op${Math.abs(Math.round(along * 1000)).toString(36)}`;
   return { ...target, openings: [...(target.openings ?? []), { id, at: along, width }] };
+}
+
+const lerp = (p: Vec2, q: Vec2, t: number): Vec2 => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+
+/** Cumulative layer boundaries as fractions of the wall's thickness (0 … 1), or [] with no assembly. */
+export function layerFractions(e: WallEntity): number[] {
+  const layers = e.assembly?.layers;
+  if (!layers?.length) return [];
+  const total = layers.reduce((s, l) => s + l.thickness, 0);
+  if (!(total > 0)) return [];
+  const out = [0];
+  let acc = 0;
+  for (const l of layers) {
+    acc += l.thickness;
+    out.push(Math.min(1, acc / total));
+  }
+  out[out.length - 1] = 1;
+  return out;
+}
+
+
+const layerFillCache = new WeakMap<Vec2[][], Entity[]>();
+
+/**
+ * The filled bands of a wall's assembly as closed polygons (one per layer with a fill, per solid
+ * piece of the wall), cached against the solved outline so hatching is not recomputed every frame.
+ */
+export function wallLayerFills(e: WallEntity, outline: Vec2[][] | null): Entity[] {
+  const fr = layerFractions(e);
+  if (!outline || fr.length < 2) return [];
+  const hit = layerFillCache.get(outline);
+  if (hit) return hit;
+  const out: Entity[] = [];
+  e.assembly!.layers.forEach((l, k) => {
+    if (!l.fill) return;
+    outline.forEach((q, qi) => {
+      if (q.length !== 4) return;
+      const ring = [lerp(q[0], q[3], fr[k]), lerp(q[1], q[2], fr[k]), lerp(q[1], q[2], fr[k + 1]), lerp(q[0], q[3], fr[k + 1])];
+      out.push({ id: `${e.id}#${k}.${qi}`, layerId: e.layerId, kind: "polygon", points: ring, style: { fill: l.fill, ...(e.style?.color ? { color: e.style.color } : {}) } });
+    });
+  });
+  layerFillCache.set(outline, out);
+  return out;
 }

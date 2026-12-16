@@ -7,6 +7,7 @@ import { type PrimContext, flattenPrim, primsOf, symbolTexts, symbolTransform, e
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { STANDARDS, dimGeometry } from "../kernel/dimensions";
 import { entityHatch, fillRings, outlineOf, patternById } from "../kernel/hatch";
+import { wallLayerFills } from "../kernel/wallSolver";
 import { type Transform2D, apply, multiply } from "../kernel/transform";
 import type { TextAlign } from "../kernel/textMetrics";
 import type { BBox } from "../kernel/types";
@@ -57,6 +58,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (b) bbox = bbox ? unionBox(bbox, b) : b;
 
     if (e.style?.fill) fillMarks(e, ctx, k, ink, marks);
+    if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, ctx))) fillMarks(v, ctx, k, ink, marks);
     if (e.kind === "symbol") {
       symbolFills(e, ctx, ink, marks);
       for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, color: t.style?.color ?? ink });
