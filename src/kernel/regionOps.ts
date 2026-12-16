@@ -1,11 +1,10 @@
 // Planar region operations: area/perimeter, 2D polygon booleans (Union,
 // Subtract, Intersect), and enclosed-region boundary detection for hatching.
 import type { Entity } from "./types";
-import { type PrimContext, entityBBox, flattenPrim, flattenWalk, primsOf } from "./prims";
+import { type PrimContext, bandOffsets, entityBBox, flattenPrim, flattenWalk, primsOf } from "./prims";
 import type { BBox } from "./types";
 import { lineLine } from "./intersections";
 import { outlineOf } from "./hatch";
-import { apply } from "./transform";
 import { type Vec2, dist, sub } from "./vec";
 
 const SNAP = 1e-5;
@@ -520,12 +519,22 @@ function segsOf(e: Entity, ctx: PrimContext | undefined, out: Seg[]): void {
     const rings = outlineOf(e, ctx);
     if (rings) {
       for (const r of rings) for (let i = 0; i < r.length; i++) if (dist(r[i], r[(i + 1) % r.length]) > SNAP) out.push([r[i], r[(i + 1) % r.length]]);
-      const solved = ctx?.wallPrims?.get(e.id);
-      if (solved && solved.entity === e)
-        for (const { opening, T } of solved.frames) {
-          const h = opening.width / 2;
-          out.push([apply(T, { x: -h, y: 0 }), apply(T, { x: h, y: 0 })]);
+      const len = dist(e.a, e.b);
+      if (e.openings?.length && len > SNAP) {
+        const d = { x: (e.b.x - e.a.x) / len, y: (e.b.y - e.a.y) / len };
+        const [lo, hi] = bandOffsets(e.thickness, e.justify);
+        const mid = (lo + hi) / 2;
+        const o = { x: e.a.x - d.y * mid, y: e.a.y + d.x * mid };
+        for (const op of e.openings) {
+          if (op.width <= SNAP) continue;
+          const s = op.at - op.width / 2;
+          const t = op.at + op.width / 2;
+          out.push([
+            { x: o.x + d.x * s, y: o.y + d.y * s },
+            { x: o.x + d.x * t, y: o.y + d.y * t },
+          ]);
         }
+      }
       return;
     }
   }

@@ -499,7 +499,7 @@ export class SelectTool implements Tool {
     }
     const visible = (ent: Entity) => {
       const l = this.ctx.doc().layers.find((x) => x.id === ent.layerId);
-      return !l || (l.visible && !l.locked);
+      return !l || (l.visible && !l.frozen && !l.locked);
     };
     const top = this.ctx.index().nearest(e.raw, this.ctx.tolerance(), visible)[0]?.entity;
     const filter = this.ctx.settings().selectFilter;
@@ -560,7 +560,7 @@ export class SelectTool implements Tool {
     if (this.mode === "grip" && this.grip) {
       if (dist(e.screen, this.downScreen) > DRAG_PX) {
         const ent = this.ctx.index().get(this.grip.id);
-        if (ent) {
+        if (ent && this.ok()(ent)) {
           const after = moveHandle(ent, this.grip.handle, e.p, this.gripCtx(ent));
           if (after !== ent) this.ctx.commit(replacePatch("Reshape", [[ent, after]], { grip: { handle: this.grip.handle, to: e.p } }));
         }
@@ -679,7 +679,7 @@ export class SelectTool implements Tool {
     }
     if (this.mode === "grip" && this.grip && this.gripTarget) {
       const ent = index.get(this.grip.id);
-      if (ent) out.shapes.push(stripId(moveHandle(ent, this.grip.handle, this.gripTarget, this.gripCtx(ent))));
+      if (ent && this.ok()(ent)) out.shapes.push(stripId(moveHandle(ent, this.grip.handle, this.gripTarget, this.gripCtx(ent))));
     }
     return out;
   }

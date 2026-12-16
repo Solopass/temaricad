@@ -27,6 +27,7 @@ export function LayoutTabs() {
   }, [activeId, layouts, setActive]);
   const list = layouts ?? [];
   const active = list.find((l) => l.id === activeId) ?? null;
+  const selectedVp = active?.viewports.find((v) => v.id === selectedVpId);
 
   return (
     <div className="flex h-[22px] items-center gap-1 border-t border-black bg-[#ddd] px-1">
@@ -68,7 +69,7 @@ export function LayoutTabs() {
           <button
             className="mac-btn px-1.5 py-0 text-[11px] leading-[16px]"
             title="Delete the selected viewport"
-            disabled={!selectedVpId || active.viewports.length < 2}
+            disabled={!selectedVp || selectedVp.locked || active.viewports.length < 2}
             onClick={() => {
               if (!selectedVpId) return;
               const next = deleteViewport(active, selectedVpId);
