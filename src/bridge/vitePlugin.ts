@@ -5,7 +5,7 @@
 // .tcad-bridge.json so `tcad --live` can find them. Window ↔ server traffic
 // rides Vite's own websocket (custom events). `tauri dev` loads this same dev
 // server, so the desktop app is covered too.
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -40,6 +40,13 @@ function readBody(req: IncomingMessage): Promise<string> {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Constant-time string comparison (length is compared first, in UTF-8 bytes). */
+function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a, "utf8");
+  const y = Buffer.from(b, "utf8");
+  return x.length === y.length && timingSafeEqual(x, y);
+}
 
 const send = (res: ServerResponse, status: number, body: unknown) => {
   res.statusCode = status;
@@ -87,7 +94,9 @@ export function tcadBridge(opts: { relay?: Relay } = {}): Plugin {
         const host = (req.headers.host ?? "").toLowerCase();
         // Only the loopback names, so a web page cannot reach this through DNS rebinding.
         if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return send(res, 403, { error: "forbidden host" });
-        if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, { error: "missing or wrong token" });
+        // Browsers always send Origin on cross-site requests; the CLI never does.
+        if (req.headers.origin !== undefined) return send(res, 403, { error: "forbidden origin" });
+        if (!safeEqual(req.headers.authorization ?? "", `Bearer ${token}`)) return send(res, 401, { error: "missing or wrong token" });
         const path = (req.url ?? "").split("?")[0];
         if (req.method === "GET" && path === "/status") return send(res, 200, { apps: relay.count() });
         if (req.method === "POST" && path === "/exec") {

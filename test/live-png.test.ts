@@ -27,7 +27,7 @@ describe("runLive PNG", () => {
     expect(r.code).toBe(0);
     expect(JSON.parse(r.stdout).data).toMatchObject({ format: "png", width: 80, file: out });
     expect(readFileSync(out).readUInt32BE(16)).toBe(80);
-    expect(calls.at(-1)).toBe("export.svg:");
+    expect(calls.at(-1)).toBe("export.svg:background");
   });
   test("export.png --live, and a bad width fails before asking the app", async () => {
     const r = await runLive(["export.png", "--live", "--width", "64", "--bridge", bridge]);

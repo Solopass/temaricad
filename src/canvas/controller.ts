@@ -13,6 +13,7 @@ import { runCommand } from "../input/runCommand";
 import { type Vec2, dist } from "../kernel/vec";
 import { useDocumentStore, newId } from "../state/useDocumentStore";
 import { canSelect } from "../state/selection";
+import { isRoomTag, roomLabel } from "../state/roomTags";
 import { expandSelection } from "../state/groups";
 import { editDimensionText } from "../state/dimEdit";
 import { enterSymbolEdit } from "../state/symbolEdit";
@@ -584,11 +585,19 @@ export class ViewportController {
       const ds = useDocumentStore.getState();
       const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom(), this.pickable())[0]?.entity;
       if (hit?.kind === "text") {
-        this.openTextEditor(hit.position, hit.text, (text) => {
+        // A room tag's text is generated (name + area): edit the name and let the label follow.
+        this.openTextEditor(hit.position, isRoomTag(hit) ? hit.room.name : hit.text, (text) => {
           // The entity may have been deleted or changed while the editor was open.
-          const live = useDocumentStore.getState().doc.entities.find((e) => e.id === hit.id);
-          if (live?.kind === "text" && text !== live.text) {
-            useDocumentStore.getState().commit({ label: "Edit Text", ops: [{ op: "replace", before: live, after: { ...live, text } }] });
+          const st = useDocumentStore.getState();
+          const live = st.doc.entities.find((e) => e.id === hit.id);
+          if (!live || live.kind !== "text" || !canSelect(st.doc, live)) return;
+          if (isRoomTag(live)) {
+            const name = text.trim();
+            if (!name || name === live.room.name) return;
+            const room = { ...live.room, name };
+            st.commit({ label: "Edit Room Tag", ops: [{ op: "replace", before: live, after: { ...live, room, text: roomLabel(room, room.area, st.doc.units) } }] });
+          } else if (text !== live.text) {
+            st.commit({ label: "Edit Text", ops: [{ op: "replace", before: live, after: { ...live, text } }] });
           }
         });
         return;
