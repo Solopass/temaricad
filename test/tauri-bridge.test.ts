@@ -60,7 +60,26 @@ describe("the window side", () => {
     }, { shouldMockEvents: true });
     const { startTauriBridge } = await import("../src/bridge/tauriClient");
     expect(await startTauriBridge()).toBeUndefined();
-    expect(calls).toEqual(["tcad_hello"]);
+    expect(calls.filter((c) => c.startsWith("tcad_"))).toEqual(["tcad_hello"]);
+    // The listener it registered while asking is released again.
+    expect(calls.filter((c) => c.endsWith("|unlisten")).length).toBe(calls.filter((c) => c.endsWith("|listen")).length);
+  });
+
+  test("listens before it says hello, so a request sent during the hello is answered", async () => {
+    const { mockIPC } = await import("@tauri-apps/api/mocks");
+    const { emit } = await import("@tauri-apps/api/event");
+    const answered: string[] = [];
+    mockIPC(async (cmd, args) => {
+      if (cmd === "tcad_respond") answered.push((args as { id: string }).id);
+      if (cmd !== "tcad_hello") return undefined;
+      await emit("tcad:request", { id: "early", command: "no.such.command", args: {} });
+      return true;
+    }, { shouldMockEvents: true });
+    const { startTauriBridge } = await import("../src/bridge/tauriClient");
+    const stop = await startTauriBridge();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(answered).toEqual(["early"]);
+    stop!();
   });
 
   test("runs a request in the open drawing and answers through tcad_respond", async () => {

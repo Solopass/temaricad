@@ -4,7 +4,7 @@ import { mirrorAcross, rotateAbout, scaleAbout, transformEntity } from "../../ke
 import { patternById } from "../../kernel/hatch";
 import { translation, type Transform2D } from "../../kernel/transform";
 import { addPatch, removePatch, replacePatch } from "../../state/ops";
-import { copyEntities } from "../../state/arrange";
+import { copyEntities, MAX_ARRAY } from "../../state/arrange";
 import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
 
@@ -54,6 +54,7 @@ register({
     const d = pointArg(a.by, s.doc.units, "by");
     const count = a.count === undefined ? 1 : Number(a.count);
     if (!Number.isInteger(count) || count < 1 || count > 1000) throw new CommandError("bad_args", '"count" must be an integer from 1 to 1000.', { argument: "count" });
+    if (count * src.length > MAX_ARRAY) throw new CommandError("bad_args", `Copy makes at most ${MAX_ARRAY} objects (asked for ${count * src.length}).`, { argument: "count" });
     const made: Entity[] = [];
     for (let k = 1; k <= count; k++) made.push(...copyEntities(src, translation(d.x * k, d.y * k)));
     s.commit(addPatch(s.doc, "Copy", made));

@@ -1253,9 +1253,13 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         if (blk && !seenBlocks.has(name)) {
           // An anonymous block that draws itself would recurse forever: each block is entered once per chain.
           seenBlocks.add(name);
+          // wallSkip counts records of the current list; the block's own list must not leak into (or eat from) ours.
+          const savedSkip = wallSkip;
+          wallSkip = 0;
           try {
             for (const r of blk.recs) convert(r, layerId, out, blocks, seenBlocks);
           } finally {
+            wallSkip = savedSkip;
             seenBlocks.delete(name);
           }
         } else skipped.DIMENSION = (skipped.DIMENSION ?? 0) + 1;

@@ -12,8 +12,7 @@ export async function startTauriBridge(): Promise<(() => void) | undefined> {
   // Also the heartbeat: the listener counts this window as connected while hellos keep coming.
   const hello = () => invoke<boolean>("tcad_hello").catch(() => false);
   // The bridge is opt-in on the Rust side; when it is off there is nothing to listen to.
-  if (!(await hello())) return undefined;
-
+  // Listen first: requests that arrive right after the hello would otherwise time out.
   const un = await listen<BridgeRequest>("tcad:request", (ev) => {
     const req = ev.payload;
     let envelope: Envelope;
@@ -24,6 +23,10 @@ export async function startTauriBridge(): Promise<(() => void) | undefined> {
     }
     void invoke("tcad_respond", { id: req.id, envelope });
   });
+  if (!(await hello())) {
+    un();
+    return undefined;
+  }
   const timer = setInterval(() => void hello(), 5000);
   return () => {
     clearInterval(timer);
