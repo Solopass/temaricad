@@ -42,7 +42,7 @@ describe("command line", () => {
 
 describe("object snap tracking", () => {
   const idx = new EntityIndex([]);
-  const settings = { modifiers: {}, tolerance: 0.6, angleStep: Math.PI / 2 };
+  const settings = { modifiers: { alignment: true }, tolerance: 0.6, angleStep: Math.PI / 2 };
 
   test("a polar ray from an acquired point pulls the cursor onto the line", () => {
     const res = snap({ x: 30, y: 0.4 }, idx, settings, { anchors: [{ x: 0, y: 0 }] });

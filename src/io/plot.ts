@@ -51,7 +51,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
   for (const e of doc.entities) {
     const layer = layers.get(e.layerId);
     if (layer && (!layer.visible || layer.frozen || layer.plot === false)) continue;
-    if (e.kind === "guide") continue;
+    if (e.kind === "guide" || e.bufferOf) continue;
     const k = layer?.scale ?? 1;
     const ink = e.style?.color ?? layer?.color ?? "#000000";
     const b = entityBBox(e, ctx);
@@ -68,7 +68,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
       const g = dimGeometry(e, k, style, doc.units);
       for (const [a, c] of g.lines) marks.push({ t: "stroke", pts: [a, c], closed: false, pen: DIM_PEN, color: ink });
       for (const a of g.arcs) marks.push({ t: "stroke", pts: flattenPrim({ t: "arc", ...a }, tol).pts, closed: false, pen: DIM_PEN, color: ink });
-      for (const poly of g.arrows) marks.push(g.filledArrows ? { t: "fill", rings: [poly], color: ink } : { t: "stroke", pts: poly, closed: true, pen: DIM_PEN, color: ink });
+      for (const poly of g.arrows) marks.push(g.filledArrows ? { t: "fill", rings: [poly], color: ink } : { t: "stroke", pts: poly, closed: false, pen: DIM_PEN, color: ink });
       if (g.text) marks.push({ t: "text", angle: g.text.angle, str: g.text.str, height: g.text.height, align: "center", color: ink, ...verticalCenter(g.text) });
       continue;
     }

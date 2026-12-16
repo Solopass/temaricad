@@ -170,6 +170,7 @@ function lineCurve(A: Prim, o: Vec2, d: Vec2, B: Prim, opts: IntersectOptions): 
   const [lo, hi] = primRange(target);
   const seeds: number[] = [];
   const dd = dot(d, d);
+  if (dd === 0) return [];
   const nearTol = 2e-4 * Math.max(1, sizeOf(target)) * Math.sqrt(dd);
   for (let i = 0; i + 1 < pts.length; i++) {
     const g0 = cross(sub(pts[i], o), d);

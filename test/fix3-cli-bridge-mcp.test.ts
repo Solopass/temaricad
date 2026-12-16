@@ -201,7 +201,7 @@ describe("mcp", () => {
         expect(env.data.width).toBe(64);
         expect(Buffer.from(env.data.base64, "base64").subarray(1, 4).toString()).toBe("PNG");
       }
-      expect(calls).toEqual(["export.svg:", "export.svg:"]);
+      expect(calls).toEqual(["export.svg:background", "export.svg:background"]);
       expect((await t.call("export.png", { width: 5 })).ok).toBe(false);
     } finally {
       server.stop(true);

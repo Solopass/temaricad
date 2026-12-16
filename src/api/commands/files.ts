@@ -53,7 +53,7 @@ export function plotExtent(s: SessionLike): BBox | null {
   const hidden = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   let box: BBox | null = null;
   for (const e of s.doc.entities) {
-    if (e.kind === "guide" || hidden.has(e.layerId)) continue;
+    if (e.kind === "guide" || e.bufferOf || hidden.has(e.layerId)) continue;
     const b = entityBBox(e, s.index.ctx);
     if (b) box = box ? unionBox(box, b) : b;
   }
@@ -91,11 +91,14 @@ register({
       monochrome: { type: "boolean" },
       margin: { type: "number", description: "Paper mm around the drawing. Default 10." },
       titleBlock: { type: "boolean", description: "Draw the title block. Default: on for a layout (framed on its sheet), off for model space." },
+      background: { type: "string", description: 'CSS color behind the drawing, or "none" for transparent. Default "#ffffff".' },
     },
     additionalProperties: false,
   },
   run(s, a) {
     checkPlotArgs(a);
+    if (a.background !== undefined && typeof a.background !== "string") throw new CommandError("bad_args", '"background" must be a string.', { argument: "background" });
+    const bgOpt = typeof a.background === "string" ? { background: a.background } : {};
     const monochrome = a.monochrome === true;
     const margin = typeof a.margin === "number" ? a.margin : 10;
     let content: string;
@@ -105,7 +108,7 @@ register({
       if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
       const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
       const sheet = paperMm(normalizeSheet(s.doc.sheet));
-      content = exportSvg(dl, { scale: 1, monochrome, margin, sheet, ...(a.titleBlock !== false ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
+      content = exportSvg(dl, { scale: 1, monochrome, margin, sheet, ...bgOpt, ...(a.titleBlock !== false ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
     } else {
       const ext = plotExtent(s);
       if (!ext) throw new CommandError("no_result", "The drawing has nothing visible to export.");
@@ -113,7 +116,7 @@ register({
       scale = a.scale === undefined ? span / 270 : Number(a.scale);
       if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
       const dl: DisplayList = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
-      content = exportSvg(dl, { scale, monochrome, margin, ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
+      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
     }
     return { format: "svg", scale, bytes: bytesOf(content), content };
   },

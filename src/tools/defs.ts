@@ -58,6 +58,8 @@ export interface MethodDef {
   rawPicks?: number[];
   /** A many-point method that finishes when the cursor returns to the first point. */
   closes?: boolean;
+  /** A many-point method that the C key closes (closes implies it). */
+  closable?: boolean;
   /** Status-line prompt for the next click (index = points placed so far). */
   prompts: string[];
   /** Drawing methods: the new shape(s) from the points. */
@@ -107,6 +109,7 @@ const DRAW_TOOLS: ToolDef[] = [
         label: "Continuous",
         points: "many",
         min: 2,
+        closable: true,
         prompts: ["First point", "Next point (Enter or double-click to finish, C to close)"],
         build: (pts) => (pts.length >= 2 ? { kind: "polyline", points: pts, closed: false } : null),
       },
@@ -352,6 +355,7 @@ const DRAW_TOOLS: ToolDef[] = [
         label: "Through Points",
         points: "many",
         min: 2,
+        closable: true,
         prompts: ["First point", "Next point (Enter or double-click to finish)"],
         build: (pts) => (pts.length >= 2 ? { kind: "spline", points: pts, mode: "interpolated", closed: false } : null),
       },
@@ -360,6 +364,7 @@ const DRAW_TOOLS: ToolDef[] = [
         label: "Control Points",
         points: "many",
         min: 2,
+        closable: true,
         prompts: ["First control point", "Next control point (Enter or double-click to finish)"],
         build: (pts) => (pts.length >= 2 ? { kind: "spline", points: pts, mode: "bspline", closed: false } : null),
       },

@@ -280,6 +280,8 @@ export class DrawTool implements Tool {
       return true;
     }
     if (key === "Enter") {
+      // Only a many-point tool with points down has anything to finish; otherwise let the key (or a right-click) fall through.
+      if (this.method.points !== "many" || this.pts.length === 0) return false;
       this.finish();
       return true;
     }
@@ -288,7 +290,7 @@ export class DrawTool implements Tool {
       this.ids.pop();
       return true;
     }
-    if ((key === "c" || key === "C") && this.method.points === "many" && this.pts.length >= 3) {
+    if ((key === "c" || key === "C") && this.method.points === "many" && (this.method.closes || this.method.closable) && this.pts.length >= 3) {
       this.finish(true);
       return true;
     }
@@ -476,7 +478,7 @@ export class SelectTool implements Tool {
     let best: { id: Id; handle: string; p: Vec2; d: number } | null = null;
     for (const id of this.ctx.selection()) {
       const e = index.get(id);
-      if (!e || !this.ok()(e)) continue;
+      if (!e || e.groups?.length || !this.ok()(e)) continue;
       for (const h of gripsOf(e, this.gripCtx(e))) {
         const d = dist(h.p, p);
         if (d <= tol && (!best || d < best.d)) best = { id, handle: h.name, p: h.p, d };

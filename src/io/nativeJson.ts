@@ -46,7 +46,7 @@ function readViews(raw: unknown): SavedView[] | undefined {
   for (const v of raw) {
     if (!v || typeof v !== "object") continue;
     const o = v as Record<string, unknown>;
-    if (typeof o.id === "string" && typeof o.name === "string" && typeof o.cx === "number" && typeof o.cy === "number" && typeof o.zoom === "number" && Number.isFinite(o.zoom) && o.zoom > 0) {
+    if (typeof o.id === "string" && typeof o.name === "string" && typeof o.cx === "number" && Number.isFinite(o.cx) && typeof o.cy === "number" && Number.isFinite(o.cy) && typeof o.zoom === "number" && Number.isFinite(o.zoom) && o.zoom > 0) {
       out.push({ id: o.id, name: o.name, cx: o.cx, cy: o.cy, zoom: o.zoom });
     }
   }
@@ -303,8 +303,12 @@ export function parseDocument(text: string): LoadResult {
   const layerIds = new Set(layers.map((l) => l.id));
   const seenIds = new Set<string>();
   let dupEntities = 0;
+  let buffers = 0;
   const entities = (Array.isArray(d.entities) ? d.entities : []).filter((e) => {
-    if (e?.bufferOf) return false;
+    if (e?.bufferOf) {
+      buffers++;
+      return false;
+    }
     const ok = entityOk(e);
     if (ok && seenIds.has(e.id)) {
       dupEntities++;
@@ -315,7 +319,7 @@ export function parseDocument(text: string): LoadResult {
     return ok;
   });
   const dropped = (Array.isArray(d.entities) ? d.entities.length : 0) - entities.length;
-  if (dropped - dupEntities > 0) warnings.push(`${dropped - dupEntities} damaged object(s) were left out.`);
+  if (dropped - dupEntities - buffers > 0) warnings.push(`${dropped - dupEntities - buffers} damaged object(s) were left out.`);
   if (dupEntities) warnings.push(`${dupEntities} object(s) with a repeated id were left out.`);
   const doc: CadDocument = {
     version: DOCUMENT_VERSION,

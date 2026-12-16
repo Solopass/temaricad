@@ -133,12 +133,22 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
   return out;
 }
 
-/** Model geometry mapped into one sheet of paper, clipped to each viewport. */
+/**
+ * Model geometry mapped into one sheet of paper, clipped to each viewport. `tol` is the curve
+ * flattening tolerance in paper mm; each viewport flattens at `tol` × its scale in model mm.
+ */
 export function layoutDisplayList(doc: CadDocument, ctx: PrimContext, layout: Layout, tol = 0.05): DisplayList {
-  const model = buildDisplayList(doc, ctx, tol);
+  const cache = new Map<string, DisplayList>();
   const marks = layout.viewports.flatMap((vp) => {
-    // A viewport with layer overrides is drawn from its own layer table; the rest share one pass.
-    const own = hasLayerOverrides(vp) ? buildDisplayList({ ...doc, layers: [...layersForViewport(doc.layers, vp)] }, ctx, tol) : model;
+    const modelTol = Math.max(1e-4, tol * vp.scale);
+    // A viewport with layer overrides is drawn from its own layer table; the rest share one pass per tolerance.
+    const overrides = hasLayerOverrides(vp);
+    const key = `${overrides ? vp.id : "base"}:${modelTol}`;
+    let own = cache.get(key);
+    if (!own) {
+      own = buildDisplayList(overrides ? { ...doc, layers: [...layersForViewport(doc.layers, vp)] } : doc, ctx, modelTol);
+      cache.set(key, own);
+    }
     return viewportMarks(own.marks, vp);
   });
   const paper = paperMm(normalizeSheet(doc.sheet));

@@ -229,13 +229,17 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(0, "SEQEND");
     g(8, layer);
   };
-  const note = (e: Entity) => {
+  const noteTags = (e: Entity) => {
     const tags: string[] = [];
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
     if (e.tags?.length) tags.push(`tags=${escText(e.tags.join(","))}`);
     if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${escText(e.style.color)}`);
+    return tags;
+  };
+  const note = (e: Entity) => {
+    const tags = noteTags(e);
     if (!tags.length) return;
     g(1001, "TEMARICAD");
     for (const t of tags) g(1000, t);
@@ -357,7 +361,9 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1000, "role=room");
         g(1000, `n=${lines.length}`);
         for (let j = 0; j < payload.length; j += 200) g(1000, `room=${payload.slice(j, j + 200)}`);
-      }
+        // One TEMARICAD block per entity: tags and exact colour join the room payload.
+        for (const t of noteTags(e)) g(1000, t);
+      } else if (i === 0 && e.kind === "text") note(e);
     });
   };
 
@@ -403,7 +409,10 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         }
         const bulges = path.segs.map((s) => (s.prim.t === "arc" ? Math.tan(s.prim.sweep / 4) * (s.reversed ? -1 : 1) : 0));
         polyline(e, layer, pts, path.closed, bulges, () => note(e));
-        if (e.kind === "polyline" && path.closed) for (const h of e.holes ?? []) polyline(e, layer, h, true);
+        if (e.kind === "polyline" && path.closed) for (const h of e.holes ?? []) polyline(e, layer, h, true, undefined, () => {
+          g(1001, "TEMARICAD");
+          g(1000, "role=hole");
+        });
         if (!path.closed) emitEndings(e, layer);
         else emitHatch(e, layer);
         return;
@@ -422,6 +431,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         if (e.scaleX !== 1) g(41, e.scaleX);
         if (e.scaleY !== 1) g(42, e.scaleY);
         if (e.rotation) g(50, (normAngle(e.rotation) * 180) / Math.PI);
+        note(e);
         return;
       }
       case "dimension": {
@@ -482,6 +492,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1000, `lp=${fmt(X(e.linePoint.x))},${fmt(X(e.linePoint.y))}`);
         if (e.textOverride !== undefined) g(1000, `text=${escText(e.textOverride)}`);
         if (e.textShift) g(1000, `shift=${fmt(X(e.textShift.x))},${fmt(X(e.textShift.y))}`);
+        if (e.tags?.length) g(1000, `tags=${escText(e.tags.join(","))}`);
+        if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) g(1000, `color=${escText(e.style.color)}`);
         return;
       }
       default: {
@@ -544,6 +556,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1000, "role=wall");
         g(1000, `n=${n}`);
         for (let i = 0; i < payload.length; i += 200) g(1000, `wall=${payload.slice(i, i + 200)}`);
+        if (e.tags?.length) g(1000, `tags=${escText(e.tags.join(","))}`);
         real.push(...buf);
         return;
       }
@@ -1050,6 +1063,15 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const closed = (rec.num(70) & 1) === 1;
         if (v.length < 2) return degenerate();
         const pts = v.map((r) => P(r.num(10), r.num(20), f));
+        if (rec.temari().includes("role=hole")) {
+          // A hole belongs to the closed polyline just before it, so a following HATCH still fills that one.
+          const prev = out[out.length - 1];
+          if (pts.length < 3 || prev?.kind !== "polyline" || !prev.closed) return degenerate();
+          out[out.length - 1] = { ...prev, holes: [...(prev.holes ?? []), pts] };
+          counts.POLYLINE--;
+          if (!counts.POLYLINE) delete counts.POLYLINE;
+          return;
+        }
         const bulges = v.map((r) => (f ? -1 : 1) * r.num(42));
         out.push({ ...base, kind: "polyline", points: pts, closed, ...(bulges.some((b) => b) ? { bulges } : {}) });
         return;
@@ -1149,6 +1171,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         }
         let sx = rec.num(41, 1);
         const sy = rec.num(42, 1);
+        if (sx === 0 || sy === 0) return degenerate();
         let rot = (rec.num(50) * Math.PI) / 180;
         if (f) {
           sx = -sx;
