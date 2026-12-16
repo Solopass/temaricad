@@ -1,5 +1,5 @@
 // Edit the five title-block fields. The sheet and the Plot dialog share them.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useEscape } from "./useEscape";
 import type { TitleBlock } from "../kernel/types";
 import { setTitleBlock, titleBlockOf } from "../state/titleBlock";
@@ -13,7 +13,7 @@ const FIELDS: [keyof TitleBlock, string][] = [
   ["sheetNo", "Sheet no."],
 ];
 
-export function TitleFields({ compact = false }: { compact?: boolean }) {
+export function TitleFields({ compact = false, flushRef }: { compact?: boolean; flushRef?: MutableRefObject<(() => void) | null> }) {
   const doc = useDocumentStore((s) => s.doc);
   const current = titleBlockOf(doc);
   const [draft, setDraft] = useState(current);
@@ -26,16 +26,26 @@ export function TitleFields({ compact = false }: { compact?: boolean }) {
   // Flush edits that never got a blur (backdrop click, Enter, dialog unmount).
   const latest = useRef({ draft, current });
   latest.current = { draft, current };
-  useEffect(
-    () => () => {
-      const { draft: d, current: c } = latest.current;
-      const store = titleBlockOf(useDocumentStore.getState().doc);
-      // Skip fields a blur already committed (the store matches the draft).
-      const changed = FIELDS.filter(([k]) => d[k] !== c[k] && d[k] !== store[k]);
-      if (changed.length) setTitleBlock({ ...store, ...Object.fromEntries(changed.map(([k]) => [k, d[k]])) } as TitleBlock);
-    },
-    [],
-  );
+  const flush = () => {
+    const { draft: d, current: c } = latest.current;
+    const store = titleBlockOf(useDocumentStore.getState().doc);
+    // Skip fields a blur already committed (the store matches the draft).
+    const changed = FIELDS.filter(([k]) => d[k] !== c[k] && d[k] !== store[k]);
+    if (!changed.length) return;
+    setTitleBlock({ ...store, ...Object.fromEntries(changed.map(([k]) => [k, d[k]])) } as TitleBlock);
+    // Committed: a later flush (unmount) must not commit these again.
+    latest.current = { draft: d, current: { ...c, ...Object.fromEntries(changed.map(([k]) => [k, d[k]])) } as TitleBlock };
+  };
+  const flushNow = useRef(flush);
+  flushNow.current = flush;
+  useEffect(() => {
+    const run = () => flushNow.current();
+    if (flushRef) flushRef.current = run;
+    return () => {
+      run();
+      if (flushRef && flushRef.current === run) flushRef.current = null;
+    };
+  }, [flushRef]);
   const commit = (next: TitleBlock) => {
     setDraft(next);
     setTitleBlock(next);
@@ -67,7 +77,7 @@ export function TitleBlockDialog({ onClose }: { onClose(): void }) {
   useEscape(onClose);
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-20" onPointerDown={onClose}>
-      <div className="mac-frame p-[3px]" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Title Block" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex w-[300px] flex-col gap-2 p-4">
           <b>Title Block</b>
           <TitleFields />

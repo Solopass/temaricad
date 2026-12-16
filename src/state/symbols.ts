@@ -10,6 +10,8 @@ import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 
 export { BUILTIN_SYMBOLS };
 import { type Op, type Patch, removePatch } from "./ops";
+import { postNotice } from "./notices";
+import { canEditLayer, editableSelected } from "./selection";
 import { newId, useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
@@ -63,7 +65,13 @@ export function makeSymbolPatch(doc: CadDocument, index: { ctx?: PrimContext }, 
 /** Turn the selection (dimensions excluded) into a symbol and replace it with one instance. */
 export function makeSymbol(name: string): Id | null {
   const { doc, selection, index } = store();
-  const made = makeSymbolPatch(doc, index, selection, name);
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  if (!canEditLayer(doc, doc.activeLayerId)) {
+    postNotice("The active layer is locked or frozen. Unlock it to make a symbol.", "error");
+    return null;
+  }
+  const made = makeSymbolPatch(doc, index, editableSelected(doc, selection).map((e) => e.id), trimmed);
   if (!made) return null;
   store().commit(made.patch);
   store().setSelection([made.instanceId]);
@@ -176,14 +184,18 @@ export function explodeChild(
 /** Replace selected symbol instances with their (transformed) contents. */
 export function explodeSelection() {
   const { doc, selection, index } = store();
-  const insts = doc.entities.filter((e): e is Extract<Entity, { kind: "symbol" }> => selection.has(e.id) && e.kind === "symbol");
+  const insts = editableSelected(doc, selection).filter((e): e is Extract<Entity, { kind: "symbol" }> => e.kind === "symbol");
   if (!insts.length) return;
   const added: Entity[] = [];
   for (const inst of insts) {
     const def = findSymbol(doc, inst.symbolId);
     if (!def) continue;
     const T = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
-    for (const c of def.entities) added.push(...explodeChild(c, T, inst.scaleX, inst.scaleY, inst.rotation, () => newId(), inst.layerId, 0, { doc, ctx: index.ctx }));
+    for (const c of def.entities) {
+      for (const e of explodeChild(c, T, inst.scaleX, inst.scaleY, inst.rotation, () => newId(), inst.layerId, 0, { doc, ctx: index.ctx })) {
+        added.push({ ...e, ...(inst.tags ? { tags: inst.tags } : {}), ...(inst.groups ? { groups: inst.groups } : {}) } as Entity);
+      }
+    }
   }
   const rem = removePatch(
     doc,

@@ -3,6 +3,7 @@ import type { Entity } from "../kernel/types";
 import { symbolTransform } from "../kernel/prims";
 import type { Op } from "./ops";
 import { removePatch } from "./ops";
+import { canSelect } from "./selection";
 import { explodeChild, ensureSymbolOps, findSymbol } from "./symbols";
 import { editingSymbol } from "./symbolEditOps";
 import { newId, useDocumentStore } from "./useDocumentStore";
@@ -15,7 +16,7 @@ export { editingSymbol } from "./symbolEditOps";
 export function enterSymbolEdit(): boolean {
   const { doc, selection } = store();
   if (editingSymbol(doc)) return false;
-  const inst = doc.entities.find((e): e is Extract<Entity, { kind: "symbol" }> => selection.has(e.id) && e.kind === "symbol");
+  const inst = doc.entities.find((e): e is Extract<Entity, { kind: "symbol" }> => selection.has(e.id) && e.kind === "symbol" && canSelect(doc, e));
   if (!inst) return false;
   const def = findSymbol(doc, inst.symbolId);
   if (!def || !def.entities.length) return false;

@@ -232,7 +232,8 @@ export function joinChains(ents: Entity[], tol = 0.5): { remove: Entity[]; add: 
     const style = members[0].style;
     const groups = members[0].groups;
     const locked = members.some((e) => e.locked);
-    const extra = { ...(groups?.length ? { groups } : {}), ...(locked ? { locked: true as const } : {}) };
+    const tags = [...new Set(members.flatMap((e) => e.tags ?? []))];
+    const extra = { ...(groups?.length ? { groups } : {}), ...(tags.length ? { tags } : {}), ...(locked ? { locked: true as const } : {}) };
     const curved = cb.some((b) => Math.abs(b) > 1e-9);
     if (!curved && members.every((e) => e.kind === "line") && collinear(chain)) {
       made.push({ id: newId(), layerId, ...(style ? { style } : {}), ...extra, kind: "line", a: chain[0], b: chain[chain.length - 1] });

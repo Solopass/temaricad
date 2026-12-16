@@ -298,8 +298,13 @@ register({
   args: { type: "object", properties: { ids: IDS, name: { type: "string" }, id: { type: "string", description: "Symbol id (generated when omitted)." } }, required: ["ids", "name"], additionalProperties: false },
   run(s, a) {
     const ents = editableEntities(s, a.ids);
-    if (s.doc.symbols.some((d) => d.name === a.name || d.id === a.id)) throw new CommandError("bad_args", `A symbol named "${String(a.name)}" or with that id already exists.`, { name: a.name });
-    const made = makeSymbolPatch(s.doc, s.index, ents.map((e) => e.id), String(a.name), a.id === undefined ? undefined : String(a.id));
+    if (typeof a.name !== "string" || !a.name.trim()) throw new CommandError("bad_args", '"name" must be a non-empty string.', { argument: "name" });
+    const name = a.name.trim();
+    if (a.id !== undefined && (typeof a.id !== "string" || !a.id.trim())) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
+    if (s.doc.symbols.some((d) => d.name === name || (a.id !== undefined && d.id === a.id)) || (typeof a.id === "string" && BUILTIN_SYMBOLS.some((d) => d.id === a.id))) throw new CommandError("bad_args", `A symbol named "${name}" or with that id already exists.`, { name });
+    const activeLayer = s.doc.layers.find((l) => l.id === s.doc.activeLayerId);
+    if (activeLayer) assertLayerWritable(activeLayer);
+    const made = makeSymbolPatch(s.doc, s.index, ents.map((e) => e.id), name, a.id === undefined ? undefined : String(a.id));
     if (!made) throw new CommandError("no_result", "Nothing to make a symbol from (dimensions and guides are left out).");
     s.commit(made.patch);
     const removed = made.patch.ops.flatMap((o) => (o.op === "remove" ? [o.entity.id] : []));

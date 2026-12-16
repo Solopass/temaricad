@@ -304,6 +304,15 @@ pub fn new_token() -> Result<String, getrandom::Error> {
   Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
+/// Frees one connection slot when dropped.
+struct ActiveGuard(Arc<AtomicUsize>);
+
+impl Drop for ActiveGuard {
+  fn drop(&mut self) {
+    self.0.fetch_sub(1, Ordering::SeqCst);
+  }
+}
+
 /// Listen on 127.0.0.1 (random port) and serve until the process ends. Returns the port.
 pub fn listen(bridge: Arc<Bridge>, send: Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync>) -> std::io::Result<u16> {
   if bridge.token.is_empty() {
@@ -326,8 +335,9 @@ pub fn listen(bridge: Arc<Bridge>, send: Arc<dyn Fn(Value) -> Result<(), String>
       }
       let (bridge, send, active) = (bridge.clone(), send.clone(), active.clone());
       std::thread::spawn(move || {
+        // Releases the connection slot even if `serve` panics.
+        let _guard = ActiveGuard(active);
         serve(stream, &bridge, port, &*send);
-        active.fetch_sub(1, Ordering::SeqCst);
       });
     }
   });
@@ -570,5 +580,18 @@ mod tests {
       assert!(enabled(&dir));
     }
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn active_guard_releases_the_slot_on_panic() {
+    let active = Arc::new(AtomicUsize::new(1));
+    let a2 = active.clone();
+    let r = std::thread::spawn(move || {
+      let _guard = ActiveGuard(a2);
+      panic!("serve blew up");
+    })
+    .join();
+    assert!(r.is_err());
+    assert_eq!(active.load(Ordering::SeqCst), 0);
   }
 }

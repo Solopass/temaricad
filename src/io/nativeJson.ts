@@ -163,13 +163,14 @@ export function entityOk(e: Entity): boolean {
       return isPts(e.points, 3);
     case "spline":
       def("closed", false);
+      if (e.degree !== undefined && !(typeof e.degree === "number" && Number.isInteger(e.degree) && e.degree >= 1)) delete any.degree;
       if (e.knots !== undefined && !(Array.isArray(e.knots) && e.knots.every(isNum))) delete any.knots;
       if (e.weights !== undefined && !(Array.isArray(e.weights) && e.weights.every(isPos))) delete any.weights;
-      return isPts(e.points, 2) && (e.mode === "bspline" || e.mode === "interpolated");
+      return typeof e.closed === "boolean" && isPts(e.points, 2) && (e.mode === "bspline" || e.mode === "interpolated");
     case "rect":
       def("rotation", 0);
       def("cornerRadius", 0);
-      return isPt(e.center) && isPos(e.width) && isPos(e.height) && isNum(e.rotation) && isNum(e.cornerRadius);
+      return isPt(e.center) && isPos(e.width) && isPos(e.height) && isNum(e.rotation) && isNum(e.cornerRadius) && e.cornerRadius >= 0;
     case "circle":
       return isPt(e.center) && isPos(e.r);
     case "arc":
@@ -227,13 +228,26 @@ export interface LoadResult {
 function symbols(d: CadDocument, warnings: string[]) {
   if (!Array.isArray(d.symbols)) return [];
   let bad = 0;
+  let dup = 0;
+  const seen = new Set<string>();
   const out = d.symbols
     .filter((s) => s && typeof s.id === "string" && Array.isArray(s.entities) && isPt(s.origin))
+    .filter((s) => {
+      if (seen.has(s.id)) {
+        dup++;
+        return false;
+      }
+      seen.add(s.id);
+      return true;
+    })
     .map((s) => {
       const ok = s.entities.filter(entityOk);
       bad += s.entities.length - ok.length;
-      return { ...s, name: typeof s.name === "string" ? s.name : s.id, entities: ok };
+      const copy = { ...s, name: typeof s.name === "string" ? s.name : s.id, entities: ok };
+      if (s.opening !== undefined && !(s.opening && typeof s.opening === "object" && isPos((s.opening as { width?: unknown }).width))) delete copy.opening;
+      return copy;
     });
+  if (dup) warnings.push(`${dup} symbol(s) with a repeated id were left out.`);
   if (bad) warnings.push(`${bad} damaged object(s) inside symbols were left out.`);
   return out;
 }

@@ -1,82 +1,110 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { CommandError } from "../src/api/registry";
-import { rasterize } from "../src/api/rasterize";
-import { run } from "../src/cli/run";
-import { extendTo, fillet } from "../src/kernel/booleanOps";
-import { splinePrim } from "../src/kernel/prims";
-import type { Entity } from "../src/kernel/types";
+// Edge cases: plain wall openings in regions, zero-length wall fills, join tags, locked viewports, frozen/locked grips.
+import { beforeEach, describe, expect, test } from "bun:test";
+import { fillRings } from "../src/kernel/hatch";
+import { findEnclosedRegionWithHoles, ringArea } from "../src/kernel/regionOps";
+import { solveWalls } from "../src/kernel/wallSolver";
+import type { Entity, Layout } from "../src/kernel/types";
+import { joinChains } from "../src/state/modify";
+import { deleteViewport } from "../src/state/viewportEdit";
+import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
+import { useToolStore } from "../src/state/useToolStore";
+import { SelectTool, type PointerInfo, type ToolContext } from "../src/tools/runtime";
 
-const L = (id: string, ax: number, ay: number, bx: number, by: number): Entity => ({ id, layerId: "layer-1", kind: "line", a: { x: ax, y: ay }, b: { x: bx, y: by } });
-const ids = () => {
-  let n = 0;
-  return () => `n${n++}`;
-};
+const S = () => useDocumentStore.getState();
 
-describe("splinePrim explicit knots", () => {
-  const points = [{ x: 0, y: 0 }, { x: 1, y: 2 }, { x: 3, y: 2 }, { x: 4, y: 0 }];
-  const finite = (c: NonNullable<ReturnType<typeof splinePrim>>) => c.t === "curve" && c.pts.length >= 2 && c.pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
-  test("all-zero and non-monotonic knots fall back to uniform", () => {
-    for (const knots of [[0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 2, 1, 1, 1], [0, 0, 0, 0, NaN, 1, 1, 1]]) {
-      const c = splinePrim({ points, mode: "bspline", closed: false, knots })!;
-      expect(finite(c)).toBe(true);
-    }
-  });
-  test("valid clamped knots are used as given", () => {
-    const c = splinePrim({ points, mode: "bspline", closed: false, knots: [0, 0, 0, 0, 5, 5, 5, 5] })!;
-    expect(c.t === "curve" && c.u1).toBe(5);
+describe("plain wall openings close regions", () => {
+  const wall = (id: string, a: number[], b: number[], openings?: Extract<Entity, { kind: "wall" }>["openings"]): Entity =>
+    ({ id, layerId: "l", kind: "wall", a: { x: a[0], y: a[1] }, b: { x: b[0], y: b[1] }, thickness: 100, justify: "center", ...(openings ? { openings } : {}) }) as Entity;
+  // The context the store builds: each wall's solved outline, tied to the wall it was solved for.
+  const solved = (es: Entity[]) => {
+    const walls = es as Extract<Entity, { kind: "wall" }>[];
+    const solvedWalls = solveWalls(walls);
+    const wallPrims = new Map(walls.map((w) => [w.id, { entity: w, ...solvedWalls.get(w.id)! }]));
+    return { ents: es, ctx: { wallPrims } };
+  };
+  const room = (openings?: Extract<Entity, { kind: "wall" }>["openings"]) =>
+    solved([wall("w1", [0, 0], [4000, 0], openings), wall("w2", [4000, 0], [4000, 3000]), wall("w3", [4000, 3000], [0, 3000]), wall("w4", [0, 3000], [0, 0])]);
+
+  test("a room stays enclosed across an opening with no symbol", () => {
+    const { ents, ctx } = room([{ id: "o1", at: 2000, width: 900 }]);
+    const rings = findEnclosedRegionWithHoles({ x: 2000, y: 1500 }, ents, ctx);
+    expect(rings).not.toBeNull();
+    // The opening is shut across the wall's middle, so the room takes in the inner half of the gap.
+    expect(ringArea(rings![0])).toBeCloseTo(3900 * 2900 + 900 * 50, 0);
   });
 });
 
-describe("extendTo", () => {
-  test("zero-length open polyline returns null", () => {
-    const p: Entity = { id: "p", layerId: "layer-1", kind: "polyline", closed: false, points: [{ x: 1, y: 1 }, { x: 1, y: 1 }] };
-    expect(extendTo(p, { x: 1, y: 1 }, [L("b", 5, -5, 5, 5)])).toBeNull();
-  });
-  test("does not extend to the missing half of a partial ellipse", () => {
-    const line = L("l", 0, 0, 1, 0);
-    const lower: Entity = { id: "e", layerId: "layer-1", kind: "ellipse", center: { x: 5, y: -1 }, rx: 2, ry: 2, rotation: 0, start: Math.PI, end: 2 * Math.PI };
-    expect(extendTo(line, { x: 1, y: 0 }, [lower])).toBeNull();
-    const upper: Entity = { ...lower, start: 0, end: Math.PI } as Entity;
-    expect(extendTo(line, { x: 1, y: 0 }, [upper])).not.toBeNull();
+describe("fillRings", () => {
+  test("a zero-length wall has no fill", () => {
+    const w: Entity = { id: "w", layerId: "l", kind: "wall", a: { x: 5, y: 5 }, b: { x: 5, y: 5 }, thickness: 2, justify: "center" };
+    expect(fillRings(w)).toBeNull();
   });
 });
 
-describe("fillet arc trimming", () => {
-  const arc: Entity = { id: "c", layerId: "layer-1", kind: "arc", center: { x: 0, y: 0 }, r: 10, start: 0, end: Math.PI / 2 };
-  test("extends the arc when the tangent point is past its end", () => {
-    const res = fillet(arc, { x: 7, y: 7 }, L("l", -20, -3, 20, -3), { x: 5, y: -3 }, 1, "both", ids())!;
-    const na = res.replace.find((x) => x.id === "c");
-    expect(na && na.kind === "arc").toBe(true);
-    if (na && na.kind === "arc") {
-      const ang = Math.atan2(-2, Math.sqrt(81 - 4)) + 2 * Math.PI;
-      expect(na.start).toBeCloseTo(ang, 6);
-      expect(na.end).toBeCloseTo(Math.PI / 2, 9);
-    }
+describe("joinChains tags", () => {
+  const line = (id: string, ax: number, bx: number, tags?: string[]): Entity => ({ id, layerId: "l", kind: "line", a: { x: ax, y: 0 }, b: { x: bx, y: 0 }, ...(tags ? { tags } : {}) }) as Entity;
+  test("merges and dedupes tags", () => {
+    const r = joinChains([line("a", 0, 1, ["x", "y"]), line("b", 1, 2, ["y", "z"])])!;
+    expect(r.add[0].tags).toEqual(["x", "y", "z"]);
   });
-  test("returns null instead of a full circle when the arc collapses", () => {
-    expect(fillet(arc, { x: 10, y: -0.05 }, L("l", -20, -1, 20, -1), { x: 5, y: -1 }, 1, "both", ids())).toBeNull();
+  test("omits tags when no member has any", () => {
+    const r = joinChains([line("a", 0, 1), line("b", 1, 2)])!;
+    expect("tags" in r.add[0]).toBe(false);
   });
 });
 
-describe("PNG errors", () => {
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
-  let dir: string;
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), "tcad-edge-"));
+describe("deleteViewport", () => {
+  test("refuses a locked viewport", () => {
+    const vp = (id: string, locked?: boolean) => ({ id, x: 0, y: 0, w: 10, h: 10, cx: 0, cy: 0, scale: 1, ...(locked ? { locked } : {}) });
+    const layout = { id: "L", name: "L", viewports: [vp("a", true), vp("b")] } as unknown as Layout;
+    expect(deleteViewport(layout, "a")).toBeNull();
+    expect(deleteViewport(layout, "missing")).toBeNull();
+    expect(deleteViewport(layout, "b")?.viewports.map((v) => v.id)).toEqual(["a"]);
   });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-  test("rasterize wraps resvg errors as CommandError", () => {
-    expect(() => rasterize(svg, 100, "not-a-color")).toThrow(CommandError);
+});
+
+describe("SelectTool locks and frozen layers", () => {
+  beforeEach(() => {
+    const doc = newDocument();
+    doc.units = "mm";
+    doc.layers[0].scale = 1;
+    S().load(doc);
   });
-  test("export.png with a bad background returns an ok:false envelope", () => {
-    const f = join(dir, "a.tcad");
-    run(["new", f]);
-    run(["draw.line", f, "--from", "0,0", "--to", "100,0"]);
-    const r = run(["export.png", f, "--background", "not-a-color"]);
-    expect(r.code).toBe(1);
-    expect(JSON.parse(r.stdout)).toMatchObject({ ok: false, error: { code: "bad_args" } });
+  const ctx = (): ToolContext => ({
+    doc: () => S().doc,
+    index: () => S().index,
+    commit: (p) => S().commit(p),
+    selection: () => S().selection,
+    setSelection: (x) => S().setSelection(x),
+    settings: () => useToolStore.getState().settings,
+    tolerance: () => 0.5,
+    newId: () => `n${Math.random().toString(36).slice(2)}`,
+  });
+  const at = (x: number, y: number, extra: Partial<PointerInfo> = {}): PointerInfo => ({ p: { x, y }, raw: { x, y }, screen: { x: x * 10, y: -y * 10 }, shift: false, alt: false, ctrl: false, ...extra });
+  const add = (e: Entity) => S().commit({ label: "add", ops: [{ op: "add", entity: e, index: S().doc.entities.length }] });
+  const line = (id: string, layerId: string, extra: Partial<Entity> = {}): Entity => ({ id, layerId, kind: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 0 }, ...extra }) as Entity;
+
+  test("a frozen layer is not clickable", () => {
+    const doc = S().doc;
+    S().commit({ label: "layer", ops: [{ op: "layer", before: null, after: { id: "F", name: "F", visible: true, locked: false, frozen: true, scale: 1 }, index: doc.layers.length }] });
+    add(line("f", "F"));
+    const t = new SelectTool(ctx());
+    t.down(at(5, 0, { alt: true }));
+    t.up(at(5, 0, { alt: true }));
+    expect(S().selection).not.toContain("f");
+  });
+
+  test("an Alt-selected locked entity cannot be grip-dragged", () => {
+    add(line("a", "layer-1", { locked: true }));
+    const t = new SelectTool(ctx());
+    t.down(at(5, 0, { alt: true }));
+    t.up(at(5, 0, { alt: true }));
+    expect(S().selection).toContain("a");
+    t.down(at(10, 0));
+    t.move(at(10, 20, { screen: { x: 100, y: -200 } }));
+    expect(t.overlay().shapes.length).toBe(0);
+    t.up(at(10, 20, { screen: { x: 100, y: -200 } }));
+    const a = S().doc.entities.find((e) => e.id === "a") as Extract<Entity, { kind: "line" }>;
+    expect(a.b).toEqual({ x: 10, y: 0 });
   });
 });

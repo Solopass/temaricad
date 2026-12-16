@@ -27,8 +27,9 @@ export function translateEntity(e: Entity, d: Vec2): Entity {
     case "dimension":
       return { ...e, points: e.points.map((p) => mv(p, d)), linePoint: mv(e.linePoint, d) };
     case "symbol":
-    case "text":
       return { ...e, position: mv(e.position, d) };
+    case "text":
+      return { ...e, position: mv(e.position, d), ...(e.room ? { room: { ...e.room, seed: mv(e.room.seed, d) } } : {}) };
   }
 }
 
@@ -65,6 +66,15 @@ export function transformEntity(e: Entity, T: Transform2D): Entity {
         b: m(e.b),
         thickness: e.thickness * s,
         justify: mirror ? flipJustify(e.justify) : e.justify,
+        // Layers run from the right-hand face: a mirror reverses them; scale applies to each.
+        ...(e.assembly
+          ? {
+              assembly: {
+                ...e.assembly,
+                layers: (mirror ? [...e.assembly.layers].reverse() : e.assembly.layers).map((l) => ({ ...l, thickness: l.thickness * s })),
+              },
+            }
+          : {}),
         // A mirror keeps a→b order, so distances along the wall are unchanged apart from scale,
         // but what was on the left of the wall is now on the right: doors swing the other way.
         openings: e.openings?.map((o) => ({ ...o, at: o.at * s, width: o.width * s, ...(mirror ? { swingFlip: !o.swingFlip } : {}) })),
@@ -109,7 +119,7 @@ export function transformEntity(e: Entity, T: Transform2D): Entity {
       // and it is turned the right way up (swapping left/right so it covers the same span).
       const r = normAngle(mapAngle(T, e.rotation));
       const up = mirror ? uprightText(r, e.align) : { rotation: r, align: e.align };
-      return { ...e, position: m(e.position), rotation: up.rotation, align: up.align, height: e.height * s };
+      return { ...e, position: m(e.position), rotation: up.rotation, align: up.align, height: e.height * s, ...(e.room ? { room: { ...e.room, seed: m(e.room.seed) } } : {}) };
     }
     case "symbol":
       return {

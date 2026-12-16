@@ -1,5 +1,5 @@
 // Plot dialog: paper, orientation, scale, pen options → PDF or SVG.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useEscape } from "./useEscape";
 import { PAPER_SIZES } from "../io/plot";
 import { SCALE_PRESETS, scaleLabel } from "../state/layers";
@@ -15,6 +15,7 @@ const KEY = "temaricad.plot.v1";
 
 export function PlotDialog({ onClose }: { onClose(): void }) {
   useEscape(onClose);
+  const flushTitle = useRef<(() => void) | null>(null);
   const activeScale = useDocumentStore((s) => s.doc.layers.find((l) => l.id === s.doc.activeLayerId)?.scale ?? 1);
   const layoutName = useDocumentStore((s) => activeLayout(s.doc)?.name ?? "");
   const [o, setO] = useState(() => {
@@ -44,7 +45,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-20" onPointerDown={onClose}>
-      <div className="mac-frame p-[3px]" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Plot" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex w-[680px] gap-3 p-3">
           <div className="w-[320px] shrink-0">
             <PagePreview height={280} />
@@ -94,7 +95,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
             Pen widths by colour (black 0.35, blue 0.50, red 0.18 mm …)
           </label>
           <b className="mt-1">Title block</b>
-          <TitleFields compact />
+          <TitleFields compact flushRef={flushTitle} />
           <p className="text-[11px] text-[#444]">
             {layoutName
               ? "1 sheet"
@@ -109,6 +110,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
             <button
               className="mac-btn"
               onClick={async () => {
+                flushTitle.current?.();
                 onClose();
                 try {
                   await exportSvgFile({ scale: o.fit ? info.scale : o.scale, monochrome: o.monochrome, penByColor: o.penByColor });
@@ -124,6 +126,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
               style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }}
               disabled={!layoutName && !!info.error}
               onClick={async () => {
+                flushTitle.current?.();
                 onClose();
                 try {
                   await exportPdfFile(opts);
