@@ -51,7 +51,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
   for (const e of doc.entities) {
     const layer = layers.get(e.layerId);
     if (layer && (!layer.visible || layer.frozen || layer.plot === false)) continue;
-    if (e.kind === "guide") continue;
+    if (e.kind === "guide" || e.bufferOf) continue;
     const k = layer?.scale ?? 1;
     const ink = e.style?.color ?? layer?.color ?? "#000000";
     const b = entityBBox(e, ctx);

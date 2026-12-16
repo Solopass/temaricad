@@ -151,7 +151,7 @@ export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
 async function exportPngFileRaw() {
   const s = store();
   const off = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
-  const real = s.doc.entities.some((e) => e.kind !== "guide" && !off.has(e.layerId));
+  const real = s.doc.entities.some((e) => e.kind !== "guide" && !e.bufferOf && !off.has(e.layerId));
   let box = real ? plotExtent() : sheetBounds(s.doc);
   const span = Math.max(box.maxX - box.minX, box.maxY - box.minY, 1);
   const pad = span * 0.04;
@@ -170,7 +170,7 @@ async function exportPngFileRaw() {
   ctx.fillRect(0, 0, width, height);
   drawEntities(
     ctx,
-    s.doc.entities.filter((e) => e.kind !== "guide" && !off.has(e.layerId)),
+    s.doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf && !off.has(e.layerId)),
     {
       cam: { cx: (box.minX + box.maxX) / 2, cy: (box.minY + box.maxY) / 2, zoom, width, height },
       theme: CLASSIC,
@@ -211,7 +211,7 @@ export function plotExtent() {
   const hidden = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   let box: ReturnType<typeof entityBBox> = null;
   for (const e of s.doc.entities) {
-    if (e.kind === "guide" || hidden.has(e.layerId)) continue;
+    if (e.kind === "guide" || e.bufferOf || hidden.has(e.layerId)) continue;
     const b = entityBBox(e, s.index.ctx);
     if (b) box = box ? unionBox(box, b) : b;
   }

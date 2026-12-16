@@ -303,8 +303,12 @@ export function parseDocument(text: string): LoadResult {
   const layerIds = new Set(layers.map((l) => l.id));
   const seenIds = new Set<string>();
   let dupEntities = 0;
+  let buffers = 0;
   const entities = (Array.isArray(d.entities) ? d.entities : []).filter((e) => {
-    if (e?.bufferOf) return false;
+    if (e?.bufferOf) {
+      buffers++;
+      return false;
+    }
     const ok = entityOk(e);
     if (ok && seenIds.has(e.id)) {
       dupEntities++;
@@ -315,7 +319,7 @@ export function parseDocument(text: string): LoadResult {
     return ok;
   });
   const dropped = (Array.isArray(d.entities) ? d.entities.length : 0) - entities.length;
-  if (dropped - dupEntities > 0) warnings.push(`${dropped - dupEntities} damaged object(s) were left out.`);
+  if (dropped - dupEntities - buffers > 0) warnings.push(`${dropped - dupEntities - buffers} damaged object(s) were left out.`);
   if (dupEntities) warnings.push(`${dupEntities} object(s) with a repeated id were left out.`);
   const doc: CadDocument = {
     version: DOCUMENT_VERSION,

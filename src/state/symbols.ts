@@ -113,16 +113,34 @@ export function explodeChild(
       const inner = multiply(T, symbolTransform(def.origin, child.position, child.rotation, child.scaleX, child.scaleY));
       return def.entities.flatMap((c) => explodeChild(c, inner, sx * child.scaleX, sy * child.scaleY, rot + child.rotation, idFn, layerId, depth + 1, env));
     }
-    case "wall":
+    case "wall": {
       // Bands keep their width as the geometric mean of the two scales.
-      return [{ ...child, id, layerId, a: m(child.a), b: m(child.b), thickness: child.thickness * Math.sqrt(Math.abs(sx * sy)), openings: undefined }];
+      const k = Math.sqrt(Math.abs(sx * sy));
+      const mirror = sx * sy < 0;
+      const justify = mirror ? (child.justify === "left" ? "right" : child.justify === "right" ? "left" : child.justify) : child.justify;
+      return [
+        {
+          ...child,
+          id,
+          layerId,
+          a: m(child.a),
+          b: m(child.b),
+          thickness: child.thickness * k,
+          justify,
+          ...(child.assembly
+            ? { assembly: { ...child.assembly, layers: (mirror ? [...child.assembly.layers].reverse() : child.assembly.layers).map((l) => ({ ...l, thickness: l.thickness * k })) } }
+            : {}),
+          openings: undefined,
+        },
+      ];
+    }
     case "doubleLine":
       return [{ ...child, id, layerId, a: m(child.a), b: m(child.b), width: child.width * Math.sqrt(Math.abs(sx * sy)) }];
     case "text": {
       const dir = { x: Math.cos(child.rotation), y: Math.sin(child.rotation) };
       const md = { x: T.a * dir.x + T.c * dir.y, y: T.b * dir.x + T.d * dir.y };
       const up = sx * sy < 0 ? uprightText(Math.atan2(md.y, md.x), child.align) : { rotation: Math.atan2(md.y, md.x), align: child.align };
-      return [{ ...child, id, layerId, position: m(child.position), rotation: up.rotation, align: up.align, height: child.height * Math.sqrt(Math.abs(sx * sy)) }];
+      return [{ ...child, id, layerId, position: m(child.position), rotation: up.rotation, align: up.align, height: child.height * Math.sqrt(Math.abs(sx * sy)), ...(child.room ? { room: { ...child.room, seed: m(child.room.seed) } } : {}) }];
     }
     case "line":
       return [{ ...child, id, layerId, a: m(child.a), b: m(child.b) }];
