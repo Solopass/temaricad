@@ -550,7 +550,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     }
   };
 
-  for (const e of doc.entities) if (e.kind === "dimension") ensureDim(e);
+  for (const e of doc.entities) if (e.kind === "dimension" && !e.bufferOf) ensureDim(e);
   for (const s of doc.symbols) for (const e of s.entities) if (e.kind === "dimension") ensureDim(e);
 
   // Blocks (symbols), with their own origin as the base point.
@@ -587,7 +587,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
 
   g(0, "SECTION");
   g(2, "ENTITIES");
-  for (const e of doc.entities) emit(e, layerNames.get(e.layerId) ?? "0");
+  for (const e of doc.entities) if (!e.bufferOf) emit(e, layerNames.get(e.layerId) ?? "0");
   g(0, "ENDSEC");
   g(0, "EOF");
   return out.join("\r\n") + "\r\n";
@@ -711,7 +711,8 @@ function hatchLoop(it: [number, string][], i: number): { x: number; y: number }[
   const edges = parseInt(it[i]?.[1] ?? "0", 10) || 0;
   i++;
   for (let n = 0; n < edges && i < it.length; n++) {
-    while (i < it.length && it[i][0] !== 72) i++;
+    while (i < it.length && it[i][0] !== 72 && !stop(it[i][0])) i++;
+    if (i >= it.length || it[i][0] !== 72) break;
     const type = parseInt(it[i]?.[1] ?? "0", 10);
     i++;
     const vals = new Map<number, number>();
@@ -762,7 +763,7 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
     const q = has(15) ? P(rec.num(15), rec.num(25), f) : p1;
     const center = type === 4 ? linePoint : { x: (linePoint.x + q.x) / 2, y: (linePoint.y + q.y) / 2 };
     const edge = q;
-    return { ...common, kind: "dimension" as const, dimType: type === 4 ? ("radius" as const) : ("diameter" as const), points: [center, edge], refs: [null, null] };
+    return { ...common, kind: "dimension" as const, dimType: type === 4 ? ("radius" as const) : ("diameter" as const), points: [center, edge], refs: [null, null], ...(type === 4 ? { linePoint: edge } : {}) };
   }
   if (type === 5) {
     if (!has(15)) return null;
@@ -918,6 +919,11 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     return Object.keys(st).length ? st : undefined;
   };
 
+  const textHeight = (rec: Rec) => {
+    const h = rec.num(40, 2.5);
+    return h > 0 ? h : 2.5;
+  };
+
   /** Convert one entity record (and following VERTEX/SEQEND for POLYLINE). */
   const convert = (rec: Rec, layerId: Id, out: Entity[], blocks: Map<string, BlockRec>, seenBlocks = new Set<string>()) => {
     /** Count a degenerate record as skipped rather than imported. */
@@ -977,7 +983,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
             kind: "text",
             position: anchor,
             text: r.tx,
-            height: (rec.num(40, 2.5) * k) / 0.72 / lid,
+            height: (textHeight(rec) * k) / 0.72 / lid,
             rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180,
             align: h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left",
             room: { name: r.nm, seed: P(r.sd[0], r.sd[1], f), ...(r.sa ? {} : { showArea: false }), ...(typeof r.ar === "number" ? { area: r.ar } : {}) },
@@ -1070,20 +1076,27 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const ys = rec.all(20);
         const fx = rec.all(11);
         const fy = rec.all(21);
-        if (xs.length >= 2) {
-          const pts = xs.map((x, i) => P(x, ys[i] ?? 0, f));
+        const ctrl = xs.map((x, i) => ({ x, y: ys[i] ?? 0 })).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+        if (ctrl.length >= 2) {
+          const pts = ctrl.map((p) => P(p.x, p.y, f));
           const weights = rec.all(41);
+          const knots = rec.all(40);
+          const rawDegree = rec.num(71, 3);
           out.push({
             ...base,
             kind: "spline",
             mode: "bspline",
             points: pts,
-            closed,
-            degree: rec.num(71, 3),
-            knots: rec.all(40),
-            ...(weights.length === pts.length ? { weights } : {}),
+            closed: closed && pts.length >= 3,
+            degree: Number.isInteger(rawDegree) && rawDegree >= 1 ? rawDegree : 3,
+            ...(knots.length > 0 && knots.every(Number.isFinite) ? { knots } : {}),
+            ...(weights.length === pts.length && weights.every((w) => Number.isFinite(w) && w > 0) ? { weights } : {}),
           });
-        } else if (fx.length >= 2) out.push({ ...base, kind: "spline", mode: "interpolated", points: fx.map((x, i) => P(x, fy[i] ?? 0, f)), closed });
+          return;
+        }
+        const fit = fx.map((x, i) => ({ x, y: fy[i] ?? 0 })).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+        if (fit.length >= 2) out.push({ ...base, kind: "spline", mode: "interpolated", points: fit.map((p) => P(p.x, p.y, f)), closed: closed && fit.length >= 3 });
+        else return degenerate();
         return;
       }
       case "XLINE":
@@ -1096,13 +1109,13 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const h72 = rec.num(72);
         const anchor = h72 && (h72 === 1 || h72 === 2 || h72 === 4) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
-        out.push({ ...base, kind: "text", position: anchor, text: unescapeText(rec.str(1)), height: (rec.num(40, 2.5) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
+        out.push({ ...base, kind: "text", position: anchor, text: unescapeText(rec.str(1)), height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
         return;
       }
       case "MTEXT": {
         const raw = rec.items.filter(([c]) => c === 3).map(([, v]) => v).join("") + rec.str(1);
         const lines = mtextLines(raw);
-        const h = (rec.num(40, 2.5) * k) / 0.72;
+        const h = (textHeight(rec) * k) / 0.72;
         const rot = rec.items.some(([c]) => c === 11)
           ? Math.atan2(rec.num(21), f ? -rec.num(11) : rec.num(11))
           : f

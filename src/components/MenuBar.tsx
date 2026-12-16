@@ -14,6 +14,7 @@ import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, MAX_ARRAY, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
+import { editableSelected } from "../state/selection";
 import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
@@ -38,18 +39,30 @@ const STANDARD_LABELS: [DraftingStandard, string][] = [
 ];
 
 /** A message for invalid Step and Repeat / Polar Array / Scale input, or null when it is fine. */
-export function arrangeError(kind: "step" | "polar" | "scale", v: Record<string, number>): string | null {
+export function arrangeError(kind: "step" | "polar" | "scale", v: Record<string, number>, count = 1): string | null {
   if (kind === "scale") return Number.isFinite(v.k) && v.k > 0 ? null : "Scale factor must be greater than 0.";
-  if (kind === "step") return Number.isFinite(v.n) && v.n >= 1 ? (v.n > MAX_ARRAY ? `Step and Repeat makes at most ${MAX_ARRAY} copies.` : null) : "Step and Repeat needs at least 1 copy.";
+  if (kind === "step") return Number.isFinite(v.n) && v.n >= 1 ? (v.n * count > MAX_ARRAY ? `Step and Repeat makes at most ${MAX_ARRAY} objects (${v.n} copies of ${count} selected is ${v.n * count}).` : null) : "Step and Repeat needs at least 1 copy.";
   if (!Number.isFinite(v.n) || v.n < 2) return "Polar Array needs at least 2 items.";
-  if (v.n > MAX_ARRAY) return `Polar Array makes at most ${MAX_ARRAY} items.`;
+  if (v.n > MAX_ARRAY || (v.n - 1) * count > MAX_ARRAY) return `Polar Array makes at most ${MAX_ARRAY} objects (${v.n} items of ${count} selected is ${(v.n - 1) * count}).`;
   if (!Number.isFinite(v.a) || v.a === 0) return "Polar Array fill angle can't be 0.";
   return null;
 }
 
 function guarded(error: string | null, run: () => void) {
   if (error) void showMessage(error);
-  else run();
+  else {
+    try {
+      run();
+    } catch (e) {
+      void showMessage((e as Error).message);
+    }
+  }
+}
+
+/** How many editable entities an array command would copy. */
+function selCount() {
+  const { doc, selection } = useDocumentStore.getState();
+  return editableSelected(doc, selection).length || 1;
 }
 
 type DialogSpec = { title: string; fields: DialogField[]; note?: string; okLabel?: string; run(v: Record<string, number>): void };
@@ -111,7 +124,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
             { key: "dx", label: "Horizontal offset", kind: "length", value: g * 12 },
             { key: "dy", label: "Vertical offset", kind: "length", value: 0 },
           ],
-          run: (v) => guarded(arrangeError("step", v), () => stepAndRepeat(v.n, { x: v.dx, y: v.dy })),
+          run: (v) => guarded(arrangeError("step", v, selCount()), () => stepAndRepeat(v.n, { x: v.dx, y: v.dy })),
         });
       else if (id === "arrange.polar") {
         const c = center();
@@ -124,7 +137,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
             { key: "x", label: "Center X", kind: "length", value: c.x },
             { key: "y", label: "Center Y", kind: "length", value: c.y },
           ],
-          run: (v) => guarded(arrangeError("polar", v), () => polarArray(v.n, (v.a * 180) / Math.PI, { x: v.x, y: v.y })),
+          run: (v) => guarded(arrangeError("polar", v, selCount()), () => polarArray(v.n, (v.a * 180) / Math.PI, { x: v.x, y: v.y })),
         });
       } else if (id === "arrange.rotate")
         setDialog({
@@ -270,7 +283,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
                   { key: "dx", label: "Horizontal offset", kind: "length", value: g * 12 },
                   { key: "dy", label: "Vertical offset", kind: "length", value: 0 },
                 ],
-                run: (v) => guarded(arrangeError("step", v), () => stepAndRepeat(v.n, { x: v.dx, y: v.dy })),
+                run: (v) => guarded(arrangeError("step", v, selCount()), () => stepAndRepeat(v.n, { x: v.dx, y: v.dy })),
               }),
           },
           {
@@ -288,7 +301,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
                   { key: "x", label: "Center X", kind: "length", value: c.x },
                   { key: "y", label: "Center Y", kind: "length", value: c.y },
                 ],
-                run: (v) => guarded(arrangeError("polar", v), () => polarArray(v.n, (v.a * 180) / Math.PI, { x: v.x, y: v.y })),
+                run: (v) => guarded(arrangeError("polar", v, selCount()), () => polarArray(v.n, (v.a * 180) / Math.PI, { x: v.x, y: v.y })),
               });
             },
           },
