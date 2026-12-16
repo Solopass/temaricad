@@ -7,6 +7,7 @@ import { EntityIndex } from "../kernel/spatialIndex";
 import { normalizeSheet } from "../state/sheetModel";
 import { type Patch, applyOps, invert, syncContext } from "../state/ops";
 import { withDependents } from "../state/dependents";
+import { roomTagOps } from "../state/roomTags";
 import { editingSymbol, symbolEditOp } from "../state/symbolEditOps";
 import { host } from "./host";
 
@@ -85,6 +86,12 @@ export function commitPatch(s: SessionState, p: Patch): Changes {
   if (extra) {
     next = applyOps(next, s.index, [extra]);
     recorded = [...full.ops, extra];
+  }
+  // Room tags recompute their area from the walls as they are after this step.
+  const tagOps = roomTagOps(next, recorded, s.index.ctx);
+  if (tagOps.length) {
+    next = applyOps(next, s.index, tagOps);
+    recorded = [...recorded, ...tagOps];
   }
   const full2 = [...s.undoStack, { label: p.label, ops: recorded }];
   const undoStack = full2.slice(-UNDO_LIMIT);

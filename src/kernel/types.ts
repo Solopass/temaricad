@@ -231,6 +231,22 @@ export interface SymbolInstanceEntity extends EntityBase {
   scaleY: number;
 }
 
+/**
+ * Associative room tag data on a text entity. `text` is generated from it: the name, and the
+ * net floor area of the closed region around `seed` (walls and shapes bound it; holes are
+ * subtracted). The area is recomputed whenever the drawing changes, so it follows the walls.
+ * Moving the tag moves `seed` with it.
+ */
+export interface RoomTag {
+  name: string;
+  /** A point inside the room. */
+  seed: Vec2;
+  /** Show the area under the name. Default true. */
+  showArea?: boolean;
+  /** Last computed net area in mm². Absent when the point is not enclosed. */
+  area?: number;
+}
+
 /** A line of text. `height` is the em size in paper mm (× layer scale in the model). */
 export interface TextEntity extends EntityBase {
   kind: "text";
@@ -240,6 +256,8 @@ export interface TextEntity extends EntityBase {
   height: number;
   rotation: number;
   align: "left" | "center" | "right";
+  /** Makes this an associative room tag; `text` is then generated, not typed. */
+  room?: RoomTag;
 }
 
 export type Entity =

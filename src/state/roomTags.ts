@@ -1,0 +1,63 @@
+// Associative room tags: text entities carrying `room` data whose label (name + net area)
+// is recomputed from the surrounding walls after every committed change, in the same undo step.
+import { findEnclosedRegionWithHoles, ringArea } from "../kernel/regionOps";
+import type { PrimContext } from "../kernel/prims";
+import { formatArea } from "../kernel/units";
+import type { CadDocument, Entity, RoomTag, TextEntity } from "../kernel/types";
+import type { Vec2 } from "../kernel/vec";
+import type { Op } from "./ops";
+
+type EntityLike = Pick<CadDocument, "entities" | "layers" | "units">;
+
+export const isRoomTag = (e: Entity): e is TextEntity & { room: RoomTag } => e.kind === "text" && !!e.room;
+
+/** Net area (mm²) of the closed region around `seed`, or undefined when it is not enclosed. */
+export function roomArea(seed: Vec2, doc: Pick<CadDocument, "entities" | "layers">, ctx?: PrimContext): number | undefined {
+  const layers = new Map(doc.layers.map((l) => [l.id, l]));
+  const visible = doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
+  const rings = findEnclosedRegionWithHoles(seed, visible, ctx);
+  if (!rings) return undefined;
+  const [outer, ...holes] = rings;
+  return Math.max(0, Math.abs(ringArea(outer)) - holes.reduce((s, h) => s + Math.abs(ringArea(h)), 0));
+}
+
+/** The label a tag shows for a computed area. */
+export function roomLabel(room: RoomTag, area: number | undefined, units: CadDocument["units"]): string {
+  return room.showArea === false || area === undefined ? room.name : `${room.name}\n${formatArea(area, units)}`;
+}
+
+/** Recompute one tag; returns the same entity when nothing changed. */
+export function refreshRoomTag(e: TextEntity & { room: RoomTag }, doc: EntityLike, ctx?: PrimContext): TextEntity {
+  const area = roomArea(e.room.seed, doc, ctx);
+  const text = roomLabel(e.room, area, doc.units);
+  if (area === e.room.area && text === e.text) return e;
+  const room: RoomTag = { ...e.room };
+  if (area === undefined) delete room.area;
+  else room.area = area;
+  return { ...e, text, room };
+}
+
+/**
+ * Replace ops that bring every room tag of `doc` (the document after the patch) up to date.
+ * `ops` is the patch that was just applied: a tag moved by it takes its seed point along.
+ */
+export function roomTagOps(doc: CadDocument, ops: readonly Op[], ctx?: PrimContext): Op[] {
+  if (!doc.entities.some(isRoomTag)) return [];
+  const shift = new Map<string, Vec2>();
+  for (const o of ops) {
+    if (o.op !== "replace" || !isRoomTag(o.after) || o.before.kind !== "text") continue;
+    const dx = o.after.position.x - o.before.position.x;
+    const dy = o.after.position.y - o.before.position.y;
+    const sameSeed = o.before.room && o.before.room.seed.x === o.after.room.seed.x && o.before.room.seed.y === o.after.room.seed.y;
+    if (sameSeed && (dx || dy)) shift.set(o.after.id, { x: dx, y: dy });
+  }
+  const out: Op[] = [];
+  for (const e of doc.entities) {
+    if (!isRoomTag(e)) continue;
+    const d = shift.get(e.id);
+    const moved = d ? { ...e, room: { ...e.room, seed: { x: e.room.seed.x + d.x, y: e.room.seed.y + d.y } } } : e;
+    const after = refreshRoomTag(moved, doc, ctx);
+    if (after !== e) out.push({ op: "replace", before: e, after });
+  }
+  return out;
+}

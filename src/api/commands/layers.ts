@@ -148,7 +148,7 @@ register({
 
 register({
   name: "symbol.list",
-  summary: "Symbols you can place: the drawing's own, then the built-ins (doors, window, north arrow, section mark) marked builtin. `opening` is the wall opening width in mm.",
+  summary: "Symbols you can place: the drawing's own, then the built-ins (doors, window, north arrow, section mark, plumbing, kitchen, bed and electrical fixtures) marked builtin. `opening` is the wall opening width in mm.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
   run: (s) => ({
