@@ -160,6 +160,21 @@ function mergeArcs(segs: PathSeg[]): PathSeg[] {
       const b = s.prim;
       const start = prev.reversed ? b.start : a.start;
       out[out.length - 1] = { prim: { ...a, start, sweep: Math.min(TAU, a.sweep + b.sweep) }, reversed: prev.reversed };
+    } else if (
+      prev &&
+      prev.prim.t === "ell" &&
+      s.prim.t === "ell" &&
+      prev.reversed === s.reversed &&
+      dist(prev.prim.c, s.prim.c) < 1e-9 &&
+      Math.abs(prev.prim.rx - s.prim.rx) < 1e-9 &&
+      Math.abs(prev.prim.ry - s.prim.ry) < 1e-9 &&
+      (Math.abs(normAngle(prev.prim.rot - s.prim.rot)) < 1e-9 || Math.abs(normAngle(prev.prim.rot - s.prim.rot) - TAU) < 1e-9) &&
+      dist(endOf(prev), startOf(s)) < 1e-9
+    ) {
+      const a = prev.prim;
+      const b = s.prim;
+      const start = prev.reversed ? b.start : a.start;
+      out[out.length - 1] = { prim: { ...a, start, sweep: Math.min(TAU, a.sweep + b.sweep) }, reversed: prev.reversed };
     } else out.push(s);
   }
   return out;
@@ -195,7 +210,8 @@ export function segsToEntity(segs: PathSeg[], id: Id, base: Base, closed = false
       if (p.sweep >= TAU - 1e-12) return { ...common, kind: "arc", center: p.c, r: p.r, start: normAngle(p.start), end: normAngle(p.start) };
       return { ...common, kind: "arc", center: p.c, r: p.r, start: normAngle(p.start), end: normAngle(p.start + p.sweep) };
     }
-    if (p.sweep >= TAU - 1e-12) return { ...common, kind: "ellipse", center: p.c, rx: p.rx, ry: p.ry, rotation: p.rot };
+    if (p.sweep >= TAU - 1e-12 && closed) return { ...common, kind: "ellipse", center: p.c, rx: p.rx, ry: p.ry, rotation: p.rot };
+    if (p.sweep >= TAU - 1e-12) return { ...common, kind: "ellipse", center: p.c, rx: p.rx, ry: p.ry, rotation: p.rot, start: normAngle(p.start), end: normAngle(p.start) };
     return { ...common, kind: "ellipse", center: p.c, rx: p.rx, ry: p.ry, rotation: p.rot, start: normAngle(p.start), end: normAngle(p.start + p.sweep) };
   }
   if (kept.some((s) => s.prim.t === "ell")) return null;
