@@ -919,7 +919,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
   };
 
   /** Convert one entity record (and following VERTEX/SEQEND for POLYLINE). */
-  const convert = (rec: Rec, layerId: Id, out: Entity[], blocks: Map<string, BlockRec>) => {
+  const convert = (rec: Rec, layerId: Id, out: Entity[], blocks: Map<string, BlockRec>, seenBlocks = new Set<string>()) => {
     /** Count a degenerate record as skipped rather than imported. */
     const degenerate = () => {
       counts[rec.type]--;
@@ -999,14 +999,20 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         out.push({ ...base, kind: "line", a: P(rec.num(10), rec.num(20), f), b: P(rec.num(11), rec.num(21), f) });
         return;
       case "CIRCLE":
-        out.push({ ...base, kind: "circle", center: P(rec.num(10), rec.num(20), f), r: rec.num(40) * k });
+        {
+          const r = rec.num(40) * k;
+          if (!(r > 0)) return degenerate();
+          out.push({ ...base, kind: "circle", center: P(rec.num(10), rec.num(20), f), r });
+        }
         return;
       case "ARC": {
+        const r = rec.num(40) * k;
+        if (!(r > 0)) return degenerate();
         let s = (rec.num(50) * Math.PI) / 180;
         let e = (rec.num(51) * Math.PI) / 180;
         // In a mirrored OCS, angles reflect and the arc runs the other way.
         if (f) [s, e] = [Math.PI - e, Math.PI - s];
-        out.push({ ...base, kind: "arc", center: P(rec.num(10), rec.num(20), f), r: rec.num(40) * k, start: normAngle(s), end: normAngle(e) });
+        out.push({ ...base, kind: "arc", center: P(rec.num(10), rec.num(20), f), r, start: normAngle(s), end: normAngle(e) });
         return;
       }
       case "LWPOLYLINE": {
@@ -1022,7 +1028,8 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
           else if (c === 42 && cur >= 0) bulges[cur] = parseFloat(v);
         }
         const closed = (rec.num(70) & 1) === 1;
-        if (pts.length < 2) return degenerate();
+        if (pts.length < 2 || pts.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return degenerate();
+        for (let i = 0; i < bulges.length; i++) if (!Number.isFinite(bulges[i])) bulges[i] = 0;
         out.push({
           ...base,
           kind: "polyline",
@@ -1206,8 +1213,16 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         }
         // No definition we understand: use the anonymous block's picture.
         const blk = blocks.get(rec.str(2));
-        if (blk) for (const r of blk.recs) convert(r, layerId, out, blocks);
-        else skipped.DIMENSION = (skipped.DIMENSION ?? 0) + 1;
+        const name = rec.str(2);
+        if (blk && !seenBlocks.has(name)) {
+          // An anonymous block that draws itself would recurse forever: each block is entered once per chain.
+          seenBlocks.add(name);
+          try {
+            for (const r of blk.recs) convert(r, layerId, out, blocks, seenBlocks);
+          } finally {
+            seenBlocks.delete(name);
+          }
+        } else skipped.DIMENSION = (skipped.DIMENSION ?? 0) + 1;
         return;
       }
       default:
@@ -1253,6 +1268,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       if (list.length) for (let i = before; i < entities.length; i++) entities[i] = { ...entities[i], tags: list };
     }
   }
+  wallSkip = 0;
 
   // Symbols for every block that an INSERT used (directly or nested).
   const symbols: SymbolDef[] = [];
@@ -1264,6 +1280,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       done.add(name);
       const blk = blocks.get(name)!;
       const ents: Entity[] = [];
+      wallSkip = 0;
       for (const r of blk.recs) convert(r, ensureLayer(r.str(8, "0")).id, ents, blocks);
       symbols.push({ id: blockId(name), name: name.startsWith("*") ? `Block ${name.slice(1)}` : name, origin: { x: blk.base.x * k, y: blk.base.y * k }, entities: ents });
     }

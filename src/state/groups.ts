@@ -3,6 +3,7 @@
 // groups inside it remain.
 import type { Entity, Id } from "../kernel/types";
 import { replacePatch } from "./ops";
+import { canEditLayer, canSelect, editableSelected } from "./selection";
 import { newId, useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
@@ -45,7 +46,7 @@ export function expandSelection(doc: { entities: Entity[] }, ids: Iterable<Id>, 
 /** Wrap the selection in a new outer group. Objects already grouped stay grouped inside it. */
 export function groupSelection() {
   const { doc, selection } = store();
-  const src = doc.entities.filter((e) => selection.has(e.id));
+  const src = editableSelected(doc, selection);
   if (src.length < 2) return;
   const gid = newId("grp");
   const pairs: [Entity, Entity][] = src.map((e) => [e, { ...e, groups: [gid, ...membership(e)] }]);
@@ -61,6 +62,8 @@ export function ungroupSelection() {
     const g = outerGroup(e);
     if (selection.has(e.id) && g) outers.add(g);
   }
+  // A group with a locked member (or one on a locked layer) stays as it is.
+  for (const g of [...outers]) if (doc.entities.some((e) => outerGroup(e) === g && !canSelect(doc, e))) outers.delete(g);
   if (!outers.size) return;
   const pairs: [Entity, Entity][] = [];
   const ids: Id[] = [];
@@ -82,7 +85,7 @@ export function ungroupSelection() {
 export function lockSelection() {
   const { doc, selection } = store();
   const pairs: [Entity, Entity][] = [];
-  for (const e of doc.entities) if (selection.has(e.id) && !e.locked) pairs.push([e, { ...e, locked: true }]);
+  for (const e of doc.entities) if (selection.has(e.id) && !e.locked && canEditLayer(doc, e.layerId)) pairs.push([e, { ...e, locked: true }]);
   if (pairs.length) {
     store().commit(replacePatch("Lock", pairs));
     store().setSelection([]);
@@ -92,8 +95,8 @@ export function lockSelection() {
 /** Unlock the selection, or every locked object when none of the selection is locked. */
 export function unlockSelection() {
   const { doc, selection } = store();
-  const chosen = doc.entities.filter((e) => selection.has(e.id) && e.locked);
-  const targets = chosen.length ? chosen : doc.entities.filter((e) => e.locked);
+  const chosen = doc.entities.filter((e) => selection.has(e.id) && e.locked && canEditLayer(doc, e.layerId));
+  const targets = chosen.length ? chosen : doc.entities.filter((e) => e.locked && canEditLayer(doc, e.layerId));
   const pairs: [Entity, Entity][] = targets.map((e) => {
     const after = { ...e };
     delete after.locked;
