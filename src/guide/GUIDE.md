@@ -103,6 +103,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 
 ### Text & Leader Callouts (`Q`)
 - **Click to Type**: Place single or multi-line text (use `\n` in text edits for multiple lines). Double-click any text entity to edit its contents; use the Methods bar for paper height, alignment, and rotation.
+- **Room Tag**: Switch the Text tool to **Room Tag**, click inside a closed room and type its name. The label shows the name and the net floor area inside the walls, and the area recomputes whenever the walls change (same undo step). CLI/MCP: `room.tag`, `room.update`, `room.list`.
 - **Leader Callout**: Switch the Text tool to **Leader Callout**, click the arrow tip, click one or more elbow/landing points, press `Enter` (or right-click), and type the callout label.
 
 ### Measure (`J`) & Get Info (`Ctrl+I`)

@@ -501,6 +501,48 @@ const TEXT: ToolDef = {
       },
     },
     {
+      id: "room",
+      label: "Room Tag",
+      points: 1,
+      prompts: ["Click inside a closed room, then type its name. The area updates when the walls move."],
+      preview: ([p], ctx) => {
+        const rings = findEnclosedRegionWithHoles(p, allVisible(ctx), ctx.index().ctx);
+        return rings ? { highlight: rings.map((points) => ({ kind: "polyline" as const, points, closed: true })) } : {};
+      },
+      edit: ([p], ctx) => {
+        const s = ctx.settings;
+        if (!activeLayerEditable(ctx)) return null;
+        if (!findEnclosedRegionWithHoles(p, allVisible(ctx), ctx.index().ctx)) {
+          showMessage("That point is not inside a closed room. Close the gaps in the walls first.");
+          return null;
+        }
+        const makePatch = (name: string) => {
+          const doc = ctx.doc();
+          const e: Entity = {
+            id: ctx.newId(),
+            layerId: doc.activeLayerId,
+            kind: "text",
+            position: p,
+            text: name,
+            height: s.textHeight,
+            rotation: 0,
+            align: "center",
+            room: { name, seed: p, showArea: true },
+            ...(s.color ? { style: { color: s.color } } : {}),
+          };
+          return { label: "Room Tag", ops: [{ op: "add" as const, entity: e, index: doc.entities.length }] };
+        };
+        if (ctx.openText) {
+          ctx.openText(p, "", (name) => {
+            if (name.trim() && activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(name.trim()));
+          });
+          return null;
+        }
+        const name = ctx.ask("Room name", "");
+        return name?.trim() ? makePatch(name.trim()) : null;
+      },
+    },
+    {
       id: "leader",
       label: "Leader Callout",
       points: "many",

@@ -183,6 +183,15 @@ export function entityOk(e: Entity): boolean {
     case "text":
       def("rotation", 0);
       def("align", "left");
+      if (any.room !== undefined) {
+        const r = any.room as Record<string, unknown> | null;
+        // A malformed room tag degrades to plain text instead of failing the entity.
+        if (!r || typeof r !== "object" || typeof r.name !== "string" || !isPt(r.seed)) delete any.room;
+        else {
+          if (typeof r.showArea !== "boolean") delete r.showArea;
+          if (typeof r.area !== "number" || !Number.isFinite(r.area)) delete r.area;
+        }
+      }
       return isPt(e.position) && typeof e.text === "string" && isPos(e.height) && isNum(e.rotation) && ALIGNS.has(e.align);
   }
 }
