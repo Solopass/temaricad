@@ -265,6 +265,7 @@ register({
 // ---------------------------------------------------------------- viewports
 
 import type { Layout, PaperViewport } from "../../kernel/types";
+import { withLayerOverride } from "../../kernel/viewportLayers";
 
 function layoutRef(s: SessionLike, ref: unknown): Layout {
   const l = (s.doc.layouts ?? []).find((x) => x.id === ref || x.name === ref);
@@ -361,5 +362,37 @@ register({
     if (vp.locked) throw new CommandError("locked", `Viewport "${vp.id}" is locked.`, { viewport: vp.id });
     saveLayout(s, "Delete Viewport", l, l.viewports.filter((v) => v !== vp));
     return { removed: vp.id };
+  },
+});
+
+register({
+  name: "viewport.layer",
+  summary:
+    "Override a layer in one layout viewport: `frozen` hides it there only, `color` (e.g. \"#cc0000\") recolours the layer there only (objects with their own colour keep it). Respected by render, plot and exports. `reset: true` removes the override. With no layer, lists the viewport's overrides.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: { layout: { type: "string" }, viewport: { type: "string" }, layer: { type: "string", description: "Layer id or name." }, frozen: { type: "boolean" }, color: { type: "string" }, reset: { type: "boolean" } },
+    required: ["layout", "viewport"],
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const l = layoutRef(s, a.layout);
+    const vp = l.viewports.find((v) => v.id === a.viewport);
+    if (!vp) throw new CommandError("not_found", `No viewport "${String(a.viewport)}" in layout "${l.name}".`, { viewport: a.viewport });
+    if (a.layer === undefined) return { overrides: vp.layerOverrides ?? {} };
+    const layer = s.doc.layers.find((x) => x.id === a.layer || x.name === a.layer);
+    if (!layer) throw new CommandError("not_found", `No layer "${String(a.layer)}".`, { layer: a.layer });
+    if (a.frozen !== undefined && typeof a.frozen !== "boolean") throw new CommandError("bad_args", '"frozen" must be true or false.', { argument: "frozen" });
+    if (a.color !== undefined && (typeof a.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(a.color))) throw new CommandError("bad_args", '"color" must be a hex colour like "#cc0000".', { argument: "color" });
+    if (a.reset !== true && a.frozen === undefined && a.color === undefined) throw new CommandError("bad_args", 'Give "frozen", "color" or "reset".');
+    const prev = vp.layerOverrides?.[layer.id];
+    const next = a.reset === true ? undefined : { ...(a.frozen === undefined ? (prev?.frozen ? { frozen: true } : {}) : a.frozen ? { frozen: true } : {}), ...((a.color ?? prev?.color) ? { color: (a.color as string | undefined) ?? prev?.color } : {}) };
+    const overrides = withLayerOverride(vp, layer.id, next);
+    const out = { ...vp };
+    if (overrides) out.layerOverrides = overrides;
+    else delete out.layerOverrides;
+    saveLayout(s, "Viewport Layer", l, l.viewports.map((v) => (v === vp ? out : v)));
+    return { viewport: vp.id, layer: layer.id, override: overrides?.[layer.id] ?? null };
   },
 });
