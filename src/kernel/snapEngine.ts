@@ -307,7 +307,7 @@ export function snap(cursor: Vec2, index: EntityIndex, settings: SnapSettings, c
 
   // Object-snap tracking: dotted ortho and polar rays from acquired points,
   // and the intersections of those rays.
-  if (ctx.anchors?.length && settings.angleStep && settings.angleStep > 1e-6) {
+  if (m.alignment && ctx.anchors?.length && settings.angleStep && settings.angleStep > 1e-6) {
     const step = settings.angleStep;
     const count = Math.max(4, Math.min(24, Math.round((2 * Math.PI) / step)));
     const dirs = Array.from({ length: count }, (_, i) => fromAngle((i * 2 * Math.PI) / count));
@@ -329,7 +329,7 @@ export function snap(cursor: Vec2, index: EntityIndex, settings: SnapSettings, c
         if (!hit || dist(hit.point, cursor) > tol) continue;
         cands.push({
           point: hit.point,
-          kind: "intersection",
+          kind: "track",
           ids: [],
           guides: [
             { a: rays[i].o, b: hit.point },
@@ -345,6 +345,11 @@ export function snap(cursor: Vec2, index: EntityIndex, settings: SnapSettings, c
   if (best?.kind === "alignment" && best.ids.length === 0) {
     const crossing = cands.find((c) => c.kind === "alignment" && c.ids.length > 0 && dist(c.point, cursor) <= tol);
     if (crossing) best = crossing;
+  }
+  // Where two tracking rays cross, that beats a bare single ray.
+  if (best?.kind === "track" && (best.guides?.length ?? 0) < 2) {
+    const cross2 = cands.find((c) => c.kind === "track" && (c.guides?.length ?? 0) >= 2 && dist(c.point, cursor) <= tol);
+    if (cross2) best = cross2;
   }
   if (best) return { point: best.point, kind: best.kind, label: SNAP_LABEL[best.kind], entityIds: best.ids, guides: best.guides ?? [] };
 

@@ -300,8 +300,11 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
         if (!pts.length || dist(pts[pts.length - 1], q) > 1e-6) pts.push(q);
       }
       if (full && pts.length > 2) pts.pop();
-      if (pts.length < 2) return null;
-      return add1({ id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.tags?.length ? { tags: e.tags } : {}), kind: "spline", points: simplifyPolyline(pts, d * 0.05), mode: "interpolated", closed: full });
+      const minPts = full ? 3 : 2;
+      if (pts.length < minPts) return null;
+      let simple = simplifyPolyline(pts, d * 0.05);
+      if (simple.length < minPts) simple = pts;
+      return add1({ id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.tags?.length ? { tags: e.tags } : {}), kind: "spline", points: simple, mode: "interpolated", closed: full });
     }
     case "spline": {
       const prim = splinePrim(e);
@@ -322,8 +325,10 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
         const q = add(p, scale(left, d * sg));
         if (!pts.length || dist(pts[pts.length - 1], q) > 1e-6) pts.push(q);
       }
-      const simple = simplifyPolyline(pts, Math.max(0.05, d * 0.05));
-      if (simple.length < 2) return null;
+      const minPts = e.closed ? 3 : 2;
+      let simple = simplifyPolyline(pts, Math.max(0.05, d * 0.05));
+      if (simple.length < minPts) simple = pts;
+      if (simple.length < minPts) return null;
       return add1({ id, layerId: e.layerId, ...(e.style ? { style: e.style } : {}), ...(e.tags?.length ? { tags: e.tags } : {}), kind: "spline", points: simple, mode: "interpolated", closed: !!e.closed });
     }
     case "polyline":

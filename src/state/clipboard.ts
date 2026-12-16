@@ -118,7 +118,10 @@ export function pasteSelection(): boolean {
   const copies = copyEntities(src, translation(g, -g));
   const { doc } = store();
   // Land on the active layer. Groups keep the ids copyEntities just assigned.
-  const placed = copies.map((e) => ({ ...e, layerId: doc.activeLayerId }));
+  const placed = copies.map((e) => {
+    const { locked: _locked, ...rest } = e;
+    return { ...rest, layerId: doc.activeLayerId } as Entity;
+  });
   // Bring along the symbol definitions the copies need that this drawing lacks.
   const symOps: Op[] = [];
   const have = new Set(doc.symbols.map((d) => d.id));

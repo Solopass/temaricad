@@ -77,6 +77,7 @@ const WALL: ToolDef = {
       label: "Continuous",
       points: "many",
       min: 2,
+      closable: true,
       prompts: ["First corner", "Next corner (Enter or double-click to finish, C to close)"],
       build: (pts, ctx) => {
         const out: Shape[] = [];
