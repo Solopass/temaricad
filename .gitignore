@@ -6,3 +6,4 @@ src-tauri/gen/
 .env
 .env.*
 .tcad-bridge.json
+*.tcad.journal
