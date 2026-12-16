@@ -153,10 +153,11 @@ export const flipSelection = (dir: "horizontal" | "vertical", about: Vec2) =>
 
 export function reorder(where: "front" | "back") {
   const { doc, selection } = store();
-  if (!selection.size) return;
+  const editable = new Set(editableSelected(doc, selection).map((e) => e.id));
+  if (!editable.size) return;
   const before = doc.entities.map((e) => e.id);
-  const sel = before.filter((id) => selection.has(id));
-  const rest = before.filter((id) => !selection.has(id));
+  const sel = before.filter((id) => editable.has(id));
+  const rest = before.filter((id) => !editable.has(id));
   const after = where === "front" ? [...rest, ...sel] : [...sel, ...rest];
   if (after.every((id, i) => id === before[i])) return;
   store().commit({ label: where === "front" ? "Bring to Front" : "Send to Back", ops: [{ op: "reorder", before, after }] });

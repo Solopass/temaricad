@@ -302,6 +302,8 @@ register({
     const name = a.name.trim();
     if (a.id !== undefined && (typeof a.id !== "string" || !a.id.trim())) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
     if (s.doc.symbols.some((d) => d.name === name || (a.id !== undefined && d.id === a.id)) || (typeof a.id === "string" && BUILTIN_SYMBOLS.some((d) => d.id === a.id))) throw new CommandError("bad_args", `A symbol named "${name}" or with that id already exists.`, { name });
+    const activeLayer = s.doc.layers.find((l) => l.id === s.doc.activeLayerId);
+    if (activeLayer) assertLayerWritable(activeLayer);
     const made = makeSymbolPatch(s.doc, s.index, ents.map((e) => e.id), name, a.id === undefined ? undefined : String(a.id));
     if (!made) throw new CommandError("no_result", "Nothing to make a symbol from (dimensions and guides are left out).");
     s.commit(made.patch);

@@ -10,7 +10,8 @@ import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 
 export { BUILTIN_SYMBOLS };
 import { type Op, type Patch, removePatch } from "./ops";
-import { editableSelected } from "./selection";
+import { postNotice } from "./notices";
+import { canEditLayer, editableSelected } from "./selection";
 import { newId, useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
@@ -64,7 +65,13 @@ export function makeSymbolPatch(doc: CadDocument, index: { ctx?: PrimContext }, 
 /** Turn the selection (dimensions excluded) into a symbol and replace it with one instance. */
 export function makeSymbol(name: string): Id | null {
   const { doc, selection, index } = store();
-  const made = makeSymbolPatch(doc, index, selection, name);
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  if (!canEditLayer(doc, doc.activeLayerId)) {
+    postNotice("The active layer is locked or frozen. Unlock it to make a symbol.", "error");
+    return null;
+  }
+  const made = makeSymbolPatch(doc, index, editableSelected(doc, selection).map((e) => e.id), trimmed);
   if (!made) return null;
   store().commit(made.patch);
   store().setSelection([made.instanceId]);
