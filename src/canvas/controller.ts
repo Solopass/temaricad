@@ -5,6 +5,7 @@ import type { Entity, Id, PaperViewport } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { STANDARDS } from "../kernel/dimensions";
+import { layersForViewport } from "../kernel/viewportLayers";
 import { normalizeSheet, paperMm, sheetBounds, sheetPages } from "../state/sheetModel";
 import { activeLayout, paperToModel, updateLayout, useLayoutStore, viewportAt } from "../state/layouts";
 import { dragViewport, hitViewportFrame, type ViewportGrip } from "../state/viewportEdit";
@@ -424,7 +425,10 @@ export class ViewportController {
     const raw = placed.p;
     const ts = useToolStore.getState();
     const ds = useDocumentStore.getState();
-    const layers = new Map(ds.doc.layers.map((l) => [l.id, l]));
+    // In paper space a viewport can freeze layers for itself: snap only to what that viewport shows.
+    const layout = this.currentLayout();
+    const vp = layout ? viewportAt(layout, screenToWorld(this.cam, screen)) : undefined;
+    const layers = new Map((vp ? layersForViewport(ds.doc.layers, vp) : ds.doc.layers).map((l) => [l.id, l]));
     const from = this.tool.from();
     const modifiers = { ...ts.modifiers };
     // Shift constrains to 45° steps (or the angle-lock step if that modifier is on).

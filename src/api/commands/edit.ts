@@ -10,7 +10,7 @@ import type { DimRef, DimensionEntity, Entity, Id, WallEntity } from "../../kern
 import { dist, type Vec2 } from "../../kernel/vec";
 import { joinChains } from "../../state/modify";
 import { addPatch, editPatch, removePatch, type Op } from "../../state/ops";
-import { copyEntities } from "../../state/arrange";
+import { copyEntities, MAX_ARRAY } from "../../state/arrange";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { makeSymbolPatch, placeSymbolPatch } from "../../state/symbols";
 import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register } from "../registry";
@@ -145,6 +145,7 @@ register({
     const d = pointArg(a.by, u(s), "by");
     const count = Number(a.count);
     if (!Number.isInteger(count) || count < 1 || count > 1000) throw new CommandError("bad_args", '"count" must be an integer from 1 to 1000.', { argument: "count" });
+    if (count * src.length > MAX_ARRAY) throw new CommandError("bad_args", `Step and Repeat makes at most ${MAX_ARRAY} objects (asked for ${count * src.length}).`, { argument: "count" });
     const all: Entity[] = [];
     for (let k = 1; k <= count; k++) all.push(...copyEntities(src, translation(d.x * k, d.y * k)));
     s.commit(addPatch(s.doc, "Step and Repeat", all));
@@ -166,6 +167,7 @@ register({
     if (!Number.isFinite(total) || total === 0) throw new CommandError("bad_args", '"totalDeg" must be a non-zero number.', { argument: "totalDeg" });
     const full = Math.abs(Math.abs(total) - 360) < 1e-9;
     const step = ((full ? total / count : total / (count - 1)) * Math.PI) / 180;
+    if ((count - 1) * src.length > MAX_ARRAY) throw new CommandError("bad_args", `Polar Array makes at most ${MAX_ARRAY} objects (asked for ${(count - 1) * src.length}).`, { argument: "count" });
     const all: Entity[] = [];
     for (let k = 1; k < count; k++) all.push(...copyEntities(src, rotateAbout(center, step * k)));
     s.commit(addPatch(s.doc, "Polar Array", all));

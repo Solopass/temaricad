@@ -110,14 +110,17 @@ async function writeDrawing(ask: boolean) {
   const name = /\.tcad$/i.test(s.fileName) ? s.fileName : `${stem(s.fileName)}.${FILE_EXT}`;
   const savedTop = s.undoStack.at(-1) ?? null;
   const savedDoc = s.doc;
+  const seq = s.loadSeq;
   const text = serializeDocument(savedDoc);
   const r = await saveFile({ suggestedName: name, filters: [DRAWING], data: text, path: s.filePath, handle: docHandle, ask });
   if (!r) return false;
+  rememberOpenFile(r.name, text);
+  // Another drawing was loaded while the picker was open: the file was written, but it is not that drawing's file.
+  if (store().loadSeq !== seq) return true;
   if (r.handle) docHandle = r.handle;
   store().markSaved({ name: r.name, path: r.path ?? s.filePath }, savedTop);
   // Edits made while the picker was open stay dirty and keep their recovery copy.
   if (store().doc === savedDoc) void clearRecovery();
-  rememberOpenFile(r.name, text);
   return true;
 }
 
