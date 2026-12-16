@@ -299,6 +299,8 @@ register({
   run(s, a) {
     const ents = editableEntities(s, a.ids);
     if (s.doc.symbols.some((d) => d.name === a.name || d.id === a.id)) throw new CommandError("bad_args", `A symbol named "${String(a.name)}" or with that id already exists.`, { name: a.name });
+    const activeLayer = s.doc.layers.find((l) => l.id === s.doc.activeLayerId);
+    if (activeLayer) assertLayerWritable(activeLayer);
     const made = makeSymbolPatch(s.doc, s.index, ents.map((e) => e.id), String(a.name), a.id === undefined ? undefined : String(a.id));
     if (!made) throw new CommandError("no_result", "Nothing to make a symbol from (dimensions and guides are left out).");
     s.commit(made.patch);

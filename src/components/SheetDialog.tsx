@@ -27,7 +27,7 @@ export function SheetDialog({ onClose }: { onClose(): void }) {
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-16" onPointerDown={onClose}>
-      <div className="mac-frame p-[3px]" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Rulers and Drawing Size" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex w-[380px] flex-col gap-2 p-4">
           <b>Rulers & Drawing Size</b>
           <p className="text-[11px] text-[#444]">
