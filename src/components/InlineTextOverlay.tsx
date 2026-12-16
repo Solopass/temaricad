@@ -1,6 +1,6 @@
 // Floating on-canvas text editor triggered by the Text tool or double-clicking text.
 // Enter commits, Shift+Enter inserts a newline, Escape cancels.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface EditReq {
   x: number;
@@ -22,6 +22,17 @@ export function InlineTextOverlay() {
   const [val, setVal] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const doneRef = useRef(false);
+  // The container is only known once the textarea is mounted: clamp in a layout effect so the first painted frame is already inside it.
+  const [box, setBox] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!req) {
+      setBox(null);
+      return;
+    }
+    const t = ref.current;
+    setBox(clampOverlay(req.x, req.y - req.fontSizePx * 0.9, t?.offsetParent ?? t?.parentElement));
+  }, [req]);
 
   useEffect(() => {
     const onReq = (e: Event) => {
@@ -57,7 +68,7 @@ export function InlineTextOverlay() {
       placeholder="Type text (Shift+Enter for new line)…"
       className="mac-field absolute z-30 min-w-[160px] resize border border-black bg-white/95 px-1.5 py-0.5 font-sans leading-[1.35] shadow-[2px_2px_0_#000]"
       style={{
-        ...clampOverlay(req.x, req.y - req.fontSizePx * 0.9, ref.current?.offsetParent ?? ref.current?.parentElement),
+        ...(box ?? clampOverlay(req.x, req.y - req.fontSizePx * 0.9, null)),
         fontSize: req.fontSizePx,
       }}
       onPointerDown={(e) => e.stopPropagation()}

@@ -70,7 +70,7 @@ const PRIORITY: Partial<Record<SnapKind, number>> = {
   tangent: 3,
   apparent: 4,
   alignment: 5,
-  track: 4,
+  track: 5,
   nearest: 6,
 };
 
@@ -233,7 +233,11 @@ function better(a: Candidate, b: Candidate, cursor: Vec2): boolean {
   const pa = PRIORITY[a.kind] ?? 9;
   const pb = PRIORITY[b.kind] ?? 9;
   if (pa !== pb) return pa < pb;
-  return dist(a.point, cursor) < dist(b.point, cursor);
+  const da = dist(a.point, cursor);
+  const db = dist(b.point, cursor);
+  // Alignment and tracking share a rank; where a bare guide and a ray land on the same point, the ray wins.
+  if (Math.abs(da - db) < 1e-9 && a.kind === "track" && b.kind === "alignment") return true;
+  return da < db;
 }
 
 export function snap(cursor: Vec2, index: EntityIndex, settings: SnapSettings, ctx: SnapContext = {}): SnapResult {
@@ -341,15 +345,15 @@ export function snap(cursor: Vec2, index: EntityIndex, settings: SnapSettings, c
 
   let best: Candidate | undefined;
   for (const c of cands) if (dist(c.point, cursor) <= tol && (!best || better(c, best, cursor))) best = c;
-  // A guide/geometry crossing beats a bare guide point when both are in range.
-  if (best?.kind === "alignment" && best.ids.length === 0) {
-    const crossing = cands.find((c) => c.kind === "alignment" && c.ids.length > 0 && dist(c.point, cursor) <= tol);
-    if (crossing) best = crossing;
-  }
-  // Where two tracking rays cross, that beats a bare single ray.
-  if (best?.kind === "track" && (best.guides?.length ?? 0) < 2) {
-    const cross2 = cands.find((c) => c.kind === "track" && (c.guides?.length ?? 0) >= 2 && dist(c.point, cursor) <= tol);
-    if (cross2) best = cross2;
+  // Alignment and tracking share a rank. An exact crossing (guide x geometry, or two guides) beats a bare single guide.
+  if (best && (best.kind === "alignment" || best.kind === "track")) {
+    const exact = (c: Candidate) => c.ids.length > 0 || (c.guides?.length ?? 0) >= 2;
+    if (!exact(best)) {
+      let nearest: Candidate | undefined;
+      for (const c of cands)
+        if ((c.kind === "alignment" || c.kind === "track") && exact(c) && dist(c.point, cursor) <= tol && (!nearest || dist(c.point, cursor) < dist(nearest.point, cursor))) nearest = c;
+      if (nearest) best = nearest;
+    }
   }
   if (best) return { point: best.point, kind: best.kind, label: SNAP_LABEL[best.kind], entityIds: best.ids, guides: best.guides ?? [] };
 

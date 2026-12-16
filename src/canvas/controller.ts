@@ -461,7 +461,7 @@ export class ViewportController {
           hit = a;
         }
       }
-      if (hit && (!res || res.kind === "none" || res.kind === "grid" || res.kind === "alignment" || dist(res.point, raw) >= best)) {
+      if (hit && (!res || res.kind === "none" || res.kind === "grid" || res.kind === "alignment" || res.kind === "track" || dist(res.point, raw) >= best)) {
         res = { point: hit, kind: "endpoint", label: "END", entityIds: [], guides: [] };
       }
     }

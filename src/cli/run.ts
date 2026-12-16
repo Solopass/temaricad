@@ -171,7 +171,7 @@ function load(path: string): { session: Session; warnings: string[]; text: strin
   session.load(r.doc);
   // Undo history from earlier runs (see journal.ts); ignored when the file changed since.
   const saved = readJournal(path, text);
-  session.state = { ...session.state, undoStack: saved.undo, redoStack: saved.redo };
+  session.state = { ...session.state, undoStack: saved.undo, redoStack: saved.redo, savedTop: saved.undo.at(-1) ?? null };
   return { session, warnings: r.warnings, text };
 }
 
@@ -267,8 +267,9 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const steps: { command: string; args: Record<string, unknown> }[] = [];
     for (const [i, line] of lines.entries()) {
       try {
-        const o = JSON.parse(line) as { command?: unknown; args?: unknown };
-        if (typeof o.command !== "string") throw new Error('missing "command"');
+        const o: unknown = JSON.parse(line);
+        if (!isPlainObject(o) || typeof o.command !== "string") throw new Error('missing "command"');
+        if (o.args !== undefined && !isPlainObject(o.args)) throw new Error('"args" must be an object');
         steps.push({ command: resolveName(o.command), args: (o.args as Record<string, unknown>) ?? {} });
       } catch (e) {
         return fail("batch", "bad_args", `Line ${i + 1} is not a command: ${(e as Error).message}`, 2, { line: i + 1 });
@@ -359,8 +360,9 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       const batch: { command: string; args: Record<string, unknown> }[] = [];
       for (const [i, line] of lines.entries()) {
         try {
-          const o = JSON.parse(line) as { command?: unknown; args?: unknown };
-          if (typeof o.command !== "string") throw new Error('missing "command"');
+          const o: unknown = JSON.parse(line);
+          if (!isPlainObject(o) || typeof o.command !== "string") throw new Error('missing "command"');
+          if (o.args !== undefined && !isPlainObject(o.args)) throw new Error('"args" must be an object');
           batch.push({ command: resolveName(o.command), args: (o.args as Record<string, unknown>) ?? {} });
         } catch (e) {
           return fail("batch", "bad_args", `Line ${i + 1} is not a command: ${(e as Error).message}`, 2, { line: i + 1 });

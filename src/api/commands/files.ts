@@ -368,6 +368,7 @@ register({
     const vp = l.viewports.find((v) => v.id === a.viewport);
     if (!vp) throw new CommandError("not_found", `No viewport "${String(a.viewport)}" in layout "${l.name}".`, { viewport: a.viewport });
     if (vp.locked) throw new CommandError("locked", `Viewport "${vp.id}" is locked.`, { viewport: vp.id });
+    if (l.viewports.length < 2) throw new CommandError("bad_args", "The last viewport in a layout cannot be deleted. Delete the layout instead.", { layout: l.id });
     saveLayout(s, "Delete Viewport", l, l.viewports.filter((v) => v !== vp));
     return { removed: vp.id };
   },

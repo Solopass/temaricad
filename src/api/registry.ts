@@ -109,12 +109,17 @@ function typeOk(t: string, v: unknown): boolean {
 
 function checkValue(key: string, v: unknown, sch: unknown) {
   if (!sch || typeof sch !== "object") return;
-  const { type, enum: en } = sch as { type?: unknown; enum?: unknown };
+  const { type, enum: en, minimum, maximum, exclusiveMinimum } = sch as { type?: unknown; enum?: unknown; minimum?: unknown; maximum?: unknown; exclusiveMinimum?: unknown };
   if (type !== undefined) {
     const types = Array.isArray(type) ? type : [type];
     if (!types.some((t) => typeof t === "string" && typeOk(t, v))) throw new CommandError("bad_args", `"${key}" must be of type ${types.join(" or ")}.`, { argument: key, expected: types });
   }
   if (Array.isArray(en) && !en.some((x) => x === v)) throw new CommandError("bad_args", `"${key}" must be one of ${en.map((x) => JSON.stringify(x)).join(", ")}.`, { argument: key, allowed: en });
+  if (typeof v === "number") {
+    if (typeof minimum === "number" && v < minimum) throw new CommandError("bad_args", `"${key}" must be at least ${minimum}.`, { argument: key });
+    if (typeof exclusiveMinimum === "number" && !(v > exclusiveMinimum)) throw new CommandError("bad_args", `"${key}" must be greater than ${exclusiveMinimum}.`, { argument: key });
+    if (typeof maximum === "number" && v > maximum) throw new CommandError("bad_args", `"${key}" must be at most ${maximum}.`, { argument: key });
+  }
 }
 
 function checkArgs(cmd: Command, args: Record<string, unknown>) {
