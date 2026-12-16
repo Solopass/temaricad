@@ -92,6 +92,11 @@ export function entityOk(e: Entity): boolean {
   if (!e || typeof e !== "object" || typeof e.id !== "string" || typeof e.layerId !== "string" || !KINDS.has(e.kind)) return false;
   const any = e as unknown as Record<string, unknown>;
   if (e.locked !== undefined && typeof e.locked !== "boolean") delete any.locked;
+  if (e.tags !== undefined) {
+    const t = Array.isArray(e.tags) ? [...new Set(e.tags.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()))] : [];
+    if (t.length) e.tags = t;
+    else delete any.tags;
+  }
   if (e.kind !== "dimension" && typeof any.groupId === "string") {
     e.groups = [any.groupId as string, ...(Array.isArray(e.groups) ? e.groups : [])];
     delete any.groupId;

@@ -7,11 +7,12 @@ import { dist } from "../../kernel/vec";
 import { host } from "../host";
 import { CommandError, entityById, idsArg, lengthOut, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
+import { tagsArg } from "./tags";
 
 const box = (b: BBox | null) => (b ? [b.minX, b.minY, b.maxX, b.maxY] : null);
 
 function summarize(session: SessionLike, e: Entity) {
-  return { id: e.id, kind: e.kind, layer: e.layerId, bbox: box(entityBBox(e, session.index.ctx)), locked: !!e.locked };
+  return { id: e.id, kind: e.kind, layer: e.layerId, bbox: box(entityBBox(e, session.index.ctx)), locked: !!e.locked, ...(e.tags?.length ? { tags: e.tags } : {}), ...(e.groups?.length ? { groups: e.groups } : {}) };
 }
 
 function bboxOf(session: SessionLike, ents: Entity[]): BBox | null {
@@ -48,13 +49,15 @@ register({
 
 register({
   name: "list",
-  summary: "List entities, optionally filtered by kind, layer or a bounding box that they must intersect.",
+  summary: "List entities, optionally filtered by kind, layer, tag, group or a bounding box that they must intersect.",
   mutates: false,
   args: {
     type: "object",
     properties: {
       kind: { type: "string", description: "Entity kind, e.g. line, wall, rect." },
       layer: { type: "string", description: "Layer id or name." },
+      tag: { description: "A tag, or a list of tags that an entity must all carry." },
+      group: { type: "string", description: "Group id: only members of that group (at any nesting level)." },
       bbox: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "[minX, minY, maxX, maxY] in mm." },
       limit: { type: "integer", minimum: 1 },
     },
@@ -74,7 +77,11 @@ register({
       if (!Array.isArray(v) || v.length !== 4 || v.some((n) => typeof n !== "number" || !Number.isFinite(n))) throw new CommandError("bad_args", '"bbox" must be [minX, minY, maxX, maxY] in mm.', { argument: "bbox" });
       win = { minX: Math.min(v[0], v[2]), minY: Math.min(v[1], v[3]), maxX: Math.max(v[0], v[2]), maxY: Math.max(v[1], v[3]) };
     }
-    let out = d.entities.filter((e) => (!a.kind || e.kind === a.kind) && (!layerId || e.layerId === layerId));
+    const wantTags = a.tag === undefined ? [] : tagsArg(a.tag, "tag");
+    if (a.group !== undefined && typeof a.group !== "string") throw new CommandError("bad_args", '"group" must be a group id.', { argument: "group" });
+    let out = d.entities.filter(
+      (e) => (!a.kind || e.kind === a.kind) && (!layerId || e.layerId === layerId) && wantTags.every((t) => e.tags?.includes(t)) && (a.group === undefined || !!e.groups?.includes(a.group as string)),
+    );
     if (win) {
       const w = win;
       out = out.filter((e) => {

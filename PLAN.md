@@ -244,8 +244,8 @@ Status as of 2026-12-15. One command registry (`src/api/`) serves the in-app com
 - [x] The browser `prompt`/`confirm`/`alert` calls are replaced by in-app dialogs (`src/state/dialogs.ts`, `AppDialogs`); `src/main.tsx` points the host at them.
 - [x] Real icons (`src-tauri/icons`, from a 1024 px master), macOS bundle config, and `.github/workflows/release-macos.yml`. Signing and notarization need JC's Apple Developer secrets (listed at the top of the workflow); without them the build is unsigned.
 - [x] Live bridge in installed Tauri builds: `src-tauri/src/bridge.rs` (opt-in with `TCAD_BRIDGE=1` or a `bridge-enabled` file), window side in `src/bridge/tauriClient.ts`.
+- [x] First-class commands for text, hatch, spline, guide, group/ungroup, `symbol.explode`, layouts and `viewport.*`; entity `tags` (`tag.add/remove/list`, `tags` on every `draw.*`, `list --tag`, saved in .tcad and as DXF extended data).
 
 Not done:
 
 - `undo` across separate CLI runs (a `.tcad.journal` sidecar); `export.png` over `--live`.
-- Commands for text, spline, guide, group/ungroup, explode, hatch, layouts and viewports, and `tag` on entities.

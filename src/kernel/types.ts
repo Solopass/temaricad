@@ -38,6 +38,8 @@ interface EntityBase {
   groups?: Id[];
   /** Locked objects stay snappable and visible, and are not selected or edited. Alt-click selects one. */
   locked?: boolean;
+  /** Free-form semantic labels ("exterior-wall", "bedroom"); the agent CLI filters `list` by them. */
+  tags?: string[];
   /**
    * Set on the temporary copies shown while a symbol is edited in place.
    * `bufferOf` is the symbol definition; `bufferInst` is the instance they stand in for.

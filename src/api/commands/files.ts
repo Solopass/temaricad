@@ -261,3 +261,105 @@ register({
     return { removed: l.id };
   },
 });
+
+// ---------------------------------------------------------------- viewports
+
+import type { Layout, PaperViewport } from "../../kernel/types";
+
+function layoutRef(s: SessionLike, ref: unknown): Layout {
+  const l = (s.doc.layouts ?? []).find((x) => x.id === ref || x.name === ref);
+  if (!l) throw new CommandError("not_found", `No layout "${String(ref)}". Try layout.list.`, { layout: ref });
+  return l;
+}
+
+function num(v: unknown, name: string, positive = false): number {
+  if (typeof v !== "number" || !Number.isFinite(v) || (positive && !(v > 0))) throw new CommandError("bad_args", `"${name}" must be a finite number${positive ? " greater than zero" : ""}.`, { argument: name });
+  return v;
+}
+
+function viewportFields(s: SessionLike, a: Record<string, unknown>): Partial<PaperViewport> {
+  const out: Partial<PaperViewport> = {};
+  for (const k of ["x", "y"] as const) if (a[k] !== undefined) out[k] = num(a[k], k);
+  for (const k of ["w", "h", "scale"] as const) if (a[k] !== undefined) out[k] = num(a[k], k, true);
+  if (a.center !== undefined) {
+    const c = pointArg(a.center, s.doc.units, "center");
+    out.cx = c.x;
+    out.cy = c.y;
+  }
+  if (a.locked !== undefined) {
+    if (typeof a.locked !== "boolean") throw new CommandError("bad_args", '"locked" must be true or false.', { argument: "locked" });
+    out.locked = a.locked;
+  }
+  return out;
+}
+
+const VP_PROPS = {
+  x: { type: "number", description: "Left edge on the sheet, paper mm." },
+  y: { type: "number", description: "Bottom edge on the sheet, paper mm." },
+  w: { type: "number", description: "Width, paper mm." },
+  h: { type: "number", description: "Height, paper mm." },
+  center: { description: "Model point at the middle of the window: [x, y], \"x,y\" or {x, y}." },
+  scale: { type: "number", description: "Model mm per paper mm." },
+  locked: { type: "boolean" },
+};
+
+function saveLayout(s: SessionLike, label: string, layout: Layout, viewports: PaperViewport[]) {
+  const prev = s.doc.layouts ?? [];
+  docProps(s, label, { layouts: s.doc.layouts }, { layouts: prev.map((l) => (l === layout ? { ...l, viewports } : l)) });
+}
+
+register({
+  name: "viewport.list",
+  summary: "Viewports of one layout (id or name).",
+  mutates: false,
+  args: { type: "object", properties: { layout: { type: "string" } }, required: ["layout"], additionalProperties: false },
+  run: (s, a) => ({ viewports: layoutRef(s, a.layout).viewports }),
+});
+
+register({
+  name: "viewport.add",
+  summary: "Add a viewport (a window on the model) to a layout. Sizes are paper mm; `scale` is model mm per paper mm.",
+  mutates: true,
+  args: { type: "object", properties: { layout: { type: "string" }, ...VP_PROPS }, required: ["layout", "x", "y", "w", "h", "center", "scale"], additionalProperties: false },
+  run(s, a) {
+    const l = layoutRef(s, a.layout);
+    const f = viewportFields(s, a);
+    const vp = { id: newId("vp"), x: f.x!, y: f.y!, w: f.w!, h: f.h!, cx: f.cx!, cy: f.cy!, scale: f.scale!, ...(f.locked ? { locked: true } : {}) } as PaperViewport;
+    saveLayout(s, "Add Viewport", l, [...l.viewports, vp]);
+    return { viewport: vp };
+  },
+});
+
+register({
+  name: "viewport.set",
+  summary: "Change a viewport's position, size, model center, scale or lock. A locked viewport must be unlocked in the same call to move or resize it.",
+  mutates: true,
+  args: { type: "object", properties: { layout: { type: "string" }, viewport: { type: "string" }, ...VP_PROPS }, required: ["layout", "viewport"], additionalProperties: false },
+  run(s, a) {
+    const l = layoutRef(s, a.layout);
+    const vp = l.viewports.find((v) => v.id === a.viewport);
+    if (!vp) throw new CommandError("not_found", `No viewport "${String(a.viewport)}" in layout "${l.name}".`, { viewport: a.viewport });
+    const f = viewportFields(s, a);
+    if (!Object.keys(f).length) throw new CommandError("bad_args", "Give at least one property to change.");
+    if (vp.locked && f.locked !== false && ["x", "y", "w", "h"].some((k) => k in f)) throw new CommandError("locked", `Viewport "${vp.id}" is locked.`, { viewport: vp.id });
+    const next = { ...vp, ...f } as PaperViewport;
+    if (!next.locked) delete next.locked;
+    saveLayout(s, "Edit Viewport", l, l.viewports.map((v) => (v === vp ? next : v)));
+    return { viewport: next };
+  },
+});
+
+register({
+  name: "viewport.delete",
+  summary: "Remove a viewport from a layout.",
+  mutates: true,
+  args: { type: "object", properties: { layout: { type: "string" }, viewport: { type: "string" } }, required: ["layout", "viewport"], additionalProperties: false },
+  run(s, a) {
+    const l = layoutRef(s, a.layout);
+    const vp = l.viewports.find((v) => v.id === a.viewport);
+    if (!vp) throw new CommandError("not_found", `No viewport "${String(a.viewport)}" in layout "${l.name}".`, { viewport: a.viewport });
+    if (vp.locked) throw new CommandError("locked", `Viewport "${vp.id}" is locked.`, { viewport: vp.id });
+    saveLayout(s, "Delete Viewport", l, l.viewports.filter((v) => v !== vp));
+    return { removed: vp.id };
+  },
+});
