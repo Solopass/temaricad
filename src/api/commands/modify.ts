@@ -1,6 +1,7 @@
 // Commands that change existing entities, by id. Each is one undo step.
 import type { Entity, Layer, StyleRef } from "../../kernel/types";
 import { mirrorAcross, rotateAbout, scaleAbout, transformEntity } from "../../kernel/edit";
+import { patternById } from "../../kernel/hatch";
 import { translation, type Transform2D } from "../../kernel/transform";
 import { addPatch, removePatch, replacePatch } from "../../state/ops";
 import { copyEntities } from "../../state/arrange";
@@ -116,6 +117,7 @@ register({
     for (const k of ["dash", "color", "fill"] as const) {
       if (a[k] !== undefined && a[k] !== null && typeof a[k] !== "string") throw new CommandError("bad_args", `"${k}" must be a string.`, { argument: k });
     }
+    if (typeof a.fill === "string" && a.fill && !patternById(a.fill)) throw new CommandError("bad_args", `Unknown hatch pattern "${a.fill}".`, { argument: "fill" });
     const pairs = ents.map((e) => {
       const style: Record<string, unknown> = { ...(e.style ?? {}) };
       for (const k of keys) {
