@@ -53,6 +53,19 @@ function readViews(raw: unknown): SavedView[] | undefined {
   return out.length ? out : undefined;
 }
 
+function readOverrides(raw: unknown): PaperViewport["layerOverrides"] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: NonNullable<PaperViewport["layerOverrides"]> = {};
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== "object") continue;
+    const o = v as Record<string, unknown>;
+    const frozen = o.frozen === true;
+    const color = typeof o.color === "string" && o.color ? o.color : undefined;
+    if (frozen || color) out[id] = { ...(frozen ? { frozen } : {}), ...(color ? { color } : {}) };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function readLayouts(raw: unknown): Layout[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const num = (o: Record<string, unknown>, k: string) => (typeof o[k] === "number" && Number.isFinite(o[k] as number) ? (o[k] as number) : NaN);
@@ -73,7 +86,8 @@ function readLayouts(raw: unknown): Layout[] | undefined {
       const cy = num(p, "cy");
       const scale = num(p, "scale");
       if (typeof p.id === "string" && w > 0 && h > 0 && scale > 0 && [x, y, cx, cy].every(Number.isFinite)) {
-        viewports.push({ id: p.id, x, y, w, h, cx, cy, scale, ...(p.locked === true ? { locked: true } : {}) });
+        const ov = readOverrides(p.layerOverrides);
+        viewports.push({ id: p.id, x, y, w, h, cx, cy, scale, ...(p.locked === true ? { locked: true } : {}), ...(ov ? { layerOverrides: ov } : {}) });
       }
     }
     if (viewports.length) out.push({ id: o.id, name: o.name, viewports });

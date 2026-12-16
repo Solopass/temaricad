@@ -158,6 +158,7 @@ Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool a
 - **Rulers & Drawing Size (`Alt+Shift+R`)**: Configure paper size (Letter, Legal, Tabloid, ANSI C/D, A4–A1), orientation, multi-page sheet grid (`Pages across × up`), and ruler scale.
 - **Title Block (`Alt+Shift+B`)**: Set **Title**, **Drawn by**, **Date**, **Scale**, and **Sheet no.**—rendered live on the sheet and in PDF plots.
 - **Plot (`Ctrl+P`)**: Preview the sheet, choose plot scale or **Fit to one sheet**, toggle **Black and white** or **Pen widths by colour** (MacPlot-style), and export **Vector PDF** (with automatic multi-page tiling) or **True-size SVG**.
+- **Layer overrides per viewport**: On a layout tab, select a viewport frame and open the Layers palette. The "Layers in the selected viewport" list freezes or recolours a layer in that window only. The sheet, PDF/SVG plots and CLI renders respect it; model space is unchanged. CLI/MCP: `viewport.layer`. (DXF export is model space only, so overrides are not written there.)
 - **Export PNG (`Ctrl+Alt+E`)**: Save a crisp raster image of the drawing.
 
 ---

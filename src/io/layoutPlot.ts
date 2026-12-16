@@ -4,6 +4,7 @@ import type { Layout, PaperViewport } from "../kernel/types";
 import type { CadDocument } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import type { PrimContext } from "../kernel/prims";
+import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
 import { buildDisplayList, type DisplayList, type Mark } from "./plot";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
 
@@ -135,7 +136,11 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
 /** Model geometry mapped into one sheet of paper, clipped to each viewport. */
 export function layoutDisplayList(doc: CadDocument, ctx: PrimContext, layout: Layout, tol = 0.05): DisplayList {
   const model = buildDisplayList(doc, ctx, tol);
-  const marks = layout.viewports.flatMap((vp) => viewportMarks(model.marks, vp));
+  const marks = layout.viewports.flatMap((vp) => {
+    // A viewport with layer overrides is drawn from its own layer table; the rest share one pass.
+    const own = hasLayerOverrides(vp) ? buildDisplayList({ ...doc, layers: [...layersForViewport(doc.layers, vp)] }, ctx, tol) : model;
+    return viewportMarks(own.marks, vp);
+  });
   const paper = paperMm(normalizeSheet(doc.sheet));
   return { marks, bbox: { minX: 0, minY: 0, maxX: paper.w, maxY: paper.h } };
 }

@@ -2,7 +2,8 @@
 // and model millimetres. Which tab is open is view state; the layouts themselves
 // are part of the drawing and undo.
 import { create } from "zustand";
-import type { CadDocument, Layout, PaperViewport } from "../kernel/types";
+import type { CadDocument, LayerOverride, Layout, PaperViewport } from "../kernel/types";
+import { withLayerOverride } from "../kernel/viewportLayers";
 import type { Vec2 } from "../kernel/vec";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { newId, useDocumentStore } from "./useDocumentStore";
@@ -117,6 +118,19 @@ export function updateLayout(next: Layout) {
     prev,
     prev.map((l) => (l.id === next.id ? next : l)),
   );
+}
+
+/** Freeze or recolour one layer in one viewport only (undefined clears it). One undo step. */
+export function setViewportLayerOverride(layoutId: string, vpId: string, layerId: string, o: LayerOverride | undefined) {
+  const prev = useDocumentStore.getState().doc.layouts ?? [];
+  const layout = prev.find((l) => l.id === layoutId);
+  const vp = layout?.viewports.find((v) => v.id === vpId);
+  if (!layout || !vp) return;
+  const overrides = withLayerOverride(vp, layerId, o);
+  const next: PaperViewport = { ...vp };
+  if (overrides) next.layerOverrides = overrides;
+  else delete next.layerOverrides;
+  commitLayouts("Viewport Layer", prev, prev.map((l) => (l.id === layoutId ? { ...l, viewports: l.viewports.map((v) => (v.id === vpId ? next : v)) } : l)));
 }
 
 export function removeLayout(id: string) {
