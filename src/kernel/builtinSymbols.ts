@@ -6,7 +6,35 @@ const L = (id: string, ax: number, ay: number, bx: number, by: number): Entity =
 
 const W = 914.4; // 36" nominal opening
 
+const C = (id: string, x: number, y: number, r: number): Entity => ({ id, layerId: "", kind: "circle", center: { x, y }, r });
+const R = (id: string, x0: number, y0: number, x1: number, y1: number): Entity => ({
+  id,
+  layerId: "",
+  kind: "polygon",
+  points: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }],
+});
+const E = (id: string, x: number, y: number, rx: number, ry: number): Entity => ({ id, layerId: "", kind: "ellipse", center: { x, y }, rx, ry, rotation: 0 });
+const T = (id: string, x: number, y: number, text: string, height = 2.5): Entity => ({ id, layerId: "", kind: "text", position: { x, y }, text, height, rotation: 0, align: "center" });
+const def = (id: string, name: string, entities: Entity[]): SymbolDef => ({ id: `builtin:${id}`, name, origin: { x: 0, y: 0 }, entities });
+
+/** Fixtures, furniture and electrical symbols. Origin at the centre, top (back) toward +y, millimetres. */
+export const FIXTURE_SYMBOLS: SymbolDef[] = [
+  def("tub", "Bathtub", [R("o", -762, -380, 762, 380), R("i", -700, -320, 700, 320), E("d", -520, 0, 40, 40)]),
+  def("toilet", "Toilet", [R("t", -200, 280, 200, 360), E("b", 0, 0, 180, 250)]),
+  def("vanity", "Vanity", [R("c", -610, -280, 610, 280), E("s", 0, 0, 230, 150)]),
+  def("sink", "Sink", [R("c", -380, -280, 380, 280), E("b", 0, -20, 280, 190), C("d", 0, -20, 25)]),
+  def("stove", "Stove", [R("o", -380, -330, 380, 330), C("b1", -190, -150, 100), C("b2", 190, -150, 100), C("b3", -190, 150, 100), C("b4", 190, 150, 100)]),
+  def("fridge", "Refrigerator", [R("o", -380, -380, 380, 380), L("l", -380, 150, 380, 150), T("t", 0, -40, "REF")]),
+  def("bed", "Bed (queen)", [R("m", -760, -1010, 760, 1010), R("p1", -660, 600, -60, 940), R("p2", 60, 600, 660, 940), L("f", -760, 520, 760, 520)]),
+  def("outlet", "Outlet (duplex)", [C("c", 0, 0, 100), L("a", -100, 0, 100, 0), L("b", 0, 100, 0, 200)]),
+  def("switch", "Switch", [C("c", 0, 0, 80), T("s", 0, 130, "S")]),
+  def("light", "Ceiling Light", [C("c", 0, 0, 150), L("a", -150, -150, 150, 150), L("b", -150, 150, 150, -150)]),
+  def("recessed", "Recessed Light", [C("c", 0, 0, 120), C("i", 0, 0, 50)]),
+  def("smoke", "Smoke Detector", [C("c", 0, 0, 150), T("s", 0, -40, "SD")]),
+];
+
 export const BUILTIN_SYMBOLS: SymbolDef[] = [
+  ...FIXTURE_SYMBOLS,
   {
     id: "builtin:door-single",
     name: "Door (single swing)",
