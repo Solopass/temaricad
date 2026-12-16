@@ -106,11 +106,13 @@ function openingGrips(e: WallEntity, scaleK: number): Handle[] {
   const n = perp(d);
   const out: Handle[] = [];
   const reach = e.thickness / 2 + 8 * scaleK;
+  const [o1, o2] = bandOffsets(e.thickness, e.justify);
+  const base = add(e.a, scale(n, (o1 + o2) / 2));
   for (const o of e.openings) {
-    const c = add(e.a, scale(d, o.at));
+    const c = add(base, scale(d, o.at));
     out.push({ name: `open:${o.id}:at`, p: c });
-    out.push({ name: `open:${o.id}:a`, p: add(e.a, scale(d, o.at - o.width / 2)) });
-    out.push({ name: `open:${o.id}:b`, p: add(e.a, scale(d, o.at + o.width / 2)) });
+    out.push({ name: `open:${o.id}:a`, p: add(base, scale(d, o.at - o.width / 2)) });
+    out.push({ name: `open:${o.id}:b`, p: add(base, scale(d, o.at + o.width / 2)) });
     out.push({ name: `open:${o.id}:swing`, p: add(c, scale(n, (o.swingFlip ? -1 : 1) * reach)) });
   }
   return out;
@@ -270,7 +272,8 @@ function moveOpening(e: WallEntity, name: string, p: Vec2): WallEntity {
   const d = scale(sub(e.b, e.a), 1 / len);
   const n = perp(d);
   if (which === "swing") {
-    const c = add(e.a, scale(d, op.at));
+    const [o1, o2] = bandOffsets(e.thickness, e.justify);
+    const c = add(add(e.a, scale(n, (o1 + o2) / 2)), scale(d, op.at));
     const swingFlip = dot(sub(p, c), n) < 0;
     if (swingFlip === !!op.swingFlip) return e;
     return { ...e, openings: e.openings.map((o) => (o.id === id ? { ...o, swingFlip } : o)) };
