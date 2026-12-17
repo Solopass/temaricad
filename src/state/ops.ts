@@ -197,10 +197,13 @@ export function syncContext(doc: CadDocument, index: EntityIndex, what: { symbol
     ctx.symbols = new Map([...BUILTIN_SYMBOLS, ...doc.symbols].map((s) => [s.id, s]));
     // A change reaches every symbol that nests it, at any depth.
     const affected = new Set(what.symbols === "all" ? doc.symbols.map((s) => s.id) : what.symbols);
+    // ...including through door/window symbols used as openings on walls inside another symbol.
+    const usesAffected = (c: Entity) =>
+      (c.kind === "symbol" && affected.has(c.symbolId)) || (c.kind === "wall" && !!c.openings?.some((o) => !!o.symbolId && affected.has(o.symbolId)));
     for (let grew = true; grew; ) {
       grew = false;
       for (const def of doc.symbols)
-        if (!affected.has(def.id) && def.entities.some((c) => c.kind === "symbol" && affected.has(c.symbolId))) {
+        if (!affected.has(def.id) && def.entities.some(usesAffected)) {
           affected.add(def.id);
           grew = true;
         }

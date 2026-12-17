@@ -46,7 +46,7 @@ pub fn run() {
         )?;
       } else if let Ok(dir) = app.path().app_local_data_dir() {
         // Installed build: the live bridge is opt-in (TCAD_BRIDGE=1, or a `bridge-enabled` file).
-        if bridge::enabled(&dir) && !state.is_on() {
+        if bridge::enabled(&dir) && !state.token().is_empty() && !state.is_on() {
           let handle = app.handle().clone();
           let send: Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync> =
             Arc::new(move |req| handle.emit("tcad:request", req).map_err(|e| e.to_string()));

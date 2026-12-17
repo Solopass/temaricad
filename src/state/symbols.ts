@@ -122,19 +122,30 @@ export function explodeChild(
       const k = Math.sqrt(Math.abs(sx * sy));
       const mirror = sx * sy < 0;
       const justify = mirror ? (child.justify === "left" ? "right" : child.justify === "right" ? "left" : child.justify) : child.justify;
+      const na = m(child.a);
+      const nb = m(child.b);
+      const oldLen = dist(child.a, child.b);
+      const newLen = dist(na, nb);
+      // Openings sit by distance along the wall, so they follow the wall's length change.
+      const ratio = oldLen > 1e-9 && newLen > 1e-9 ? newLen / oldLen : 0;
+      const openings =
+        child.openings?.length && ratio > 0
+          ? child.openings.map((o) => ({ ...o, at: o.at * ratio, width: o.width * ratio, ...(mirror ? { swingFlip: !o.swingFlip } : {}) }))
+          : undefined;
+      const { openings: _drop, ...wallRest } = child;
       return [
         {
-          ...child,
+          ...wallRest,
           id,
           layerId,
-          a: m(child.a),
-          b: m(child.b),
+          a: na,
+          b: nb,
           thickness: child.thickness * k,
           justify,
           ...(child.assembly
             ? { assembly: { ...child.assembly, layers: (mirror ? [...child.assembly.layers].reverse() : child.assembly.layers).map((l) => ({ ...l, thickness: l.thickness * k })) } }
             : {}),
-          openings: undefined,
+          ...(openings ? { openings } : {}),
         },
       ];
     }
@@ -301,28 +312,47 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
       throw new Error(`Symbol library: symbol "${d.id}" has an invalid opening (width must be a positive number)`);
     return d;
   });
+  // The same id twice is fine when both copies are identical (the second is skipped); different content cannot share an id.
+  const seen = new Map<Id, SymbolDef>();
+  for (const d of defs) {
+    const prev = seen.get(d.id);
+    if (prev && !sameContent(prev, d)) throw new Error(`Symbol library: the symbol id "${d.id}" appears more than once with different content`);
+    seen.set(d.id, d);
+  }
   const existing = new Map(doc.symbols.map((s) => [s.id, s]));
   const remap = new Map<Id, Id>();
-  const fresh: SymbolDef[] = [];
-  for (const def of defs) {
-    // Reuse any symbol already in the drawing with the same content, whatever its id.
-    const same = [...existing.values()].find((s) => sameContent(s, def));
-    if (same) {
-      remap.set(def.id, same.id);
-      continue;
-    }
-    const id = existing.has(def.id) || BUILTIN_SYMBOLS.some((b) => b.id === def.id) ? newId("sym") : def.id;
-    remap.set(def.id, id);
-    const added = { ...def, id };
-    fresh.push(added);
-    existing.set(id, added);
-  }
   const fix = (e: Entity): Entity => {
     if (e.kind === "symbol") return { ...e, symbolId: remap.get(e.symbolId) ?? e.symbolId };
     if (e.kind === "wall" && e.openings) return { ...e, openings: e.openings.map((o) => (o.symbolId ? { ...o, symbolId: remap.get(o.symbolId) ?? o.symbolId } : o)) };
     return e;
   };
-  const remapped = fresh.map((def) => ({ ...def, entities: def.entities.map(fix) }));
+  const byId = new Map(defs.map((d) => [d.id, d]));
+  const refsOf = (e: Entity): Id[] => (e.kind === "symbol" ? [e.symbolId] : e.kind === "wall" ? (e.openings ?? []).map((o) => o.symbolId).filter((x): x is Id => !!x) : []);
+  const remapped: SymbolDef[] = [];
+  const state = new Map<Id, "busy" | "done">();
+  // Children first, so a parent is compared and stored with its nested ids already remapped.
+  const visit = (def: SymbolDef) => {
+    if (state.has(def.id)) return;
+    state.set(def.id, "busy");
+    for (const c of def.entities) for (const r of refsOf(c)) {
+      const child = byId.get(r);
+      if (child) visit(child);
+    }
+    const fixed: SymbolDef = { ...def, entities: def.entities.map(fix) };
+    // Reuse any symbol already in the drawing with the same content, whatever its id.
+    const same = [...existing.values()].find((x) => sameContent(x, fixed));
+    if (same) remap.set(def.id, same.id);
+    else {
+      const id = existing.has(def.id) || BUILTIN_SYMBOLS.some((b) => b.id === def.id) ? newId("sym") : def.id;
+      remap.set(def.id, id);
+      const added = { ...fixed, id };
+      remapped.push(added);
+      existing.set(id, added);
+    }
+    state.set(def.id, "done");
+  };
+  for (const def of defs) visit(def);
+  const fresh = remapped;
   const ops: Op[] = remapped.map((def, k) => ({ op: "symbolDef", before: null, after: def, index: doc.symbols.length + k }));
   // Built-ins the library refers to but does not include are copied in too.
   const working: CadDocument = { ...doc, symbols: [...doc.symbols, ...remapped] };
