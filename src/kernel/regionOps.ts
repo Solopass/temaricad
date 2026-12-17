@@ -646,15 +646,19 @@ export function findEnclosedRegionWithHoles(p: Vec2, entities: Entity[], ctx?: P
       }
     }
     // The outer boundary of a separate drawn shape (traced clockwise) that lies inside this region is an island too.
-    for (const f of arr.faces) {
-      const pts = f.map((eid) => arr.verts[arr.edges[eid].u]);
-      if (ringArea(pts) >= -1e-5) continue;
+    // Two shapes touching at a corner share one face walk: take its pinch-split loops.
+    for (let fi = 0; fi < arr.faces.length; fi++) {
+      const f = arr.faces[fi];
       if (arr.comp[arr.edges[f[0]].u] === outerComp) continue;
-      const ring = cleanRing([...pts].reverse());
-      if (ring.length < 3) continue;
-      // A shape that surrounds the region has a bigger outline; one inside it has a smaller one.
-      if (Math.abs(ringArea(ring)) >= hit.best.area || !pointInRing(interiorPoint(ring), outer)) continue;
-      islands.push(ring);
+      for (const l of hit.faceOf.get(fi) ?? []) {
+        const pts = l.map((eid) => arr.verts[arr.edges[eid].u]);
+        if (ringArea(pts) >= -1e-5) continue;
+        const ring = cleanRing([...pts].reverse());
+        if (ring.length < 3) continue;
+        // A shape that surrounds the region has a bigger outline; one inside it has a smaller one.
+        if (Math.abs(ringArea(ring)) >= hit.best.area || !pointInRing(interiorPoint(ring), outer)) continue;
+        islands.push(ring);
+      }
     }
     // Islands inside other islands are their own shapes again, not holes.
     const holes = islands.filter((a) => {
