@@ -3,6 +3,7 @@ import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { entityBBox } from "../../kernel/prims";
 import type { Entity, Id } from "../../kernel/types";
 import { dist } from "../../kernel/vec";
+import { dropLayerOverridesOp } from "../../state/layerDelete";
 import { removePatch, type Op } from "../../state/ops";
 import { CommandError, register } from "../registry";
 import type { SessionLike } from "../session";
@@ -115,6 +116,9 @@ register({
         ops.push({ op: "layer", before: l, after: null, index: i });
       }
     }
+
+    const dropOverrides = removedLayers.length ? dropLayerOverridesOp(d, new Set(removedLayers)) : null;
+    if (dropOverrides) ops.push(dropOverrides);
 
     const removedSymbols: Id[] = [];
     if (wantSymbols) {

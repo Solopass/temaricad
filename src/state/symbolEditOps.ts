@@ -72,12 +72,16 @@ export function symbolEditOp(before: CadDocument, after: CadDocument, label: str
   if (!session) return null;
   const inst = after.entities.find((e) => e.id === session.instanceId);
   if (!inst || inst.kind !== "symbol") return null;
-  const index = before.symbols.findIndex((s) => s.id === session.defId);
-  const def = index >= 0 ? before.symbols[index] : undefined;
+  // The op is applied to `after`, so the splice index must come from there: earlier symbolDef ops in
+  // the same patch may have added or removed definitions ahead of this one.
+  const afterIndex = after.symbols.findIndex((s) => s.id === session.defId);
+  const index = afterIndex >= 0 ? afterIndex : before.symbols.findIndex((s) => s.id === session.defId);
+  const def = afterIndex >= 0 ? after.symbols[afterIndex] : index >= 0 ? before.symbols[index] : undefined;
   if (!def) return null;
   const bufs = after.entities.filter((e) => e.bufferOf === session.defId && e.bufferInst === session.instanceId);
   if (!bufs.length) {
-    if (label === "Finish Symbol") return null;
+    // Finishing the edit or deleting a layer removes the buffers; neither may empty the shared definition.
+    if (label === "Finish Symbol" || label === "Delete Layer") return null;
     if (!before.entities.some((e) => e.bufferOf === session.defId)) return null;
     return { op: "symbolDef", before: def, after: { ...def, entities: [] }, index };
   }

@@ -110,7 +110,9 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
             className="mac-btn"
             disabled={!selection.size}
             onClick={() => {
+              const seq = useDocumentStore.getState().loadSeq;
               void askText("Symbol name", `Symbol ${own.length + 1}`).then((name) => {
+                if (useDocumentStore.getState().loadSeq !== seq) return; // another drawing was opened while the dialog was up
                 if (name?.trim()) makeSymbol(name.trim());
               });
             }}
@@ -136,9 +138,11 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
               e.target.value = "";
               if (!f) return;
               try {
+                const seq = useDocumentStore.getState().loadSeq;
                 const text = await f.text();
                 // Read the store only after the file is read: the drawing may have changed meanwhile.
                 const s = useDocumentStore.getState();
+                if (s.loadSeq !== seq) return;
                 const { ops, added } = importLibraryOps(s.doc, text);
                 if (ops.length) s.commit({ label: "Import Symbols", ops });
                 void showMessage(added ? `Imported ${added} symbol(s).` : "Those symbols are already in this drawing.");

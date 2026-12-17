@@ -240,7 +240,7 @@ export function joinChains(ents: Entity[], tol = 0.5): { remove: Entity[]; add: 
       continue;
     }
     let closed = false;
-    if (chain.length >= 4 && near(chain[0], chain[chain.length - 1])) {
+    if (chain.length >= (curved ? 3 : 4) && near(chain[0], chain[chain.length - 1])) {
       chain.pop(); // the last segment now closes the loop and keeps its bulge
       closed = true;
     }

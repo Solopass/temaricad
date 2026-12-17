@@ -14,7 +14,7 @@ import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf } from "../kernel/prims";
 import { STANDARDS, dimGeometry } from "../kernel/dimensions";
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
-import { outlineOf } from "../kernel/hatch";
+import { outlineOf, patternById } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
 import { pointInRing, ringArea } from "../kernel/regionOps";
@@ -116,6 +116,23 @@ export function dashOfLinetype(name: string): string | undefined {
 const IMPERIAL: UnitSystem[] = ["architectural", "engineering", "inches", "feet"];
 
 /** DXF-safe, unique names (31 chars of A-Z 0-9 $ - _). */
+/** A wall's style from `wall=` XDATA, which anyone can edit: keep only the fields that are well-formed. */
+function wallStyle(raw: unknown): NonNullable<Entity["style"]> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const pos = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+  const endings = ["arrow", "open", "tick", "dot"];
+  const st: NonNullable<Entity["style"]> = {};
+  if (pos(r.penWeight)) st.penWeight = r.penWeight;
+  if (pos(r.fillScale)) st.fillScale = r.fillScale;
+  if (typeof r.color === "string") st.color = r.color;
+  if (typeof r.dash === "string") st.dash = r.dash;
+  if (typeof r.fill === "string" && patternById(r.fill)) st.fill = r.fill;
+  if (typeof r.startEnding === "string" && endings.includes(r.startEnding)) st.startEnding = r.startEnding as LineEnding;
+  if (typeof r.endEnding === "string" && endings.includes(r.endEnding)) st.endEnding = r.endEnding as LineEnding;
+  return Object.keys(st).length ? st : undefined;
+}
+
 function nameMaker() {
   const used = new Set<string>();
   return (raw: string) => {
@@ -604,9 +621,9 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           b: [X(e.b.x), X(e.b.y)],
           t: X(e.thickness),
           j: e.justify,
-          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId, h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0 })),
+          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId?.startsWith("builtin:") ? o.symbolId : o.symbolId ? blockNames.get(o.symbolId) : undefined, h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0 })),
           ...(e.style ? { st: e.style } : {}),
-          ...(e.assembly ? { as: e.assembly } : {}),
+          ...(e.assembly ? { as: { ...e.assembly, layers: e.assembly.layers.map((l) => ({ ...l, thickness: X(l.thickness) })) } } : {}),
         });
         g(0, "POINT");
         common(e, layer);
@@ -1226,7 +1243,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
       const json = tags.filter((t) => t.startsWith("wall=")).map((t) => t.slice(5)).join("");
       try {
-        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; h: number; f: number }[]; st?: Entity["style"]; as?: { name: string; layers: unknown[] } };
+        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; h: number; f: number }[]; st?: unknown; as?: { name: string; layers: unknown[] } };
         const pt = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x));
         const fin = (v: unknown) => typeof v === "number" && Number.isFinite(v);
         const openings = Array.isArray(w.o) ? w.o : [];
@@ -1247,9 +1264,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             b: P(w.b[0], w.b[1]),
             thickness: w.t * k,
             justify: w.j as "center" | "left" | "right",
-            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(o.s && o.s.startsWith("builtin:") ? { symbolId: o.s } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
-            ...(w.st ? { style: w.st } : {}),
-            ...(w.as && asOk ? { assembly: w.as as unknown as WallEntity["assembly"] } : {}),
+            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: blockId(o.s) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
+            ...(wallStyle(w.st) ? { style: wallStyle(w.st) } : {}),
+            ...(w.as && asOk ? { assembly: { ...w.as, layers: (w.as.layers as { thickness: number }[]).map((l) => ({ ...l, thickness: l.thickness * k })) } as unknown as WallEntity["assembly"] } : {}),
           });
           counts.WALL = (counts.WALL ?? 0) + 1;
           return;
@@ -1480,7 +1497,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         }
         const label = it.find(([c, v]) => c === 304 && v !== "LEADER_LINE{" && !/^(CONTEXT_DATA|LEADER)\{?$/.test(v) && !v.endsWith("{") && v !== "}")?.[1];
         if (label && it.some(([c]) => c === 12)) {
-          const th = rec.num(140, rec.num(40, 2.5));
+          const rawTh = rec.num(140, rec.num(40, 2.5));
+          const th = rawTh > 0 ? rawTh : 2.5;
           out.push({ id: id(), layerId, kind: "text", position: P(rec.num(12), rec.num(22)), text: mtextLines(label).join("\n"), height: (th * k) / 0.72 / textScale(layerId), rotation: 0, align: "left" });
           nLines++;
         }
@@ -1509,7 +1527,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       }
       case "INSERT": {
         const name = rec.str(2);
-        if (!blocks.has(name)) {
+        if (!blocks.has(name.toUpperCase())) {
           warnings.push(`Block "${name}" is missing; one insert skipped.`);
           return;
         }
@@ -1547,7 +1565,14 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           if (att.num(70) & 1) continue;
           if (!att.str(1).trim()) continue;
           const before = out.length;
-          convert(new Rec("TEXT", att.items), ensureLayer(att.str(8, rec.str(8, "0"))).id, out, blocks, seenBlocks);
+          // The insert's own wallSkip counts records of this list; an attribute must not eat from it.
+          const savedSkip = wallSkip;
+          wallSkip = 0;
+          try {
+            convert(new Rec("TEXT", att.items), ensureLayer(att.str(8, rec.str(8, "0"))).id, out, blocks, seenBlocks);
+          } finally {
+            wallSkip = savedSkip;
+          }
           if (out.length > before) {
             counts.TEXT--;
             if (!counts.TEXT) delete counts.TEXT;
@@ -1559,7 +1584,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       case "HATCH": {
         const tags = rec.temari();
         const pattern = rec.str(2, "SOLID");
-        const fill = pattern.toUpperCase() === "SOLID" ? "solid" : pattern.toLowerCase();
+        const solidFill = rec.num(70) === 1 || pattern.toUpperCase() === "SOLID";
+        // A pattern name we have no hatch for (AutoCAD's own library is large) falls back to the diagonal hatch.
+        const fill = solidFill ? "solid" : patternById(pattern.toLowerCase()) ? pattern.toLowerCase() : "ansi31";
         if (tags.includes("role=pattern")) {
           const prev = out[out.length - 1];
           // A pattern trails the shape it fills. An exploded wall or double line trails loose lines and arcs,
@@ -1654,8 +1681,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           return;
         }
         // No definition we understand: use the anonymous block's picture.
-        const blk = blocks.get(rec.str(2));
-        const name = rec.str(2);
+        const name = rec.str(2).toUpperCase();
+        const blk = blocks.get(name);
         if (blk && !seenBlocks.has(name)) {
           // An anonymous block that draws itself would recurse forever: each block is entered once per chain.
           seenBlocks.add(name);
@@ -1689,18 +1716,27 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   for (const rec of records(sections.get("BLOCKS") ?? [])) {
     if (rec.type === "BLOCK") cur = { name: rec.str(2), base: { x: rec.num(10), y: rec.num(20) }, recs: [] };
     else if (rec.type === "ENDBLK") {
-      if (cur) blocks.set(cur.name, cur);
+      if (cur) blocks.set(cur.name.toUpperCase(), cur); // block names are case-insensitive; BlockRec keeps the spelling
       cur = null;
     } else if (cur) cur.recs.push(rec);
   }
   const blockIds = new Map<string, Id>();
-  const blockId = (name: string) => {
+  const blockId = (raw: string) => {
+    const name = raw.toUpperCase();
     let v = blockIds.get(name);
     if (!v) {
       v = `dxf-block-${blockIds.size + 1}`;
       blockIds.set(name, v);
     }
     return v;
+  };
+
+  // Semantic tags ride along as TEMARICAD extended data (`tags=a,b`).
+  const restoreTags = (rec: Rec, list: Entity[], from: number) => {
+    const t = rec.temari().find((x) => x.startsWith("tags="));
+    if (!t || list.length <= from) return;
+    const tags = unescText(t.slice(5)).split(",").map((x) => x.trim()).filter(Boolean);
+    if (tags.length) for (let i = from; i < list.length; i++) list[i] = { ...list[i], tags };
   };
 
   const entities: Entity[] = [];
@@ -1749,12 +1785,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     }
     const before = entities.length;
     convert(rec, ensureLayer(rec.str(8, "0")).id, entities, blocks);
-    // Semantic tags ride along as TEMARICAD extended data (`tags=a,b`).
-    const t = rec.temari().find((x) => x.startsWith("tags="));
-    if (t && entities.length > before) {
-      const list = unescText(t.slice(5)).split(",").map((x) => x.trim()).filter(Boolean);
-      if (list.length) for (let i = before; i < entities.length; i++) entities[i] = { ...entities[i], tags: list };
-    }
+    restoreTags(rec, entities, before);
   }
   wallSkip = 0;
 
@@ -1769,8 +1800,13 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const blk = blocks.get(name)!;
       const ents: Entity[] = [];
       wallSkip = 0;
-      for (const r of blk.recs) convert(r, ensureLayer(r.str(8, "0")).id, ents, blocks);
-      symbols.push({ id: blockId(name), name: name.startsWith("*") ? `Block ${name.slice(1)}` : name, origin: { x: blk.base.x * k, y: blk.base.y * k }, entities: ents });
+      for (const r of blk.recs) {
+        const from = ents.length;
+        convert(r, ensureLayer(r.str(8, "0")).id, ents, blocks);
+        restoreTags(r, ents, from);
+      }
+      const shown = blk.name;
+      symbols.push({ id: blockId(name), name: shown.startsWith("*") ? `Block ${shown.slice(1)}` : shown, origin: { x: blk.base.x * k, y: blk.base.y * k }, entities: ents });
     }
   }
 
@@ -1814,6 +1850,9 @@ function records(ps: Pair[]): Rec[] {
         cur = new Rec(v, []); // swallow its codes
         continue;
       }
+      // Any other record ends an open POLYLINE or INSERT: one missing its SEQEND must not swallow what follows.
+      poly = null;
+      ins = null;
       cur = new Rec(v, []);
       if (v === "POLYLINE") {
         cur.vertices = [];

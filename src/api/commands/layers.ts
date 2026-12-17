@@ -3,7 +3,7 @@ import type { Layer } from "../../kernel/types";
 import { STANDARDS } from "../../kernel/dimensions";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { titleBlockOf } from "../../state/titleBlock";
-import { removePatch, type Op } from "../../state/ops";
+import { layerDeleteOps } from "../../state/layerDelete";
 import { CommandError, layerByRef, register } from "../registry";
 import { newId } from "../session";
 
@@ -105,15 +105,12 @@ register({
   mutates: true,
   args: { type: "object", properties: { layer: { type: "string" } }, required: ["layer"], additionalProperties: false },
   run(s, a) {
-    const { doc } = s;
     const l = layerByRef(s, a.layer);
-    if (doc.layers.length <= 1) throw new CommandError("bad_args", "The last layer cannot be deleted.");
-    const i = doc.layers.findIndex((x) => x.id === l.id);
-    const doomed = doc.entities.filter((e) => e.layerId === l.id).map((e) => e.id);
-    const ops: Op[] = [...removePatch(doc, "", doomed).ops];
-    if (doc.activeLayerId === l.id) ops.push({ op: "activeLayer", before: l.id, after: doc.layers[i === 0 ? 1 : i - 1].id });
-    ops.push({ op: "layer", before: l, after: null, index: i });
-    s.commit({ label: "Delete Layer", ops });
+    if (s.doc.layers.length <= 1) throw new CommandError("bad_args", "The last layer cannot be deleted.");
+    const plan = layerDeleteOps(s.doc, l.id);
+    if ("error" in plan) throw new CommandError("locked", plan.error);
+    s.commit({ label: "Delete Layer", ops: plan.ops });
+    const doomed = plan.ops.flatMap((o) => (o.op === "remove" ? [o.entity.id] : []));
     return { removed: doomed };
   },
 });
