@@ -716,7 +716,7 @@ const MATCH: ToolDef = {
         const src = ctx.entityAt(p);
         if (!src) return null;
         const doc = ctx.doc();
-        const { selection } = useDocumentStore.getState();
+        const selection = ctx.selection();
         const flags = matchFlags(ctx, src);
         const pairs: [Entity, Entity][] = [];
         for (const e of doc.entities) {

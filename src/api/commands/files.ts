@@ -428,6 +428,8 @@ register({
     const prev = vp.layerOverrides?.[layer.id];
     const next = a.reset === true ? undefined : { ...(a.frozen === undefined ? (prev?.frozen ? { frozen: true } : {}) : a.frozen ? { frozen: true } : {}), ...((a.color ?? prev?.color) ? { color: (a.color as string | undefined) ?? prev?.color } : {}) };
     const overrides = withLayerOverride(vp, layer.id, next);
+    // Nothing to change (e.g. a reset where there is no override): succeed without an undo step.
+    if (JSON.stringify(vp.layerOverrides ?? {}) === JSON.stringify(overrides ?? {})) return { viewport: vp.id, layer: layer.id, override: overrides?.[layer.id] ?? null };
     const out = { ...vp };
     if (overrides) out.layerOverrides = overrides;
     else delete out.layerOverrides;

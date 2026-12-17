@@ -108,8 +108,15 @@ export function explodeChild(
   } catch {
     isSim = false;
   }
+  if (isSim) return [{ ...transformEntity(child, T), id: idFn(), layerId }];
+  // Nested instances expand into their children, which take their own ids: don't spend one on the instance itself.
+  if (child.kind === "symbol") {
+    const def = findSymbol(docOf(), child.symbolId);
+    if (!def || depth > 8) return [];
+    const inner = multiply(T, symbolTransform(def.origin, child.position, child.rotation, child.scaleX, child.scaleY));
+    return def.entities.flatMap((c) => explodeChild(c, inner, sx * child.scaleX, sy * child.scaleY, rot + child.rotation, idFn, layerId, depth + 1, env));
+  }
   const id = idFn();
-  if (isSim) return [{ ...transformEntity(child, T), id, layerId }];
   const m = (p: Vec2) => apply(T, p);
   // Rebuilt entities (curves remapped to ellipses, flattened polylines) keep the child's style, tags and groups.
   const meta = {
@@ -118,12 +125,6 @@ export function explodeChild(
     ...(child.groups?.length ? { groups: child.groups } : {}),
   };
   switch (child.kind) {
-    case "symbol": {
-      const def = findSymbol(docOf(), child.symbolId);
-      if (!def || depth > 8) return [];
-      const inner = multiply(T, symbolTransform(def.origin, child.position, child.rotation, child.scaleX, child.scaleY));
-      return def.entities.flatMap((c) => explodeChild(c, inner, sx * child.scaleX, sy * child.scaleY, rot + child.rotation, idFn, layerId, depth + 1, env));
-    }
     case "wall": {
       // Bands keep their width as the geometric mean of the two scales.
       const k = Math.sqrt(Math.abs(sx * sy));
@@ -234,9 +235,11 @@ export function explodeSelection() {
   const insts = editableSelected(doc, selection).filter((e): e is Extract<Entity, { kind: "symbol" }> => e.kind === "symbol");
   if (!insts.length) return;
   const added: Entity[] = [];
+  const explodedIds: Id[] = [];
   for (const inst of insts) {
     const def = findSymbol(doc, inst.symbolId);
     if (!def) continue;
+    explodedIds.push(inst.id);
     const T = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
     for (const c of def.entities) {
       for (const e of explodeChild(c, T, inst.scaleX, inst.scaleY, inst.rotation, () => newId(), inst.layerId, 0, { doc, ctx: index.ctx })) {
@@ -248,11 +251,12 @@ export function explodeSelection() {
       }
     }
   }
-  const rem = removePatch(
-    doc,
-    "",
-    insts.map((e) => e.id),
-  ).ops;
+  // Instances whose definition is missing stay as they are: removing them would lose them with nothing in their place.
+  if (!explodedIds.length) {
+    postNotice("The selected symbol's definition is missing, so it can't be exploded.", "error");
+    return;
+  }
+  const rem = removePatch(doc, "", explodedIds).ops;
   const n = doc.entities.length - rem.length;
   store().commit({ label: "Explode", ops: [...rem, ...added.map((entity, k) => ({ op: "add" as const, entity, index: n + k }))] });
   store().setSelection(added.map((e) => e.id));

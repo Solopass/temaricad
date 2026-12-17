@@ -30,6 +30,9 @@ const withTags = (e: Entity, tags: string[]): Entity => {
   return after;
 };
 
+/** Pairs whose tags really differ: the rest would only add an empty undo step. */
+const tagsChanged = ([before, after]: [Entity, Entity]) => JSON.stringify(before.tags ?? []) !== JSON.stringify(after.tags ?? []);
+
 register({
   name: "tag.add",
   summary: "Add semantic tags to entities (`list` can filter by tag).",
@@ -38,9 +41,9 @@ register({
   run(s, a) {
     const ents = editableEntities(s, a.ids);
     const add = tagsArg(a.tags);
-    const pairs = ents.map((e) => [e, withTags(e, [...new Set([...(e.tags ?? []), ...add])])] as [Entity, Entity]);
-    s.commit(replacePatch("Tag", pairs));
-    return { changed: ents.map((e) => e.id), tags: add };
+    const pairs = ents.map((e) => [e, withTags(e, [...new Set([...(e.tags ?? []), ...add])])] as [Entity, Entity]).filter(tagsChanged);
+    if (pairs.length) s.commit(replacePatch("Tag", pairs));
+    return { changed: pairs.map(([e]) => e.id), tags: add };
   },
 });
 
@@ -52,9 +55,9 @@ register({
   run(s, a) {
     const ents = editableEntities(s, a.ids);
     const drop = a.tags === undefined ? null : new Set(tagsArg(a.tags));
-    const pairs = ents.map((e) => [e, withTags(e, drop ? (e.tags ?? []).filter((t) => !drop.has(t)) : [])] as [Entity, Entity]);
-    s.commit(replacePatch("Untag", pairs));
-    return { changed: ents.map((e) => e.id) };
+    const pairs = ents.map((e) => [e, withTags(e, drop ? (e.tags ?? []).filter((t) => !drop.has(t)) : [])] as [Entity, Entity]).filter(tagsChanged);
+    if (pairs.length) s.commit(replacePatch("Untag", pairs));
+    return { changed: pairs.map(([e]) => e.id) };
   },
 });
 

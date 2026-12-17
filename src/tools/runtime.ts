@@ -139,6 +139,7 @@ export class DrawTool implements Tool {
       pickIds,
       doc: () => this.ctx.doc(),
       index: () => this.ctx.index(),
+      selection: () => this.ctx.selection(),
       newId: () => this.ctx.newId(),
       ask: (q, init) => (this.ctx.ask ? this.ctx.ask(q, init) : null),
       openText: this.ctx.openText,

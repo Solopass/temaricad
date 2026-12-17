@@ -74,22 +74,22 @@ impl Bridge {
   }
 
   pub fn is_on(&self) -> bool {
-    *self.on.lock().unwrap()
+    *lock(&self.on)
   }
 
   /// The window is there (it calls this again every few seconds).
   pub fn hello(&self) -> bool {
-    *self.last_seen.lock().unwrap() = Some(Instant::now());
+    *lock(&self.last_seen) = Some(Instant::now());
     self.is_on()
   }
 
   fn alive(&self) -> bool {
-    self.last_seen.lock().unwrap().is_some_and(|t| t.elapsed() < STALE)
+    lock(&self.last_seen).is_some_and(|t| t.elapsed() < STALE)
   }
 
   /// The window's answer to a request. False when nobody is waiting for it any more.
   pub fn respond(&self, id: &str, envelope: Value) -> bool {
-    match self.pending.lock().unwrap().remove(id) {
+    match lock(&self.pending).remove(id) {
       Some(tx) => tx.send(envelope).is_ok(),
       None => false,
     }
@@ -111,16 +111,16 @@ impl Bridge {
     };
     req["id"] = json!(id);
     let (tx, rx) = mpsc::channel();
-    self.pending.lock().unwrap().insert(id.clone(), tx);
+    lock(&self.pending).insert(id.clone(), tx);
     if let Err(e) = send(req) {
-      self.pending.lock().unwrap().remove(&id);
-      *self.last_seen.lock().unwrap() = None;
+      lock(&self.pending).remove(&id);
+      *lock(&self.last_seen) = None;
       return fail(label, "no_app", &format!("The app window could not be reached: {e}"));
     }
     match rx.recv_timeout(timeout) {
       Ok(env) => env,
       Err(_) => {
-        self.pending.lock().unwrap().remove(&id);
+        lock(&self.pending).remove(&id);
         fail(label, "timeout", &format!("The app did not answer within {} s.", timeout.as_secs()))
       }
     }
@@ -134,6 +134,12 @@ struct Request {
   path: String,
   headers: HashMap<String, String>,
   body: Vec<u8>,
+}
+
+/// Lock a mutex even if a thread panicked while holding it: the guarded state stays usable, so one
+/// panicking request can't take the whole bridge down with it.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+  m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 struct Reply {
@@ -217,6 +223,8 @@ fn read_request(r: &mut impl BufRead, deadline: Instant, check: &dyn Fn(&HashMap
         return Err(reply(400, json!({ "error": format!("duplicate {k} header") })));
       }
       headers.insert(k, v.trim().to_string());
+    } else {
+      return Err(reply(400, json!({ "error": "malformed header" })));
     }
   }
   if headers.contains_key("transfer-encoding") {
@@ -379,7 +387,7 @@ pub fn listen(bridge: Arc<Bridge>, send: Arc<dyn Fn(Value) -> Result<(), String>
   }
   let listener = TcpListener::bind(("127.0.0.1", 0))?;
   let port = listener.local_addr()?.port();
-  *bridge.on.lock().unwrap() = true;
+  *lock(&bridge.on) = true;
   let active = Arc::new(AtomicUsize::new(0));
   std::thread::spawn(move || {
     for stream in listener.incoming() {
@@ -504,6 +512,27 @@ mod tests {
   }
 
   #[test]
+  fn malformed_header_line_is_a_400() {
+    let mut r = BufReader::new(&b"GET /__tcad/status HTTP/1.1\r\nhost 127.0.0.1\r\n\r\n"[..]);
+    let err = match read_request(&mut r, Instant::now() + Duration::from_secs(5), &|_| None) { Err(e) => e, Ok(_) => panic!("should refuse") };
+    assert_eq!(err.status, 400);
+    assert_eq!(err.body["error"], "malformed header");
+  }
+
+  #[test]
+  fn poisoned_lock_still_answers() {
+    let m = Arc::new(Mutex::new(1));
+    let m2 = m.clone();
+    let _ = std::thread::spawn(move || {
+      let _g = m2.lock().unwrap();
+      panic!("poison");
+    })
+    .join();
+    assert!(m.is_poisoned());
+    assert_eq!(*lock(&m), 1);
+  }
+
+  #[test]
   fn duplicate_security_headers_are_a_400() {
     let (port, token, _) = start(true, true);
     let (s, _) = http(port, &format!("GET /__tcad/status HTTP/1.1\r\nhost: evil.example\r\nhost: 127.0.0.1:{port}\r\nauthorization: Bearer {token}"), "");
@@ -589,7 +618,7 @@ mod tests {
     bridge.hello();
     let env = bridge.exec(&json!({ "command": "x" }), &|_| Ok(()), Duration::from_millis(50));
     assert_eq!(env["error"]["code"], "timeout");
-    assert!(bridge.pending.lock().unwrap().is_empty());
+    assert!(lock(&bridge.pending).is_empty());
   }
 
   #[test]
@@ -604,7 +633,7 @@ mod tests {
   #[test]
   fn a_stale_window_is_not_connected() {
     let bridge = Bridge::new("t".into());
-    *bridge.last_seen.lock().unwrap() = Some(Instant::now() - STALE - Duration::from_secs(1));
+    *lock(&bridge.last_seen) = Some(Instant::now() - STALE - Duration::from_secs(1));
     assert!(!bridge.alive());
   }
 
