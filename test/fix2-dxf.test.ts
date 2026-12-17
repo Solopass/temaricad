@@ -79,6 +79,6 @@ describe("MTEXT", () => {
   test("escaped backslash before P is literal", () => {
     const r = importDxf(sec(["0", "MTEXT", "8", "0", "10", "0", "20", "0", "40", "2", "1", "a\\\\Pb\\Pc"]), { units: "mm" });
     const ts = r.doc.entities.filter((e) => e.kind === "text") as Extract<Entity, { kind: "text" }>[];
-    expect(ts.map((t) => t.text)).toEqual(["a\\Pb", "c"]);
+    expect(ts.map((t) => t.text)).toEqual(["a\\Pb\nc"]);
   });
 });
