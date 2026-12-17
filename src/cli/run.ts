@@ -321,6 +321,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       return fail(env.command, "file_format", `Cannot write ${target}: ${(e as Error).message}`, 3);
     }
     if (target === file) writeJournal(file, text, session.state.undoStack, session.state.redoStack);
+    else removeJournal(target);
   }
   if (env.ok) env = { ...env, doc: { revision: session.state.version, path: target, ...(dry ? { dryRun: true } : {}) } };
   return render(env, format, 0);

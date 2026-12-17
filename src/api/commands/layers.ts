@@ -30,7 +30,7 @@ const LAYER_PROPS = {
 /** Type-check the optional layer properties shared by layer.add and layer.set. */
 function checkLayerProps(a: Record<string, unknown>) {
   const bad = (k: string, what: string) => new CommandError("bad_args", `"${k}" must be ${what}.`, { argument: k });
-  if (a.name !== undefined && (typeof a.name !== "string" || !a.name)) throw bad("name", "a non-empty string");
+  if (a.name !== undefined && (typeof a.name !== "string" || !a.name.trim())) throw bad("name", "a non-empty string");
   for (const k of ["visible", "locked", "frozen"]) if (a[k] !== undefined && typeof a[k] !== "boolean") throw bad(k, "a boolean");
   if (a.scale !== undefined && (typeof a.scale !== "number" || !Number.isFinite(a.scale) || !(a.scale > 0))) throw bad("scale", "a finite number greater than zero");
   for (const k of ["color", "dash"]) if (a[k] !== undefined && typeof a[k] !== "string") throw bad(k, "a string");
@@ -43,10 +43,9 @@ register({
   args: { type: "object", properties: { id: { type: "string" }, ...LAYER_PROPS }, additionalProperties: false },
   run(s, a) {
     const { doc } = s;
-    if (a.name !== undefined && (typeof a.name !== "string" || !a.name)) throw new CommandError("bad_args", '"name" must be a non-empty string.', { argument: "name" });
     if (a.id !== undefined && (typeof a.id !== "string" || !a.id)) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
     checkLayerProps(a);
-    let name = typeof a.name === "string" ? a.name : "";
+    let name = typeof a.name === "string" ? a.name.trim() : "";
     if (typeof a.name !== "string") {
       let n = doc.layers.length + 1;
       while (doc.layers.some((x) => x.name === `Layer ${n}`)) n++;
@@ -79,6 +78,7 @@ register({
     const { layer: _ref, ...changes } = a;
     if (!Object.keys(changes).length) throw new CommandError("bad_args", "Give at least one property to change.");
     checkLayerProps(changes);
+    if (typeof changes.name === "string") changes.name = changes.name.trim();
     if (typeof changes.name === "string" && s.doc.layers.some((l) => l.id !== before.id && l.name === changes.name)) throw new CommandError("bad_args", `A layer named "${changes.name}" already exists.`, { name: changes.name });
     const after = { ...before, ...changes } as Layer;
     for (const k of ["color", "dash"] as const) if (changes[k] === "") delete after[k];
