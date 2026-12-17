@@ -7,7 +7,8 @@ import { CLASSIC, drawEntities, drawGrid, drawTitleBlock } from "../canvas/rende
 import { sheetBounds, sheetPages } from "../state/sheetModel";
 import { useDocumentStore } from "../state/useDocumentStore";
 
-export function PagePreview({ height = 220 }: { height?: number }) {
+/** `plotOnly` leaves out what plotting omits: guides and layers marked not to plot. */
+export function PagePreview({ height = 220, plotOnly = false }: { height?: number; plotOnly?: boolean }) {
   const doc = useDocumentStore((s) => s.doc);
   const version = useDocumentStore((s) => s.version);
   const ref = useRef<HTMLCanvasElement>(null);
@@ -16,24 +17,29 @@ export function PagePreview({ height = 220 }: { height?: number }) {
     const canvas = ref.current;
     if (!canvas) return;
     const width = canvas.clientWidth || 320;
-    canvas.width = width;
-    canvas.height = height;
+    // Backing store in device pixels so the preview stays sharp on HiDPI screens; drawing stays in CSS pixels.
+    const dpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const cam = fitBox({ cx: 0, cy: 0, zoom: 1, width, height }, sheetBounds(doc), 10);
     const ds = useDocumentStore.getState();
     drawGrid(ctx, cam, CLASSIC, 25.4, false, sheetPages(doc));
-    drawEntities(ctx, doc.entities.filter((e) => !e.bufferOf), {
+    const layers = new Map(doc.layers.map((l) => [l.id, l]));
+    const shown = doc.entities.filter((e) => !e.bufferOf && !(plotOnly && (e.kind === "guide" || layers.get(e.layerId)?.plot === false)));
+    drawEntities(ctx, shown, {
       cam,
       theme: CLASSIC,
-      layers: new Map(doc.layers.map((l) => [l.id, l])),
+      layers,
       symbols: ds.index.ctx ?? {},
       showWeights: false,
       dimStyle: STANDARDS[doc.standard] ?? STANDARDS.ANSI,
       units: doc.units,
     });
     drawTitleBlock(ctx, cam, doc);
-  }, [doc, version, height]);
+  }, [doc, version, height, plotOnly]);
 
   return <canvas ref={ref} className="block w-full border border-black bg-[#c0c0c0]" style={{ height }} aria-label="Page preview" />;
 }

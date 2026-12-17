@@ -214,13 +214,30 @@ function pickTyped<T extends object>(saved: unknown, defaults: T): Partial<T> {
   return out as Partial<T>;
 }
 
+const POSITIVE_SETTINGS = ["gridSpacing", "angleStep", "doubleLineWidth", "arcRadius", "penWeight", "wallThickness", "openingWidth", "symbolScale", "textHeight", "lengthenPercent", "lengthenTotal"] as const;
+const NON_NEGATIVE_SETTINGS = ["cornerRadius", "offsetDistance", "filletRadius", "chamferD1", "chamferD2"] as const;
+
+/** Drop saved numbers the tools can't use (zero widths, negative radii, odd side counts) so the defaults take over. */
+export function validateSettings(settings: Partial<ToolSettings>): Partial<ToolSettings> {
+  const s = settings as Record<string, unknown>;
+  for (const k of POSITIVE_SETTINGS) if (s[k] !== undefined && !((s[k] as number) > 0)) delete s[k];
+  for (const k of NON_NEGATIVE_SETTINGS) if (s[k] !== undefined && !((s[k] as number) >= 0)) delete s[k];
+  const sides = settings.polygonSides;
+  if (sides !== undefined && !(Number.isInteger(sides) && sides >= 3 && sides <= 64)) delete settings.polygonSides;
+  const ca = settings.chamferAngle;
+  if (ca !== undefined && !(ca > 0 && ca < 90)) delete settings.chamferAngle;
+  const step = settings.angleStep;
+  if (step !== undefined && step > 180) delete settings.angleStep;
+  return settings;
+}
+
 function loadSaved(): Partial<Pick<ToolState, "methods" | "modifiers" | "settings">> {
   try {
     const raw = globalThis.localStorage?.getItem(KEY);
     const data: unknown = raw ? JSON.parse(raw) : {};
     if (!isObj(data)) return {};
     const settings = pickTyped(data.settings, DEFAULT_SETTINGS);
-    if (settings.gridSpacing !== undefined && !(settings.gridSpacing > 0)) delete settings.gridSpacing;
+    validateSettings(settings);
     return {
       methods: pickTyped(data.methods, DEFAULT_METHODS) as ToolState["methods"],
       modifiers: pickTyped(data.modifiers, DEFAULT_MODIFIERS) as ToolState["modifiers"],

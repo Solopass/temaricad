@@ -253,6 +253,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   const style = STANDARDS[doc.standard] ?? STANDARDS.ANSI;
   // Built-in symbol children carry layerId "": inside a block they take their placement's layer scale.
   let blockScale = 1;
+  let inBlock = false;
   const layerScale = (id: Id) => doc.layers.find((l) => l.id === id)?.scale ?? blockScale;
   const symbolScale = new Map<Id, number>();
   const scaleOfLayer = (id: Id) => doc.layers.find((l) => l.id === id)?.scale;
@@ -407,7 +408,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     dimName.set(e.id, name);
     return name;
   };
-  const text = (e: Entity, layer: string, p: { x: number; y: number }, str: string, em: number, angle: number, align: "left" | "center" | "right") => {
+  const text = (e: Entity, layer: string, p: { x: number; y: number }, str: string, em: number, angle: number, align: "left" | "center" | "right", extra: string[] = []) => {
     const lines = textLines(str);
     const step = LINE_HEIGHT * em;
     const s = Math.sin(angle);
@@ -438,7 +439,14 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         for (let j = 0; j < payload.length; j += 200) g(1000, `room=${payload.slice(j, j + 200)}`);
         // One TEMARICAD block per entity: tags and exact colour join the room payload.
         for (const t of noteTags(e)) g(1000, t);
-      } else if (i === 0 && e.kind === "text") note(e);
+        for (const t of extra) g(1000, t);
+      } else if (i === 0 && e.kind === "text") {
+        const tags = [...noteTags(e), ...extra];
+        if (tags.length) {
+          g(1001, "TEMARICAD");
+          for (const t of tags) g(1000, t);
+        }
+      }
     });
   };
 
@@ -492,8 +500,11 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         else emitHatch(e, layer);
         return;
       }
-      case "text":
-        return text(e, layer, e.position, e.text, e.height * layerScale(e.layerId), e.rotation, e.align);
+      case "text": {
+        // Symbol text renders at its placement's layer scale; the block records that scale so import can undo it.
+        const s = inBlock ? blockScale : layerScale(e.layerId);
+        return text(e, layer, e.position, e.text, e.height * s, e.rotation, e.align, inBlock && s !== 1 ? [`textScale=${fmt(s)}`] : []);
+      }
       case "symbol": {
         const name = blockNames.get(e.symbolId);
         if (!name) return;
@@ -660,7 +671,9 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(30, 0);
     g(3, name);
     blockScale = symbolScale.get(s.id) ?? activeScale;
+    inBlock = true;
     for (const c of s.entities) emit(c, "0");
+    inBlock = false;
     blockScale = 1;
     g(0, "ENDBLK");
     g(8, "0");
@@ -1157,11 +1170,18 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   // Layers.
   const layers: Layer[] = [];
   const layerByName = new Map<string, Layer>();
+  // Display names in use once TABLES is read; a layer first met in ENTITIES/BLOCKS must not reuse a restored name.
+  let taken: Set<string> | undefined;
   const ensureLayer = (name: string) => {
     const key = name || "0";
     let l = layerByName.get(key.toUpperCase());
     if (!l) {
-      l = { id: `dxf-layer-${layers.length + 1}`, name: key, visible: true, locked: false, scale: layerScale };
+      let shown = key;
+      if (taken) {
+        for (let n = 2; taken.has(shown.toUpperCase()); n++) shown = `${key} (${n})`;
+        taken.add(shown.toUpperCase());
+      }
+      l = { id: `dxf-layer-${layers.length + 1}`, name: shown, visible: true, locked: false, scale: layerScale };
       layers.push(l);
       layerByName.set(key.toUpperCase(), l);
     }
@@ -1202,13 +1222,14 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   }
   ensureLayer("0");
   // Restored `name=` tags must not collide (case-insensitively) with any other layer: " (2)", " (3)", ... until free.
-  const taken = new Set(layers.filter((l) => !restoredName.has(l)).map((l) => l.name.toUpperCase()));
+  const names = new Set(layers.filter((l) => !restoredName.has(l)).map((l) => l.name.toUpperCase()));
   for (const l of layers) {
     if (!restoredName.has(l)) continue;
     const base = l.name;
-    for (let n = 2; taken.has(l.name.toUpperCase()); n++) l.name = `${base} (${n})`;
-    taken.add(l.name.toUpperCase());
+    for (let n = 2; names.has(l.name.toUpperCase()); n++) l.name = `${base} (${n})`;
+    names.add(l.name.toUpperCase());
   }
+  taken = names;
 
   let nid = 0;
   let wallSkip = 0;
@@ -1334,7 +1355,14 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     if (rec.temari().includes("role=ending")) return;
     const base = { id: id(), layerId, ...(style(rec) ? { style: style(rec) } : {}) };
     // DXF text heights are model size; a text entity stores paper mm that its layer's scale multiplies.
-    const textScale = (lid: string) => layers.find((l) => l.id === lid)?.scale || 1;
+    const layerTextScale = (lid: string) => layers.find((l) => l.id === lid)?.scale || 1;
+    // Inside a block, text renders at the placing INSERT's layer scale: a `textScale=` tag (TemariCad export) wins, then that scale.
+    const textScale = (lid: string) => {
+      const tag = rec.temari().find((t) => t.startsWith("textScale="));
+      const v = tag ? Number(tag.slice(10)) : NaN;
+      if (Number.isFinite(v) && v > 0) return v;
+      return blockTextScale ?? layerTextScale(lid);
+    };
     const f = rec.flip;
     counts[rec.type] = (counts[rec.type] ?? 0) + 1;
     switch (rec.type) {
@@ -1552,6 +1580,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       }
       case "INSERT": {
         const name = rec.str(2);
+        if (!insertScale.has(name.toUpperCase())) insertScale.set(name.toUpperCase(), blockTextScale ?? layerTextScale(layerId));
         if (!blocks.has(name.toUpperCase())) {
           warnings.push(`Block "${name}" is missing; one insert skipped.`);
           return;
@@ -1746,6 +1775,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     } else if (cur) cur.recs.push(rec);
   }
   const blockIds = new Map<string, Id>();
+  // Layer scale of the first INSERT of each block (nested inserts inherit their block's), for the block's text heights.
+  const insertScale = new Map<string, number>();
+  let blockTextScale: number | undefined;
   const blockId = (raw: string) => {
     const name = raw.toUpperCase();
     let v = blockIds.get(name);
@@ -1825,11 +1857,13 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const blk = blocks.get(name)!;
       const ents: Entity[] = [];
       wallSkip = 0;
+      blockTextScale = insertScale.get(name);
       for (const r of blk.recs) {
         const from = ents.length;
         convert(r, ensureLayer(r.str(8, "0")).id, ents, blocks);
         restoreTags(r, ents, from);
       }
+      blockTextScale = undefined;
       const shown = blk.name;
       symbols.push({ id: blockId(name), name: shown.startsWith("*") ? `Block ${shown.slice(1)}` : shown, origin: { x: blk.base.x * k, y: blk.base.y * k }, entities: ents });
     }
