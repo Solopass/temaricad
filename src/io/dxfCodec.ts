@@ -522,7 +522,12 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
               g(50, (normAngle(p.start) * 180) / Math.PI);
               g(51, (normAngle(p.start + p.sweep) * 180) / Math.PI);
               if (single) note(e);
-            } else if (p.t !== "xline") polyline(e, layer, flattenPrim(p, tol).pts, p.t === "ell" && p.sweep >= TAU - 1e-9, undefined, single ? () => note(e) : undefined);
+            } else if (p.t !== "xline") {
+              const closed = (p.t === "ell" && p.sweep >= TAU - 1e-9) || (p.t === "curve" && p.closed);
+              let pts = flattenPrim(p, tol).pts;
+              if (closed && pts.length > 2 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1e-9) pts = pts.slice(0, -1);
+              polyline(e, layer, pts, closed, undefined, single ? () => note(e) : undefined);
+            }
           }
           emitEndings(e, layer);
           emitHatch(e, layer);
@@ -640,7 +645,7 @@ function pairs(text: string): Pair[] {
       i -= 1; // resync on a stray line
       continue;
     }
-    out.push([code, lines[i + 1].replace(/\s+$/, "")]);
+    out.push([code, code === 1 || code === 3 || code === 1000 ? lines[i + 1].replace(/\r+$/, "") : lines[i + 1].replace(/\s+$/, "")]);
   }
   return out;
 }

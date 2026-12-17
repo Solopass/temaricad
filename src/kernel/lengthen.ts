@@ -109,7 +109,7 @@ export function lengthenPolyline(e: PolylineEntity, which: CurveEnd, mode: Lengt
   const base = which === "end" ? ang(fixed) : ang(fixed);
   const nextAng = which === "end" ? base + sweep : base - sweep;
   points[moveI] = { x: center.x + r * Math.cos(nextAng), y: center.y + r * Math.sin(nextAng) };
-  const bulges = (e.bulges ?? e.points.map(() => 0)).slice();
+  const bulges = e.points.map((_, i) => e.bulges?.[i] ?? 0);
   bulges[seg] = Math.tan(sweep / 4);
   return { ...e, points, bulges };
 }

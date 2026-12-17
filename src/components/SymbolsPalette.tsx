@@ -9,6 +9,7 @@ import { BUILTIN_SYMBOLS, deleteSymbol, explodeSelection, exportLibrary, importL
 import { tracePrim } from "../canvas/render";
 import { Palette } from "./Palette";
 import { askText, showMessage } from "../state/dialogs";
+import { saveFile } from "../io/platform";
 
 function Preview({ def, symbols }: { def: SymbolDef; symbols: Map<string, SymbolDef> }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -60,14 +61,12 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
     setTool("symbol");
   };
 
-  const download = () => {
-    const blob = new Blob([exportLibrary(own)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "symbols.tcsym";
-    a.click();
-    const url = a.href;
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const download = async () => {
+    try {
+      await saveFile({ suggestedName: "symbols.tcsym", filters: [{ name: "TemariCad Symbol Library", extensions: ["tcsym"] }], data: exportLibrary(own) });
+    } catch (err) {
+      void showMessage(`Could not export symbols: ${(err as Error).message}`);
+    }
   };
 
   const row = (def: SymbolDef, builtin: boolean) => (

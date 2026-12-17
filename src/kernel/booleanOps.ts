@@ -208,6 +208,8 @@ export function extendTo(target: Entity, pick: Vec2, boundaries: Entity[], ctx?:
           const end = prim.start + prim.sweep;
           score = atEnd ? normAngle(h.u1 - end) : normAngle(prim.start - h.u1);
           if (score > TAU - 1e-9) score = 0;
+          // Only hits strictly inside the undrawn gap extend the arc; one that crosses the drawn part would wrap and shrink it.
+          if (score >= TAU - prim.sweep - 1e-9) continue;
         }
         if (score > 1e-9 && (!best || score < best.score)) best = { point: h.point, score };
       }

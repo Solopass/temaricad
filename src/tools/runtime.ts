@@ -7,7 +7,7 @@ import { type Prim, flattenPrim, primsOf, closestOnPrim, textCorners } from "../
 import { intersectPrims } from "../kernel/intersections";
 import { translateEntity } from "../kernel/edit";
 import { translation } from "../kernel/transform";
-import { type GripCtx, gripsOf, moveHandle } from "../kernel/handles";
+import { type GripCtx, gripsOf, moveHandle, resolveHandle } from "../kernel/handles";
 import { simplifyPolyline } from "../kernel/simplify";
 import { type Vec2, dist, sub } from "../kernel/vec";
 import { expandSelection } from "../state/groups";
@@ -564,7 +564,17 @@ export class SelectTool implements Tool {
         const ent = this.ctx.index().get(this.grip.id);
         if (ent && this.ok()(ent)) {
           const after = moveHandle(ent, this.grip.handle, e.p, this.gripCtx(ent));
-          if (after !== ent) this.ctx.commit(replacePatch("Reshape", [[ent, after]], { grip: { handle: this.grip.handle, to: e.p } }));
+          if (after !== ent) {
+            // A pure translation (a line's midpoint, a circle's centre...) moves every attached point rigidly.
+            const h = this.grip.handle;
+            const isTranslate =
+              ((ent.kind === "line" || ent.kind === "doubleLine" || ent.kind === "wall") && h === "mid") ||
+              ((ent.kind === "rect" || ent.kind === "circle" || ent.kind === "arc" || ent.kind === "ellipse") && h === "center");
+            const from = isTranslate ? resolveHandle(ent, h) : null;
+            const to = isTranslate ? resolveHandle(after, h) : null;
+            const link = from && to ? { transform: translation(to.x - from.x, to.y - from.y) } : { grip: { handle: h, to: e.p } };
+            this.ctx.commit(replacePatch("Reshape", [[ent, after]], link));
+          }
         }
       }
       this.grip = null;

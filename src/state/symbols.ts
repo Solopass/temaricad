@@ -52,7 +52,7 @@ export function makeSymbolPatch(doc: CadDocument, index: { ctx?: PrimContext }, 
   if (!box) return null;
   const origin = { x: box.minX, y: box.minY };
   const def: SymbolDef = { id: symbolId, name, origin, entities: picked.map((e) => {
-      const { bufferOf: _bo, bufferInst: _bi, groups: _g, ...rest } = e as Entity & { groups?: Id[] };
+      const { bufferOf: _bo, bufferInst: _bi, groups: _g, locked: _l, ...rest } = e as Entity & { groups?: Id[] };
       return { ...rest, id: newId("c") } as Entity;
     }),
   };
@@ -138,8 +138,10 @@ export function explodeChild(
         },
       ];
     }
-    case "doubleLine":
-      return [{ ...child, id, layerId, a: m(child.a), b: m(child.b), width: child.width * Math.sqrt(Math.abs(sx * sy)) }];
+    case "doubleLine": {
+      const justify = sx * sy < 0 ? (child.justify === "left" ? "right" : child.justify === "right" ? "left" : child.justify) : child.justify;
+      return [{ ...child, id, layerId, a: m(child.a), b: m(child.b), width: child.width * Math.sqrt(Math.abs(sx * sy)), ...(justify !== undefined ? { justify } : {}) }];
+    }
     case "text": {
       const dir = { x: Math.cos(child.rotation), y: Math.sin(child.rotation) };
       const md = { x: T.a * dir.x + T.c * dir.y, y: T.b * dir.x + T.d * dir.y };
