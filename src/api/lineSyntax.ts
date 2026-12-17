@@ -58,3 +58,13 @@ export function parseCall(text: string, isCommand?: (name: string) => boolean): 
   }
   return { name, args };
 }
+
+/** Each `key=value` argument's text as typed (quotes kept), from the same quote-aware tokens as parseCall. */
+export function rawArgs(text: string): Record<string, string> {
+  const raw: Record<string, string> = {};
+  for (const t of tokens(text.trim()).slice(1)) {
+    const eq = t.indexOf("=");
+    if (eq > 0) raw[t.slice(0, eq)] = t.slice(eq + 1);
+  }
+  return raw;
+}

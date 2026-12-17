@@ -8,7 +8,7 @@ import { viewportRef } from "../canvas/controller";
 import { runCommand } from "../input/runCommand";
 import { interpretInput, resolveCommand, type CommandAction } from "../input/commandLine";
 import { execute, getCommand } from "../api/commands";
-import { parseCall } from "../api/lineSyntax";
+import { parseCall, rawArgs } from "../api/lineSyntax";
 import { storeSession } from "../state/storeSession";
 import { postNotice } from "../state/notices";
 
@@ -28,11 +28,6 @@ function schemaInfo(cmd: { args?: unknown }): { accepts: boolean; required: bool
 }
 
 /** The text typed after `key=` (so `id=007` stays "007" instead of the number 7). */
-function rawOf(line: string, key: string): string | undefined {
-  const m = new RegExp(`(?:^|\\s)${key}=(\\S*)`).exec(line);
-  return m?.[1];
-}
-
 /** Should this typed line go to the registry rather than the interactive command line? */
 export function shouldRunRegistryLine(line: string, probe: RegistryProbe = defaultProbe): boolean {
   const t = line.trim();
@@ -100,9 +95,10 @@ export function CommandLine() {
     }
     const props = (getCommand(call.name)?.args as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties ?? {};
     const args = { ...call.args };
+    const raw = rawArgs(line);
     for (const [k, v] of Object.entries(args)) {
       // A string-typed property keeps what was typed, even when it reads as a number or boolean.
-      if (props[k]?.type === "string" && typeof v !== "string") args[k] = rawOf(line, k) ?? String(v);
+      if (props[k]?.type === "string" && typeof v !== "string") args[k] = raw[k] ?? String(v);
     }
     const res = execute(storeSession, call.name, args);
     if (!res.ok) {
