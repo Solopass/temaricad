@@ -4,6 +4,7 @@ import "./draw";
 import "./modify";
 import "./layers";
 import "./files";
+import "./audit";
 import "./edit";
 import "./tags";
 import "./rooms";
