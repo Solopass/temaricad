@@ -15,8 +15,9 @@ export function Viewport() {
     const c = new ViewportController(host.current!, grid.current!, stat.current!, over.current!);
     viewportRef.current = c;
     // Dev hooks for console/automated checks (import() from the console can get a second module copy).
-    Object.assign(window, { __cad: c, __stores: { doc: useDocumentStore, tool: useToolStore } });
+    if (import.meta.env.DEV) Object.assign(window, { __cad: c, __stores: { doc: useDocumentStore, tool: useToolStore } });
     return () => {
+      if ((window as { __cad?: unknown }).__cad === c) delete (window as { __cad?: unknown }).__cad;
       c.dispose();
       viewportRef.current = null;
     };

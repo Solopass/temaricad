@@ -372,10 +372,28 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
   return { ops, added: fresh.length };
 }
 
-/** Is a symbol used anywhere (instances, nested, or in wall openings)? */
+/** Is a symbol reachable from the drawing (instances, nested symbols, or wall openings)? Unreferenced cycles do not count. */
 export function symbolInUse(doc: CadDocument, id: Id): boolean {
-  const uses = (e: Entity) => (e.kind === "symbol" && e.symbolId === id) || (e.kind === "wall" && !!e.openings?.some((o) => o.symbolId === id));
-  return doc.entities.some(uses) || doc.symbols.some((s) => s.entities.some(uses));
+  const defs = new Map(doc.symbols.map((d) => [d.id, d]));
+  const visited = new Set<Id>();
+  const refs = (es: readonly Entity[]): Id[] => {
+    const out: Id[] = [];
+    for (const e of es) {
+      if (e.kind === "symbol") out.push(e.symbolId);
+      else if (e.kind === "wall") for (const o of e.openings ?? []) if (o.symbolId) out.push(o.symbolId);
+    }
+    return out;
+  };
+  const queue = refs(doc.entities);
+  while (queue.length) {
+    const sid = queue.pop() as Id;
+    if (sid === id) return true;
+    if (visited.has(sid)) continue;
+    visited.add(sid);
+    const d = defs.get(sid);
+    if (d) queue.push(...refs(d.entities));
+  }
+  return false;
 }
 
 export function deleteSymbol(id: Id): boolean {

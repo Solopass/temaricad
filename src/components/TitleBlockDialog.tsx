@@ -16,15 +16,18 @@ const FIELDS: [keyof TitleBlock, string][] = [
 /** What the document stores for a field: a blank sheet number is "1". */
 const norm = (k: keyof TitleBlock, v: string) => (k === "sheetNo" ? v || "1" : v);
 
-export function TitleFields({ compact = false, flushRef }: { compact?: boolean; flushRef?: MutableRefObject<(() => void) | null> }) {
+export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }: { compact?: boolean; flushRef?: MutableRefObject<(() => void) | null>; flushOnUnmount?: boolean }) {
   const doc = useDocumentStore((s) => s.doc);
   const current = titleBlockOf(doc);
   const [draft, setDraft] = useState(current);
   const [key, setKey] = useState(JSON.stringify(current));
+  const [base, setBase] = useState(current);
   const live = JSON.stringify(current);
   if (live !== key) {
     setKey(live);
-    setDraft(current);
+    setBase(current);
+    // Keep fields the user is still typing in; take the store's value for the rest.
+    setDraft({ ...current, ...Object.fromEntries(FIELDS.filter(([k]) => draft[k] !== base[k]).map(([k]) => [k, draft[k]])) } as TitleBlock);
   }
   // Flush edits that never got a blur (backdrop click, Enter, dialog unmount).
   const latest = useRef({ draft, current });
@@ -45,10 +48,10 @@ export function TitleFields({ compact = false, flushRef }: { compact?: boolean; 
     const run = () => flushNow.current();
     if (flushRef) flushRef.current = run;
     return () => {
-      run();
+      if (flushOnUnmount) run();
       if (flushRef && flushRef.current === run) flushRef.current = null;
     };
-  }, [flushRef]);
+  }, [flushRef, flushOnUnmount]);
   const commit = (next: TitleBlock) => {
     setDraft(next);
     setTitleBlock(next);

@@ -13,6 +13,22 @@ import { showMessage } from "../state/dialogs";
 
 const KEY = "temaricad.plot.v1";
 
+/** Only the known fields, each checked for type; anything else in storage is ignored. */
+export function parseStoredPlot(raw: string | null): Partial<{ paper: string; landscape: boolean; fit: boolean; monochrome: boolean; penByColor: boolean }> {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? "{}");
+  } catch {
+    return {};
+  }
+  if (!v || typeof v !== "object") return {};
+  const r = v as Record<string, unknown>;
+  const out: ReturnType<typeof parseStoredPlot> = {};
+  if (typeof r.paper === "string" && PAPER_SIZES.some((p) => p.id === r.paper)) out.paper = r.paper;
+  for (const k of ["landscape", "fit", "monochrome", "penByColor"] as const) if (typeof r[k] === "boolean") out[k] = r[k] as boolean;
+  return out;
+}
+
 export function PlotDialog({ onClose }: { onClose(): void }) {
   useEscape(onClose);
   const flushTitle = useRef<(() => void) | null>(null);
@@ -21,7 +37,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
   const [o, setO] = useState(() => {
     const def = { paper: "letter", landscape: true, scale: activeScale, fit: false, monochrome: false, penByColor: false };
     try {
-      return { ...def, ...JSON.parse(localStorage.getItem(KEY) ?? "{}"), scale: activeScale };
+      return { ...def, ...parseStoredPlot(localStorage.getItem(KEY)), scale: activeScale };
     } catch {
       return def;
     }
@@ -38,9 +54,13 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
   const paper = PAPER_SIZES.find((p) => p.id === o.paper) ?? PAPER_SIZES[0];
   const opts = { ...o, paper };
   const info = useMemo(() => {
-    const L = plotLayout(opts);
-    const pages = L.cols * L.rows;
-    return { pages, scale: L.scale, error: pages > MAX_SHEETS ? `This would need ${pages} sheets. Choose a smaller scale, a bigger sheet, or Fit to one sheet.` : "" };
+    try {
+      const L = plotLayout(opts);
+      const pages = L.cols * L.rows;
+      return { pages, scale: L.scale, error: pages > MAX_SHEETS ? `This would need ${pages} sheets. Choose a smaller scale, a bigger sheet, or Fit to one sheet.` : "" };
+    } catch (e) {
+      return { pages: 0, scale: o.scale, error: (e as Error).message || "The plot layout could not be computed." };
+    }
   }, [o.paper, o.landscape, o.scale, o.fit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -95,7 +115,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
             Pen widths by colour (black 0.35, blue 0.50, red 0.18 mm …)
           </label>
           <b className="mt-1">Title block</b>
-          <TitleFields compact flushRef={flushTitle} />
+          <TitleFields compact flushRef={flushTitle} flushOnUnmount={false} />
           <p className="text-[11px] text-[#444]">
             {layoutName
               ? "1 sheet"
@@ -109,6 +129,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
             </button>
             <button
               className="mac-btn"
+              disabled={!layoutName && !!info.error}
               onClick={async () => {
                 flushTitle.current?.();
                 onClose();
