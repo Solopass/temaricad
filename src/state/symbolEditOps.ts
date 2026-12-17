@@ -6,6 +6,24 @@ import type { Op } from "./ops";
 import { transformEntity } from "../kernel/edit";
 import { explodeChild } from "./symbols";
 
+/** True when symbol `from` is `target` or nests it, directly or through other definitions. */
+export function nestsSymbol(doc: CadDocument, from: Id, target: Id): boolean {
+  const defs = new Map(doc.symbols.map((d) => [d.id, d]));
+  const seen = new Set<Id>();
+  const stack = [from];
+  while (stack.length) {
+    const id = stack.pop() as Id;
+    if (id === target) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const c of defs.get(id)?.entities ?? []) {
+      if (c.kind === "symbol") stack.push(c.symbolId);
+      else if (c.kind === "wall") for (const o of c.openings ?? []) if (o.symbolId) stack.push(o.symbolId);
+    }
+  }
+  return false;
+}
+
 export function editingSymbol(doc: CadDocument): { defId: string; instanceId: string } | null {
   const b = doc.entities.find((e) => e.bufferOf && e.bufferInst);
   return b?.bufferOf && b.bufferInst ? { defId: b.bufferOf, instanceId: b.bufferInst } : null;

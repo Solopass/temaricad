@@ -190,7 +190,9 @@ describe("6. MCP error ids and -- string flags", () => {
     expect(parseArgv(["draw.line", "plan.tcad", "--out"]).missing).toEqual(["out"]);
     expect(parseArgv(["draw.line", "plan.tcad", "--out", "--", "x"]).missing).toEqual(["out"]);
     const p = parseArgv(["draw.text", "plan.tcad", "--text", "--", "--at", "0,0"], new Set(), new Set(["text"]));
-    expect(p.flags.text).toBe(true);
+    // A string flag with no value is missing too (it used to become `true` and fail later as a type error).
+    expect(p.missing).toEqual(["text"]);
+    expect(p.flags.text).toBeUndefined();
     expect(p.positionals).toContain("--at");
   });
 });

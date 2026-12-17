@@ -120,7 +120,8 @@ export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = props
       }
       if (VALUE_RESERVED.has(key) && val === undefined) out.missing.push(key);
       out.reserved[key] = val ?? true;
-    } else if (val === undefined) out.flags[camel(key)] = true;
+    } else if (val === undefined && (strFlags.has(camel(key)) || strFlags.has(key))) out.missing.push(key);
+    else if (val === undefined) out.flags[camel(key)] = true;
     else if (strFlags.has(camel(key)) || strFlags.has(key)) out.flags[camel(key)] = val;
     else if (STRING_OR_LIST_FLAGS.has(camel(key))) {
       const v = value(val);
@@ -422,7 +423,11 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
         // A step whose PNG could not be made is a failed batch, not an ok one with a buried failure.
         if (rasterFailed >= 0) {
           const bad = results[rasterFailed] as Extract<Envelope, { ok: false }>;
-          env = { ok: false, command: "batch", error: { code: "batch_failed", message: `Step ${rasterFailed + 1} (${bad.command}) failed: ${bad.error.message.replace(/\.$/, "")}.`, details: { index: rasterFailed, command: bad.command, error: bad.error, results } } };
+          // The app already ran (and kept) the whole batch; only the local PNG step failed, so say so instead of implying a rollback.
+          const c = env.changed;
+          const committed = c.added + c.removed + c.replaced > 0;
+          const note = committed ? " The batch's drawing changes were already applied in the live app (undo there to take them back)." : "";
+          env = { ok: false, command: "batch", error: { code: "batch_failed", message: `Step ${rasterFailed + 1} (${bad.command}) failed: ${bad.error.message.replace(/\.$/, "")}.${note}`, details: { index: rasterFailed, command: bad.command, error: bad.error, results, committed } } };
         }
       }
     } else {

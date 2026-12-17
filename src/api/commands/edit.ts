@@ -13,7 +13,7 @@ import { joinChains } from "../../state/modify";
 import { addPatch, editPatch, removePatch, type Op } from "../../state/ops";
 import { copyEntities, MAX_ARRAY } from "../../state/arrange";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
-import { makeSymbolPatch, placeSymbolPatch } from "../../state/symbols";
+import { makeSymbolPatch, placeSymbolPatch, placesInsideItself } from "../../state/symbols";
 import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId, type SessionLike } from "../session";
 
@@ -338,7 +338,9 @@ register({
     if (!Number.isFinite(rot)) throw new CommandError("bad_args", '"rotationDeg" must be a finite number.', { argument: "rotationDeg" });
     if (a.id !== undefined && (typeof a.id !== "string" || !a.id)) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
     if (typeof a.id === "string" && s.doc.entities.some((e) => e.id === a.id)) throw new CommandError("bad_args", `An entity with id "${a.id}" already exists.`, { id: a.id });
-    const patch = placeSymbolPatch(s.doc, symbolRef(s, a.symbol), pointArg(a.at, u(s), "at"), k, rot, null, layer.id, typeof a.id === "string" ? a.id : undefined);
+    const symId = symbolRef(s, a.symbol);
+    if (placesInsideItself(s.doc, symId)) throw new CommandError("bad_args", "Cannot place a symbol inside its own definition while editing it in place.", { symbol: a.symbol });
+    const patch = placeSymbolPatch(s.doc, symId, pointArg(a.at, u(s), "at"), k, rot, null, layer.id, typeof a.id === "string" ? a.id : undefined);
     if (!patch) throw new CommandError("not_found", `No symbol "${String(a.symbol)}".`, { symbol: a.symbol });
     s.commit(patch);
     const inst = patch.ops.find((o): o is Extract<Op, { op: "add" }> => o.op === "add");
@@ -375,6 +377,7 @@ register({
     const def = s.doc.symbols.find((d) => d.id === symId) ?? BUILTIN_SYMBOLS.find((d) => d.id === symId);
     if (!def) throw new CommandError("not_found", `No symbol "${String(a.symbol)}". Try symbol.list.`, { symbol: a.symbol });
     if (!def.opening) throw new CommandError("no_result", `Symbol "${def.name}" has no wall opening, so it can't be cut into a wall. Use symbol.place for it.`, { symbol: a.symbol });
+    if (placesInsideItself(s.doc, symId)) throw new CommandError("bad_args", "Cannot place a symbol inside its own definition while editing it in place.", { symbol: a.symbol });
     const width = def.opening.width * k;
     const patch = placeSymbolPatch(s.doc, symId, click, k, 0, wall as WallEntity, wall.layerId);
     if (!patch) throw new CommandError("no_result", `The ${def.name} opening is ${Math.round(width * 10) / 10} mm wide at scale ${k}; it does not fit ${Math.round(along)} mm along the ${Math.round(len)} mm wall "${wall.id}" without overlapping an end or another opening. Move it, shrink it with scale, or use a longer wall.`, { symbol: a.symbol, width, wall: wall.id });
