@@ -3,7 +3,7 @@
 // the document only through ToolContext, so they run headless in tests.
 import type { BBox, CadDocument, Entity, Id } from "../kernel/types";
 import type { EntityIndex } from "../kernel/spatialIndex";
-import { type Prim, flattenPrim, primsOf, closestOnPrim, textCorners } from "../kernel/prims";
+import { type Prim, flattenPrim, primsOf, closestOnPrim, symbolTexts, textCorners } from "../kernel/prims";
 import { intersectPrims } from "../kernel/intersections";
 import { translateEntity } from "../kernel/edit";
 import { translation } from "../kernel/transform";
@@ -358,18 +358,20 @@ export function entityTouchesBox(e: Entity, box: BBox, index: EntityIndex): bool
   ];
   const edges: Prim[] = corners.map((a, i) => ({ t: "seg", a, b: corners[(i + 1) % 4] }));
   const inside = (p: Vec2) => p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY;
-  if (e.kind === "text") {
-    const tc = textCorners(e, index.ctx);
+  const textTouches = (t: Extract<Entity, { kind: "text" }>) => {
+    const tc = textCorners(t, index.ctx);
     if (tc.some(inside)) return true;
     const tEdges: Prim[] = tc.map((a, i) => ({ t: "seg", a, b: tc[(i + 1) % tc.length] }));
     for (const te of tEdges) for (const edge of edges) if (intersectPrims(te, edge).length) return true;
     // The box sits wholly inside the text's box.
     return inPolygon({ x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }, tc);
-  }
+  };
+  if (e.kind === "text") return textTouches(e);
   for (const prim of primsOf(e, index.ctx)) {
     if (prim.t !== "xline" && inside(flattenPrim(prim).pts[0])) return true;
     for (const edge of edges) if (intersectPrims(prim, edge).length) return true;
   }
+  if (e.kind === "symbol" && symbolTexts(e, index.ctx).some((t) => t.text && textTouches(t))) return true;
   return false;
 }
 
@@ -398,8 +400,10 @@ export function entitiesInPolygon(poly: Vec2[], index: EntityIndex, ok: (e: Enti
     if (!e || !ok(e)) return false;
     if (e.kind === "text") return textCorners(e, index.ctx).every((q) => inPolygon(q, poly));
     const prims = primsOf(e, index.ctx);
-    if (!prims.length) return false;
-    return prims.every((prim) => prim.t !== "xline" && flattenPrim(prim, 1e-3).pts.every((q) => inPolygon(q, poly)));
+    const texts = e.kind === "symbol" ? symbolTexts(e, index.ctx).filter((t) => t.text) : [];
+    if (!prims.length && !texts.length) return false;
+    const primsOk = prims.every((prim) => prim.t !== "xline" && flattenPrim(prim, 1e-3).pts.every((q) => inPolygon(q, poly)));
+    return primsOk && texts.every((t) => textCorners(t, index.ctx).every((q) => inPolygon(q, poly)));
   });
 }
 
