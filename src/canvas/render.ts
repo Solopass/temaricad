@@ -335,12 +335,12 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
         ctx.stroke();
       }
     }
-    if (e.kind === "symbol") for (const t of symbolTexts(e, dc.symbols)) drawText(ctx, t, dc);
+    if (e.kind === "symbol") for (const t of symbolTexts(e, dc.symbols)) drawText(ctx, t, dc, t.style?.color || e.style?.color);
   }
 }
 
 /** Fills of the parts of a symbol (solid fills; patterns at the instance's layer scale). */
-function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind: "symbol" }>, dc: DrawContext, parent?: Transform2D, layerId = inst.layerId, depth = 0) {
+function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind: "symbol" }>, dc: DrawContext, parent?: Transform2D, layerId = inst.layerId, depth = 0, instColor = inst.style?.color) {
   const defs = dc.symbols.symbols;
   const def = defs instanceof Map ? defs.get(inst.symbolId) : defs?.[inst.symbolId];
   if (!def || depth > 8) return;
@@ -349,14 +349,14 @@ function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind:
   const T = parent ? multiply(parent, own) : own;
   for (const child of def.entities) {
     if (child.kind === "symbol") {
-      fillSymbol(ctx, child, dc, T, layerId, depth + 1);
+      fillSymbol(ctx, child, dc, T, layerId, depth + 1, instColor);
       continue;
     }
     const pat = patternById(child.style?.fill);
     const rings = pat && fillRings(child);
     if (!pat || !rings) continue;
     const mapped = rings.map((r) => r.map((p) => apply(T, p)));
-    const ink = child.style?.color || dc.layers.get(layerId)?.color || dc.theme.ink;
+    const ink = child.style?.color || instColor || dc.layers.get(layerId)?.color || dc.theme.ink;
     ctx.beginPath();
     for (const r of mapped) {
       r.forEach((p, i) => {

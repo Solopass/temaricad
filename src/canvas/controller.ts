@@ -701,7 +701,7 @@ export class ViewportController {
       zoomWindow: () => this.startZoomWindow(),
       previousView: () => this.previousView(),
       fitSheet: () => this.fitSheet(),
-      cancelTool: () => this.tool.cancel(),
+      cancelTool: () => this.cancelCurrentTool(),
     };
     // Modifier and Alt chords win over an in-progress command (Copy, Group, the grid toggle).
     if (hit && (hit.chord.mod || hit.chord.alt)) {

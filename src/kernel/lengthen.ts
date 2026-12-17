@@ -8,7 +8,7 @@ export type LengthenMode = "delta" | "percent" | "total" | "dynamic";
 
 function setLineEnd(e: LineEntity, which: "a" | "b", nextLen: number): LineEntity | null {
   const len = dist(e.a, e.b);
-  if (len < 1e-9 || nextLen < 1e-6) return null;
+  if (len < 1e-9 || !Number.isFinite(nextLen) || nextLen < 1e-6) return null;
   const fixed = which === "a" ? e.b : e.a;
   const moving = which === "a" ? e.a : e.b;
   const dir = scale(sub(moving, fixed), 1 / len);
@@ -35,7 +35,7 @@ export function lengthenArc(e: ArcEntity, which: "start" | "end", mode: Lengthen
   const sweep = normAngle(e.end - e.start) || Math.PI * 2;
   const arcLen = sweep * e.r;
   const nextLen = mode === "delta" ? arcLen + value : mode === "percent" ? (arcLen * value) / 100 : mode === "total" ? value : arcLen;
-  if (nextLen < 1e-6) return null;
+  if (!Number.isFinite(nextLen) || nextLen < 1e-6) return null;
   const nextSweep = Math.min(Math.PI * 2 - 1e-6, nextLen / e.r);
   if (which === "end") return { ...e, end: normAngle(e.start + nextSweep) };
   return { ...e, start: normAngle(e.end - nextSweep) };
@@ -85,6 +85,7 @@ export function lengthenPolyline(e: PolylineEntity, which: CurveEnd, mode: Lengt
   const arc = bulgeArc(e.points[seg], e.points[seg + 1], bulge);
   const center = arc.c;
   const r = arc.r;
+  if (!Number.isFinite(r) || r <= 1e-9) return null;
   const arcLen = arc.sweep * r;
   const sign = Math.sign(bulge) || 1;
   const ang = (p: Vec2) => Math.atan2(p.y - center.y, p.x - center.x);
