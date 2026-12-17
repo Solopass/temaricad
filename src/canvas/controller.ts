@@ -63,7 +63,7 @@ export class ViewportController {
   /** A press was delivered to the tool and its release hasn't been yet. */
   private toolDown = false;
   private lastSnap: SnapResult | null = null;
-  private panning: { x: number; y: number } | null = null;
+  private panning: { x: number; y: number; button: number } | null = null;
   private spaceDown = false;
   private anchors: Vec2[] = [];
   /** Vertices clicked or typed during the active command; snap as END only while a tool is busy. */
@@ -98,6 +98,7 @@ export class ViewportController {
       useToolStore.subscribe((s, prev) => {
         if (s.tool !== prev.tool || s.methods[s.tool] !== prev.methods[prev.tool]) {
           this.tool.cancel();
+          this.toolDown = false;
           this.tool = this.makeTool();
           this.anchors = [];
           this.commandPoints = [];
@@ -490,7 +491,7 @@ export class ViewportController {
   private onDown = (ev: PointerEvent) => {
     if (ev.button === 0 || ev.button === 1) this.over.setPointerCapture(ev.pointerId);
     if (ev.button === 1 || (ev.button === 0 && this.spaceDown)) {
-      this.panning = { x: ev.clientX, y: ev.clientY };
+      this.panning = { x: ev.clientX, y: ev.clientY, button: ev.button };
       ev.preventDefault();
       return;
     }
@@ -517,7 +518,7 @@ export class ViewportController {
   private onMove = (ev: PointerEvent) => {
     if (this.panning) {
       this.cam = panBy(this.cam, ev.clientX - this.panning.x, ev.clientY - this.panning.y);
-      this.panning = { x: ev.clientX, y: ev.clientY };
+      this.panning = { ...this.panning, x: ev.clientX, y: ev.clientY };
       this.publishView();
       this.mark("grid", "static", "overlay");
       return;
@@ -547,7 +548,8 @@ export class ViewportController {
 
   private onUp = (ev: PointerEvent) => {
     if (this.panning) {
-      this.panning = null;
+      // Only the button that started the pan ends it; another button coming up mid-pan is not ours.
+      if (ev.button === this.panning.button) this.panning = null;
       return;
     }
     if (ev.button !== 0) return;

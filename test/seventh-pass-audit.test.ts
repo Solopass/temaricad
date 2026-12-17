@@ -145,7 +145,7 @@ describe("4. controller: release outside a viewport", () => {
 });
 
 describe("5. live batch rollback keeps loadSeq", () => {
-  test("a failed batch after import.dxf restores loadSeq; a good one bumps it", () => {
+  test("a failed batch after import.dxf never rolls loadSeq backward; a good one bumps it", () => {
     const d = newDocument();
     d.units = "mm";
     S().load(d);
@@ -153,10 +153,12 @@ describe("5. live batch rollback keeps loadSeq", () => {
     const before = S().loadSeq;
     const bad = handleRequest({ id: "b", batch: [{ command: "import.dxf", args: { text: dxf } }, { command: "no.such.command", args: {} }] });
     expect(bad.ok).toBe(false);
-    expect(S().loadSeq).toBe(before);
+    // Dialogs that captured `before` must still see a change after the rollback, so it only ever grows.
+    expect(S().loadSeq).toBeGreaterThan(before);
+    const afterBad = S().loadSeq;
     const good = handleRequest({ id: "g", batch: [{ command: "import.dxf", args: { text: dxf } }] });
     expect(good.ok).toBe(true);
-    expect(S().loadSeq).toBeGreaterThan(before);
+    expect(S().loadSeq).toBeGreaterThan(afterBad);
   });
 });
 

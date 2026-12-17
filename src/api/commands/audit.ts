@@ -57,7 +57,7 @@ register({
     const ids = new Set(d.entities.map((e) => e.id));
     const known = new Set([...d.symbols.map((x) => x.id), ...BUILTIN_SYMBOLS.map((x) => x.id)]);
     const zeroLengthLines = d.entities.filter(isZeroLength).map((e) => e.id);
-    const invalidBBox = d.entities.filter((e) => e.kind !== "guide" && !finiteBox(s, e)).map((e) => e.id);
+    const invalidBBox = d.entities.filter((e) => (e.kind === "guide" ? !allFinite(e) || (!!e.dir && e.dir.x === 0 && e.dir.y === 0) : !finiteBox(s, e))).map((e) => e.id);
     const orphanedDimRefs = d.entities.filter((e) => e.kind === "dimension" && e.refs.some((r) => r && !ids.has(r.entityId))).map((e) => e.id);
     const missingSymbolDefs = d.entities.filter((e) => symbolRefs([e]).some((id) => !known.has(id))).map((e) => e.id);
     const used = new Set(d.entities.map((e) => e.layerId));
@@ -110,7 +110,7 @@ register({
       const used = new Set(d.entities.filter((e) => !gone.has(e.id)).map((e) => e.layerId));
       for (let i = d.layers.length - 1; i >= 0; i--) {
         const l = d.layers[i];
-        if (l.id === d.activeLayerId || used.has(l.id) || d.layers.length - removedLayers.length <= 1) continue;
+        if (l.id === d.activeLayerId || l.locked || l.frozen || used.has(l.id) || d.layers.length - removedLayers.length <= 1) continue;
         removedLayers.unshift(l.id);
         ops.push({ op: "layer", before: l, after: null, index: i });
       }

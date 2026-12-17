@@ -6,6 +6,7 @@ import { SCALE_PRESETS, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, 
 import { COLORS } from "../state/attributes";
 import { parseNumber } from "../kernel/units";
 import { Palette } from "./Palette";
+import { postNotice } from "../state/notices";
 import { askConfirm, askText } from "../state/dialogs";
 
 /** Lineweight input: blank clears, a positive number is clamped to 0.05 mm, anything else is "invalid". */
@@ -151,7 +152,11 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                   onClick={(e) => e.stopPropagation()}
                   onBlur={(e) => {
                     setEditing(null);
-                    if (e.target.value.trim()) updateLayer(l.id, { name: e.target.value.trim() }, "Rename Layer");
+                    const name = e.target.value.trim();
+                    if (!name || name === l.name) return;
+                    // Same rule as layer.set: names are unique.
+                    if (layers.some((o) => o.id !== l.id && o.name === name)) postNotice(`A layer named "${name}" already exists.`);
+                    else updateLayer(l.id, { name }, "Rename Layer");
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") (e.target as HTMLInputElement).blur();

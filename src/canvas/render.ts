@@ -295,7 +295,10 @@ function drawEndings(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext) 
       ctx.fill();
     } else {
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
+      // Same pen as the line the ending sits on.
+      const layer = dc.layers.get(e.layerId);
+      const paperPx = effectivePen(e.style?.penWeight, layer?.lineWeight) * (dc.paperZoom ?? dc.cam.zoom * (layer?.scale ?? 1));
+      ctx.lineWidth = dc.showWeights ? Math.max(0.75, paperPx) : 1;
       ctx.stroke();
     }
   }
@@ -342,7 +345,7 @@ function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind:
       continue;
     }
     const pat = patternById(child.style?.fill);
-    const rings = pat && fillRings(child);
+    const rings = pat && fillRings(child, dc.symbols);
     if (!pat || !rings || !rings[0] || rings[0].length < 3) continue;
     const mapped = rings.map((r) => r.map((p) => apply(T, p)));
     const ink = child.style?.color || instColor || dc.layers.get(layerId)?.color || dc.theme.ink;

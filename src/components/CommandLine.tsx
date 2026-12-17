@@ -27,6 +27,12 @@ function schemaInfo(cmd: { args?: unknown }): { accepts: boolean; required: bool
   return { accepts: Object.keys(a.properties ?? {}).length > 0, required: (a.required?.length ?? 0) > 0 };
 }
 
+/** The text typed after `key=` (so `id=007` stays "007" instead of the number 7). */
+function rawOf(line: string, key: string): string | undefined {
+  const m = new RegExp(`(?:^|\\s)${key}=(\\S*)`).exec(line);
+  return m?.[1];
+}
+
 /** Should this typed line go to the registry rather than the interactive command line? */
 export function shouldRunRegistryLine(line: string, probe: RegistryProbe = defaultProbe): boolean {
   const t = line.trim();
@@ -85,8 +91,20 @@ export function CommandLine() {
   const runRegistryLine = (line: string): boolean => {
     if (!shouldRunRegistryLine(line)) return false;
     const call = parseCall(line, (n) => !!getCommand(n));
-    if (!call || !getCommand(call.name)) return false;
-    const res = execute(storeSession, call.name, call.args);
+    // `draw.circle ...` is explicitly a registry call: say what is wrong rather than reading it as a point.
+    const explicit = /^[a-z][\w-]*\.[\w.-]*$/i.test(line.trim().split(/\s+/)[0]);
+    if (!call || !getCommand(call.name)) {
+      if (!explicit) return false;
+      setError(call ? `Unknown command “${call.name}”.` : `Could not read “${line.trim()}”. Use name key=value ...`);
+      return true;
+    }
+    const props = (getCommand(call.name)?.args as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties ?? {};
+    const args = { ...call.args };
+    for (const [k, v] of Object.entries(args)) {
+      // A string-typed property keeps what was typed, even when it reads as a number or boolean.
+      if (props[k]?.type === "string" && typeof v !== "string") args[k] = rawOf(line, k) ?? String(v);
+    }
+    const res = execute(storeSession, call.name, args);
     if (!res.ok) {
       setError(res.error.message);
       return true;

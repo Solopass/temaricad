@@ -35,8 +35,21 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
   const layerOf = (id: Id) => layerIds.get(id) ?? layers[0]?.id ?? doc.activeLayerId;
 
   for (const s of imported.symbols) symbolIds.set(s.id, newId("s"));
-  const entity = (e: Entity): Entity => {
-    const out = { ...e, id: newId(), layerId: layerOf(e.layerId) } as Entity;
+  // Entity ids (dimension refs point at these) and group ids are remapped consistently across the whole import.
+  const entityIds = new Map<Id, Id>();
+  for (const e of imported.entities) entityIds.set(e.id, newId());
+  const groupIds = new Map<Id, Id>();
+  const groupOf = (g: Id) => {
+    let id = groupIds.get(g);
+    if (!id) groupIds.set(g, (id = newId("g")));
+    return id;
+  };
+  const entity = (e: Entity, top = false): Entity => {
+    const out = { ...e, id: (top && entityIds.get(e.id)) || newId(), layerId: layerOf(e.layerId) } as Entity;
+    if (e.groups) out.groups = e.groups.map(groupOf);
+    if (out.kind === "dimension") {
+      out.refs = out.refs.map((r) => (r && entityIds.has(r.entityId) ? { ...r, entityId: entityIds.get(r.entityId)! } : null)) as typeof out.refs;
+    }
     if (out.kind === "symbol") out.symbolId = symbolIds.get(out.symbolId) ?? out.symbolId;
     if (out.kind === "wall" && out.openings) out.openings = out.openings.map((o) => ({
         ...o,
@@ -45,10 +58,10 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
       }));
     return out;
   };
-  const symbols: SymbolDef[] = imported.symbols.map((s) => ({ ...s, id: symbolIds.get(s.id)!, entities: s.entities.map(entity) }));
+  const symbols: SymbolDef[] = imported.symbols.map((s) => ({ ...s, id: symbolIds.get(s.id)!, entities: s.entities.map((e) => entity(e)) }));
   symbols.forEach((after, i) => ops.push({ op: "symbolDef", before: null, after, index: doc.symbols.length + i }));
 
-  const entities = imported.entities.map(entity);
+  const entities = imported.entities.map((e) => entity(e, true));
   entities.forEach((e, i) => ops.push({ op: "add", entity: e, index: doc.entities.length + i }));
   return { patch: { label: "Import DXF", ops }, layers: layers.length, symbols: symbols.length, entities: entities.length };
 }

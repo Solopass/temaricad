@@ -18,7 +18,7 @@ export type Mark =
   | { t: "stroke"; pts: Vec2[]; closed: boolean; /** paper mm */ pen: number; color: string; /** paper mm */ dash?: number[] }
   | { t: "fill"; rings: Vec2[][]; color: string }
   | { t: "dot"; p: Vec2; /** paper mm */ r: number; color: string }
-  | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; color: string };
+  | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
 
 /** Dash patterns in paper mm (the canvas uses screen-pixel versions). */
 export const PLOT_DASHES: Record<string, number[]> = {

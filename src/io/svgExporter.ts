@@ -49,6 +49,17 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
   const Y = (y: number) => (b.maxY - y) / s + (sheet ? 0 : margin);
 
   const body: string[] = [];
+  const clips = new Map<string, string>();
+  /** A <clipPath> id for a paper-mm rectangle (y up, as the display list has it). */
+  const clipId = (c: [number, number, number, number]) => {
+    const key = c.join(",");
+    let id = clips.get(key);
+    if (!id) {
+      id = `vp${clips.size}`;
+      clips.set(key, id);
+    }
+    return id;
+  };
   const mark = (m: Mark) => {
     switch (m.t) {
       case "stroke": {
@@ -70,6 +81,7 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
         const deg = (-m.angle * 180) / Math.PI;
         const lines = textLines(m.str);
         const step = LINE_HEIGHT * m.height;
+        const start = body.length;
         lines.forEach((line, i) => {
           const px = m.pos.x + Math.sin(m.angle) * step * i;
           const py = m.pos.y - Math.cos(m.angle) * step * i;
@@ -77,6 +89,7 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
             `<text x="${f(X(px))}" y="${f(Y(py))}" font-family="Helvetica, Arial, sans-serif" font-size="${f(m.height / s)}" text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="rotate(${f(deg)} ${f(X(px))} ${f(Y(py))})">${esc(line)}</text>`,
           );
         });
+        if (m.clip) body.splice(start, body.length - start, `<g clip-path="url(#${clipId(m.clip)})">`, ...body.slice(start), "</g>");
         return;
       }
     }
@@ -95,11 +108,17 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
       body.push(`<text x="${f(bx(t.pos.x))}" y="${f(by(t.pos.y))}" font-family="Helvetica, Arial, sans-serif" font-size="${f(t.h)}" text-anchor="${t.align === "center" ? "middle" : "start"}" fill="${ink}">${esc(t.str)}</text>`);
     }
   }
+  const defs = clips.size
+    ? `<defs>${[...clips].map(([key, id]) => {
+        const [cx, cy, cw, ch] = key.split(",").map(Number);
+        return `<clipPath id="${id}"><rect x="${f(X(cx))}" y="${f(Y(cy + ch))}" width="${f(cw / s)}" height="${f(ch / s)}"/></clipPath>`;
+      }).join("")}</defs>\n`
+    : "";
   const bg = st.background === undefined ? "#ffffff" : st.background;
   const bgRect = bg !== "none" ? `<rect width="100%" height="100%" fill="${esc(bg)}"/>\n` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${f(W)}mm" height="${f(H)}mm" viewBox="0 0 ${f(W)} ${f(H)}">
-${bgRect}${body.join("\n")}
+${defs}${bgRect}${body.join("\n")}
 </svg>
 `;
 }

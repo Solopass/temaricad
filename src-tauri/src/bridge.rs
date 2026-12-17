@@ -174,6 +174,10 @@ fn read_line(r: &mut impl BufRead, deadline: Instant) -> Result<String, Reply> {
       Err(_) => return Err(reply(400, json!({ "error": "bad request" }))),
     }
   }
+  if buf.is_empty() {
+    // The peer closed without sending a line: not an oversized header.
+    return Err(reply(400, json!({ "error": "empty request" })));
+  }
   if buf.last() != Some(&b'\n') {
     return Err(reply(431, json!({ "error": "header line too long or missing" })));
   }
@@ -207,7 +211,12 @@ fn read_request(r: &mut impl BufRead, deadline: Instant, check: &dyn Fn(&HashMap
       return Err(reply(431, json!({ "error": "too many headers" })));
     }
     if let Some((k, v)) = h.split_once(':') {
-      headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+      let k = k.trim().to_ascii_lowercase();
+      // A repeated security-relevant header is ambiguous (which one does a proxy or we honour?): refuse it.
+      if matches!(k.as_str(), "host" | "origin" | "authorization" | "content-length") && headers.contains_key(&k) {
+        return Err(reply(400, json!({ "error": format!("duplicate {k} header") })));
+      }
+      headers.insert(k, v.trim().to_string());
     }
   }
   if headers.contains_key("transfer-encoding") {
@@ -481,6 +490,27 @@ mod tests {
     let err = match read_request(&mut r, Instant::now() + Duration::from_millis(200), &|_| None) { Err(e) => e, Ok(_) => panic!("should time out") };
     assert_eq!(err.status, 408);
     assert!(started.elapsed() < Duration::from_secs(5));
+  }
+
+  #[test]
+  fn duplicate_security_headers_are_a_400() {
+    let (port, token, _) = start(true, true);
+    let (s, _) = http(port, &format!("GET /__tcad/status HTTP/1.1\r\nhost: evil.example\r\nhost: 127.0.0.1:{port}\r\nauthorization: Bearer {token}"), "");
+    assert_eq!(s, 400, "duplicate host");
+    let (s, _) = http(port, &format!("GET /__tcad/status HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nauthorization: Bearer nope\r\nauthorization: Bearer {token}"), "");
+    assert_eq!(s, 400, "duplicate authorization");
+    // The helper appends its own content-length, so this one is a duplicate.
+    let (s, _) = http(port, &format!("POST /__tcad/exec HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nauthorization: Bearer {token}\r\ncontent-length: 0"), "");
+    assert_eq!(s, 400, "duplicate content-length");
+    let (s, _) = authed(port, &token, "GET", "/__tcad/status", "");
+    assert_eq!(s, 200);
+  }
+
+  #[test]
+  fn an_empty_connection_is_not_a_431() {
+    let mut r = BufReader::new(&b""[..]);
+    let err = match read_request(&mut r, Instant::now() + Duration::from_secs(1), &|_| None) { Err(e) => e, Ok(_) => panic!("no request") };
+    assert_eq!(err.status, 400);
   }
 
   fn authed(port: u16, token: &str, method: &str, path: &str, body: &str) -> (u16, Value) {
