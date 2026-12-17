@@ -898,7 +898,9 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
     const type = parseInt(it[i]?.[1] ?? "0", 10);
     i++;
     const all = new Map<number, number[]>();
-    while (i < it.length && it[i][0] !== 72 && !stop(it[i][0])) {
+    // In a spline edge, 97 is the fit-point count right before its 11/21 fit points (the loop's own 97 comes after the last edge).
+    const fitCount = (j: number) => type === 4 && it[j][0] === 97 && !all.has(97) && it[j + 1]?.[0] === 11;
+    while (i < it.length && it[i][0] !== 72 && (!stop(it[i][0]) || fitCount(i))) {
       const list = all.get(it[i][0]);
       const v = parseFloat(it[i][1]);
       if (list) list.push(v);
@@ -1288,6 +1290,13 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       wallSkip--;
       return;
     }
+    // DXF text heights are model size; a text entity stores paper mm that its layer's scale multiplies.
+    const layerTextScale = (lid: string) => layers.find((l) => l.id === lid)?.scale || 1;
+    // A custom opening block is placed like an INSERT: its text takes the wall's layer scale unless tagged.
+    const openingBlock = (name: string) => {
+      if (!insertScale.has(name.toUpperCase())) insertScale.set(name.toUpperCase(), blockTextScale ?? layerTextScale(layerId));
+      return blockId(name);
+    };
     if (rec.type === "POINT" && rec.temari().includes("role=wall")) {
       const tags = rec.temari();
       const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
@@ -1314,7 +1323,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             b: P(w.b[0], w.b[1]),
             thickness: w.t * k,
             justify: w.j as "center" | "left" | "right",
-            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: blockId(o.s) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
+            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: openingBlock(o.s) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
             ...(wallStyle(w.st) ? { style: wallStyle(w.st) } : {}),
             ...(w.as && asOk ? { assembly: { ...w.as, layers: (w.as.layers as { thickness: number }[]).map((l) => ({ ...l, thickness: l.thickness * k })) } as unknown as WallEntity["assembly"] } : {}),
           });
@@ -1326,8 +1335,6 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       }
       return;
     }
-    // DXF text heights are model size; a text entity stores paper mm that its layer's scale multiplies.
-    const layerTextScale = (lid: string) => layers.find((l) => l.id === lid)?.scale || 1;
     // Inside a block, text renders at the placing INSERT's layer scale: a `textScale=` tag (TemariCad export) wins, then that scale.
     const textScale = (lid: string) => {
       const tag = rec.temari().find((t) => t.startsWith("textScale="));

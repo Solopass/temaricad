@@ -484,7 +484,10 @@ mod tests {
   fn http(port: u16, head: &str, body: &str) -> (u16, Value) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    write!(s, "{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap();
+    // One write, and its error ignored: a server that rejects on the headers may answer and close
+    // before a slower client finishes sending (EPIPE here), and the answer is still there to read.
+    let req = format!("{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+    let _ = s.write_all(req.as_bytes());
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
     let status: u16 = out.split_whitespace().nth(1).unwrap().parse().unwrap();

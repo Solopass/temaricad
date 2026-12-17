@@ -840,9 +840,10 @@ const MEASURE: ToolDef = {
   ],
 };
 
-const picked = () => {
-  const { doc, selection } = useDocumentStore.getState();
-  return doc.entities.filter((e) => selection.has(e.id) && canSelect(doc, e));
+const picked = (ctx: BuildCtx) => {
+  const doc = ctx.doc();
+  const selection = ctx.selection();
+  return doc.entities.filter((e) => selection.has(e.id) && canSelect(doc, e) && !ctx.layerHidden?.(e.layerId));
 };
 
 const MODIFY: ToolDef = {
@@ -855,12 +856,12 @@ const MODIFY: ToolDef = {
       label: "Move",
       points: 2,
       prompts: ["Base point of the selection", "New position of the base point"],
-      preview: ([base, dest]) => {
-        if (!base || !dest) return { shapes: picked().map(shapeOf) };
+      preview: ([base, dest], ctx) => {
+        if (!base || !dest) return { shapes: picked(ctx).map(shapeOf) };
         const d = sub(dest, base);
-        return { shapes: picked().map((e) => shapeOf(translateEntity(e, d))) };
+        return { shapes: picked(ctx).map((e) => shapeOf(translateEntity(e, d))) };
       },
-      edit: ([base, dest]) => movePatch(picked(), sub(dest, base)),
+      edit: ([base, dest], ctx) => movePatch(picked(ctx), sub(dest, base)),
     },
     {
       id: "copy",
@@ -868,28 +869,28 @@ const MODIFY: ToolDef = {
       points: "many",
       min: 2,
       prompts: ["Base point", "Place a copy, then another, then Enter"],
-      preview: (pts) => {
+      preview: (pts, ctx) => {
         const base = pts[0];
         const dest = pts[pts.length - 1];
         if (!base || !dest) return {};
         const d = sub(dest, base);
-        return { shapes: picked().map((e) => shapeOf(translateEntity(e, d))) };
+        return { shapes: picked(ctx).map((e) => shapeOf(translateEntity(e, d))) };
       },
-      edit: (pts) => copyPatch(useDocumentStore.getState().doc.entities.length, picked(), pts[0], pts.slice(1)),
+      edit: (pts, ctx) => copyPatch(ctx.doc().entities.length, picked(ctx), pts[0], pts.slice(1)),
     },
     {
       id: "mirror",
       label: "Mirror",
       points: 2,
       prompts: ["First point of the mirror line", "Second point of the mirror line"],
-      edit: ([a, b]) => mirrorPatch(picked(), a, b),
+      edit: ([a, b], ctx) => mirrorPatch(picked(ctx), a, b),
     },
     {
       id: "stretch",
       label: "Stretch",
       points: 4,
       prompts: ["First corner of the crossing window", "Opposite corner", "Base point", "New position"],
-      preview: (pts) => {
+      preview: (pts, ctx) => {
         if (pts.length < 2) return {};
         const box = boxOf(pts[0], pts[1]);
         const width = box.maxX - box.minX;
@@ -898,12 +899,12 @@ const MODIFY: ToolDef = {
         if (width > 0 && height > 0)
           out.highlight = [{ kind: "rect", center: { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }, width, height, rotation: 0, cornerRadius: 0 }];
         if (pts.length === 4) {
-          const patch = stretchPatch(picked(), box, sub(pts[3], pts[2]));
+          const patch = stretchPatch(picked(ctx), box, sub(pts[3], pts[2]));
           if (patch) out.shapes = patch.ops.flatMap((o) => (o.op === "replace" ? [shapeOf(o.after)] : []));
         }
         return out;
       },
-      edit: ([c0, c1, base, dest]) => stretchPatch(picked(), boxOf(c0, c1), sub(dest, base)),
+      edit: ([c0, c1, base, dest], ctx) => stretchPatch(picked(ctx), boxOf(c0, c1), sub(dest, base)),
     },
   ],
 };

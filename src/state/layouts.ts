@@ -114,7 +114,9 @@ export function addLayout(): Layout {
 
 export function updateLayout(next: Layout) {
   const prev = useDocumentStore.getState().doc.layouts ?? [];
-  if (!prev.some((l) => l.id === next.id)) return;
+  const cur = prev.find((l) => l.id === next.id);
+  // Nothing changed (e.g. OK in the Scales dialog untouched): no undo step, drawing stays clean.
+  if (!cur || JSON.stringify(cur) === JSON.stringify(next)) return;
   commitLayouts(
     "Change Layout",
     prev,

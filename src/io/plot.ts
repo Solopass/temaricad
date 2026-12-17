@@ -128,7 +128,7 @@ function symbolFills(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext
   const T = parent ? multiply(parent, own) : own;
   for (const child of def.entities) {
     if (child.kind === "symbol") {
-      symbolFills(child, ctx, k, ink, out, T, depth + 1);
+      symbolFills(child, ctx, k, child.style?.color || ink, out, T, depth + 1);
       continue;
     }
     const pat = patternById(child.style?.fill);

@@ -23,6 +23,8 @@ export function enterSymbolEdit(): boolean {
   const T = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
   const copies = def.entities.flatMap((e) => explodeChild(e, T, inst.scaleX, inst.scaleY, inst.rotation, newId, inst.layerId, 0, { doc, ctx: store().index.ctx }));
   const buffers = copies.map((e) => ({ ...e, bufferOf: def.id, bufferInst: inst.id }));
+  // Nothing editable (e.g. only unresolvable nested references): no undo step, keep the selection.
+  if (!buffers.length) return false;
   const ops: Op[] = [...ensureSymbolOps(doc, def.id), ...buffers.map((entity, i) => ({ op: "add" as const, entity, index: doc.entities.length + i }))];
   store().commit({ label: "Edit Symbol", ops });
   store().setSelection(buffers.map((b) => b.id));
