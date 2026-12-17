@@ -329,10 +329,10 @@ export function closestOnPrim(p: Prim, q: Vec2): ClosestHit {
       }
       const pt = primPoint(p, u);
       const dd = dist(pt, q);
-      if (dd > best.d) {
-        const pb = primPoint(p, best.u);
-        return { point: pb, u: best.u, distance: dist(pb, q) };
-      }
+      // Compare against the true curve distance at the coarse parameter, not the chord's (which can be closer than the curve).
+      const pb = primPoint(p, best.u);
+      const bd = dist(pb, q);
+      if (dd > bd) return { point: pb, u: best.u, distance: bd };
       return { point: pt, u, distance: dd };
     }
   }

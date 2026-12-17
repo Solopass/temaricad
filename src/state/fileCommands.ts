@@ -43,8 +43,21 @@ export async function confirmDiscard(action = "continue"): Promise<boolean> {
   return host().confirm(`"${store().fileName}" has unsaved changes. Discard them and ${action}?`);
 }
 
+/**
+ * confirmDiscard for commands that load right after it: when another drawing was loaded or the drawing
+ * was edited (in the app or by tcad --live) while the prompt was open, the answer was about another state, so ask again.
+ */
+async function confirmDiscardCurrent(action: string): Promise<boolean> {
+  for (;;) {
+    const seq = store().loadSeq;
+    const ver = store().version;
+    if (!(await confirmDiscard(action))) return false;
+    if (store().loadSeq === seq && store().version === ver) return true;
+  }
+}
+
 export async function newDrawing() {
-  if (!(await confirmDiscard("start a new drawing"))) return;
+  if (!(await confirmDiscardCurrent("start a new drawing"))) return;
   store().load(newDocument());
   docHandle = null;
   void clearRecovery();
@@ -54,7 +67,7 @@ export async function newDrawing() {
 export async function startFromTemplate(id: string): Promise<boolean> {
   const t = templateById(id);
   if (!t) return false;
-  if (!(await confirmDiscard("start a new drawing"))) return false;
+  if (!(await confirmDiscardCurrent("start a new drawing"))) return false;
   store().load(t.create(), { name: t.fileName });
   docHandle = null;
   void clearRecovery();
@@ -68,7 +81,7 @@ function rememberOpenFile(name: string, text: string) {
 
 /** Open a drawing kept in the recent list. False when the user keeps the current one. */
 export async function reopenRecent(name: string, text: string): Promise<boolean> {
-  if (!(await confirmDiscard("open another drawing"))) return false;
+  if (!(await confirmDiscardCurrent("open another drawing"))) return false;
   try {
     const r = parseDocument(text);
     store().load(r.doc, { name });
