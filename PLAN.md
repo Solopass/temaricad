@@ -225,7 +225,14 @@ Design:
 - [x] The app connects out to `ws://127.0.0.1:5190/temaricad` only when Window > Agent Bridge is on; the bridge checks
       the browser Origin and takes one window at a time
 - [x] Each call is one undo step (`Agent: ...`); delete asks Allow/Deny; agent undo only undoes agent steps
-- Not yet: walls, dimensions, symbols, trim/fillet, save/open/export
+- [x] More tools (28 in all): copy/array, style, offset, fillet, chamfer, trim, extend, split, boolean, dimensions,
+      walls, symbols (doors/windows into walls), measure, document units, layer scale, new/open/save/export, list files
+- [x] `view_drawing` sends a PNG of the drawing back to the model (vision)
+- [x] Files only in the agent folder (`TEMARICAD_AGENT_DIR`, default `Documents/TemariCAD`): no absolute paths, no `..`,
+      no links out, only .tcad/.dxf/.svg/.png/.pdf; the bridge reads and writes, the app never touches the disk
+- [x] Open/new over unsaved work and save over an existing file ask Allow/Deny
+- Known gap: boolean subtract of a shape fully inside another can't make a hole yet (the kernel returns nothing);
+  the agent is told to leave the inner shape drawn instead
 - Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with
   required fields right after `kind` (a test guards it)
 

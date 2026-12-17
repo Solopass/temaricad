@@ -47,6 +47,14 @@ describe("add_shapes schema", () => {
     }
     expect(branches.at(-1).required).toEqual(["kind", "text", "position", "size"]);
   });
+
+  test("every tool lists its required arguments first (grammar order)", () => {
+    for (const t of AGENT_TOOLS) {
+      const sch = t.inputSchema as { properties: Record<string, unknown>; required?: string[] };
+      const req = sch.required ?? [];
+      expect([t.name, Object.keys(sch.properties).slice(0, req.length)]).toEqual([t.name, req]);
+    }
+  });
 });
 
 describe("add_shapes", () => {
@@ -162,6 +170,15 @@ describe("list, select, transform, delete, layers, undo", () => {
     expect(store().doc.activeLayerId).toBe(notes.id);
     await run("add_shapes", { layer: "Layer 1", shapes: [{ kind: "circle", center: { x: 0, y: 0 }, r: 5 }] });
     expect(store().doc.entities[0].layerId).toBe("layer-1");
+  });
+
+  test("set_layer sets the drawing scale on a new or existing layer", async () => {
+    expect((await run("set_layer", { name: "Part", scale: 1 })).scale).toBe("1:1");
+    expect(store().doc.layers.find((l) => l.name === "Part")!.scale).toBe(1);
+    expect((await run("set_layer", { name: "Layer 1", scale: 2 })).scale).toBe("1:2");
+    expect(store().doc.layers[0].scale).toBe(2);
+    expect(store().doc.activeLayerId).toBe("layer-1");
+    await expect(run("set_layer", { name: "x", scale: 0 })).rejects.toThrow(/greater than 0/);
   });
 
   test("undo only undoes the agent's own steps", async () => {

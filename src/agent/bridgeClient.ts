@@ -10,6 +10,7 @@
 import { create } from "zustand";
 import { AGENT_TOOLS, BRIDGE_PORT } from "./toolDefs";
 import { AgentToolError, runAgentTool } from "./tools";
+import { renderDrawingPng } from "../state/fileCommands";
 
 export type BridgeStatus = "off" | "connecting" | "connected" | "waiting";
 
@@ -30,7 +31,8 @@ interface BridgeState {
 }
 
 const KEY = "temaricad.agentBridge";
-const MAX_MESSAGE = 1_000_000;
+/** Files travel base64 in messages: allow a 20 MB drawing plus overhead. */
+const MAX_MESSAGE = 64 * 1024 * 1024;
 
 function savedEnabled(): boolean {
   try {
@@ -156,6 +158,11 @@ async function handleCall(sock: WebSocket, id: string, name: string, args: unkno
           useAgentBridge.setState({ confirm: { id, message, resolve } });
         }),
       zoomFit: () => window.dispatchEvent(new Event("temaricad:fit")),
+      renderPng: async (maxPx) => {
+        const r = await renderDrawingPng(maxPx);
+        if (!r) throw new Error("could not render the drawing");
+        return r;
+      },
     });
     reply({ ok: true, result });
   } catch (e) {

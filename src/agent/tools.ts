@@ -1,238 +1,48 @@
 // Runs Agent Bridge tools against the open drawing. No DOM: the host passes in
-// the two things that need the UI (asking the user, zooming the view).
+// the things that need the UI (asking the user, zooming the view, rendering).
 // Every change is one commit labelled "Agent: <tool>", so it is one undo step.
-import type { CadDocument, Entity, Id, Layer } from "../kernel/types";
-import type { Vec2 } from "../kernel/vec";
+import type { Entity, Layer } from "../kernel/types";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
 import { rotateAbout, scaleAbout, transformEntity } from "../kernel/edit";
-import { entityBBox, unionBox } from "../kernel/prims";
-import { addPatch, removePatch, replacePatch } from "../state/ops";
-import { canSelect } from "../state/selection";
+import { entityBBox } from "../kernel/prims";
+import { type Op, addPatch, removePatch, replacePatch } from "../state/ops";
 import { editingSymbol } from "../state/symbolEditOps";
-import { newId, useDocumentStore } from "../state/useDocumentStore";
+import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { newStyle } from "../tools/runtime";
 import { AGENT_LABEL, AGENT_TOOLS } from "./toolDefs";
+import {
+  type AgentHost,
+  type Handler,
+  bboxOf,
+  buildShape,
+  defaultTextPaperMm,
+  editable,
+  fail,
+  findLayer,
+  guardEditable,
+  idsArg,
+  layerScaleOf,
+  numArg,
+  obj,
+  onlyKeys,
+  pointArg,
+  round,
+  store,
+  summarize,
+  DEG,
+} from "./common";
+import { CAD_HANDLERS } from "./cadTools";
+import { FILE_HANDLERS } from "./fileTools";
 
-export interface AgentHost {
-  /** Ask the user to allow a destructive action. */
-  confirm(message: string): Promise<boolean>;
-  zoomFit(): void;
-}
-
-/** A refusal or bad argument: the message goes back to the model as the tool's error. */
-export class AgentToolError extends Error {}
-
-const fail = (msg: string): never => {
-  throw new AgentToolError(msg);
-};
-const store = () => useDocumentStore.getState();
-const DEG = Math.PI / 180;
-const MAX_COORD = 1e7;
-const round = (v: number) => Math.round(v * 1000) / 1000;
-const rp = (p: Vec2) => ({ x: round(p.x), y: round(p.y) });
-
-// ---------------------------------------------------------------- argument checks
-
-type Args = Record<string, unknown>;
-
-function obj(v: unknown, what: string): Args {
-  if (!v || typeof v !== "object" || Array.isArray(v)) fail(`${what} must be an object`);
-  return v as Args;
-}
-function numArg(a: Args, k: string, opts: { req?: boolean; min?: number; pos?: boolean; def?: number } = {}): number {
-  const v = a[k];
-  if (v === undefined || v === null) {
-    if (opts.req) fail(`missing number '${k}'`);
-    return opts.def ?? 0;
-  }
-  if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > MAX_COORD) fail(`'${k}' must be a finite number (got ${JSON.stringify(v)})`);
-  const n = v as number;
-  if (opts.pos && n <= 0) fail(`'${k}' must be greater than 0`);
-  if (opts.min !== undefined && n < opts.min) fail(`'${k}' must be at least ${opts.min}`);
-  return n;
-}
-function pointArg(a: Args, k: string, req = true): Vec2 | undefined {
-  const v = a[k];
-  if (v === undefined) return req ? fail(`missing point '${k}' {x, y}`) : undefined;
-  const p = obj(v, `'${k}'`);
-  return { x: numArg(p, "x", { req: true }), y: numArg(p, "y", { req: true }) };
-}
-function pointsArg(a: Args, k: string, min: number): Vec2[] {
-  const v = a[k];
-  if (!Array.isArray(v) || v.length < min || v.length > 10000) fail(`'${k}' must be an array of at least ${min} points {x, y}`);
-  return (v as unknown[]).map((p, i) => {
-    const o = obj(p, `${k}[${i}]`);
-    return { x: numArg(o, "x", { req: true }), y: numArg(o, "y", { req: true }) };
-  });
-}
-function idsArg(a: Args): Id[] {
-  const v = a.ids;
-  if (!Array.isArray(v) || v.some((x) => typeof x !== "string") || v.length > 5000) fail("'ids' must be an array of entity id strings");
-  return [...new Set(v as string[])];
-}
-function onlyKeys(a: Args, allowed: string[], what: string) {
-  for (const k of Object.keys(a)) if (!allowed.includes(k)) fail(`${what}: unknown field '${k}'`);
-}
-
-// ---------------------------------------------------------------- helpers
-
-function guardEditable(doc: CadDocument) {
-  if (editingSymbol(doc)) fail("The user is editing a symbol right now; try again after they close it.");
-}
-
-const layerScaleOf = (doc: CadDocument, id: Id) => doc.layers.find((l) => l.id === id)?.scale || 1;
-const defaultTextPaperMm = () => useToolStore.getState().settings.textHeight || 3;
-
-function findLayer(doc: CadDocument, ref: string): Layer | undefined {
-  return doc.layers.find((l) => l.id === ref) ?? doc.layers.find((l) => l.name.toLowerCase() === ref.toLowerCase());
-}
-
-/** Entities the agent may change: by id, existing, and selectable (not locked, layer visible and unlocked). */
-function editable(doc: CadDocument, ids: Id[]): Entity[] {
-  const byId = new Map(doc.entities.map((e) => [e.id, e]));
-  const out: Entity[] = [];
-  const missing: Id[] = [];
-  const locked: Id[] = [];
-  for (const id of ids) {
-    const e = byId.get(id);
-    if (!e) missing.push(id);
-    else if (!canSelect(doc, e) || e.bufferOf) locked.push(id);
-    else out.push(e);
-  }
-  if (missing.length) fail(`No entity with id ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? " ..." : ""}`);
-  if (locked.length) fail(`Locked or on a hidden/locked layer, so not editable: ${locked.slice(0, 10).join(", ")}`);
-  return out;
-}
-
-function bboxOf(ents: Entity[]) {
-  const ctx = store().index.ctx;
-  let box = null;
-  for (const e of ents) {
-    const b = entityBBox(e, ctx);
-    if (b && Number.isFinite(b.minX)) box = box ? unionBox(box, b) : b;
-  }
-  return box;
-}
-
-/** Short, model-friendly description of an entity. */
-function summarize(e: Entity, doc: CadDocument): Record<string, unknown> {
-  const layer = doc.layers.find((l) => l.id === e.layerId)?.name ?? e.layerId;
-  const base: Record<string, unknown> = { id: e.id, kind: e.kind, layer };
-  if (e.locked) base.locked = true;
-  switch (e.kind) {
-    case "line":
-      return { ...base, a: rp(e.a), b: rp(e.b) };
-    case "polyline":
-      return { ...base, closed: e.closed, points: e.points.slice(0, 50).map(rp), ...(e.points.length > 50 ? { morePoints: e.points.length - 50 } : {}) };
-    case "polygon":
-      return { ...base, points: e.points.slice(0, 50).map(rp) };
-    case "rect":
-      return { ...base, center: rp(e.center), width: round(e.width), height: round(e.height), rotation: round(e.rotation / DEG) };
-    case "circle":
-      return { ...base, center: rp(e.center), r: round(e.r) };
-    case "arc":
-      return { ...base, center: rp(e.center), r: round(e.r), startDeg: round(e.start / DEG), endDeg: round(e.end / DEG) };
-    case "ellipse":
-      return { ...base, center: rp(e.center), rx: round(e.rx), ry: round(e.ry), rotation: round(e.rotation / DEG) };
-    case "text":
-      return { ...base, position: rp(e.position), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
-    default: {
-      const b = entityBBox(e, store().index.ctx);
-      return b ? { ...base, bbox: { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } } : base;
-    }
-  }
-}
-
-const SHAPE_FIELDS: Record<string, string[]> = {
-  line: ["a", "b"],
-  polyline: ["points", "closed"],
-  rect: ["center", "width", "height", "rotation", "cornerRadius"],
-  circle: ["center", "r"],
-  arc: ["center", "r", "startDeg", "endDeg"],
-  ellipse: ["center", "rx", "ry", "rotation"],
-  polygon: ["points"],
-  text: ["position", "text", "size", "height", "rotation", "align"],
-};
-
-/** Geometry of one add_shapes item (no id, layer or style yet). */
-function buildShape(raw: unknown, i: number, layerScale: number): Record<string, unknown> {
-  const s = obj(raw, `shapes[${i}]`);
-  const kind = s.kind;
-  if (typeof kind !== "string" || !SHAPE_FIELDS[kind]) fail(`shapes[${i}].kind must be one of ${Object.keys(SHAPE_FIELDS).join(", ")}`);
-  const k = kind as string;
-  onlyKeys(s, ["kind", ...SHAPE_FIELDS[k]], `shapes[${i}] (${k})`);
-  try {
-    switch (k) {
-      case "line": {
-        const a = pointArg(s, "a")!;
-        const b = pointArg(s, "b")!;
-        if (a.x === b.x && a.y === b.y) fail("a and b are the same point");
-        return { kind: "line", a, b };
-      }
-      case "polyline":
-        if (s.closed !== undefined && typeof s.closed !== "boolean") fail("'closed' must be true or false");
-        return { kind: "polyline", points: pointsArg(s, "points", 2), closed: s.closed === true };
-      case "polygon":
-        return { kind: "polygon", points: pointsArg(s, "points", 3) };
-      case "rect":
-        return {
-          kind: "rect",
-          center: pointArg(s, "center"),
-          width: numArg(s, "width", { req: true, pos: true }),
-          height: numArg(s, "height", { req: true, pos: true }),
-          rotation: numArg(s, "rotation") * DEG,
-          cornerRadius: numArg(s, "cornerRadius", { min: 0 }),
-        };
-      case "circle":
-        return { kind: "circle", center: pointArg(s, "center"), r: numArg(s, "r", { req: true, pos: true }) };
-      case "arc":
-        return {
-          kind: "arc",
-          center: pointArg(s, "center"),
-          r: numArg(s, "r", { req: true, pos: true }),
-          start: numArg(s, "startDeg", { req: true }) * DEG,
-          end: numArg(s, "endDeg", { req: true }) * DEG,
-        };
-      case "ellipse":
-        return {
-          kind: "ellipse",
-          center: pointArg(s, "center"),
-          rx: numArg(s, "rx", { req: true, pos: true }),
-          ry: numArg(s, "ry", { req: true, pos: true }),
-          rotation: numArg(s, "rotation") * DEG,
-        };
-      default: {
-        if (s.size === undefined && s.height === undefined)
-          fail(`missing 'size' (letter height in mm; the app's usual size on this layer is ${round(defaultTextPaperMm() * layerScale)} mm)`);
-        if (typeof s.text !== "string" || !s.text.trim() || s.text.length > 2000) fail("'text' must be a non-empty string (max 2000 characters)");
-        const align = s.align ?? "left";
-        if (align !== "left" && align !== "center" && align !== "right") fail("'align' must be left, center or right");
-        return {
-          kind: "text",
-          position: pointArg(s, "position"),
-          text: s.text,
-          // Entities store paper mm (× layer scale in the model); the agent works in model mm.
-          // `height` is accepted as another name for `size`. No silent default: at an architectural
-          // layer scale the app's usual text is ~144 mm, far too big for a small part.
-          height: numArg(s, s.size === undefined && s.height !== undefined ? "height" : "size", { req: true, pos: true }) / layerScale,
-          rotation: numArg(s, "rotation") * DEG,
-          align,
-        };
-      }
-    }
-  } catch (e) {
-    if (e instanceof AgentToolError) fail(`shapes[${i}] (${k}): ${e.message}`);
-    throw e;
-  }
-  return fail("unreachable");
-}
+export { AgentToolError, type AgentHost } from "./common";
 
 // ---------------------------------------------------------------- tools
 
-type Handler = (a: Args, host: AgentHost) => unknown | Promise<unknown>;
 
 const handlers: Record<string, Handler> = {
+  ...CAD_HANDLERS,
+  ...FILE_HANDLERS,
   get_drawing_info() {
     const { doc, selection } = store();
     const byKind: Record<string, number> = {};
@@ -341,18 +151,25 @@ const handlers: Record<string, Handler> = {
   },
 
   set_layer(a) {
-    onlyKeys(a, ["name"], "set_layer");
+    onlyKeys(a, ["name", "scale"], "set_layer");
     const { doc } = store();
     guardEditable(doc);
     if (typeof a.name !== "string" || !a.name.trim() || a.name.length > 80) fail("'name' must be a layer name (1-80 characters)");
     const name = (a.name as string).trim();
+    const scale = a.scale === undefined ? undefined : numArg(a, "scale", { pos: true });
+    if (scale !== undefined && scale > 10000) fail("'scale' must be at most 10000");
     const existing = findLayer(doc, name);
     if (existing) {
-      if (existing.id !== doc.activeLayerId) store().commit({ label: `${AGENT_LABEL}set layer`, ops: [{ op: "activeLayer", before: doc.activeLayerId, after: existing.id }] });
-      return { layer: existing.name, created: false };
+      const ops: Op[] = [];
+      if (scale !== undefined && scale !== existing.scale) {
+        ops.push({ op: "layer", before: existing, after: { ...existing, scale }, index: doc.layers.indexOf(existing) });
+      }
+      if (existing.id !== doc.activeLayerId) ops.push({ op: "activeLayer", before: doc.activeLayerId, after: existing.id });
+      if (ops.length) store().commit({ label: `${AGENT_LABEL}set layer`, ops });
+      return { layer: existing.name, created: false, scale: `1:${+(scale ?? existing.scale).toFixed(4)}` };
     }
     const active = findLayer(doc, doc.activeLayerId);
-    const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48 };
+    const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: scale ?? active?.scale ?? 48 };
     store().commit({
       label: `${AGENT_LABEL}new layer`,
       ops: [
@@ -360,7 +177,7 @@ const handlers: Record<string, Handler> = {
         { op: "activeLayer", before: doc.activeLayerId, after: layer.id },
       ],
     });
-    return { layer: name, created: true };
+    return { layer: name, created: true, scale: `1:${+layer.scale.toFixed(4)}` };
   },
 
   undo(a) {
@@ -382,7 +199,9 @@ const handlers: Record<string, Handler> = {
   },
 };
 
-const KNOWN = new Set(AGENT_TOOLS.map((t) => t.name));
+// _mark_saved is the bridge confirming a save is on disk. The model never sees it: MCP lists only
+// AGENT_TOOLS and route.ts refuses any other name.
+const KNOWN = new Set([...AGENT_TOOLS.map((t) => t.name), "_mark_saved"]);
 
 /** Run one tool. Resolves with a JSON-serializable result; rejects with AgentToolError for refusals and bad args. */
 export async function runAgentTool(name: string, args: unknown, host: AgentHost): Promise<unknown> {

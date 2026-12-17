@@ -154,7 +154,10 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 ## Agent Bridge (Local AI)
 
 ### What it does
-An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines and text; list, select, move, rotate and scale objects; switch or create layers; and zoom to fit. All numbers are millimetres.
+An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines and text; copy and array; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, walls, doors, windows and symbols; measure; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). All numbers are millimetres.
+
+### The agent folder
+The agent can only open, save and export files inside one folder: **Documents\TemariCAD** unless the bridge is started with `TEMARICAD_AGENT_DIR` set to another folder. It can't reach anything outside it, and it can only use `.tcad`, `.dxf`, `.svg`, `.png` and `.pdf` files.
 
 ### Turning it on
 1. Start the bridge from a terminal in the project folder: `bun bridge/temaricad-mcp.ts`. It is an MCP server, so an MCP client (a local agent loop, or an AI coding tool) usually starts it for you.
@@ -163,7 +166,7 @@ An AI agent running on your own computer can draw in the open window: add lines,
 ### Safety
 - It is off until you turn it on, and it only talks to a bridge on this computer (`127.0.0.1`, port 5190).
 - Every agent action is one **Undo** step named `Agent: ...`. The agent's own undo can only undo its own steps.
-- Deleting asks you first (**Allow / Deny**). Locked objects, hidden or locked layers, and a symbol being edited are off limits.
+- Deleting, opening a drawing or starting a new one over unsaved work, and saving over an existing file ask you first (**Allow / Deny**). Locked objects, hidden or locked layers, and a symbol being edited are off limits.
 - The bridge refuses web pages from other sites. Programs on your own computer could still connect to it, so only run agents you trust.
 
 ---

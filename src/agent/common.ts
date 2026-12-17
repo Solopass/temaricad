@@ -1,0 +1,227 @@
+// Shared helpers for the Agent Bridge tools: argument checks, lookups, summaries.
+import type { CadDocument, Entity, Id, Layer } from "../kernel/types";
+import type { Vec2 } from "../kernel/vec";
+import { entityBBox, unionBox } from "../kernel/prims";
+import { canSelect } from "../state/selection";
+import { editingSymbol } from "../state/symbolEditOps";
+import { useDocumentStore } from "../state/useDocumentStore";
+import { useToolStore } from "../state/useToolStore";
+
+export interface AgentHost {
+  /** PNG of the drawing, longest side at most maxPx (needs a canvas: the app provides it). */
+  renderPng?(maxPx: number): Promise<{ png: Uint8Array; bbox: { minX: number; minY: number; maxX: number; maxY: number } | null }>;
+  /** Ask the user to allow a destructive action. */
+  confirm(message: string): Promise<boolean>;
+  zoomFit(): void;
+}
+
+/** A refusal or bad argument: the message goes back to the model as the tool's error. */
+export class AgentToolError extends Error {}
+
+export const fail = (msg: string): never => {
+  throw new AgentToolError(msg);
+};
+export const store = () => useDocumentStore.getState();
+export const DEG = Math.PI / 180;
+export const MAX_COORD = 1e7;
+export const round = (v: number) => Math.round(v * 1000) / 1000;
+export const rp = (p: Vec2) => ({ x: round(p.x), y: round(p.y) });
+
+// ---------------------------------------------------------------- argument checks
+
+export type Args = Record<string, unknown>;
+
+export function obj(v: unknown, what: string): Args {
+  if (!v || typeof v !== "object" || Array.isArray(v)) fail(`${what} must be an object`);
+  return v as Args;
+}
+export function numArg(a: Args, k: string, opts: { req?: boolean; min?: number; pos?: boolean; def?: number } = {}): number {
+  const v = a[k];
+  if (v === undefined || v === null) {
+    if (opts.req) fail(`missing number '${k}'`);
+    return opts.def ?? 0;
+  }
+  if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > MAX_COORD) fail(`'${k}' must be a finite number (got ${JSON.stringify(v)})`);
+  const n = v as number;
+  if (opts.pos && n <= 0) fail(`'${k}' must be greater than 0`);
+  if (opts.min !== undefined && n < opts.min) fail(`'${k}' must be at least ${opts.min}`);
+  return n;
+}
+export function pointArg(a: Args, k: string, req = true): Vec2 | undefined {
+  const v = a[k];
+  if (v === undefined) return req ? fail(`missing point '${k}' {x, y}`) : undefined;
+  const p = obj(v, `'${k}'`);
+  return { x: numArg(p, "x", { req: true }), y: numArg(p, "y", { req: true }) };
+}
+export function pointsArg(a: Args, k: string, min: number): Vec2[] {
+  const v = a[k];
+  if (!Array.isArray(v) || v.length < min || v.length > 10000) fail(`'${k}' must be an array of at least ${min} points {x, y}`);
+  return (v as unknown[]).map((p, i) => {
+    const o = obj(p, `${k}[${i}]`);
+    return { x: numArg(o, "x", { req: true }), y: numArg(o, "y", { req: true }) };
+  });
+}
+export function idsArg(a: Args): Id[] {
+  const v = a.ids;
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string") || v.length > 5000) fail("'ids' must be an array of entity id strings");
+  return [...new Set(v as string[])];
+}
+export function onlyKeys(a: Args, allowed: string[], what: string) {
+  for (const k of Object.keys(a)) if (!allowed.includes(k)) fail(`${what}: unknown field '${k}'`);
+}
+
+export type Handler = (a: Args, host: AgentHost) => unknown | Promise<unknown>;
+
+// ---------------------------------------------------------------- helpers
+
+export function guardEditable(doc: CadDocument) {
+  if (editingSymbol(doc)) fail("The user is editing a symbol right now; try again after they close it.");
+}
+
+export const layerScaleOf = (doc: CadDocument, id: Id) => doc.layers.find((l) => l.id === id)?.scale || 1;
+export const defaultTextPaperMm = () => useToolStore.getState().settings.textHeight || 3;
+
+export function findLayer(doc: CadDocument, ref: string): Layer | undefined {
+  return doc.layers.find((l) => l.id === ref) ?? doc.layers.find((l) => l.name.toLowerCase() === ref.toLowerCase());
+}
+
+/** Entities the agent may change: by id, existing, and selectable (not locked, layer visible and unlocked). */
+export function editable(doc: CadDocument, ids: Id[]): Entity[] {
+  const byId = new Map(doc.entities.map((e) => [e.id, e]));
+  const out: Entity[] = [];
+  const missing: Id[] = [];
+  const locked: Id[] = [];
+  for (const id of ids) {
+    const e = byId.get(id);
+    if (!e) missing.push(id);
+    else if (!canSelect(doc, e) || e.bufferOf) locked.push(id);
+    else out.push(e);
+  }
+  if (missing.length) fail(`No entity with id ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? " ..." : ""}`);
+  if (locked.length) fail(`Locked or on a hidden/locked layer, so not editable: ${locked.slice(0, 10).join(", ")}`);
+  return out;
+}
+
+export function bboxOf(ents: Entity[]) {
+  const ctx = store().index.ctx;
+  let box = null;
+  for (const e of ents) {
+    const b = entityBBox(e, ctx);
+    if (b && Number.isFinite(b.minX)) box = box ? unionBox(box, b) : b;
+  }
+  return box;
+}
+
+/** Short, model-friendly description of an entity. */
+export function summarize(e: Entity, doc: CadDocument): Record<string, unknown> {
+  const layer = doc.layers.find((l) => l.id === e.layerId)?.name ?? e.layerId;
+  const base: Record<string, unknown> = { id: e.id, kind: e.kind, layer };
+  if (e.locked) base.locked = true;
+  switch (e.kind) {
+    case "line":
+      return { ...base, a: rp(e.a), b: rp(e.b) };
+    case "polyline":
+      return { ...base, closed: e.closed, points: e.points.slice(0, 50).map(rp), ...(e.points.length > 50 ? { morePoints: e.points.length - 50 } : {}) };
+    case "polygon":
+      return { ...base, points: e.points.slice(0, 50).map(rp) };
+    case "rect":
+      return { ...base, center: rp(e.center), width: round(e.width), height: round(e.height), rotation: round(e.rotation / DEG) };
+    case "circle":
+      return { ...base, center: rp(e.center), r: round(e.r) };
+    case "arc":
+      return { ...base, center: rp(e.center), r: round(e.r), startDeg: round(e.start / DEG), endDeg: round(e.end / DEG) };
+    case "ellipse":
+      return { ...base, center: rp(e.center), rx: round(e.rx), ry: round(e.ry), rotation: round(e.rotation / DEG) };
+    case "text":
+      return { ...base, position: rp(e.position), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
+    default: {
+      const b = entityBBox(e, store().index.ctx);
+      return b ? { ...base, bbox: { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } } : base;
+    }
+  }
+}
+
+export const SHAPE_FIELDS: Record<string, string[]> = {
+  line: ["a", "b"],
+  polyline: ["points", "closed"],
+  rect: ["center", "width", "height", "rotation", "cornerRadius"],
+  circle: ["center", "r"],
+  arc: ["center", "r", "startDeg", "endDeg"],
+  ellipse: ["center", "rx", "ry", "rotation"],
+  polygon: ["points"],
+  text: ["position", "text", "size", "height", "rotation", "align"],
+};
+
+/** Geometry of one add_shapes item (no id, layer or style yet). */
+export function buildShape(raw: unknown, i: number, layerScale: number): Record<string, unknown> {
+  const s = obj(raw, `shapes[${i}]`);
+  const kind = s.kind;
+  if (typeof kind !== "string" || !SHAPE_FIELDS[kind]) fail(`shapes[${i}].kind must be one of ${Object.keys(SHAPE_FIELDS).join(", ")}`);
+  const k = kind as string;
+  onlyKeys(s, ["kind", ...SHAPE_FIELDS[k]], `shapes[${i}] (${k})`);
+  try {
+    switch (k) {
+      case "line": {
+        const a = pointArg(s, "a")!;
+        const b = pointArg(s, "b")!;
+        if (a.x === b.x && a.y === b.y) fail("a and b are the same point");
+        return { kind: "line", a, b };
+      }
+      case "polyline":
+        if (s.closed !== undefined && typeof s.closed !== "boolean") fail("'closed' must be true or false");
+        return { kind: "polyline", points: pointsArg(s, "points", 2), closed: s.closed === true };
+      case "polygon":
+        return { kind: "polygon", points: pointsArg(s, "points", 3) };
+      case "rect":
+        return {
+          kind: "rect",
+          center: pointArg(s, "center"),
+          width: numArg(s, "width", { req: true, pos: true }),
+          height: numArg(s, "height", { req: true, pos: true }),
+          rotation: numArg(s, "rotation") * DEG,
+          cornerRadius: numArg(s, "cornerRadius", { min: 0 }),
+        };
+      case "circle":
+        return { kind: "circle", center: pointArg(s, "center"), r: numArg(s, "r", { req: true, pos: true }) };
+      case "arc":
+        return {
+          kind: "arc",
+          center: pointArg(s, "center"),
+          r: numArg(s, "r", { req: true, pos: true }),
+          start: numArg(s, "startDeg", { req: true }) * DEG,
+          end: numArg(s, "endDeg", { req: true }) * DEG,
+        };
+      case "ellipse":
+        return {
+          kind: "ellipse",
+          center: pointArg(s, "center"),
+          rx: numArg(s, "rx", { req: true, pos: true }),
+          ry: numArg(s, "ry", { req: true, pos: true }),
+          rotation: numArg(s, "rotation") * DEG,
+        };
+      default: {
+        if (s.size === undefined && s.height === undefined)
+          fail(`missing 'size' (letter height in mm; the app's usual size on this layer is ${round(defaultTextPaperMm() * layerScale)} mm)`);
+        if (typeof s.text !== "string" || !s.text.trim() || s.text.length > 2000) fail("'text' must be a non-empty string (max 2000 characters)");
+        const align = s.align ?? "left";
+        if (align !== "left" && align !== "center" && align !== "right") fail("'align' must be left, center or right");
+        return {
+          kind: "text",
+          position: pointArg(s, "position"),
+          text: s.text,
+          // Entities store paper mm (× layer scale in the model); the agent works in model mm.
+          // `height` is accepted as another name for `size`. No silent default: at an architectural
+          // layer scale the app's usual text is ~144 mm, far too big for a small part.
+          height: numArg(s, s.size === undefined && s.height !== undefined ? "height" : "size", { req: true, pos: true }) / layerScale,
+          rotation: numArg(s, "rotation") * DEG,
+          align,
+        };
+      }
+    }
+  } catch (e) {
+    if (e instanceof AgentToolError) fail(`shapes[${i}] (${k}): ${e.message}`);
+    throw e;
+  }
+  return fail("unreachable");
+}
+

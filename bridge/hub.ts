@@ -7,7 +7,8 @@ import { AGENT_TOOLS } from "../src/agent/toolDefs";
 
 export const DEFAULT_ORIGINS = ["http://127.0.0.1:5183", "http://localhost:5183", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 const PATH = "/temaricad";
-const MAX_MESSAGE = 1_000_000;
+/** Files travel base64 in messages: allow a 20 MB drawing plus overhead. */
+const MAX_MESSAGE = 64 * 1024 * 1024;
 
 export interface HubOptions {
   port: number;
@@ -36,7 +37,8 @@ export interface Hub {
   stop(): void;
 }
 
-const DESTRUCTIVE = new Set(AGENT_TOOLS.filter((t) => t.destructive).map((t) => t.name));
+/** Calls that may wait on the user's Allow/Deny (delete, overwrite, discard unsaved work). */
+const DESTRUCTIVE = new Set(AGENT_TOOLS.filter((t) => t.destructive || t.file === "read" || t.file === "write" || t.name === "new_drawing").map((t) => t.name));
 
 export function startHub(opts: HubOptions): Hub {
   const origins = new Set(opts.origins ?? DEFAULT_ORIGINS);

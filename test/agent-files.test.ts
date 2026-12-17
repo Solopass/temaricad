@@ -1,0 +1,198 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
+import { runAgentTool, type AgentHost } from "../src/agent/tools";
+import { fromBase64, toBase64 } from "../src/agent/fileTools";
+import { agentFileExists, listAgentFiles, readAgentFile, resolveInAgentDir, writeAgentFile } from "../bridge/files";
+import { routeCall } from "../bridge/route";
+import { parseDocument } from "../src/io/nativeJson";
+
+const store = () => useDocumentStore.getState();
+let answer = true;
+let asked: string[] = [];
+const host: AgentHost = {
+  confirm: async (m) => {
+    asked.push(m);
+    return answer;
+  },
+  zoomFit: () => {},
+  renderPng: async () => ({ png: new Uint8Array([137, 80, 78, 71]), bbox: { minX: 0, minY: 0, maxX: 1, maxY: 1 } }),
+};
+const run = (name: string, args: unknown = {}) => runAgentTool(name, args, host) as Promise<any>;
+const text = (b64: string) => new TextDecoder().decode(fromBase64(b64));
+
+beforeEach(() => {
+  store().load(newDocument());
+  answer = true;
+  asked = [];
+});
+
+const drawPlate = () => run("add_shapes", { shapes: [{ kind: "rect", center: { x: 0, y: 0 }, width: 100, height: 60 }, { kind: "circle", center: { x: 0, y: 0 }, r: 10 }] });
+
+describe("file tools, app side", () => {
+  test("save returns the .tcad bytes and marks the drawing saved; open loads them back", async () => {
+    await drawPlate();
+    expect(store().isDirty()).toBe(true);
+    const saved = await run("save_drawing", { path: "plate.tcad" });
+    expect(store().isDirty()).toBe(true); // not on disk yet
+    await run("_mark_saved", { token: saved.__saved });
+    expect(store().isDirty()).toBe(false);
+    expect(store().fileName).toBe("plate.tcad");
+    const tcad = text(saved.__file.base64);
+    expect(parseDocument(tcad).doc.entities.length).toBe(2);
+    store().load(newDocument());
+    const opened = await run("open_drawing", { path: "plate.tcad", _file: { base64: saved.__file.base64 } });
+    expect(opened.entities).toBe(2);
+    expect(asked.length).toBe(0); // the empty new drawing had nothing to lose
+  });
+
+  test("an edit made while the file was being written stays unsaved", async () => {
+    await drawPlate();
+    const saved = await run("save_drawing", { path: "plate.tcad" });
+    await run("add_shapes", { shapes: [{ kind: "circle", center: { x: 30, y: 0 }, r: 3 }] });
+    await run("_mark_saved", { token: saved.__saved });
+    expect(store().isDirty()).toBe(true);
+    store().undo();
+    expect(store().isDirty()).toBe(false);
+  });
+
+  test("open and new ask before discarding unsaved work; deny keeps the drawing", async () => {
+    await drawPlate();
+    answer = false;
+    await expect(run("new_drawing")).rejects.toThrow(/kept the current drawing/);
+    expect(store().doc.entities.length).toBe(2);
+    expect(asked[0]).toMatch(/unsaved changes/);
+    answer = true;
+    await run("new_drawing");
+    expect(store().doc.entities.length).toBe(0);
+  });
+
+  test("save asks before overwriting an existing file", async () => {
+    await drawPlate();
+    answer = false;
+    await expect(run("save_drawing", { path: "plate.tcad", _overwrite: true })).rejects.toThrow(/did not allow overwriting/);
+    expect(asked[0]).toMatch(/overwrite the existing file "plate.tcad"/);
+  });
+
+  test("export dxf, svg, pdf and png", async () => {
+    await drawPlate();
+    expect(text((await run("export", { path: "p.dxf", format: "dxf" })).__file.base64)).toContain("SECTION");
+    expect(text((await run("export", { path: "p.svg", format: "svg" })).__file.base64)).toContain("<svg");
+    const pdf = await run("export", { path: "p.pdf", format: "pdf", paper: "a4" });
+    expect(text(pdf.__file.base64).startsWith("%PDF")).toBe(true);
+    expect(pdf.pages).toBe(1);
+    const png = await run("export", { path: "p.png", format: "png" });
+    expect(Array.from(fromBase64(png.__file.base64))).toEqual([137, 80, 78, 71]);
+    await expect(run("export", { path: "p.pdf", format: "dxf" })).rejects.toThrow(/must end in .dxf/);
+    await expect(run("export", { path: "p.dxf", format: "dxf", paper: "a4" })).rejects.toThrow(/only for pdf/);
+  });
+
+  test("export refuses an empty drawing; view_drawing returns a picture", async () => {
+    await expect(run("export", { path: "p.dxf", format: "dxf" })).rejects.toThrow(/empty/);
+    await drawPlate();
+    const v = await run("view_drawing", { maxSize: 512 });
+    expect(v.__image.mimeType).toBe("image/png");
+    expect(v.entities).toBe(2);
+  });
+
+  test("base64 round trip handles large binary data", () => {
+    const big = new Uint8Array(200_000).map((_, i) => i % 256);
+    expect(fromBase64(toBase64(big))).toEqual(big);
+  });
+});
+
+describe("agent folder (bridge)", () => {
+  const root = mkdtempSync(join(tmpdir(), "tcad-agent-"));
+  const outside = mkdtempSync(join(tmpdir(), "tcad-outside-"));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  test("refuses absolute paths, '..', wrong types and odd names", () => {
+    expect(() => resolveInAgentDir(root, "C:/Windows/win.ini")).toThrow(/absolute/);
+    expect(() => resolveInAgentDir(root, "/etc/passwd.tcad")).toThrow(/absolute/);
+    expect(() => resolveInAgentDir(root, "../escape.tcad")).toThrow(/'\.\.'/);
+    expect(() => resolveInAgentDir(root, "a/../../escape.tcad")).toThrow(/'\.\.'/);
+    expect(() => resolveInAgentDir(root, "notes.txt")).toThrow(/Only/);
+    expect(() => resolveInAgentDir(root, "bad|name.tcad")).toThrow(/characters/);
+    expect(resolveInAgentDir(root, "sub/part.tcad")).toBe(join(root, "sub", "part.tcad"));
+  });
+
+  test("refuses a link that leads outside", () => {
+    try {
+      symlinkSync(outside, join(root, "link"), "junction");
+    } catch {
+      return; // no permission to make links here: nothing to test
+    }
+    expect(() => resolveInAgentDir(root, "link/x.tcad")).toThrow(/outside/);
+  });
+
+  test("write, exists, read and list", () => {
+    const full = writeAgentFile(root, "parts/plate.tcad", new TextEncoder().encode("{}"));
+    expect(readFileSync(full, "utf8")).toBe("{}");
+    expect(agentFileExists(root, "parts/plate.tcad")).toBe(true);
+    expect(readAgentFile(root, "parts/plate.tcad").name).toBe("parts/plate.tcad");
+    writeFileSync(join(root, "ignore.txt"), "x");
+    expect(listAgentFiles(root).files.map((f) => f.path)).toEqual(["parts/plate.tcad"]);
+    expect(() => readAgentFile(root, "missing.tcad")).toThrow(/No file/);
+    mkdirSync(join(root, "dir.tcad"));
+    expect(() => agentFileExists(root, "dir.tcad")).toThrow(/folder/);
+  });
+
+  test("routeCall strips the model's _args, passes _overwrite, writes the returned file, forwards images", async () => {
+    const calls: { name: string; args: any }[] = [];
+    const hub = {
+      call: async (name: string, args: any) => {
+        calls.push({ name, args });
+        if (name === "save_drawing") return { saved: args.path, __file: { base64: toBase64(new TextEncoder().encode("drawing")) }, __saved: "t1" };
+        if (name === "open_drawing") return { opened: args.path };
+        if (name === "view_drawing") return { shows: "x", __image: { base64: "AAAA", mimeType: "image/png" } };
+        return { ok: true };
+      },
+    };
+    const r1 = await routeCall(hub, root, "save_drawing", { path: "r.tcad", _overwrite: false });
+    expect(calls[0].args._overwrite).toBe(false); // ours (file did not exist), not the model's
+    expect(readFileSync(join(root, "r.tcad"), "utf8")).toBe("drawing");
+    expect(JSON.parse(r1.text).file).toBe(join(root, "r.tcad"));
+    await routeCall(hub, root, "save_drawing", { path: "r.tcad" });
+    expect(calls[2].args._overwrite).toBe(true);
+    await routeCall(hub, root, "open_drawing", { path: "r.tcad", _file: { base64: "evil" } });
+    expect(text(calls[4].args._file.base64)).toBe("drawing");
+    expect(calls.map((c) => c.name)).toEqual(["save_drawing", "_mark_saved", "save_drawing", "_mark_saved", "open_drawing"]);
+    expect(calls[1].args).toEqual({ token: "t1" });
+    const img = await routeCall(hub, root, "view_drawing", {});
+    expect(img.image).toEqual({ data: "AAAA", mimeType: "image/png" });
+    expect(JSON.parse((await routeCall(hub, root, "list_files", {})).text).files.length).toBeGreaterThan(0);
+    await expect(routeCall(hub, root, "open_drawing", { path: "../x.tcad" })).rejects.toThrow(/'\.\.'/);
+    await expect(routeCall(hub, root, "_mark_saved", { token: "t1" })).rejects.toThrow(/Unknown tool/);
+    await expect(routeCall(hub, root, "export", { path: "x.exe", format: "exe" })).rejects.toThrow(/format/);
+  });
+
+  test("a save whose mark step fails still reports the written file", async () => {
+    const hub = {
+      call: async (name: string) => {
+        if (name === "_mark_saved") throw new Error("Unknown tool '_mark_saved'");
+        return { __file: { base64: "AAAA" }, __saved: "t5" };
+      },
+    };
+    const r = JSON.parse((await routeCall(hub, root, "save_drawing", { path: "marked.tcad" })).text);
+    expect(r.file).toBe(join(root, "marked.tcad"));
+    expect(r.note).toMatch(/still shows unsaved changes/);
+  });
+
+  test("a failed write never tells the app the drawing is saved", async () => {
+    const names: string[] = [];
+    const hub = {
+      call: async (name: string) => {
+        names.push(name);
+        mkdirSync(join(root, "blocked.tcad", "x"), { recursive: true }); // the write will now fail
+        return { __file: { base64: "AAAA" }, __saved: "t9" };
+      },
+    };
+    await expect(routeCall(hub, root, "save_drawing", { path: "blocked.tcad" })).rejects.toThrow();
+    expect(names).toEqual(["save_drawing"]);
+  });
+});
