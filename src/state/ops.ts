@@ -280,8 +280,9 @@ export function editPatch(doc: CadDocument, label: string, r: { replace: Entity[
     if (before) ops.push({ op: "replace", before, after });
   }
   ops.push(...removePatch(doc, label, r.remove).ops);
-  // Adds go after removals have shrunk the list.
-  const n = doc.entities.length - r.remove.filter((id) => byId.has(id)).length;
+  // Adds go after removals have shrunk the list (count the emitted removes, so duplicate ids can't shift indices).
+  const removedCount = ops.filter((o) => o.op === "remove").length;
+  const n = doc.entities.length - removedCount;
   r.add.forEach((entity, k) => ops.push({ op: "add", entity, index: n + k }));
   return { label, ops };
 }

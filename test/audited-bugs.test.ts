@@ -171,8 +171,11 @@ describe("CLI --tags and live batch PNG", () => {
       writeFileSync(bridge, JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token: "t", pid: process.pid }));
       const r = await runLive(["batch", "--live", "--bridge", bridge], { stdin: () => JSON.stringify({ command: "render", args: { as: "png" } }) });
       const env = JSON.parse(r.stdout);
-      expect(env.data.results[0]).toMatchObject({ ok: false, command: "render" });
-      expect(env.data.results[0].error.code).toBe("bad_args");
+      // The outer envelope reports the failure too, so scripts that only read ok / the exit code notice it.
+      expect(env).toMatchObject({ ok: false, command: "batch", error: { code: "batch_failed" } });
+      expect(r.code).toBe(1);
+      expect(env.error.details.results[0]).toMatchObject({ ok: false, command: "render" });
+      expect(env.error.details.results[0].error.code).toBe("bad_args");
     } finally {
       server.stop(true);
     }

@@ -21,7 +21,8 @@ export async function startTauriBridge(): Promise<(() => void) | undefined> {
     } catch (e) {
       envelope = { ok: false, command: req.command ?? "batch", error: { code: "internal", message: `Unexpected error: ${(e as Error).message}` } };
     }
-    void invoke("tcad_respond", { id: req.id, envelope });
+    // The backend can refuse during shutdown; nothing is left to do about it.
+    invoke("tcad_respond", { id: req.id, envelope }).catch(() => {});
   });
   if (!(await hello())) {
     un();

@@ -185,7 +185,7 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
       const c = Math.cos(m.angle);
       const s = Math.sin(m.angle);
       const step = LINE_HEIGHT * m.height;
-      const ops = [`${n(r)} ${n(g)} ${n(bl)} rg`];
+      const ops = m.clip ? ["q", `${n(X(m.clip[0]))} ${n(Y(m.clip[1]))} ${n(X(m.clip[0] + m.clip[2]) - X(m.clip[0]))} ${n(Y(m.clip[1] + m.clip[3]) - Y(m.clip[1]))} re W n`, `${n(r)} ${n(g)} ${n(bl)} rg`] : [`${n(r)} ${n(g)} ${n(bl)} rg`];
       textLines(m.str).forEach((line, i) => {
         const w = textWidth(line, size);
         const shift = m.align === "left" ? 0 : m.align === "center" ? -w / 2 : -w;
@@ -193,6 +193,7 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
         const py = m.pos.y - c * step * i;
         ops.push(`BT /F1 ${n(size)} Tf ${n(c)} ${n(s)} ${n(-s)} ${n(c)} ${n(X(px))} ${n(Y(py))} Tm ${n(shift)} 0 Td ${pdfString(line)} Tj ET`);
       });
+      if (m.clip) ops.push("Q");
       return ops;
     }
   }

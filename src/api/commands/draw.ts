@@ -308,7 +308,8 @@ register({
     if (typeof pattern !== "string" || !patternById(pattern)) throw new CommandError("bad_args", `Unknown hatch pattern "${String(pattern)}".`, { argument: "pattern" });
     if (a.scale !== undefined && !(typeof a.scale === "number" && Number.isFinite(a.scale) && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
     const layers = new Map(s.doc.layers.map((l) => [l.id, l]));
-    const visible = s.doc.entities.filter((e) => e.kind !== "dimension" && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
+    const editing = new Set(s.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
+    const visible = s.doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
     const rings = findEnclosedRegionWithHoles(pointArg(a.at, s.doc.units, "at"), visible, s.index.ctx);
     if (!rings) throw new CommandError("no_result", "That point is not inside a closed region. Close the gaps in the boundary or pick another point.", { argument: "at" });
     const [outer, ...holes] = rings;
@@ -335,7 +336,7 @@ draw(
 draw(
   "draw.guide",
   "An infinite construction line through `point`, along `angle` (degrees, 0 = +x) or towards `to`. Use `horizontal` or `vertical` as shortcuts.",
-  { point: POINT, angle: { type: "number", description: "Degrees." }, to: POINT, horizontal: { type: "boolean" }, vertical: { type: "boolean" } },
+  { point: POINT, angle: { description: "Degrees (a number or a string like \"45°\")." }, to: POINT, horizontal: { type: "boolean" }, vertical: { type: "boolean" } },
   ["point"],
   (s, a, b) => {
     const point = pointArg(a.point, units(s), "point");

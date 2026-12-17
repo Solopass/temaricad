@@ -4,6 +4,7 @@ import type { Layout, PaperViewport } from "../kernel/types";
 import type { CadDocument } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import type { PrimContext } from "../kernel/prims";
+import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
 import { buildDisplayList, type DisplayList, type Mark } from "./plot";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
@@ -127,7 +128,11 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
       if (inside(p)) out.push({ ...m, p });
     } else {
       const pos = toPaper(vp, m.pos);
-      if (inside(pos)) out.push({ ...m, pos, height: m.height / vp.scale });
+      const height = m.height / vp.scale;
+      // Keep text whose body reaches into the viewport even when its anchor is outside; the exporters cut it to `clip`.
+      const reach = Math.max(textWidth(m.str, height), textLines(m.str).length * LINE_HEIGHT * height) + height;
+      if (pos.x + reach < r.minX || pos.x - reach > r.maxX || pos.y + reach < r.minY || pos.y - reach > r.maxY) continue;
+      out.push({ ...m, pos, height, clip: [vp.x, vp.y, vp.w, vp.h] });
     }
   }
   return out;

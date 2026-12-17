@@ -401,6 +401,7 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       env = await bridgeExec(info, { batch });
       if (env.ok && rasters.size) {
         const results = (env.data as { results: Envelope[] }).results;
+        let rasterFailed = -1;
         for (const [i, r] of rasters) {
           const res = results[i];
           if (res?.ok) {
@@ -409,8 +410,14 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
             } catch (e) {
               if (!(e instanceof CommandError)) throw e;
               results[i] = { ok: false, command: r.cmd, error: { code: e.code, message: e.message, ...(e.details === undefined ? {} : { details: e.details }) } };
+              if (rasterFailed < 0) rasterFailed = i;
             }
           } else if (res) results[i] = { ...res, command: r.cmd } as Envelope;
+        }
+        // A step whose PNG could not be made is a failed batch, not an ok one with a buried failure.
+        if (rasterFailed >= 0) {
+          const bad = results[rasterFailed] as Extract<Envelope, { ok: false }>;
+          env = { ok: false, command: "batch", error: { code: "batch_failed", message: `Step ${rasterFailed + 1} (${bad.command}) failed: ${bad.error.message.replace(/\.$/, "")}.`, details: { index: rasterFailed, command: bad.command, error: bad.error, results } } };
         }
       }
     } else {

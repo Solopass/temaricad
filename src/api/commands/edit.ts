@@ -381,8 +381,9 @@ register({
     if (typeof a.hingeFlip === "boolean") {
       for (const op of patch.ops) {
         if (op.op === "replace" && op.after.kind === "wall") {
-          const ops = op.after.openings ?? [];
-          op.after = { ...op.after, openings: ops.map((o, i) => (i === ops.length - 1 ? { ...o, hingeFlip: a.hingeFlip as boolean } : o)) };
+          // The new opening is the one the replace added, wherever it sits along the wall.
+          const known = op.before.kind === "wall" ? new Set((op.before.openings ?? []).map((o) => o.id)) : new Set<string>();
+          op.after = { ...op.after, openings: (op.after.openings ?? []).map((o) => (known.has(o.id) ? o : { ...o, hingeFlip: a.hingeFlip as boolean })) };
         }
       }
     }

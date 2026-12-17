@@ -57,6 +57,7 @@ function readOverrides(raw: unknown): PaperViewport["layerOverrides"] {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const out: NonNullable<PaperViewport["layerOverrides"]> = {};
   for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (id === "__proto__" || id === "constructor" || id === "prototype") continue;
     if (!v || typeof v !== "object") continue;
     const o = v as Record<string, unknown>;
     const frozen = o.frozen === true;
@@ -158,7 +159,8 @@ export function entityOk(e: Entity): boolean {
       return isPt(e.a) && isPt(e.b) && isPos(e.thickness) && JUSTIFY.has(e.justify);
     case "polyline":
       def("closed", false);
-      if (e.bulges !== undefined && !(Array.isArray(e.bulges) && e.bulges.every(isNum))) delete any.bulges;
+      // bulges[i] is segment i: n-1 entries for an open polyline, n for a closed one (a missing tail reads as 0).
+      if (e.bulges !== undefined && !(Array.isArray(e.bulges) && e.bulges.every(isNum) && Array.isArray(e.points) && (e.bulges.length === e.points.length || e.bulges.length === e.points.length - 1))) delete any.bulges;
       if (e.holes !== undefined && !(Array.isArray(e.holes) && e.closed && e.holes.every((h) => isPts(h, 3)))) delete any.holes;
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":
@@ -167,8 +169,8 @@ export function entityOk(e: Entity): boolean {
       def("closed", false);
       if (e.degree !== undefined && !(typeof e.degree === "number" && Number.isInteger(e.degree) && e.degree >= 1)) delete any.degree;
       if (e.knots !== undefined && !(Array.isArray(e.knots) && e.knots.every(isNum))) delete any.knots;
-      if (e.weights !== undefined && !(Array.isArray(e.weights) && e.weights.every(isPos))) delete any.weights;
-      return typeof e.closed === "boolean" && isPts(e.points, 2) && (e.mode === "bspline" || e.mode === "interpolated");
+      if (e.weights !== undefined && !(Array.isArray(e.weights) && e.weights.every(isPos) && Array.isArray(e.points) && e.weights.length === e.points.length)) delete any.weights;
+      return typeof e.closed === "boolean" && isPts(e.points, e.closed ? 3 : 2) && (e.mode === "bspline" || e.mode === "interpolated");
     case "rect":
       def("rotation", 0);
       def("cornerRadius", 0);

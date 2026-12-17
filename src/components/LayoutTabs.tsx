@@ -1,6 +1,6 @@
 // Tabs along the bottom of the drawing: Model, then one tab per paper layout.
 import { useEffect, useState } from "react";
-import type { Layout } from "../kernel/types";
+import type { Id, Layout } from "../kernel/types";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { addLayout, removeLayout, updateLayout, useLayoutStore } from "../state/layouts";
 import { addViewport, deleteViewport } from "../state/viewportEdit";
@@ -111,8 +111,9 @@ function Tab({ on, children, onClick, onDoubleClick }: { on: boolean; children: 
 /** Each viewport's scale, as model millimetres per paper millimetre. */
 function ViewportScales({ layout, onClose }: { layout: Layout; onClose(): void }) {
   useEscape(onClose);
-  const [scales, setScales] = useState(layout.viewports.map((v) => String(v.scale)));
-  const [locks, setLocks] = useState(layout.viewports.map((v) => !!v.locked));
+  // Keyed by viewport id: a viewport added or deleted while this is open must not shift anyone else's edit.
+  const [scales, setScales] = useState<Record<Id, string>>(() => Object.fromEntries(layout.viewports.map((v) => [v.id, String(v.scale)])));
+  const [locks, setLocks] = useState<Record<Id, boolean>>(() => Object.fromEntries(layout.viewports.map((v) => [v.id, !!v.locked])));
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-24" onPointerDown={onClose}>
       <div role="dialog" aria-modal="true" aria-label="Viewports" className="mac-frame flex w-[320px] flex-col gap-2 p-3" onPointerDown={(e) => e.stopPropagation()}>
@@ -122,10 +123,10 @@ function ViewportScales({ layout, onClose }: { layout: Layout; onClose(): void }
           <div key={vp.id} className="flex items-center justify-between gap-2 text-[12px]">
             <span>Viewport {i + 1}</span>
             <label className="flex items-center gap-1">
-              <input type="checkbox" checked={locks[i]} onChange={(e) => setLocks(locks.map((v, j) => (j === i ? e.target.checked : v)))} />
+              <input type="checkbox" checked={locks[vp.id] ?? !!vp.locked} onChange={(e) => setLocks({ ...locks, [vp.id]: e.target.checked })} />
               Lock
             </label>
-            <input className="mac-field w-[72px]" value={scales[i]} onChange={(e) => setScales(scales.map((s, j) => (j === i ? e.target.value : s)))} />
+            <input className="mac-field w-[72px]" value={scales[vp.id] ?? String(vp.scale)} onChange={(e) => setScales({ ...scales, [vp.id]: e.target.value })} />
           </div>
         ))}
         <div className="flex justify-end gap-2">
@@ -137,10 +138,10 @@ function ViewportScales({ layout, onClose }: { layout: Layout; onClose(): void }
             onClick={() => {
               updateLayout({
                 ...layout,
-                viewports: layout.viewports.map((vp, i) => ({
+                viewports: layout.viewports.map((vp) => ({
                   ...vp,
-                  scale: parseViewportScale(scales[i], vp.scale),
-                  locked: locks[i] || undefined,
+                  scale: parseViewportScale(scales[vp.id] ?? String(vp.scale), vp.scale),
+                  locked: (locks[vp.id] ?? !!vp.locked) || undefined,
                 })),
               });
               onClose();

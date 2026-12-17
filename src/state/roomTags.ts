@@ -14,7 +14,8 @@ export const isRoomTag = (e: Entity): e is TextEntity & { room: RoomTag } => e.k
 /** Net area (mm²) of the closed region around `seed`, or undefined when it is not enclosed. */
 export function roomArea(seed: Vec2, doc: Pick<CadDocument, "entities" | "layers">, ctx?: PrimContext): number | undefined {
   const layers = new Map(doc.layers.map((l) => [l.id, l]));
-  const visible = doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
+  const editing = new Set(doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
+  const visible = doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
   const rings = findEnclosedRegionWithHoles(seed, visible, ctx);
   if (!rings) return undefined;
   const [outer, ...holes] = rings;
