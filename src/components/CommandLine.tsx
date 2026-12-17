@@ -100,7 +100,9 @@ export function CommandLine() {
       // A string-typed property (also a nullable one, like style's color) keeps what was typed, even when it reads as a number or boolean.
       const t = props[k]?.type;
       const takesString = t === "string" || (Array.isArray(t) && t.includes("string"));
-      if (takesString && v !== null && typeof v !== "string") args[k] = raw[k] ?? String(v);
+      // A typed null only clears a property that accepts null; elsewhere it is the text "null".
+      const allowsNull = Array.isArray(t) && t.includes("null");
+      if (takesString && typeof v !== "string" && !(v === null && allowsNull)) args[k] = raw[k] ?? String(v);
     }
     const res = execute(storeSession, call.name, args);
     if (!res.ok) {

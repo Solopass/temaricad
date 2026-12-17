@@ -5,7 +5,7 @@ import { patternById } from "../../kernel/hatch";
 import { translation, type Transform2D } from "../../kernel/transform";
 import { addPatch, removePatch, replacePatch } from "../../state/ops";
 import { copyEntities, MAX_ARRAY } from "../../state/arrange";
-import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, pointArg, register } from "../registry";
+import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, pointArg, register, rejectEditingInstance } from "../registry";
 import type { SessionLike } from "../session";
 
 const IDS = { description: "An entity id or a list of ids." };
@@ -83,6 +83,7 @@ register({
     // Unlocking has to reach entities that are locked, so look them up directly.
     const want = a.locked !== false;
     const ents = idsArg(a.ids, "ids").map((id) => entityById(s, id));
+    rejectEditingInstance(s, ents);
     const onLockedLayer = ents.filter((e) => {
       const l = s.doc.layers.find((x) => x.id === e.layerId);
       return !!l && !!(l.locked || l.frozen);
