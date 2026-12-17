@@ -162,6 +162,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   g(1, "AC1015");
   g(9, "$INSUNITS");
   g(70, imperial ? 1 : 4);
+  g(9, "$LUNITS");
+  g(70, doc.units === "architectural" ? 4 : doc.units === "engineering" ? 3 : 2); // how lengths are shown, so the units survive a round trip
   g(9, "$MEASUREMENT");
   g(70, imperial ? 0 : 1);
   g(0, "ENDSEC");
