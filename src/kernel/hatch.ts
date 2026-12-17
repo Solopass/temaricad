@@ -134,6 +134,7 @@ function familyLines(rings: Vec2[][], f: LineFamily, k: number, out: HatchResult
             s += len;
             if (s >= s1) break;
           }
+          if (out.segs.length + out.dots.length > LIMIT) return false;
         }
       }
       if (out.segs.length + out.dots.length > LIMIT) return false;
