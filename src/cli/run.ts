@@ -334,6 +334,15 @@ export function resolveName(n: string): string {
 }
 
 /** `tcad <command> --live [--args JSON] [--flag value ...]`, or `tcad batch --live` with JSON Lines on stdin. */
+/** Live PNG options, checked before anything is sent to the app: the SVG request and the rasteriser for its reply. */
+function livePng(args: Record<string, unknown>) {
+  const { width, background, as: _as, ...svgArgs } = args;
+  const w = pngWidth(width);
+  if (background !== undefined && typeof background !== "string") throw new CommandError("bad_args", '"background" must be a string.', { argument: "background" });
+  const bg = background ?? "#ffffff";
+  return { svgArgs: { ...svgArgs, background: "none" }, raster: (svg: string) => rasterize(svg, w, bg) };
+}
+
 export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {}): Promise<CliResult> {
   const { findBridge, bridgeExec, BridgeError } = await import("./live");
   const p = parseArgv(argv);
@@ -371,7 +380,28 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
           return fail("batch", "bad_args", `Line ${i + 1} is not a command: ${(e as Error).message}`, 2, { line: i + 1 });
         }
       }
+      // The app window has no PNG command: send those steps as SVG and rasterise the results here.
+      const rasters = new Map<number, { cmd: string; raster: (svg: string) => unknown }>();
+      try {
+        for (const [i, step] of batch.entries()) {
+          if (step.command !== "export.png" && !(step.command === "render" && step.args.as === "png")) continue;
+          const png = livePng(step.args);
+          rasters.set(i, { cmd: step.command, raster: png.raster });
+          batch[i] = { command: "export.svg", args: png.svgArgs };
+        }
+      } catch (e) {
+        if (!(e instanceof CommandError)) throw e;
+        return fail("batch", e.code, e.message, 2, e.details);
+      }
       env = await bridgeExec(info, { batch });
+      if (env.ok && rasters.size) {
+        const results = (env.data as { results: Envelope[] }).results;
+        for (const [i, r] of rasters) {
+          const res = results[i];
+          if (res?.ok) results[i] = { ...res, command: r.cmd, data: r.raster((res.data as { content: string }).content) } as Envelope;
+          else if (res) results[i] = { ...res, command: r.cmd } as Envelope;
+        }
+      }
     } else {
       if (rest.length) return fail(name, "bad_args", `Unexpected argument "${rest[0]}". Flags look like --name value; in live mode there is no file.`, 2);
       const args: Record<string, unknown> = { ...p.flags };
@@ -388,11 +418,10 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       const wantsPng = cmd === "export.png" || (cmd === "render" && args.as === "png");
       if (wantsPng) {
         // The app window has no PNG command: fetch its SVG and rasterise it here.
-        const { width, background, as: _as, ...svgArgs } = args;
         try {
-          const w = pngWidth(width);
-          const svgEnv = await bridgeExec(info, { command: "export.svg", args: { ...svgArgs, background: "none" } });
-          env = svgEnv.ok ? { ...svgEnv, command: cmd, data: rasterize((svgEnv.data as { content: string }).content, w, background === undefined ? "#ffffff" : String(background)) } : svgEnv;
+          const png = livePng(args);
+          const svgEnv = await bridgeExec(info, { command: "export.svg", args: png.svgArgs });
+          env = svgEnv.ok ? { ...svgEnv, command: cmd, data: png.raster((svgEnv.data as { content: string }).content) } : { ...svgEnv, command: cmd };
         } catch (e) {
           if (!(e instanceof CommandError)) throw e;
           env = { ok: false, command: cmd, error: { code: e.code, message: e.message, details: e.details } };

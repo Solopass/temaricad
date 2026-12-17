@@ -29,7 +29,9 @@ const DXF = { name: "DXF (AutoCAD R12)", extensions: ["dxf"] };
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
 /** Browser: the open drawing's own file handle (null for new, imported or restored drawings). */
-let docHandle: unknown = null;
+let docHandle: { handle: unknown; seq: number } | null = null;
+/** The handle, only while the drawing it was opened for is still the one loaded. */
+const currentHandle = () => (docHandle && docHandle.seq === store().loadSeq ? docHandle.handle : null);
 export const forgetFileHandle = () => {
   docHandle = null;
 };
@@ -131,7 +133,7 @@ export async function openDrawing() {
       const text = new TextDecoder("utf-8").decode(f.bytes);
       const r = parseDocument(text);
       store().load(r.doc, { name: f.name, path: f.path });
-      docHandle = f.handle ?? null;
+      docHandle = f.handle ? { handle: f.handle, seq: store().loadSeq } : null;
       rememberOpenFile(f.name, text);
       if (r.warnings.length) postNotice(r.warnings.join(" "), "error");
     }
@@ -148,12 +150,12 @@ async function writeDrawing(ask: boolean) {
   const savedDoc = s.doc;
   const seq = s.loadSeq;
   const text = serializeDocument(savedDoc);
-  const r = await saveFile({ suggestedName: name, filters: [DRAWING], data: text, path: s.filePath, handle: docHandle, ask });
+  const r = await saveFile({ suggestedName: name, filters: [DRAWING], data: text, path: s.filePath, handle: currentHandle(), ask });
   if (!r) return false;
   rememberOpenFile(r.name, text);
   // Another drawing was loaded while the picker was open: the file was written, but it is not that drawing's file.
   if (store().loadSeq !== seq) return true;
-  if (r.handle) docHandle = r.handle;
+  if (r.handle) docHandle = { handle: r.handle, seq };
   store().markSaved({ name: r.name, path: r.path ?? s.filePath }, savedTop);
   // Edits made while the picker was open stay dirty and keep their recovery copy.
   if (store().doc === savedDoc) void clearRecovery();
@@ -174,7 +176,7 @@ async function reported<T>(what: string, fn: () => Promise<T>): Promise<T | unde
 export const saveDrawing = async (): Promise<boolean> => {
   const s = store();
   // Ask where unless this drawing has its own file (desktop: a path; browser: a handle).
-  const ask = isTauri() ? !s.filePath : !docHandle;
+  const ask = isTauri() ? !s.filePath : !currentHandle();
   return (await reported("Save", () => writeDrawing(ask))) ?? false;
 };
 export const saveDrawingAs = async (): Promise<boolean> => (await reported("Save As", () => writeDrawing(true))) ?? false;
