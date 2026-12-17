@@ -3,6 +3,7 @@
 import { newId } from "../api/session";
 import type { CadDocument, Entity, Id, Layer, SymbolDef } from "../kernel/types";
 import type { Op, Patch } from "./ops";
+import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 
 export interface DxfMergeResult {
   patch: Patch;
@@ -58,8 +59,8 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
       }));
     return out;
   };
-  // Symbols are placed by name too (symbol.place, opening.add): keep imported names unique among the drawing's.
-  const takenSymbols = new Set(doc.symbols.map((s) => s.name.toLowerCase()));
+  // Symbols are placed by name too (symbol.place, opening.add): keep imported names unique among the drawing's and the built-ins'.
+  const takenSymbols = new Set([...doc.symbols, ...BUILTIN_SYMBOLS].map((s) => s.name.toLowerCase()));
   const symbolName = (name: string) => {
     let out = name;
     for (let i = 2; takenSymbols.has(out.toLowerCase()); i++) out = `${name} (${i})`;

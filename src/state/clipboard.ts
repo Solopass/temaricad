@@ -163,6 +163,8 @@ export function pasteSelection(): boolean {
   };
   const clipById = new Map(clip.symbols.map((d) => [d.id, d]));
   const seen = new Set<Id>();
+  // Symbols are placed by name too (symbol.place, opening.add): keep new names unique, as importLibraryOps does.
+  const takenNames = new Set([...doc.symbols, ...BUILTIN_SYMBOLS].map((s) => s.name.toLowerCase()));
   const visit = (d: SymbolDef) => {
     if (seen.has(d.id)) return;
     seen.add(d.id);
@@ -179,14 +181,19 @@ export function pasteSelection(): boolean {
       id = newId("sym");
       remap.set(d.id, id);
     }
-    const added = { ...fixed, id };
+    let name = fixed.name;
+    for (let n = 2; takenNames.has(name.toLowerCase()); n++) name = `${fixed.name} (${n})`;
+    takenNames.add(name.toLowerCase());
+    const added = { ...fixed, id, name };
     have.set(id, added);
     symOps.push({ op: "symbolDef", before: null, after: added, index: doc.symbols.length + symOps.length });
   };
   clip.symbols.forEach(visit);
   placed.forEach((e, k) => (placed[k] = fixRef(e)));
   const working = { ...doc, symbols: [...doc.symbols, ...symOps.map((o) => (o as { after: SymbolDef }).after)] };
-  for (const id of refsOf(placed))
+  // Built-ins the copies use, directly or nested inside a pasted definition, become the drawing's own.
+  const needs = [...refsOf(placed), ...symOps.flatMap((o) => refsOf((o as { after: SymbolDef }).after.entities))];
+  for (const id of needs)
     for (const o of ensureSymbolOps(working, id)) {
       working.symbols.push((o as { after: SymbolDef }).after);
       symOps.push({ ...(o as Extract<Op, { op: "symbolDef" }>), index: working.symbols.length - 1 });
