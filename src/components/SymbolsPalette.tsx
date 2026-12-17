@@ -111,7 +111,7 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
             disabled={!selection.size}
             onClick={() => {
               void askText("Symbol name", `Symbol ${own.length + 1}`).then((name) => {
-                if (name) makeSymbol(name);
+                if (name?.trim()) makeSymbol(name.trim());
               });
             }}
           >

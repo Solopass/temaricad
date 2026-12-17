@@ -237,7 +237,9 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
         "-",
         {
           label: "Save Current View…",
+          disabled: !!layoutId,
           run: () => {
+            if (layoutId) return;
             const v = viewportRef.current?.currentView();
             if (!v) return;
             void askText("View name", `View ${(ds.doc.views?.length ?? 0) + 1}`).then((name) => {
@@ -347,7 +349,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
             disabled: none,
             run: () => {
               void askText("Symbol name", `Symbol ${ds.doc.symbols.length + 1}`).then((name) => {
-                if (name) makeSymbol(name);
+                if (name?.trim()) makeSymbol(name.trim());
               });
             },
           },

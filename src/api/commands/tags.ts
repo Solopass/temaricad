@@ -80,6 +80,7 @@ register({
     if (ents.length < 2) throw new CommandError("bad_args", "A group needs at least two entities.");
     if (a.id !== undefined && (typeof a.id !== "string" || !a.id)) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
     const gid = typeof a.id === "string" ? a.id : newId("grp");
+    if (typeof a.id === "string" && s.doc.entities.some((e) => e.groups?.includes(gid))) throw new CommandError("bad_args", `A group with id "${gid}" already exists.`, { id: gid });
     const pairs = ents.map((e) => [e, { ...e, groups: [gid, ...(e.groups ?? [])] }] as [Entity, Entity]);
     s.commit(replacePatch("Group", pairs));
     return { group: gid, members: ents.map((e) => e.id) };

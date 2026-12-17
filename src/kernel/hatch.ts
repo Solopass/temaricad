@@ -165,7 +165,7 @@ export function fillRings(e: Entity, ctx?: PrimContext): Vec2[][] | null {
     case "circle":
       break;
     case "ellipse":
-      if (e.start !== undefined && e.end !== undefined) return null;
+      if (e.start !== undefined && e.end !== undefined && Math.abs(e.end - e.start) < 2 * Math.PI - 1e-6) return null;
       break;
     case "polyline":
     case "spline":
