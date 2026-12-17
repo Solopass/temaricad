@@ -176,6 +176,7 @@ export function MethodsBar() {
           (
             [
               ["matchPen", "Pen"],
+              ["matchColor", "Colour"],
               ["matchDash", "Pattern"],
               ["matchEndings", "Endings"],
               ["matchFill", "Fill"],

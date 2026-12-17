@@ -88,11 +88,12 @@ const DRAG_PX = 4;
 const FILLABLE = new Set(["rect", "circle", "ellipse", "polygon", "wall"]);
 
 /** Style for a new entity from the current attribute defaults (only the fields that differ from plain). */
-function newStyle(s: ToolSettings, kind: string): Entity["style"] {
+function newStyle(s: ToolSettings, shape: Shape): Entity["style"] {
   const st: NonNullable<Entity["style"]> = { penWeight: s.penWeight };
   if (s.dash && s.dash !== "solid") st.dash = s.dash;
   if (s.color) st.color = s.color;
-  if (s.fill && FILLABLE.has(kind)) st.fill = s.fill;
+  const closedCurve = (shape.kind === "polyline" || shape.kind === "spline") && shape.closed;
+  if (s.fill && (FILLABLE.has(shape.kind) || closedCurve)) st.fill = s.fill;
   if (s.startEnding) st.startEnding = s.startEnding;
   if (s.endEnding) st.endEnding = s.endEnding;
   return st;
@@ -108,6 +109,8 @@ function layerOk(doc: CadDocument, allowLocked = false, hidden?: (layerId: Id) =
 export class DrawTool implements Tool {
   private pts: Vec2[] = [];
   private ids: (Id[] | undefined)[] = [];
+  /** Entity picked at each point (entity-pick methods), so a zoom between clicks cannot lose it. */
+  private picks: (Id | undefined)[] = [];
   private downScreen: Vec2 | null = null;
   private drawing = false;
 
@@ -116,11 +119,21 @@ export class DrawTool implements Tool {
     private ctx: ToolContext,
   ) {}
 
-  buildCtx(pickIds = this.ids): BuildCtx {
+  buildCtx(pickIds = this.ids, placed: { pts: Vec2[]; picks: (Id | undefined)[] } = { pts: this.pts, picks: this.picks }): BuildCtx {
     const index = this.ctx.index();
     const tol = this.ctx.tolerance();
     const ok = layerOk(this.ctx.doc(), false, this.ctx.layerHidden);
-    const entityAt = (p: Vec2) => index.nearest(p, tol, ok)[0]?.entity ?? null;
+    // A point already placed on an entity keeps that entity, whatever the zoom is now.
+    const placedPick = (p: Vec2): Entity | null => {
+      for (let j = 0; j < placed.pts.length; j++) {
+        const id = placed.picks[j];
+        if (!id || dist(placed.pts[j], p) > 1e-9) continue;
+        const ent = index.get(id);
+        if (ent && ok(ent)) return ent;
+      }
+      return null;
+    };
+    const entityAt = (p: Vec2) => placedPick(p) ?? index.nearest(p, tol, ok)[0]?.entity ?? null;
     return {
       settings: this.ctx.settings(),
       pickIds,
@@ -133,11 +146,12 @@ export class DrawTool implements Tool {
       tolerance: tol,
       entityAt,
       primAt: (p: Vec2): Prim | null => {
-        const hit = index.nearest(p, tol * 2, ok)[0];
-        if (!hit) return null;
+        const picked = placedPick(p);
+        const hitEntity = picked ?? index.nearest(p, tol * 2, ok)[0]?.entity;
+        if (!hitEntity) return null;
         let best: Prim | null = null;
         let bd = Infinity;
-        for (const prim of primsOf(hit.entity, index.ctx)) {
+        for (const prim of primsOf(hitEntity, index.ctx)) {
           const d = closestOnPrim(prim, p).distance;
           if (d < bd) {
             bd = d;
@@ -174,7 +188,8 @@ export class DrawTool implements Tool {
     const i = this.pts.length;
     const p = this.isPick(i) ? e.raw : e.p;
     // An entity pick must land on something.
-    if (this.isPick(i) && !this.buildCtx().entityAt(p)) return;
+    const picked = this.isPick(i) ? this.buildCtx().entityAt(p) : null;
+    if (this.isPick(i) && !picked) return;
     const last = this.pts[this.pts.length - 1];
     if (last && dist(last, p) <= 1e-9) return;
     if (this.method.closes && this.pts.length >= (this.method.min ?? 3) && dist(p, this.pts[0]) <= this.ctx.tolerance()) {
@@ -183,14 +198,17 @@ export class DrawTool implements Tool {
     }
     this.pts.push(p);
     this.ids.push(e.ids);
+    this.picks.push(picked?.id);
     if (typeof this.method.points === "number" && this.pts.length >= this.method.points) this.complete(this.pts);
   }
 
   private complete(pts: Vec2[], closed = false) {
     const ids = this.ids;
+    const placed = { pts: this.pts, picks: this.picks };
     this.pts = [];
     this.ids = [];
-    const bctx = this.buildCtx(ids);
+    this.picks = [];
+    const bctx = this.buildCtx(ids, placed);
     if (!this.method.edit && !canEditLayer(this.ctx.doc(), this.ctx.doc().activeLayerId)) {
       postNotice("The active layer is locked or frozen. Unlock it to draw.", "error");
       return;
@@ -203,11 +221,12 @@ export class DrawTool implements Tool {
     const built = this.method.build?.(closed ? [...pts, pts[0]] : pts, bctx);
     if (!built) return;
     let shapes = Array.isArray(built) ? built : [built];
+    if (!shapes.length) return;
     if (closed) {
       // Closing a continuous line/curve: polylines and splines close themselves; a polygon is already closed.
       const base = this.method.build?.(pts, bctx);
       const single = base && !Array.isArray(base) ? base : null;
-      if (single && (single.kind === "polyline" || single.kind === "spline")) shapes = [{ ...single, closed: true }];
+      if (single && (single.kind === "polyline" || single.kind === "spline")) shapes = [pts.length >= 3 ? { ...single, closed: true } : single];
       else if (single && single.kind === "polygon") shapes = [single];
     }
     const s = this.ctx.settings();
@@ -218,7 +237,7 @@ export class DrawTool implements Tool {
           ...shape,
           id: this.ctx.newId(),
           layerId: doc.activeLayerId,
-          ...(shape.kind === "guide" || shape.kind === "dimension" || shape.kind === "symbol" ? {} : { style: newStyle(s, shape.kind) }),
+          ...(shape.kind === "guide" || shape.kind === "dimension" || shape.kind === "symbol" ? {} : { style: newStyle(s, shape) }),
         }) as Entity,
     );
     this.ctx.commit(addPatch(doc, `New ${shapes[0].kind}`, entities));
@@ -230,6 +249,7 @@ export class DrawTool implements Tool {
     else {
       this.pts = [];
       this.ids = [];
+      this.picks = [];
     }
   }
 
@@ -272,6 +292,7 @@ export class DrawTool implements Tool {
     if (n >= 2 && dist(this.pts[n - 1], this.pts[n - 2]) <= this.ctx.tolerance()) {
       this.pts.pop();
       this.ids.pop();
+      this.picks.pop();
     }
     this.finish();
   }
@@ -291,6 +312,7 @@ export class DrawTool implements Tool {
     if (key === "Backspace" && this.pts.length) {
       this.pts.pop();
       this.ids.pop();
+      this.picks.pop();
       return true;
     }
     if ((key === "c" || key === "C") && this.method.points === "many" && (this.method.closes || this.method.closable) && this.pts.length >= 3) {
@@ -307,6 +329,7 @@ export class DrawTool implements Tool {
   cancel() {
     this.pts = [];
     this.ids = [];
+    this.picks = [];
     this.drawing = false;
     this.downScreen = null;
   }
@@ -506,7 +529,9 @@ export class SelectTool implements Tool {
       if (!last || dist(last, e.raw) > 1e-12) this.path.push(e.raw);
       return;
     }
+    const hiddenInst = new Set(this.ctx.doc().entities.flatMap((x) => (x.bufferInst ? [x.bufferInst] : [])));
     const visible = (ent: Entity) => {
+      if (hiddenInst.has(ent.id)) return false;
       const l = this.ctx.doc().layers.find((x) => x.id === ent.layerId);
       return (!l || (l.visible && !l.frozen && !l.locked)) && !this.ctx.layerHidden?.(ent.layerId);
     };
@@ -521,13 +546,13 @@ export class SelectTool implements Tool {
     }
     const top = this.ctx.index().nearest(e.raw, this.ctx.tolerance(), visible)[0]?.entity;
     const filter = this.ctx.settings().selectFilter;
-    if (top?.locked && !e.alt && (!filter || filter === "all" || top.kind === filter)) {
+    const id = this.hit(e.raw, e.alt);
+    if (!id && top?.locked && !e.alt && (!filter || filter === "all" || top.kind === filter)) {
       this.note = "Locked — Alt-click to select it";
       this.mode = "idle";
       return;
     }
     this.note = "";
-    const id = this.hit(e.raw, e.alt);
     const members = id ? this.keep(expandSelection(this.ctx.doc(), [id], "click"), e.alt) : [];
     if (id) {
       if (e.shift) {
