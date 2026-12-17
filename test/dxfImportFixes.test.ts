@@ -258,3 +258,15 @@ describe("blocks", () => {
     expect(r.warnings).toEqual([]);
   });
 });
+
+describe("restored layer names", () => {
+  const layerRec = (dxfName: string, tagName: string) => [0, "LAYER", 2, dxfName, 70, 0, 62, 7, 6, "CONTINUOUS", 1001, "TEMARICAD", 1000, `name=${tagName}`];
+  test("colliding TEMARICAD name= tags are made unique, case-insensitively", () => {
+    const r = importDxf(file({ header: units(4), tables: [0, "TABLE", 2, "LAYER", ...layerRec("L1", "Walls"), ...layerRec("L2", "walls"), 0, "LAYER", 2, "Walls", 70, 0, 62, 7, 6, "CONTINUOUS", 0, "ENDTAB"], entities: [] }));
+    const names = r.doc.layers.map((l) => l.name);
+    expect(new Set(names.map((n) => n.toUpperCase())).size).toBe(names.length);
+    expect(names).toContain("Walls");
+    expect(names).toContain("Walls (2)");
+    expect(names).toContain("walls (3)");
+  });
+});

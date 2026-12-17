@@ -1160,6 +1160,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   };
   const tables = sections.get("TABLES") ?? [];
   const layerByHandle = new Map<string, Layer>();
+  const restoredName = new Set<Layer>();
   for (const rec of records(tables)) {
     if (rec.type !== "LAYER") continue;
     const l = ensureLayer(rec.str(2, "0"));
@@ -1183,11 +1184,22 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       if (Number.isFinite(v) && v > 0) l.scale = v;
     }
     const nm = rec.temari().find((t) => t.startsWith("name="));
-    if (nm && nm.length > 5) l.name = unescText(nm.slice(5));
+    if (nm && nm.length > 5) {
+      l.name = unescText(nm.slice(5));
+      restoredName.add(l);
+    }
     const col = rec.temari().find((t) => /^color=#[0-9a-fA-F]{6}$/.test(t));
     if (col) l.color = col.slice(6);
   }
   ensureLayer("0");
+  // Restored `name=` tags must not collide (case-insensitively) with any other layer: " (2)", " (3)", ... until free.
+  const taken = new Set(layers.filter((l) => !restoredName.has(l)).map((l) => l.name.toUpperCase()));
+  for (const l of layers) {
+    if (!restoredName.has(l)) continue;
+    const base = l.name;
+    for (let n = 2; taken.has(l.name.toUpperCase()); n++) l.name = `${base} (${n})`;
+    taken.add(l.name.toUpperCase());
+  }
 
   let nid = 0;
   let wallSkip = 0;

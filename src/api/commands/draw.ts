@@ -1,6 +1,7 @@
 // Commands that create geometry. Lengths are mm numbers or unit text; angles are degrees.
 import type { Entity, Id, StyleRef } from "../../kernel/types";
 import { regularPolygon } from "../../kernel/construct";
+import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { entityBBox, isUnbounded } from "../../kernel/prims";
 import { patternById } from "../../kernel/hatch";
 import { findEnclosedRegionWithHoles } from "../../kernel/regionOps";
@@ -238,6 +239,18 @@ register({
     if (raw.groups !== undefined && (!Array.isArray(raw.groups) || raw.groups.some((g) => typeof g !== "string" || !g))) throw new CommandError("bad_args", 'Entity "groups" must be a list of non-empty strings.', { argument: "groups" });
     if (raw.locked !== undefined && typeof raw.locked !== "boolean") throw new CommandError("bad_args", 'Entity "locked" must be true or false.', { argument: "locked" });
     if (!entityOk(entity)) throw new CommandError("bad_args", `Not a valid "${String(raw.kind)}" entity.`, { kind: raw.kind });
+    if (Array.isArray(entity.groups) && entity.groups.length === 0) delete entity.groups;
+    const entityIds = new Set(session.doc.entities.map((e) => e.id));
+    const knownSymbols = new Set([...session.doc.symbols.map((x) => x.id), ...BUILTIN_SYMBOLS.map((x) => x.id)]);
+    if (entity.kind === "dimension") {
+      const bad = (entity.refs ?? []).find((r) => r && !entityIds.has(r.entityId));
+      if (bad) throw new CommandError("bad_args", `Dimension ref points at unknown entity "${bad.entityId}".`, { entityId: bad.entityId });
+    }
+    if (entity.kind === "symbol" && !knownSymbols.has(entity.symbolId)) throw new CommandError("bad_args", `Unknown symbol "${entity.symbolId}".`, { symbolId: entity.symbolId });
+    if (entity.kind === "wall") {
+      const bad = entity.openings?.find((o) => o.symbolId && !knownSymbols.has(o.symbolId));
+      if (bad) throw new CommandError("bad_args", `Wall opening uses unknown symbol "${bad.symbolId}".`, { symbolId: bad.symbolId });
+    }
     let b: ReturnType<typeof entityBBox> = null;
     try {
       b = entityBBox(entity, session.index.ctx);
