@@ -49,7 +49,7 @@ register({
 
 register({
   name: "list",
-  summary: "List entities, optionally filtered by kind, layer, tag, group or a bounding box that they must intersect.",
+  summary: "List entities, optionally filtered by kind, layer, tag, group, style (color, dash, fill), locked state, text content or a bounding box that they must intersect.",
   mutates: false,
   args: {
     type: "object",
@@ -59,12 +59,20 @@ register({
       tag: { description: "A tag, or a list of tags that an entity must all carry." },
       group: { type: "string", description: "Group id: only members of that group (at any nesting level)." },
       bbox: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "[minX, minY, maxX, maxY] in mm." },
+      color: { type: "string", description: "Match style.color." },
+      dash: { type: "string", description: "Match style.dash." },
+      fill: { type: "string", description: "Match style.fill." },
+      locked: { type: "boolean", description: "Match locked state." },
+      textContains: { type: "string", description: "Case-insensitive substring match on text entities." },
       limit: { type: "integer", minimum: 1 },
     },
     additionalProperties: false,
   },
   run(session, a) {
     const d = session.doc;
+    for (const k of ["color", "dash", "fill", "textContains"] as const) if (a[k] !== undefined && typeof a[k] !== "string") throw new CommandError("bad_args", `"${k}" must be a string.`, { argument: k });
+    if (a.locked !== undefined && typeof a.locked !== "boolean") throw new CommandError("bad_args", '"locked" must be true or false.', { argument: "locked" });
+    const needle = typeof a.textContains === "string" ? a.textContains.toLowerCase() : undefined;
     let layerId: string | undefined;
     if (a.layer !== undefined) {
       const l = d.layers.find((x) => x.id === a.layer || x.name === a.layer);
@@ -80,7 +88,12 @@ register({
     const wantTags = a.tag === undefined ? [] : tagsArg(a.tag, "tag");
     if (a.group !== undefined && typeof a.group !== "string") throw new CommandError("bad_args", '"group" must be a group id.', { argument: "group" });
     let out = d.entities.filter(
-      (e) => (!a.kind || e.kind === a.kind) && (!layerId || e.layerId === layerId) && wantTags.every((t) => e.tags?.includes(t)) && (a.group === undefined || !!e.groups?.includes(a.group as string)),
+      (e) => (!a.kind || e.kind === a.kind) && (!layerId || e.layerId === layerId) && wantTags.every((t) => e.tags?.includes(t)) && (a.group === undefined || !!e.groups?.includes(a.group as string)) &&
+        (a.color === undefined || e.style?.color === a.color) &&
+        (a.dash === undefined || e.style?.dash === a.dash) &&
+        (a.fill === undefined || e.style?.fill === a.fill) &&
+        (a.locked === undefined || !!e.locked === a.locked) &&
+        (needle === undefined || (e.kind === "text" && e.text.toLowerCase().includes(needle))),
     );
     if (win) {
       const w = win;
