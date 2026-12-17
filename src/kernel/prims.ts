@@ -640,8 +640,10 @@ export function bulgeArc(a: Vec2, b: Vec2, bulge: number): ArcPrim {
   const c = dist(a, b);
   const m = lerp(a, b, 0.5);
   const n = perp(normalize(sub(b, a)));
-  const center = add(m, scale(n, c / 2 / Math.tan(theta / 2)));
-  const r = c / 2 / Math.abs(Math.sin(theta / 2));
+  // Exact in the bulge itself (tan(θ/2) = 2b/(1-b²)): no tan(π/2) for semicircles, no overflow for huge bulges.
+  // Written as 1/b ± b so that b² cannot overflow.
+  const center = add(m, scale(n, (c * (1 / bulge - bulge)) / 4));
+  const r = (c * (1 / Math.abs(bulge) + Math.abs(bulge))) / 4;
   // CCW arcs run a → b; CW arcs are stored CCW from b → a.
   const from = bulge > 0 ? a : b;
   return { t: "arc", c: center, r, start: normAngle(angleOf(sub(from, center))), sweep: Math.abs(theta) };

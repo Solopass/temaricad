@@ -111,6 +111,12 @@ export function explodeChild(
   const id = idFn();
   if (isSim) return [{ ...transformEntity(child, T), id, layerId }];
   const m = (p: Vec2) => apply(T, p);
+  // Rebuilt entities (curves remapped to ellipses, flattened polylines) keep the child's style, tags and groups.
+  const meta = {
+    ...(child.style ? { style: child.style } : {}),
+    ...(child.tags?.length ? { tags: child.tags } : {}),
+    ...(child.groups?.length ? { groups: child.groups } : {}),
+  };
   switch (child.kind) {
     case "symbol": {
       const def = findSymbol(docOf(), child.symbolId);
@@ -191,8 +197,8 @@ export function explodeChild(
       const ry = Math.abs(Q - R);
       if (!(rx > 1e-12) || !(ry > 1e-12)) break;
       const phi = (Math.atan2(H, E) + Math.atan2(G, F)) / 2;
-      if (Math.abs(rx - ry) <= 1e-9 * rx) return [{ id, layerId, style: child.style, kind: "circle", center: m(child.center), r: rx }];
-      return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx, ry, rotation: phi }];
+      if (Math.abs(rx - ry) <= 1e-9 * rx) return [{ id, layerId, ...meta, kind: "circle", center: m(child.center), r: rx }];
+      return [{ id, layerId, ...meta, kind: "ellipse", center: m(child.center), rx, ry, rotation: phi }];
     }
     case "arc": {
       if (Math.abs(T.a * T.c + T.b * T.d) > 1e-9) break; // sheared: flatten below
@@ -204,7 +210,7 @@ export function explodeChild(
       const det = T.a * T.d - T.b * T.c;
       // A mirror reverses the arc's direction.
       const [s, e] = det >= 0 ? [child.start, child.end] : [-child.end, -child.start];
-      return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx, ry, rotation: phi, start: normAngle(s), end: normAngle(e) }];
+      return [{ id, layerId, ...meta, kind: "ellipse", center: m(child.center), rx, ry, rotation: phi, start: normAngle(s), end: normAngle(e) }];
     }
   }
   // Anything else (ellipses, bulged polylines, rects...): each primitive as a mapped polyline.
@@ -217,7 +223,7 @@ export function explodeChild(
     }
     if (pts.length < 2) continue;
     const closed = pts.length > 2 && dist(pts[0], pts[pts.length - 1]) < 1e-6;
-    out.push({ id: out.length ? idFn() : id, layerId, style: child.style, kind: "polyline", points: closed ? pts.slice(0, -1) : pts, closed });
+    out.push({ id: out.length ? idFn() : id, layerId, ...meta, kind: "polyline", points: closed ? pts.slice(0, -1) : pts, closed });
   }
   return out;
 }
@@ -366,6 +372,17 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
     state.set(def.id, "done");
   };
   for (const def of defs) visit(def);
+  // A cyclic library (a -> b -> a) fixes b before a's new id is known: resolve those back-edges now.
+  for (let i = 0; i < remapped.length; i++) remapped[i] = { ...remapped[i], entities: remapped[i].entities.map(fix) };
+  // Symbols are placed by name (symbol.place, opening.add): keep new names unique among the drawing's, case-insensitively.
+  const takenNames = new Set([...doc.symbols, ...BUILTIN_SYMBOLS].map((s) => s.name.toLowerCase()));
+  for (let i = 0; i < remapped.length; i++) {
+    const base = remapped[i].name;
+    let name = base;
+    for (let n = 2; takenNames.has(name.toLowerCase()); n++) name = `${base} (${n})`;
+    takenNames.add(name.toLowerCase());
+    if (name !== base) remapped[i] = { ...remapped[i], name };
+  }
   const fresh = remapped;
   const ops: Op[] = remapped.map((def, k) => ({ op: "symbolDef", before: null, after: def, index: doc.symbols.length + k }));
   // Built-ins the library refers to but does not include are copied in too.
