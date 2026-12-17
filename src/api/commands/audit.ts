@@ -18,10 +18,10 @@ function symbolRefs(ents: readonly Entity[]): Id[] {
 }
 
 /** Symbol definitions that nothing in the drawing reaches, directly or through another symbol. */
-function unusedSymbolIds(s: SessionLike): Id[] {
+function unusedSymbolIds(s: SessionLike, exclude?: ReadonlySet<Id>): Id[] {
   const defs = new Map(s.doc.symbols.map((d) => [d.id, d]));
   const live = new Set<Id>();
-  const queue = symbolRefs(s.doc.entities);
+  const queue = symbolRefs(exclude?.size ? s.doc.entities.filter((e) => !exclude.has(e.id)) : s.doc.entities);
   while (queue.length) {
     const id = queue.pop() as Id;
     if (live.has(id)) continue;
@@ -118,7 +118,7 @@ register({
 
     const removedSymbols: Id[] = [];
     if (wantSymbols) {
-      const unused = new Set(unusedSymbolIds(s));
+      const unused = new Set(unusedSymbolIds(s, gone));
       for (let i = d.symbols.length - 1; i >= 0; i--) {
         if (!unused.has(d.symbols[i].id)) continue;
         removedSymbols.unshift(d.symbols[i].id);

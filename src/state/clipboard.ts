@@ -64,7 +64,12 @@ function write(entities: Entity[]) {
   try {
     localStorage.setItem(KEY, text);
   } catch {
-    /* private mode */
+    // A failed write must not leave an older copy in storage to shadow this one.
+    try {
+      localStorage.removeItem(KEY);
+    } catch {
+      /* storage unavailable */
+    }
   }
   void navigator.clipboard?.writeText(text).catch(() => {});
 }

@@ -26,7 +26,7 @@ function tokens(text: string): string[] {
       depth++;
       cur += ch;
     } else if (ch === "]" || ch === "}") {
-      depth--;
+      depth = Math.max(0, depth - 1);
       cur += ch;
     } else if (/\s/.test(ch) && depth <= 0) {
       if (cur) out.push(cur);

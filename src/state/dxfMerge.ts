@@ -38,7 +38,11 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
   const entity = (e: Entity): Entity => {
     const out = { ...e, id: newId(), layerId: layerOf(e.layerId) } as Entity;
     if (out.kind === "symbol") out.symbolId = symbolIds.get(out.symbolId) ?? out.symbolId;
-    if (out.kind === "wall" && out.openings) out.openings = out.openings.map((o) => ({ ...o, id: newId("op") }));
+    if (out.kind === "wall" && out.openings) out.openings = out.openings.map((o) => ({
+        ...o,
+        id: newId("op"),
+        ...(o.symbolId ? { symbolId: symbolIds.get(o.symbolId) ?? o.symbolId } : {}),
+      }));
     return out;
   };
   const symbols: SymbolDef[] = imported.symbols.map((s) => ({ ...s, id: symbolIds.get(s.id)!, entities: s.entities.map(entity) }));

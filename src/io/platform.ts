@@ -57,13 +57,17 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
       throw err;
     }
   }
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const input = document.createElement("input");
     input.type = "file";
     if (!filters.some((f) => f.extensions.includes("*"))) input.accept = filters.flatMap((f) => f.extensions.map((e) => `.${e}`)).join(",");
     input.onchange = async () => {
-      const f = input.files?.[0];
-      resolve(f ? { name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) } : null);
+      try {
+        const f = input.files?.[0];
+        resolve(f ? { name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) } : null);
+      } catch (err) {
+        reject(err);
+      }
     };
     input.addEventListener("cancel", () => resolve(null));
     input.click();
