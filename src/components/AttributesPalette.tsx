@@ -18,7 +18,7 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
   });
   const sel: StyleRef | null = first ? JSON.parse(first) : null;
   const pen = sel?.penWeight ?? settings.penWeight;
-  const dash = sel ? (sel.dash ?? "solid") : settings.dash;
+  const dash = sel ? (sel.dash || "solid") : settings.dash;
   const color = sel ? (sel.color ?? "") : settings.color;
   const fill = sel ? (sel.fill ?? "") : settings.fill;
   const fillScale = sel?.fillScale ?? 1;
@@ -88,7 +88,7 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
           <label className="flex items-center justify-between">
             Pattern size
             <select className="mac-field w-[100px]" value={String(fillScale)} onChange={(e) => styleSelection({ fillScale: +e.target.value === 1 ? undefined : +e.target.value })}>
-              {[0.25, 0.5, 1, 2, 4, 8].map((k) => (
+              {[0.25, 0.5, 1, 2, 4, 8, ...([0.25, 0.5, 1, 2, 4, 8].includes(fillScale) ? [] : [fillScale])].map((k) => (
                 <option key={k} value={k}>
                   × {k}
                 </option>

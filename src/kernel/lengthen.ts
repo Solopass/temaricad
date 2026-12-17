@@ -153,14 +153,25 @@ export function lengthenSpline(e: SplineEntity, which: CurveEnd, mode: LengthenM
   }
   const target = targetLength(current, mode, value);
   if (target === null) return null;
-  let lo = Math.max(1e-3 - current, -current * 0.95);
+  // Never slide the end past its neighbouring point: the curve would fold back and length stops being monotonic.
+  const adj = which === "end" ? e.points[e.points.length - 2] : e.points[1];
+  const segProj = (end.x - adj.x) * dir.x + (end.y - adj.y) * dir.y;
+  const lo0 = segProj > 1e-3 ? Math.max(1e-3 - current, -(segProj - 1e-3)) : 0;
+  let lo = lo0;
+  const minLen = splineLen(moved(lo));
+  if (minLen === null || minLen > target + 1e-6) return null;
   let hi = Math.max(1, Math.abs(target - current) * 2);
+  let reached = false;
   for (let i = 0; i < 10; i++) {
     const len = splineLen(moved(hi));
-    if (len !== null && len >= target) break;
+    if (len !== null && len >= target) {
+      reached = true;
+      break;
+    }
     hi *= 2;
     if (hi > 1e7) return null;
   }
+  if (!reached) return null;
   for (let i = 0; i < 28; i++) {
     const mid = (lo + hi) / 2;
     const len = splineLen(moved(mid)) ?? 0;

@@ -66,7 +66,7 @@ function renderInline(text: string, q = ""): ReactNode[] {
   return out;
 }
 
-function MarkdownView({ body, query }: { body: string; query: string }) {
+export function MarkdownView({ body, query }: { body: string; query: string }) {
   const lines = body.split(/\r?\n/);
   const nodes: ReactNode[] = [];
   let i = 0;
@@ -162,7 +162,7 @@ function MarkdownView({ body, query }: { body: string; query: string }) {
       continue;
     }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^---+$/.test(lines[i].trim()) && !lines[i].startsWith("#") && !lines[i].startsWith("- ") && !lines[i].startsWith("|") && !lines[i].startsWith("> ") && !/^\d+\.\s/.test(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !/^---+$/.test(lines[i].trim()) && !/^#{1,6} /.test(lines[i]) && !lines[i].startsWith("- ") && !lines[i].startsWith("|") && !lines[i].startsWith("> ") && !/^\d+\.\s/.test(lines[i])) {
       para.push(lines[i]);
       i++;
     }

@@ -228,6 +228,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
   if (!file) return fail(name, "bad_args", `Usage: tcad ${name} <file.tcad> [options]`, 2);
 
   if (name === "new") {
+    const unknown = Object.keys(p.flags).find((k) => k !== "units" && k !== "standard");
+    if (unknown) return fail("new", "bad_args", `Unknown flag --${unknown} for new. Accepted: --units, --standard (plus --force).`, 2);
     if (existsSync(file) && p.reserved.force !== true) return fail("new", "file_format", `${file} already exists. Use --force to replace it.`, 3);
     const session = new Session(newDocument());
     const set: Record<string, unknown> = {};

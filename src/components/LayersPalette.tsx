@@ -125,6 +125,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                     e.target.value = l.lineWeight !== undefined ? String(l.lineWeight) : "";
                     return;
                   }
+                  e.target.value = r !== undefined ? String(r) : "";
                   updateLayer(l.id, { lineWeight: r }, "Layer Lineweight");
                 }}
               />

@@ -299,6 +299,8 @@ export class ViewportController {
   }
 
   restoreView(v: { cx: number; cy: number; zoom: number }) {
+    // Saved views are model-space cameras: leave any paper layout so they do not strand the paper camera.
+    if (this.currentLayout()) useLayoutStore.getState().setActive(null);
     this.pushView();
     this.cam = { ...this.cam, cx: v.cx, cy: v.cy, zoom: v.zoom };
     this.publishView();
@@ -354,6 +356,8 @@ export class ViewportController {
 
   /** Border of a paper viewport: select it, and start a move or resize unless it is locked. */
   private beginViewportDrag(ev: PointerEvent): boolean {
+    // Drawing tools and in-progress commands must be able to place points near a viewport frame.
+    if (useToolStore.getState().tool !== "select" || this.tool.busy()) return false;
     const layout = this.currentLayout();
     if (!layout) return false;
     const r = this.over.getBoundingClientRect();
@@ -578,7 +582,10 @@ export class ViewportController {
   private pickable() {
     const ds = useDocumentStore.getState();
     const editing = new Set(ds.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-    return (e: Entity) => !editing.has(e.id) && canSelect(ds.doc, e);
+    const layout = this.currentLayout();
+    const vp = layout && this.pointer ? viewportAt(layout, screenToWorld(this.cam, this.pointer.screen)) : undefined;
+    const layers = vp ? new Map(layersForViewport(ds.doc.layers, vp).map((l) => [l.id, l])) : null;
+    return (e: Entity) => !editing.has(e.id) && canSelect(ds.doc, e) && !(layers && layers.get(e.layerId)?.frozen);
   }
 
   private onDbl = (ev: MouseEvent) => {
@@ -750,13 +757,13 @@ export class ViewportController {
     this.mark("grid", "static", "overlay");
   }
 
-  private drawContext(cam: Camera = this.cam): DrawContext {
+  private drawContext(cam: Camera = this.cam, vp?: PaperViewport): DrawContext {
     const ds = useDocumentStore.getState();
     return {
       cam,
       ...(this.currentLayout() ? { paperZoom: this.cam.zoom } : {}),
       theme: CLASSIC,
-      layers: new Map(ds.doc.layers.map((l) => [l.id, l])),
+      layers: new Map((vp ? layersForViewport(ds.doc.layers, vp) : ds.doc.layers).map((l) => [l.id, l])),
       symbols: ds.index.ctx ?? {},
       showWeights: useToolStore.getState().settings.showWeights,
       dimStyle: STANDARDS[ds.doc.standard] ?? STANDARDS.ANSI,
@@ -808,6 +815,8 @@ export class ViewportController {
     if (info && this.tool.busy()) this.tool.move(info);
     if (!layout) this.paintOverlay(ctx, this.cam, info, true);
     else {
+      // Only the viewport under the pointer gets the crosshair and snap badge.
+      const activeVp = this.pointer ? viewportAt(layout, screenToWorld(this.cam, this.pointer.screen)) : undefined;
       for (const vp of layout.viewports) {
         const box = viewportScreen(this.cam, vp);
         ctx.save();
@@ -815,7 +824,7 @@ export class ViewportController {
         ctx.rect(box.x, box.y, box.w, box.h);
         ctx.clip();
         ctx.translate(box.x, box.y);
-        this.paintOverlay(ctx, box.cam, info, false);
+        this.paintOverlay(ctx, box.cam, vp === activeVp ? info : null, false, vp);
         ctx.restore();
       }
       this.paintZoomWindow(ctx, this.cam);
@@ -832,14 +841,15 @@ export class ViewportController {
     });
   }
 
-  private paintOverlay(ctx: CanvasRenderingContext2D, cam: Camera, info: PointerInfo | null, zoomWindow: boolean) {
-    const dc = this.drawContext(cam);
+  private paintOverlay(ctx: CanvasRenderingContext2D, cam: Camera, info: PointerInfo | null, zoomWindow: boolean, vp?: PaperViewport) {
+    const dc = this.drawContext(cam, vp);
     const ds = useDocumentStore.getState();
 
     // Selection handles.
     for (const id of ds.selection) {
       const e = ds.index.get(id);
-      if (e) {
+      const layer = e ? dc.layers.get(e.layerId) : undefined;
+      if (e && !(layer && (layer.visible === false || layer.frozen))) {
         const doc = ds.doc;
         drawHandles(ctx, cam, handlePoints(e, { scale: doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1, units: doc.units, standard: doc.standard }));
       }

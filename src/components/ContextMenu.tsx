@@ -64,7 +64,11 @@ export function ContextMenu() {
         { label: "Flip Horizontal", run: () => flipSelection("horizontal", center()) },
         { label: "Flip Vertical", run: () => flipSelection("vertical", center()) },
         ...(sel.some((e) => e.kind === "wall" && e.openings?.length) ? [{ label: "Flip Door Swing", run: flipDoorSwings }] : []),
-        ...(sel.length === 1 && sel[0].kind === "symbol" ? [{ label: "Edit Symbol in Place", run: toggleSymbolEdit }] : []),
+        ...(ds.doc.entities.some((e) => e.bufferOf)
+          ? [{ label: "Finish Symbol", run: toggleSymbolEdit }]
+          : sel.length === 1 && sel[0].kind === "symbol"
+            ? [{ label: "Edit Symbol in Place", run: toggleSymbolEdit }]
+            : []),
         "-",
         { label: "Lock", run: lockSelection },
         {

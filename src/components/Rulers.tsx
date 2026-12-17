@@ -9,26 +9,39 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { useLayoutStore } from "../state/layouts";
 import { useToolStore } from "../state/useToolStore";
 
-function tickLabel(mm: number, units: UnitSystem): string {
+/** Decimal places needed to tell ticks `step` apart (step is in the displayed unit). */
+function decimalsFor(step: number): number {
+  if (!Number.isFinite(step) || step <= 0) return 0;
+  for (let n = 0; n < 6; n++) {
+    const k = step * 10 ** n;
+    if (Math.abs(k - Math.round(k)) < 1e-6 * Math.max(1, k)) return n;
+  }
+  return 6;
+}
+
+/** `step` is the tick spacing in mm; precision follows it so close-zoom ticks never repeat a label. */
+export function tickLabel(mm: number, units: UnitSystem, step = 0): string {
   if (Math.abs(mm) < 1e-6) return "0";
   const sign = mm < 0 ? "-" : "";
   const a = Math.abs(mm);
+  const fmt = (v: number, unitStep: number, floor: number) => {
+    const n = Math.max(floor, decimalsFor(unitStep));
+    return String(Number(v.toFixed(n)));
+  };
   if (units === "architectural" || units === "inches") {
     const inches = a / 25.4;
-    if (units === "architectural" && inches >= 12) {
+    if (units === "architectural" && inches >= 12 && step >= 25.4 * 12 * 0.01) {
       const feet = Math.round((inches / 12) * 100) / 100;
       return `${sign}${feet}'`;
     }
-    const r = Math.round(inches * 4) / 4;
-    return `${sign}${r}"`;
+    return `${sign}${fmt(inches, step / 25.4, 2)}"`;
   }
   if (units === "engineering" || units === "feet") {
-    const feet = Math.round((a / 304.8) * 100) / 100;
-    return `${sign}${feet}'`;
+    return `${sign}${fmt(a / 304.8, step / 304.8, 2)}'`;
   }
-  if (units === "mm") return `${sign}${Math.round(a)}`;
-  if (units === "cm") return `${sign}${(a / 10).toFixed(a >= 100 ? 0 : 1)}`;
-  return `${sign}${(a / 1000).toFixed(a >= 10000 ? 0 : 2)}`;
+  if (units === "mm") return `${sign}${fmt(a, step, 0)}`;
+  if (units === "cm") return `${sign}${fmt(a / 10, step / 10, a >= 100 ? 0 : 1)}`;
+  return `${sign}${fmt(a / 1000, step / 1000, a >= 10000 ? 0 : 2)}`;
 }
 
 /** Ruler setup: paper layouts read in paper mm with a 10 mm base step; the model uses doc units and the grid. */
@@ -75,7 +88,7 @@ function paint(canvas: HTMLCanvasElement, view: ViewSnap, units: UnitSystem, gri
     const minGap = side === "top" ? 42 : 32;
     if (side === "top" ? p - lastLabel < minGap : Math.abs(p - lastLabel) < minGap) continue;
     lastLabel = p;
-    const label = tickLabel(v, units);
+    const label = tickLabel(v, units, step);
     if (side === "top") ctx.fillText(label, p + 2, 9);
     else {
       ctx.save();

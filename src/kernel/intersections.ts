@@ -238,10 +238,11 @@ function curveCurve(A0: Prim, B0: Prim, opts: IntersectOptions): Hit[] {
   const fb = flattenPrim(B, sizeOf(B) * 1e-4);
   const ba = primBBox(A);
   const bb = primBBox(B);
-  if (ba && bb && (ba.maxX < bb.minX || bb.maxX < ba.minX || ba.maxY < bb.minY || bb.maxY < ba.minY)) return [];
+  const nearDist = 4e-4 * Math.max(1, scaleLen);
+  // Flattened bboxes slightly underestimate smooth-curve extrema, so pad by nearDist to keep tangent hits.
+  if (ba && bb && (ba.maxX + nearDist < bb.minX || bb.maxX + nearDist < ba.minX || ba.maxY + nearDist < bb.minY || bb.maxY + nearDist < ba.minY)) return [];
 
   const seeds: [number, number][] = [];
-  const nearDist = 4e-4 * Math.max(1, scaleLen);
   for (let i = 0; i + 1 < fa.pts.length; i++) {
     const a0 = fa.pts[i];
     const a1 = fa.pts[i + 1];

@@ -354,20 +354,20 @@ function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind:
     }
     const pat = patternById(child.style?.fill);
     const rings = pat && fillRings(child);
-    if (!pat || !rings) continue;
+    if (!pat || !rings || !rings[0] || rings[0].length < 3) continue;
     const mapped = rings.map((r) => r.map((p) => apply(T, p)));
     const ink = child.style?.color || instColor || dc.layers.get(layerId)?.color || dc.theme.ink;
-    ctx.beginPath();
-    for (const r of mapped) {
-      r.forEach((p, i) => {
-        const s = worldToScreen(dc.cam, p);
-        if (i === 0) ctx.moveTo(s.x, s.y);
-        else ctx.lineTo(s.x, s.y);
-      });
-      ctx.closePath();
-    }
-    ctx.fillStyle = pat.solid ? (pat.solid === "#000000" ? ink : pat.solid) : "#c8c8c8";
-    ctx.fill("evenodd");
+    // Same path as model entities, so patterned hatches draw as patterns (at the instance layer's scale).
+    const synthetic: Entity = {
+      id: `${inst.id}:fill`,
+      kind: "polyline",
+      layerId,
+      points: mapped[0],
+      closed: true,
+      ...(mapped.length > 1 ? { holes: mapped.slice(1) } : {}),
+      style: { ...child.style, color: ink },
+    } as Entity;
+    fillEntity(ctx, synthetic, dc);
   }
 }
 
