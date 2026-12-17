@@ -162,6 +162,13 @@ export class ViewportController {
       tolerance: () => PICK_PX / this.pickZoom(),
       newId: () => newId(),
       openText: (pos, initial, onCommit) => this.openTextEditor(pos, initial, onCommit),
+      layerHidden: (layerId) => {
+        const layout = this.currentLayout();
+        const vp = layout && this.pointer ? viewportAt(layout, screenToWorld(this.cam, this.pointer.screen)) : undefined;
+        if (!vp) return false;
+        const l = layersForViewport(useDocumentStore.getState().doc.layers, vp).find((x) => x.id === layerId);
+        return !!l && (l.frozen === true || !l.visible);
+      },
     };
   }
 

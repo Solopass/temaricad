@@ -21,7 +21,11 @@ export function InlineTextOverlay() {
   const [req, setReq] = useState<EditReq | null>(null);
   const [val, setVal] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
-  const doneRef = useRef(false);
+  // The open edit session. A new request commits the previous one first, and a late blur or key event
+  // from an old session (matched by seq) can never close the new one.
+  const sessionRef = useRef<{ seq: number; req: EditReq; val: string; done: boolean } | null>(null);
+  const seqRef = useRef(0);
+  const [seq, setSeq] = useState(0);
   // The container is only known once the textarea is mounted: clamp in a layout effect so the first painted frame is already inside it.
   const [box, setBox] = useState<{ left: number; top: number } | null>(null);
 
@@ -37,10 +41,19 @@ export function InlineTextOverlay() {
   useEffect(() => {
     const onReq = (e: Event) => {
       const detail = (e as CustomEvent<EditReq>).detail;
-      doneRef.current = false;
+      const prev = sessionRef.current;
+      if (prev && !prev.done) {
+        prev.done = true;
+        const text = prev.val.trimEnd();
+        if (text.trim()) prev.req.onCommit(text);
+      }
+      const next = ++seqRef.current;
+      sessionRef.current = { seq: next, req: detail, val: detail.initial, done: false };
+      setSeq(next);
       setReq(detail);
       setVal(detail.initial);
       requestAnimationFrame(() => {
+        if (sessionRef.current?.seq !== next) return;
         ref.current?.focus();
         ref.current?.select();
       });
@@ -51,11 +64,12 @@ export function InlineTextOverlay() {
 
   if (!req) return null;
 
-  const finish = (commit: boolean) => {
-    if (doneRef.current) return;
-    doneRef.current = true;
-    const text = val.trimEnd();
-    const cb = req.onCommit;
+  const finish = (commit: boolean, forSeq: number) => {
+    const sess = sessionRef.current;
+    if (!sess || sess.seq !== forSeq || sess.done) return;
+    sess.done = true;
+    const text = sess.val.trimEnd();
+    const cb = sess.req.onCommit;
     setReq(null);
     if (commit && text.trim()) cb(text);
   };
@@ -72,15 +86,18 @@ export function InlineTextOverlay() {
         fontSize: req.fontSizePx,
       }}
       onPointerDown={(e) => e.stopPropagation()}
-      onChange={(e) => setVal(e.target.value)}
-      onBlur={() => finish(true)}
+      onChange={(e) => {
+        if (sessionRef.current) sessionRef.current.val = e.target.value;
+        setVal(e.target.value);
+      }}
+      onBlur={() => finish(true, seq)}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
-          finish(false);
+          finish(false, seq);
         } else if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
-          finish(true);
+          finish(true, seq);
         }
       }}
     />

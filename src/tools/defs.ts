@@ -43,6 +43,8 @@ export interface BuildCtx {
   openText?(pos: Vec2, initial: string, onCommit: (text: string) => void): void;
   /** Pick radius in world units. */
   tolerance: number;
+  /** True when a paper-space viewport under the pointer hides this layer. */
+  layerHidden?(layerId: Id): boolean;
 }
 
 export interface MethodDef {

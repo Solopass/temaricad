@@ -50,6 +50,12 @@ export function ToolsPalette() {
                   clearTimeout(hold.current);
                   if (!popup) setTool(t.id);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setTool(t.id);
+                  }
+                }}
                 onPointerLeave={() => clearTimeout(hold.current)}
                 onPointerCancel={() => clearTimeout(hold.current)}
                 onContextMenu={(e) => {

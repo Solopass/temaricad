@@ -4,10 +4,10 @@
 import type { Entity, Id, SymbolDef } from "../kernel/types";
 import type { Op } from "./ops";
 import { ensureSymbolOps } from "./symbols";
+import { newId, useDocumentStore } from "./useDocumentStore";
 import { translation } from "../kernel/transform";
 import { removePatch } from "./ops";
 import { copyEntities } from "./arrange";
-import { useDocumentStore } from "./useDocumentStore";
 import { useToolStore } from "./useToolStore";
 import { canEditLayer, editableSelected } from "./selection";
 import { postNotice } from "./notices";
@@ -102,7 +102,12 @@ function read(): { entities: Entity[]; symbols: SymbolDef[] } | null {
       if (!d.origin || !Number.isFinite(d.origin.x) || !Number.isFinite(d.origin.y)) continue;
       const es = d.entities.map(ok);
       if (es.some((e) => !e)) continue;
-      symbols.push({ ...structuredClone(d), entities: es as Entity[] });
+      const def: SymbolDef = { ...structuredClone(d), entities: es as Entity[] };
+      // Same rules as nativeJson: a symbol needs a name (the id will do), and a bad opening is dropped.
+      if (typeof def.name !== "string" || !def.name) def.name = def.id;
+      const op = def.opening as { width?: unknown } | undefined;
+      if (def.opening !== undefined && !(op && typeof op === "object" && typeof op.width === "number" && Number.isFinite(op.width) && op.width > 0)) delete def.opening;
+      symbols.push(def);
     }
     return { entities, symbols };
   } catch {
@@ -144,14 +149,41 @@ export function pasteSelection(): boolean {
     const { locked: _locked, ...rest } = e;
     return { ...rest, layerId: doc.activeLayerId } as Entity;
   });
-  // Bring along the symbol definitions the copies need that this drawing lacks.
+  // Bring along the symbol definitions the copies need that this drawing lacks. A clipboard symbol
+  // whose id the drawing already uses for different content (two DXF imports both make "dxf-block-1")
+  // gets a fresh id, and everything that points at it is remapped. Nested symbols go first.
   const symOps: Op[] = [];
-  const have = new Set(doc.symbols.map((d) => d.id));
-  for (const d of clip.symbols) {
-    if (have.has(d.id)) continue;
-    have.add(d.id);
-    symOps.push({ op: "symbolDef", before: null, after: d, index: doc.symbols.length + symOps.length });
-  }
+  const have = new Map(doc.symbols.map((d) => [d.id, d]));
+  const remap = new Map<Id, Id>();
+  const fixRef = (e: Entity): Entity => {
+    if (e.kind === "symbol") return remap.has(e.symbolId) ? { ...e, symbolId: remap.get(e.symbolId)! } : e;
+    if (e.kind === "wall" && e.openings?.some((o) => o.symbolId && remap.has(o.symbolId)))
+      return { ...e, openings: e.openings.map((o) => (o.symbolId && remap.has(o.symbolId) ? { ...o, symbolId: remap.get(o.symbolId)! } : o)) };
+    return e;
+  };
+  const clipById = new Map(clip.symbols.map((d) => [d.id, d]));
+  const seen = new Set<Id>();
+  const visit = (d: SymbolDef) => {
+    if (seen.has(d.id)) return;
+    seen.add(d.id);
+    for (const r of refsOf(d.entities)) {
+      const child = clipById.get(r);
+      if (child) visit(child);
+    }
+    const fixed: SymbolDef = { ...d, entities: d.entities.map(fixRef) };
+    const prev = have.get(d.id);
+    if (prev && JSON.stringify({ ...prev, id: "" }) === JSON.stringify({ ...fixed, id: "" })) return;
+    let id = d.id;
+    if (prev) {
+      id = newId("sym");
+      remap.set(d.id, id);
+    }
+    const added = { ...fixed, id };
+    have.set(id, added);
+    symOps.push({ op: "symbolDef", before: null, after: added, index: doc.symbols.length + symOps.length });
+  };
+  clip.symbols.forEach(visit);
+  placed.forEach((e, k) => (placed[k] = fixRef(e)));
   const working = { ...doc, symbols: [...doc.symbols, ...symOps.map((o) => (o as { after: SymbolDef }).after)] };
   for (const id of refsOf(placed))
     for (const o of ensureSymbolOps(working, id)) {

@@ -124,7 +124,9 @@ export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = props
     else if (strFlags.has(camel(key)) || strFlags.has(key)) out.flags[camel(key)] = val;
     else if (STRING_OR_LIST_FLAGS.has(camel(key))) {
       const v = value(val);
-      out.flags[camel(key)] = Array.isArray(v) && v.every((x) => typeof x === "string") ? v : val;
+      const list = Array.isArray(v) && v.every((x) => typeof x === "string") ? v : val;
+      // `tags` is an array in the schema, so a single `--tags wall` becomes ["wall"].
+      out.flags[camel(key)] = camel(key) === "tags" && typeof list === "string" ? [list] : list;
     } else out.flags[camel(key)] = value(val);
   }
   return out;
@@ -401,8 +403,14 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
         const results = (env.data as { results: Envelope[] }).results;
         for (const [i, r] of rasters) {
           const res = results[i];
-          if (res?.ok) results[i] = { ...res, command: r.cmd, data: r.raster((res.data as { content: string }).content) } as Envelope;
-          else if (res) results[i] = { ...res, command: r.cmd } as Envelope;
+          if (res?.ok) {
+            try {
+              results[i] = { ...res, command: r.cmd, data: r.raster((res.data as { content: string }).content) } as Envelope;
+            } catch (e) {
+              if (!(e instanceof CommandError)) throw e;
+              results[i] = { ok: false, command: r.cmd, error: { code: e.code, message: e.message, ...(e.details === undefined ? {} : { details: e.details }) } };
+            }
+          } else if (res) results[i] = { ...res, command: r.cmd } as Envelope;
         }
       }
     } else {

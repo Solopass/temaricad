@@ -156,7 +156,7 @@ describe("buffer fields and symbol openings", () => {
 describe("CLI string-or-list flags", () => {
   test("numeric values stay strings", () => {
     const p = parseArgv(["--cutters", "101", "--boundaries", "202", "--attach", "303", "--tag", "2026", "--tags", "7"]);
-    expect(p.flags).toMatchObject({ cutters: "101", boundaries: "202", attach: "303", tag: "2026", tags: "7" });
+    expect(p.flags).toMatchObject({ cutters: "101", boundaries: "202", attach: "303", tag: "2026", tags: ["7"] });
   });
 });
 

@@ -29,9 +29,9 @@ export function shapeOf(e: Entity): Shape {
 const resultShapes = (r: EditResult | null): Shape[] => (r ? [...r.replace, ...r.add].map(shapeOf) : []);
 
 /** Hidden and frozen layers never trim, extend or bound anything. */
-function usableLayer(layers: Map<string, { visible: boolean; frozen?: boolean }>, e: Entity): boolean {
+function usableLayer(layers: Map<string, { visible: boolean; frozen?: boolean }>, e: Entity, ctx?: BuildCtx): boolean {
   const l = layers.get(e.layerId);
-  return l?.visible !== false && !l?.frozen;
+  return l?.visible !== false && !l?.frozen && !ctx?.layerHidden?.(e.layerId);
 }
 
 /** Refuse (with a notice) to create objects on a locked or frozen active layer. */
@@ -51,13 +51,13 @@ function neighbours(target: Entity, ctx: BuildCtx): Entity[] {
   return index.spatial
     .search(box)
     .map((id) => index.get(id)!)
-    .filter((e) => e && e.id !== target.id && e.kind !== "dimension" && usableLayer(layers, e));
+    .filter((e) => e && e.id !== target.id && e.kind !== "dimension" && usableLayer(layers, e, ctx));
 }
 
 /** Every visible entity (extend may reach far). */
 function allVisible(ctx: BuildCtx): Entity[] {
   const layers = new Map(ctx.doc().layers.map((l) => [l.id, l]));
-  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && usableLayer(layers, e));
+  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && usableLayer(layers, e, ctx));
 }
 
 const distanceTo = (e: Entity, p: Vec2, ctx: BuildCtx) => Math.min(...primsOf(e, ctx.index().ctx).map((q) => closestOnPrim(q, p).distance));
