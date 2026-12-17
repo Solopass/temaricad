@@ -77,13 +77,19 @@ function propsOfType(argv: string[], type: string): Set<string> {
     return out;
   }
   const props = (getCommand(resolveName(first))?.args as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties;
-  for (const [k, v] of Object.entries(props ?? {})) if (v?.type === type) out.add(k);
+  // Nullable properties (`type: ["string", "null"]`) count as their base type too.
+  for (const [k, v] of Object.entries(props ?? {})) if (v?.type === type || (Array.isArray(v?.type) && v.type.includes(type))) out.add(k);
   return out;
 }
 
 const STRING_OR_LIST_FLAGS = new Set(["ids", "cutters", "boundaries", "attach", "tag", "tags"]);
 
-export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = propsOfType(argv, "boolean"), strFlags: ReadonlySet<string> = propsOfType(argv, "string")): Parsed {
+export function parseArgv(
+  argv: string[],
+  boolFlags: ReadonlySet<string> = propsOfType(argv, "boolean"),
+  strFlags: ReadonlySet<string> = propsOfType(argv, "string"),
+  nullFlags: ReadonlySet<string> = propsOfType(argv, "null"),
+): Parsed {
   const out: Parsed = { positionals: [], flags: {}, reserved: {}, missing: [], invalid: [] };
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
@@ -122,7 +128,8 @@ export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = props
       out.reserved[key] = val ?? true;
     } else if (val === undefined && (strFlags.has(camel(key)) || strFlags.has(key))) out.missing.push(key);
     else if (val === undefined) out.flags[camel(key)] = true;
-    else if (strFlags.has(camel(key)) || strFlags.has(key)) out.flags[camel(key)] = val;
+    // A string flag keeps its text as typed ("000000" stays a string); a literal `null` clears it where the schema allows null.
+    else if (strFlags.has(camel(key)) || strFlags.has(key)) out.flags[camel(key)] = val === "null" && (nullFlags.has(camel(key)) || nullFlags.has(key)) ? null : val;
     else if (STRING_OR_LIST_FLAGS.has(camel(key))) {
       const v = value(val);
       const list = Array.isArray(v) && v.every((x) => typeof x === "string") ? v : val;

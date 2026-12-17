@@ -129,9 +129,10 @@ register({
       const after = { ...e, style: style as StyleRef } as Entity;
       if (!Object.keys(style).length) delete after.style;
       return [e, after] as [Entity, Entity];
-    });
-    s.commit(replacePatch("Style", pairs));
-    return { changed: ents.map((e) => e.id) };
+    }).filter(([before, after]) => JSON.stringify(before.style ?? null) !== JSON.stringify(after.style ?? null));
+    // Entities already styled this way change nothing, and a run that changes nothing adds no undo step.
+    if (pairs.length) s.commit(replacePatch("Style", pairs));
+    return { changed: pairs.map(([e]) => e.id) };
   },
 });
 

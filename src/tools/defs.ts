@@ -36,6 +36,8 @@ export interface BuildCtx {
   pickIds: (Id[] | undefined)[];
   doc(): CadDocument;
   index(): EntityIndex;
+  /** The tool host's current selection (the store's in the app, a session's in headless runs). */
+  selection(): ReadonlySet<Id>;
   newId(): Id;
   /** Ask the user for a line of text (null = cancelled). */
   ask(question: string, initial: string): string | null;

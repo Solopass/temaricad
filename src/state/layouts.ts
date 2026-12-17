@@ -129,6 +129,8 @@ export function setViewportLayerOverride(layoutId: string, vpId: string, layerId
   const vp = layout?.viewports.find((v) => v.id === vpId);
   if (!layout || !vp) return;
   const overrides = withLayerOverride(vp, layerId, o);
+  // Same overrides as now (e.g. resetting a layer with none): no undo step.
+  if (JSON.stringify(vp.layerOverrides ?? {}) === JSON.stringify(overrides ?? {})) return;
   const next: PaperViewport = { ...vp };
   if (overrides) next.layerOverrides = overrides;
   else delete next.layerOverrides;

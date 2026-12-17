@@ -1326,6 +1326,15 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       }
       return;
     }
+    // DXF text heights are model size; a text entity stores paper mm that its layer's scale multiplies.
+    const layerTextScale = (lid: string) => layers.find((l) => l.id === lid)?.scale || 1;
+    // Inside a block, text renders at the placing INSERT's layer scale: a `textScale=` tag (TemariCad export) wins, then that scale.
+    const textScale = (lid: string) => {
+      const tag = rec.temari().find((t) => t.startsWith("textScale="));
+      const v = tag ? Number(tag.slice(10)) : NaN;
+      if (Number.isFinite(v) && v > 0) return v;
+      return blockTextScale ?? layerTextScale(lid);
+    };
     if (rec.type === "TEXT" && rec.temari().includes("role=room")) {
       const tags = rec.temari();
       try {
@@ -1335,7 +1344,6 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           const h72 = rec.num(72);
           const f = rec.flip;
           const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
-          const lid = layers.find((l) => l.id === layerId)?.scale || 1;
           wallSkip = n - 1;
           counts.TEXT = (counts.TEXT ?? 0) + 1;
           out.push({
@@ -1345,7 +1353,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             kind: "text",
             position: anchor,
             text: r.tx,
-            height: (textHeight(rec) * k) / 0.72 / lid,
+            height: (textHeight(rec) * k) / 0.72 / textScale(layerId),
             rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180,
             align: h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left",
             room: { name: r.nm, seed: P(r.sd[0], r.sd[1], f), ...(r.sa ? {} : { showArea: false }), ...(typeof r.ar === "number" ? { area: r.ar } : {}) },
@@ -1358,15 +1366,6 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     }
     if (rec.temari().includes("role=ending")) return;
     const base = { id: id(), layerId, ...(style(rec) ? { style: style(rec) } : {}) };
-    // DXF text heights are model size; a text entity stores paper mm that its layer's scale multiplies.
-    const layerTextScale = (lid: string) => layers.find((l) => l.id === lid)?.scale || 1;
-    // Inside a block, text renders at the placing INSERT's layer scale: a `textScale=` tag (TemariCad export) wins, then that scale.
-    const textScale = (lid: string) => {
-      const tag = rec.temari().find((t) => t.startsWith("textScale="));
-      const v = tag ? Number(tag.slice(10)) : NaN;
-      if (Number.isFinite(v) && v > 0) return v;
-      return blockTextScale ?? layerTextScale(lid);
-    };
     const f = rec.flip;
     counts[rec.type] = (counts[rec.type] ?? 0) + 1;
     switch (rec.type) {
@@ -1653,6 +1652,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           if (fillable) {
             // Keep a fill restored from the entity's own note (gray25, gray50, ...).
             if (!prev.style?.fill) prev.style = { ...prev.style, fill };
+            // Absorbed into the shape before it, not imported as an entity of its own.
+            counts.HATCH--;
+            if (!counts.HATCH) delete counts.HATCH;
             return;
           }
         }
