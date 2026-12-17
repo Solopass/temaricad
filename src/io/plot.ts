@@ -53,15 +53,15 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (layer && (!layer.visible || layer.frozen || layer.plot === false)) continue;
     if (e.kind === "guide" || e.bufferOf) continue;
     const k = layer?.scale ?? 1;
-    const ink = e.style?.color ?? layer?.color ?? "#000000";
+    const ink = e.style?.color || layer?.color || "#000000";
     const b = entityBBox(e, ctx);
     if (b) bbox = bbox ? unionBox(bbox, b) : b;
 
     if (e.style?.fill) fillMarks(e, ctx, k, ink, marks);
     if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, ctx))) fillMarks(v, ctx, k, ink, marks);
     if (e.kind === "symbol") {
-      symbolFills(e, ctx, ink, marks);
-      for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, color: t.style?.color ?? ink });
+      symbolFills(e, ctx, k, ink, marks);
+      for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, color: t.style?.color || ink });
     }
 
     if (e.kind === "dimension") {
@@ -120,7 +120,7 @@ function fillMarks(e: Entity, ctx: PrimContext, k: number, ink: string, out: Mar
   for (const d of result.dots) out.push({ t: "dot", p: d, r: 0.15, color: ink });
 }
 
-function symbolFills(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext, ink: string, out: Mark[], parent?: Transform2D, depth = 0) {
+function symbolFills(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext, k: number, ink: string, out: Mark[], parent?: Transform2D, depth = 0) {
   const defs = ctx.symbols;
   const def = defs instanceof Map ? defs.get(inst.symbolId) : defs?.[inst.symbolId];
   if (!def || depth > 8) return;
@@ -128,13 +128,25 @@ function symbolFills(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext
   const T = parent ? multiply(parent, own) : own;
   for (const child of def.entities) {
     if (child.kind === "symbol") {
-      symbolFills(child, ctx, ink, out, T, depth + 1);
+      symbolFills(child, ctx, k, ink, out, T, depth + 1);
       continue;
     }
     const pat = patternById(child.style?.fill);
-    const rings = pat?.solid ? fillRings(child) : null;
-    if (!pat || !rings) continue;
-    out.push({ t: "fill", rings: rings.map((r) => r.map((p) => apply(T, p))), color: pat.solid === "#000000" ? (child.style?.color ?? ink) : pat.solid! });
+    const rings = pat ? fillRings(child, ctx) : null;
+    if (!pat || !rings || !rings[0] || rings[0].length < 3) continue;
+    const mapped = rings.map((r) => r.map((p) => apply(T, p)));
+    const childInk = child.style?.color || ink;
+    // Same path as model entities, so patterned hatches plot as hatch strokes (as fillSymbol does on the canvas).
+    const synthetic = {
+      id: `${inst.id}:fill`,
+      kind: "polyline",
+      layerId: inst.layerId,
+      points: mapped[0],
+      closed: true,
+      ...(mapped.length > 1 ? { holes: mapped.slice(1) } : {}),
+      style: { ...child.style, color: childInk },
+    } as Entity;
+    fillMarks(synthetic, ctx, k, childInk, out);
   }
 }
 

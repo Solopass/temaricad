@@ -98,8 +98,6 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
   useEscape(() => setOpen(null), open !== null);
   const [recent, setRecent] = useState<RecentFile[]>([]);
   useEffect(() => {
-    const open = () => setPlotOpen(true);
-    window.addEventListener("temaricad:plot", open);
     const info = () => {
       const spec = describeSelection();
       if (spec) setDialog({ title: spec.title, fields: spec.fields, note: spec.note, okLabel: "Apply", run: spec.apply });
@@ -154,7 +152,6 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
     };
     window.addEventListener("temaricad:command", onCmd);
     return () => {
-      window.removeEventListener("temaricad:plot", open);
       window.removeEventListener("temaricad:command", onCmd);
     };
   }, []);

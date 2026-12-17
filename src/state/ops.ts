@@ -154,7 +154,9 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
         break;
       }
       case "docProps":
+        // `null` is how a journal file spells an explicit `undefined` (a cleared optional field).
         props = { ...props, ...o.after };
+        for (const [k, v] of Object.entries(o.after)) if (v === null) (props as Record<string, unknown>)[k] = undefined;
         if ("units" in o.after || "standard" in o.after) layersTouched = true;
         break;
       case "activeLayer":

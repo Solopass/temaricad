@@ -31,7 +31,11 @@ function readBody(req: IncomingMessage): Promise<string> {
     req.on("data", (c: Buffer) => {
       size += c.length;
       if (size > MAX_BODY) {
-        if (size - c.length <= MAX_BODY) reject(new BodyTooLarge());
+        if (size - c.length <= MAX_BODY) {
+          reject(new BodyTooLarge());
+          // Stop pulling the rest of an oversized upload into the event loop; the 413 still flushes on `res`.
+          req.pause?.();
+        }
       } else chunks.push(c);
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
@@ -112,6 +116,7 @@ export function tcadBridge(opts: { relay?: Relay } = {}): Plugin {
             }
             return send(res, 400, { error: "body must be JSON" });
           }
+          if (body.batch !== undefined && !Array.isArray(body.batch)) return send(res, 400, { error: '"batch" must be an array' });
           const batch = Array.isArray(body.batch) ? (body.batch as { command: string; args?: Record<string, unknown> }[]) : undefined;
           if (batch && !batch.every((st) => isObj(st) && typeof st.command === "string" && (st.args === undefined || isObj(st.args)))) return send(res, 400, { error: 'every "batch" step must be {command: string, args?: object}' });
           if (!batch && typeof body.command !== "string") return send(res, 400, { error: 'give "command" or "batch"' });

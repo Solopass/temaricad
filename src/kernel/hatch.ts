@@ -5,7 +5,7 @@
 // Sizes are paper millimetres; they are multiplied by the layer scale and the
 // entity's fill scale. Lines are clipped to closed outlines (even-odd rule).
 import type { Entity } from "./types";
-import { type PrimContext, bandPrims, flattenWalk, primBBox, primsOf } from "./prims";
+import { type PrimContext, bandPrims, flattenWalk, isFullEllipse, primBBox, primsOf } from "./prims";
 import { type Vec2, add, dist, dot, scale } from "./vec";
 
 export interface LineFamily {
@@ -165,7 +165,7 @@ export function fillRings(e: Entity, ctx?: PrimContext): Vec2[][] | null {
     case "circle":
       break;
     case "ellipse":
-      if (e.start !== undefined && e.end !== undefined && Math.abs(e.end - e.start) < 2 * Math.PI - 1e-6) return null;
+      if (!isFullEllipse(e)) return null;
       break;
     case "polyline":
     case "spline":

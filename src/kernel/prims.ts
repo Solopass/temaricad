@@ -125,6 +125,14 @@ export function textCorners(e: Extract<Entity, { kind: "text" }>, ctx?: PrimCont
   return textBoxCorners(e.position, e.text, e.height * k, e.rotation, e.align);
 }
 
+/** True when an ellipse entity is a closed full ellipse (not a partial arc or an opened 360° arc). */
+export function isFullEllipse(e: { start?: number; end?: number }): boolean {
+  if (e.start === undefined || e.end === undefined) return true;
+  if (Math.abs(e.end - e.start) < TAU - 1e-6) return false;
+  const sw = normAngle(e.end - e.start);
+  return sw < 1e-6 || sw > TAU - 1e-6;
+}
+
 const isFull = (sweep: number) => sweep >= TAU - 1e-12;
 
 // ---------------------------------------------------------------- evaluation

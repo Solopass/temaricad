@@ -19,6 +19,24 @@ interface JournalFile {
   redo: Patch[];
 }
 
+const DOC_PROP_KEYS = ["units", "standard", "sheet", "titleBlock", "views", "layouts"] as const;
+
+/** JSON drops `undefined`, which is how docProps ops clear optional fields, so spell it `null` on disk. */
+const mapProps = (p: Patch, from: unknown, to: unknown): Patch => ({
+  ...p,
+  ops: p.ops.map((o) => {
+    if (o.op !== "docProps") return o;
+    const fix = (d: Record<string, unknown>) => {
+      const out: Record<string, unknown> = { ...d };
+      for (const k of DOC_PROP_KEYS) if (k in out && out[k] === from) out[k] = to;
+      return out;
+    };
+    return { ...o, before: fix(o.before as Record<string, unknown>), after: fix(o.after as Record<string, unknown>) } as typeof o;
+  }),
+});
+const encode = (p: Patch) => mapProps(p, undefined, null);
+const decode = (p: Patch) => mapProps(p, null, undefined);
+
 const hashOf = (text: string) => createHash("sha1").update(text).digest("hex");
 
 const isPatch = (p: unknown): p is Patch => !!p && typeof p === "object" && typeof (p as Patch).label === "string" && Array.isArray((p as Patch).ops);
@@ -32,7 +50,7 @@ export function readJournal(file: string, fileText: string): { undo: Patch[]; re
     const j = JSON.parse(readFileSync(path, "utf8")) as JournalFile;
     if (j?.v !== 1 || j.hash !== hashOf(fileText) || !Array.isArray(j.undo) || !Array.isArray(j.redo)) return none;
     if (!j.undo.every(isPatch) || !j.redo.every(isPatch)) return none;
-    return { undo: j.undo, redo: j.redo };
+    return { undo: j.undo.map(decode), redo: j.redo.map(decode) };
   } catch {
     return none;
   }
@@ -40,8 +58,8 @@ export function readJournal(file: string, fileText: string): { undo: Patch[]; re
 
 /** Save the stacks for the file text just written. Best effort: a failed write only loses cross-run undo. */
 export function writeJournal(file: string, fileText: string, undo: Patch[], redo: Patch[]) {
-  let u = undo.slice(-MAX_STEPS);
-  let r = redo.slice(-MAX_STEPS);
+  let u = undo.slice(-MAX_STEPS).map(encode);
+  let r = redo.slice(-MAX_STEPS).map(encode);
   let body = JSON.stringify({ v: 1, hash: hashOf(fileText), undo: u, redo: r } satisfies JournalFile);
   while (body.length > MAX_BYTES && (u.length || r.length)) {
     if (r.length) r = r.slice(1);

@@ -234,7 +234,7 @@ fn read_request(r: &mut impl BufRead, deadline: Instant, check: &dyn Fn(&HashMap
       Ok(0) => return Err(reply(400, json!({ "error": "body shorter than Content-Length" }))),
       Ok(n) => body.extend_from_slice(&chunk[..n]),
       // A quiet moment is not an error: keep waiting until the request deadline.
-      Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+      Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {
         if Instant::now() > deadline {
           return Err(timed_out());
         }
@@ -709,6 +709,36 @@ mod tests {
     let mut r = BufReader::new(Trickle { data, pos: 0, block: false });
     let err = read_request(&mut r, Instant::now() + Duration::from_millis(50), &|_| None).err().unwrap();
     assert_eq!(err.status, 408);
+  }
+
+  /// Fails once with `Interrupted` (EINTR) before every byte.
+  struct Eintr {
+    data: Vec<u8>,
+    pos: usize,
+    hit: bool,
+  }
+  impl Read for Eintr {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+      self.hit = !self.hit;
+      if self.hit {
+        return Err(io::ErrorKind::Interrupted.into());
+      }
+      if self.pos >= self.data.len() {
+        return Ok(0);
+      }
+      buf[0] = self.data[self.pos];
+      self.pos += 1;
+      Ok(1)
+    }
+  }
+
+  #[test]
+  fn body_read_retries_after_eintr() {
+    let mut data = b"POST /__tcad/exec HTTP/1.1\r\nhost: x\r\ncontent-length: 2\r\n\r\n".to_vec();
+    data.extend_from_slice(b"{}");
+    let mut r = BufReader::new(Eintr { data, pos: 0, hit: false });
+    let req = read_request(&mut r, Instant::now() + Duration::from_secs(5), &|_| None);
+    assert_eq!(req.ok().expect("served").body, b"{}".to_vec());
   }
 
   #[test]
