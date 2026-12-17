@@ -13,6 +13,8 @@ const AUTOSAVE_MS = 30_000;
 
 export function useAppLifecycle() {
   const recoveryChecked = useRef(false);
+  // Autosave waits until the startup recovery question is answered, so it can't overwrite the copy being offered.
+  const recoveryPending = useRef(true);
   // Title: "Plan.tcad • — TemariCad" while unsaved.
   useEffect(() => {
     const update = () => {
@@ -30,21 +32,28 @@ export function useAppLifecycle() {
     if (recoveryChecked.current) return;
     recoveryChecked.current = true;
     void (async () => {
-      const r = await readRecovery();
-      if (!r) return;
-      const when = new Date(r.savedAt).toLocaleString();
-      if (await askConfirm(`A drawing that was not saved ("${r.fileName}", ${when}) was recovered. Restore it?`, "Restore")) {
-        try {
-          const { doc } = parseDocument(r.text);
-          forgetFileHandle();
-          useDocumentStore.getState().load(doc, { name: r.fileName, dirty: true });
-          // Keep the recovery copy until this drawing is saved.
-          return;
-        } catch (e) {
-          await showMessage(`The recovered copy could not be read: ${(e as Error).message}`);
+      try {
+        const r = await readRecovery();
+        if (!r) return;
+        const when = new Date(r.savedAt).toLocaleString();
+        if (await askConfirm(`A drawing that was not saved ("${r.fileName}", ${when}) was recovered. Restore it?`, "Restore")) {
+          try {
+            const { doc } = parseDocument(r.text);
+            // A drawing opened or edited while the question was up (in the app or by tcad --live) gets its own say.
+            const cur = useDocumentStore.getState();
+            if ((cur.version !== 0 || cur.loadSeq !== 0) && cur.isDirty() && !(await askConfirm(`"${cur.fileName}" has unsaved changes. Replace them with the recovered drawing?`, "Restore"))) return;
+            forgetFileHandle();
+            useDocumentStore.getState().load(doc, { name: r.fileName, dirty: true });
+            // Keep the recovery copy until this drawing is saved.
+            return;
+          } catch (e) {
+            await showMessage(`The recovered copy could not be read: ${(e as Error).message}`);
+          }
         }
+        await clearRecovery();
+      } finally {
+        recoveryPending.current = false;
       }
-      await clearRecovery();
     })();
   }, []);
 
@@ -53,6 +62,7 @@ export function useAppLifecycle() {
     let last: unknown = Symbol("nothing autosaved yet");
     let warned = false;
     const t = setInterval(() => {
+      if (recoveryPending.current) return;
       const s = useDocumentStore.getState();
       const version = s.version;
       if (!s.isDirty() || version === last) return;

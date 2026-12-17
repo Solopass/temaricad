@@ -74,10 +74,10 @@ export function symbolEditOp(before: CadDocument, after: CadDocument, label: str
   if (!inst || inst.kind !== "symbol") return null;
   // The op is applied to `after`, so the splice index must come from there: earlier symbolDef ops in
   // the same patch may have added or removed definitions ahead of this one.
-  const afterIndex = after.symbols.findIndex((s) => s.id === session.defId);
-  const index = afterIndex >= 0 ? afterIndex : before.symbols.findIndex((s) => s.id === session.defId);
-  const def = afterIndex >= 0 ? after.symbols[afterIndex] : index >= 0 ? before.symbols[index] : undefined;
-  if (!def) return null;
+  // A definition the patch removed stays removed: an op built from `before` would bring it back.
+  const index = after.symbols.findIndex((s) => s.id === session.defId);
+  if (index < 0) return null;
+  const def = after.symbols[index];
   const bufs = after.entities.filter((e) => e.bufferOf === session.defId && e.bufferInst === session.instanceId);
   if (!bufs.length) {
     // Finishing the edit or deleting a layer removes the buffers; neither may empty the shared definition.

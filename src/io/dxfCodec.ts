@@ -279,7 +279,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(11, X(b.x));
     g(21, X(b.y));
     g(31, 0);
-    if (annotate || e.tags?.length) note(e);
+    // Only a LINE that stands for the whole entity carries its XDATA (never the parts of a dimension or a wall).
+    if (annotate) note(e);
   };
   const polyline = (e: Entity, layer: string, pts: { x: number; y: number }[], closed: boolean, bulges?: number[], tail?: () => void) => {
     if (pts.length < 2) return;
@@ -307,6 +308,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
+    if (e.style?.fill && e.style.fillScale !== undefined && Number.isFinite(e.style.fillScale) && e.style.fillScale > 0 && e.style.fillScale !== 1) tags.push(`fillScale=${fmt(e.style.fillScale)}`);
     if (e.tags?.length) tags.push(`tags=${escText(e.tags.join(","))}`);
     if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${escText(e.style.color)}`);
     return tags;
@@ -364,7 +366,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(76, 1);
     if (!solid) {
       g(52, 0);
-      g(41, 1);
+      g(41, e.style?.fillScale && Number.isFinite(e.style.fillScale) && e.style.fillScale > 0 ? e.style.fillScale : 1);
       g(77, 0);
       g(78, 1);
       g(53, 45);
@@ -1228,6 +1230,10 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       if (t.startsWith("start=") && ending(start)) st.startEnding = start;
       if (t.startsWith("end=") && ending(end)) st.endEnding = end;
       if (t.startsWith("fill=") && t.length > 5) st.fill = t.slice(5);
+      if (t.startsWith("fillScale=")) {
+        const v = Number(t.slice(10));
+        if (Number.isFinite(v) && v > 0) st.fillScale = v;
+      }
       if (/^color=#[0-9a-fA-F]{6}$/.test(t)) st.color = t.slice(6);
     }
     return Object.keys(st).length ? st : undefined;
