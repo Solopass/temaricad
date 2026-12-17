@@ -870,13 +870,15 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
       const [cx, cy, mx, my] = [vals.get(10) ?? 0, vals.get(20) ?? 0, vals.get(11) ?? 0, vals.get(21) ?? 0];
       const ratio = vals.get(40) ?? 1;
       const t0 = ((vals.get(50) ?? 0) * Math.PI) / 180;
-      let t1 = ((vals.get(51) ?? 360) * Math.PI) / 180;
+      const t1 = ((vals.get(51) ?? 360) * Math.PI) / 180;
       const ccw = (vals.get(73) ?? 1) !== 0;
-      if (ccw) while (t1 <= t0) t1 += TAU;
-      else while (t1 >= t0) t1 -= TAU;
-      const steps = Math.max(8, Math.ceil((Math.abs(t1 - t0) / TAU) * 48));
+      if (![cx, cy, mx, my, ratio, t0, t1].every(Number.isFinite)) continue;
+      let sweep = (((ccw ? t1 - t0 : t0 - t1) % TAU) + TAU) % TAU;
+      if (sweep <= 1e-12) sweep = TAU;
+      const delta = ccw ? sweep : -sweep;
+      const steps = Math.max(8, Math.ceil((sweep / TAU) * 48));
       for (let s = 0; s < steps; s++) {
-        const t = t0 + ((t1 - t0) * s) / steps;
+        const t = t0 + (delta * s) / steps;
         pts.push({ x: cx + Math.cos(t) * mx - Math.sin(t) * ratio * my, y: cy + Math.cos(t) * my + Math.sin(t) * ratio * mx });
       }
     } else if (type === 4) {
