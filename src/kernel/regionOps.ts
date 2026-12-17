@@ -1,7 +1,7 @@
 // Planar region operations: area/perimeter, 2D polygon booleans (Union,
 // Subtract, Intersect), and enclosed-region boundary detection for hatching.
 import type { Entity } from "./types";
-import { type PrimContext, bandOffsets, entityBBox, flattenPrim, flattenWalk, primsOf } from "./prims";
+import { type PrimContext, bandOffsets, entityBBox, flattenPrim, flattenWalk, isFullEllipse, primsOf } from "./prims";
 import type { BBox } from "./types";
 import { lineLine } from "./intersections";
 import { outlineOf } from "./hatch";
@@ -62,7 +62,7 @@ export function entityToRing(e: Entity, ctx?: PrimContext, tol = 0.25): Vec2[] |
     if (ringArea(outline) < 0) outline.reverse();
     return outline;
   }
-  if (e.kind === "ellipse" && e.start !== undefined && e.end !== undefined && Math.abs(e.end - e.start) < 2 * Math.PI - 1e-6) return null;
+  if (e.kind === "ellipse" && !isFullEllipse(e)) return null;
   const prims = primsOf(e, ctx);
   if (!prims.length) return null;
   const pts = flattenWalk(prims, tol);
@@ -111,7 +111,7 @@ export function groupLoops(loops: Vec2[][]): { outer: Vec2[]; holes: Vec2[][] }[
 /** Area and perimeter of a closed entity (null for open/non-area entities). */
 export function entityAreaAndPerimeter(e: Entity, ctx?: PrimContext): { area: number; perimeter: number } | null {
   if (e.kind === "circle") return { area: Math.PI * e.r * e.r, perimeter: 2 * Math.PI * e.r };
-  if (e.kind === "ellipse" && (e.start === undefined || e.end === undefined || Math.abs(e.end - e.start) >= 2 * Math.PI - 1e-6)) {
+  if (e.kind === "ellipse" && isFullEllipse(e)) {
     const a = e.rx;
     const b = e.ry;
     const perim = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));

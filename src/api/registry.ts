@@ -77,7 +77,7 @@ export function execute(session: SessionLike, name: string, args: Record<string,
         else if (o.op === "remove") changed.added++;
         else if (o.op === "replace") changed.replaced++;
       }
-    } else if (name === "import.dxf") {
+    } else if (name === "import.dxf" && args.merge !== true) {
       changed.added = session.state.doc.entities.length;
       changed.removed = beforeEntities;
     } else if (top && !before.has(top)) {

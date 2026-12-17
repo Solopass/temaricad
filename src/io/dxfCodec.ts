@@ -1199,7 +1199,17 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const json = tags.filter((t) => t.startsWith("wall=")).map((t) => t.slice(5)).join("");
       try {
         const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; h: number; f: number }[]; st?: Entity["style"]; as?: { name: string; layers: unknown[] } };
-        if (!rec.flip && Number.isInteger(n) && n >= 0 && w.a.length === 2 && w.b.length === 2 && w.t > 0 && ["center", "left", "right"].includes(w.j)) {
+        const pt = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x));
+        const fin = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+        const openings = Array.isArray(w.o) ? w.o : [];
+        const openingsOk = openings.every((o) => !!o && typeof o === "object" && fin(o.at) && fin(o.w) && o.w > 0);
+        const asOk =
+          w.as === undefined ||
+          (!!w.as && typeof w.as.name === "string" && Array.isArray(w.as.layers) && (w.as.layers as unknown[]).every((l) => {
+            const q = l as { name?: unknown; thickness?: unknown; fill?: unknown } | null;
+            return !!q && typeof q === "object" && typeof q.name === "string" && fin(q.thickness) && (q.thickness as number) > 0 && (q.fill === undefined || typeof q.fill === "string");
+          }));
+        if (!rec.flip && Number.isInteger(n) && n >= 0 && pt(w.a) && pt(w.b) && fin(w.t) && w.t > 0 && Array.isArray(w.o) && openingsOk && ["center", "left", "right"].includes(w.j)) {
           wallSkip = n;
           out.push({
             id: id(),
@@ -1211,7 +1221,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             justify: w.j as "center" | "left" | "right",
             ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(o.s && o.s.startsWith("builtin:") ? { symbolId: o.s } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
             ...(w.st ? { style: w.st } : {}),
-            ...(w.as && typeof w.as.name === "string" && Array.isArray(w.as.layers) ? { assembly: w.as as unknown as WallEntity["assembly"] } : {}),
+            ...(w.as && asOk ? { assembly: w.as as unknown as WallEntity["assembly"] } : {}),
           });
           counts.WALL = (counts.WALL ?? 0) + 1;
           return;
@@ -1226,7 +1236,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       try {
         const r = JSON.parse(tags.filter((t) => t.startsWith("room=")).map((t) => t.slice(5)).join("")) as { nm: string; sd: number[]; sa: number; ar?: number; tx: string };
         const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
-        if (typeof r.nm === "string" && r.sd?.length === 2 && typeof r.tx === "string" && Number.isInteger(n) && n >= 1) {
+        if (typeof r.nm === "string" && Array.isArray(r.sd) && r.sd.length === 2 && r.sd.every((x) => typeof x === "number" && Number.isFinite(x)) && (r.ar === undefined || (typeof r.ar === "number" && Number.isFinite(r.ar))) && typeof r.tx === "string" && Number.isInteger(n) && n >= 1) {
           const h72 = rec.num(72);
           const f = rec.flip;
           const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
@@ -1490,8 +1500,12 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const y0 = rec.num(20);
         const cr = Math.cos(rot0);
         const sr = Math.sin(rot0);
-        for (let r = 0; r < rows; r++) {
-          for (let c = 0; c < cols; c++) {
+        const MAX_MINSERT = 10000;
+        if (cols * rows > MAX_MINSERT) warnings.push(`Block "${name}" is inserted as a ${cols} x ${rows} array; only the first ${MAX_MINSERT} copies were imported.`);
+        let made = 0;
+        for (let r = 0; r < rows && made < MAX_MINSERT; r++) {
+          for (let c = 0; c < cols && made < MAX_MINSERT; c++) {
+            made++;
             const ox = c * cs;
             const oy = r * rs;
             out.push({ ...base, id: r || c ? id() : base.id, kind: "symbol", symbolId: blockId(name), position: P(x0 + ox * cr - oy * sr, y0 + ox * sr + oy * cr, f), rotation: rot, scaleX: sx, scaleY: sy });
@@ -1634,6 +1648,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   let paperSkipped = 0;
   const layoutOrder: string[] = [];
   const layoutViewports = new Map<string, PaperViewport[]>();
+  let vpSeq = 0;
   for (const rec of records(sections.get("ENTITIES") ?? [])) {
     if (rec.type === "VIEWPORT") {
       const vid = rec.num(69, 0);
@@ -1653,7 +1668,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const list = layoutViewports.get(name) ?? [];
       if (!layoutViewports.has(name)) layoutOrder.push(name);
       list.push({
-        id: `dxf-vp-${layoutViewports.size}-${list.length + 1}`,
+        id: `dxf-vp-${++vpSeq}`,
         x: rec.num(10) * k - w / 2,
         y: rec.num(20) * k - h / 2,
         w,
