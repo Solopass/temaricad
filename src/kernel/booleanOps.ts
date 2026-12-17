@@ -2,7 +2,7 @@
 // EditResult describing what to replace, remove and add (or null when the
 // edit does not apply), and the tools turn that into one undoable patch.
 import type { ArcEntity, Entity, Id, LineEntity } from "./types";
-import { type ArcPrim, type Prim, type PrimContext, type SegPrim, primContains, primDeriv, primPoint, primsOf, splinePrim } from "./prims";
+import { type ArcPrim, type Prim, type PrimContext, type SegPrim, primContains, primDeriv, primPoint, isFullEllipse, primsOf, splinePrim } from "./prims";
 import { simplifyPolyline } from "./simplify";
 import { intersectPrims, lineLine } from "./intersections";
 import { tangentTangentRadius } from "./construct";
@@ -264,6 +264,7 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
   };
   switch (e.kind) {
     case "line": {
+      if (dist(e.a, e.b) <= 1e-9) return null;
       const n = perp(normalize(sub(e.b, e.a)));
       const sg = cross(sub(e.b, e.a), sub(side, e.a)) > 0 ? 1 : -1;
       const o = scale(n, d * sg);
@@ -284,7 +285,7 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
       return add1({ ...e, id, width: w, height: h, cornerRadius: e.cornerRadius > 0 ? Math.max(0, e.cornerRadius + d * k) : 0 });
     }
     case "ellipse": {
-      const full = e.start === undefined || e.end === undefined;
+      const full = isFullEllipse(e);
       const start = full ? 0 : e.start!;
       const sweep = full ? TAU : normAngle(e.end! - e.start!) || TAU;
       const steps = Math.max(24, Math.round((sweep / TAU) * 72));
@@ -336,6 +337,7 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
     }
     case "polyline":
     case "polygon": {
+      if (e.kind === "polyline" && e.holes?.length) return null;
       const path = toPath(e);
       if (!path || !path.segs.length) return null;
       const { s } = paramOf(path, side);

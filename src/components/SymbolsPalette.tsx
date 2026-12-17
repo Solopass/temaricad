@@ -136,8 +136,10 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
               e.target.value = "";
               if (!f) return;
               try {
+                const text = await f.text();
+                // Read the store only after the file is read: the drawing may have changed meanwhile.
                 const s = useDocumentStore.getState();
-                const { ops, added } = importLibraryOps(s.doc, await f.text());
+                const { ops, added } = importLibraryOps(s.doc, text);
                 if (ops.length) s.commit({ label: "Import Symbols", ops });
                 void showMessage(added ? `Imported ${added} symbol(s).` : "Those symbols are already in this drawing.");
               } catch (err) {

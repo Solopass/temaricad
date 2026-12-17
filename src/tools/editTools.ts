@@ -884,9 +884,9 @@ const lengthenOne = (mode: LengthenMode): MethodDef => ({
       const after = lengthenLine(e, which, mode, value, pts[1] ?? pts[0]);
       return after ? replacePatch("Lengthen", [[e, after]], { grip: { handle: which, to: which === "a" ? after.a : after.b } }) : null;
     }
-    if (e.kind === "arc" && mode !== "dynamic") {
+    if (e.kind === "arc") {
       const which = nearestArcEnd(e, pts[0]);
-      const after = lengthenArc(e, which, mode, value);
+      const after = lengthenArc(e, which, mode, value, pts[1] ?? pts[0]);
       if (!after) return null;
       const to = { x: after.center.x + after.r * Math.cos(after[which]), y: after.center.y + after.r * Math.sin(after[which]) };
       return replacePatch("Lengthen", [[e, after]], { grip: { handle: which, to } });

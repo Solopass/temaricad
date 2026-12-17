@@ -31,7 +31,15 @@ export function lengthenLine(e: LineEntity, which: "a" | "b", mode: LengthenMode
 }
 
 /** Change an arc's length by moving the end nearest the pick, keeping the radius. */
-export function lengthenArc(e: ArcEntity, which: "start" | "end", mode: LengthenMode, value: number): ArcEntity | null {
+export function lengthenArc(e: ArcEntity, which: "start" | "end", mode: LengthenMode, value: number, at?: Vec2): ArcEntity | null {
+  if (mode === "dynamic") {
+    // The picked end follows the cursor's angle; the opposite end stays put.
+    if (!at) return null;
+    const ang = normAngle(Math.atan2(at.y - e.center.y, at.x - e.center.x));
+    const nextSweep = which === "end" ? normAngle(ang - e.start) : normAngle(e.end - ang);
+    if (nextSweep < 1e-6 || nextSweep > Math.PI * 2 - 1e-6) return null;
+    return which === "end" ? { ...e, end: ang } : { ...e, start: ang };
+  }
   const sweep = normAngle(e.end - e.start) || Math.PI * 2;
   const arcLen = sweep * e.r;
   const nextLen = mode === "delta" ? arcLen + value : mode === "percent" ? (arcLen * value) / 100 : mode === "total" ? value : arcLen;
