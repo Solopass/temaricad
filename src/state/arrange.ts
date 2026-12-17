@@ -147,8 +147,15 @@ function transformSelection(label: string, T: Transform2D) {
   );
 }
 
-export const rotateSelection = (deg: number, about: Vec2) => transformSelection("Rotate", rotateAbout(about, (deg * Math.PI) / 180));
-export const scaleSelection = (k: number, about: Vec2) => transformSelection("Scale", scaleAbout(about, k));
+export function rotateSelection(deg: number, about: Vec2) {
+  // A whole turn (or none) changes nothing: no undo step.
+  if (!Number.isFinite(deg) || Math.abs(deg % 360) < 1e-12) return;
+  transformSelection("Rotate", rotateAbout(about, (deg * Math.PI) / 180));
+}
+export function scaleSelection(k: number, about: Vec2) {
+  if (!Number.isFinite(k) || k <= 0 || Math.abs(k - 1) < 1e-12) return;
+  transformSelection("Scale", scaleAbout(about, k));
+}
 /** Flip horizontal mirrors left↔right (across a vertical axis); vertical mirrors top↔bottom. */
 export const flipSelection = (dir: "horizontal" | "vertical", about: Vec2) =>
   transformSelection(dir === "horizontal" ? "Flip Horizontal" : "Flip Vertical", mirrorAcross(about, dir === "horizontal" ? Math.PI / 2 : 0));

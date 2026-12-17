@@ -1,5 +1,6 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
+import { patternById } from "../kernel/hatch";
 import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
 import { STANDARDS } from "../kernel/dimensions";
 import { normalizeSheet } from "../state/sheetModel";
@@ -132,7 +133,8 @@ export function entityOk(e: Entity): boolean {
     ending("startEnding");
     ending("endEnding");
     const st = e.style as Record<string, unknown>;
-    for (const k of ["color", "dash", "fill"]) if (st[k] !== undefined && typeof st[k] !== "string") delete st[k];
+    for (const k of ["color", "dash"]) if (st[k] !== undefined && typeof st[k] !== "string") delete st[k];
+    if (st.fill !== undefined && (typeof st.fill !== "string" || !patternById(st.fill))) delete st.fill;
     for (const k of ["penWeight", "fillScale"]) if (st[k] !== undefined && !isPos(st[k])) delete st[k];
   }
   const def = (k: string, v: unknown) => {

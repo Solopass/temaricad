@@ -30,7 +30,8 @@ export function setWallStyle(styleId: string | null) {
       after.assembly = { name: preset.name, layers: preset.layers.map((l) => ({ ...l })) };
       after.thickness = preset.layers.reduce((t, l) => t + l.thickness, 0);
     } else delete after.assembly;
-    pairs.push([e, after]);
+    // Already in this style: no undo step for it.
+    if (JSON.stringify(e.assembly ?? null) !== JSON.stringify(after.assembly ?? null) || e.thickness !== after.thickness) pairs.push([e, after]);
   }
   if (pairs.length) useDocumentStore.getState().commit(replacePatch(preset ? "Wall Style" : "Plain Wall", pairs));
 }

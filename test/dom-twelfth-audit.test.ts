@@ -205,7 +205,7 @@ describe("components", () => {
     await act(async () => void title.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
     const item = (label: string) => [...box.querySelectorAll(".mac-menu-item")].find((x) => x.textContent?.startsWith(label)) as HTMLElement | undefined;
     for (const label of ["Step and Repeat…", "Polar Array…", "Rotate…", "Scale…"]) expect(item(label)?.getAttribute("aria-disabled")).toBe("true");
-    // Duplicate still follows the plain selection.
-    expect(item("Duplicate")?.getAttribute("aria-disabled")).not.toBe("true");
+    // Duplicate acts on editable objects only too (sixth-pass audit).
+    expect(item("Duplicate")?.getAttribute("aria-disabled")).toBe("true");
   });
 });

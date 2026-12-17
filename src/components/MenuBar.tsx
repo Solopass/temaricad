@@ -14,7 +14,7 @@ import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, MAX_ARRAY, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
-import { editableSelected } from "../state/selection";
+import { canEditLayer, editableSelected } from "../state/selection";
 import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
@@ -255,28 +255,30 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
     {
       title: "Arrange",
       items: (() => {
-        const none = !ds.selection.size;
-        // Matches onCmd: these act only on editable (unlocked, writable-layer) objects.
-        const noEditable = !editableSelected(ds.doc, ds.selection).length;
-        const one = ds.selection.size < 2;
-        const grouped = ds.doc.entities.some((e) => ds.selection.has(e.id) && e.groups?.length);
+        // Matches onCmd: these act only on editable (unlocked, writable-layer) objects,
+        // so a locked-only selection leaves them disabled.
+        const editable = editableSelected(ds.doc, ds.selection);
+        const noEdit = !editable.length;
+        const oneEdit = editable.length < 2;
+        const canLock = ds.doc.entities.some((e) => ds.selection.has(e.id) && !e.locked && canEditLayer(ds.doc, e.layerId));
+        const grouped = editable.some((e) => e.groups?.length);
         const g = settings.gridSpacing;
         const center = () => selectionCenter() ?? { x: 0, y: 0 };
         return [
-          { label: "Group", shortcut: sc("arrange.group"), disabled: one, run: groupSelection },
+          { label: "Group", shortcut: sc("arrange.group"), disabled: oneEdit, run: groupSelection },
           { label: "Ungroup", shortcut: sc("arrange.ungroup"), disabled: !grouped, run: ungroupSelection },
-          { label: "Lock", shortcut: sc("arrange.lock"), disabled: none, run: lockSelection },
+          { label: "Lock", shortcut: sc("arrange.lock"), disabled: !canLock, run: lockSelection },
           { label: "Unlock", shortcut: sc("arrange.unlock"), run: unlockSelection },
           "-",
-          { label: "Union", disabled: one, run: () => booleanSelection("union") },
-          { label: "Subtract (First − Rest)", disabled: one, run: () => booleanSelection("subtract") },
-          { label: "Intersect", disabled: one, run: () => booleanSelection("intersect") },
+          { label: "Union", disabled: oneEdit, run: () => booleanSelection("union") },
+          { label: "Subtract (First − Rest)", disabled: oneEdit, run: () => booleanSelection("subtract") },
+          { label: "Intersect", disabled: oneEdit, run: () => booleanSelection("intersect") },
           "-",
-          { label: "Duplicate", shortcut: sc("edit.duplicate"), disabled: none, run: () => duplicate({ x: g, y: -g }) },
+          { label: "Duplicate", shortcut: sc("edit.duplicate"), disabled: noEdit, run: () => duplicate({ x: g, y: -g }) },
           {
             label: "Step and Repeat…",
             shortcut: sc("arrange.step"),
-            disabled: noEditable,
+            disabled: noEdit,
             run: () =>
               setDialog({
                 title: "Step and Repeat",
@@ -292,7 +294,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           {
             label: "Polar Array…",
             shortcut: sc("arrange.polar"),
-            disabled: noEditable,
+            disabled: noEdit,
             run: () => {
               const c = center();
               setDialog({
@@ -312,7 +314,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           {
             label: "Rotate…",
             shortcut: sc("arrange.rotate"),
-            disabled: noEditable,
+            disabled: noEdit,
             run: () =>
               setDialog({
                 title: "Rotate (about the selection's center)",
@@ -323,7 +325,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           {
             label: "Scale…",
             shortcut: sc("arrange.scale"),
-            disabled: noEditable,
+            disabled: noEdit,
             run: () =>
               setDialog({
                 title: "Scale (about the selection's center)",
@@ -331,23 +333,23 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
                 run: (v) => guarded(arrangeError("scale", v), () => scaleSelection(v.k, center())),
               }),
           },
-          { label: "Flip Horizontal", shortcut: sc("arrange.flipH"), disabled: none, run: () => flipSelection("horizontal", center()) },
-          { label: "Flip Vertical", shortcut: sc("arrange.flipV"), disabled: none, run: () => flipSelection("vertical", center()) },
+          { label: "Flip Horizontal", shortcut: sc("arrange.flipH"), disabled: noEdit, run: () => flipSelection("horizontal", center()) },
+          { label: "Flip Vertical", shortcut: sc("arrange.flipV"), disabled: noEdit, run: () => flipSelection("vertical", center()) },
           "-",
-          { label: "Align Left", shortcut: sc("arrange.alignLeft"), disabled: one, run: () => alignSelection("left") },
-          { label: "Align Right", shortcut: sc("arrange.alignRight"), disabled: one, run: () => alignSelection("right") },
-          { label: "Align Top", shortcut: sc("arrange.alignTop"), disabled: one, run: () => alignSelection("top") },
-          { label: "Align Bottom", shortcut: sc("arrange.alignBottom"), disabled: one, run: () => alignSelection("bottom") },
-          { label: "Align Horizontal Centers", shortcut: sc("arrange.alignH"), disabled: one, run: () => alignSelection("hcenter") },
-          { label: "Align Vertical Centers", shortcut: sc("arrange.alignV"), disabled: one, run: () => alignSelection("vcenter") },
+          { label: "Align Left", shortcut: sc("arrange.alignLeft"), disabled: oneEdit, run: () => alignSelection("left") },
+          { label: "Align Right", shortcut: sc("arrange.alignRight"), disabled: oneEdit, run: () => alignSelection("right") },
+          { label: "Align Top", shortcut: sc("arrange.alignTop"), disabled: oneEdit, run: () => alignSelection("top") },
+          { label: "Align Bottom", shortcut: sc("arrange.alignBottom"), disabled: oneEdit, run: () => alignSelection("bottom") },
+          { label: "Align Horizontal Centers", shortcut: sc("arrange.alignH"), disabled: oneEdit, run: () => alignSelection("hcenter") },
+          { label: "Align Vertical Centers", shortcut: sc("arrange.alignV"), disabled: oneEdit, run: () => alignSelection("vcenter") },
           "-",
-          { label: "Bring to Front", shortcut: sc("arrange.front"), disabled: none, run: () => reorder("front") },
-          { label: "Send to Back", shortcut: sc("arrange.back"), disabled: none, run: () => reorder("back") },
+          { label: "Bring to Front", shortcut: sc("arrange.front"), disabled: noEdit, run: () => reorder("front") },
+          { label: "Send to Back", shortcut: sc("arrange.back"), disabled: noEdit, run: () => reorder("back") },
           "-",
           {
             label: "Make Symbol…",
             shortcut: sc("arrange.symbol"),
-            disabled: none,
+            disabled: noEdit,
             run: () => {
               const seq = useDocumentStore.getState().loadSeq;
               void askText("Symbol name", `Symbol ${ds.doc.symbols.length + 1}`).then((name) => {
@@ -355,14 +357,14 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
               });
             },
           },
-          { label: "Explode Symbol", shortcut: sc("arrange.explode"), disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "symbol"), run: explodeSelection },
+          { label: "Explode Symbol", shortcut: sc("arrange.explode"), disabled: !editable.some((e) => e.kind === "symbol"), run: explodeSelection },
           "-",
-          { label: "Flip Dimension", shortcut: sc("dim.flip"), disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "dimension"), run: flipSelectedDimensions },
-          { label: "Dimension Text…", shortcut: sc("dim.text"), disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "dimension"), run: () => editDimensionText() },
-          { label: "Flip Door Swing", shortcut: sc("wall.swing"), disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "wall" && e.openings?.length), run: flipDoorSwings },
-          ...WALL_STYLE_CHOICES.map((c) => ({ label: `Wall Style: ${c.name}`, disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "wall"), run: () => setWallStyle(c.id) })),
-          { label: "Wall Style: Plain Wall", disabled: !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "wall" && e.assembly), run: () => setWallStyle(null) },
-          { label: ds.doc.entities.some((e) => e.bufferOf) ? "Finish Symbol" : "Edit Symbol", shortcut: sc("symbol.edit"), disabled: !ds.doc.entities.some((e) => e.bufferOf) && !ds.doc.entities.some((e) => ds.selection.has(e.id) && e.kind === "symbol"), run: toggleSymbolEdit },
+          { label: "Flip Dimension", shortcut: sc("dim.flip"), disabled: !editable.some((e) => e.kind === "dimension"), run: flipSelectedDimensions },
+          { label: "Dimension Text…", shortcut: sc("dim.text"), disabled: !editable.some((e) => e.kind === "dimension"), run: () => editDimensionText() },
+          { label: "Flip Door Swing", shortcut: sc("wall.swing"), disabled: !editable.some((e) => e.kind === "wall" && e.openings?.length), run: flipDoorSwings },
+          ...WALL_STYLE_CHOICES.map((c) => ({ label: `Wall Style: ${c.name}`, disabled: !editable.some((e) => e.kind === "wall"), run: () => setWallStyle(c.id) })),
+          { label: "Wall Style: Plain Wall", disabled: !editable.some((e) => e.kind === "wall" && e.assembly), run: () => setWallStyle(null) },
+          { label: ds.doc.entities.some((e) => e.bufferOf) ? "Finish Symbol" : "Edit Symbol", shortcut: sc("symbol.edit"), disabled: !ds.doc.entities.some((e) => e.bufferOf) && !editable.some((e) => e.kind === "symbol"), run: toggleSymbolEdit },
         ] as (Item | "-")[];
       })(),
     },

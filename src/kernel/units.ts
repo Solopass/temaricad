@@ -250,8 +250,10 @@ function formatLengthRaw(mm: number, system: UnitSystem, opts: FormatOptions): s
 
 export function formatAngle(rad: number, precision = 2): string {
   let deg = (rad * 180) / Math.PI;
-  deg = ((deg % 360) + 360) % 360;
-  return `${deg.toFixed(precision)}°`;
+  const wrapped = ((deg % 360) + 360) % 360;
+  // 359.999 rounds up to "360.00"; show it as 0 like the wrap above does.
+  const fixed = wrapped.toFixed(precision);
+  return `${Number(fixed) >= 360 ? (0).toFixed(precision) : fixed}°`;
 }
 
 export function formatArea(mm2: number, system: UnitSystem): string {

@@ -102,7 +102,7 @@ register({
     const d = s.doc;
     const blocked = new Set(d.layers.filter((l) => l.locked || l.frozen).map((l) => l.id));
 
-    const removedEntities = wantZero ? d.entities.filter((e) => isZeroLength(e) && !e.locked && !blocked.has(e.layerId)).map((e) => e.id) : [];
+    const removedEntities = wantZero ? d.entities.filter((e) => !e.bufferOf && isZeroLength(e) && !e.locked && !blocked.has(e.layerId)).map((e) => e.id) : [];
     const gone = new Set(removedEntities);
     const ops: Op[] = [...removePatch(d, "", removedEntities).ops];
 
