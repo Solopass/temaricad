@@ -14,7 +14,7 @@ describe("Save View", () => {
     useDocumentStore.getState().saveView({ id: "v2", name: "A", cx: 5, cy: 5, zoom: 2 });
     expect(useDocumentStore.getState().doc.views).toEqual([{ id: "v2", name: "A", cx: 5, cy: 5, zoom: 2 }]);
     useDocumentStore.getState().deleteView("v2");
-    expect(useDocumentStore.getState().doc.views).toEqual([]);
+    expect(useDocumentStore.getState().doc.views).toBeUndefined();
     useDocumentStore.getState().undo();
     expect(useDocumentStore.getState().doc.views?.length).toBe(1);
   });

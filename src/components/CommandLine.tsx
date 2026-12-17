@@ -97,8 +97,10 @@ export function CommandLine() {
     const args = { ...call.args };
     const raw = rawArgs(line);
     for (const [k, v] of Object.entries(args)) {
-      // A string-typed property keeps what was typed, even when it reads as a number or boolean.
-      if (props[k]?.type === "string" && typeof v !== "string") args[k] = raw[k] ?? String(v);
+      // A string-typed property (also a nullable one, like style's color) keeps what was typed, even when it reads as a number or boolean.
+      const t = props[k]?.type;
+      const takesString = t === "string" || (Array.isArray(t) && t.includes("string"));
+      if (takesString && v !== null && typeof v !== "string") args[k] = raw[k] ?? String(v);
     }
     const res = execute(storeSession, call.name, args);
     if (!res.ok) {

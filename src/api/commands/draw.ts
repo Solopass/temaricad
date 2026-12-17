@@ -308,7 +308,8 @@ register({
     if (align !== "left" && align !== "center" && align !== "right") throw new CommandError("bad_args", '"align" must be left, center or right.', { argument: "align" });
     const rot = a.rotationDeg === undefined ? 0 : a.rotationDeg;
     if (typeof rot !== "number" || !Number.isFinite(rot)) throw new CommandError("bad_args", '"rotationDeg" must be a finite number.', { argument: "rotationDeg" });
-    const text = a.text.replace(/\\n/g, "\n");
+    // `\n` is a line break and `\\` a literal backslash, in one pass, so `C:\\notes` can be written.
+    const text = a.text.replace(/\\([n\\])/g, (_m, c: string) => (c === "n" ? "\n" : "\\"));
     return create(s, "Text", a, (b) => ({ ...b, kind: "text", position: pointArg(a.at, s.doc.units, "at"), text, height, rotation: (rot * Math.PI) / 180, align }));
   },
 });

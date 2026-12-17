@@ -17,7 +17,12 @@ async function main(): Promise<number> {
   }
   if (p.positionals[0] === "mcp" && p.reserved.help !== true) {
     const file = typeof p.flags.file === "string" ? p.flags.file : undefined;
-    if (!file && p.flags.live !== true && p.reserved.live !== true) {
+    const live = p.flags.live === true || p.reserved.live === true;
+    if (file && live) {
+      process.stderr.write("tcad mcp takes --file or --live, not both.\n");
+      return 2;
+    }
+    if (!file && !live) {
       process.stderr.write("Usage: tcad mcp --file plan.tcad | tcad mcp --live\n");
       return 2;
     }

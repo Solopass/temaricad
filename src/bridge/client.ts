@@ -19,7 +19,12 @@ export function handleRequest(req: BridgeRequest): Envelope {
   const saved = { doc: snap.doc, selection: snap.selection, undoStack: snap.undoStack, redoStack: snap.redoStack, savedTop: snap.savedTop, fileName: snap.fileName, filePath: snap.filePath, version: snap.version, loadSeq: snap.loadSeq };
   const results: Envelope[] = [];
   let changed: Changed = { added: 0, removed: 0, replaced: 0 };
-  const restore = () => useDocumentStore.setState({ ...(saved as Partial<typeof snap>), index: buildIndex(snap.doc), version: store().version + 1, loadSeq: Math.max(store().loadSeq, saved.loadSeq) + 1 });
+  // loadSeq only moves when a step loaded another drawing: a bump would drop the open file's
+  // save handle and cancel the person's open dialogs over a batch that changed nothing.
+  const restore = () => {
+    const seq = store().loadSeq === saved.loadSeq ? saved.loadSeq : Math.max(store().loadSeq, saved.loadSeq) + 1;
+    useDocumentStore.setState({ ...(saved as Partial<typeof snap>), index: buildIndex(snap.doc), version: store().version + 1, loadSeq: seq });
+  };
   try {
   for (const [i, step] of req.batch.entries()) {
     const r = execute(storeSession, step.command, step.args ?? {});

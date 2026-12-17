@@ -18,8 +18,9 @@ const toolName = (command: string) => command.replace(/\./g, "_");
 export function fileTarget(file: string): McpTarget {
   const wrap = (r: { stdout: string; code: number }) => ({ text: r.stdout.trim(), ok: r.code === 0 });
   return {
-    call: async (command, args) => wrap(run([command, file, "--args", JSON.stringify(args)])),
-    batch: async (steps) => wrap(run(["batch", file], { stdin: () => steps.map((s) => JSON.stringify(s)).join("\n") })),
+    // The file goes after `--` so a name such as `--plan.tcad` is never read as a flag.
+    call: async (command, args) => wrap(run([command, "--args", JSON.stringify(args), "--", file])),
+    batch: async (steps) => wrap(run(["batch", "--", file], { stdin: () => steps.map((s) => JSON.stringify(s)).join("\n") })),
   };
 }
 

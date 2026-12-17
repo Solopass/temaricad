@@ -103,14 +103,15 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
       const d = get().doc;
       const prev = d.views ?? [];
       const next = [...prev.filter((x) => x.name !== v.name), v];
-      get().commit({ label: "Save View", ops: [{ op: "docProps", before: { views: prev }, after: { views: next } }] });
+      // Undo of the first view puts back "no views", not an empty list.
+      get().commit({ label: "Save View", ops: [{ op: "docProps", before: { views: d.views }, after: { views: next } }] });
     },
 
     deleteView(id) {
       const d = get().doc;
       const prev = d.views ?? [];
       const next = prev.filter((x) => x.id !== id);
-      if (next.length !== prev.length) get().commit({ label: "Delete View", ops: [{ op: "docProps", before: { views: prev }, after: { views: next } }] });
+      if (next.length !== prev.length) get().commit({ label: "Delete View", ops: [{ op: "docProps", before: { views: d.views }, after: { views: next.length ? next : undefined } }] });
     },
   };
 });

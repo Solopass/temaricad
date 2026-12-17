@@ -13,6 +13,7 @@ import { type Op, type Patch, removePatch } from "./ops";
 import { postNotice } from "./notices";
 import { canEditLayer, editableSelected } from "./selection";
 import { newId, useDocumentStore } from "./useDocumentStore";
+import { editingSymbol, nestsSymbol } from "./symbolEditOps";
 
 const store = () => useDocumentStore.getState();
 
@@ -253,13 +254,19 @@ export function explodeSelection() {
 
 // ---------------------------------------------------------------- placing
 
+/** True while editing a symbol in place when placing `id` would put that symbol inside itself. */
+export function placesInsideItself(doc: CadDocument, id: Id): boolean {
+  const editing = editingSymbol(doc);
+  return !!editing && nestsSymbol(doc, id, editing.defId);
+}
+
 /**
  * Patch that places symbol `id` at `p`. Door/window symbols clicked on a wall go into
  * a new opening there instead (hinge side and swing side from where the click is).
  */
 export function placeSymbolPatch(doc: CadDocument, id: Id, p: Vec2, scaleK: number, rotDeg: number, wall: WallEntity | null, layerId: Id, entityId?: Id): Patch | null {
   const def = findSymbol(doc, id);
-  if (!def) return null;
+  if (!def || placesInsideItself(doc, id)) return null;
   const ops = ensureSymbolOps(doc, id);
   if (def.opening && wall) {
     const len = dist(wall.a, wall.b);

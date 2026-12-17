@@ -49,6 +49,20 @@ export function wheelZoomFactor(deltaY: number, deltaMode: number, ctrl: boolean
   return Math.exp(-deltaY * k * (ctrl ? 4 : 1));
 }
 
+/**
+ * Does a wheel event zoom (pinch, a mouse-wheel tick) rather than pan (a trackpad's two-finger slide)?
+ * `deltaMode` is read first: Firefox reports a mouse wheel in lines only when it is. A big pure-vertical
+ * pixel delta reads as a wheel tick, except when the legacy `wheelDeltaY` is three times `deltaY`,
+ * which is how Chromium and WebKit report trackpad scrolling, so a long trackpad flick still pans.
+ */
+export function isWheelZoom(ev: { ctrlKey: boolean; deltaMode: number; deltaX: number; deltaY: number; wheelDeltaY?: number }): boolean {
+  if (ev.ctrlKey || ev.deltaMode !== 0) return true;
+  if (ev.deltaX !== 0 || Math.abs(ev.deltaY) < 50) return false;
+  const legacy = ev.wheelDeltaY;
+  const trackpad = typeof legacy === "number" && legacy !== 0 && Math.abs(legacy + 3 * ev.deltaY) <= 3;
+  return !trackpad;
+}
+
 export function modalOpen(doc: Document = document): boolean {
   return !!doc.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal-overlay');
 }
@@ -181,15 +195,16 @@ export class ViewportController {
     };
   }
 
-  private openTextEditor(worldPos: Vec2, initial: string, onCommit: (text: string) => void) {
+  /** `opts` sizes the editor for existing text (its own height and layer); new text uses the tool's height on the active layer. */
+  private openTextEditor(worldPos: Vec2, initial: string, onCommit: (text: string) => void, opts?: { height?: number; layerId?: Id }) {
     const s = this.screenOf(worldPos);
     const ts = useToolStore.getState().settings;
     const ds = useDocumentStore.getState().doc;
-    const layer = ds.layers.find((l) => l.id === ds.activeLayerId);
+    const layer = ds.layers.find((l) => l.id === (opts?.layerId ?? ds.activeLayerId));
     const layout = this.currentLayout();
     const vp = layout ? (this.pointer && viewportAt(layout, screenToWorld(this.cam, this.pointer.screen))) || layout.viewports[0] : undefined;
     const fontZoom = vp ? (this.cam.zoom / vp.scale) * (layer?.scale ?? 1) : this.cam.zoom * (layer?.scale ?? 1);
-    const fontSizePx = Math.max(11, Math.min(48, ts.textHeight * fontZoom));
+    const fontSizePx = Math.max(11, Math.min(48, (opts?.height ?? ts.textHeight) * fontZoom));
     window.dispatchEvent(
       new CustomEvent("temaricad:text-edit", {
         detail: { x: s.x, y: s.y, initial, fontSizePx, onCommit },
@@ -638,7 +653,7 @@ export class ViewportController {
           } else if (text !== live.text) {
             st.commit({ label: "Edit Text", ops: [{ op: "replace", before: live, after: { ...live, text } }] });
           }
-        });
+        }, { height: hit.height, layerId: hit.layerId });
         return;
       }
       if (hit?.kind === "dimension") {
@@ -688,8 +703,7 @@ export class ViewportController {
     const r = this.over.getBoundingClientRect();
     const s = { x: ev.clientX - r.left, y: ev.clientY - r.top };
     // Pinch (ctrl) and a mouse-wheel tick zoom. A trackpad's two-finger slide pans, including a long flick.
-    const wheelZoom = ev.ctrlKey || ev.deltaMode !== 0 || (ev.deltaX === 0 && Math.abs(ev.deltaY) >= 50);
-    if (wheelZoom) {
+    if (isWheelZoom(ev as WheelEvent & { wheelDeltaY?: number })) {
       this.cam = zoomAt(this.cam, s, wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey));
     } else {
       this.cam = panBy(this.cam, -ev.deltaX, -ev.deltaY);
@@ -732,8 +746,9 @@ export class ViewportController {
       this.anchors = [];
       this.commandPoints = [];
     }
-    if (ev.key === " ") {
-      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) this.spaceDown = true;
+    // Plain Space holds for panning; a chord with a modifier (Ctrl/Alt/Cmd+Space) is left to the OS and browser.
+    if (ev.key === " " && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      this.spaceDown = true;
       ev.preventDefault();
       return;
     }

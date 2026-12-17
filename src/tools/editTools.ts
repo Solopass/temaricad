@@ -13,7 +13,7 @@ import { type Vec2, add, angleOf, dist, normalize, perp, scale, sub } from "../k
 import { editPatch, replacePatch } from "../state/ops";
 import { boxOf, copyPatch, mirrorPatch, movePatch, stretchPatch } from "../state/modify";
 import { applyMatch } from "../state/match";
-import { findSymbol, placeSymbolPatch } from "../state/symbols";
+import { findSymbol, placeSymbolPatch, placesInsideItself } from "../state/symbols";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { canEditLayer, canSelect } from "../state/selection";
 import { postNotice } from "../state/notices";
@@ -473,6 +473,10 @@ const SYMBOL: ToolDef = {
         const wall = def.opening && hit?.kind === "wall" ? hit : null;
         // An opening edits the (unlocked) wall's layer, not the active one.
         if (!wall && !activeLayerEditable(ctx)) return null;
+        if (placesInsideItself(ctx.doc(), s.symbolId)) {
+          postNotice(`${def.name} is being edited: it cannot be placed inside itself.`, "error");
+          return null;
+        }
         return placeSymbolPatch(ctx.doc(), s.symbolId, p, s.symbolScale, s.symbolRotation, wall, ctx.doc().activeLayerId);
       },
     },

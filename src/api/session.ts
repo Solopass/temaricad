@@ -2,13 +2,13 @@
 // entity index, undo/redo and the "saved" marker. No React, no `window`, no
 // global store. The Zustand store keeps one of these as its state and runs the
 // same transition functions, so the UI, the CLI and tests share one code path.
-import { DEFAULT_SHEET, DOCUMENT_VERSION, type CadDocument, type Id, type Layer } from "../kernel/types";
+import { DEFAULT_SHEET, DOCUMENT_VERSION, type CadDocument, type Entity, type Id, type Layer } from "../kernel/types";
 import { EntityIndex } from "../kernel/spatialIndex";
 import { normalizeSheet } from "../state/sheetModel";
 import { type Patch, applyOps, invert, syncContext } from "../state/ops";
 import { withDependents } from "../state/dependents";
 import { roomTagOps } from "../state/roomTags";
-import { editingSymbol, symbolEditOp } from "../state/symbolEditOps";
+import { editingSymbol, nestsSymbol, symbolEditOp } from "../state/symbolEditOps";
 import { host } from "./host";
 
 export function newDocument(): CadDocument {
@@ -70,22 +70,14 @@ export function pruneSelection(sel: ReadonlySet<Id>, index: EntityIndex): Readon
 
 type Changes = Partial<SessionState>;
 
-/** True when symbol `from` is `target` or nests it, directly or through other definitions. */
-function reaches(doc: CadDocument, from: Id, target: Id): boolean {
-  const defs = new Map(doc.symbols.map((d) => [d.id, d]));
-  const seen = new Set<Id>();
-  const stack = [from];
-  while (stack.length) {
-    const id = stack.pop() as Id;
-    if (id === target) return true;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    for (const c of defs.get(id)?.entities ?? []) {
-      if (c.kind === "symbol") stack.push(c.symbolId);
-      else if (c.kind === "wall") for (const o of c.openings ?? []) if (o.symbolId) stack.push(o.symbolId);
-    }
-  }
-  return false;
+/**
+ * Does a shape added during an in-place symbol edit go into the definition? Dimensions and guides
+ * never do (symbol.make leaves them out too), and neither does an instance that nests the symbol
+ * being edited (placing one is refused; a paste of one stays in model space rather than make a cycle).
+ */
+function inEditBuffer(doc: CadDocument, e: Entity, defId: Id): boolean {
+  if (e.bufferOf || e.kind === "dimension" || e.kind === "guide") return false;
+  return !(e.kind === "symbol" && nestsSymbol(doc, e.symbolId, defId));
 }
 
 /** Apply and record a patch. Empty patches change nothing. */
@@ -93,7 +85,7 @@ export function commitPatch(s: SessionState, p: Patch): Changes {
   if (!p.ops.length) return {};
   const editing = editingSymbol(s.doc);
   const ops = editing
-    ? p.ops.map((o) => (o.op === "add" && !o.entity.bufferOf && !(o.entity.kind === "symbol" && reaches(s.doc, o.entity.symbolId, editing.defId)) ? { ...o, entity: { ...o.entity, bufferOf: editing.defId, bufferInst: editing.instanceId } } : o))
+    ? p.ops.map((o) => (o.op === "add" && inEditBuffer(s.doc, o.entity, editing.defId) ? { ...o, entity: { ...o.entity, bufferOf: editing.defId, bufferInst: editing.instanceId } } : o))
     : p.ops;
   // Associated dimensions follow in the same undo step. An in-place symbol
   // edit writes the definition in that same step, so every instance updates.
