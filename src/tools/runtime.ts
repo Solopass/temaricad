@@ -415,21 +415,31 @@ export function inPolygon(p: Vec2, poly: Vec2[]): boolean {
 /** Entities wholly inside a polygon (sampled along their geometry). */
 export function entitiesInPolygon(poly: Vec2[], index: EntityIndex, ok: (e: Entity) => boolean): Id[] {
   if (poly.length < 3) return [];
-  const box: BBox = {
-    minX: Math.min(...poly.map((p) => p.x)),
-    minY: Math.min(...poly.map((p) => p.y)),
-    maxX: Math.max(...poly.map((p) => p.x)),
-    maxY: Math.max(...poly.map((p) => p.y)),
-  };
+  // A plain loop: spreading a long freehand lasso into Math.min/max can overflow the call stack.
+  const box: BBox = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const p of poly) {
+    box.minX = Math.min(box.minX, p.x);
+    box.minY = Math.min(box.minY, p.y);
+    box.maxX = Math.max(box.maxX, p.x);
+    box.maxY = Math.max(box.maxY, p.y);
+  }
+  // Vertices inside are not enough for a concave lasso: a segment can leave it and come back.
+  const polyEdges: Prim[] = poly.map((a, i) => ({ t: "seg", a, b: poly[(i + 1) % poly.length] }));
+  const crossesPoly = (prim: Prim) => polyEdges.some((edge) => intersectPrims(prim, edge).length > 0);
+  const boxInside = (corners: Vec2[]) =>
+    corners.every((q) => inPolygon(q, poly)) &&
+    !corners.some((a, i) => crossesPoly({ t: "seg", a, b: corners[(i + 1) % corners.length] }));
   return index.spatial.searchInside(box).filter((id) => {
     const e = index.get(id);
     if (!e || !ok(e)) return false;
-    if (e.kind === "text") return textCorners(e, index.ctx).every((q) => inPolygon(q, poly));
+    if (e.kind === "text") return boxInside(textCorners(e, index.ctx));
     const prims = primsOf(e, index.ctx);
     const texts = e.kind === "symbol" ? symbolTexts(e, index.ctx).filter((t) => t.text) : [];
     if (!prims.length && !texts.length) return false;
-    const primsOk = prims.every((prim) => prim.t !== "xline" && flattenPrim(prim, 1e-3).pts.every((q) => inPolygon(q, poly)));
-    return primsOk && texts.every((t) => textCorners(t, index.ctx).every((q) => inPolygon(q, poly)));
+    const primsOk = prims.every(
+      (prim) => prim.t !== "xline" && flattenPrim(prim, 1e-3).pts.every((q) => inPolygon(q, poly)) && !crossesPoly(prim),
+    );
+    return primsOk && texts.every((t) => boxInside(textCorners(t, index.ctx)));
   });
 }
 

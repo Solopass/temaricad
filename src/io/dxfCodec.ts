@@ -802,10 +802,11 @@ function bulgePoints(p: Pt, q: Pt, bulge: number): Pt[] {
   const dy = q.y - p.y;
   const chord = Math.hypot(dx, dy);
   if (chord < 1e-12 || Math.abs(theta) < 1e-9) return [p];
-  const off = chord / 2 / Math.tan(theta / 2);
+  // Exact algebraic forms of chord/2/tan(theta/2) and chord/2/|sin(theta/2)|: no tan(±π/2) at |bulge| = 1.
+  const off = (chord * (1 - bulge * bulge)) / (4 * bulge);
   const c = { x: (p.x + q.x) / 2 - (dy / chord) * off, y: (p.y + q.y) / 2 + (dx / chord) * off };
   const a0 = Math.atan2(p.y - c.y, p.x - c.x);
-  const r = Math.hypot(p.x - c.x, p.y - c.y);
+  const r = (chord * (1 + bulge * bulge)) / (4 * Math.abs(bulge));
   const n = Math.max(2, Math.ceil(Math.abs(theta) / (Math.PI / 18)));
   const out: Pt[] = [];
   for (let i = 0; i < n; i++) {
