@@ -31,6 +31,8 @@ export interface ToolContext {
   ask?(question: string, initial: string): string | null;
   /** Open an inline text editor at world position `pos` and call `onCommit` with the text. */
   openText?(pos: Vec2, initial: string, onCommit: (text: string) => void): void;
+  /** True when a paper-space viewport under the pointer hides this layer (frozen or off there). */
+  layerHidden?(layerId: Id): boolean;
 }
 
 export interface PointerInfo {
@@ -97,8 +99,8 @@ function newStyle(s: ToolSettings, kind: string): Entity["style"] {
 }
 const empty = (): Overlay => ({ shapes: [], highlight: [], points: [] });
 
-function layerOk(doc: CadDocument, allowLocked = false) {
-  return (e: Entity) => canSelect(doc, e, { allowLocked });
+function layerOk(doc: CadDocument, allowLocked = false, hidden?: (layerId: Id) => boolean) {
+  return (e: Entity) => canSelect(doc, e, { allowLocked }) && !hidden?.(e.layerId);
 }
 
 // ---------------------------------------------------------------- drawing & editing tools
@@ -117,7 +119,7 @@ export class DrawTool implements Tool {
   buildCtx(pickIds = this.ids): BuildCtx {
     const index = this.ctx.index();
     const tol = this.ctx.tolerance();
-    const ok = layerOk(this.ctx.doc());
+    const ok = layerOk(this.ctx.doc(), false, this.ctx.layerHidden);
     const entityAt = (p: Vec2) => index.nearest(p, tol, ok)[0]?.entity ?? null;
     return {
       settings: this.ctx.settings(),
@@ -127,6 +129,7 @@ export class DrawTool implements Tool {
       newId: () => this.ctx.newId(),
       ask: (q, init) => (this.ctx.ask ? this.ctx.ask(q, init) : null),
       openText: this.ctx.openText,
+      layerHidden: this.ctx.layerHidden,
       tolerance: tol,
       entityAt,
       primAt: (p: Vec2): Prim | null => {
@@ -454,7 +457,7 @@ export class SelectTool implements Tool {
   private ok(alt = false) {
     const filter = this.ctx.settings().selectFilter;
     const hidden = new Set(this.ctx.doc().entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-    return (e: Entity) => !hidden.has(e.id) && canSelect(this.ctx.doc(), e, { allowLocked: alt, filter });
+    return (e: Entity) => !hidden.has(e.id) && !this.ctx.layerHidden?.(e.layerId) && canSelect(this.ctx.doc(), e, { allowLocked: alt, filter });
   }
 
   /** Drop members the current filter or lock state will not take. */
@@ -505,7 +508,7 @@ export class SelectTool implements Tool {
     }
     const visible = (ent: Entity) => {
       const l = this.ctx.doc().layers.find((x) => x.id === ent.layerId);
-      return !l || (l.visible && !l.frozen && !l.locked);
+      return (!l || (l.visible && !l.frozen && !l.locked)) && !this.ctx.layerHidden?.(ent.layerId);
     };
     // Grips of the current selection win over whatever sits under them (handleHit skips locked and grouped ones).
     const gripHit = e.shift ? null : this.handleHit(e.raw);

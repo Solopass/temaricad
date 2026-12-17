@@ -1,5 +1,5 @@
 // Pure part of in-place symbol editing: no store import, so commit() can call it.
-import type { CadDocument, Entity, SymbolDef, SymbolInstanceEntity } from "../kernel/types";
+import type { CadDocument, Entity, Id, SymbolDef, SymbolInstanceEntity } from "../kernel/types";
 import { symbolTransform } from "../kernel/prims";
 import { invert, multiply, rotation, scaling, translation } from "../kernel/transform";
 import type { Op } from "./ops";
@@ -35,11 +35,24 @@ function toLocal(inst: SymbolInstanceEntity, def: SymbolDef, bufs: Entity[], doc
   const det = T.a * T.d - T.b * T.c;
   if (!Number.isFinite(det) || Math.abs(det) < 1e-18) return def.entities;
   const env = { doc };
+  // A child that explodes into several entities needs distinct ids: the first keeps the child's own
+  // id (so a no-op edit compares equal), the rest get a suffix that no other buffer entity uses.
+  const used = new Set(bufs.map((b) => b.id));
+  const idsFor = (base: Id) => {
+    let sub = 0;
+    return () => {
+      if (sub++ === 0) return base;
+      let id = `${base}_${sub}`;
+      while (used.has(id)) id = `${base}_${++sub}`;
+      used.add(id);
+      return id;
+    };
+  };
   if (scaleX === scaleY) {
     const inv = invert(T);
     return bufs.flatMap((e) => {
       const clean = strip(e);
-      return explodeChild(clean, inv, 1 / scaleX, 1 / scaleY, -rot, () => clean.id, clean.layerId, 0, env).map(strip);
+      return explodeChild(clean, inv, 1 / scaleX, 1 / scaleY, -rot, idsFor(clean.id), clean.layerId, 0, env).map(strip);
     });
   }
   // Non-uniform scale: undo the rotation first (so circles, arcs and ellipses are axis-aligned
@@ -49,7 +62,7 @@ function toLocal(inst: SymbolInstanceEntity, def: SymbolDef, bufs: Entity[], doc
   return bufs.flatMap((e) => {
     const clean = strip(e);
     const upright = { ...transformEntity(clean, unrotate), id: clean.id } as Entity;
-    return explodeChild(upright, rest, 1 / scaleX, 1 / scaleY, 0, () => clean.id, clean.layerId, 0, env).map(strip);
+    return explodeChild(upright, rest, 1 / scaleX, 1 / scaleY, 0, idsFor(clean.id), clean.layerId, 0, env).map(strip);
   });
 }
 

@@ -1233,7 +1233,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const openingsOk = openings.every((o) => !!o && typeof o === "object" && fin(o.at) && fin(o.w) && o.w > 0);
         const asOk =
           w.as === undefined ||
-          (!!w.as && typeof w.as.name === "string" && Array.isArray(w.as.layers) && (w.as.layers as unknown[]).every((l) => {
+          (!!w.as && typeof w.as.name === "string" && Array.isArray(w.as.layers) && w.as.layers.length > 0 && (w.as.layers as unknown[]).every((l) => {
             const q = l as { name?: unknown; thickness?: unknown; fill?: unknown } | null;
             return !!q && typeof q === "object" && typeof q.name === "string" && fin(q.thickness) && (q.thickness as number) > 0 && (q.fill === undefined || typeof q.fill === "string");
           }));

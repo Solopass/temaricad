@@ -13,6 +13,9 @@ const FIELDS: [keyof TitleBlock, string][] = [
   ["sheetNo", "Sheet no."],
 ];
 
+/** What the document stores for a field: a blank sheet number is "1". */
+const norm = (k: keyof TitleBlock, v: string) => (k === "sheetNo" ? v || "1" : v);
+
 export function TitleFields({ compact = false, flushRef }: { compact?: boolean; flushRef?: MutableRefObject<(() => void) | null> }) {
   const doc = useDocumentStore((s) => s.doc);
   const current = titleBlockOf(doc);
@@ -30,11 +33,11 @@ export function TitleFields({ compact = false, flushRef }: { compact?: boolean; 
     const { draft: d, current: c } = latest.current;
     const store = titleBlockOf(useDocumentStore.getState().doc);
     // Skip fields a blur already committed (the store matches the draft).
-    const changed = FIELDS.filter(([k]) => d[k] !== c[k] && d[k] !== store[k]);
+    const changed = FIELDS.filter(([k]) => norm(k, d[k]) !== c[k] && norm(k, d[k]) !== store[k]);
     if (!changed.length) return;
-    setTitleBlock({ ...store, ...Object.fromEntries(changed.map(([k]) => [k, d[k]])) } as TitleBlock);
+    setTitleBlock({ ...store, ...Object.fromEntries(changed.map(([k]) => [k, norm(k, d[k])])) } as TitleBlock);
     // Committed: a later flush (unmount) must not commit these again.
-    latest.current = { draft: d, current: { ...c, ...Object.fromEntries(changed.map(([k]) => [k, d[k]])) } as TitleBlock };
+    latest.current = { draft: d, current: { ...c, ...Object.fromEntries(changed.map(([k]) => [k, norm(k, d[k])])) } as TitleBlock };
   };
   const flushNow = useRef(flush);
   flushNow.current = flush;
@@ -49,6 +52,8 @@ export function TitleFields({ compact = false, flushRef }: { compact?: boolean; 
   const commit = (next: TitleBlock) => {
     setDraft(next);
     setTitleBlock(next);
+    // The document normalizes a blank sheet number, so keep the draft equal to what it stored.
+    latest.current = { draft: next, current: next };
   };
   return (
     <div className="flex flex-col gap-1">
@@ -61,10 +66,10 @@ export function TitleFields({ compact = false, flushRef }: { compact?: boolean; 
             placeholder={k === "scale" ? "layer scale" : k === "title" ? "Untitled" : ""}
             onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && draft[k] !== current[k]) commit({ ...current, [k]: draft[k] });
+              if (e.key === "Enter" && norm(k, draft[k]) !== current[k]) commit({ ...current, [k]: norm(k, draft[k]) });
             }}
             onBlur={() => {
-              if (draft[k] !== current[k]) commit({ ...current, [k]: draft[k] });
+              if (norm(k, draft[k]) !== current[k]) commit({ ...current, [k]: norm(k, draft[k]) });
             }}
           />
         </label>

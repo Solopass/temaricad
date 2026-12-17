@@ -146,7 +146,8 @@ export function describeSelection(): InfoSpec | null {
       };
     }
     if (e.kind === "rect") {
-      const m = entityAreaAndPerimeter(e, store().index.ctx)!;
+      // Null for a degenerate rectangle (a side of 1e-5 mm or less): fall back to the plain products.
+      const m = entityAreaAndPerimeter(e, store().index.ctx) ?? { area: e.width * e.height, perimeter: 2 * (e.width + e.height) };
       return {
         title: "Rectangle",
         note: `Area ${formatArea(m.area, units)}, perimeter ${formatLength(m.perimeter, units)}${e.cornerRadius > 0 ? `, corner radius ${formatLength(e.cornerRadius, units)}` : ""}`,

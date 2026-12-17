@@ -10,7 +10,7 @@ import { layoutDisplayList } from "../io/layoutPlot";
 import { plotPaper, plotPdf, sheetLayout, type PdfOptions } from "../io/pdfPlotter";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { STANDARDS } from "../kernel/dimensions";
-import { CLASSIC, drawEntities } from "../canvas/render";
+import { CLASSIC, drawEntities, drawPaperSpace } from "../canvas/render";
 import { activeLayout } from "./layouts";
 import { normalizeSheet, paperMm, sheetBounds } from "./sheetModel";
 import { titleBlockLocal } from "./titleBlock";
@@ -191,6 +191,44 @@ async function exportDxfFileRaw() {
 export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
 async function exportPngFileRaw() {
   const s = store();
+  const layout = activeLayout(s.doc);
+  if (layout) {
+    // Paper space: the sheet with its viewports and title block, like the layout canvas.
+    const paper = paperMm(normalizeSheet(s.doc.sheet));
+    const lz = Math.min(3200 / paper.w, 3200 / paper.h);
+    const lw = Math.max(2, Math.round(paper.w * lz));
+    const lh = Math.max(2, Math.round(paper.h * lz));
+    const lcanvas = document.createElement("canvas");
+    lcanvas.width = lw;
+    lcanvas.height = lh;
+    const lctx = lcanvas.getContext("2d");
+    if (!lctx) return;
+    lctx.fillStyle = "#ffffff";
+    lctx.fillRect(0, 0, lw, lh);
+    drawPaperSpace(
+      lctx,
+      { cx: paper.w / 2, cy: paper.h / 2, zoom: lz, width: lw, height: lh },
+      s.doc,
+      layout,
+      s.doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf),
+      {
+        theme: CLASSIC,
+        layers: new Map(s.doc.layers.map((l) => [l.id, l])),
+        symbols: s.index.ctx ?? {},
+        showWeights: true,
+        dimStyle: STANDARDS[s.doc.standard] ?? STANDARDS.ANSI,
+        units: s.doc.units,
+      },
+    );
+    const lblob = await new Promise<Blob | null>((res) => lcanvas.toBlob(res, "image/png"));
+    if (!lblob) return;
+    await saveFile({
+      suggestedName: `${stem(s.fileName)}.png`,
+      filters: [{ name: "PNG", extensions: ["png"] }],
+      data: new Uint8Array(await lblob.arrayBuffer()),
+    });
+    return;
+  }
   const off = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   const real = s.doc.entities.some((e) => e.kind !== "guide" && !e.bufferOf && !off.has(e.layerId));
   let box = real ? plotExtent() : sheetBounds(s.doc);
