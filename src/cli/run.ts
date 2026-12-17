@@ -81,7 +81,7 @@ function propsOfType(argv: string[], type: string): Set<string> {
   return out;
 }
 
-const STRING_OR_LIST_FLAGS = new Set(["ids", "cutters", "boundaries", "attach", "tag"]);
+const STRING_OR_LIST_FLAGS = new Set(["ids", "cutters", "boundaries", "attach", "tag", "tags"]);
 
 export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = propsOfType(argv, "boolean"), strFlags: ReadonlySet<string> = propsOfType(argv, "string")): Parsed {
   const out: Parsed = { positionals: [], flags: {}, reserved: {}, missing: [], invalid: [] };

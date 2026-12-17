@@ -77,7 +77,7 @@ function markBox(m: Mark): BBox {
   else if (m.t === "fill") for (const r of m.rings) for (const p of r) grow(p.x, p.y);
   else if (m.t === "dot") grow(m.p.x, m.p.y);
   else {
-    const w = textWidth(m.str, m.height) + m.height;
+    const w = Math.max(textWidth(m.str, m.height), textLines(m.str).length * LINE_HEIGHT * m.height) + m.height;
     grow(m.pos.x - w, m.pos.y - w);
     grow(m.pos.x + w, m.pos.y + w);
   }

@@ -105,6 +105,8 @@ function readTitle(t: unknown): TitleBlock | undefined {
 export function entityOk(e: Entity): boolean {
   if (!e || typeof e !== "object" || typeof e.id !== "string" || typeof e.layerId !== "string" || !KINDS.has(e.kind)) return false;
   const any = e as unknown as Record<string, unknown>;
+  delete any.bufferOf;
+  delete any.bufferInst;
   if (e.locked !== undefined && typeof e.locked !== "boolean") delete any.locked;
   if (e.tags !== undefined) {
     const t = Array.isArray(e.tags) ? [...new Set(e.tags.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()))] : [];

@@ -503,6 +503,15 @@ export class SelectTool implements Tool {
       const l = this.ctx.doc().layers.find((x) => x.id === ent.layerId);
       return !l || (l.visible && !l.frozen && !l.locked);
     };
+    // Grips of the current selection win over whatever sits under them (handleHit skips locked and grouped ones).
+    const gripHit = e.shift ? null : this.handleHit(e.raw);
+    if (gripHit) {
+      this.note = "";
+      this.mode = "grip";
+      this.grip = gripHit;
+      this.gripTarget = null;
+      return;
+    }
     const top = this.ctx.index().nearest(e.raw, this.ctx.tolerance(), visible)[0]?.entity;
     const filter = this.ctx.settings().selectFilter;
     if (top?.locked && !e.alt && (!filter || filter === "all" || top.kind === filter)) {
@@ -513,15 +522,6 @@ export class SelectTool implements Tool {
     this.note = "";
     const id = this.hit(e.raw, e.alt);
     const members = id ? this.keep(expandSelection(this.ctx.doc(), [id], "click"), e.alt) : [];
-    // A group is one object: reshape it after Ungroup.
-    const grouped = members.length > 1;
-    const grip = e.shift || grouped ? null : this.handleHit(e.raw);
-    if (grip) {
-      this.mode = "grip";
-      this.grip = grip;
-      this.gripTarget = null;
-      return;
-    }
     if (id) {
       if (e.shift) {
         const sel = new Set(this.ctx.selection());

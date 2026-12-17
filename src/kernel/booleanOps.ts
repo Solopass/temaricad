@@ -327,6 +327,7 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
         const q = add(p, scale(left, d * sg));
         if (!pts.length || dist(pts[pts.length - 1], q) > 1e-6) pts.push(q);
       }
+      if (e.closed && pts.length > 2 && dist(pts[0], pts[pts.length - 1]) < 1e-3) pts.pop();
       const minPts = e.closed ? 3 : 2;
       let simple = simplifyPolyline(pts, Math.max(0.05, d * 0.05));
       if (simple.length < minPts) simple = pts;

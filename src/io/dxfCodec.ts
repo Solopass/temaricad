@@ -703,6 +703,13 @@ function hatchBoundary(rec: Rec): { x: number; y: number }[][] {
   return loops;
 }
 
+/** TEXT keeps its real position in (11, 21) whenever it is aligned (72/73 non-zero), except Align and Fit. */
+function textUsesAlignPt(rec: { num(c: number, d?: number): number; items: [number, string][] }): boolean {
+  const h72 = rec.num(72);
+  const h73 = rec.num(73);
+  return (h72 !== 0 || h73 !== 0) && h72 !== 3 && h72 !== 5 && rec.items.some(([c]) => c === 11);
+}
+
 /** One boundary path of a HATCH, starting at its group 92 (path type flags) at index `i`. */
 function hatchLoop(it: [number, string][], i: number): { x: number; y: number }[] {
   const flags = parseInt(it[i][1], 10) || 0;
@@ -711,7 +718,8 @@ function hatchLoop(it: [number, string][], i: number): { x: number; y: number }[
   const stop = (c: number) => c === 92 || c === 97 || c === 75 || c === 98;
   if (flags & 2) {
     // Polyline path: 72 has-bulge, 73 closed, 93 count, then (10, 20[, 42]) per vertex.
-    while (i < it.length && it[i][0] !== 93) i++;
+    while (i < it.length && it[i][0] !== 93 && !stop(it[i][0])) i++;
+    if (i >= it.length || it[i][0] !== 93) return pts;
     const n = parseInt(it[i]?.[1] ?? "0", 10) || 0;
     i++;
     while (i < it.length && pts.length < n && !stop(it[i][0])) {
@@ -990,7 +998,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         if (typeof r.nm === "string" && r.sd?.length === 2 && typeof r.tx === "string" && Number.isInteger(n) && n >= 1) {
           const h72 = rec.num(72);
           const f = rec.flip;
-          const anchor = h72 === 1 || h72 === 2 || h72 === 4 ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
+          const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
           const lid = layers.find((l) => l.id === layerId)?.scale || 1;
           wallSkip = n - 1;
           counts.TEXT = (counts.TEXT ?? 0) + 1;
@@ -1134,7 +1142,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       }
       case "TEXT": {
         const h72 = rec.num(72);
-        const anchor = h72 && (h72 === 1 || h72 === 2 || h72 === 4) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
+        const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
         out.push({ ...base, kind: "text", position: anchor, text: unescapeText(rec.str(1)), height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
         return;
@@ -1180,7 +1188,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         let rot = (rec.num(50) * Math.PI) / 180;
         if (f) {
           sx = -sx;
-          rot = Math.PI - rot;
+          rot = normAngle(-rot);
         }
         out.push({ ...base, kind: "symbol", symbolId: blockId(name), position: P(rec.num(10), rec.num(20), f), rotation: rot, scaleX: sx, scaleY: sy });
         return;

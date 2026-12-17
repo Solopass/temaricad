@@ -20,7 +20,7 @@
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -147,16 +147,30 @@ fn reply(status: u16, body: Value) -> Reply {
 
 fn read_line(r: &mut impl BufRead, deadline: Instant) -> Result<String, Reply> {
   let mut buf = Vec::new();
+  // Read chunk by chunk so the deadline is checked after every read, even when a client trickles bytes
+  // faster than the socket's read timeout.
   loop {
-    // Bytes read before a timeout stay in `buf`, so a slow sender is waited for until the deadline.
-    let left = MAX_LINE.saturating_sub(buf.len() as u64);
-    match r.take(left).read_until(b'\n', &mut buf) {
-      Ok(_) => break,
-      Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-        if Instant::now() > deadline {
-          return Err(timed_out());
+    if Instant::now() > deadline {
+      return Err(timed_out());
+    }
+    let left = (MAX_LINE as usize).saturating_sub(buf.len());
+    if left == 0 {
+      break;
+    }
+    match r.fill_buf() {
+      Ok([]) => break,
+      Ok(avail) => {
+        let take = avail.len().min(left);
+        let slice = &avail[..take];
+        if let Some(pos) = slice.iter().position(|&b| b == b'\n') {
+          buf.extend_from_slice(&slice[..=pos]);
+          r.consume(pos + 1);
+          break;
         }
+        buf.extend_from_slice(slice);
+        r.consume(take);
       }
+      Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
       Err(_) => return Err(reply(400, json!({ "error": "bad request" }))),
     }
   }
@@ -448,6 +462,25 @@ mod tests {
     let status: u16 = out.split_whitespace().nth(1).unwrap().parse().unwrap();
     let json = out.split("\r\n\r\n").nth(1).unwrap_or("{}");
     (status, serde_json::from_str(json).unwrap_or(Value::Null))
+  }
+
+  /// Yields one byte per call, slowly, and never fails with WouldBlock/TimedOut.
+  struct SlowDrip;
+  impl Read for SlowDrip {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+      std::thread::sleep(Duration::from_millis(20));
+      buf[0] = b'a';
+      Ok(1)
+    }
+  }
+
+  #[test]
+  fn slow_trickle_header_hits_the_request_deadline() {
+    let mut r = BufReader::new(SlowDrip);
+    let started = Instant::now();
+    let err = match read_request(&mut r, Instant::now() + Duration::from_millis(200), &|_| None) { Err(e) => e, Ok(_) => panic!("should time out") };
+    assert_eq!(err.status, 408);
+    assert!(started.elapsed() < Duration::from_secs(5));
   }
 
   fn authed(port: u16, token: &str, method: &str, path: &str, body: &str) -> (u16, Value) {
