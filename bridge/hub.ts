@@ -1,0 +1,132 @@
+// WebSocket side of the Agent Bridge: the TemariCAD app connects here and runs
+// the tool calls we forward. Loopback only, one app at a time, browser Origin
+// checked. Note: the Origin check only stops web pages. Any program on this PC
+// could pose as the app; that is accepted for a single-user machine.
+import type { Server, ServerWebSocket } from "bun";
+import { AGENT_TOOLS } from "../src/agent/toolDefs";
+
+export const DEFAULT_ORIGINS = ["http://127.0.0.1:5183", "http://localhost:5183", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
+const PATH = "/temaricad";
+const MAX_MESSAGE = 1_000_000;
+
+export interface HubOptions {
+  port: number;
+  origins?: string[];
+  /** Wait for an ordinary tool result. */
+  timeoutMs?: number;
+  /** Wait for a destructive tool, which waits on the user's Allow/Deny. */
+  confirmTimeoutMs?: number;
+  /** How long a call waits for the app to connect first. */
+  connectWaitMs?: number;
+  log?(msg: string): void;
+}
+
+export class ToolCallError extends Error {}
+
+interface Pending {
+  resolve(v: unknown): void;
+  reject(e: Error): void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface Hub {
+  readonly port: number;
+  connected(): boolean;
+  call(name: string, args: unknown): Promise<unknown>;
+  stop(): void;
+}
+
+const DESTRUCTIVE = new Set(AGENT_TOOLS.filter((t) => t.destructive).map((t) => t.name));
+
+export function startHub(opts: HubOptions): Hub {
+  const origins = new Set(opts.origins ?? DEFAULT_ORIGINS);
+  const log = opts.log ?? ((m: string) => console.error(`[temaricad-bridge] ${m}`));
+  const pending = new Map<string, Pending>();
+  let app: ServerWebSocket<unknown> | null = null;
+  let seq = 0;
+
+  const dropAll = (why: string) => {
+    for (const [id, p] of pending) {
+      clearTimeout(p.timer);
+      p.reject(new ToolCallError(why));
+      pending.delete(id);
+    }
+  };
+
+  const server: Server<unknown> = Bun.serve({
+    hostname: "127.0.0.1",
+    port: opts.port,
+    fetch(req, srv) {
+      const url = new URL(req.url);
+      if (url.pathname !== PATH) return new Response("Not found", { status: 404 });
+      const origin = req.headers.get("origin") ?? "";
+      if (!origins.has(origin)) {
+        log(`refused a connection from origin ${JSON.stringify(origin)}`);
+        return new Response("Origin not allowed", { status: 403 });
+      }
+      if (app) return new Response("Another TemariCAD window is already connected", { status: 409 });
+      if (srv.upgrade(req, { data: undefined })) return undefined;
+      return new Response("Expected a WebSocket", { status: 400 });
+    },
+    websocket: {
+      maxPayloadLength: MAX_MESSAGE,
+      open(ws) {
+        if (app) {
+          ws.close(1013, "already connected");
+          return;
+        }
+        app = ws;
+        log("TemariCAD connected");
+      },
+      message(ws, raw) {
+        if (ws !== app || typeof raw !== "string") return;
+        let msg: { type?: string; id?: unknown; ok?: unknown; result?: unknown; error?: unknown };
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (msg.type !== "result" || typeof msg.id !== "string") return;
+        const p = pending.get(msg.id);
+        if (!p) return;
+        pending.delete(msg.id);
+        clearTimeout(p.timer);
+        if (msg.ok === true) p.resolve(msg.result);
+        else p.reject(new ToolCallError(typeof msg.error === "string" ? msg.error : "The app reported an error."));
+      },
+      close(ws) {
+        if (ws !== app) return;
+        app = null;
+        log("TemariCAD disconnected");
+        dropAll("TemariCAD disconnected before answering.");
+      },
+    },
+  });
+
+  return {
+    port: server.port ?? opts.port,
+    connected: () => app !== null,
+    async call(name, args) {
+      // The app retries every few seconds, so give it a moment after the bridge starts.
+      for (let waited = 0; !app && waited < (opts.connectWaitMs ?? 8000); waited += 100) await Bun.sleep(100);
+      const sock = app;
+      if (!sock) throw new ToolCallError("TemariCAD isn't connected. Open TemariCAD and turn on Window > Agent Bridge.");
+      const id = `c${++seq}`;
+      const wait = DESTRUCTIVE.has(name) ? (opts.confirmTimeoutMs ?? 120_000) : (opts.timeoutMs ?? 30_000);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          // Close any Allow/Deny box for this call so nothing runs after we gave up.
+          if (app === sock) sock.send(JSON.stringify({ type: "cancel", id }));
+          reject(new ToolCallError(DESTRUCTIVE.has(name) ? "The user did not answer in time, so nothing was done." : "TemariCAD did not answer in time."));
+        }, wait);
+        pending.set(id, { resolve, reject, timer });
+        sock.send(JSON.stringify({ type: "call", id, name, args: args ?? {} }));
+      });
+    },
+    stop() {
+      dropAll("Bridge stopped.");
+      server.stop(true);
+    },
+  };
+}

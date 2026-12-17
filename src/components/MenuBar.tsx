@@ -22,6 +22,7 @@ import { TitleBlockDialog } from "./TitleBlockDialog";
 import { GUIDE_SECTIONS, GuideDialog } from "./GuideDialog";
 import { shortcutText } from "../input/keymap";
 import { runCommand } from "../input/runCommand";
+import { useAgentBridge } from "../agent/bridgeClient";
 
 const STANDARD_LABELS: [DraftingStandard, string][] = [
   ["ANSI", "ANSI Y14.5"],
@@ -120,6 +121,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
   }, []);
   const ds = useDocumentStore();
   const settings = useToolStore((s) => s.settings);
+  const agentOn = useAgentBridge((s) => s.enabled);
   const setSetting = useToolStore((s) => s.setSetting);
   const lastUndo = ds.undoStack[ds.undoStack.length - 1];
   const lastRedo = ds.redoStack[ds.redoStack.length - 1];
@@ -326,6 +328,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
         ).map(([id, label, sid]) => ({ label, shortcut: sc(sid), checked: palettes[id], run: () => setPalette(id, !palettes[id]) })),
         "-",
         { label: "Shortcuts", shortcut: sc("window.shortcuts"), checked: Boolean(keysOpen), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "window.shortcuts" })) },
+        { label: "Agent Bridge", checked: agentOn, run: () => useAgentBridge.getState().setEnabled(!agentOn) },
         {
           label: "Reset Palettes",
           run: () => {

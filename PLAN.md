@@ -218,6 +218,17 @@ Design:
 - **Packaging**: `bun run tauri build` makes the Windows installers (WiX/NSIS are downloaded by Tauri on
   first build — ask the owner first). macOS builds must run on a Mac.
 
+### Agent Bridge (2026-12-17)
+
+- [x] A local AI agent can drive the open window through an MCP server (`bun bridge/temaricad-mcp.ts`): 9 tools
+      (`src/agent/toolDefs.ts`) for drawing info, listing, adding shapes, transform, select, delete, layers, undo, zoom fit
+- [x] The app connects out to `ws://127.0.0.1:5190/temaricad` only when Window > Agent Bridge is on; the bridge checks
+      the browser Origin and takes one window at a time
+- [x] Each call is one undo step (`Agent: ...`); delete asks Allow/Deny; agent undo only undoes agent steps
+- Not yet: walls, dimensions, symbols, trim/fillet, save/open/export
+- Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with
+  required fields right after `kind` (a test guards it)
+
 ### Milestone 6+ (not planned yet)
 
 See `ARCHITECTURE.md` §5.

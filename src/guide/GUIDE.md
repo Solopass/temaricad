@@ -151,6 +151,23 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 
 ---
 
+## Agent Bridge (Local AI)
+
+### What it does
+An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines and text; list, select, move, rotate and scale objects; switch or create layers; and zoom to fit. All numbers are millimetres.
+
+### Turning it on
+1. Start the bridge from a terminal in the project folder: `bun bridge/temaricad-mcp.ts`. It is an MCP server, so an MCP client (a local agent loop, or an AI coding tool) usually starts it for you.
+2. In TemariCad choose **Window > Agent Bridge**. A badge in the top-right corner shows **Agent connected** while it is linked; click the badge to turn it off.
+
+### Safety
+- It is off until you turn it on, and it only talks to a bridge on this computer (`127.0.0.1`, port 5190).
+- Every agent action is one **Undo** step named `Agent: ...`. The agent's own undo can only undo its own steps.
+- Deleting asks you first (**Allow / Deny**). Locked objects, hidden or locked layers, and a symbol being edited are off limits.
+- The bridge refuses web pages from other sites. Programs on your own computer could still connect to it, so only run agents you trust.
+
+---
+
 ## Shortcuts & Pro Tips
 
 ### Essential Keys

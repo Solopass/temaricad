@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { MenuBar } from "./components/MenuBar";
+import { AgentBridgePanel } from "./components/AgentBridgePanel";
 import { MethodsBar } from "./components/MethodsBar";
 import { Viewport } from "./components/Viewport";
 import { ToolsPalette } from "./components/ToolsPalette";
@@ -87,6 +88,7 @@ export default function App() {
       {keysOpen && <ShortcutBar onClose={() => setKeys(false)} />}
       <CoordinatesHUD keysOpen={keysOpen} onToggleKeys={() => setKeys(!keysOpen)} />
       <ContextMenu />
+      <AgentBridgePanel />
     </div>
   );
 }

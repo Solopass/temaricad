@@ -1,0 +1,164 @@
+// Agent Bridge, app side. When the user turns it on (Window > Agent Bridge),
+// the app connects to the local bridge (bridge/temaricad-mcp.ts) at
+// ws://127.0.0.1:<port>/temaricad and runs the tool calls it sends.
+//
+// Messages (JSON):
+//   app → bridge  {type:"hello", app:"temaricad"}
+//   bridge → app  {type:"call", id, name, args}
+//   app → bridge  {type:"result", id, ok:true, result} | {type:"result", id, ok:false, error}
+//   bridge → app  {type:"cancel", id}   (the bridge gave up waiting: a pending Allow/Deny closes as Deny)
+import { create } from "zustand";
+import { AGENT_TOOLS, BRIDGE_PORT } from "./toolDefs";
+import { AgentToolError, runAgentTool } from "./tools";
+
+export type BridgeStatus = "off" | "connecting" | "connected" | "waiting";
+
+interface PendingConfirm {
+  id: string;
+  message: string;
+  resolve(ok: boolean): void;
+}
+
+interface BridgeState {
+  enabled: boolean;
+  status: BridgeStatus;
+  /** Tool calls run since the bridge was turned on. */
+  calls: number;
+  confirm: PendingConfirm | null;
+  setEnabled(on: boolean): void;
+  answer(ok: boolean): void;
+}
+
+const KEY = "temaricad.agentBridge";
+const MAX_MESSAGE = 1_000_000;
+
+function savedEnabled(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+let ws: WebSocket | null = null;
+let retry: ReturnType<typeof setTimeout> | null = null;
+let backoff = 1000;
+
+export const useAgentBridge = create<BridgeState>((set, get) => ({
+  enabled: false,
+  status: "off",
+  calls: 0,
+  confirm: null,
+  setEnabled(on) {
+    try {
+      globalThis.localStorage?.setItem(KEY, on ? "on" : "off");
+    } catch {
+      /* storage unavailable */
+    }
+    set({ enabled: on });
+    if (on) connect();
+    else disconnect();
+  },
+  answer(ok) {
+    const c = get().confirm;
+    if (!c) return;
+    set({ confirm: null });
+    c.resolve(ok);
+  },
+}));
+
+/** Start the bridge if the user left it on last time (runs once per module load). */
+function startAgentBridge() {
+  if (savedEnabled()) useAgentBridge.getState().setEnabled(true);
+}
+if (typeof window !== "undefined") startAgentBridge();
+
+// Dev hot reload swaps this module: drop the old socket so the new copy owns the connection
+// (otherwise the old copy keeps answering calls and its Allow/Deny box is never shown).
+const hot = (import.meta as { hot?: { dispose(cb: () => void): void } }).hot;
+hot?.dispose(() => disconnect());
+
+function bridgeUrl(): string {
+  const port = Number(globalThis.localStorage?.getItem("temaricad.agentBridgePort")) || BRIDGE_PORT;
+  return `ws://127.0.0.1:${port}/temaricad`;
+}
+
+function disconnect() {
+  if (retry) clearTimeout(retry);
+  retry = null;
+  const s = ws;
+  ws = null;
+  s?.close();
+  useAgentBridge.getState().answer(false);
+  useAgentBridge.setState({ status: "off" });
+}
+
+function scheduleRetry() {
+  if (!useAgentBridge.getState().enabled) return;
+  useAgentBridge.setState({ status: "waiting" });
+  retry = setTimeout(connect, backoff);
+  backoff = Math.min(backoff * 2, 4000);
+}
+
+function connect() {
+  if (retry) clearTimeout(retry);
+  retry = null;
+  if (ws || typeof WebSocket === "undefined") return;
+  useAgentBridge.setState({ status: "connecting" });
+  let sock: WebSocket;
+  try {
+    sock = new WebSocket(bridgeUrl());
+  } catch {
+    scheduleRetry();
+    return;
+  }
+  ws = sock;
+  sock.onopen = () => {
+    backoff = 1000;
+    useAgentBridge.setState({ status: "connected" });
+    sock.send(JSON.stringify({ type: "hello", app: "temaricad", tools: AGENT_TOOLS.map((t) => t.name) }));
+  };
+  sock.onclose = () => {
+    if (ws !== sock) return; // turned off or replaced
+    ws = null;
+    useAgentBridge.getState().answer(false);
+    scheduleRetry();
+  };
+  sock.onmessage = (ev) => {
+    if (typeof ev.data !== "string" || ev.data.length > MAX_MESSAGE) return;
+    let msg: { type?: string; id?: unknown; name?: unknown; args?: unknown };
+    try {
+      msg = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+    if (typeof msg.id !== "string") return;
+    if (msg.type === "cancel") {
+      const c = useAgentBridge.getState().confirm;
+      if (c?.id === msg.id) useAgentBridge.getState().answer(false);
+      return;
+    }
+    if (msg.type === "call" && typeof msg.name === "string") void handleCall(sock, msg.id, msg.name, msg.args);
+  };
+}
+
+async function handleCall(sock: WebSocket, id: string, name: string, args: unknown) {
+  const reply = (body: object) => {
+    if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "result", id, ...body }));
+  };
+  useAgentBridge.setState((s) => ({ calls: s.calls + 1 }));
+  try {
+    const result = await runAgentTool(name, args, {
+      confirm: (message) =>
+        new Promise<boolean>((resolve) => {
+          // One question at a time: a second destructive call while one is open is refused.
+          if (useAgentBridge.getState().confirm) return resolve(false);
+          useAgentBridge.setState({ confirm: { id, message, resolve } });
+        }),
+      zoomFit: () => window.dispatchEvent(new Event("temaricad:fit")),
+    });
+    reply({ ok: true, result });
+  } catch (e) {
+    reply({ ok: false, error: e instanceof AgentToolError ? e.message : `Internal error: ${(e as Error)?.message ?? e}` });
+  }
+}

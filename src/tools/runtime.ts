@@ -85,7 +85,7 @@ const DRAG_PX = 4;
 const FILLABLE = new Set(["rect", "circle", "ellipse", "polygon", "wall"]);
 
 /** Style for a new entity from the current attribute defaults (only the fields that differ from plain). */
-function newStyle(s: ToolSettings, kind: string): Entity["style"] {
+export function newStyle(s: ToolSettings, kind: string): Entity["style"] {
   const st: NonNullable<Entity["style"]> = { penWeight: s.penWeight };
   if (s.dash && s.dash !== "solid") st.dash = s.dash;
   if (s.color) st.color = s.color;
