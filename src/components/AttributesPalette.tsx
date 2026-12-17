@@ -3,6 +3,7 @@
 import type { LineEnding, StyleRef } from "../kernel/types";
 import { PATTERNS } from "../kernel/hatch";
 import { DASH_PATTERNS } from "../canvas/render";
+import { canSelect } from "../state/selection";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { COLORS, PEN_WEIGHTS, styleSelection } from "../state/attributes";
@@ -13,7 +14,7 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
   const set = useToolStore((s) => s.setSetting);
   // Show the first selected object's attributes when there is a selection.
   const first = useDocumentStore((s) => {
-    for (const e of s.doc.entities) if (s.selection.has(e.id)) return JSON.stringify(e.style ?? {});
+    for (const e of s.doc.entities) if (s.selection.has(e.id) && canSelect(s.doc, e)) return JSON.stringify(e.style ?? {});
     return null;
   });
   const sel: StyleRef | null = first ? JSON.parse(first) : null;

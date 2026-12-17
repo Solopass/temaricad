@@ -21,6 +21,7 @@ import { pointInRing, ringArea } from "../kernel/regionOps";
 import type { DimensionEntity, LineEnding, PaperViewport, WallEntity } from "../kernel/types";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
+import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 
 // ---------------------------------------------------------------- colours
 
@@ -172,6 +173,14 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   const blockName = nameMaker();
   const blockNames = new Map<Id, string>();
   for (const s of doc.symbols) blockNames.set(s.id, blockName(s.name || s.id));
+  // A built-in id is only safe to write by name when the drawing has no edited copy of it.
+  const builtinRef = (id: Id): boolean => {
+    if (!id.startsWith("builtin:")) return false;
+    const local = doc.symbols.find((s) => s.id === id);
+    if (!local) return true;
+    const builtin = BUILTIN_SYMBOLS.find((b) => b.id === id);
+    return !!builtin && JSON.stringify(local) === JSON.stringify(builtin);
+  };
 
   // Header.
   g(0, "SECTION");
@@ -334,7 +343,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   };
   const emitHatch = (e: Entity, layer: string) => {
     const fill = e.style?.fill;
-    if (!fill) return;
+    if (!fill || !patternById(fill)) return;
     const rings = outlineOf(e, ctx);
     if (!rings?.length) return;
     const solid = fill === "solid" || fill.startsWith("gray");
@@ -634,7 +643,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           b: [X(e.b.x), X(e.b.y)],
           t: X(e.thickness),
           j: e.justify,
-          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId?.startsWith("builtin:") ? o.symbolId : o.symbolId ? blockNames.get(o.symbolId) : undefined, h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0 })),
+          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId ? (builtinRef(o.symbolId) ? o.symbolId : blockNames.get(o.symbolId)) : undefined, h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0 })),
           ...(e.style ? { st: e.style } : {}),
           ...(e.assembly ? { as: { ...e.assembly, layers: e.assembly.layers.map((l) => ({ ...l, thickness: X(l.thickness) })) } } : {}),
         });
@@ -1261,7 +1270,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const end = t.slice(4);
       if (t.startsWith("start=") && ending(start)) st.startEnding = start;
       if (t.startsWith("end=") && ending(end)) st.endEnding = end;
-      if (t.startsWith("fill=") && t.length > 5) st.fill = t.slice(5);
+      if (t.startsWith("fill=") && patternById(t.slice(5))) st.fill = t.slice(5);
       if (t.startsWith("fillScale=")) {
         const v = Number(t.slice(10));
         if (Number.isFinite(v) && v > 0) st.fillScale = v;

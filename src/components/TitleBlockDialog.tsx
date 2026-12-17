@@ -18,21 +18,34 @@ const norm = (k: keyof TitleBlock, v: string) => (k === "sheetNo" ? v || "1" : v
 
 export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }: { compact?: boolean; flushRef?: MutableRefObject<(() => void) | null>; flushOnUnmount?: boolean }) {
   const doc = useDocumentStore((s) => s.doc);
+  const loadSeq = useDocumentStore((s) => s.loadSeq);
   const current = titleBlockOf(doc);
   const [draft, setDraft] = useState(current);
   const [key, setKey] = useState(JSON.stringify(current));
   const [base, setBase] = useState(current);
+  const [seenSeq, setSeenSeq] = useState(loadSeq);
+  // The drawing these fields were typed against; a flush after a reload must not write into another drawing.
+  const seqRef = useRef(loadSeq);
+  const latest = useRef({ draft, current });
   const live = JSON.stringify(current);
-  if (live !== key) {
+  if (loadSeq !== seenSeq) {
+    // A different drawing was loaded: drop the old drawing's unsaved edits instead of merging them in.
+    setSeenSeq(loadSeq);
+    setKey(live);
+    setBase(current);
+    setDraft(current);
+    latest.current = { draft: current, current };
+    seqRef.current = loadSeq;
+  } else if (live !== key) {
     setKey(live);
     setBase(current);
     // Keep fields the user is still typing in; take the store's value for the rest.
     setDraft({ ...current, ...Object.fromEntries(FIELDS.filter(([k]) => draft[k] !== base[k]).map(([k]) => [k, draft[k]])) } as TitleBlock);
   }
   // Flush edits that never got a blur (backdrop click, Enter, dialog unmount).
-  const latest = useRef({ draft, current });
-  latest.current = { draft, current };
+  if (loadSeq === seenSeq) latest.current = { draft, current };
   const flush = () => {
+    if (useDocumentStore.getState().loadSeq !== seqRef.current) return;
     const { draft: d, current: c } = latest.current;
     const store = titleBlockOf(useDocumentStore.getState().doc);
     // Skip fields a blur already committed (the store matches the draft).

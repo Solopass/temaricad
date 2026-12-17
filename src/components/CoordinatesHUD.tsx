@@ -2,7 +2,7 @@
 // Tab jumps into the fields; typed values (any unit expression) lock that
 // field, and Enter places the point for the active tool.
 import { useEffect, useRef, useState } from "react";
-import { formatLength, parseAngle, parseLength } from "../kernel/units";
+import { formatAngle, formatLength, parseAngle, parseLength } from "../kernel/units";
 import { type Vec2, angleOf, dist, fromAngle, add } from "../kernel/vec";
 import { useCursorStore } from "../state/useCursorStore";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -66,7 +66,7 @@ export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean;
     dx: formatLength(point.x - base.x, units),
     dy: formatLength(point.y - base.y, units),
     len: formatLength(dist(base, point), units),
-    ang: `${(((angleOf({ x: point.x - base.x, y: point.y - base.y }) * 180) / Math.PI + 360) % 360).toFixed(2)}°`,
+    ang: formatAngle(angleOf({ x: point.x - base.x, y: point.y - base.y }), 2),
   };
 
   // Tab from the drawing jumps into the HUD.

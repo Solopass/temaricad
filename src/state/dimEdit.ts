@@ -29,7 +29,11 @@ export async function editDimensionText(only?: DimensionEntity) {
   const pairs: [Entity, Entity][] = [];
   for (const d of dims) {
     const live = doc.entities.find((e): e is DimensionEntity => e.id === d.id && e.kind === "dimension" && canSelect(doc, e));
-    if (live) pairs.push([live, { ...live, textOverride: text }]);
+    if (!live || (live.textOverride ?? "") === text) continue;
+    const after: DimensionEntity = { ...live, textOverride: text };
+    // Clearing the text drops the override rather than storing "".
+    if (text === "") delete after.textOverride;
+    pairs.push([live, after]);
   }
   if (!pairs.length) return;
   store().commit(replacePatch(text === "" ? "Clear Dimension Text" : "Dimension Text", pairs));
