@@ -107,12 +107,15 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
     if (!dirty) continue;
     // If everything it measures went through one transform (and the dimension itself did
     // not move), the dimension line goes through it too — mirrors keep their side.
+    // Every attached end must have gone through it: with one end moved and the other attached
+    // but still, the dimension line is relocated instead. An unattached end (null) does not count.
     const hasRemovedRef = (basis.refs ?? []).some((r) => r && removed.has(r.entityId));
+    const attached = (basis.refs ?? []).filter((r) => !!r).length;
     const activeTs = (basis.refs ?? [])
       .filter((r): r is DimRef => !!r && replaced.has(r.entityId))
       .map((r) => replaced.get(r.entityId)!.transform)
       .filter((t): t is Transform2D => !!t);
-    const oneT = !movedItself && !hasRemovedRef && activeTs.length > 0 && activeTs.every((t) => sameTransform(t, activeTs[0])) ? activeTs[0] : undefined;
+    const oneT = !movedItself && !hasRemovedRef && activeTs.length > 0 && activeTs.length === attached && activeTs.every((t) => sameTransform(t, activeTs[0])) ? activeTs[0] : undefined;
     const linePoint = oneT ? apply(oneT, basis.linePoint) : relocateLinePoint(basis, points);
     // A dragged text offset is in model space. A rigid move of the measured geometry
     // rotates that offset with it; the link to the geometry stays.
