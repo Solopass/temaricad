@@ -28,8 +28,11 @@ export function styleSelection(changes: Partial<StyleRef>) {
       if (v === "" || v === undefined) delete style[k];
       else (style as Record<string, unknown>)[k] = v;
     }
-    const after = { ...e, style } as Entity;
-    if (JSON.stringify(after.style) !== JSON.stringify(e.style)) pairs.push([e, after]);
+    // An emptied style is dropped, not stored as `{}`; clearing an unset field is no change at all.
+    const after = { ...e } as Entity;
+    if (Object.keys(style).length) after.style = style;
+    else delete after.style;
+    if (JSON.stringify(after.style ?? {}) !== JSON.stringify(e.style ?? {})) pairs.push([e, after]);
   }
   if (pairs.length) commit(replacePatch("Change Attributes", pairs));
 }

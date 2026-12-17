@@ -72,7 +72,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
       <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Plot" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex w-[680px] gap-3 p-3">
           <div className="w-[320px] shrink-0">
-            <PagePreview height={280} />
+            <PagePreview height={280} plotOnly />
           </div>
           <div className="flex w-[280px] shrink-0 flex-col gap-2">
           <b>Plot</b>
