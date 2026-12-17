@@ -455,9 +455,11 @@ const SYMBOL: ToolDef = {
         const s = ctx.settings;
         const def = findSymbol(ctx.doc(), s.symbolId);
         if (!def) return null;
-        if (!activeLayerEditable(ctx)) return null;
         const hit = ctx.entityAt(p);
-        return placeSymbolPatch(ctx.doc(), s.symbolId, p, s.symbolScale, s.symbolRotation, def.opening && hit?.kind === "wall" ? hit : null, ctx.doc().activeLayerId);
+        const wall = def.opening && hit?.kind === "wall" ? hit : null;
+        // An opening edits the (unlocked) wall's layer, not the active one.
+        if (!wall && !activeLayerEditable(ctx)) return null;
+        return placeSymbolPatch(ctx.doc(), s.symbolId, p, s.symbolScale, s.symbolRotation, wall, ctx.doc().activeLayerId);
       },
     },
   ],
@@ -495,7 +497,9 @@ const TEXT: ToolDef = {
           return { label: "New Text", ops: [{ op: "add" as const, entity: e, index: doc.entities.length }] };
         };
         if (ctx.openText) {
+          const seq = useDocumentStore.getState().loadSeq;
           ctx.openText(p, "", (text) => {
+            if (useDocumentStore.getState().loadSeq !== seq) return;
             if (activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(text));
           });
           return null;
@@ -537,7 +541,9 @@ const TEXT: ToolDef = {
           return { label: "Room Tag", ops: [{ op: "add" as const, entity: e, index: doc.entities.length }] };
         };
         if (ctx.openText) {
+          const seq = useDocumentStore.getState().loadSeq;
           ctx.openText(p, "", (name) => {
+            if (useDocumentStore.getState().loadSeq !== seq) return;
             if (name.trim() && activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(name.trim()));
           });
           return null;
@@ -595,7 +601,9 @@ const TEXT: ToolDef = {
           };
         };
         if (ctx.openText) {
+          const seq = useDocumentStore.getState().loadSeq;
           ctx.openText(textPos, "", (text) => {
+            if (useDocumentStore.getState().loadSeq !== seq) return;
             if (activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(text));
           });
           return null;

@@ -514,7 +514,8 @@ function nurbs(ctrl: Vec2[], w: number[], knots: number[], p: number) {
           w: (1 - a) * d[j - 1].w + a * d[j].w,
         };
       }
-    return { x: d[p].x / d[p].w, y: d[p].y / d[p].w };
+    const wt = d[p].w;
+    return Math.abs(wt) > 1e-15 ? { x: d[p].x / wt, y: d[p].y / wt } : ctrl[Math.min(k, ctrl.length - 1)];
   };
   // Sample each non-empty knot span.
   const params: number[] = [];
@@ -548,7 +549,8 @@ export function splinePrim(a: SplineDef | Vec2[], mode?: "bspline" | "interpolat
   if (def.mode === "bspline") {
     const p = Math.max(1, Math.min(def.degree ?? 3, n - 1));
     let ctrl = points;
-    let w = def.weights && def.weights.length === n ? def.weights : points.map(() => 1);
+    const validWeights = !!def.weights && def.weights.length === n && def.weights.every((v) => Number.isFinite(v) && v > 0);
+    let w = validWeights ? def.weights! : points.map(() => 1);
     let knots = def.knots;
     const validKnots =
       !!knots &&
@@ -649,12 +651,12 @@ function polySegs(points: Vec2[], closed: boolean, bulges?: number[]): Prim[] {
   const out: Prim[] = [];
   const edge = (i: number, j: number) => {
     const bl = bulges?.[i] ?? 0;
-    if (bl !== 0 && dist(points[i], points[j]) > 0) out.push(bulgeArc(points[i], points[j], bl));
+    if (Math.abs(bl) > 1e-9 && dist(points[i], points[j]) > 0) out.push(bulgeArc(points[i], points[j], bl));
     else out.push({ t: "seg", a: points[i], b: points[j] });
   };
   for (let i = 0; i + 1 < points.length; i++) edge(i, i + 1);
   // A 2-vertex closed polyline only has a closing edge worth emitting when it bulges (circle / capsule).
-  const hasBulge = (bulges?.[0] ?? 0) !== 0 || (bulges?.[1] ?? 0) !== 0;
+  const hasBulge = Math.abs(bulges?.[0] ?? 0) > 1e-9 || Math.abs(bulges?.[1] ?? 0) > 1e-9;
   if (closed && (points.length > 2 || (points.length === 2 && hasBulge))) edge(points.length - 1, 0);
   return out;
 }

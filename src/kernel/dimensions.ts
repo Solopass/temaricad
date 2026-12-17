@@ -174,11 +174,12 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
     const u2 = normalize(sub(b2, a2));
     let best: { start: number; sweep: number } | null = null;
     for (const r1 of [u1, scale(u1, -1)])
-      for (const r2 of [u2, scale(u2, -1)]) {
-        const s = normAngle(angleOf(r1));
-        const sw = normAngle(angleOf(r2) - s);
-        if (sw > 1e-9 && sw < Math.PI + 1e-9 && angleInSweep(tp, s, sw)) best = { start: s, sweep: sw };
-      }
+      for (const r2 of [u2, scale(u2, -1)])
+        for (const [ra, rb] of [[r1, r2], [r2, r1]] as [Vec2, Vec2][]) {
+          const s = normAngle(angleOf(ra));
+          const sw = normAngle(angleOf(rb) - s);
+          if (sw > 1e-9 && sw < Math.PI - 1e-9 && angleInSweep(tp, s, sw)) best = { start: s, sweep: sw };
+        }
     if (!best) return g;
     g.value = best.sweep;
     g.arcs.push({ c: X, r, start: best.start, sweep: best.sweep });

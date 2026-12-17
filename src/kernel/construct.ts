@@ -160,6 +160,18 @@ export interface TangentCircle extends Circle {
   t2: Vec2;
 }
 
+/** Tangency point of a radius-r circle centred at `center` with `p`; an enclosing circle touches the far side of an arc. */
+function tangentPoint(p: Prim, center: Vec2, r: number): Vec2 {
+  if (p.t === "seg") return closestOnPrim({ t: "xline", p: p.a, d: normalize(sub(p.b, p.a)) }, center).point;
+  if (p.t === "arc") {
+    const d = dist(center, p.c);
+    const dir = d > 1e-12 ? scale(sub(center, p.c), 1 / d) : { x: 1, y: 0 };
+    const sign = r > p.r && Math.abs(d - (r - p.r)) <= 1e-6 * Math.max(1, r) ? -1 : 1;
+    return add(p.c, scale(dir, sign * p.r));
+  }
+  return closestOnPrim(p, center).point;
+}
+
 /** All radius-r circles tangent to both primitives (lines/segments and circles/arcs). Tangent points may lie on extensions. */
 export function tangentTangentRadius(p1: Prim, p2: Prim, r: number): TangentCircle[] {
   const out: TangentCircle[] = [];
@@ -167,8 +179,7 @@ export function tangentTangentRadius(p1: Prim, p2: Prim, r: number): TangentCirc
     for (const o2 of offsetsForTangency(p2, r))
       for (const h of intersectPrims(o1, o2)) {
         if (out.some((c) => dist(c.center, h.point) < 1e-9)) continue;
-        const full = (p: Prim): Prim => (p.t === "seg" ? { t: "xline", p: p.a, d: normalize(sub(p.b, p.a)) } : p.t === "arc" ? { ...p, start: 0, sweep: TAU } : p);
-        out.push({ center: h.point, r, t1: closestOnPrim(full(p1), h.point).point, t2: closestOnPrim(full(p2), h.point).point });
+        out.push({ center: h.point, r, t1: tangentPoint(p1, h.point, r), t2: tangentPoint(p2, h.point, r) });
       }
   return out;
 }
