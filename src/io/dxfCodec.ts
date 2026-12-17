@@ -980,13 +980,15 @@ const unescText = (t: string) => t.replace(/\\([\\rn])/g, (_m, c: string) => (c 
 /** Every point it reads (10, 13-16) is WCS, so an extrusion of -Z never mirrors them. */
 function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) => { x: number; y: number }) {
   const has = (code: number) => rec.items.some(([c]) => c === code);
-  if (!has(13) || !has(14)) {
-    const t = rec.num(70) & 7;
-    if (t !== 3 && t !== 4 && t !== 5) return null;
-  }
   const type = rec.num(70) & 7;
+  // Only radius/diameter can do without 13/14 (they may use 15, else 13); every other kind
+  // needs both, or the anonymous block's picture is used instead of a made-up (0, 0).
+  if ((!has(13) || !has(14)) && type !== 3 && type !== 4) return null;
   const ang = rec.num(50);
-  const text = has(1) ? rec.str(1).replace(/\\P/g, "\n") : undefined;
+  // Group 1 is MTEXT-coded: \P / \X line breaks, %%c, \U+xxxx, font codes. "<>" (the measurement)
+  // passes through; a blank override (" " hides the text) is kept as written.
+  const raw = has(1) ? rec.str(1) : undefined;
+  const text = raw === undefined ? undefined : raw.trim() ? mtextLines(raw).join("\n") : raw;
   const linePoint = P(rec.num(10), rec.num(20));
   const p1 = P(rec.num(13), rec.num(23));
   const p2 = P(rec.num(14), rec.num(24));
@@ -1003,6 +1005,7 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
     return null;
   }
   if (type === 3 || type === 4) {
+    if (!has(10) || (!has(15) && !has(13))) return null;
     const q = has(15) ? P(rec.num(15), rec.num(25)) : p1;
     const center = type === 4 ? linePoint : { x: (linePoint.x + q.x) / 2, y: (linePoint.y + q.y) / 2 };
     const edge = q;
