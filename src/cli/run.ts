@@ -418,6 +418,15 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       env = await bridgeExec(info, { batch });
       if (env.ok && rasters.size) {
         const results = (env.data as { results: Envelope[] }).results;
+        // Entity counts miss layer/symbol/property edits: also count any mutating step that moved the
+        // revision (the first step has no earlier revision to compare, so it counts if it mutates).
+        let lastRev: number | undefined;
+        let mutated = false;
+        for (const [idx, r] of results.entries()) {
+          if (!r.ok) continue;
+          if (!rasters.has(idx) && getCommand(batch[idx].command)?.mutates === true && (lastRev === undefined || r.doc.revision !== lastRev)) mutated = true;
+          lastRev = r.doc.revision;
+        }
         let rasterFailed = -1;
         for (const [i, r] of rasters) {
           const res = results[i];
@@ -436,7 +445,7 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
           const bad = results[rasterFailed] as Extract<Envelope, { ok: false }>;
           // The app already ran (and kept) the whole batch; only the local PNG step failed, so say so instead of implying a rollback.
           const c = env.changed;
-          const committed = c.added + c.removed + c.replaced > 0;
+          const committed = c.added + c.removed + c.replaced > 0 || mutated;
           const note = committed ? " The batch's drawing changes were already applied in the live app (undo there to take them back)." : "";
           env = { ok: false, command: "batch", error: { code: "batch_failed", message: `Step ${rasterFailed + 1} (${bad.command}) failed: ${bad.error.message.replace(/\.$/, "")}.${note}`, details: { index: rasterFailed, command: bad.command, error: bad.error, results, committed } } };
         }

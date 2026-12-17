@@ -110,7 +110,12 @@ export class ViewportController {
           this.anchors = [];
           this.commandPoints = [];
           this.clearZoomWindow();
-          this.mark("overlay");
+          // A paper-space viewport drag holds a viewport from the old drawing.
+          const dragging = !!(this.vpDrag || this.vpLive);
+          this.vpDrag = null;
+          this.vpLive = null;
+          if (dragging) this.mark("static", "overlay");
+          else this.mark("overlay");
         }
         if (s.version !== prev.version) {
           this.anchors = [];

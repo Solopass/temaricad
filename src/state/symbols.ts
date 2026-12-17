@@ -202,10 +202,13 @@ export function explodeChild(
       return [{ id, layerId, ...meta, kind: "ellipse", center: m(child.center), rx, ry, rotation: phi }];
     }
     case "arc": {
-      if (Math.abs(T.a * T.c + T.b * T.d) > 1e-9) break; // sheared: flatten below
+      const sxT = Math.hypot(T.a, T.b);
+      const syT = Math.hypot(T.c, T.d);
+      // Scale-relative tolerance: rounding in the dot product grows with the column lengths.
+      if (Math.abs(T.a * T.c + T.b * T.d) > 1e-9 * sxT * syT) break; // sheared: flatten below
       // Read the ellipse straight off T's orthogonal columns: scalar sx/sy/rot don't commute across nested symbols.
-      const rx = child.r * Math.hypot(T.a, T.b);
-      const ry = child.r * Math.hypot(T.c, T.d);
+      const rx = child.r * sxT;
+      const ry = child.r * syT;
       if (!(rx > 1e-12) || !(ry > 1e-12)) break;
       const phi = Math.atan2(T.b, T.a);
       const det = T.a * T.d - T.b * T.c;

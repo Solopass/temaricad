@@ -190,6 +190,8 @@ register({
       next[k] = a[k] as string;
       given++;
     }
+    // Blank sheet number reads back as "1" everywhere else (titleBlockOf, dialog, native JSON).
+    next.sheetNo = next.sheetNo || "1";
     if (given && JSON.stringify(next) !== JSON.stringify(cur)) s.commit({ label: "Title Block", ops: [{ op: "docProps", before: { titleBlock: before }, after: { titleBlock: next } }] });
     return { titleBlock: given ? next : cur };
   },
