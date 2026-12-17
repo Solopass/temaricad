@@ -109,10 +109,13 @@ export class ViewportController {
           this.toolDown = false;
           this.anchors = [];
           this.commandPoints = [];
+          this.clearZoomWindow();
           this.mark("overlay");
         }
         if (s.version !== prev.version) {
           this.anchors = [];
+          // A command that just committed (or an undo) leaves no command in progress to track points for.
+          if (!this.tool.busy()) this.commandPoints = [];
           this.mark("grid", "static", "overlay");
         }
         if (s.selection !== prev.selection) this.mark("overlay");
@@ -124,6 +127,7 @@ export class ViewportController {
           this.tool = this.makeTool();
           this.anchors = [];
           this.commandPoints = [];
+          this.clearZoomWindow();
         }
         if (s.settings !== prev.settings) this.mark("grid", "static");
         this.mark("overlay");
@@ -254,6 +258,7 @@ export class ViewportController {
   cancelCurrentTool() {
     this.anchors = [];
     this.commandPoints = [];
+    this.clearZoomWindow();
     this.tool.cancel();
     this.mark("overlay");
   }
@@ -320,6 +325,12 @@ export class ViewportController {
   }
 
   private zoomWin: { start?: Vec2; cur?: Vec2 } | null = null;
+
+  /** Leave zoom-window mode, restoring the normal cursor. */
+  private clearZoomWindow() {
+    this.zoomWin = null;
+    this.over.style.cursor = "";
+  }
 
   startZoomWindow() {
     this.zoomWin = {};
@@ -590,8 +601,7 @@ export class ViewportController {
           this.mark("grid", "static", "overlay");
         }
       }
-      this.zoomWin = null;
-      this.over.style.cursor = "";
+      this.clearZoomWindow();
       this.mark("overlay");
       return;
     }
@@ -608,6 +618,7 @@ export class ViewportController {
       if (this.lastInfo) this.tool.up(this.lastInfo);
       else this.tool.cancel();
     }
+    if (!this.tool.busy()) this.commandPoints = [];
     this.mark("overlay");
   };
 
@@ -673,13 +684,13 @@ export class ViewportController {
   private onContext = (ev: MouseEvent) => {
     ev.preventDefault();
     if (this.zoomWin) {
-      this.zoomWin = null;
-      this.over.style.cursor = "";
+      this.clearZoomWindow();
       this.mark("overlay");
       return;
     }
     // Right-click finishes a multi-point command, like Enter; when idle, open context menu.
     if (this.tool.key("Enter", { shift: false, ctrl: false })) {
+      if (!this.tool.busy()) this.commandPoints = [];
       this.mark("overlay");
       return;
     }
@@ -736,8 +747,7 @@ export class ViewportController {
     if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     if (modalOpen()) return;
     if (ev.key === "Escape" && this.zoomWin) {
-      this.zoomWin = null;
-      this.over.style.cursor = "";
+      this.clearZoomWindow();
       this.mark("overlay");
       ev.preventDefault();
       return;
@@ -772,6 +782,7 @@ export class ViewportController {
     // The active command gets Escape, Enter, C-to-close, Delete and the arrow keys first.
     if (this.tool.key(ev.key, { shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey })) {
       ev.preventDefault();
+      if (!this.tool.busy()) this.commandPoints = [];
       this.mark("overlay");
       return;
     }

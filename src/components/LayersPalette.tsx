@@ -1,5 +1,5 @@
 // Layers palette: visibility, lock, colour, name, drawing scale, active layer.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { setViewportLayerOverride, useLayoutStore } from "../state/layouts";
 import { SCALE_PRESETS, addLayer, deleteLayer, moveLayer, moveSelectionToLayer, scaleLabel, setActiveLayer, updateLayer } from "../state/layers";
@@ -69,6 +69,7 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
   });
   const count = new Map<string, number>(JSON.parse(counts));
   const [editing, setEditing] = useState<string | null>(null);
+  const skipRename = useRef(false);
 
   return (
     <Palette id="layers" title="Layers" initial={{ x: Math.max(8, window.innerWidth - 560), y: 24 }} onClose={onClose}>
@@ -152,6 +153,11 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                   onClick={(e) => e.stopPropagation()}
                   onBlur={(e) => {
                     setEditing(null);
+                    // Escape cancelled the rename: the blur from unmounting must not commit it.
+                    if (skipRename.current) {
+                      skipRename.current = false;
+                      return;
+                    }
                     const name = e.target.value.trim();
                     if (!name || name === l.name) return;
                     // Same rule as layer.set: names are unique.
@@ -160,11 +166,17 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                    if (e.key === "Escape") setEditing(null);
+                    if (e.key === "Escape") {
+                      skipRename.current = true;
+                      setEditing(null);
+                    }
                   }}
                 />
               ) : (
-                <span className="truncate" onDoubleClick={() => setEditing(l.id)} title="Double-click to rename">
+                <span className="truncate" onDoubleClick={() => {
+                    skipRename.current = false;
+                    setEditing(l.id);
+                  }} title="Double-click to rename">
                   {l.name} <span className="text-[10px] opacity-60">({count.get(l.id) ?? 0})</span>
                 </span>
               )}

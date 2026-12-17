@@ -6,6 +6,7 @@ import { addLayout, removeLayout, updateLayout, useLayoutStore } from "../state/
 import { addViewport, deleteViewport } from "../state/viewportEdit";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
 import { askText } from "../state/dialogs";
+import { postNotice } from "../state/notices";
 import { useEscape } from "./useEscape";
 
 /** A viewport scale must be a finite number above zero; anything else keeps the old value. */
@@ -45,7 +46,12 @@ export function LayoutTabs() {
               if (useDocumentStore.getState().loadSeq !== seq) return;
               const name = raw?.trim();
               const cur = useDocumentStore.getState().doc.layouts?.find((x) => x.id === l.id);
-              if (name && cur && name !== cur.name) updateLayout({ ...cur, name });
+              if (!name || !cur || name === cur.name) return;
+              if (useDocumentStore.getState().doc.layouts?.some((x) => x.id !== cur.id && x.name === name)) {
+                postNotice(`A layout named "${name}" already exists.`);
+                return;
+              }
+              updateLayout({ ...cur, name });
             });
           }}
         >

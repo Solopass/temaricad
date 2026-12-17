@@ -304,10 +304,14 @@ register({
     if (typeof a.name !== "string" || !a.name.trim()) throw new CommandError("bad_args", '"name" must be a non-empty string.', { argument: "name" });
     const name = a.name.trim();
     if (a.id !== undefined && (typeof a.id !== "string" || !a.id.trim())) throw new CommandError("bad_args", '"id" must be a non-empty string.', { argument: "id" });
-    if (s.doc.symbols.some((d) => d.name === name || (a.id !== undefined && d.id === a.id)) || (typeof a.id === "string" && BUILTIN_SYMBOLS.some((d) => d.id === a.id))) throw new CommandError("bad_args", `A symbol named "${name}" or with that id already exists.`, { name });
+    const symId = typeof a.id === "string" ? a.id.trim() : undefined;
+    // Names resolve case-insensitively against user and built-in symbols alike, so neither may shadow another.
+    const lower = name.toLowerCase();
+    const clash = (d: { id: string; name: string }) => d.name.toLowerCase() === lower || (symId !== undefined && d.id === symId);
+    if (s.doc.symbols.some(clash) || BUILTIN_SYMBOLS.some(clash)) throw new CommandError("bad_args", `A symbol named "${name}" or with that id already exists.`, { name });
     const activeLayer = s.doc.layers.find((l) => l.id === s.doc.activeLayerId);
     if (activeLayer) assertLayerWritable(activeLayer);
-    const made = makeSymbolPatch(s.doc, s.index, ents.map((e) => e.id), name, a.id === undefined ? undefined : String(a.id));
+    const made = makeSymbolPatch(s.doc, s.index, ents.map((e) => e.id), name, symId);
     if (!made) throw new CommandError("no_result", "Nothing to make a symbol from (dimensions and guides are left out).");
     s.commit(made.patch);
     const removed = made.patch.ops.flatMap((o) => (o.op === "remove" ? [o.entity.id] : []));

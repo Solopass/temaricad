@@ -80,7 +80,8 @@ register({
       room.showArea = a.showArea;
     }
     if (a.at !== undefined) room.seed = pointArg(a.at, s.doc.units, "at");
-    s.commit(replacePatch("Room Tag", [[e, { ...e, room, text: roomLabel(room, room.area, s.doc.units) }]]));
+    const after = { ...e, room, text: roomLabel(room, room.area, s.doc.units) };
+    if (JSON.stringify(e.room) !== JSON.stringify(room) || e.text !== after.text) s.commit(replacePatch("Room Tag", [[e, after]]));
     return describe(s, e.id);
   },
 });
