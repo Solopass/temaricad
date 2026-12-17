@@ -156,7 +156,7 @@ describe("DXF", () => {
         "9\n$INSUNITS\n70\n4\n",
       ),
     );
-    const [pl, arc, ell, t1, t2] = r.doc.entities as any[];
+    const [pl, arc, ell, t1] = r.doc.entities as any[];
     expect(pl.bulges[0]).toBe(1);
     expect(arc.center).toEqual({ x: -5, y: 0 });
     expect(arc.start).toBeCloseTo(Math.PI / 2, 9);
@@ -164,7 +164,7 @@ describe("DXF", () => {
     expect(ell.rx).toBeCloseTo(4, 9);
     expect(ell.ry).toBeCloseTo(2, 9);
     expect(ell.rotation).toBeCloseTo(Math.PI / 2, 9);
-    expect([t1.text, t2.text]).toEqual(["Hello", "World"]);
+    expect(t1.text).toBe("Hello\nWorld"); // one multi-line text entity
     expect(r.warnings.join(" ")).not.toContain("units");
   });
 

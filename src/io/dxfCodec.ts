@@ -2,10 +2,13 @@
 //  Writer: AutoCAD 2000 ASCII (AC1015). R2000 is the oldest release that has real
 //  HATCH entities and DIMENSION subclasses. Units are inches
 //  for imperial drawings and millimetres otherwise. No handles.
-//  Reader: R12 and R2000+ ASCII: LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE/VERTEX,
-//  ELLIPSE, SPLINE, XLINE/RAY, TEXT, MTEXT, SOLID, INSERT (+BLOCKS), HATCH,
-//  DIMENSION (as a dimension when TemariCAD wrote it, otherwise its block),
-//  layers, colours, linetypes and line-ending extended data.
+//  Reader: R12 and R2000+ ASCII (binary DXF is refused with a clear message): LINE, CIRCLE, ARC,
+//  LWPOLYLINE, POLYLINE/VERTEX (3D meshes skipped), ELLIPSE, SPLINE, XLINE/RAY, TEXT, MTEXT (one
+//  multi-line text), SOLID, TRACE, 3DFACE, LEADER, basic MLEADER, INSERT/MINSERT with ATTRIBs (+BLOCKS),
+//  HATCH (bulged, ellipse and spline boundaries), DIMENSION (as a dimension when TemariCAD wrote it,
+//  otherwise its block), layers, ACI/true colours, lineweights, linetypes and line-ending extended data.
+//  POINT and ATTDEF carry no drawing geometry and are left out without a warning. Paper space (group 67)
+//  stays off the model; its VIEWPORTs become layout windows.
 import type { CadDocument, Entity, Id, Layer, SymbolDef, UnitSystem } from "../kernel/types";
 import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf } from "../kernel/prims";
@@ -14,26 +17,55 @@ import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { outlineOf } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
-import type { DimensionEntity, LineEnding, WallEntity } from "../kernel/types";
+import type { DimensionEntity, LineEnding, PaperViewport, WallEntity } from "../kernel/types";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
 
 // ---------------------------------------------------------------- colours
 
-/** A few AutoCAD Colour Index entries (the ones we can name), as RGB. */
-const ACI: [number, string][] = [
-  [1, "#ff0000"],
-  [2, "#ffff00"],
-  [3, "#00ff00"],
-  [4, "#00ffff"],
-  [5, "#0000ff"],
-  [6, "#ff00ff"],
-  [7, "#000000"], // white-on-black / black-on-white
-  [8, "#808080"],
-  [9, "#c0c0c0"],
-  [30, "#ff7f00"],
-  [200, "#7f00ff"],
-];
+/** The standard AutoCAD Colour Index (1-255) as RGB. 7 is shown as black (white-on-black / black-on-white). */
+const ACI_BASE: Record<number, string> = {
+  1: "#ff0000",
+  2: "#ffff00",
+  3: "#00ff00",
+  4: "#00ffff",
+  5: "#0000ff",
+  6: "#ff00ff",
+  7: "#000000",
+  8: "#808080",
+  9: "#c0c0c0",
+  250: "#333333",
+  251: "#505050",
+  252: "#696969",
+  253: "#828282",
+  254: "#bebebe",
+  255: "#ffffff",
+};
+
+/** Indexes 10-249: 24 hues in 15-degree steps, ten shades each (V 1, 1, .65, .65, .5, .5, .3, .3, .15, .15 and S 1, .5 alternating). */
+function buildAci(): [number, string][] {
+  const out: [number, string][] = [];
+  const V = [1, 1, 0.65, 0.65, 0.5, 0.5, 0.3, 0.3, 0.15, 0.15];
+  const S = [1, 0.5, 1, 0.5, 1, 0.5, 1, 0.5, 1, 0.5];
+  const ch = (x: number) => Math.min(255, Math.floor(x * 255 + 1e-9));
+  for (let i = 1; i <= 255; i++) {
+    if (ACI_BASE[i]) out.push([i, ACI_BASE[i]]);
+    else if (i >= 10 && i <= 249) {
+      const hue = (Math.floor((i - 10) / 10) * 15) / 60; // 0..6
+      const j = (i - 10) % 10;
+      const v = V[j];
+      const lo = v * (1 - S[j]);
+      const sector = Math.floor(hue);
+      const f = hue - sector;
+      const up = lo + (v - lo) * f;
+      const down = v - (v - lo) * f;
+      const [r, g, b] = [[v, up, lo], [down, v, lo], [lo, v, up], [lo, down, v], [up, lo, v], [v, lo, down]][sector % 6];
+      out.push([i, `#${[r, g, b].map((x) => ch(x).toString(16).padStart(2, "0")).join("")}`]);
+    }
+  }
+  return out;
+}
+const ACI: [number, string][] = buildAci();
 
 const rgbOf = (hex: string) => {
   let h = hex.replace("#", "");
@@ -66,7 +98,17 @@ const LTYPES: Record<string, { dxf: string; desc: string; pattern: number[] }> =
   dotted: { dxf: "DOT", desc: "Dot . . . .", pattern: [0, -6.35] },
   dashdot: { dxf: "DASHDOT", desc: "Dash dot __ . __", pattern: [12.7, -6.35, 0, -6.35] },
 };
-const DXF_TO_DASH: Record<string, string> = { DASHED: "dashed", HIDDEN: "hidden", CENTER: "center", DOT: "dotted", DASHDOT: "dashdot" };
+/** Map a real-world linetype name (DASHED2, CENTERX2, ACAD_ISO02W100, ...) to one of our dash patterns. Solid and unknown names give undefined. */
+export function dashOfLinetype(name: string): string | undefined {
+  const n = name.trim().toUpperCase();
+  if (!n) return undefined;
+  if (/^(DASHDOT|PHANTOM|BORDER|DIVIDE|ACAD_ISO04|ACAD_ISO05|ACAD_ISO10)/.test(n)) return "dashdot";
+  if (/^(DASHED|ACAD_ISO02|ACAD_ISO03)/.test(n)) return "dashed";
+  if (n.startsWith("HIDDEN")) return "hidden";
+  if (/^(CENTER|ACAD_ISO08)/.test(n)) return "center";
+  if (/^(DOT|ACAD_ISO07)/.test(n)) return "dotted";
+  return undefined;
+}
 
 // ---------------------------------------------------------------- writer
 
@@ -196,6 +238,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(8, layer);
     if (e.style?.dash && LTYPES[e.style.dash]) g(6, LTYPES[e.style.dash].dxf);
     if (e.style?.color) g(62, hexToAci(e.style.color));
+    if (e.style?.penWeight && e.style.penWeight > 0) g(370, Math.round(e.style.penWeight * 100));
   };
   const line = (e: Entity, layer: string, a: { x: number; y: number }, b: { x: number; y: number }, annotate = false) => {
     g(0, "LINE");
@@ -654,6 +697,8 @@ function pairs(text: string): Pair[] {
 class Rec {
   /** POLYLINE only: its VERTEX records. */
   vertices?: Rec[];
+  /** INSERT with group 66 = 1 only: the ATTRIB records that follow it. */
+  attribs?: Rec[];
   constructor(
     public type: string,
     public items: Pair[],
@@ -685,19 +730,52 @@ class Rec {
   }
 }
 
+/** A 24-bit colour (group 420) as #rrggbb. Real files set bit 0x01000000 on it. */
+function trueColor(rec: { items: [number, string][] }): string | undefined {
+  const v = rec.items.find(([c]) => c === 420)?.[1];
+  if (v === undefined) return undefined;
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return `#${(n & 0xffffff).toString(16).padStart(6, "0")}`;
+}
+
+type Pt = { x: number; y: number };
+
+/** Points along a bulged segment p -> q, excluding q. Bulge = tan(sweep / 4); positive runs counter-clockwise. */
+function bulgePoints(p: Pt, q: Pt, bulge: number): Pt[] {
+  if (!bulge || !Number.isFinite(bulge)) return [p];
+  const theta = 4 * Math.atan(bulge);
+  const dx = q.x - p.x;
+  const dy = q.y - p.y;
+  const chord = Math.hypot(dx, dy);
+  if (chord < 1e-12 || Math.abs(theta) < 1e-9) return [p];
+  const off = chord / 2 / Math.tan(theta / 2);
+  const c = { x: (p.x + q.x) / 2 - (dy / chord) * off, y: (p.y + q.y) / 2 + (dx / chord) * off };
+  const a0 = Math.atan2(p.y - c.y, p.x - c.x);
+  const r = Math.hypot(p.x - c.x, p.y - c.y);
+  const n = Math.max(2, Math.ceil(Math.abs(theta) / (Math.PI / 18)));
+  const out: Pt[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = a0 + (theta * i) / n;
+    out.push(i === 0 ? p : { x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) });
+  }
+  return out;
+}
+
 /**
- * Outer boundary path of a HATCH, read strictly after the path count (group 91) so the
+ * Boundary paths of a HATCH, read strictly after the path count (group 91) so the
  * elevation point (10/20/30) and the trailing seed points (after 98) are never vertices.
+ * `tol` is the flattening tolerance for splines, in DXF units.
  */
-function hatchBoundary(rec: Rec): { x: number; y: number }[][] {
+function hatchBoundary(rec: Rec, tol = 0.1): Pt[][] {
   const it = rec.items;
   const start = it.findIndex(([c]) => c === 91);
   if (start < 0) return [];
-  const loops: { x: number; y: number }[][] = [];
+  const loops: Pt[][] = [];
   for (let k = start + 1; k < it.length; k++) {
     if (it[k][0] === 98) break;
     if (it[k][0] !== 92) continue;
-    const pts = hatchLoop(it, k);
+    const pts = hatchLoop(it, k, tol);
     if (pts.length >= 3) loops.push(pts);
   }
   return loops;
@@ -711,28 +789,48 @@ function textUsesAlignPt(rec: { num(c: number, d?: number): number; items: [numb
 }
 
 /** One boundary path of a HATCH, starting at its group 92 (path type flags) at index `i`. */
-function hatchLoop(it: [number, string][], i: number): { x: number; y: number }[] {
+function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
   const flags = parseInt(it[i][1], 10) || 0;
   i++;
-  const pts: { x: number; y: number }[] = [];
+  const pts: Pt[] = [];
   const stop = (c: number) => c === 92 || c === 97 || c === 75 || c === 98;
   if (flags & 2) {
     // Polyline path: 72 has-bulge, 73 closed, 93 count, then (10, 20[, 42]) per vertex.
-    while (i < it.length && it[i][0] !== 93 && !stop(it[i][0])) i++;
+    let hasBulge = false;
+    let closed = true;
+    while (i < it.length && it[i][0] !== 93 && !stop(it[i][0])) {
+      if (it[i][0] === 72) hasBulge = (parseInt(it[i][1], 10) || 0) !== 0;
+      if (it[i][0] === 73) closed = (parseInt(it[i][1], 10) || 0) !== 0;
+      i++;
+    }
     if (i >= it.length || it[i][0] !== 93) return pts;
     const n = parseInt(it[i]?.[1] ?? "0", 10) || 0;
     i++;
-    while (i < it.length && pts.length < n && !stop(it[i][0])) {
+    const verts: Pt[] = [];
+    const bulges: number[] = [];
+    while (i < it.length && verts.length < n && !stop(it[i][0])) {
       if (it[i][0] === 10) {
         const x = parseFloat(it[i][1]);
         const y = it[i + 1]?.[0] === 20 ? parseFloat(it[i + 1][1]) : 0;
-        pts.push({ x, y });
+        verts.push({ x, y });
+        let b = 0;
+        if (hasBulge) {
+          let j = i + 1;
+          if (it[j]?.[0] === 20) j++;
+          if (it[j]?.[0] === 42) b = parseFloat(it[j][1]);
+        }
+        bulges.push(Number.isFinite(b) ? b : 0);
       }
       i++;
     }
+    for (let v = 0; v < verts.length; v++) {
+      const next = verts[v + 1] ?? (closed ? verts[0] : undefined);
+      if (next && bulges[v]) pts.push(...bulgePoints(verts[v], next, bulges[v]));
+      else pts.push(verts[v]);
+    }
     return pts;
   }
-  // Edge path: 93 edge count; each edge has a type (72). Lines and arcs are supported.
+  // Edge path: 93 edge count; each edge has a type (72): 1 line, 2 arc, 3 ellipse, 4 spline.
   while (i < it.length && it[i][0] !== 93 && !stop(it[i][0])) i++;
   const edges = parseInt(it[i]?.[1] ?? "0", 10) || 0;
   i++;
@@ -741,11 +839,15 @@ function hatchLoop(it: [number, string][], i: number): { x: number; y: number }[
     if (i >= it.length || it[i][0] !== 72) break;
     const type = parseInt(it[i]?.[1] ?? "0", 10);
     i++;
-    const vals = new Map<number, number>();
+    const all = new Map<number, number[]>();
     while (i < it.length && it[i][0] !== 72 && !stop(it[i][0])) {
-      if (!vals.has(it[i][0])) vals.set(it[i][0], parseFloat(it[i][1]));
+      const list = all.get(it[i][0]);
+      const v = parseFloat(it[i][1]);
+      if (list) list.push(v);
+      else all.set(it[i][0], [v]);
       i++;
     }
+    const vals = { get: (c: number) => all.get(c)?.[0] };
     if (type === 1) pts.push({ x: vals.get(10) ?? 0, y: vals.get(20) ?? 0 });
     else if (type === 2) {
       const [cx, cy, r] = [vals.get(10) ?? 0, vals.get(20) ?? 0, vals.get(40) ?? 0];
@@ -759,6 +861,46 @@ function hatchLoop(it: [number, string][], i: number): { x: number; y: number }[
         const a = a0 + ((a1 - a0) * s) / steps;
         pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
       }
+    } else if (type === 3) {
+      // Ellipse edge: centre, major-axis end point relative to it, minor/major ratio, start/end angle (degrees, parametric).
+      const [cx, cy, mx, my] = [vals.get(10) ?? 0, vals.get(20) ?? 0, vals.get(11) ?? 0, vals.get(21) ?? 0];
+      const ratio = vals.get(40) ?? 1;
+      const t0 = ((vals.get(50) ?? 0) * Math.PI) / 180;
+      let t1 = ((vals.get(51) ?? 360) * Math.PI) / 180;
+      const ccw = (vals.get(73) ?? 1) !== 0;
+      if (ccw) while (t1 <= t0) t1 += TAU;
+      else while (t1 >= t0) t1 -= TAU;
+      const steps = Math.max(8, Math.ceil((Math.abs(t1 - t0) / TAU) * 48));
+      for (let s = 0; s < steps; s++) {
+        const t = t0 + ((t1 - t0) * s) / steps;
+        pts.push({ x: cx + Math.cos(t) * mx - Math.sin(t) * ratio * my, y: cy + Math.cos(t) * my + Math.sin(t) * ratio * mx });
+      }
+    } else if (type === 4) {
+      // Spline edge: 94 degree, 73 rational, 95 knot count, 96 control-point count, 40 knots, 10/20 control points, 42 weights, 11/21 fit points.
+      const xs = all.get(10) ?? [];
+      const ys = all.get(20) ?? [];
+      const ctrl = xs.map((x, j) => ({ x, y: ys[j] ?? 0 })).filter((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
+      const fx = all.get(11) ?? [];
+      const fy = all.get(21) ?? [];
+      const fit = fx.map((x, j) => ({ x, y: fy[j] ?? 0 })).filter((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
+      const degree = Math.round(vals.get(94) ?? 3);
+      const knots = all.get(40) ?? [];
+      const weights = all.get(42) ?? [];
+      let sp: Entity | null = null;
+      if (ctrl.length >= 2)
+        sp = { id: "hatch-edge", layerId: "", kind: "spline", mode: "bspline", points: ctrl, closed: false, degree: degree >= 1 ? degree : 3, ...(knots.length && knots.every(Number.isFinite) ? { knots } : {}), ...(weights.length === ctrl.length && weights.every((w) => Number.isFinite(w) && w > 0) ? { weights } : {}) } as Entity;
+      else if (fit.length >= 2) sp = { id: "hatch-edge", layerId: "", kind: "spline", mode: "interpolated", points: fit, closed: false } as Entity;
+      let flat: Pt[] = [];
+      if (sp) {
+        try {
+          for (const prim of primsOf(sp)) flat.push(...flattenPrim(prim, tol).pts);
+        } catch {
+          flat = [];
+        }
+      }
+      if (!flat.length) flat = ctrl.length ? ctrl : fit;
+      // The next edge supplies the end point.
+      pts.push(...(flat.length > 1 ? flat.slice(0, -1) : flat));
     }
   }
   return pts;
@@ -783,8 +925,16 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
   const p2 = P(rec.num(14), rec.num(24), f);
   const common = { refs: [null, null] as (null)[], linePoint, ...(text ? { textOverride: text } : {}) };
   if (type === 1) return { ...common, kind: "dimension" as const, dimType: "aligned" as const, points: [p1, p2] };
-  if (type === 0 && Math.abs(((ang % 180) + 180) % 180 - 90) < 1) return { ...common, kind: "dimension" as const, dimType: "vertical" as const, points: [p1, p2] };
-  if (type === 0) return { ...common, kind: "dimension" as const, dimType: "horizontal" as const, points: [p1, p2] };
+  if (type === 0) {
+    const a180 = ((ang % 180) + 180) % 180;
+    const near = (a: number, b: number) => Math.min(Math.abs(a - b), 180 - Math.abs(a - b)) < 1e-3;
+    if (near(a180, 90)) return { ...common, kind: "dimension" as const, dimType: "vertical" as const, points: [p1, p2] };
+    if (near(a180, 0)) return { ...common, kind: "dimension" as const, dimType: "horizontal" as const, points: [p1, p2] };
+    // A rotated dimension: it is an aligned one only when its rotation follows p1 -> p2; otherwise the block's picture is the truth.
+    const along = ((Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180) / Math.PI + 360) % 180;
+    if (Math.min(Math.abs(along - a180), 180 - Math.abs(along - a180)) < 1e-2) return { ...common, kind: "dimension" as const, dimType: "aligned" as const, points: [p1, p2] };
+    return null;
+  }
   if (type === 3 || type === 4) {
     const q = has(15) ? P(rec.num(15), rec.num(25), f) : p1;
     const center = type === 4 ? linePoint : { x: (linePoint.x + q.x) / 2, y: (linePoint.y + q.y) / 2 };
@@ -815,16 +965,34 @@ const unescapeText = (s: string) =>
 
 /** Strip MTEXT formatting codes; returns lines. */
 function mtextLines(raw: string): string[] {
-  const BS = "\u0001";
-  const s = raw
-    .replace(/\\\\/g, BS)
-    .replace(/\\[Pp]/g, "\n")
-    .replace(/\\[ACFHQTWfhcaqtw][^;]*;/g, "")
-    .replace(/\\[LlOoKk]/g, "")
-    .replace(/\\S([^^;]*)\^([^;]*);/g, "$1/$2")
-    .replace(/[{}]/g, "")
-    .replaceAll(BS, "\\");
-  return unescapeText(s).split("\n");
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "{" || ch === "}") continue;
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+    const c = raw[++i];
+    if (c === undefined) break;
+    if (c === "\\" || c === "{" || c === "}") out += c;
+    else if (c === "P" || c === "p" || c === "N") out += "\n";
+    else if (c === "~") out += " ";
+    else if ("LlOoKk".includes(c)) continue;
+    else if (c === "U" && raw[i + 1] === "+" && /^[0-9A-Fa-f]{4}/.test(raw.slice(i + 2, i + 6))) {
+      out += String.fromCharCode(parseInt(raw.slice(i + 2, i + 6), 16));
+      i += 5;
+    } else if (c === "S") {
+      const end = raw.indexOf(";", i);
+      const body = raw.slice(i + 1, end < 0 ? raw.length : end);
+      out += body.replace(/[\^#]/, "/");
+      i = end < 0 ? raw.length : end;
+    } else if ("ACFHQTWfhcaqtw".includes(c)) {
+      const end = raw.indexOf(";", i);
+      i = end < 0 ? raw.length : end;
+    } else out += c;
+  }
+  return unescapeText(out).split("\n").map((l) => l.replace(/\s+$/, ""));
 }
 
 export interface DxfImportResult {
@@ -832,9 +1000,46 @@ export interface DxfImportResult {
   warnings: string[];
   /** Entities read, by DXF type. */
   counts: Record<string, number>;
+  /** False when the file does not state its units ($INSUNITS 0 or missing) and the caller gave none: callers may ask the user. */
+  unitsDetected: boolean;
+  /** The header's $MEASUREMENT (0 imperial, 1 metric), when present. */
+  measurement?: number;
 }
 
-export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfImportResult {
+export interface DxfImportOptions {
+  /** Source units to assume when the file says nothing (and the units the document is shown in). */
+  units?: UnitSystem;
+  /** Drawing scale as model mm per paper mm, given to every imported layer (annotation size). Default 1. */
+  scale?: number;
+}
+
+/** Millimetres per drawing unit for the header's $INSUNITS codes. */
+const INSUNITS_MM: Record<number, number> = {
+  1: 25.4,
+  2: 304.8,
+  3: 1609344,
+  4: 1,
+  5: 10,
+  6: 1000,
+  7: 1e6,
+  8: 25.4e-6, // microinches
+  9: 0.0254, // mils
+  10: 914.4,
+  11: 1e-7,
+  12: 1e-6,
+  13: 1e-3,
+  14: 100,
+  15: 1e4,
+  16: 1e5,
+};
+
+/** Thrown for a file we cannot read at all (as opposed to one with a few unsupported entities). */
+export class DxfFormatError extends Error {}
+
+export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportResult {
+  if (/^\s*AutoCAD Binary DXF/.test(text.slice(0, 64))) {
+    throw new DxfFormatError("This is a Binary DXF file, which TemariCad can't read. Re-save or export it from your CAD program as ASCII DXF and open it again.");
+  }
   const ps = pairs(text);
   const warnings: string[] = [];
   const counts: Record<string, number> = {};
@@ -861,21 +1066,33 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
   };
   const insunits = hv("$INSUNITS") !== undefined ? parseInt(hv("$INSUNITS")!, 10) : undefined;
   const measurement = hv("$MEASUREMENT") !== undefined ? parseInt(hv("$MEASUREMENT")!, 10) : undefined;
-  const UNIT_MM: Record<number, number> = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 };
+  const lunits = hv("$LUNITS") !== undefined ? parseInt(hv("$LUNITS")!, 10) : undefined;
+  const MM_OF: Record<string, number> = { architectural: 25.4, inches: 25.4, engineering: 304.8, feet: 304.8, mm: 1, cm: 10, m: 1000 };
   let k = 1;
   let units: UnitSystem = opts.units ?? "mm";
-  if (insunits && UNIT_MM[insunits]) {
-    k = UNIT_MM[insunits];
-    if (!opts.units) units = insunits === 1 ? "architectural" : insunits === 2 ? "engineering" : insunits === 5 ? "cm" : insunits === 6 ? "m" : "mm";
+  let unitsDetected = true;
+  if (insunits && INSUNITS_MM[insunits]) {
+    k = INSUNITS_MM[insunits];
+    if (!opts.units) {
+      if (insunits === 1) units = lunits === 4 ? "architectural" : lunits === 3 ? "engineering" : lunits === 2 ? "inches" : "architectural";
+      else if (insunits === 2) units = lunits === 2 || lunits === 1 ? "feet" : "engineering";
+      else if (insunits === 5) units = "cm";
+      else if (insunits === 6) units = "m";
+      else if (insunits === 4) units = "mm";
+      else units = k >= 100 ? "m" : "mm";
+    }
+  } else if (opts.units) {
+    k = MM_OF[opts.units] ?? 1;
   } else if (measurement === 0) {
     k = 25.4;
-    if (!opts.units) units = "architectural";
+    units = "architectural";
+    unitsDetected = false;
     warnings.push("The file doesn't state its units; imperial (inches) assumed from $MEASUREMENT.");
-  } else if (opts.units) {
-    k = opts.units === "architectural" || opts.units === "inches" || opts.units === "feet" || opts.units === "engineering" ? (opts.units === "feet" || opts.units === "engineering" ? 304.8 : 25.4) : opts.units === "cm" ? 10 : opts.units === "m" ? 1000 : 1;
   } else {
+    unitsDetected = false;
     warnings.push("The file doesn't state its units; millimetres assumed.");
   }
+  const layerScale = opts.scale !== undefined && Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 1;
 
   // Layers.
   const layers: Layer[] = [];
@@ -884,21 +1101,23 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     const key = name || "0";
     let l = layerByName.get(key.toUpperCase());
     if (!l) {
-      l = { id: `dxf-layer-${layers.length + 1}`, name: key, visible: true, locked: false, scale: 1 };
+      l = { id: `dxf-layer-${layers.length + 1}`, name: key, visible: true, locked: false, scale: layerScale };
       layers.push(l);
       layerByName.set(key.toUpperCase(), l);
     }
     return l;
   };
   const tables = sections.get("TABLES") ?? [];
+  const layerByHandle = new Map<string, Layer>();
   for (const rec of records(tables)) {
     if (rec.type !== "LAYER") continue;
     const l = ensureLayer(rec.str(2, "0"));
+    if (rec.str(5)) layerByHandle.set(rec.str(5).toUpperCase(), l);
     const c = rec.num(62, 7);
     l.visible = c >= 0;
-    const hex = aciToHex(c);
+    const hex = trueColor(rec) ?? aciToHex(c);
     if (hex && hex !== "#000000") l.color = hex;
-    const dash = DXF_TO_DASH[rec.str(6).toUpperCase()];
+    const dash = dashOfLinetype(rec.str(6));
     if (dash) l.dash = dash;
     if (rec.num(70) & 1) l.frozen = true;
     if (rec.num(70) & 4) l.locked = true;
@@ -926,13 +1145,19 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
 
   const style = (rec: Rec): Entity["style"] | undefined => {
     const st: NonNullable<Entity["style"]> = {};
+    // A 24-bit colour (420) wins over the index (62). ByLayer (256) and ByBlock (0) set nothing, so they inherit.
     const c = rec.num(62, 256);
-    if (c !== 256 && c !== 0) {
+    const tc = trueColor(rec);
+    if (tc) st.color = tc;
+    else if (c !== 256 && c !== 0) {
       const hex = aciToHex(c);
       if (hex) st.color = hex;
     }
-    const lt = DXF_TO_DASH[rec.str(6).toUpperCase()];
+    const lt = dashOfLinetype(rec.str(6));
     if (lt) st.dash = lt;
+    // Lineweight in hundredths of a millimetre; negative values are ByLayer / ByBlock / Default.
+    const lw = rec.num(370, -1);
+    if (lw > 0) st.penWeight = lw / 100;
     const ending = (v: string): v is LineEnding => v === "arrow" || v === "open" || v === "tick" || v === "dot";
     for (const t of rec.temari()) {
       const start = t.slice(6);
@@ -1072,6 +1297,13 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         return;
       }
       case "POLYLINE": {
+        // 3D polygon meshes (16) and polyface meshes (64) are not 2D drawing geometry: skip them, and say so.
+        if (rec.num(70) & (16 | 64)) {
+          counts.POLYLINE--;
+          if (!counts.POLYLINE) delete counts.POLYLINE;
+          skipped["3D mesh"] = (skipped["3D mesh"] ?? 0) + 1;
+          return;
+        }
         const v = rec.vertices ?? [];
         const closed = (rec.num(70) & 1) === 1;
         if (v.length < 2) return degenerate();
@@ -1150,6 +1382,9 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
       case "MTEXT": {
         const raw = rec.items.filter(([c]) => c === 3).map(([, v]) => v).join("") + rec.str(1);
         const lines = mtextLines(raw);
+        while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+        while (lines.length && !lines[0].trim()) lines.shift();
+        if (!lines.length) return degenerate();
         const h = (textHeight(rec) * k) / 0.72;
         const rot = rec.items.some(([c]) => c === 11)
           ? Math.atan2(rec.num(21), f ? -rec.num(11) : rec.num(11))
@@ -1160,12 +1395,61 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         const align = [2, 5, 8].includes(att) ? "center" : [3, 6, 9].includes(att) ? "right" : "left";
         const p0 = P(rec.num(10), rec.num(20), f);
         // First baseline sits about one cap height below a top-attached insertion point.
-        const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - (lines.length - 1) * 1.4 * h) / 2 : -(lines.length - 1) * 1.4 * h;
-        lines.forEach((ln, i) => {
-          if (!ln.trim()) return;
-          const dy = top + i * 1.4 * h;
-          out.push({ ...base, id: i ? id() : base.id, kind: "text", position: { x: p0.x + Math.sin(rot) * dy, y: p0.y - Math.cos(rot) * dy }, text: ln, height: h / textScale(layerId), rotation: rot, align });
-        });
+        const step = LINE_HEIGHT * h;
+        const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - (lines.length - 1) * step) / 2 : -(lines.length - 1) * step;
+        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align });
+        return;
+      }
+      case "POINT":
+      case "ATTDEF": {
+        // Point markers and attribute templates carry no drawing geometry: left out on purpose, without a warning.
+        counts[rec.type]--;
+        if (!counts[rec.type]) delete counts[rec.type];
+        return;
+      }
+      case "LEADER": {
+        const xs = rec.all(10);
+        const ys = rec.all(20);
+        const pts = xs.map((x, i) => P(x, ys[i] ?? 0, f)).filter((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
+        if (pts.length < 2) return degenerate();
+        const arrow = rec.num(71) !== 0;
+        out.push({ ...base, kind: "polyline", points: pts, closed: false, style: { ...base.style, ...(arrow ? { startEnding: "arrow" as const } : {}) } });
+        return;
+      }
+      case "MLEADER": {
+        // Basic ASCII MLEADER: each LEADER_LINE{ ... } block is a polyline from the landing towards the arrow; the text is its own entity.
+        const it = rec.items;
+        let nLines = 0;
+        for (let i = 0; i < it.length; i++) {
+          if (it[i][0] !== 304 || it[i][1] !== "LEADER_LINE{") continue;
+          const pts: { x: number; y: number }[] = [];
+          for (i++; i < it.length && !(it[i][0] === 305 && it[i][1] === "}"); i++) {
+            if (it[i][0] === 10 && it[i + 1]?.[0] === 20) pts.push(P(parseFloat(it[i][1]), parseFloat(it[i + 1][1]), f));
+          }
+          if (pts.length >= 2 && pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y))) {
+            // Vertices run from the content towards the arrow tip.
+            out.push({ id: nLines ? id() : base.id, layerId, kind: "polyline", points: pts.slice().reverse(), closed: false, style: { ...base.style, startEnding: "arrow" } });
+            nLines++;
+          }
+        }
+        const label = it.find(([c, v]) => c === 304 && v !== "LEADER_LINE{" && !/^(CONTEXT_DATA|LEADER)\{?$/.test(v) && !v.endsWith("{") && v !== "}")?.[1];
+        if (label && it.some(([c]) => c === 12)) {
+          const th = rec.num(140, rec.num(40, 2.5));
+          out.push({ id: id(), layerId, kind: "text", position: P(rec.num(12), rec.num(22), f), text: mtextLines(label).join("\n"), height: (th * k) / 0.72 / textScale(layerId), rotation: 0, align: "left" });
+          nLines++;
+        }
+        if (!nLines) return degenerate();
+        return;
+      }
+      case "TRACE":
+      case "3DFACE": {
+        const q = [10, 11, 12, 13].map((c) => P(rec.num(c), rec.num(c + 10), f));
+        // TRACE (like SOLID) lists its corners 1-2-4-3; a 3DFACE goes round 1-2-3-4, and repeats corner 3 as 4 for a triangle.
+        let ring = rec.type === "TRACE" ? [q[0], q[1], q[3], q[2]] : [q[0], q[1], q[2], q[3]];
+        ring = ring.filter((pt, i, a) => i === 0 || pt.x !== a[i - 1].x || pt.y !== a[i - 1].y);
+        if (ring.length > 1 && ring[0].x === ring[ring.length - 1].x && ring[0].y === ring[ring.length - 1].y) ring.pop();
+        if (ring.length < 3) return degenerate();
+        out.push({ ...base, kind: "polyline", points: ring, closed: true });
         return;
       }
       case "SOLID": {
@@ -1185,12 +1469,40 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
         let sx = rec.num(41, 1);
         const sy = rec.num(42, 1);
         if (sx === 0 || sy === 0) return degenerate();
-        let rot = (rec.num(50) * Math.PI) / 180;
+        const rot0 = (rec.num(50) * Math.PI) / 180;
+        let rot = rot0;
         if (f) {
           sx = -sx;
           rot = normAngle(-rot);
         }
-        out.push({ ...base, kind: "symbol", symbolId: blockId(name), position: P(rec.num(10), rec.num(20), f), rotation: rot, scaleX: sx, scaleY: sy });
+        // MINSERT: a cols x rows array, spaced along the (rotated) insertion axes; spacing is not scaled.
+        const cols = Math.max(1, Math.min(10000, Math.round(rec.num(70, 1)) || 1));
+        const rows = Math.max(1, Math.min(10000, Math.round(rec.num(71, 1)) || 1));
+        const cs = rec.num(44);
+        const rs = rec.num(45);
+        const x0 = rec.num(10);
+        const y0 = rec.num(20);
+        const cr = Math.cos(rot0);
+        const sr = Math.sin(rot0);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const ox = c * cs;
+            const oy = r * rs;
+            out.push({ ...base, id: r || c ? id() : base.id, kind: "symbol", symbolId: blockId(name), position: P(x0 + ox * cr - oy * sr, y0 + ox * sr + oy * cr, f), rotation: rot, scaleX: sx, scaleY: sy });
+          }
+        }
+        // Attributes ride on the insert as separate text, visible ones only.
+        for (const att of rec.attribs ?? []) {
+          if (att.num(70) & 1) continue;
+          if (!att.str(1).trim()) continue;
+          const before = out.length;
+          convert(new Rec("TEXT", att.items), ensureLayer(att.str(8, rec.str(8, "0"))).id, out, blocks, seenBlocks);
+          if (out.length > before) {
+            counts.TEXT--;
+            if (!counts.TEXT) delete counts.TEXT;
+            counts.ATTRIB = (counts.ATTRIB ?? 0) + 1;
+          }
+        }
         return;
       }
       case "HATCH": {
@@ -1208,7 +1520,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
             return;
           }
         }
-        const loops = hatchBoundary(rec);
+        const loops = hatchBoundary(rec, 0.1 / k);
         if (loops.length) {
           const rings = loops.map((l) => l.map((q) => P(q.x, q.y, f)));
           if (rings.length > 1) out.push({ ...base, kind: "polyline", points: rings[0], closed: true, holes: rings.slice(1), style: { ...base.style, fill } });
@@ -1311,7 +1623,48 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
   };
 
   const entities: Entity[] = [];
+  // Paper space (group 67 = 1) never lands on the model: title blocks and sheet borders would sit on top of full-scale geometry.
+  // Its VIEWPORTs become layout windows instead.
+  let paperSkipped = 0;
+  const layoutOrder: string[] = [];
+  const layoutViewports = new Map<string, PaperViewport[]>();
   for (const rec of records(sections.get("ENTITIES") ?? [])) {
+    if (rec.type === "VIEWPORT") {
+      const vid = rec.num(69, 0);
+      if (vid === 1) continue; // the sheet's own overall viewport
+      const [w, h, vh] = [rec.num(40) * k, rec.num(41) * k, rec.num(45) * k];
+      if (!(w > 0 && h > 0 && vh > 0)) {
+        paperSkipped++;
+        continue;
+      }
+      const name = rec.str(410, "Layout1") || "Layout1";
+      const useTarget = !rec.items.some(([c]) => c === 12) && rec.items.some(([c]) => c === 17);
+      const view = useTarget ? P(rec.num(17), rec.num(27)) : P(rec.num(12), rec.num(22));
+      const frozen: Record<Id, { frozen: true }> = {};
+      for (const [c, v] of rec.items) {
+        if ((c === 331 || c === 341) && layerByHandle.has(v.toUpperCase())) frozen[layerByHandle.get(v.toUpperCase())!.id] = { frozen: true };
+      }
+      const list = layoutViewports.get(name) ?? [];
+      if (!layoutViewports.has(name)) layoutOrder.push(name);
+      list.push({
+        id: `dxf-vp-${layoutViewports.size}-${list.length + 1}`,
+        x: rec.num(10) * k - w / 2,
+        y: rec.num(20) * k - h / 2,
+        w,
+        h,
+        cx: view.x,
+        cy: view.y,
+        scale: vh / h,
+        ...(Object.keys(frozen).length ? { layerOverrides: frozen } : {}),
+      });
+      layoutViewports.set(name, list);
+      counts.VIEWPORT = (counts.VIEWPORT ?? 0) + 1;
+      continue;
+    }
+    if (rec.num(67) === 1) {
+      paperSkipped++;
+      continue;
+    }
     const before = entities.length;
     convert(rec, ensureLayer(rec.str(8, "0")).id, entities, blocks);
     // Semantic tags ride along as TEMARICAD extended data (`tags=a,b`).
@@ -1341,6 +1694,7 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
 
   const skippedList = Object.entries(skipped).map(([t, n]) => `${n} ${t}`);
   if (skippedList.length) warnings.push(`Not imported: ${skippedList.join(", ")}.`);
+  if (paperSkipped) warnings.push(`Skipped ${paperSkipped} paper-space ${paperSkipped === 1 ? "entity" : "entities"}.`);
   const doc: CadDocument = {
     version: DOCUMENT_VERSION,
     units,
@@ -1349,15 +1703,17 @@ export function importDxf(text: string, opts: { units?: UnitSystem } = {}): DxfI
     activeLayerId: layers[0].id,
     entities,
     symbols,
+    ...(layoutOrder.length ? { layouts: layoutOrder.map((name, i) => ({ id: `dxf-layout-${i + 1}`, name, viewports: layoutViewports.get(name)! })) } : {}),
   };
-  return { doc, warnings, counts };
+  return { doc, warnings, counts, unitsDetected, ...(measurement !== undefined && Number.isFinite(measurement) ? { measurement } : {}) };
 }
 
-/** Group a section's pairs into entity/table records; POLYLINE collects its VERTEXes. */
-function records(ps: Pair[]): (Rec & { vertices?: Rec[] })[] {
-  const out: (Rec & { vertices?: Rec[] })[] = [];
-  let cur: (Rec & { vertices?: Rec[] }) | null = null;
-  let poly: (Rec & { vertices?: Rec[] }) | null = null;
+/** Group a section's pairs into entity/table records; POLYLINE collects its VERTEXes, an INSERT with attributes its ATTRIBs. */
+function records(ps: Pair[]): Rec[] {
+  const out: Rec[] = [];
+  let cur: Rec | null = null;
+  let poly: Rec | null = null;
+  let ins: Rec | null = null;
   for (const [c, v] of ps) {
     if (c === 0) {
       if (v === "VERTEX" && poly) {
@@ -1365,8 +1721,14 @@ function records(ps: Pair[]): (Rec & { vertices?: Rec[] })[] {
         poly.vertices!.push(cur);
         continue;
       }
-      if (v === "SEQEND" && poly) {
+      if (v === "ATTRIB" && ins) {
+        cur = new Rec(v, []);
+        ins.attribs!.push(cur);
+        continue;
+      }
+      if (v === "SEQEND" && (poly || ins)) {
         poly = null;
+        ins = null;
         cur = new Rec(v, []); // swallow its codes
         continue;
       }
@@ -1379,6 +1741,11 @@ function records(ps: Pair[]): (Rec & { vertices?: Rec[] })[] {
       continue;
     }
     cur?.items.push([c, v]);
+    // Group 66 sits among the INSERT's own codes: once seen, the attributes that follow belong to it.
+    if (c === 66 && cur?.type === "INSERT" && (parseInt(v, 10) || 0) === 1) {
+      cur.attribs = [];
+      ins = cur;
+    }
   }
   return out.filter((r) => r.type !== "SEQEND" && r.type !== "TABLE" && r.type !== "ENDTAB");
 }
