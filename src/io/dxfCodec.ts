@@ -1620,9 +1620,11 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             const [x, y] = s.split(",").map(Number);
             return P(x, y, f);
           });
-        if (known && points.length) {
-          const lp = tags.find((t) => t.startsWith("lp="))?.slice(3) ?? "0,0";
-          const [lx, ly] = lp.split(",").map(Number);
+        const minPts = dimType === "centerMark" ? 1 : dimType === "angular" ? 4 : 2;
+        const lp = tags.find((t) => t.startsWith("lp="))?.slice(3) ?? "0,0";
+        const [lx, ly] = lp.split(",").map(Number);
+        const pointsValid = points.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
+        if (known && pointsValid && points.length >= minPts && Number.isFinite(lx) && Number.isFinite(ly)) {
           const rawText = tags.find((t) => t.startsWith("text="))?.slice(5);
           const text = rawText === undefined ? undefined : unescText(rawText);
           const shift = tags.find((t) => t.startsWith("shift="))?.slice(6);

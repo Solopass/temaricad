@@ -147,7 +147,7 @@ export function entityOk(e: Entity): boolean {
       return isPt(e.a) && isPt(e.b) && isPos(e.width) && JUSTIFY.has(e.justify);
     case "wall":
       def("justify", "center");
-      if (e.openings !== undefined && !(Array.isArray(e.openings) && e.openings.every((o) => o && isNum(o.at) && isPos(o.width)))) delete any.openings;
+      if (e.openings !== undefined && !(Array.isArray(e.openings) && e.openings.every((o) => !!o && typeof o.id === "string" && o.id.length > 0 && !o.id.includes(":") && isNum(o.at) && isPos(o.width) && (o.symbolId === undefined || (typeof o.symbolId === "string" && o.symbolId.length > 0))))) delete any.openings;
       if (any.assembly !== undefined) {
         const a = any.assembly as { name?: unknown; layers?: unknown } | null;
         const ok = !!a && typeof a === "object" && Array.isArray(a.layers) && a.layers.length > 0 && a.layers.every((l) => l && typeof l.name === "string" && isPos(l.thickness) && (l.fill === undefined || typeof l.fill === "string"));
