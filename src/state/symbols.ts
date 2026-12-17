@@ -233,7 +233,11 @@ export function explodeSelection() {
     const T = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
     for (const c of def.entities) {
       for (const e of explodeChild(c, T, inst.scaleX, inst.scaleY, inst.rotation, () => newId(), inst.layerId, 0, { doc, ctx: index.ctx })) {
-        added.push({ ...e, ...(inst.tags ? { tags: inst.tags } : {}), ...(inst.groups ? { groups: inst.groups } : {}) } as Entity);
+        // Keep the child's own tags and groups: tags merge, the instance's groups enclose the child's (as symbol.explode does).
+        const tags = [...new Set([...(e.tags ?? []), ...(inst.tags ?? [])])];
+        const groups = [...(inst.groups ?? []), ...(e.groups ?? [])];
+        const { tags: _t, groups: _g, ...rest } = e;
+        added.push({ ...rest, ...(tags.length ? { tags } : {}), ...(groups.length ? { groups } : {}) } as Entity);
       }
     }
   }

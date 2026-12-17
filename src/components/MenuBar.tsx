@@ -112,7 +112,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
       else if (id === "layout.title") setTitleOpen(true);
       else if (id === "guide.open") setGuideTab(0);
       else if (id === "file.template") setTemplateOpen(true);
-      else if (id.startsWith("arrange.") && ["arrange.step", "arrange.polar", "arrange.rotate", "arrange.scale"].includes(id) && !selectionCenter()) return;
+      else if (id.startsWith("arrange.") && ["arrange.step", "arrange.polar", "arrange.rotate", "arrange.scale"].includes(id) && !editableSelected(useDocumentStore.getState().doc, useDocumentStore.getState().selection).length) return;
       else if (id === "arrange.step")
         setDialog({
           title: "Step and Repeat",

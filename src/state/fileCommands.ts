@@ -120,12 +120,17 @@ export async function importDxfIntoDrawing() {
 
 export async function openDrawing() {
   if (!(await confirmDiscard("open another drawing"))) return;
+  const seq = store().loadSeq;
+  const ver = store().version;
+  // The picker and the DXF units dialog are async: edits made meanwhile (in the app or by tcad --live) need their own say.
+  const stillOk = async () => (store().loadSeq === seq && store().version === ver) || confirmDiscard("open another drawing");
   try {
     const f = await openFile([DRAWING, DXF, { name: "All files", extensions: ["*"] }]);
     if (!f) return;
     if (/\.dxf$/i.test(f.name)) {
       const r = await readDxf(f.name, decodeDxf(f.bytes));
       if (!r) return;
+      if (!(await stillOk())) return;
       // An imported DXF is a new, unsaved drawing.
       store().load(r.doc, { name: `${stem(f.name)}.${FILE_EXT}`, path: null, dirty: true });
       docHandle = null;
@@ -135,6 +140,7 @@ export async function openDrawing() {
     } else {
       const text = new TextDecoder("utf-8").decode(f.bytes);
       const r = parseDocument(text);
+      if (!(await stillOk())) return;
       store().load(r.doc, { name: f.name, path: f.path });
       docHandle = f.handle ? { handle: f.handle, seq: store().loadSeq } : null;
       rememberOpenFile(f.name, text);
