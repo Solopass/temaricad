@@ -195,13 +195,15 @@ export function explodeChild(
     }
     case "arc": {
       if (Math.abs(T.a * T.c + T.b * T.d) > 1e-9) break; // sheared: flatten below
-      // Scaling (sx, sy) in the symbol's frame turns a circular arc into an elliptical one;
-      // a mirror in one axis reverses its direction.
-      const map = (u: number) => Math.atan2(Math.sign(sy) * Math.sin(u), Math.sign(sx) * Math.cos(u));
-      let s = map(child.start);
-      let e = map(child.end);
-      if (sx * sy < 0) [s, e] = [e, s];
-      return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx: child.r * Math.abs(sx), ry: child.r * Math.abs(sy), rotation: rot, start: normAngle(s), end: normAngle(e) }];
+      // Read the ellipse straight off T's orthogonal columns: scalar sx/sy/rot don't commute across nested symbols.
+      const rx = child.r * Math.hypot(T.a, T.b);
+      const ry = child.r * Math.hypot(T.c, T.d);
+      if (!(rx > 1e-12) || !(ry > 1e-12)) break;
+      const phi = Math.atan2(T.b, T.a);
+      const det = T.a * T.d - T.b * T.c;
+      // A mirror reverses the arc's direction.
+      const [s, e] = det >= 0 ? [child.start, child.end] : [-child.end, -child.start];
+      return [{ id, layerId, style: child.style, kind: "ellipse", center: m(child.center), rx, ry, rotation: phi, start: normAngle(s), end: normAngle(e) }];
     }
   }
   // Anything else (ellipses, bulged polylines, rects...): each primitive as a mapped polyline.

@@ -106,6 +106,9 @@ export function parseArgv(argv: string[], boolFlags: ReadonlySet<string> = props
     } else if (boolFlags.has(camel(key)) || boolFlags.has(key)) {
       // A boolean flag only takes an explicit true/false, never a following positional such as the file.
       if (argv[i + 1] === "true" || argv[i + 1] === "false") val = argv[++i];
+    } else if (VALUE_RESERVED.has(key) || strFlags.has(camel(key)) || strFlags.has(key)) {
+      // A string-valued flag takes the next token whatever it looks like, except the `--` separator.
+      if (i + 1 < argv.length && argv[i + 1] !== "--") val = argv[++i];
     } else if (i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
       val = argv[++i];
     }

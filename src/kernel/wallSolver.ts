@@ -100,13 +100,15 @@ function tJoin(w: W, atB: boolean, all: W[], P: Vec2, uEnd: number): End | null 
     const { u: uv, o: ov } = local(v, P);
     const [lo, hi] = v.off;
     if (uv <= EPS || uv >= v.len - EPS || ov < lo - EPS || ov > hi + EPS) continue;
-    if (Math.abs(cross(w.d, v.d)) < 1e-9) continue;
+    if (Math.abs(cross(w.d, v.d)) < MITRE_LIMIT) continue; // grazing: a face meet would run away
     const far = atB ? w.a : w.b;
     const of = local(v, far).o;
     const near = of >= (lo + hi) / 2 ? hi : lo;
     const u: [number, number] = [uEnd, uEnd];
-    for (let k = 0; k < 2; k++) u[k] = faceMeet(w, w.off[k], facePoint(v, near, 0), v.d) ?? uEnd;
-    const reach = faceMeet(w, (w.off[0] + w.off[1]) / 2, facePoint(v, (lo + hi) / 2, 0), v.d) ?? uEnd;
+    const maxReach = Math.max(w.e.thickness, v.e.thickness) * 4;
+    const bound = (t: number | null) => (t !== null && Math.abs(t - uEnd) <= maxReach ? t : uEnd);
+    for (let k = 0; k < 2; k++) u[k] = bound(faceMeet(w, w.off[k], facePoint(v, near, 0), v.d));
+    const reach = bound(faceMeet(w, (w.off[0] + w.off[1]) / 2, facePoint(v, (lo + hi) / 2, 0), v.d));
     return { cap: false, u, reach };
   }
   return null;
