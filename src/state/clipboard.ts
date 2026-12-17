@@ -3,7 +3,7 @@
 // paste them). A pasted group is a new group, not still tied to the original.
 import type { Entity, Id, SymbolDef } from "../kernel/types";
 import type { Op } from "./ops";
-import { ensureSymbolOps } from "./symbols";
+import { BUILTIN_SYMBOLS, ensureSymbolOps } from "./symbols";
 import { newId, useDocumentStore } from "./useDocumentStore";
 import { translation } from "../kernel/transform";
 import { removePatch } from "./ops";
@@ -171,7 +171,8 @@ export function pasteSelection(): boolean {
       if (child) visit(child);
     }
     const fixed: SymbolDef = { ...d, entities: d.entities.map(fixRef) };
-    const prev = have.get(d.id);
+    // A built-in id counts as taken too: a modified copy must not shadow the built-in under its own id.
+    const prev = have.get(d.id) ?? BUILTIN_SYMBOLS.find((b) => b.id === d.id);
     if (prev && JSON.stringify({ ...prev, id: "" }) === JSON.stringify({ ...fixed, id: "" })) return;
     let id = d.id;
     if (prev) {

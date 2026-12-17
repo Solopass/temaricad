@@ -10,6 +10,10 @@ import type { Grip, Op, Patch } from "./ops";
 
 const MATCH_TOL = 1e-6;
 
+/** Value equality: per-entity transforms (alignSelection, stretchPatch) are distinct objects with equal numbers. */
+const sameTransform = (p: Transform2D, q: Transform2D) =>
+  Math.abs(p.a - q.a) < 1e-9 && Math.abs(p.b - q.b) < 1e-9 && Math.abs(p.c - q.c) < 1e-9 && Math.abs(p.d - q.d) < 1e-9 && Math.abs(p.e - q.e) < 1e-9 && Math.abs(p.f - q.f) < 1e-9;
+
 interface Change {
   after: Entity;
   transform?: Transform2D;
@@ -104,7 +108,7 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
     // If everything it measures went through one transform (and the dimension itself did
     // not move), the dimension line goes through it too — mirrors keep their side.
     const Ts = (basis.refs ?? []).map((r) => (r ? replaced.get(r.entityId)?.transform : undefined));
-    const oneT = !movedItself && Ts.length > 0 && Ts.every((t) => t && t === Ts[0]) ? Ts[0] : undefined;
+    const oneT = !movedItself && Ts.length > 0 && Ts.every((t) => t && sameTransform(t, Ts[0]!)) ? Ts[0] : undefined;
     const linePoint = oneT ? apply(oneT, basis.linePoint) : relocateLinePoint(basis, points);
     // A dragged text offset is in model space. A rigid move of the measured geometry
     // rotates that offset with it; the link to the geometry stays.

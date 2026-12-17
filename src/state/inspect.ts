@@ -95,6 +95,7 @@ export function describeSelection(): InfoSpec | null {
         apply: (v) => {
           const a = { x: v.x1, y: v.y1 };
           const b = { x: v.x2, y: v.y2 };
+          if (dist(a, b) < 1e-6) return; // a zero-length line is not a line
           const dx = a.x - e.a.x;
           const dy = a.y - e.a.y;
           const same = Math.abs(b.x - e.b.x - dx) < 1e-6 && Math.abs(b.y - e.b.y - dy) < 1e-6;

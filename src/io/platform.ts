@@ -145,7 +145,7 @@ export async function saveFile(opts: {
   a.href = URL.createObjectURL(blob);
   a.download = opts.suggestedName;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
   return { name: opts.suggestedName, path: null };
 }
 

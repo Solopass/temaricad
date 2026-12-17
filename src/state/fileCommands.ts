@@ -96,10 +96,13 @@ async function readDxf(name: string, text: string): Promise<DxfImportResult | nu
 /** File > Import DXF into Drawing…: add a DXF's layers, blocks and objects to the open drawing, as one undo step. */
 export async function importDxfIntoDrawing() {
   try {
+    const seq = store().loadSeq;
     const f = await openFile([DXF, { name: "All files", extensions: ["*"] }]);
     if (!f) return;
     const r = await readDxf(f.name, decodeDxf(f.bytes));
     if (!r) return;
+    // Another drawing was opened while the file picker or unit prompt was up: do not merge into it.
+    if (store().loadSeq !== seq) return;
     const m = mergeDxfPatch(store().doc, r.doc, stem(f.name));
     if (!m.entities && !m.symbols) {
       postNotice(`Nothing to import from ${f.name}.${r.warnings.length ? ` ${r.warnings.join(" ")}` : ""}`, "error");
@@ -194,6 +197,7 @@ async function exportPngFileRaw() {
   const layout = activeLayout(s.doc);
   if (layout) {
     // Paper space: the sheet with its viewports and title block, like the layout canvas.
+    const noPlot = new Set(s.doc.layers.filter((l) => l.plot === false).map((l) => l.id));
     const paper = paperMm(normalizeSheet(s.doc.sheet));
     const lz = Math.min(3200 / paper.w, 3200 / paper.h);
     const lw = Math.max(2, Math.round(paper.w * lz));
@@ -210,7 +214,7 @@ async function exportPngFileRaw() {
       { cx: paper.w / 2, cy: paper.h / 2, zoom: lz, width: lw, height: lh },
       s.doc,
       layout,
-      s.doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf),
+      s.doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf && !noPlot.has(e.layerId)),
       {
         theme: CLASSIC,
         layers: new Map(s.doc.layers.map((l) => [l.id, l])),

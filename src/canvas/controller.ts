@@ -89,6 +89,14 @@ export class ViewportController {
 
     this.unsubs.push(
       useDocumentStore.subscribe((s, prev) => {
+        // Another drawing replaced this one: a half-finished command points at entities that no longer exist.
+        if (s.loadSeq !== prev.loadSeq) {
+          this.tool.cancel();
+          this.toolDown = false;
+          this.anchors = [];
+          this.commandPoints = [];
+          this.mark("overlay");
+        }
         if (s.version !== prev.version) {
           this.anchors = [];
           this.mark("grid", "static", "overlay");

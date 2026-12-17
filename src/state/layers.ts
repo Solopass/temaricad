@@ -1,6 +1,7 @@
 // Layer commands. Each is one undo step.
 import type { Entity, Id, Layer } from "../kernel/types";
-import { type Op, removePatch } from "./ops";
+import type { Op } from "./ops";
+import { layerDeleteOps } from "./layerDelete";
 import { newId, useDocumentStore } from "./useDocumentStore";
 import { canEditLayer, canSelect } from "./selection";
 import { postNotice } from "./notices";
@@ -58,21 +59,15 @@ export function updateLayer(id: Id, changes: Partial<Omit<Layer, "id">>, label =
   store().commit({ label, ops: [{ op: "layer", before, after, index: i }] });
 }
 
-/** Delete a layer and everything on it. The last layer cannot be deleted. */
+/** Delete a layer and everything on it. The last layer cannot be deleted; locked layers and objects block it. */
 export function deleteLayer(id: Id): boolean {
   const { doc } = store();
-  if (doc.layers.length <= 1) return false;
-  const i = doc.layers.findIndex((l) => l.id === id);
-  if (i < 0) return false;
-  const ops: Op[] = [];
-  const doomed = doc.entities.filter((e) => e.layerId === id).map((e) => e.id);
-  ops.push(...removePatch(doc, "", doomed).ops);
-  if (doc.activeLayerId === id) {
-    const next = doc.layers[i === 0 ? 1 : i - 1];
-    ops.push({ op: "activeLayer", before: id, after: next.id });
+  const plan = layerDeleteOps(doc, id);
+  if ("error" in plan) {
+    if (doc.layers.some((l) => l.id === id)) postNotice(plan.error, "error");
+    return false;
   }
-  ops.push({ op: "layer", before: doc.layers[i], after: null, index: i });
-  store().commit({ label: "Delete Layer", ops });
+  store().commit({ label: "Delete Layer", ops: plan.ops });
   return true;
 }
 

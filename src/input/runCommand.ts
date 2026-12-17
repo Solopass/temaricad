@@ -194,7 +194,9 @@ export function runCommand(id: string, host: CommandHost): boolean {
       return true;
     case "arrange.symbol": {
       if (!doc.selection.size) return true;
+      const seq = doc.loadSeq;
       void askText("Symbol name", `Symbol ${doc.doc.symbols.length + 1}`).then((name) => {
+        if (useDocumentStore.getState().loadSeq !== seq) return; // another drawing was opened while the dialog was up
         if (name) makeSymbol(name);
       });
       return true;
