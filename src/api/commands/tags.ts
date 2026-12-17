@@ -4,6 +4,7 @@ import type { Entity, Id } from "../../kernel/types";
 import { explodeChild, findSymbol } from "../../state/symbols";
 import { symbolTransform } from "../../kernel/prims";
 import { removePatch, replacePatch } from "../../state/ops";
+import { editingSymbol } from "../../state/symbolEditOps";
 import { CommandError, editableEntities, entityById, idsArg, register } from "../registry";
 import { newId, type SessionLike } from "../session";
 
@@ -119,6 +120,7 @@ register({
   mutates: true,
   args: { type: "object", properties: { ids: IDS }, required: ["ids"], additionalProperties: false },
   run(s: SessionLike, a) {
+    if (editingSymbol(s.doc)) throw new CommandError("bad_args", "Finish the in-place symbol edit before exploding symbols.");
     const insts = editableEntities(s, a.ids);
     const bad = insts.filter((e) => e.kind !== "symbol");
     if (bad.length) throw new CommandError("bad_args", `Not symbol instances: ${bad.map((e) => `${e.id} (${e.kind})`).join(", ")}.`, { ids: bad.map((e) => e.id) });

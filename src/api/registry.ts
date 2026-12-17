@@ -130,7 +130,7 @@ function checkArgs(cmd: Command, args: Record<string, unknown>) {
   }
   const known = schema.properties ?? {};
   for (const key of Object.keys(args)) {
-    if (!(key in known)) throw new CommandError("bad_args", `Unknown argument "${key}".`, { argument: key, allowed: Object.keys(known) });
+    if (!Object.hasOwn(known, key)) throw new CommandError("bad_args", `Unknown argument "${key}".`, { argument: key, allowed: Object.keys(known) });
     if (args[key] !== undefined) checkValue(key, args[key], (known as Record<string, unknown>)[key]);
   }
 }

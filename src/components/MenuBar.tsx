@@ -256,6 +256,8 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
       title: "Arrange",
       items: (() => {
         const none = !ds.selection.size;
+        // Matches onCmd: these act only on editable (unlocked, writable-layer) objects.
+        const noEditable = !editableSelected(ds.doc, ds.selection).length;
         const one = ds.selection.size < 2;
         const grouped = ds.doc.entities.some((e) => ds.selection.has(e.id) && e.groups?.length);
         const g = settings.gridSpacing;
@@ -274,7 +276,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           {
             label: "Step and Repeat…",
             shortcut: sc("arrange.step"),
-            disabled: none,
+            disabled: noEditable,
             run: () =>
               setDialog({
                 title: "Step and Repeat",
@@ -290,7 +292,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           {
             label: "Polar Array…",
             shortcut: sc("arrange.polar"),
-            disabled: none,
+            disabled: noEditable,
             run: () => {
               const c = center();
               setDialog({
@@ -310,7 +312,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           {
             label: "Rotate…",
             shortcut: sc("arrange.rotate"),
-            disabled: none,
+            disabled: noEditable,
             run: () =>
               setDialog({
                 title: "Rotate (about the selection's center)",
@@ -321,7 +323,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           {
             label: "Scale…",
             shortcut: sc("arrange.scale"),
-            disabled: none,
+            disabled: noEditable,
             run: () =>
               setDialog({
                 title: "Scale (about the selection's center)",

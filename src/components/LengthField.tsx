@@ -19,7 +19,10 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
   const show = (v: number) => (kind === "length" ? formatLength(v, units) : kind === "angle" ? `${+v.toFixed(4)}°` : kind === "number" ? String(+v.toFixed(4)) : String(v));
   const [text, setText] = useState(show(value));
   const [bad, setBad] = useState(false);
-  useEffect(() => setText(show(value)), [value, units]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setText(show(value));
+    setBad(false);
+  }, [value, units]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skipCommit = useRef(false);
   const commit = () => {
@@ -51,11 +54,14 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             commit();
+            // Already committed: the blur that follows must not call onChange a second time.
+            skipCommit.current = true;
             (e.target as HTMLInputElement).blur();
           }
           if (e.key === "Escape") {
             skipCommit.current = true;
             setText(show(value));
+            setBad(false);
             (e.target as HTMLInputElement).blur();
           }
         }}

@@ -58,15 +58,17 @@ register({
     } else if (a.layers !== undefined) {
       assembly = { name: typeof a.name === "string" && a.name ? a.name : "Custom", layers: layersArg(a.layers, s.doc.units) };
     }
-    const pairs = (ents as WallEntity[]).map((w) => {
+    const thickness = assembly ? assembly.layers.reduce((t, l) => t + l.thickness, 0) : 0;
+    const pairs = (ents as WallEntity[]).flatMap((w) => {
       const after: WallEntity = { ...w };
       if (assembly) {
         after.assembly = { name: assembly.name, layers: assembly.layers.map((l) => ({ ...l })) };
-        after.thickness = assembly.layers.reduce((t, l) => t + l.thickness, 0);
+        after.thickness = thickness;
       } else delete after.assembly;
-      return [w, after] as [Entity, Entity];
+      // Walls that already have this assembly are left alone, so a repeat is not an empty undo step.
+      return JSON.stringify(w.assembly ?? null) !== JSON.stringify(after.assembly ?? null) || w.thickness !== after.thickness ? [[w, after] as [Entity, Entity]] : [];
     });
-    s.commit(replacePatch("Wall Style", pairs));
-    return { changed: ents.map((e) => e.id), ...(assembly ? { style: assembly.name, thickness: pairs[0] ? (pairs[0][1] as WallEntity).thickness : 0 } : {}) };
+    if (pairs.length) s.commit(replacePatch("Wall Style", pairs));
+    return { changed: pairs.map(([e]) => e.id), ...(assembly ? { style: assembly.name, thickness } : {}) };
   },
 });

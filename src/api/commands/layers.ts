@@ -82,6 +82,8 @@ register({
     if (typeof changes.name === "string" && s.doc.layers.some((l) => l.id !== before.id && l.name === changes.name)) throw new CommandError("bad_args", `A layer named "${changes.name}" already exists.`, { name: changes.name });
     const after = { ...before, ...changes } as Layer;
     for (const k of ["color", "dash"] as const) if (changes[k] === "") delete after[k];
+    // Not frozen is stored as no flag (as layer.add and the Layers palette do), so frozen:false on a thawed layer changes nothing.
+    if (changes.frozen === false) delete after.frozen;
     if (JSON.stringify(before) !== JSON.stringify(after)) s.commit({ label: "Change Layer", ops: [{ op: "layer", before, after, index: s.doc.layers.findIndex((l) => l.id === before.id) }] });
     return { layer: layerOut(after) };
   },

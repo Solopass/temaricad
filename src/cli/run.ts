@@ -243,6 +243,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
   if (name === "new") {
     const unknown = Object.keys(p.flags).find((k) => k !== "units" && k !== "standard");
     if (unknown) return fail("new", "bad_args", `Unknown flag --${unknown} for new. Accepted: --units, --standard (plus --force).`, 2);
+    if (p.reserved["save-as"] !== undefined) return fail("new", "bad_args", "--save-as is not valid for new.", 2);
+    const dry = p.reserved["dry-run"] === true;
     if (existsSync(file) && p.reserved.force !== true) return fail("new", "file_format", `${file} already exists. Use --force to replace it.`, 3);
     const session = new Session(newDocument());
     const set: Record<string, unknown> = {};
@@ -251,13 +253,15 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       const r = execute(session, "doc.set", set);
       if (!r.ok) return render(r, format, 2);
     }
-    try {
-      saveAtomic(file, serializeDocument(session.doc));
-    } catch (e) {
-      return fail("new", "file_format", `Cannot write ${file}: ${(e as Error).message}`, 3);
+    if (!dry) {
+      try {
+        saveAtomic(file, serializeDocument(session.doc));
+      } catch (e) {
+        return fail("new", "file_format", `Cannot write ${file}: ${(e as Error).message}`, 3);
+      }
+      removeJournal(file);
     }
-    removeJournal(file);
-    return render({ ok: true, command: "new", data: { file, units: session.doc.units, standard: session.doc.standard }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    return render({ ok: true, command: "new", data: { file, units: session.doc.units, standard: session.doc.standard }, changed: emptyChange(), warnings: [], doc: { revision: 0, ...(dry ? { dryRun: true } : {}) } }, format, 0);
   }
 
   // A read-only command writes nothing, so --save-as would report a file that was never written.

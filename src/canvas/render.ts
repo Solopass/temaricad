@@ -345,7 +345,7 @@ function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind:
   const T = parent ? multiply(parent, own) : own;
   for (const child of def.entities) {
     if (child.kind === "symbol") {
-      fillSymbol(ctx, child, dc, T, layerId, depth + 1, instColor);
+      fillSymbol(ctx, child, dc, T, layerId, depth + 1, child.style?.color || instColor);
       continue;
     }
     const pat = patternById(child.style?.fill);
