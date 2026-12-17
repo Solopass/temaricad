@@ -125,7 +125,9 @@ export function createLineHandler(target: McpTarget, write: (text: string) => vo
       const out = await handleMessage(msg, target);
       if (out) write(JSON.stringify(out) + "\n");
     } catch (e) {
-      write(JSON.stringify(err(null, -32603, `Internal error: ${(e as Error).message}`)) + "\n");
+      // Echo the request id or the client waits forever; notifications (no id) get no reply.
+      const reqId = typeof msg === "object" && msg !== null && !Array.isArray(msg) ? (msg as { id?: unknown }).id : null;
+      if (reqId !== undefined) write(JSON.stringify(err(reqId as never, -32603, `Internal error: ${(e as Error).message}`)) + "\n");
     }
   };
   return {

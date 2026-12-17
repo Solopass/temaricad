@@ -84,6 +84,17 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
           return;
         }
       }
+      // A grip drag reshaped this entity: a handle that moved with it (circle quadrant, arc or
+      // line midpoint, wall face corner) stays attached under its own name.
+      if (r?.grip && target && r.after.kind === target.kind) {
+        const p = resolveHandle(r.after, ref.handle);
+        if (p) {
+          refs[i] = { entityId: ref.entityId, handle: ref.handle };
+          points[i] = p;
+          dirty = true;
+          return;
+        }
+      }
       // Nothing left there: keep the point, drop the link.
       refs[i] = null;
       points[i] = oldPt;

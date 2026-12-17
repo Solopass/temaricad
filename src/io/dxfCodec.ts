@@ -17,6 +17,7 @@ import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { outlineOf } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
+import { pointInRing, ringArea } from "../kernel/regionOps";
 import type { DimensionEntity, LineEnding, PaperViewport, WallEntity } from "../kernel/types";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
@@ -233,7 +234,17 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   g(0, "ENDSEC");
 
   const style = STANDARDS[doc.standard] ?? STANDARDS.ANSI;
-  const layerScale = (id: Id) => doc.layers.find((l) => l.id === id)?.scale ?? 1;
+  // Built-in symbol children carry layerId "": inside a block they take their placement's layer scale.
+  let blockScale = 1;
+  const layerScale = (id: Id) => doc.layers.find((l) => l.id === id)?.scale ?? blockScale;
+  const symbolScale = new Map<Id, number>();
+  const scaleOfLayer = (id: Id) => doc.layers.find((l) => l.id === id)?.scale;
+  for (const e of doc.entities) if (e.kind === "symbol" && !symbolScale.has(e.symbolId)) symbolScale.set(e.symbolId, scaleOfLayer(e.layerId) ?? 1);
+  for (let pass = 0; pass < 4; pass++)
+    for (const s of doc.symbols)
+      for (const c of s.entities)
+        if (c.kind === "symbol" && !symbolScale.has(c.symbolId) && symbolScale.has(s.id)) symbolScale.set(c.symbolId, symbolScale.get(s.id)!);
+  const activeScale = scaleOfLayer(doc.activeLayerId) ?? 1;
   const tol = 0.1; // mm, for curves exported as polylines
 
   const common = (e: Entity, layer: string) => {
@@ -514,7 +525,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           if (e.points[0]) pt(13, e.points[0]);
           if (e.points[1]) pt(14, e.points[1]);
         } else if (e.dimType === "angular") {
-          g(100, "AcDb3PointAngularDimension");
+          g(100, "AcDb2LineAngularDimension");
           if (e.points[0]) pt(13, e.points[0]);
           if (e.points[1]) pt(14, e.points[1]);
           if (e.points[2]) pt(15, e.points[2]);
@@ -629,7 +640,9 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(20, X(s.origin.y));
     g(30, 0);
     g(3, name);
+    blockScale = symbolScale.get(s.id) ?? activeScale;
     for (const c of s.entities) emit(c, "0");
+    blockScale = 1;
     g(0, "ENDBLK");
     g(8, "0");
   }
@@ -676,7 +689,13 @@ export function decodeDxf(bytes: Uint8Array): string {
   const ver = m ? +m[1] : 1009;
   const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   if (bom) return new TextDecoder("utf-8").decode(bytes.subarray(3));
-  return new TextDecoder(ver >= 1021 ? "utf-8" : "windows-1252").decode(bytes);
+  if (ver >= 1021) return new TextDecoder("utf-8").decode(bytes);
+  // Older files are Windows-1252, but TemariCad writes UTF-8 under AC1015: try strict UTF-8 first.
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
 }
 
 type Pair = [number, string];
@@ -814,6 +833,10 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
       if (it[i][0] === 10) {
         const x = parseFloat(it[i][1]);
         const y = it[i + 1]?.[0] === 20 ? parseFloat(it[i + 1][1]) : 0;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+          i++;
+          continue;
+        }
         verts.push({ x, y });
         let b = 0;
         if (hasBulge) {
@@ -850,7 +873,11 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
       i++;
     }
     const vals = { get: (c: number) => all.get(c)?.[0] };
-    if (type === 1) pts.push({ x: vals.get(10) ?? 0, y: vals.get(20) ?? 0 });
+    if (type === 1) {
+      const lx = vals.get(10) ?? 0;
+      const ly = vals.get(20) ?? 0;
+      if (Number.isFinite(lx) && Number.isFinite(ly)) pts.push({ x: lx, y: ly });
+    }
     else if (type === 2) {
       const [cx, cy, r] = [vals.get(10) ?? 0, vals.get(20) ?? 0, vals.get(40) ?? 0];
       const a0 = ((vals.get(50) ?? 0) * Math.PI) / 180;
@@ -1472,6 +1499,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const p = [10, 11, 12, 13].map((c) => P(rec.num(c), rec.num(c + 10), f));
         // SOLID corner order is 1-2-4-3.
         const poly = [p[0], p[1], p[3], p[2]].filter((q, i, a) => i === 0 || q.x !== a[i - 1].x || q.y !== a[i - 1].y);
+        if (poly.length > 1 && poly[0].x === poly[poly.length - 1].x && poly[0].y === poly[poly.length - 1].y) poly.pop();
         if (poly.length < 3) return degenerate();
         out.push({ ...base, kind: "polygon", points: poly, style: { ...base.style, fill: "solid" } });
         return;
@@ -1543,8 +1571,36 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const loops = hatchBoundary(rec, 0.1 / k);
         if (loops.length) {
           const rings = loops.map((l) => l.map((q) => P(q.x, q.y, f)));
-          if (rings.length > 1) out.push({ ...base, kind: "polyline", points: rings[0], closed: true, holes: rings.slice(1), style: { ...base.style, fill } });
-          else out.push({ ...base, kind: "polygon", points: rings[0], style: { ...base.style, fill } });
+          // Group loops by nesting depth (any winding): even depth is a solid island, odd depth a hole in its parent.
+          const info = rings
+            .map((r) => ({ r, area: Math.abs(ringArea(r)) }))
+            .filter((x) => x.r.length >= 3 && x.area > 1e-9)
+            .sort((a, b) => b.area - a.area);
+          const parentOf = info.map((c, i) => {
+            const probe = c.r[0];
+            let best = -1;
+            for (let j = i - 1; j >= 0; j--) if (info[j].area > c.area && pointInRing(probe, info[j].r) && (best < 0 || info[j].area < info[best].area)) best = j;
+            return best;
+          });
+          const depth: number[] = [];
+          info.forEach((_, i) => (depth[i] = parentOf[i] < 0 ? 0 : depth[parentOf[i]] + 1));
+          const solids = new Map<number, { outer: Pt[]; holes: Pt[][] }>();
+          info.forEach((c, i) => {
+            if (depth[i] % 2 === 0) solids.set(i, { outer: c.r, holes: [] });
+            else solids.get(parentOf[i])?.holes.push(c.r);
+          });
+          let first = true;
+          for (const s of solids.values()) {
+            const sid = first ? base.id : id();
+            first = false;
+            if (s.holes.length) out.push({ ...base, id: sid, kind: "polyline", points: s.outer, closed: true, holes: s.holes, style: { ...base.style, fill } });
+            else out.push({ ...base, id: sid, kind: "polygon", points: s.outer, style: { ...base.style, fill } });
+          }
+          if (first) {
+            counts[rec.type]--;
+            if (!counts[rec.type]) delete counts[rec.type];
+            skipped.HATCH = (skipped.HATCH ?? 0) + 1;
+          }
           return;
         }
         counts[rec.type]--;

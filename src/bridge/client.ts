@@ -16,7 +16,7 @@ export function handleRequest(req: BridgeRequest): Envelope {
   if (!req.batch) return execute(storeSession, req.command ?? "", req.args ?? {});
   const store = useDocumentStore.getState;
   const snap = store();
-  const saved = { doc: snap.doc, selection: snap.selection, undoStack: snap.undoStack, redoStack: snap.redoStack, savedTop: snap.savedTop, fileName: snap.fileName, filePath: snap.filePath, version: snap.version };
+  const saved = { doc: snap.doc, selection: snap.selection, undoStack: snap.undoStack, redoStack: snap.redoStack, savedTop: snap.savedTop, fileName: snap.fileName, filePath: snap.filePath, version: snap.version, loadSeq: snap.loadSeq };
   const results: Envelope[] = [];
   let changed: Changed = { added: 0, removed: 0, replaced: 0 };
   const restore = () => useDocumentStore.setState({ ...(saved as Partial<typeof snap>), index: buildIndex(snap.doc), version: store().version + 1 });

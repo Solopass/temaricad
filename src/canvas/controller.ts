@@ -60,6 +60,8 @@ export class ViewportController {
   private raf = 0;
   private pointer: { screen: Vec2; shift: boolean; alt: boolean; ctrl: boolean } | null = null;
   private lastInfo: PointerInfo | null = null;
+  /** A press was delivered to the tool and its release hasn't been yet. */
+  private toolDown = false;
   private lastSnap: SnapResult | null = null;
   private panning: { x: number; y: number } | null = null;
   private spaceDown = false;
@@ -499,6 +501,7 @@ export class ViewportController {
     if (this.beginViewportDrag(ev)) return;
     const info = this.info(ev);
     if (!info) return;
+    this.toolDown = true;
     this.tool.down(info);
     this.recordCommandPoint();
     this.mark("overlay");
@@ -565,7 +568,13 @@ export class ViewportController {
     if (info) {
       // Deliver the final position before the release (moves are otherwise once per frame).
       if (this.tool.busy()) this.tool.move(info);
+      this.toolDown = false;
       this.tool.up(info);
+    } else if (this.toolDown) {
+      // Released outside every viewport (layout tab): finish the drag where it last was, so the tool never stays stuck.
+      this.toolDown = false;
+      if (this.lastInfo) this.tool.up(this.lastInfo);
+      else this.tool.cancel();
     }
     this.mark("overlay");
   };
@@ -597,9 +606,11 @@ export class ViewportController {
       const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom(), this.pickable())[0]?.entity;
       if (hit?.kind === "text") {
         // A room tag's text is generated (name + area): edit the name and let the label follow.
+        const seq = ds.loadSeq;
         this.openTextEditor(hit.position, isRoomTag(hit) ? hit.room.name : hit.text, (text) => {
           // The entity may have been deleted or changed while the editor was open.
           const st = useDocumentStore.getState();
+          if (st.loadSeq !== seq) return;
           const live = st.doc.entities.find((e) => e.id === hit.id);
           if (!live || live.kind !== "text" || !canSelect(st.doc, live)) return;
           if (isRoomTag(live)) {
@@ -671,14 +682,23 @@ export class ViewportController {
   };
 
   private resetDrags() {
+    const hadVp = !!this.vpLive;
     this.spaceDown = false;
     this.panning = null;
     this.vpDrag = null;
     this.vpLive = null;
-    this.mark("overlay");
+    if (hadVp) this.mark("static", "overlay");
+    else this.mark("overlay");
   }
   private onBlur = () => this.resetDrags();
-  private onCancel = () => this.resetDrags();
+  // A cancelled pointer also abandons any tool press (Alt-Tab, window.blur, keeps a multi-click command alive).
+  private onCancel = () => {
+    if (this.toolDown) {
+      this.toolDown = false;
+      this.tool.cancel();
+    }
+    this.resetDrags();
+  };
 
   private onKey = (ev: KeyboardEvent) => {
     const t = ev.target as HTMLElement | null;

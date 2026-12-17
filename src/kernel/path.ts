@@ -3,7 +3,7 @@
 // global parameter s ∈ [0, n]: segment i covers [i, i+1]. Pieces of a path
 // are rebuilt into ordinary entities.
 import type { Entity, Id, StyleRef } from "./types";
-import { type ArcPrim, type EllPrim, type SegPrim, bulgeArc, closestOnPrim, primPoint, rectCorners } from "./prims";
+import { type ArcPrim, type EllPrim, type SegPrim, bulgeArc, closestOnPrim, isFullEllipse, primPoint, rectCorners } from "./prims";
 import { type Vec2, TAU, add, dist, lerp, normAngle, rotate } from "./vec";
 
 export interface PathSeg {
@@ -25,13 +25,13 @@ function polyPath(points: Vec2[], closed: boolean, bulges?: number[]): Path {
   const segs: PathSeg[] = [];
   const n = points.length;
   // A 2-vertex closed polyline only closes when it bulges (circle / capsule).
-  const count = closed ? (n > 2 || (n === 2 && ((bulges?.[0] ?? 0) !== 0 || (bulges?.[1] ?? 0) !== 0)) ? n : n - 1) : n - 1;
+  const count = closed ? (n > 2 || (n === 2 && (Math.abs(bulges?.[0] ?? 0) > EPS || Math.abs(bulges?.[1] ?? 0) > EPS)) ? n : n - 1) : n - 1;
   for (let i = 0; i < count; i++) {
     const a = points[i];
     const b = points[(i + 1) % n];
     if (dist(a, b) <= EPS) continue;
     const bl = bulges?.[i] ?? 0;
-    if (bl !== 0) segs.push({ prim: bulgeArc(a, b, bl), reversed: bl < 0 });
+    if (Math.abs(bl) > EPS) segs.push({ prim: bulgeArc(a, b, bl), reversed: bl < 0 });
     else segs.push({ prim: { t: "seg", a, b }, reversed: false });
   }
   return { segs, closed };
@@ -64,8 +64,8 @@ export function toPath(e: Entity): Path | null {
       return { segs: [{ prim: { t: "arc", c: e.center, r: e.r, start: normAngle(e.start), sweep }, reversed: false }], closed: false };
     }
     case "ellipse": {
-      const full = e.start === undefined || e.end === undefined;
-      const start = full ? 0 : normAngle(e.start!);
+      const full = isFullEllipse(e);
+      const start = full ? (e.start === undefined ? 0 : normAngle(e.start)) : normAngle(e.start!);
       const sweep = full ? TAU : normAngle(e.end! - e.start!) || TAU;
       return { segs: [{ prim: { t: "ell", c: e.center, rx: e.rx, ry: e.ry, rot: e.rotation, start, sweep }, reversed: false }], closed: full };
     }

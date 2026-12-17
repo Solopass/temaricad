@@ -19,8 +19,11 @@ export async function editDimensionText(only?: DimensionEntity) {
   const dims = only ? [only] : selectedDims();
   if (!dims.length) return;
   const current = dims.length === 1 ? (dims[0].textOverride ?? "") : "";
+  const seq = store().loadSeq;
   const text = await host().prompt("Dimension text. Leave blank for the measured value. <> stands for the measurement.", current);
   if (text === null) return;
+  // A different drawing was loaded while the prompt was open: the ids no longer mean the same entities.
+  if (store().loadSeq !== seq) return;
   // The prompt is async: act on the dimensions as they are now, not as they were when it opened.
   const { doc } = store();
   const pairs: [Entity, Entity][] = [];
