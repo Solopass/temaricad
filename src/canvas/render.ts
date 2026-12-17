@@ -257,6 +257,8 @@ export interface DrawContext {
    * viewport so a pen stays the same thickness in every viewport. Absent in model space.
    */
   paperZoom?: number;
+  /** Leave out the padlock drawn on locked entities (exports: it is an editing aid, not part of the drawing). */
+  hideLocks?: boolean;
 }
 
 export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext, override?: { color?: string; width?: number; dash?: number[] }) {
@@ -317,7 +319,7 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
     if (e.kind === "symbol") fillSymbol(ctx, e, dc);
     strokeEntity(ctx, e, dc);
     drawEndings(ctx, e, dc);
-    if (e.locked) {
+    if (e.locked && !dc.hideLocks) {
       const b = entityBBox(e, dc.symbols);
       if (b) {
         const c = worldToScreen(dc.cam, { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });

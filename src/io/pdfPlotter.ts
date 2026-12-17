@@ -137,7 +137,7 @@ export function plotPaper(dl: DisplayList, paper: { w: number; h: number }, o: P
   const ops = ["q", "1 J 1 j"];
   for (const m of dl.marks) ops.push(...markOps(m, X, Y, 1, o));
   ops.push("Q");
-  ops.push(`0.4 w 0 G 0 0 ${n(paper.w * PT)} ${n(paper.h * PT)} re S`);
+  ops.push(`${n(0.4 * PT)} w 0 G 0 0 ${n(paper.w * PT)} ${n(paper.h * PT)} re S`);
   if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, paper.w));
   return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops }], { title: o.title }), pages: 1, scale: 1 };
 }
@@ -148,7 +148,8 @@ function titleBlockOps(block: TitleMark, sheetW: number): string[] {
   const oy = 8 * PT;
   const X = (x: number) => ox + x * PT;
   const Y = (y: number) => oy + y * PT;
-  const ops = ["0 G", "0 g", "0.4 w"];
+  // 0.4 mm, like the SVG sheet border and title block (the page is in points).
+  const ops = ["0 G", "0 g", `${n(0.4 * PT)} w`];
   for (const [a, b] of block.lines) ops.push(`${n(X(a.x))} ${n(Y(a.y))} m ${n(X(b.x))} ${n(Y(b.y))} l S`);
   for (const t of block.texts) {
     const size = t.h * PT;

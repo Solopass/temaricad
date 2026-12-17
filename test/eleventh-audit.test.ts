@@ -85,7 +85,8 @@ describe("mergeDxfPatch symbol names", () => {
     ];
     const m = mergeDxfPatch(doc, imported, "x");
     const names = m.patch.ops.flatMap((o) => (o.op === "symbolDef" && o.after ? [o.after.name] : []));
-    expect(names).toEqual(["DOOR (3)", "Window"]);
+    // "Window" is a built-in symbol name, so it is taken too.
+    expect(names).toEqual(["DOOR (3)", "Window (2)"]);
   });
 });
 

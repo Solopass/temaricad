@@ -252,6 +252,7 @@ async function exportPngFileRaw() {
         showWeights: true,
         dimStyle: STANDARDS[s.doc.standard] ?? STANDARDS.ANSI,
         units: s.doc.units,
+        hideLocks: true,
       },
     );
     const lblob = await new Promise<Blob | null>((res) => lcanvas.toBlob(res, "image/png"));
@@ -292,6 +293,7 @@ async function exportPngFileRaw() {
       showWeights: true,
       dimStyle: STANDARDS[s.doc.standard] ?? STANDARDS.ANSI,
       units: s.doc.units,
+      hideLocks: true,
     },
   );
   const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
