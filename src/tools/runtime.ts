@@ -483,6 +483,15 @@ export class SelectTool implements Tool {
     return (e: Entity) => !hidden.has(e.id) && !this.ctx.layerHidden?.(e.layerId) && canSelect(this.ctx.doc(), e, { allowLocked: alt, filter });
   }
 
+  /**
+   * May an already-selected entity be moved, nudged or grip-edited? Like ok() but without the
+   * selection filter, which only governs picking.
+   */
+  private editable() {
+    const hidden = new Set(this.ctx.doc().entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
+    return (e: Entity) => !hidden.has(e.id) && !this.ctx.layerHidden?.(e.layerId) && canSelect(this.ctx.doc(), e);
+  }
+
   /** Drop members the current filter or lock state will not take. */
   private keep(ids: Id[], alt = false): Id[] {
     const ok = this.ok(alt);
@@ -508,7 +517,7 @@ export class SelectTool implements Tool {
     let best: { id: Id; handle: string; p: Vec2; d: number } | null = null;
     for (const id of this.ctx.selection()) {
       const e = index.get(id);
-      if (!e || e.groups?.length || !this.ok()(e)) continue;
+      if (!e || e.groups?.length || !this.editable()(e)) continue;
       for (const h of gripsOf(e, this.gripCtx(e))) {
         const d = dist(h.p, p);
         if (d <= tol && (!best || d < best.d)) best = { id, handle: h.name, p: h.p, d };
@@ -594,7 +603,7 @@ export class SelectTool implements Tool {
     if (this.mode === "grip" && this.grip) {
       if (dist(e.screen, this.downScreen) > DRAG_PX) {
         const ent = this.ctx.index().get(this.grip.id);
-        if (ent && this.ok()(ent)) {
+        if (ent && this.editable()(ent)) {
           const after = moveHandle(ent, this.grip.handle, e.p, this.gripCtx(ent));
           if (after !== ent) {
             // A pure translation (a line's midpoint, a circle's centre...) moves every attached point rigidly.
@@ -655,7 +664,7 @@ export class SelectTool implements Tool {
     if (d.x === 0 && d.y === 0) return;
     const index = this.ctx.index();
     const pairs: [Entity, Entity][] = [];
-    const ok = this.ok();
+    const ok = this.editable();
     for (const id of this.ctx.selection()) {
       const ent = index.get(id);
       if (ent && ok(ent)) pairs.push([ent, translateEntity(ent, d)]);
@@ -715,7 +724,7 @@ export class SelectTool implements Tool {
     if (this.mode === "polygon") out.outline = this.cursor ? [...this.path, this.cursor] : this.path;
     const index = this.ctx.index();
     if (this.mode === "move") {
-      const ok = this.ok();
+      const ok = this.editable();
       for (const id of this.ctx.selection()) {
         const ent = index.get(id);
         if (ent && ok(ent)) out.shapes.push(stripId(translateEntity(ent, this.delta)));
@@ -723,7 +732,7 @@ export class SelectTool implements Tool {
     }
     if (this.mode === "grip" && this.grip && this.gripTarget) {
       const ent = index.get(this.grip.id);
-      if (ent && this.ok()(ent)) out.shapes.push(stripId(moveHandle(ent, this.grip.handle, this.gripTarget, this.gripCtx(ent))));
+      if (ent && this.editable()(ent)) out.shapes.push(stripId(moveHandle(ent, this.grip.handle, this.gripTarget, this.gripCtx(ent))));
     }
     return out;
   }
