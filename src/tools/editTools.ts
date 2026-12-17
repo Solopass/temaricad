@@ -1,6 +1,6 @@
 // Walls, dimensions and the editing tools (trim, extend, split, offset,
 // fillet, chamfer), defined the same declarative way as the drawing tools.
-import type { DimRef, DimensionType, Entity, Id, WallEntity } from "../kernel/types";
+import type { CadDocument, DimRef, DimensionType, Entity, Id, WallEntity } from "../kernel/types";
 import { bandOffsets, entityBBox, primsOf, closestOnPrim } from "../kernel/prims";
 import { translateEntity } from "../kernel/edit";
 import { chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt, trimPiece, type EditResult } from "../kernel/booleanOps";
@@ -42,22 +42,36 @@ function activeLayerEditable(ctx: BuildCtx): boolean {
   return false;
 }
 
+/** Ids of symbol instances hidden while their contents are being edited. */
+export function activeEditingInstances(doc: CadDocument): Set<Id> {
+  return new Set(doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
+}
+
 /** Entities near `target` that could cut or bound it. */
 function neighbours(target: Entity, ctx: BuildCtx): Entity[] {
   const index = ctx.index();
   const box = entityBBox(target, index.ctx);
   if (!box) return [];
   const layers = new Map(ctx.doc().layers.map((l) => [l.id, l]));
+  const editing = activeEditingInstances(ctx.doc());
   return index.spatial
     .search(box)
     .map((id) => index.get(id)!)
-    .filter((e) => e && e.id !== target.id && e.kind !== "dimension" && usableLayer(layers, e, ctx));
+    .filter((e) => e && e.id !== target.id && e.kind !== "dimension" && !editing.has(e.id) && usableLayer(layers, e, ctx));
 }
 
 /** Every visible entity (extend may reach far). */
 function allVisible(ctx: BuildCtx): Entity[] {
   const layers = new Map(ctx.doc().layers.map((l) => [l.id, l]));
-  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && usableLayer(layers, e, ctx));
+  const editing = activeEditingInstances(ctx.doc());
+  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && !editing.has(e.id) && usableLayer(layers, e, ctx));
+}
+
+/** What closes a room or hatch region: like allVisible, minus text and guides (matches roomArea). */
+function boundaryEntities(ctx: BuildCtx): Entity[] {
+  const layers = new Map(ctx.doc().layers.map((l) => [l.id, l]));
+  const editing = activeEditingInstances(ctx.doc());
+  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !e.bufferOf && !editing.has(e.id) && usableLayer(layers, e, ctx));
 }
 
 const distanceTo = (e: Entity, p: Vec2, ctx: BuildCtx) => Math.min(...primsOf(e, ctx.index().ctx).map((q) => closestOnPrim(q, p).distance));
@@ -514,13 +528,13 @@ const TEXT: ToolDef = {
       points: 1,
       prompts: ["Click inside a closed room, then type its name. The area updates when the walls move."],
       preview: ([p], ctx) => {
-        const rings = findEnclosedRegionWithHoles(p, allVisible(ctx), ctx.index().ctx);
+        const rings = findEnclosedRegionWithHoles(p, boundaryEntities(ctx), ctx.index().ctx);
         return rings ? { highlight: rings.map((points) => ({ kind: "polyline" as const, points, closed: true })) } : {};
       },
       edit: ([p], ctx) => {
         const s = ctx.settings;
         if (!activeLayerEditable(ctx)) return null;
-        if (!findEnclosedRegionWithHoles(p, allVisible(ctx), ctx.index().ctx)) {
+        if (!findEnclosedRegionWithHoles(p, boundaryEntities(ctx), ctx.index().ctx)) {
           showMessage("That point is not inside a closed room. Close the gaps in the walls first.");
           return null;
         }
@@ -563,16 +577,18 @@ const TEXT: ToolDef = {
         if (pts.length < 2) return null;
         if (!activeLayerEditable(ctx)) return null;
         const s = ctx.settings;
-        const doc0 = ctx.doc();
-        const layer = doc0.layers.find((l) => l.id === doc0.activeLayerId);
-        const k = layer?.scale ?? 1;
         const end = pts[pts.length - 1];
         const prev = pts[pts.length - 2];
         const right = end.x >= prev.x;
-        const gap = (right ? 1.5 : -1.5) * k;
-        const textPos = { x: end.x + gap, y: end.y - 0.3 * s.textHeight * k };
+        // Placed from the live active layer's scale, so a layer switch while typing is honoured.
+        const textPosOn = (d: CadDocument) => {
+          const k = d.layers.find((l) => l.id === d.activeLayerId)?.scale ?? 1;
+          return { x: end.x + (right ? 1.5 : -1.5) * k, y: end.y - 0.3 * s.textHeight * k };
+        };
+        const textPos = textPosOn(ctx.doc());
         const makePatch = (text: string) => {
           const doc = ctx.doc();
+          const textPos = textPosOn(doc);
           const leader: Entity = {
             id: ctx.newId(),
             layerId: doc.activeLayerId,
@@ -663,13 +679,23 @@ const CLEANUP: ToolDef = {
   ],
 };
 
-const matchFlags = (s: BuildCtx["settings"]) => ({
-  pen: s.matchPen !== false,
-  dash: s.matchDash !== false,
-  endings: s.matchEndings !== false,
-  fill: s.matchFill !== false,
-  layer: s.matchLayer !== false,
-});
+export const matchFlags = (ctx: BuildCtx, src: Entity) => {
+  const s = ctx.settings;
+  const flags = {
+    pen: s.matchPen !== false,
+    color: s.matchColor !== false,
+    dash: s.matchDash !== false,
+    endings: s.matchEndings !== false,
+    fill: s.matchFill !== false,
+    layer: s.matchLayer !== false,
+  };
+  // Never move objects onto a locked or frozen layer.
+  if (flags.layer && !canEditLayer(ctx.doc(), src.layerId)) {
+    flags.layer = false;
+    if (!flags.pen && !flags.color && !flags.dash && !flags.endings && !flags.fill) postNotice("The source object's layer is locked or frozen, so objects can't be moved onto it.", "error");
+  }
+  return flags;
+};
 
 const MATCH: ToolDef = {
   id: "match",
@@ -685,11 +711,13 @@ const MATCH: ToolDef = {
       edit: ([p], ctx) => {
         const src = ctx.entityAt(p);
         if (!src) return null;
-        const { doc, selection } = useDocumentStore.getState();
+        const doc = ctx.doc();
+        const { selection } = useDocumentStore.getState();
+        const flags = matchFlags(ctx, src);
         const pairs: [Entity, Entity][] = [];
         for (const e of doc.entities) {
           if (!selection.has(e.id) || !canSelect(doc, e)) continue;
-          const after = applyMatch(src, e, matchFlags(ctx.settings));
+          const after = applyMatch(src, e, flags);
           if (after) pairs.push([e, after]);
         }
         return pairs.length ? replacePatch("Match Properties", pairs) : null;
@@ -705,13 +733,14 @@ const MATCH: ToolDef = {
       edit: (pts, ctx) => {
         const src = ctx.entityAt(pts[0]);
         if (!src) return null;
+        const flags = matchFlags(ctx, src);
         const pairs: [Entity, Entity][] = [];
         const seen = new Set<string>();
         for (const p of pts.slice(1)) {
           const e = ctx.entityAt(p);
           if (!e || seen.has(e.id)) continue;
           seen.add(e.id);
-          const after = applyMatch(src, e, matchFlags(ctx.settings));
+          const after = applyMatch(src, e, flags);
           if (after) pairs.push([e, after]);
         }
         return pairs.length ? replacePatch("Match Properties", pairs) : null;
@@ -731,11 +760,11 @@ const HATCH: ToolDef = {
       points: 1,
       prompts: ["Click inside an enclosed boundary to hatch it"],
       preview: ([p], ctx) => {
-        const rings = findEnclosedRegionWithHoles(p, allVisible(ctx), ctx.index().ctx);
+        const rings = findEnclosedRegionWithHoles(p, boundaryEntities(ctx), ctx.index().ctx);
         return rings ? { highlight: rings.map((points) => ({ kind: "polyline" as const, points, closed: true })) } : {};
       },
       edit: ([p], ctx) => {
-        const rings = findEnclosedRegionWithHoles(p, allVisible(ctx), ctx.index().ctx);
+        const rings = findEnclosedRegionWithHoles(p, boundaryEntities(ctx), ctx.index().ctx);
         if (!rings) return null;
         if (!activeLayerEditable(ctx)) return null;
         const [ring, ...holes] = rings;

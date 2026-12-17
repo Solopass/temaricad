@@ -81,6 +81,7 @@ export interface ToolSettings {
   selectFilter: string;
   /** Match Properties: which fields the eyedropper copies. Absent means yes. */
   matchPen?: boolean;
+  matchColor?: boolean;
   matchDash?: boolean;
   matchEndings?: boolean;
   matchFill?: boolean;
@@ -175,6 +176,7 @@ const DEFAULT_SETTINGS: ToolSettings = {
   chamferByAngle: false,
   trimMode: "both",
   matchPen: true,
+  matchColor: true,
   matchDash: true,
   matchEndings: true,
   matchFill: true,
