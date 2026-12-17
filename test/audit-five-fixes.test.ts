@@ -44,6 +44,23 @@ describe("HATCH arc edges", () => {
   });
 });
 
+describe("HATCH ellipse edges", () => {
+  const ell = (edge: (string | number)[]) =>
+    importDxf(hatchDxf(edge).replace("72\n2\n", "72\n3\n")).doc.entities.flatMap((e) => (e.kind === "polygon" || e.kind === "polyline" ? e.points : []));
+  test("extreme angle finishes at once; NaN skips the edge", () => {
+    const t0 = Date.now();
+    const pts = ell([10, 0, 20, 0, 11, 10, 21, 0, 40, 0.5, 50, 0, 51, -1e12, 73, 1]);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(pts.length).toBeGreaterThan(0);
+    for (const p of [...pts, ...ell([10, 0, 20, 0, 11, 10, 21, 0, 40, 0.5, 50, "abc", 51, 90, 73, 1])]) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+  });
+  test("equal angles give a full ellipse", () => {
+    const pts = ell([10, 0, 20, 0, 11, 10, 21, 0, 40, 0.5, 50, 0, 51, 0, 73, 1]);
+    for (const p of pts) expect((p.x / 10) ** 2 + (p.y / 5) ** 2).toBeCloseTo(1, 6);
+    expect(Math.min(...pts.map((p) => p.x))).toBeLessThan(-5);
+  });
+});
+
 describe("export.pdf", () => {
   test("too many sheets is bad_args, not internal", () => {
     const s = fresh();
