@@ -169,8 +169,9 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   if (e.target.value === "custom") {
+                    const seq = useDocumentStore.getState().loadSeq;
                     void askText("Drawing scale as 1:N — enter N", String(l.scale)).then((t) => {
-                      if (!t) return;
+                      if (!t || useDocumentStore.getState().loadSeq !== seq) return;
                       try {
                         const n = parseNumber(t);
                         if (n > 0) updateLayer(l.id, { scale: n }, "Layer Scale");
@@ -208,7 +209,10 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
               const n = count.get(active) ?? 0;
               if (!l) return;
               if (n === 0) deleteLayer(active);
-              else void askConfirm(`Delete "${l.name}" and the ${n} object(s) on it?`, "Delete").then((yes) => yes && deleteLayer(active));
+              else {
+                const seq = useDocumentStore.getState().loadSeq;
+                void askConfirm(`Delete "${l.name}" and the ${n} object(s) on it?`, "Delete").then((yes) => yes && useDocumentStore.getState().loadSeq === seq && deleteLayer(active));
+              }
             }}
           >
             Delete

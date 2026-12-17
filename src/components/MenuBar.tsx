@@ -240,8 +240,9 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
             if (layoutId) return;
             const v = viewportRef.current?.currentView();
             if (!v) return;
+            const seq = useDocumentStore.getState().loadSeq;
             void askText("View name", `View ${(ds.doc.views?.length ?? 0) + 1}`).then((name) => {
-              if (name?.trim()) ds.saveView({ id: `v-${Date.now().toString(36)}`, name: name.trim(), ...v });
+              if (name?.trim() && useDocumentStore.getState().loadSeq === seq) ds.saveView({ id: `v-${Date.now().toString(36)}`, name: name.trim(), ...v });
             });
           },
         },
@@ -346,8 +347,9 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
             shortcut: sc("arrange.symbol"),
             disabled: none,
             run: () => {
+              const seq = useDocumentStore.getState().loadSeq;
               void askText("Symbol name", `Symbol ${ds.doc.symbols.length + 1}`).then((name) => {
-                if (name?.trim()) makeSymbol(name.trim());
+                if (name?.trim() && useDocumentStore.getState().loadSeq === seq) makeSymbol(name.trim());
               });
             },
           },

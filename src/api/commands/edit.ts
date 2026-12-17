@@ -5,6 +5,7 @@ import { chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt, type EditResu
 import { rotateAbout } from "../../kernel/edit";
 import { handleAt } from "../../kernel/handles";
 import { booleanPolygons, entityToRings, groupLoops, type BooleanOp } from "../../kernel/regionOps";
+import { bandOffsets } from "../../kernel/prims";
 import { translation } from "../../kernel/transform";
 import type { DimRef, DimensionEntity, Entity, Id, WallEntity } from "../../kernel/types";
 import { dist, type Vec2 } from "../../kernel/vec";
@@ -362,8 +363,11 @@ register({
     // Aim the swing side from `swingFlip`: a point just left or right of the wall line.
     const nx = -(wall.b.y - wall.a.y) / len;
     const ny = (wall.b.x - wall.a.x) / len;
+    // The side is measured from the middle of the wall's band, which is off the wall line on a left or right justified wall.
+    const [o1, o2] = bandOffsets(wall.thickness, wall.justify);
+    const midOff = (o1 + o2) / 2;
     const side = a.swingFlip === true ? -1 : 1;
-    const click = { x: p.x + nx * side * 10, y: p.y + ny * side * 10 };
+    const click = { x: p.x + nx * (midOff + side * 10), y: p.y + ny * (midOff + side * 10) };
     const k = a.scale === undefined ? 1 : Number(a.scale);
     if (!(Number.isFinite(k) && k > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
     if (a.hingeFlip !== undefined && typeof a.hingeFlip !== "boolean") throw new CommandError("bad_args", '"hingeFlip" must be true or false.', { argument: "hingeFlip" });

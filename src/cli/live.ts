@@ -52,7 +52,9 @@ export function findBridge(from: string, explicit?: string, installed: string = 
   );
 }
 
-function pidAlive(pid: number): boolean {
+export function pidAlive(pid: number): boolean {
+  // 0 and negative pids address a process group or every process, not one program.
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;

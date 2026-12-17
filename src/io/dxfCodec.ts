@@ -944,7 +944,8 @@ const escText = (t: string) => t.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").re
 const unescText = (t: string) => t.replace(/\\([\\rn])/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : "\\"));
 
 /** A DIMENSION written by another program, from the standard group codes. */
-function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) => { x: number; y: number }, f: boolean) {
+/** Every point it reads (10, 13-16) is WCS, so an extrusion of -Z never mirrors them. */
+function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) => { x: number; y: number }) {
   const has = (code: number) => rec.items.some(([c]) => c === code);
   if (!has(13) || !has(14)) {
     const t = rec.num(70) & 7;
@@ -953,9 +954,9 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
   const type = rec.num(70) & 7;
   const ang = rec.num(50);
   const text = has(1) ? rec.str(1).replace(/\\P/g, "\n") : undefined;
-  const linePoint = P(rec.num(10), rec.num(20), f);
-  const p1 = P(rec.num(13), rec.num(23), f);
-  const p2 = P(rec.num(14), rec.num(24), f);
+  const linePoint = P(rec.num(10), rec.num(20));
+  const p1 = P(rec.num(13), rec.num(23));
+  const p2 = P(rec.num(14), rec.num(24));
   const common = { refs: [null, null] as (null)[], linePoint, ...(text ? { textOverride: text } : {}) };
   if (type === 1) return { ...common, kind: "dimension" as const, dimType: "aligned" as const, points: [p1, p2] };
   if (type === 0) {
@@ -969,20 +970,20 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
     return null;
   }
   if (type === 3 || type === 4) {
-    const q = has(15) ? P(rec.num(15), rec.num(25), f) : p1;
+    const q = has(15) ? P(rec.num(15), rec.num(25)) : p1;
     const center = type === 4 ? linePoint : { x: (linePoint.x + q.x) / 2, y: (linePoint.y + q.y) / 2 };
     const edge = q;
     return { ...common, kind: "dimension" as const, dimType: type === 4 ? ("radius" as const) : ("diameter" as const), points: [center, edge], refs: [null, null], ...(type === 4 ? { linePoint: edge } : {}) };
   }
   if (type === 5) {
     if (!has(15)) return null;
-    const v = P(rec.num(15), rec.num(25), f);
+    const v = P(rec.num(15), rec.num(25));
     return { kind: "dimension" as const, dimType: "angular" as const, points: [v, p1, v, p2], refs: [null, null, null, null], linePoint, ...(text ? { textOverride: text } : {}) };
   }
   if (type === 2) {
     if (!has(15) || !has(16)) return null;
-    const p3 = P(rec.num(15), rec.num(25), f);
-    const p4 = P(rec.num(16), rec.num(26), f);
+    const p3 = P(rec.num(15), rec.num(25));
+    const p4 = P(rec.num(16), rec.num(26));
     return { kind: "dimension" as const, dimType: "angular" as const, points: [p1, p2, p3, p4], refs: [null, null, null, null], linePoint, ...(text ? { textOverride: text } : {}) };
   }
   return null;
@@ -1009,7 +1010,7 @@ function mtextLines(raw: string): string[] {
     const c = raw[++i];
     if (c === undefined) break;
     if (c === "\\" || c === "{" || c === "}") out += c;
-    else if (c === "P" || c === "p" || c === "N") out += "\n";
+    else if (c === "P" || c === "N") out += "\n";
     else if (c === "~") out += " ";
     else if ("LlOoKk".includes(c)) continue;
     else if (c === "U" && raw[i + 1] === "+" && /^[0-9A-Fa-f]{4}/.test(raw.slice(i + 2, i + 6))) {
@@ -1020,7 +1021,7 @@ function mtextLines(raw: string): string[] {
       const body = raw.slice(i + 1, end < 0 ? raw.length : end);
       out += body.replace(/[\^#]/, "/");
       i = end < 0 ? raw.length : end;
-    } else if ("ACFHQTWfhcaqtw".includes(c)) {
+    } else if ("ACFHQTWfhcaqtwp".includes(c)) {
       const end = raw.indexOf(";", i);
       i = end < 0 ? raw.length : end;
     } else out += c;
@@ -1296,7 +1297,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     counts[rec.type] = (counts[rec.type] ?? 0) + 1;
     switch (rec.type) {
       case "LINE":
-        out.push({ ...base, kind: "line", a: P(rec.num(10), rec.num(20), f), b: P(rec.num(11), rec.num(21), f) });
+        out.push({ ...base, kind: "line", a: P(rec.num(10), rec.num(20)), b: P(rec.num(11), rec.num(21)) });
         return;
       case "CIRCLE":
         {
@@ -1350,7 +1351,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const v = rec.vertices ?? [];
         const closed = (rec.num(70) & 1) === 1;
         if (v.length < 2) return degenerate();
-        const pts = v.map((r) => P(r.num(10), r.num(20), f));
+        // A 3D polyline (flag 8) stores WCS vertices; only a 2D one lives in the OCS.
+        const pf = f && !(rec.num(70) & 8);
+        const pts = v.map((r) => P(r.num(10), r.num(20), pf));
         if (rec.temari().includes("role=hole")) {
           // A hole belongs to the closed polyline just before it, so a following HATCH still fills that one.
           const prev = out[out.length - 1];
@@ -1360,15 +1363,15 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           if (!counts.POLYLINE) delete counts.POLYLINE;
           return;
         }
-        const bulges = v.map((r) => (f ? -1 : 1) * r.num(42));
+        const bulges = v.map((r) => (pf ? -1 : 1) * r.num(42));
         out.push({ ...base, kind: "polyline", points: pts, closed, ...(bulges.some((b) => b) ? { bulges } : {}) });
         return;
       }
       case "ELLIPSE": {
-        const c = P(rec.num(10), rec.num(20), f);
-        let mx = rec.num(11) * k;
+        // Centre and major axis are WCS. A -Z extrusion only turns the minor axis the other way, which reverses the sweep.
+        const c = P(rec.num(10), rec.num(20));
+        const mx = rec.num(11) * k;
         const my = rec.num(21) * k;
-        if (f) mx = -mx;
         const ratio = rec.num(40, 1);
         let s = rec.num(41, 0);
         let e = rec.num(42, TAU);
@@ -1388,7 +1391,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const fy = rec.all(21);
         const ctrl = xs.map((x, i) => ({ x, y: ys[i] ?? 0 })).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
         if (ctrl.length >= 2) {
-          const pts = ctrl.map((p) => P(p.x, p.y, f));
+          const pts = ctrl.map((p) => P(p.x, p.y));
           const weights = rec.all(41);
           const knots = rec.all(40);
           const rawDegree = rec.num(71, 3);
@@ -1405,14 +1408,14 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           return;
         }
         const fit = fx.map((x, i) => ({ x, y: fy[i] ?? 0 })).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-        if (fit.length >= 2) out.push({ ...base, kind: "spline", mode: "interpolated", points: fit.map((p) => P(p.x, p.y, f)), closed: closed && fit.length >= 3 });
+        if (fit.length >= 2) out.push({ ...base, kind: "spline", mode: "interpolated", points: fit.map((p) => P(p.x, p.y)), closed: closed && fit.length >= 3 });
         else return degenerate();
         return;
       }
       case "XLINE":
       case "RAY": {
-        const d = { x: rec.num(11) * (f ? -1 : 1), y: rec.num(21) };
-        if (Math.hypot(d.x, d.y) > 0) out.push({ ...base, kind: "guide", point: P(rec.num(10), rec.num(20), f), dir: d });
+        const d = { x: rec.num(11), y: rec.num(21) };
+        if (Math.hypot(d.x, d.y) > 0) out.push({ ...base, kind: "guide", point: P(rec.num(10), rec.num(20)), dir: d });
         return;
       }
       case "TEXT": {
@@ -1430,13 +1433,13 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         if (!lines.length) return degenerate();
         const h = (textHeight(rec) * k) / 0.72;
         const rot = rec.items.some(([c]) => c === 11)
-          ? Math.atan2(rec.num(21), f ? -rec.num(11) : rec.num(11))
+          ? Math.atan2(rec.num(21), rec.num(11))
           : f
             ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180)
             : (rec.num(50) * Math.PI) / 180;
         const att = rec.num(71, 1);
         const align = [2, 5, 8].includes(att) ? "center" : [3, 6, 9].includes(att) ? "right" : "left";
-        const p0 = P(rec.num(10), rec.num(20), f);
+        const p0 = P(rec.num(10), rec.num(20));
         // First baseline sits about one cap height below a top-attached insertion point.
         const step = LINE_HEIGHT * h;
         const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - (lines.length - 1) * step) / 2 : -(lines.length - 1) * step;
@@ -1453,7 +1456,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       case "LEADER": {
         const xs = rec.all(10);
         const ys = rec.all(20);
-        const pts = xs.map((x, i) => P(x, ys[i] ?? 0, f)).filter((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
+        const pts = xs.map((x, i) => P(x, ys[i] ?? 0)).filter((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
         if (pts.length < 2) return degenerate();
         const arrow = rec.num(71) !== 0;
         out.push({ ...base, kind: "polyline", points: pts, closed: false, style: { ...base.style, ...(arrow ? { startEnding: "arrow" as const } : {}) } });
@@ -1467,7 +1470,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           if (it[i][0] !== 304 || it[i][1] !== "LEADER_LINE{") continue;
           const pts: { x: number; y: number }[] = [];
           for (i++; i < it.length && !(it[i][0] === 305 && it[i][1] === "}"); i++) {
-            if (it[i][0] === 10 && it[i + 1]?.[0] === 20) pts.push(P(parseFloat(it[i][1]), parseFloat(it[i + 1][1]), f));
+            if (it[i][0] === 10 && it[i + 1]?.[0] === 20) pts.push(P(parseFloat(it[i][1]), parseFloat(it[i + 1][1])));
           }
           if (pts.length >= 2 && pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y))) {
             // Vertices run from the content towards the arrow tip.
@@ -1478,7 +1481,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const label = it.find(([c, v]) => c === 304 && v !== "LEADER_LINE{" && !/^(CONTEXT_DATA|LEADER)\{?$/.test(v) && !v.endsWith("{") && v !== "}")?.[1];
         if (label && it.some(([c]) => c === 12)) {
           const th = rec.num(140, rec.num(40, 2.5));
-          out.push({ id: id(), layerId, kind: "text", position: P(rec.num(12), rec.num(22), f), text: mtextLines(label).join("\n"), height: (th * k) / 0.72 / textScale(layerId), rotation: 0, align: "left" });
+          out.push({ id: id(), layerId, kind: "text", position: P(rec.num(12), rec.num(22)), text: mtextLines(label).join("\n"), height: (th * k) / 0.72 / textScale(layerId), rotation: 0, align: "left" });
           nLines++;
         }
         if (!nLines) return degenerate();
@@ -1486,7 +1489,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       }
       case "TRACE":
       case "3DFACE": {
-        const q = [10, 11, 12, 13].map((c) => P(rec.num(c), rec.num(c + 10), f));
+        const q = [10, 11, 12, 13].map((c) => P(rec.num(c), rec.num(c + 10), rec.type === "TRACE" && f));
         // TRACE (like SOLID) lists its corners 1-2-4-3; a 3DFACE goes round 1-2-3-4, and repeats corner 3 as 4 for a triangle.
         let ring = rec.type === "TRACE" ? [q[0], q[1], q[3], q[2]] : [q[0], q[1], q[2], q[3]];
         ring = ring.filter((pt, i, a) => i === 0 || pt.x !== a[i - 1].x || pt.y !== a[i - 1].y);
@@ -1645,7 +1648,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           });
           return;
         }
-        const standard = standardDimension(rec, P, f);
+        const standard = standardDimension(rec, P);
         if (standard) {
           out.push({ ...base, ...standard });
           return;
@@ -1717,8 +1720,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         continue;
       }
       const name = rec.str(410, "Layout1") || "Layout1";
-      const useTarget = !rec.items.some(([c]) => c === 12) && rec.items.some(([c]) => c === 17);
-      const view = useTarget ? P(rec.num(17), rec.num(27)) : P(rec.num(12), rec.num(22));
+      // 12/22 is the view centre in DCS, whose origin is the WCS target 17/27: AutoCAD often writes 12=0 beside a real target.
+      const view = P(rec.num(17) + rec.num(12), rec.num(27) + rec.num(22));
       const frozen: Record<Id, { frozen: true }> = {};
       for (const [c, v] of rec.items) {
         if ((c === 331 || c === 341) && layerByHandle.has(v.toUpperCase())) frozen[layerByHandle.get(v.toUpperCase())!.id] = { frozen: true };
