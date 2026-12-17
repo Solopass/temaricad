@@ -22,16 +22,24 @@ export type PaletteState = Record<PaletteId, boolean>;
 
 const KEY = "temaricad.palettes.v1";
 const KEYS_OPEN = "temaricad.shortcuts.open";
-function loadOpen(): PaletteState {
+export function loadOpen(): PaletteState {
   const narrow = typeof matchMedia !== "undefined" && matchMedia("(max-width: 800px)").matches;
   const def: PaletteState = narrow
     ? { modifiers: false, layers: false, attributes: false, symbols: false }
     : { modifiers: true, layers: true, attributes: true, symbols: false };
   try {
-    return { ...def, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    // Stored state may be stale or hand-edited: keep only known palettes with boolean values.
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const k of ["modifiers", "layers", "attributes", "symbols"] as const) {
+        const v = (raw as Record<string, unknown>)[k];
+        if (typeof v === "boolean") def[k] = v;
+      }
+    }
   } catch {
-    return def;
+    /* unreadable: defaults */
   }
+  return def;
 }
 
 function loadKeys(): boolean {

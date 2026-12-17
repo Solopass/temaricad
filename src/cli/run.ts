@@ -355,7 +355,9 @@ export function resolveName(n: string): string {
 
 /** `tcad <command> --live [--args JSON] [--flag value ...]`, or `tcad batch --live` with JSON Lines on stdin. */
 /** Live PNG options, checked before anything is sent to the app: the SVG request and the rasteriser for its reply. */
-function livePng(args: Record<string, unknown>) {
+function livePng(args: Record<string, unknown>, allowAs: boolean) {
+  // `as` selects PNG output for render only; export.png has no such argument, as in file mode.
+  if (!allowAs && args.as !== undefined) throw new CommandError("bad_args", 'Unknown argument "as".', { argument: "as" });
   const { width, background, as: _as, ...svgArgs } = args;
   const w = pngWidth(width);
   if (background !== undefined && typeof background !== "string") throw new CommandError("bad_args", '"background" must be a string.', { argument: "background" });
@@ -407,7 +409,7 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       try {
         for (const [i, step] of batch.entries()) {
           if (step.command !== "export.png" && !(step.command === "render" && step.args.as === "png")) continue;
-          const png = livePng(step.args);
+          const png = livePng(step.args, step.command === "render");
           rasters.set(i, { cmd: step.command, raster: png.raster });
           batch[i] = { command: "export.svg", args: png.svgArgs };
         }
@@ -458,7 +460,7 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       if (wantsPng) {
         // The app window has no PNG command: fetch its SVG and rasterise it here.
         try {
-          const png = livePng(args);
+          const png = livePng(args, cmd === "render");
           const svgEnv = await bridgeExec(info, { command: "export.svg", args: png.svgArgs });
           env = svgEnv.ok ? { ...svgEnv, command: cmd, data: png.raster((svgEnv.data as { content: string }).content) } : { ...svgEnv, command: cmd };
         } catch (e) {

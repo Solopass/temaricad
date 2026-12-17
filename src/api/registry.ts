@@ -207,8 +207,19 @@ export function assertLayerWritable(layer: Layer): void {
 }
 
 /** Entities for these ids; refuses locked ones, which the UI never lets you edit either. */
+/**
+ * The symbol instance being edited in place is hidden behind its edit buffer, so no command may touch it
+ * (the buffer entities themselves stay editable). Inlined rather than importing state/symbolEditOps, which would cycle.
+ */
+export function rejectEditingInstance(session: SessionLike, ents: readonly Entity[]): void {
+  const editingId = session.doc.entities.find((x) => x.bufferOf && x.bufferInst)?.bufferInst;
+  if (editingId !== undefined && ents.some((e) => e.id === editingId))
+    throw new CommandError("locked", `Symbol instance "${editingId}" is being edited in place.`, { ids: [editingId] });
+}
+
 export function editableEntities(session: SessionLike, ids: unknown, name = "ids"): Entity[] {
   const ents = idsArg(ids, name).map((id) => entityById(session, id));
+  rejectEditingInstance(session, ents);
   const layerBlocked = (e: Entity) => {
     const l = session.doc.layers.find((x) => x.id === e.layerId);
     return !!l && !!(l.locked || l.frozen);

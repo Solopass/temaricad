@@ -52,7 +52,7 @@ pub fn run() {
             Arc::new(move |req| handle.emit("tcad:request", req).map_err(|e| e.to_string()));
           match bridge::listen(state.clone(), send) {
             Ok(port) => match bridge::write_info(&dir, port, state.token()) {
-              Ok(path) => *info_file.lock().unwrap() = Some(path),
+              Ok(path) => *info_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(path),
               Err(e) => eprintln!("live bridge: cannot write its info file: {e}"),
             },
             Err(e) => eprintln!("live bridge: cannot listen: {e}"),
@@ -66,7 +66,7 @@ pub fn run() {
 
   app.run(move |_, event| {
     if let RunEvent::Exit = event {
-      if let Some(path) = info_for_exit.lock().unwrap().take() {
+      if let Some(path) = info_for_exit.lock().unwrap_or_else(|e| e.into_inner()).take() {
         bridge::remove_info_if_ours(&path);
       }
     }

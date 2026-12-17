@@ -76,6 +76,12 @@ export function makeSymbol(name: string): Id | null {
     postNotice("The active layer is locked or frozen. Unlock it to make a symbol.", "error");
     return null;
   }
+  // Same rule as symbol.make: names are unique case-insensitively across user and built-in symbols.
+  const lower = trimmed.toLowerCase();
+  if ([...doc.symbols, ...BUILTIN_SYMBOLS].some((d) => d.name.toLowerCase() === lower)) {
+    postNotice(`A symbol named "${trimmed}" already exists.`, "error");
+    return null;
+  }
   const made = makeSymbolPatch(doc, index, editableSelected(doc, selection).map((e) => e.id), trimmed);
   if (!made) return null;
   store().commit(made.patch);

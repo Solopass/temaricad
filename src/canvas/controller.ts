@@ -287,9 +287,11 @@ export class ViewportController {
     const { doc } = useDocumentStore.getState();
     let box = null;
     const layers = new Map(doc.layers.map((l) => [l.id, l]));
+    // Skip the instance hidden behind an in-place edit buffer, not the buffer itself (as frame() does).
+    const editing = new Set(doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
     for (const e of doc.entities) {
       const layer = layers.get(e.layerId);
-      if (layer?.visible === false || layer?.frozen || e.bufferInst) continue;
+      if (layer?.visible === false || layer?.frozen || editing.has(e.id)) continue;
       const b = entityBBox(e, useDocumentStore.getState().index.ctx);
       if (b) box = box ? unionBox(box, b) : b;
     }

@@ -1586,6 +1586,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         if (!insertScale.has(name.toUpperCase())) insertScale.set(name.toUpperCase(), blockTextScale ?? layerTextScale(layerId));
         if (!blocks.has(name.toUpperCase())) {
           warnings.push(`Block "${name}" is missing; one insert skipped.`);
+          counts[rec.type]--;
+          if (!counts[rec.type]) delete counts[rec.type];
           return;
         }
         let sx = rec.num(41, 1);
@@ -1755,7 +1757,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             wallSkip = savedSkip;
             seenBlocks.delete(name);
           }
-        } else skipped.DIMENSION = (skipped.DIMENSION ?? 0) + 1;
+        } else degenerate(); // missing or cyclic block: skipped, not imported
         return;
       }
       default:
