@@ -69,6 +69,9 @@ describe("layout PNG export", () => {
 
 describe("saveFile download", () => {
   test("the object URL is kept for 30 seconds", async () => {
+    // Other test files may leave a fake Tauri runtime or file picker behind; this is the plain browser download.
+    delete W.__TAURI_INTERNALS__;
+    delete W.showSaveFilePicker;
     const delays: number[] = [];
     const real = globalThis.setTimeout;
     globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
