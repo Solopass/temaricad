@@ -134,6 +134,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
       }
       case "layer": {
         layersTouched = true;
+        if (!o.before || !o.after || o.before.visible !== o.after.visible || !!o.before.frozen !== !!o.after.frozen) wallsTouched = true;
         const id = (o.after ?? o.before)!.id;
         layers = layers.filter((l) => l.id !== id);
         if (o.after) layers.splice(Math.min(o.index, layers.length), 0, o.after);
@@ -222,9 +223,16 @@ export function syncContext(doc: CadDocument, index: EntityIndex, what: { symbol
   }
   const walls = doc.entities.filter((e): e is WallEntity => e.kind === "wall");
   if (what.walls) {
-    const solved = solveWalls(walls);
+    // Hidden or frozen walls and in-place symbol-edit buffer walls take no part in the junctions.
+    const layerOf = new Map(doc.layers.map((l) => [l.id, l]));
+    const active = walls.filter((w) => {
+      if (w.bufferOf) return false;
+      const l = layerOf.get(w.layerId);
+      return l?.visible !== false && !l?.frozen;
+    });
+    const solved = solveWalls(active);
     const map = new Map<Id, WallSolveEntry>();
-    for (const w of walls) {
+    for (const w of active) {
       const s = solved.get(w.id);
       if (s) map.set(w.id, { entity: w, ...s });
     }

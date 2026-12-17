@@ -59,7 +59,9 @@ export function sheetLayout(b: BBox, o: PdfOptions): SheetLayout {
 
 function rgb(hex: string): [number, number, number] {
   if (typeof hex !== "string") return [0, 0, 0];
-  const h = hex.replace("#", "");
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return [0, 0, 0];
+  const h = m[1];
   const v = h.length === 3 ? h.split("").map((c) => parseInt(c + c, 16)) : [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
   return v.map((x) => (Number.isFinite(x) ? x / 255 : 0)) as [number, number, number];
 }

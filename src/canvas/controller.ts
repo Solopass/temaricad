@@ -597,9 +597,11 @@ export class ViewportController {
       const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom(), this.pickable())[0]?.entity;
       if (hit?.kind === "text") {
         // A room tag's text is generated (name + area): edit the name and let the label follow.
+        const seq = ds.loadSeq;
         this.openTextEditor(hit.position, isRoomTag(hit) ? hit.room.name : hit.text, (text) => {
           // The entity may have been deleted or changed while the editor was open.
           const st = useDocumentStore.getState();
+          if (st.loadSeq !== seq) return;
           const live = st.doc.entities.find((e) => e.id === hit.id);
           if (!live || live.kind !== "text" || !canSelect(st.doc, live)) return;
           if (isRoomTag(live)) {

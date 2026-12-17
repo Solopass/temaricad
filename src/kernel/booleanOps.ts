@@ -502,7 +502,7 @@ export function fillet(e1: Entity, pick1: Vec2, e2: Entity, pick2: Vec2, r: numb
   const p1 = primOf(e1);
   const p2 = primOf(e2);
   if (!p1 || !p2 || !(r > 0)) return null;
-  const cands = tangentTangentRadius(p1, p2, r);
+  const cands = tangentTangentRadius(p1, p2, r).filter((c) => dist(c.t1, c.t2) > 1e-6);
   if (!cands.length) return null;
   cands.sort((a, b) => dist(a.t1, pick1) + dist(a.t2, pick2) - (dist(b.t1, pick1) + dist(b.t2, pick2)));
   const c = cands[0];
