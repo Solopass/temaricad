@@ -58,7 +58,15 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
       }));
     return out;
   };
-  const symbols: SymbolDef[] = imported.symbols.map((s) => ({ ...s, id: symbolIds.get(s.id)!, entities: s.entities.map((e) => entity(e)) }));
+  // Symbols are placed by name too (symbol.place, opening.add): keep imported names unique among the drawing's.
+  const takenSymbols = new Set(doc.symbols.map((s) => s.name.toLowerCase()));
+  const symbolName = (name: string) => {
+    let out = name;
+    for (let i = 2; takenSymbols.has(out.toLowerCase()); i++) out = `${name} (${i})`;
+    takenSymbols.add(out.toLowerCase());
+    return out;
+  };
+  const symbols: SymbolDef[] = imported.symbols.map((s) => ({ ...s, id: symbolIds.get(s.id)!, name: symbolName(s.name), entities: s.entities.map((e) => entity(e)) }));
   symbols.forEach((after, i) => ops.push({ op: "symbolDef", before: null, after, index: doc.symbols.length + i }));
 
   const entities = imported.entities.map((e) => entity(e, true));

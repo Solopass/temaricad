@@ -1008,6 +1008,8 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
   return null;
 }
 
+const PERCENT_CODES: Record<string, string> = { d: "°", p: "±", c: "⌀", "%": "%" };
+
 const unescapeText = (s: string) =>
   s
     .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
@@ -1023,13 +1025,18 @@ function mtextLines(raw: string): string[] {
     const ch = raw[i];
     if (ch === "{" || ch === "}") continue;
     if (ch !== "\\") {
-      out += ch;
+      // %%d / %%p / %%c / %%% on plain text only: escaped characters are never re-decoded.
+      const code = ch === "%" && raw[i + 1] === "%" ? PERCENT_CODES[(raw[i + 2] ?? "").toLowerCase()] : undefined;
+      if (code !== undefined) {
+        out += code;
+        i += 2;
+      } else out += ch;
       continue;
     }
     const c = raw[++i];
     if (c === undefined) break;
     if (c === "\\" || c === "{" || c === "}") out += c;
-    else if (c === "P" || c === "N") out += "\n";
+    else if (c === "P" || c === "N" || c === "X") out += "\n";
     else if (c === "~") out += " ";
     else if ("LlOoKk".includes(c)) continue;
     else if (c === "U" && raw[i + 1] === "+" && /^[0-9A-Fa-f]{4}/.test(raw.slice(i + 2, i + 6))) {
@@ -1045,7 +1052,7 @@ function mtextLines(raw: string): string[] {
       i = end < 0 ? raw.length : end;
     } else out += c;
   }
-  return unescapeText(out).split("\n").map((l) => l.replace(/\s+$/, ""));
+  return out.split("\n").map((l) => l.replace(/\s+$/, ""));
 }
 
 export interface DxfImportResult {

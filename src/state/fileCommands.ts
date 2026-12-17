@@ -4,6 +4,7 @@ import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { decodeDxf, exportDxf, importDxf, type DxfImportResult } from "../io/dxfCodec";
 import { askDxfUnits } from "./dialogs";
 import { mergeDxfPatch } from "./dxfMerge";
+import { editingSymbol } from "./symbolEditOps";
 import { buildDisplayList } from "../io/plot";
 import { exportSvg, type PlotStyle } from "../io/svgExporter";
 import { layoutDisplayList } from "../io/layoutPlot";
@@ -95,6 +96,12 @@ async function readDxf(name: string, text: string): Promise<DxfImportResult | nu
 
 /** File > Import DXF into Drawing…: add a DXF's layers, blocks and objects to the open drawing, as one undo step. */
 export async function importDxfIntoDrawing() {
+  // Anything added during an in-place symbol edit goes into the definition: never pull a whole DXF in there.
+  const editRefusal = "Finish the in-place symbol edit before importing a DXF into the drawing.";
+  if (editingSymbol(store().doc)) {
+    postNotice(editRefusal, "error");
+    return;
+  }
   try {
     const seq = store().loadSeq;
     const f = await openFile([DXF, { name: "All files", extensions: ["*"] }]);
@@ -103,6 +110,10 @@ export async function importDxfIntoDrawing() {
     if (!r) return;
     // Another drawing was opened while the file picker or unit prompt was up: do not merge into it.
     if (store().loadSeq !== seq) return;
+    if (editingSymbol(store().doc)) {
+      postNotice(editRefusal, "error");
+      return;
+    }
     const m = mergeDxfPatch(store().doc, r.doc, stem(f.name));
     if (!m.entities && !m.symbols) {
       postNotice(`Nothing to import from ${f.name}.${r.warnings.length ? ` ${r.warnings.join(" ")}` : ""}`, "error");

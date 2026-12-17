@@ -2,6 +2,7 @@
 // their file as `content` (text) so any front end can write it where it likes.
 import { DxfFormatError, exportDxf, importDxf } from "../../io/dxfCodec";
 import { mergeDxfPatch } from "../../state/dxfMerge";
+import { editingSymbol } from "../../state/symbolEditOps";
 import { layoutDisplayList } from "../../io/layoutPlot";
 import { PAPER_SIZES, buildDisplayList, type DisplayList } from "../../io/plot";
 import { plotPaper, plotPdf } from "../../io/pdfPlotter";
@@ -210,6 +211,8 @@ register({
     if (a.scale !== undefined && !(typeof a.scale === "number" && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a number above zero.', { argument: "scale" });
     if (a.merge !== undefined && typeof a.merge !== "boolean") throw new CommandError("bad_args", '"merge" must be true or false.', { argument: "merge" });
     if (a.prefix !== undefined && typeof a.prefix !== "string") throw new CommandError("bad_args", '"prefix" must be text.', { argument: "prefix" });
+    // Anything added during an in-place symbol edit goes into the definition: never pull a whole DXF in there.
+    if (a.merge && editingSymbol(s.doc)) throw new CommandError("bad_args", "Finish the in-place symbol edit before merging a DXF into the drawing.", { argument: "merge" });
     let r: ReturnType<typeof importDxf>;
     try {
       r = importDxf(String(a.text), { ...(a.units ? { units: a.units as CadDocument["units"] } : {}), ...(a.scale !== undefined ? { scale: a.scale as number } : {}) });
