@@ -213,8 +213,7 @@ export function splitAllSegments(segs: Seg[]): Seg[] {
     // About two average segment lengths per cell, but never more than ~1024 cells along a side.
     const cell = Math.max((2 * total) / segs.length, extent / 1024, SNAP);
     const cellOf = (v: number, o: number) => Math.floor((v - o) / cell);
-    const cols = Math.floor((extent + 2 * SNAP) / cell) + 3;
-    const grid = new Map<number, number[]>();
+    const grid = new Map<string, number[]>();
     for (let i = 0; i < segs.length; i++) {
       const [p, q] = segs[i];
       const x0 = cellOf(Math.min(p.x, q.x) - SNAP, minX);
@@ -223,7 +222,7 @@ export function splitAllSegments(segs: Seg[]): Seg[] {
       const y1 = cellOf(Math.max(p.y, q.y) + SNAP, minY);
       for (let cx = x0; cx <= x1; cx++)
         for (let cy = y0; cy <= y1; cy++) {
-          const key = (cx + 1) * cols + (cy + 1);
+          const key = `${cx},${cy}`;
           const l = grid.get(key);
           if (l) l.push(i);
           else grid.set(key, [i]);
@@ -231,8 +230,7 @@ export function splitAllSegments(segs: Seg[]): Seg[] {
     }
     // A pair sharing several cells is tested once: only in the cell holding the lower-left corner of their overlap.
     for (const [key, list] of grid) {
-      const cx = Math.floor(key / cols) - 1;
-      const cy = (key % cols) - 1;
+      const [cx, cy] = key.split(",").map(Number);
       for (let a = 0; a < list.length; a++)
         for (let b = a + 1; b < list.length; b++) {
           const i = list[a];

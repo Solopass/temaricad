@@ -49,7 +49,8 @@ export function rulerSetup(paper: boolean, units: UnitSystem, grid: number): { u
   return paper ? { units: "mm", grid: 10 } : { units, grid };
 }
 
-function paint(canvas: HTMLCanvasElement, view: ViewSnap, units: UnitSystem, grid: number, side: "top" | "left") {
+export function paint(canvas: HTMLCanvasElement, view: ViewSnap, units: UnitSystem, grid: number, side: "top" | "left") {
+  if (![view.cx, view.cy, view.zoom, view.width, view.height].every(Number.isFinite) || !(view.zoom > 0) || !(view.width > 0) || !(view.height > 0)) return;
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
@@ -73,10 +74,14 @@ function paint(canvas: HTMLCanvasElement, view: ViewSnap, units: UnitSystem, gri
   const start = Math.floor(lo / step) * step;
   let lastLabel = -1e9;
   ctx.beginPath();
-  for (let v = start; v <= hi + step; v += step) {
-    const p = side === "top" ? sx(v) : sy(v);
+  for (let v = start, n = 0; v <= hi + step && n < 2000; n++) {
+    const cur = v;
+    const next = v + step;
+    if (next <= v) break;
+    v = next;
+    const p = side === "top" ? sx(cur) : sy(cur);
     if (p < -20 || p > (side === "top" ? w : h) + 20) continue;
-    const isMajor = Math.abs(v / major - Math.round(v / major)) < 1e-3 || Math.abs(v) < step * 0.25;
+    const isMajor = Math.abs(cur / major - Math.round(cur / major)) < 1e-3 || Math.abs(cur) < step * 0.25;
     const len = isMajor ? (side === "top" ? 12 : 14) : 6;
     if (side === "top") {
       ctx.moveTo(Math.round(p) + 0.5, h);
@@ -88,7 +93,7 @@ function paint(canvas: HTMLCanvasElement, view: ViewSnap, units: UnitSystem, gri
     const minGap = side === "top" ? 42 : 32;
     if (side === "top" ? p - lastLabel < minGap : Math.abs(p - lastLabel) < minGap) continue;
     lastLabel = p;
-    const label = tickLabel(v, units, step);
+    const label = tickLabel(cur, units, step);
     if (side === "top") ctx.fillText(label, p + 2, 9);
     else {
       ctx.save();

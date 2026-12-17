@@ -292,9 +292,9 @@ export function relocateLinePoint(d: DimensionEntity, newPts: Vec2[]): Vec2 {
   const lp = d.linePoint;
   switch (d.dimType) {
     case "horizontal":
-      return { x: lp.x + ((n1.x - o1.x) + (n2.x - o2.x)) / 2, y: lp.y + Math.min(n1.y, n2.y) - Math.min(o1.y, o2.y) };
+      return { x: lp.x + ((n1.x - o1.x) + (n2.x - o2.x)) / 2, y: lp.y + (lp.y > (o1.y + o2.y) / 2 ? Math.max(n1.y, n2.y) - Math.max(o1.y, o2.y) : Math.min(n1.y, n2.y) - Math.min(o1.y, o2.y)) };
     case "vertical":
-      return { x: lp.x + Math.min(n1.x, n2.x) - Math.min(o1.x, o2.x), y: lp.y + ((n1.y - o1.y) + (n2.y - o2.y)) / 2 };
+      return { x: lp.x + (lp.x > (o1.x + o2.x) / 2 ? Math.max(n1.x, n2.x) - Math.max(o1.x, o2.x) : Math.min(n1.x, n2.x) - Math.min(o1.x, o2.x)), y: lp.y + ((n1.y - o1.y) + (n2.y - o2.y)) / 2 };
     case "aligned": {
       if (dist(o1, o2) === 0 || dist(n1, n2) === 0) return lp;
       const on = perp(normalize(sub(o2, o1)));

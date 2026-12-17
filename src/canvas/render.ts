@@ -143,13 +143,15 @@ export function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera, theme: Them
       ctx.lineWidth = 1;
       ctx.beginPath();
       const x0 = Math.ceil(vb.minX / s) * s;
-      for (let x = x0; x <= vb.maxX; x += s) {
+      for (let x = x0, n = 0; x <= vb.maxX && n < 5000; x += s, n++) {
+        if (x + s <= x) break;
         const sx = Math.round(worldToScreen(cam, { x, y: 0 }).x) + 0.5;
         ctx.moveTo(sx, 0);
         ctx.lineTo(sx, cam.height);
       }
       const y0 = Math.ceil(vb.minY / s) * s;
-      for (let y = y0; y <= vb.maxY; y += s) {
+      for (let y = y0, n = 0; y <= vb.maxY && n < 5000; y += s, n++) {
+        if (y + s <= y) break;
         const sy = Math.round(worldToScreen(cam, { x: 0, y }).y) + 0.5;
         ctx.moveTo(0, sy);
         ctx.lineTo(cam.width, sy);

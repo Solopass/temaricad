@@ -261,8 +261,30 @@ function curveCurve(A0: Prim, B0: Prim, opts: IntersectOptions): Hit[] {
           fa.params[i] + (fa.params[i + 1] - fa.params[i]) * st[0],
           fb.params[j] + (fb.params[j + 1] - fb.params[j]) * st[1],
         ]);
-      else if (dist(a0, b0) < nearDist || dist(a1, b1) < nearDist)
-        seeds.push([(fa.params[i] + fa.params[i + 1]) / 2, (fb.params[j] + fb.params[j + 1]) / 2]);
+      else {
+        // Near-parallel or tangent: seed from the closest endpoint-to-segment pair.
+        let best = nearDist;
+        let seed: [number, number] | null = null;
+        const pa = fa.params;
+        const pb = fb.params;
+        const tryEnd = (p: Vec2, s0: Vec2, s1: Vec2, endIsA: boolean, endParam: number, segParams: [number, number]) => {
+          const d = sub(s1, s0);
+          const len2 = d.x * d.x + d.y * d.y;
+          const u = len2 > 0 ? Math.min(1, Math.max(0, ((p.x - s0.x) * d.x + (p.y - s0.y) * d.y) / len2)) : 0;
+          const dd = Math.hypot(p.x - (s0.x + d.x * u), p.y - (s0.y + d.y * u));
+          if (dd >= best) return;
+          best = dd;
+          const sp = segParams[0] + (segParams[1] - segParams[0]) * u;
+          seed = endIsA ? [endParam, sp] : [sp, endParam];
+        };
+        const sa: [number, number] = [pa[i], pa[i + 1]];
+        const sb: [number, number] = [pb[j], pb[j + 1]];
+        tryEnd(a0, b0, b1, true, pa[i], sb);
+        tryEnd(a1, b0, b1, true, pa[i + 1], sb);
+        tryEnd(b0, a0, a1, false, pb[j], sa);
+        tryEnd(b1, a0, a1, false, pb[j + 1], sa);
+        if (seed) seeds.push(seed);
+      }
     }
   }
 

@@ -416,7 +416,7 @@ export function entityBBox(e: Entity, ctx?: PrimContext): BBox | null {
         }
       }
     }
-    out = b.minX <= b.maxX ? b : null;
+    return b.minX <= b.maxX ? b : null;
   }
   if (e.kind === "wall" && ctx?.wallPrims?.get(e.id)?.entity === e) {
     // Solved: the real outline, including mitres and door swings.
