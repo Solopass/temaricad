@@ -172,13 +172,17 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
     const tp = angleOf(sub(lp, X));
     const u1 = normalize(sub(b1, a1));
     const u2 = normalize(sub(b2, a2));
-    let best: { start: number; sweep: number } | null = null;
+    // swapped: the sweep starts on line 2's ray and ends on line 1's.
+    let best: { start: number; sweep: number; swapped: boolean } | null = null;
     for (const r1 of [u1, scale(u1, -1)])
       for (const r2 of [u2, scale(u2, -1)])
-        for (const [ra, rb] of [[r1, r2], [r2, r1]] as [Vec2, Vec2][]) {
+        for (const [ra, rb, swapped] of [
+          [r1, r2, false],
+          [r2, r1, true],
+        ] as [Vec2, Vec2, boolean][]) {
           const s = normAngle(angleOf(ra));
           const sw = normAngle(angleOf(rb) - s);
-          if (sw > 1e-9 && sw < Math.PI - 1e-9 && angleInSweep(tp, s, sw)) best = { start: s, sweep: sw };
+          if (sw > 1e-9 && sw < Math.PI - 1e-9 && angleInSweep(tp, s, sw)) best = { start: s, sweep: sw, swapped };
         }
     if (!best) return g;
     g.value = best.sweep;
@@ -190,8 +194,8 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
     arrow(e2, perp(fromAngle(best.start + best.sweep)));
     // Extension lines from the nearer end of each line when the arc lies beyond it.
     for (const [a, b, e] of [
-      [a1, b1, e1],
-      [a2, b2, e2],
+      [a1, b1, best.swapped ? e2 : e1],
+      [a2, b2, best.swapped ? e1 : e2],
     ] as [Vec2, Vec2, Vec2][]) {
       const near = dist(a, e) < dist(b, e) ? a : b;
       const onSeg = dot(sub(e, a), sub(b, a)) >= 0 && dot(sub(e, b), sub(a, b)) >= 0;

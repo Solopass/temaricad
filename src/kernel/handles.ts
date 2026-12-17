@@ -213,6 +213,7 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
       if (name === "center") return { ...e, center: p };
       if (!name.startsWith("corner:")) return e;
       const k = +name.slice(7);
+      if (!Number.isInteger(k) || k < 0 || k > 3) return e;
       const corners = rectCorners(e.center, e.width, e.height, e.rotation);
       const opp = corners[(k + 2) % 4];
       // Resize in the rectangle's own frame with the opposite corner fixed.
@@ -226,14 +227,16 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
       return e;
     case "arc":
       if (name === "center") return { ...e, center: p };
-      if (name === "start") return { ...e, start: normAngle(angleOf(sub(p, e.center))) };
-      if (name === "end") return { ...e, end: normAngle(angleOf(sub(p, e.center))) };
+      // On the centre the angle is undefined: leave the arc alone rather than snap the end to 0°.
+      if (name === "start") return dist(p, e.center) > 1e-9 ? { ...e, start: normAngle(angleOf(sub(p, e.center))) } : e;
+      if (name === "end") return dist(p, e.center) > 1e-9 ? { ...e, end: normAngle(angleOf(sub(p, e.center))) } : e;
       if (name === "mid") return dist(p, e.center) > 1e-9 ? { ...e, r: dist(p, e.center) } : e;
       return e;
     case "ellipse": {
       if (name === "center") return { ...e, center: p };
       if (!name.startsWith("quad:")) return e;
       const k = +name.slice(5);
+      if (!Number.isInteger(k) || k < 0 || k > 3) return e;
       const axis = rotate({ x: 1, y: 0 }, e.rotation);
       const v = sub(p, e.center);
       if (k % 2 === 0) {
