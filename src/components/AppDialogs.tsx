@@ -1,6 +1,7 @@
 // Text prompt, yes/no and message boxes, in the app's own style (see state/dialogs.ts).
 import { useEffect, useState } from "react";
 import { settle, useDialogStore, type DialogRequest } from "../state/dialogs";
+import { DxfImportDialog } from "./DxfImportDialog";
 
 /** Decide what a global key does in a dialog: "ok" for Enter (not on a focused button or in the prompt field), else null. */
 export function shouldHandleDialogKey(key: string, kind: string, targetTag?: string): "ok" | null {
@@ -10,7 +11,7 @@ export function shouldHandleDialogKey(key: string, kind: string, targetTag?: str
   return "ok";
 }
 
-function Box({ req }: { req: DialogRequest }) {
+function Box({ req }: { req: Exclude<DialogRequest, { kind: "dxfUnits" }> }) {
   const [text, setText] = useState(req.kind === "prompt" ? req.initial : "");
   const cancel = () => settle(req.id, req.kind === "prompt" ? null : false);
   const ok = () => settle(req.id, req.kind === "prompt" ? text : true);
@@ -75,5 +76,7 @@ function Box({ req }: { req: DialogRequest }) {
 
 export function AppDialogs() {
   const req = useDialogStore((s) => s.queue[0]);
-  return req ? <Box key={req.id} req={req} /> : null;
+  if (!req) return null;
+  if (req.kind === "dxfUnits") return <DxfImportDialog key={req.id} req={req} />;
+  return <Box key={req.id} req={req} />;
 }
