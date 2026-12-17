@@ -3,6 +3,7 @@ import type { Entity, StyleRef } from "../kernel/types";
 
 export interface MatchFlags {
   pen: boolean;
+  color?: boolean;
   dash: boolean;
   endings: boolean;
   fill: boolean;
@@ -27,6 +28,7 @@ export function applyMatch(src: Entity, target: Entity, flags: MatchFlags): Enti
     changed = true;
   };
   if (flags.pen) take("penWeight");
+  if (flags.color) take("color");
   if (flags.dash) take("dash");
   if (flags.endings) {
     take("startEnding");

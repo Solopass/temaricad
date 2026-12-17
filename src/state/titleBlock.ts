@@ -57,5 +57,6 @@ export function titleBlockLocal(doc: CadDocument): TitleMark {
 
 export function setTitleBlock(next: TitleBlock) {
   const { doc, commit } = useDocumentStore.getState();
+  if (JSON.stringify(titleBlockOf(doc)) === JSON.stringify(next)) return;
   commit({ label: "Title Block", ops: [{ op: "docProps", before: { titleBlock: doc.titleBlock }, after: { titleBlock: next } }] });
 }
