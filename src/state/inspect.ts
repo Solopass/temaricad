@@ -10,6 +10,10 @@ import { entityAreaAndPerimeter } from "../kernel/regionOps";
 import { angleOf, dist } from "../kernel/vec";
 import type { DialogField } from "../components/Dialog";
 import { replacePatch } from "./ops";
+
+/** Get Info shows angles to 4 decimal degrees, so an untouched angle comes back up to ~9e-7 rad off. */
+const ANG_TOL = 2e-6;
+
 import { canSelect, editableSelected } from "./selection";
 import { useDocumentStore } from "./useDocumentStore";
 
@@ -130,7 +134,7 @@ export function describeSelection(): InfoSpec | null {
         ],
         apply: (v) => {
           if (!(v.r > 0)) return;
-          const anglesSame = Math.abs(v.s - e.start) < 1e-9 && Math.abs(v.en - e.end) < 1e-9;
+          const anglesSame = Math.abs(v.s - e.start) < ANG_TOL && Math.abs(v.en - e.end) < ANG_TOL;
           if (anglesSame) {
             const k = v.r / e.r;
             const T = multiply(translation(v.x - e.center.x, v.y - e.center.y), scaleAbout(e.center, k));
@@ -156,7 +160,7 @@ export function describeSelection(): InfoSpec | null {
         ],
         apply: (v) => {
           if (!(v.w > 0) || !(v.h > 0) || v.c < 0) return;
-          const moved = Math.abs(v.w - e.width) < 1e-6 && Math.abs(v.h - e.height) < 1e-6 && Math.abs(v.a - e.rotation) < 1e-9 && Math.abs(v.c - e.cornerRadius) < 1e-6;
+          const moved = Math.abs(v.w - e.width) < 1e-6 && Math.abs(v.h - e.height) < 1e-6 && Math.abs(v.a - e.rotation) < ANG_TOL && Math.abs(v.c - e.cornerRadius) < 1e-6;
           if (moved) {
             const d = { x: v.x - e.center.x, y: v.y - e.center.y };
             commitOne(e, translateEntity(e, d), translation(d.x, d.y));
@@ -180,7 +184,7 @@ export function describeSelection(): InfoSpec | null {
         ],
         apply: (v) => {
           if (!(v.rx > 0) || !(v.ry > 0)) return;
-          const moved = Math.abs(v.rx - e.rx) < 1e-6 && Math.abs(v.ry - e.ry) < 1e-6 && Math.abs(v.a - e.rotation) < 1e-9;
+          const moved = Math.abs(v.rx - e.rx) < 1e-6 && Math.abs(v.ry - e.ry) < 1e-6 && Math.abs(v.a - e.rotation) < ANG_TOL;
           if (moved) {
             const d = { x: v.x - e.center.x, y: v.y - e.center.y };
             commitOne(e, translateEntity(e, d), translation(d.x, d.y));
@@ -200,7 +204,7 @@ export function describeSelection(): InfoSpec | null {
         ],
         apply: (v) => {
           if (!(v.h > 0)) return;
-          const moved = Math.abs(v.h - e.height) < 1e-9 && Math.abs(v.a - e.rotation) < 1e-9;
+          const moved = Math.abs(v.h - e.height) < 1e-9 && Math.abs(v.a - e.rotation) < ANG_TOL;
           if (moved) {
             const d = { x: v.x - e.position.x, y: v.y - e.position.y };
             commitOne(e, translateEntity(e, d), translation(d.x, d.y));

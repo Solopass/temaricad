@@ -1,11 +1,11 @@
 // Symbols: make, explode, place, import/export, and the built-in starter set.
 import { entityOk as deepEntityOk } from "../io/nativeJson";
 import type { CadDocument, Entity, Id, SymbolDef, WallEntity } from "../kernel/types";
-import { entityBBox, symbolTransform, toPrims, unionBox, flattenPrim, type PrimContext } from "../kernel/prims";
+import { bandOffsets, entityBBox, symbolTransform, toPrims, unionBox, flattenPrim, type PrimContext } from "../kernel/prims";
 import { similarityOf, transformEntity, uprightText } from "../kernel/edit";
 import { apply, multiply, type Transform2D } from "../kernel/transform";
 import { fitOpening, wallParam } from "../kernel/wallSolver";
-import { type Vec2, cross, dist, normAngle, sub } from "../kernel/vec";
+import { type Vec2, add, dist, dot, normAngle, perp, scale, sub } from "../kernel/vec";
 import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 
 export { BUILTIN_SYMBOLS };
@@ -263,9 +263,10 @@ export function placeSymbolPatch(doc: CadDocument, id: Id, p: Vec2, scaleK: numb
     const along = wallParam(wall, p);
     const at = fitOpening(wall, along, width);
     if (at === null) return null;
-    const d = sub(wall.b, wall.a);
-    // Swing toward the side that was clicked; hinge at the nearer end of the wall.
-    const swingFlip = cross(d, sub(p, wall.a)) < 0;
+    // Swing toward the side that was clicked, judged from the centre of the wall's band (as the swing grip does); hinge at the nearer end of the wall.
+    const [o1, o2] = bandOffsets(wall.thickness, wall.justify);
+    const n = perp(scale(sub(wall.b, wall.a), 1 / (len || 1)));
+    const swingFlip = len > 1e-9 && dot(sub(p, add(wall.a, scale(n, (o1 + o2) / 2))), n) < 0;
     const hingeFlip = along > len / 2;
     const after: WallEntity = { ...wall, openings: [...(wall.openings ?? []), { id: newId("op"), at, width, symbolId: id, hingeFlip, swingFlip }] };
     ops.push({ op: "replace", before: wall, after });
