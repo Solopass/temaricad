@@ -299,17 +299,6 @@ function drawEndings(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext) 
       ctx.stroke();
     }
   }
-  if (e.locked) {
-    const b = entityBBox(e, dc.symbols);
-    if (!b) return;
-    const c = worldToScreen(dc.cam, { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(c.x - 3, c.y - 4, 6, 5);
-    ctx.beginPath();
-    ctx.arc(c.x, c.y - 4, 2, Math.PI, 0);
-    ctx.stroke();
-  }
 }
 
 export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<Entity>, dc: DrawContext) {
@@ -323,7 +312,7 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
     if (e.kind === "symbol") fillSymbol(ctx, e, dc);
     strokeEntity(ctx, e, dc);
     drawEndings(ctx, e, dc);
-    if (e.locked && !e.style?.startEnding && !e.style?.endEnding) {
+    if (e.locked) {
       const b = entityBBox(e, dc.symbols);
       if (b) {
         const c = worldToScreen(dc.cam, { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });

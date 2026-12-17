@@ -182,7 +182,12 @@ register({
     const areaH = (landscape ? paper.w : paper.h) - 2 * margin - 6;
     const fitScale = Math.max((ext.maxX - ext.minX) / Math.max(areaW, 1), (ext.maxY - ext.minY) / Math.max(areaH, 1), 1e-6);
     const dl = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? fitScale : scale)));
-    const r = plotPdf(dl, { paper, landscape, fit, scale, monochrome: a.monochrome === true, title: "drawing", ...(titleBlock ? { titleBlock } : {}) });
+    let r: ReturnType<typeof plotPdf>;
+    try {
+      r = plotPdf(dl, { paper, landscape, fit, scale, monochrome: a.monochrome === true, title: "drawing", ...(titleBlock ? { titleBlock } : {}) });
+    } catch (e) {
+      throw new CommandError("bad_args", (e as Error).message);
+    }
     // pdfWriter emits 7-bit ASCII, so the string is already a binary string for btoa.
     const bytes = Uint8Array.from(r.pdf, (c) => c.charCodeAt(0));
     return { format: "pdf", pages: r.pages, scale: r.scale, bytes: bytes.length, base64: btoa(r.pdf) };
@@ -262,8 +267,8 @@ register({
       let n = prev.length + 1;
       while (prev.some((x) => x.name === `Layout ${n}`)) n++;
       name = `Layout ${n}`;
-    } else name = String(a.name);
-    if (!name.trim()) throw new CommandError("bad_args", '"name" must not be empty.', { argument: "name" });
+    } else name = String(a.name).trim();
+    if (!name) throw new CommandError("bad_args", '"name" must not be empty.', { argument: "name" });
     if (prev.some((l) => l.name === name)) throw new CommandError("bad_args", `A layout named "${name}" already exists.`, { name });
     const ext = plotExtent(s);
     const c = a.center !== undefined ? pointArg(a.center, s.doc.units, "center") : ext ? { x: (ext.minX + ext.maxX) / 2, y: (ext.minY + ext.maxY) / 2 } : { x: 0, y: 0 };

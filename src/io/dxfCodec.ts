@@ -854,13 +854,15 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
     else if (type === 2) {
       const [cx, cy, r] = [vals.get(10) ?? 0, vals.get(20) ?? 0, vals.get(40) ?? 0];
       const a0 = ((vals.get(50) ?? 0) * Math.PI) / 180;
-      let a1 = ((vals.get(51) ?? 0) * Math.PI) / 180;
+      const a1 = ((vals.get(51) ?? 0) * Math.PI) / 180;
       const ccw = (vals.get(73) ?? 1) !== 0;
-      if (ccw) while (a1 <= a0) a1 += TAU;
-      else while (a1 >= a0) a1 -= TAU;
+      if (![cx, cy, r, a0, a1].every(Number.isFinite) || !(r > 0)) continue;
+      let sweep = (((ccw ? a1 - a0 : a0 - a1) % TAU) + TAU) % TAU;
+      if (sweep <= 1e-12) sweep = TAU;
+      const delta = ccw ? sweep : -sweep;
       const steps = 12;
       for (let s = 0; s < steps; s++) {
-        const a = a0 + ((a1 - a0) * s) / steps;
+        const a = a0 + (delta * s) / steps;
         pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
       }
     } else if (type === 3) {
