@@ -34,6 +34,8 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
   const flushTitle = useRef<(() => void) | null>(null);
   const activeScale = useDocumentStore((s) => s.doc.layers.find((l) => l.id === s.doc.activeLayerId)?.scale ?? 1);
   const layoutName = useDocumentStore((s) => activeLayout(s.doc)?.name ?? "");
+  // Sheet count depends on the drawing's extents, so recompute when it changes (tcad --live, autosave reload).
+  const docVersion = useDocumentStore((s) => s.version);
   const [o, setO] = useState(() => {
     const def = { paper: "letter", landscape: true, scale: activeScale, fit: false, monochrome: false, penByColor: false };
     try {
@@ -54,6 +56,8 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
   const paper = PAPER_SIZES.find((p) => p.id === o.paper) ?? PAPER_SIZES[0];
   const opts = { ...o, paper };
   const info = useMemo(() => {
+    // A layout plots as its own single sheet: the model-tiling layout is not used.
+    if (layoutName) return { pages: 1, scale: o.scale, error: "" };
     try {
       const L = plotLayout(opts);
       const pages = L.cols * L.rows;
@@ -61,7 +65,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
     } catch (e) {
       return { pages: 0, scale: o.scale, error: (e as Error).message || "The plot layout could not be computed." };
     }
-  }, [o.paper, o.landscape, o.scale, o.fit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [o.paper, o.landscape, o.scale, o.fit, layoutName, docVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-20" onPointerDown={onClose}>
@@ -75,7 +79,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
           {layoutName && <p className="text-[11px]">Plotting {layoutName} as one sheet. Each viewport keeps its own scale, and the title block is included. The picture on the left is the model sheet.</p>}
           <label className="flex items-center justify-between">
             Paper
-            <select className="mac-field w-[200px]" value={o.paper} onChange={(e) => set({ paper: e.target.value })}>
+            <select className="mac-field w-[200px]" disabled={!!layoutName} value={o.paper} onChange={(e) => set({ paper: e.target.value })}>
               {PAPER_SIZES.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label}
@@ -85,7 +89,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
           </label>
           <label className="flex items-center justify-between">
             Orientation
-            <select className="mac-field w-[200px]" value={o.landscape ? "l" : "p"} onChange={(e) => set({ landscape: e.target.value === "l" })}>
+            <select className="mac-field w-[200px]" disabled={!!layoutName} value={o.landscape ? "l" : "p"} onChange={(e) => set({ landscape: e.target.value === "l" })}>
               <option value="p">Portrait</option>
               <option value="l">Landscape</option>
             </select>
@@ -94,6 +98,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
             Scale
             <select
               className="mac-field w-[200px]"
+              disabled={!!layoutName}
               value={o.fit ? "fit" : String(o.scale)}
               onChange={(e) => (e.target.value === "fit" ? set({ fit: true }) : set({ fit: false, scale: +e.target.value }))}
             >

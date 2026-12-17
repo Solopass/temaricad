@@ -292,6 +292,8 @@ export function offsetEntity(e: Entity, d: number, side: Vec2, newId: () => Id):
       const local = rotate(sub(side, e.center), -e.rotation);
       const inside = (local.x * local.x) / (e.rx * e.rx) + (local.y * local.y) / (e.ry * e.ry) < 1;
       const sg = inside ? -1 : 1;
+      // Offsetting inward past the smaller semi-axis folds the curve over itself.
+      if (sg < 0 && d >= Math.min(e.rx, e.ry) - 1e-9) return null;
       const pts: Vec2[] = [];
       for (let i = 0; i <= steps; i++) {
         const u = start + (sweep * i) / steps;
@@ -384,10 +386,10 @@ function offsetPath(path: Path, o: number): PathSeg[] | null {
   for (let i = 0; i + 1 < off.length; i++) join(off[i], off[i + 1]);
   if (path.closed && off.length > 1) join(off[off.length - 1], off[0]);
 
-  const out: PathSeg[] = [];
+  const kept: PathSeg[] = [];
   for (let i = 0; i < off.length; i++) {
     const q = off[i];
-    if (q.kind === "seg") out.push({ prim: { t: "seg", a: q.a, b: q.b }, reversed: false });
+    if (q.kind === "seg") kept.push({ prim: { t: "seg", a: q.a, b: q.b }, reversed: false });
     else {
       const aa = angleOf(sub(q.a, q.c!));
       const ab = angleOf(sub(q.b, q.c!));
@@ -396,12 +398,20 @@ function offsetPath(path: Path, o: number): PathSeg[] | null {
       const ok = q.origSweep! >= TAU - 1e-9 || (sweep > 1e-9 && Math.abs(sweep - q.origSweep!) < Math.PI);
       if (ok) {
         const prim: ArcPrim = { t: "arc", c: q.c!, r: q.r!, start: normAngle(q.reversed ? ab : aa), sweep: sweep || TAU };
-        out.push({ prim, reversed: !!q.reversed });
+        kept.push({ prim, reversed: !!q.reversed });
       }
     }
-    // Parallel neighbours that could not be joined get a short connector.
-    const next = off[i + 1] ?? (path.closed ? off[0] : undefined);
-    if (next && dist(q.b, next.a) > 1e-9) out.push({ prim: { t: "seg", a: q.b, b: next.a }, reversed: false });
+  }
+  // Bridge gaps only between segments that were actually kept (a collapsed arc's endpoints are not emitted).
+  const out: PathSeg[] = [];
+  for (let i = 0; i < kept.length; i++) {
+    const q = kept[i];
+    out.push(q);
+    const next = kept[i + 1] ?? (path.closed && kept.length > 1 ? kept[0] : undefined);
+    if (!next) continue;
+    const qb = endOf(q);
+    const na = startOf(next);
+    if (dist(qb, na) > 1e-9) out.push({ prim: { t: "seg", a: qb, b: na }, reversed: false });
   }
   return out;
 }
@@ -535,7 +545,9 @@ export function chamfer(e1: Entity, pick1: Vec2, e2: Entity, pick2: Vec2, spec: 
   const u2 = towardPick(e2, X, pick2);
   const P1 = add(X, scale(u1, spec.d1));
   let P2: Vec2;
-  if ("angle" in spec) {
+  if ("angle" in spec && spec.d1 <= 1e-12) {
+    P2 = X; // zero first distance: sharp corner, like { d1: 0, d2: 0 }
+  } else if ("angle" in spec) {
     const sgn = cross(scale(u1, -1), u2) >= 0 ? 1 : -1;
     const dir = rotate(scale(u1, -1), sgn * spec.angle);
     const hit = lineLine(P1, dir, X, u2);

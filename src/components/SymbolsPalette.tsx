@@ -18,7 +18,8 @@ function Preview({ def, symbols }: { def: SymbolDef; symbols: Map<string, Symbol
     const dpr = window.devicePixelRatio || 1;
     c.width = 40 * dpr;
     c.height = 40 * dpr;
-    const ctx = c.getContext("2d")!;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, 40, 40);
     const prims = def.entities.flatMap((e) => toPrims(e, { symbols }));
@@ -32,7 +33,8 @@ function Preview({ def, symbols }: { def: SymbolDef; symbols: Map<string, Symbol
       maxY = Math.max(maxY, b.maxY);
     }
     if (!Number.isFinite(minX)) return;
-    const zoom = 32 / Math.max(maxX - minX, maxY - minY, 1e-9);
+    const span = Math.max(maxX - minX, maxY - minY);
+    const zoom = span > 1e-6 ? 32 / span : 1;
     const cam = { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, zoom, width: 40, height: 40 };
     ctx.strokeStyle = "#000";
     ctx.lineWidth = 1;
