@@ -19,6 +19,11 @@ export function pngWidth(v: unknown): number {
   return w;
 }
 
+/** Load resvg and check `background` on a 1×1 probe, so a PNG request can fail before any work is done. */
+export function checkRasterizer(background: string): void {
+  rasterize('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', 1, background);
+}
+
 export function rasterize(svg: string, width: number, background: string): PngResult {
   let Resvg: typeof import("@resvg/resvg-js").Resvg;
   try {

@@ -14,7 +14,7 @@ import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJ
 import { Session, newDocument } from "../api/session";
 import { describeCommands, execute, getCommand, type Changed, type Envelope } from "../api/commands";
 import "../api/commands/png"; // CLI only: needs the native rasteriser
-import { pngWidth, rasterize } from "../api/rasterize";
+import { checkRasterizer, pngWidth, rasterize } from "../api/rasterize";
 import { readJournal, removeJournal, writeJournal } from "./journal";
 import { CommandError } from "../api/registry";
 
@@ -252,6 +252,9 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     return render({ ok: true, command: "new", data: { file, units: session.doc.units, standard: session.doc.standard }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
   }
 
+  // A read-only command writes nothing, so --save-as would report a file that was never written.
+  if (p.reserved["save-as"] !== undefined && name !== "batch" && getCommand(resolveName(name))?.mutates === false) return fail(name, "bad_args", "--save-as is only valid for commands that modify the drawing.", 2);
+
   let session: Session;
   let warnings: string[];
   try {
@@ -345,6 +348,8 @@ function livePng(args: Record<string, unknown>) {
   const w = pngWidth(width);
   if (background !== undefined && typeof background !== "string") throw new CommandError("bad_args", '"background" must be a string.', { argument: "background" });
   const bg = background ?? "#ffffff";
+  // Fail before the app runs anything: in a batch, earlier steps would already be committed in the live drawing.
+  checkRasterizer(bg);
   return { svgArgs: { ...svgArgs, background: "none" }, raster: (svg: string) => rasterize(svg, w, bg) };
 }
 

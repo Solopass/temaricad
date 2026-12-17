@@ -149,6 +149,16 @@ export function entityOk(e: Entity): boolean {
     case "wall":
       def("justify", "center");
       if (e.openings !== undefined && !(Array.isArray(e.openings) && e.openings.every((o) => !!o && typeof o.id === "string" && o.id.length > 0 && !o.id.includes(":") && isNum(o.at) && isPos(o.width) && (o.symbolId === undefined || (typeof o.symbolId === "string" && o.symbolId.length > 0))))) delete any.openings;
+      else if (e.openings) {
+        // Opening ids must be unique on a wall (grips edit by id): a repeated one gets a fresh suffix.
+        const seen = new Set<string>();
+        e.openings = e.openings.map((o) => {
+          let id = o.id;
+          for (let k = 2; seen.has(id); k++) id = `${o.id}_${k}`;
+          seen.add(id);
+          return id === o.id ? o : { ...o, id };
+        });
+      }
       if (any.assembly !== undefined) {
         const a = any.assembly as { name?: unknown; layers?: unknown } | null;
         const ok = !!a && typeof a === "object" && Array.isArray(a.layers) && a.layers.length > 0 && a.layers.every((l) => l && typeof l.name === "string" && isPos(l.thickness) && (l.fill === undefined || typeof l.fill === "string"));

@@ -1,11 +1,12 @@
 // Commands that create geometry. Lengths are mm numbers or unit text; angles are degrees.
-import type { Entity, Id, StyleRef } from "../../kernel/types";
+import type { Entity, Id, StyleRef, SymbolDef } from "../../kernel/types";
 import { regularPolygon } from "../../kernel/construct";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { entityBBox, isUnbounded } from "../../kernel/prims";
 import { patternById } from "../../kernel/hatch";
 import { findEnclosedRegionWithHoles } from "../../kernel/regionOps";
-import { addPatch } from "../../state/ops";
+import { addPatch, type Op } from "../../state/ops";
+import { ensureSymbolOps } from "../../state/symbols";
 import { CommandError, angleArg, assertLayerWritable, lengthArg, lengthOut, pointArg, register, type Command } from "../registry";
 import { newId, type SessionLike } from "../session";
 import { tagsArg } from "./tags";
@@ -265,7 +266,18 @@ register({
     }
     if (b && ![b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite)) b = null;
     if (!b && !guideOk) throw new CommandError("bad_args", `Not a valid "${String(raw.kind)}" entity: it has no usable geometry.`, { kind: raw.kind });
-    session.commit(addPatch(session.doc, "Add Entity", [entity]));
+    // Built-in symbols the entity uses are copied into the drawing, as placing one in the app does (DXF export only writes doc.symbols).
+    const refs = entity.kind === "symbol" ? [entity.symbolId] : entity.kind === "wall" ? (entity.openings ?? []).flatMap((o) => (o.symbolId ? [o.symbolId] : [])) : [];
+    const working = { ...session.doc, symbols: [...session.doc.symbols] };
+    const symOps: Op[] = [];
+    for (const r of refs)
+      for (const o of ensureSymbolOps(working, r)) {
+        const sd = o as Extract<Op, { op: "symbolDef" }>;
+        symOps.push({ ...sd, index: working.symbols.length });
+        working.symbols.push(sd.after as SymbolDef);
+      }
+    const add = addPatch(session.doc, "Add Entity", [entity]);
+    session.commit(symOps.length ? { ...add, ops: [...symOps, ...add.ops] } : add);
     if (!b) return { created: [id], entities: [{ id, kind: entity.kind }] };
     return { created: [id], entities: [{ id, kind: entity.kind, bbox: [b.minX, b.minY, b.maxX, b.maxY] }], width: lengthOut(b.maxX - b.minX, session.doc.units) };
   },

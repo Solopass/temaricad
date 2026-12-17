@@ -340,7 +340,11 @@ export function breakForCrossing(target: WallEntity, cutter: WallEntity): WallEn
   if (!onCutter || !onTarget) return null;
   const width = Math.max(cutter.thickness, 1);
   if ((target.openings ?? []).some((o) => Math.abs(o.at - along) < (o.width + width) / 2)) return target;
-  const id = `op${Math.abs(Math.round(along * 1000)).toString(36)}`;
+  // An opening moved by its grip keeps its id, so the one for this spot may already be taken.
+  const used = new Set((target.openings ?? []).map((o) => o.id));
+  const base = `op${Math.abs(Math.round(along * 1000)).toString(36)}`;
+  let id = base;
+  for (let k = 2; used.has(id); k++) id = `${base}_${k}`;
   return { ...target, openings: [...(target.openings ?? []), { id, at: along, width }] };
 }
 

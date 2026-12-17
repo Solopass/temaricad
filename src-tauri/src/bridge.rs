@@ -407,18 +407,29 @@ pub fn listen(bridge: Arc<Bridge>, send: Arc<dyn Fn(Value) -> Result<(), String>
 pub fn write_info(dir: &Path, port: u16, token: &str) -> std::io::Result<PathBuf> {
   std::fs::create_dir_all(dir)?;
   let path = dir.join(BRIDGE_FILE);
-  let mut opts = std::fs::OpenOptions::new();
-  opts.write(true).create(true).truncate(true);
-  #[cfg(unix)]
-  std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-  let mut f = opts.open(&path)?;
-  // `mode` only applies when the file is created; tighten a pre-existing file too.
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+  // Written whole to a private temp file and renamed in, so `tcad --live` never reads a half-written file.
+  let tmp = dir.join(format!("{BRIDGE_FILE}.{}.tmp", std::process::id()));
+  let write = || -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(&tmp)?;
+    // `mode` only applies when the file is created; tighten a stale temp file too.
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    f.write_all(json!({ "url": format!("http://127.0.0.1:{port}"), "token": token, "pid": std::process::id() }).to_string().as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, &path)
+  };
+  if let Err(e) = write() {
+    let _ = std::fs::remove_file(&tmp);
+    return Err(e);
   }
-  f.write_all(json!({ "url": format!("http://127.0.0.1:{port}"), "token": token, "pid": std::process::id() }).to_string().as_bytes())?;
   Ok(path)
 }
 
@@ -665,7 +676,11 @@ mod tests {
     std::fs::write(dir.join(BRIDGE_FILE), "old").unwrap();
     std::fs::set_permissions(dir.join(BRIDGE_FILE), std::fs::Permissions::from_mode(0o644)).unwrap();
     let path = write_info(&dir, 1234, "tok").unwrap();
-    assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    // Written via a temp file and renamed in: the old contents are gone and no temp file is left.
+    assert!(std::fs::read_to_string(&path).unwrap().contains("\"tok\""));
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+    assert!(left.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
   }
 

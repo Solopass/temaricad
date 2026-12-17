@@ -6,7 +6,7 @@
 // rides Vite's own websocket (custom events). `tauri dev` loads this same dev
 // server, so the desktop app is covered too.
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
@@ -131,11 +131,19 @@ export function tcadBridge(opts: { relay?: Relay } = {}): Plugin {
         const addr = server.httpServer?.address();
         if (!addr || typeof addr === "string") return;
         const info: BridgeInfo = { url: `http://127.0.0.1:${addr.port}`, token, pid: process.pid };
-        writeFileSync(file, JSON.stringify(info), { mode: 0o600 });
-        // `mode` only applies when the file is created: tighten one left behind with looser permissions.
+        // Written whole to a private temp file and renamed in, so `tcad --live` never reads a half-written file.
+        const tmp = `${file}.${process.pid}.tmp`;
         try {
-          chmodSync(file, 0o600);
-        } catch {}
+          writeFileSync(tmp, JSON.stringify(info), { mode: 0o600 });
+          // `mode` only applies when the file is created: tighten a stale temp file with looser permissions.
+          try {
+            chmodSync(tmp, 0o600);
+          } catch {}
+          renameSync(tmp, file);
+        } catch (e) {
+          rmSync(tmp, { force: true });
+          throw e;
+        }
       };
       if (server.httpServer?.listening) write();
       else server.httpServer?.once("listening", write);
