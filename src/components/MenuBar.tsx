@@ -6,7 +6,7 @@ import { useToolStore } from "../state/useToolStore";
 import { viewportRef } from "../canvas/controller";
 import { Dialog, type DialogField } from "./Dialog";
 import { PlotDialog } from "./PlotDialog";
-import { exportDxfFile, exportPngFile, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
+import { exportDxfFile, exportPngFile, importDxfIntoDrawing, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
 import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
 import { explodeSelection, makeSymbol } from "../state/symbols";
@@ -181,6 +181,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
         { label: "Save", shortcut: sc("file.save"), run: () => void saveDrawing() },
         { label: "Save As…", shortcut: sc("file.saveAs"), run: () => void saveDrawingAs() },
         "-",
+        { label: "Import DXF into Drawing…", run: () => void importDxfIntoDrawing() },
         { label: "Export DXF…", shortcut: sc("file.dxf"), run: () => void exportDxfFile() },
         { label: "Export PNG…", shortcut: sc("file.png"), run: () => void exportPngFile() },
         { label: "Plot (PDF / SVG)…", shortcut: sc("file.plot"), run: () => setPlotOpen(true) },

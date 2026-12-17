@@ -1,7 +1,9 @@
 // File menu commands: New, Open, Save, Save As, DXF import/export, plotting.
 import { useDocumentStore, newDocument } from "./useDocumentStore";
 import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
-import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
+import { decodeDxf, exportDxf, importDxf, type DxfImportResult } from "../io/dxfCodec";
+import { askDxfUnits } from "./dialogs";
+import { mergeDxfPatch } from "./dxfMerge";
 import { buildDisplayList } from "../io/plot";
 import { exportSvg, type PlotStyle } from "../io/svgExporter";
 import { layoutDisplayList } from "../io/layoutPlot";
@@ -78,13 +80,47 @@ export async function reopenRecent(name: string, text: string): Promise<boolean>
   }
 }
 
+/**
+ * Parse a DXF for the UI. A file that doesn't state its units asks first (units and drawing scale), then reads again with the answer.
+ * Null when the user cancels.
+ */
+async function readDxf(name: string, text: string): Promise<DxfImportResult | null> {
+  const r = importDxf(text);
+  if (r.unitsDetected) return r;
+  const choice = await askDxfUnits(name, r.measurement === 0 ? "inches" : "mm");
+  return choice ? importDxf(text, choice) : null;
+}
+
+/** File > Import DXF into Drawing…: add a DXF's layers, blocks and objects to the open drawing, as one undo step. */
+export async function importDxfIntoDrawing() {
+  try {
+    const f = await openFile([DXF, { name: "All files", extensions: ["*"] }]);
+    if (!f) return;
+    const r = await readDxf(f.name, decodeDxf(f.bytes));
+    if (!r) return;
+    const m = mergeDxfPatch(store().doc, r.doc, stem(f.name));
+    if (!m.entities && !m.symbols) {
+      postNotice(`Nothing to import from ${f.name}.${r.warnings.length ? ` ${r.warnings.join(" ")}` : ""}`, "error");
+      return;
+    }
+    store().commit(m.patch);
+    store().setSelection(m.patch.ops.flatMap((o) => (o.op === "add" ? [o.entity.id] : [])));
+    host().emit("fit");
+    const warn = r.warnings.length ? ` ${r.warnings.join(" ")}` : "";
+    postNotice(`Imported ${m.entities} object(s), ${m.layers} layer(s) and ${m.symbols} block(s) from ${f.name}.${warn}`, r.warnings.length ? "error" : "info");
+  } catch (e) {
+    postNotice((e as Error).message, "error");
+  }
+}
+
 export async function openDrawing() {
   if (!(await confirmDiscard("open another drawing"))) return;
   try {
     const f = await openFile([DRAWING, DXF, { name: "All files", extensions: ["*"] }]);
     if (!f) return;
     if (/\.dxf$/i.test(f.name)) {
-      const r = importDxf(decodeDxf(f.bytes));
+      const r = await readDxf(f.name, decodeDxf(f.bytes));
+      if (!r) return;
       // An imported DXF is a new, unsaved drawing.
       store().load(r.doc, { name: `${stem(f.name)}.${FILE_EXT}`, path: null, dirty: true });
       docHandle = null;

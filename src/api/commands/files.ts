@@ -1,6 +1,7 @@
 // Whole-drawing commands: undo history and file formats. Export commands return
 // their file as `content` (text) so any front end can write it where it likes.
-import { exportDxf, importDxf } from "../../io/dxfCodec";
+import { DxfFormatError, exportDxf, importDxf } from "../../io/dxfCodec";
+import { mergeDxfPatch } from "../../state/dxfMerge";
 import { layoutDisplayList } from "../../io/layoutPlot";
 import { PAPER_SIZES, buildDisplayList, type DisplayList } from "../../io/plot";
 import { plotPaper, plotPdf } from "../../io/pdfPlotter";
@@ -190,14 +191,35 @@ register({
 
 register({
   name: "import.dxf",
-  summary: "Replace the drawing with the contents of a DXF (text in `text`). Not undoable.",
+  summary:
+    "Import a DXF (text in `text`). By default it replaces the drawing (not undoable). With merge: true it adds the DXF's layers (named `<prefix> / <layer>`), blocks and objects to the drawing as one undoable step. `units` and `scale` (model mm per paper mm) apply when the file doesn't state its units.",
   mutates: true,
-  args: { type: "object", properties: { text: { type: "string" }, units: { type: "string" } }, required: ["text"], additionalProperties: false },
+  args: {
+    type: "object",
+    properties: { text: { type: "string" }, units: { type: "string" }, scale: { type: "number", exclusiveMinimum: 0 }, merge: { type: "boolean" }, prefix: { type: "string", description: "Layer-name prefix when merging. Default \"DXF\"." } },
+    required: ["text"],
+    additionalProperties: false,
+  },
   run(s, a) {
     if (a.units !== undefined && !["architectural", "engineering", "inches", "feet", "mm", "cm", "m"].includes(String(a.units))) throw new CommandError("bad_args", `Unknown units "${String(a.units)}".`, { argument: "units" });
-    const r = importDxf(String(a.text), a.units ? { units: a.units as CadDocument["units"] } : {});
+    if (a.scale !== undefined && !(typeof a.scale === "number" && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a number above zero.', { argument: "scale" });
+    if (a.merge !== undefined && typeof a.merge !== "boolean") throw new CommandError("bad_args", '"merge" must be true or false.', { argument: "merge" });
+    if (a.prefix !== undefined && typeof a.prefix !== "string") throw new CommandError("bad_args", '"prefix" must be text.', { argument: "prefix" });
+    let r: ReturnType<typeof importDxf>;
+    try {
+      r = importDxf(String(a.text), { ...(a.units ? { units: a.units as CadDocument["units"] } : {}), ...(a.scale !== undefined ? { scale: a.scale as number } : {}) });
+    } catch (e) {
+      if (e instanceof DxfFormatError) throw new CommandError("bad_args", e.message);
+      throw e;
+    }
+    const extra = { unitsDetected: r.unitsDetected, ...(r.measurement !== undefined ? { measurement: r.measurement } : {}) };
+    if (a.merge) {
+      const m = mergeDxfPatch(s.doc, r.doc, a.prefix === undefined ? "DXF" : a.prefix);
+      if (m.patch.ops.length) s.commit(m.patch);
+      return { imported: r.counts, warnings: r.warnings, merged: { layers: m.layers, symbols: m.symbols, entities: m.entities }, entityCount: s.doc.entities.length, ...extra };
+    }
     s.load(r.doc, { dirty: true });
-    return { imported: r.counts, warnings: r.warnings, entityCount: r.doc.entities.length };
+    return { imported: r.counts, warnings: r.warnings, entityCount: r.doc.entities.length, ...extra };
   },
 });
 
