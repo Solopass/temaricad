@@ -105,6 +105,44 @@ describe("editing", () => {
     await expect(run("trim", { id: h, pick: { x: 500, y: 500 } })).rejects.toThrow(/Nothing to trim/);
   });
 
+  describe("subtract never loses anything silently", () => {
+    const bar = { kind: "rect", center: { x: 50, y: 10 }, width: 100, height: 20 };
+    const middle = { kind: "rect", center: { x: 50, y: 10 }, width: 10, height: 40 };
+    const areaOf = async (ids: string[]) => (await run("measure", { ids })).items.reduce((n: number, i: { area: number }) => n + i.area, 0);
+
+    test("a hole in one half, after another cutter split the shape", async () => {
+      const ids = await add([bar, middle, { kind: "circle", center: { x: 20, y: 10 }, r: 4 }]);
+      await expect(run("boolean", { op: "subtract", ids })).rejects.toThrow(/can't make a hole yet/);
+      expect(store().doc.entities.length).toBe(3);
+    });
+
+    test("a split keeps both halves, and each can be cut", async () => {
+      const ids = await add([bar, middle, { kind: "rect", center: { x: 0, y: 0 }, width: 10, height: 10 }]);
+      const r = await run("boolean", { op: "subtract", ids });
+      expect(r.added.length).toBe(2);
+      expect(await areaOf(r.added)).toBeCloseTo(2000 - 200 - 25, 3);
+    });
+
+    test("a huge cutter that trims a sliver", async () => {
+      const ids = await add([bar, { kind: "rect", center: { x: 5097.5, y: 10 }, width: 10000, height: 10000 }]);
+      expect(await areaOf((await run("boolean", { op: "subtract", ids })).added)).toBeCloseTo(1950, 2);
+    });
+
+    test("a cutter inside what is already gone changes nothing; one that misses is refused", async () => {
+      const ids = await add([bar, middle, { kind: "circle", center: { x: 50, y: 10 }, r: 2 }]);
+      // The small circle alone would be a hole, but here its place is already cut away.
+      await expect(run("boolean", { op: "subtract", ids: [ids[0], ids[2]] })).rejects.toThrow(/can't make a hole yet/);
+      const [far] = await add([{ kind: "circle", center: { x: 500, y: 10 }, r: 2 }]);
+      await expect(run("boolean", { op: "subtract", ids: [ids[0], far] })).rejects.toThrow(/doesn't overlap/);
+      expect(await areaOf((await run("boolean", { op: "subtract", ids })).added)).toBeCloseTo(1800, 3);
+    });
+
+    test("removing everything is refused", async () => {
+      const ids = await add([bar, { kind: "rect", center: { x: 50, y: 10 }, width: 300, height: 300 }]);
+      await expect(run("boolean", { op: "subtract", ids })).rejects.toThrow(/whole first shape/);
+    });
+  });
+
   test("boolean union and subtract", async () => {
     const [a, b] = await add([
       { kind: "rect", center: { x: 0, y: 0 }, width: 10, height: 10 },
@@ -122,6 +160,15 @@ describe("editing", () => {
     ]);
     // A hole fully inside is a known kernel gap: the agent gets told what to do instead.
     await expect(run("boolean", { op: "subtract", ids: [c, inner] })).rejects.toThrow(/can't make a hole yet/);
+    // Several cutters, one of them inside: refused as a whole, so no shape disappears silently.
+    const before = store().doc.entities.length;
+    await expect(run("boolean", { op: "subtract", ids: [c, d, inner] })).rejects.toThrow(/can't make a hole yet/);
+    const [h1, h2] = await add([
+      { kind: "circle", center: { x: 98, y: 2 }, r: 1 },
+      { kind: "circle", center: { x: 102, y: -2 }, r: 1 },
+    ]);
+    await expect(run("boolean", { op: "subtract", ids: [c, h1, h2] })).rejects.toThrow(/can't make a hole yet/);
+    expect(store().doc.entities.length).toBe(before + 2);
     const sub = await run("boolean", { op: "subtract", ids: [c, d] });
     expect(sub.added.length).toBe(1);
     expect((await run("measure", { ids: sub.added })).items[0].area).toBeCloseTo(100 - Math.PI * 2, 0);

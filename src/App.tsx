@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { MenuBar } from "./components/MenuBar";
 import { AgentBridgePanel } from "./components/AgentBridgePanel";
+import { AgentPanel } from "./components/AgentPanel";
 import { MethodsBar } from "./components/MethodsBar";
 import { Viewport } from "./components/Viewport";
 import { ToolsPalette } from "./components/ToolsPalette";
@@ -27,9 +28,11 @@ function loadOpen(): PaletteState {
   }
 }
 
-function loadKeys(): boolean {
+const AGENT_OPEN = "temaricad.agentPanel.open";
+
+function loadFlag(key: string): boolean {
   try {
-    return localStorage.getItem(KEYS_OPEN) === "1";
+    return localStorage.getItem(key) === "1";
   } catch {
     return false;
   }
@@ -38,19 +41,28 @@ function loadKeys(): boolean {
 export default function App() {
   useAppLifecycle();
   const [open, setOpenState] = useState<PaletteState>(loadOpen);
-  const [keysOpen, setKeysOpen] = useState(loadKeys);
-  const setKeys = (v: boolean) => {
-    setKeysOpen(v);
+  const [keysOpen, setKeysOpen] = useState(() => loadFlag(KEYS_OPEN));
+  const [agentOpen, setAgentOpen] = useState(() => loadFlag(AGENT_OPEN));
+  const saveFlag = (key: string, v: boolean) => {
     try {
-      localStorage.setItem(KEYS_OPEN, v ? "1" : "0");
+      localStorage.setItem(key, v ? "1" : "0");
     } catch {
       /* storage unavailable */
     }
+  };
+  const setKeys = (v: boolean) => {
+    setKeysOpen(v);
+    saveFlag(KEYS_OPEN, v);
+  };
+  const setAgent = (v: boolean) => {
+    setAgentOpen(v);
+    saveFlag(AGENT_OPEN, v);
   };
   useEffect(() => {
     const onCmd = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       if (id === "window.shortcuts") setKeys(!keysOpen);
+      if (id === "window.agent") setAgent(!agentOpen);
       const palettes: Record<string, PaletteId> = {
         "window.modifiers": "modifiers",
         "window.layers": "layers",
@@ -62,7 +74,7 @@ export default function App() {
     };
     window.addEventListener("temaricad:command", onCmd);
     return () => window.removeEventListener("temaricad:command", onCmd);
-  }, [keysOpen, open]);
+  }, [keysOpen, agentOpen, open]);
   const setOpen = (id: PaletteId, v: boolean) =>
     setOpenState((s) => {
       const next = { ...s, [id]: v };
@@ -75,7 +87,7 @@ export default function App() {
     });
   return (
     <div className="flex h-full flex-col">
-      <MenuBar palettes={open} setPalette={setOpen} keysOpen={keysOpen} />
+      <MenuBar palettes={open} setPalette={setOpen} keysOpen={keysOpen} agentOpen={agentOpen} />
       <MethodsBar />
       <div className="relative min-h-0 flex-1">
         <Viewport />
@@ -85,6 +97,7 @@ export default function App() {
         {open.attributes && <AttributesPalette onClose={() => setOpen("attributes", false)} />}
         {open.symbols && <SymbolsPalette onClose={() => setOpen("symbols", false)} />}
       </div>
+      {agentOpen && <AgentPanel onClose={() => setAgent(false)} />}
       {keysOpen && <ShortcutBar onClose={() => setKeys(false)} />}
       <CoordinatesHUD keysOpen={keysOpen} onToggleKeys={() => setKeys(!keysOpen)} />
       <ContextMenu />

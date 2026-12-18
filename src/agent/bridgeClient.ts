@@ -27,6 +27,8 @@ interface BridgeState {
   calls: number;
   confirm: PendingConfirm | null;
   setEnabled(on: boolean): void;
+  /** The Agent panel needs the bridge for one run. Not remembered, so a crash can't leave it on. */
+  lend(on: boolean): void;
   answer(ok: boolean): void;
 }
 
@@ -57,6 +59,12 @@ export const useAgentBridge = create<BridgeState>((set, get) => ({
     } catch {
       /* storage unavailable */
     }
+    set({ enabled: on });
+    if (on) connect();
+    else disconnect();
+  },
+  lend(on) {
+    if (on === get().enabled || (!on && savedEnabled())) return;
     set({ enabled: on });
     if (on) connect();
     else disconnect();

@@ -161,7 +161,21 @@ A new drawing is started as a **part** (full size) or a **building** (1:48 for f
 ### The agent folder
 The agent can only open, save and export files inside one folder: **Documents\TemariCAD** unless the bridge is started with `TEMARICAD_AGENT_DIR` set to another folder. It can't reach anything outside it, and it can only use `.tcad`, `.dxf`, `.svg`, `.png` and `.pdf` files.
 
-### Turning it on
+### The Agent panel (desktop app)
+**Window > Agent** (`Alt+5`) opens a small terminal under the drawing. Type what you want and press `Enter`; the agent's thinking, its steps and its answer appear as it works. Click a step to see exactly what it did. Drag the top edge to resize the panel.
+
+- Your next message carries on the same conversation. **New Chat** starts over; the drawing stays.
+- **Stop** ends the run. What was already drawn stays, and Undo takes it back step by step.
+- **Think** lets the agent reason before each step. You can follow along, but runs take noticeably longer.
+- **Hide** only hides the panel; a run keeps going. Closing the app stops it.
+
+The app doesn't include an agent: it starts the one you name in `agent.json`, in a folder called `.temaricad` in your user folder:
+
+`{"command": "path/to/program", "args": ["..."], "env": {}}`
+
+The program gets one line of JSON on its input (`prompt`, `think`, `resume`), prints one JSON event per line, and stops when its input closes. The event list is in `src/agent/agentRun.ts`. The web version can't start programs, so there the panel only shows a note.
+
+### Using another agent program
 1. Start the bridge from a terminal in the project folder: `bun bridge/temaricad-mcp.ts`. It is an MCP server, so an MCP client (a local agent loop, or an AI coding tool) usually starts it for you.
 2. In TemariCad choose **Window > Agent Bridge**. A badge in the top-right corner shows **Agent connected** while it is linked; click the badge to turn it off.
 
@@ -178,7 +192,7 @@ The agent can only open, save and export files inside one folder: **Documents\Te
 ### Essential Keys
 - **Tool Letters**: `V` Select, `L` Line, `D` Double Line, `W` Wall, `B` Clean Up, `R` Rect, `C` Circle, `A` Arc, `E` Ellipse, `G` Polygon, `S` Spline, `U` Guide, `M` Dimension, `T` Trim, `X` Extend, `K` Split, `O` Offset, `I` Fillet, `H` Chamfer, `Y` Symbol, `Q` Text, `N` Match, `Z` Boundary Hatch, `J` Measure.
 - **Drawing Control**: `Tab` type in HUD, `Shift` (hold) 45° lock, `Space` (hold) pan, `Enter` or Right-click finish, `Backspace` remove last vertex, `C` close continuous line/wall, `Esc` cancel / return to Select.
-- **View & Window**: `F` Fit Drawing, `Shift+F` Fit Page, `Alt+F` Zoom Selection, `Alt+Left` Previous View, `Alt+G` Grid, `Alt+W` Line Weights, `Ctrl+/` Toggle Shortcut Bar, `Alt+1..4` Toggle Palettes.
+- **View & Window**: `F` Fit Drawing, `Shift+F` Fit Page, `Alt+F` Zoom Selection, `Alt+Left` Previous View, `Alt+G` Grid, `Alt+W` Line Weights, `Ctrl+/` Toggle Shortcut Bar, `Alt+1..4` Toggle Palettes, `Alt+5` Agent Panel.
 
 ### Pro Drafting Tips
 1. **Press-and-drag OR click-click**: Every 2-point tool supports both classic Mac press-drag-release and click-move-click.

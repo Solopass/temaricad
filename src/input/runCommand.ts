@@ -72,6 +72,7 @@ export function runCommand(id: string, host: CommandHost): boolean {
     case "window.layers":
     case "window.attributes":
     case "window.symbols":
+    case "window.agent":
     case "guide.open":
       emit(id);
       return true;

@@ -27,7 +27,7 @@ const server = new Server(
       "Call get_drawing_info first, or new_drawing for a new one (type part or building, units as the user wrote them). Every layer shares the drawing's scale. " +
       "Use few, big calls: give many shapes, walls, symbols or dimensions at once, with colours and fills set as you draw. " +
       "If a result has warnings, fix them. Look with view_drawing before you save or export. " +
-      "Files live in the agent folder (list_files). Deleting, overwriting and discarding unsaved work ask the user.",
+      "Save or export only when the user asks for it. Files live in the agent folder (list_files). Deleting, overwriting and discarding unsaved work ask the user.",
   },
 );
 

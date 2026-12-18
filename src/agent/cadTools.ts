@@ -6,7 +6,7 @@ import { type Vec2, dist } from "../kernel/vec";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
 import { rotateAbout, scaleAbout } from "../kernel/edit";
 import { type EditResult, type TrimMode, chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt } from "../kernel/booleanOps";
-import { booleanPolygons, entityAreaAndPerimeter, entityToRing, type BooleanOp } from "../kernel/regionOps";
+import { booleanPolygons, entityAreaAndPerimeter, entityToRing, pointInRing, ringArea, type BooleanOp } from "../kernel/regionOps";
 import { entityBBox, flattenPrim, primsOf } from "../kernel/prims";
 import { handleAt } from "../kernel/handles";
 import { copyEntities } from "../state/arrange";
@@ -189,6 +189,35 @@ function buildDimension(a: Args, layerId: Id): DimensionEntity {
   return { ...dim, id: newId(), layerId } as DimensionEntity;
 }
 
+const NO_HOLES =
+  "A shape fully inside another: boolean can't make a hole yet. Leave the inner shape drawn on top instead (on a filled plate, give it fill solid and color #ffffff).";
+
+type Ring = { x: number; y: number }[];
+
+/**
+ * Subtract one cutter from every piece. The kernel can't make holes: a cutter inside a piece leaves it whole
+ * or loses the piece, so each result is checked by area and refused rather than changing the drawing silently.
+ */
+function cutAway(pieces: Ring[], cutter: Ring, first: Ring, name: string): Ring[] {
+  const area = (rs: Ring[]) => rs.reduce((n, r) => n + Math.abs(ringArea(r)), 0);
+  const size = area([cutter]);
+  const cut = (piece: Ring): { left: Ring[]; changed: boolean } => {
+    const whole = area([piece]);
+    const tol = Math.min(whole, size) * 1e-6;
+    const left = booleanPolygons([piece], [cutter], "subtract");
+    const removed = whole - area(left);
+    if (removed > size + tol) fail(`${name} can't be cut out. ${NO_HOLES}`);
+    if (removed > tol) return { left, changed: true };
+    if (cutter.every((p) => pointInRing(p, piece))) fail(`${name} lies inside the shape. ${NO_HOLES}`);
+    return { left: [piece], changed: false };
+  };
+  const done = pieces.map(cut);
+  // No effect is fine where an earlier cutter already took that part away, but not for a shape that misses altogether.
+  const touchesFirst = () => cutter.some((p) => pointInRing(p, first)) || cut(first).changed;
+  if (!done.some((d) => d.changed) && !touchesFirst()) fail(`${name} doesn't overlap the first shape, so there is nothing to cut.`);
+  return done.flatMap((d) => d.left);
+}
+
 export const CAD_HANDLERS: Record<string, Handler> = {
   copy_entities(a) {
     onlyKeys(a, ["ids", "dx", "dy", "angleDeg", "scale", "about", "count"], "copy_entities");
@@ -312,11 +341,12 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       return [r!];
     });
     let acc = rings[0];
-    for (let i = 1; i < rings.length && acc.length; i++) acc = booleanPolygons(acc, rings[i], op);
+    for (let i = 1; i < rings.length && acc.length; i++)
+      acc = op === "subtract" ? cutAway(acc, rings[i][0], rings[0][0], `${src[i].id} (${src[i].kind})`) : booleanPolygons(acc, rings[i], op);
     if (!acc.length)
       fail(
         op === "subtract"
-          ? "The subtract came out empty. If the cut shape lies fully inside the first one, boolean can't make a hole yet: just leave the inner shape drawn (a circle inside a plate reads as a hole)."
+          ? "The subtract would remove the whole first shape."
           : `The ${op} is empty (the shapes don't overlap?)`,
       );
     const ops: Op[] = [];

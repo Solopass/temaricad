@@ -112,3 +112,148 @@ body,
   cursor: none;
   touch-action: none;
 }
+
+/* Agent panel: a small terminal under the drawing. */
+.agent-panel {
+  position: relative;
+  z-index: 71; /* above the Allow/Deny box's backdrop, so Stop always works */
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--ink);
+  background: #111;
+  color: #e8e8e8;
+}
+.agent-grip {
+  position: absolute;
+  z-index: 1;
+  inset: -4px 0 auto;
+  height: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.agent-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  background: var(--paper);
+  color: var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-size: 11px;
+}
+.agent-bar label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.agent-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #1a9c3a;
+  animation: agent-pulse 1s ease-in-out infinite alternate;
+}
+@keyframes agent-pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-dot {
+    animation: none;
+  }
+}
+.agent-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 10px;
+  outline: none;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 Consolas, Menlo, monospace;
+}
+.agent-log > * {
+  margin-bottom: 4px;
+}
+.agent-you {
+  color: #fff;
+  font-weight: 700;
+}
+.agent-think {
+  color: #9a9a9a;
+  font-style: italic;
+}
+.agent-info {
+  color: #b9b9b9;
+}
+.agent-error {
+  color: #ff9a8f;
+}
+.agent-step summary {
+  display: flex;
+  gap: 8px;
+  cursor: pointer;
+}
+.agent-step summary::before {
+  content: "\25B8";
+}
+.agent-step[open] summary::before {
+  content: "\25BE";
+}
+.agent-step pre {
+  max-height: 220px;
+  overflow: auto;
+  margin: 2px 0 4px 16px;
+  padding: 4px 8px;
+  border-left: 1px solid #555;
+  color: #c4c4c4;
+  white-space: pre-wrap;
+}
+.agent-tool {
+  color: #7fd0ff;
+}
+.agent-args {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #b9b9b9;
+}
+.agent-step.ok .agent-mark {
+  color: #7fdc94;
+}
+.agent-step.failed .agent-mark {
+  color: #ff9a8f;
+}
+.agent-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 6px;
+  border-top: 1px solid #444;
+  font: 12px/1.5 Consolas, Menlo, monospace;
+}
+.agent-input textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 72px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  field-sizing: content;
+}
+.agent-input textarea::placeholder {
+  color: #9a9a9a;
+}
+.agent-input .mac-btn {
+  color: var(--ink);
+}

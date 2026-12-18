@@ -197,7 +197,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "boolean",
-    description: "Combine two or more closed shapes into closed polylines: union, intersect, or subtract (the first minus all the others). The inputs are replaced.",
+    description: "Combine two or more closed shapes into closed polylines: union, intersect, or subtract (the first minus all the others). The inputs are replaced. It can't make holes: for a hole inside a shape, just draw the circle on top.",
     inputSchema: obj({ op: { type: "string", enum: ["union", "subtract", "intersect"] }, ids }, ["op", "ids"]),
   },
   {
@@ -284,7 +284,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "save_drawing",
-    description: "Save the drawing as a .tcad file in the agent folder. Overwriting an existing file asks the user first.",
+    description: "Only when the user asked to save: save the drawing as a .tcad file in the agent folder. Overwriting an existing file asks the user first.",
     inputSchema: obj({ path: relPath(".tcad") }, ["path"]),
     file: "write",
   },

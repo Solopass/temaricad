@@ -95,6 +95,7 @@ const COMMANDS: Shortcut[] = [
   { id: "window.layers", label: "Layers", section: "Window", chord: { key: "2", alt: true } },
   { id: "window.attributes", label: "Attributes", section: "Window", chord: { key: "3", alt: true } },
   { id: "window.symbols", label: "Symbols", section: "Window", chord: { key: "4", alt: true } },
+  { id: "window.agent", label: "Agent", section: "Window", chord: { key: "5", alt: true } },
   { id: "guide.open", label: "User Guide", section: "Window", chord: { key: "F1" } },
 
   { id: "draw.nudgeLeft", label: "Nudge left", section: "Drawing", chord: { key: "ArrowLeft" }, hint: true },

@@ -235,6 +235,12 @@ Design:
       shapes take colour and fill as they are drawn; `new_drawing` picks part/building and units; scale belongs to the whole
       drawing (`set_document`), not to one layer; results carry size warnings; a door or window far from the wall it names is refused
 - [x] After a page reload during a run, the bridge refuses calls until the agent has looked at the drawing again
+- [x] 2026-12-18: Agent panel (Window > Agent, Alt+5, `src/components/AgentPanel.tsx`): ask, watch the thinking and steps live,
+      stop, carry on. The desktop app starts the one program named in `~/.temaricad/agent.json` (`src-tauri/src/agent.rs`);
+      the request goes over stdin, events come back as JSON lines, and closing stdin stops it
+- [x] Subtract refuses a cutter that lies inside the first shape instead of dropping it silently
+- [x] A save by the agent clears the autosaved copy, like File > Save
+- [x] View menu: Delete View
 - Known gap: the "restore the unsaved drawing?" question is a browser pop-up. Where pop-ups are blocked it counts as "no"
   and the autosaved copy is deleted. It should be a box inside the app.
 - Known gap: boolean subtract of a shape fully inside another can't make a hole yet (the kernel returns nothing);

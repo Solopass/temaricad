@@ -6,6 +6,7 @@ import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
 import { exportSvg } from "../io/svgExporter";
 import { PAPER_SIZES } from "../io/plot";
+import { clearRecovery } from "../io/recovery";
 import { pdfBytes } from "../io/pdfWriter";
 import { displayList, forgetFileHandle, previewPdf } from "../state/fileCommands";
 import { newDocument, useDocumentStore } from "../state/useDocumentStore";
@@ -117,6 +118,8 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     pendingSaves.delete(String(a.token));
     useDocumentStore.setState({ fileName: p.name, filePath: null, savedTop: p.top });
     forgetFileHandle();
+    // Like File > Save: the autosaved copy is only needed for what is not on disk yet.
+    if (!store().isDirty()) void clearRecovery();
     return { ok: true };
   },
 
