@@ -12,6 +12,9 @@ import { parseCall, rawArgs } from "../api/lineSyntax";
 import { storeSession } from "../state/storeSession";
 import { postNotice } from "../state/notices";
 
+/** Arguments that take an id/tag or a list of them, as in the CLI (src/cli/run.ts): `ids=123` is the id "123", not a number. */
+const STRING_OR_LIST_FLAGS = new Set(["ids", "cutters", "boundaries", "attach", "tag", "tags"]);
+
 interface RegistryProbe {
   get: (name: string) => { args?: unknown } | undefined;
   isAlias: (name: string) => boolean;
@@ -97,6 +100,13 @@ export function CommandLine() {
     const args = { ...call.args };
     const raw = rawArgs(line);
     for (const [k, v] of Object.entries(args)) {
+      if (STRING_OR_LIST_FLAGS.has(k)) {
+        const ok = typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string"));
+        const next = ok ? v : (raw[k] ?? String(v));
+        // `tags` is an array in the schema, so a single `tags=wall` becomes ["wall"].
+        args[k] = k === "tags" && typeof next === "string" ? [next] : next;
+        continue;
+      }
       // A string-typed property (also a nullable one, like style's color) keeps what was typed, even when it reads as a number or boolean.
       const t = props[k]?.type;
       const takesString = t === "string" || (Array.isArray(t) && t.includes("string"));
@@ -151,7 +161,7 @@ export function CommandLine() {
         submit(text);
       }}
     >
-      <span className="max-w-[40%] truncate text-[11px] text-[#333]" title={prompt}>
+      <span className="max-w-[40%] truncate text-[11px] text-[#333]" title={error || prompt}>
         {error || prompt || "Command"}
       </span>
       <input

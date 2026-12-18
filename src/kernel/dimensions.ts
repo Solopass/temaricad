@@ -6,7 +6,7 @@ import type { DimensionEntity, DraftingStandard, UnitSystem } from "./types";
 import type { Prim } from "./prims";
 import { lineLine } from "./intersections";
 import { formatLength } from "./units";
-import { textWidth } from "./textMetrics";
+import { LINE_HEIGHT, textLines, textWidth } from "./textMetrics";
 import { type Vec2, TAU, add, angleInSweep, angleOf, dist, dot, fromAngle, mid, normAngle, normalize, perp, rotate, scale, sub } from "./vec";
 
 export type ArrowKind = "filled" | "open" | "tick" | "dot";
@@ -327,7 +327,8 @@ export function relocateLinePoint(d: DimensionEntity, newPts: Vec2[]): Vec2 {
 /** Text box corners (for hit-testing and bounding boxes). */
 export function textBox(t: DimText): Vec2[] {
   const w = textWidth(t.str, t.height) / 2;
-  const hh = t.height / 2;
+  const n = textLines(t.str).length;
+  const hh = ((n - 1) * LINE_HEIGHT * t.height + t.height) / 2;
   return [
     { x: -w, y: -hh },
     { x: w, y: -hh },

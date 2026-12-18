@@ -9,7 +9,7 @@ import { STANDARDS, dimGeometry } from "../kernel/dimensions";
 import { entityHatch, fillRings, outlineOf, patternById } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { type Transform2D, apply, multiply } from "../kernel/transform";
-import type { TextAlign } from "../kernel/textMetrics";
+import { LINE_HEIGHT, type TextAlign, textLines } from "../kernel/textMetrics";
 import type { BBox } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { effectiveDash, effectivePen } from "../kernel/linetype";
@@ -96,8 +96,10 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
 }
 
 /** Dimension text is anchored at its middle; shift to a baseline anchor. */
-function verticalCenter(t: { pos: Vec2; angle: number; height: number }): { pos: Vec2 } {
-  const down = 0.28 * t.height; // ≈ half the cap height
+function verticalCenter(t: { pos: Vec2; angle: number; height: number; str: string }): { pos: Vec2 } {
+  // Centre the whole block: ≈ half the cap height, raised by half the extra lines.
+  const lines = textLines(t.str).length;
+  const down = 0.28 * t.height - ((lines - 1) * LINE_HEIGHT * t.height) / 2;
   return { pos: { x: t.pos.x + Math.sin(t.angle) * down, y: t.pos.y - Math.cos(t.angle) * down } };
 }
 

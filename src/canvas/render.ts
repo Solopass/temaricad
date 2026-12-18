@@ -490,7 +490,11 @@ export function drawDimension(ctx: CanvasRenderingContext2D, e: DimensionEntity,
     ctx.font = `${px}px "Geneva", "Helvetica Neue", Arial, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(t.str, 0, 0);
+    // Multi-line overrides (DXF \P or \n) stack around the text position.
+    const lines = textLines(t.str);
+    const step = LINE_HEIGHT * px;
+    const y0 = -((lines.length - 1) * step) / 2;
+    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 0, y0 + i * step);
     ctx.restore();
   }
 }

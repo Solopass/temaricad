@@ -94,7 +94,7 @@ describe("Lengthen keeps associative dimensions", () => {
     const after = (id: string) => full.ops.find((o) => o.op === "replace" && o.after.id === id) as { after: Extract<Entity, { kind: "dimension" }> } | undefined;
     expect(after("dB")?.after.points[0].x).toBeCloseTo(125, 6);
     expect(after("dB")?.after.refs?.[0]).not.toBeNull();
-    expect(after("dA")?.after.points[0].x).toBeCloseTo(0, 6);
-    expect(after("dA")?.after.refs?.[0]).not.toBeNull();
+    // dA's attached end did not move, so it gets no (no-op) replace and keeps its link.
+    expect(after("dA")).toBeUndefined();
   });
 });

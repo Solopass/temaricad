@@ -21,6 +21,25 @@ export function installedBridgePath(platform: string = process.platform, env: Re
 }
 
 /** Find .tcad-bridge.json: the given path, or the nearest one at or above `from`. */
+function isLoopbackUrl(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    u.protocol === "http:" &&
+    (u.hostname === "127.0.0.1" || u.hostname === "localhost") &&
+    !u.username &&
+    !u.password &&
+    u.port !== "" &&
+    u.pathname === "/" &&
+    !u.search &&
+    !u.hash
+  );
+}
+
 export function findBridge(from: string, explicit?: string, installed: string = installedBridgePath()): BridgeInfo {
   const candidates: string[] = [];
   if (explicit) candidates.push(resolve(from, explicit));
@@ -44,6 +63,8 @@ export function findBridge(from: string, explicit?: string, installed: string = 
       sawStale = true;
       continue;
     }
+    // Requests carry the token and the drawing: only ever send them to this machine.
+    if (!isLoopbackUrl(info.url)) throw new BridgeError(`Refusing ${hit}: bridge url ${JSON.stringify(info.url)} is not a local http://127.0.0.1:<port> or http://localhost:<port> address.`);
     return info;
   }
   throw new BridgeError(
