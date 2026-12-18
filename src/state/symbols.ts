@@ -253,6 +253,10 @@ export function explodeChild(
 /** Replace selected symbol instances with their (transformed) contents. */
 export function explodeSelection() {
   const { doc, selection, index } = store();
+  if (editingSymbol(doc)) {
+    postNotice("Finish the in-place symbol edit before exploding symbols.", "error");
+    return;
+  }
   const insts = editableSelected(doc, selection).filter((e): e is Extract<Entity, { kind: "symbol" }> => e.kind === "symbol");
   if (!insts.length) return;
   const added: Entity[] = [];
