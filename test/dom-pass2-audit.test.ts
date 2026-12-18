@@ -72,6 +72,8 @@ describe("startup recovery", () => {
   test("a clean drawing opened while the question is up is not replaced without asking, and declining clears the old copy", async () => {
     S().load(newDocument());
     useDocumentStore.setState({ loadSeq: 0, version: 0 });
+    // The dialog store is shared across test files run in one process: start without leftover questions.
+    useDialogStore.setState({ queue: [] });
     const saved = newDocument();
     saved.entities.push({ id: "rec", layerId: saved.layers[0].id, kind: "line", a: { x: 0, y: 0 }, b: { x: 1, y: 0 } });
     localStorage.setItem(KEY, JSON.stringify({ savedAt: new Date().toISOString(), fileName: "Lost.tcad", text: serializeDocument(saved) }));
