@@ -88,19 +88,19 @@ function read(): { entities: Entity[]; symbols: SymbolDef[] } | null {
     const data = JSON.parse(text) as { format?: string; entities?: unknown[]; symbols?: unknown[] };
     if (!data || data.format !== "temaricad-clip" || !Array.isArray(data.entities)) return null;
     // Validate clones: entityOk normalizes in place.
-    const ok = (e: unknown): Entity | null => {
+    const ok = (e: unknown, inSymbol = false): Entity | null => {
       if (!e || typeof e !== "object") return null;
       const c = structuredClone(e) as Entity;
-      return entityOk(c) ? stripBuffer(c) : null;
+      return entityOk(c, inSymbol) ? stripBuffer(c) : null;
     };
-    const entities = data.entities.map(ok).filter((e): e is Entity => !!e);
+    const entities = data.entities.map((e) => ok(e)).filter((e): e is Entity => !!e);
     if (!entities.length) return null;
     const symbols: SymbolDef[] = [];
     for (const raw of Array.isArray(data.symbols) ? data.symbols : []) {
       const d = raw as SymbolDef;
       if (!d || typeof d !== "object" || typeof d.id !== "string" || !Array.isArray(d.entities)) continue;
       if (!d.origin || !Number.isFinite(d.origin.x) || !Number.isFinite(d.origin.y)) continue;
-      const es = d.entities.map(ok);
+      const es = d.entities.map((e) => ok(e, true));
       if (es.some((e) => !e)) continue;
       const def: SymbolDef = { ...structuredClone(d), entities: es as Entity[] };
       // Same rules as nativeJson: a symbol needs a name (the id will do), and a bad opening is dropped.

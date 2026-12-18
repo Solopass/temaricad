@@ -54,33 +54,21 @@ export default function App() {
   useAppLifecycle();
   const [open, setOpenState] = useState<PaletteState>(loadOpen);
   const [keysOpen, setKeysOpen] = useState(loadKeys);
-  const setKeys = (v: boolean) => {
-    setKeysOpen(v);
-    try {
-      localStorage.setItem(KEYS_OPEN, v ? "1" : "0");
-    } catch {
-      /* storage unavailable */
-    }
-  };
-  useEffect(() => {
-    const onCmd = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail;
-      if (id === "window.shortcuts") setKeys(!keysOpen);
-      const palettes: Record<string, PaletteId> = {
-        "window.modifiers": "modifiers",
-        "window.layers": "layers",
-        "window.attributes": "attributes",
-        "window.symbols": "symbols",
-      };
-      const pid = palettes[id];
-      if (pid) setOpen(pid, !open[pid]);
-    };
-    window.addEventListener("temaricad:command", onCmd);
-    return () => window.removeEventListener("temaricad:command", onCmd);
-  }, [keysOpen, open]);
-  const setOpen = (id: PaletteId, v: boolean) =>
+  // Functional updates so several toggles in one tick each see the previous value.
+  const updateKeys = (f: (prev: boolean) => boolean) =>
+    setKeysOpen((prev) => {
+      const v = f(prev);
+      try {
+        localStorage.setItem(KEYS_OPEN, v ? "1" : "0");
+      } catch {
+        /* storage unavailable */
+      }
+      return v;
+    });
+  const setKeys = (v: boolean) => updateKeys(() => v);
+  const updateOpen = (id: PaletteId, f: (prev: boolean) => boolean) =>
     setOpenState((s) => {
-      const next = { ...s, [id]: v };
+      const next = { ...s, [id]: f(s[id]) };
       try {
         localStorage.setItem(KEY, JSON.stringify(next));
       } catch {
@@ -88,6 +76,24 @@ export default function App() {
       }
       return next;
     });
+  const setOpen = (id: PaletteId, v: boolean) => updateOpen(id, () => v);
+  useEffect(() => {
+    const onCmd = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (id === "window.shortcuts") updateKeys((v) => !v);
+      const palettes: Record<string, PaletteId> = {
+        "window.modifiers": "modifiers",
+        "window.layers": "layers",
+        "window.attributes": "attributes",
+        "window.symbols": "symbols",
+      };
+      const pid = palettes[id];
+      if (pid) updateOpen(pid, (v) => !v);
+    };
+    window.addEventListener("temaricad:command", onCmd);
+    return () => window.removeEventListener("temaricad:command", onCmd);
+    // Subscribed once: the updaters read state through setState, not through this closure.
+  }, []);
   return (
     <div className="flex h-full flex-col">
       <MenuBar palettes={open} setPalette={setOpen} keysOpen={keysOpen} />
@@ -105,7 +111,7 @@ export default function App() {
       {keysOpen && <ShortcutBar onClose={() => setKeys(false)} />}
       <LayoutTabs />
       <CommandLine />
-      <CoordinatesHUD keysOpen={keysOpen} onToggleKeys={() => setKeys(!keysOpen)} />
+      <CoordinatesHUD keysOpen={keysOpen} onToggleKeys={() => updateKeys((v) => !v)} />
       <ContextMenu />
       <AppDialogs />
     </div>

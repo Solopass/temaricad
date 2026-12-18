@@ -729,7 +729,7 @@ const MATCH: ToolDef = {
         const flags = matchFlags(ctx, src);
         const pairs: [Entity, Entity][] = [];
         for (const e of doc.entities) {
-          if (!selection.has(e.id) || !canSelect(doc, e)) continue;
+          if (!selection.has(e.id) || !canSelect(doc, e) || ctx.layerHidden?.(e.layerId)) continue;
           const after = applyMatch(src, e, flags);
           if (after) pairs.push([e, after]);
         }

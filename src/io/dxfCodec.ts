@@ -462,7 +462,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         // One TEMARICAD block per entity: tags and exact colour join the room payload.
         for (const t of noteTags(e)) g(1000, t);
         for (const t of extra) g(1000, t);
-      } else if (i === 0 && e.kind === "text") {
+      } else if (e.kind === "text" && !e.room) {
         const tags = [...noteTags(e), ...extra];
         if (tags.length) {
           g(1001, "TEMARICAD");

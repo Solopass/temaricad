@@ -75,7 +75,7 @@ function readLayouts(raw: unknown): Layout[] | undefined {
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const o = item as Record<string, unknown>;
-    if (typeof o.id !== "string" || typeof o.name !== "string" || !Array.isArray(o.viewports)) continue;
+    if (typeof o.id !== "string" || !o.id || typeof o.name !== "string" || !Array.isArray(o.viewports)) continue;
     const viewports: PaperViewport[] = [];
     for (const vp of o.viewports) {
       if (!vp || typeof vp !== "object") continue;
@@ -87,7 +87,7 @@ function readLayouts(raw: unknown): Layout[] | undefined {
       const cx = num(p, "cx");
       const cy = num(p, "cy");
       const scale = num(p, "scale");
-      if (typeof p.id === "string" && w > 0 && h > 0 && scale > 0 && [x, y, cx, cy].every(Number.isFinite)) {
+      if (typeof p.id === "string" && p.id.length > 0 && w > 0 && h > 0 && scale > 0 && [x, y, cx, cy].every(Number.isFinite)) {
         const ov = readOverrides(p.layerOverrides);
         viewports.push({ id: p.id, x, y, w, h, cx, cy, scale, ...(p.locked === true ? { locked: true } : {}), ...(ov ? { layerOverrides: ov } : {}) });
       }
@@ -104,8 +104,13 @@ function readTitle(t: unknown): TitleBlock | undefined {
   return { title: s("title"), drawnBy: s("drawnBy"), date: s("date"), scale: s("scale"), sheetNo: s("sheetNo") || "1" };
 }
 
-export function entityOk(e: Entity): boolean {
-  if (!e || typeof e !== "object" || typeof e.id !== "string" || typeof e.layerId !== "string" || !KINDS.has(e.kind)) return false;
+/**
+ * Checks (and normalizes in place) one entity. Ids must be non-empty. Pass `inSymbol` for a
+ * symbol definition's contents, whose layerId is conventionally "" (they draw on the placing
+ * instance's layer).
+ */
+export function entityOk(e: Entity, inSymbol = false): boolean {
+  if (!e || typeof e !== "object" || typeof e.id !== "string" || !e.id || typeof e.layerId !== "string" || (!inSymbol && !e.layerId) || !KINDS.has(e.kind)) return false;
   const any = e as unknown as Record<string, unknown>;
   delete any.bufferOf;
   delete any.bufferInst;
@@ -248,7 +253,7 @@ function symbols(d: CadDocument, warnings: string[]) {
   let dup = 0;
   const seen = new Set<string>();
   const out = d.symbols
-    .filter((s) => s && typeof s.id === "string" && Array.isArray(s.entities) && isPt(s.origin))
+    .filter((s) => s && typeof s.id === "string" && s.id.length > 0 && Array.isArray(s.entities) && isPt(s.origin))
     .filter((s) => {
       if (seen.has(s.id)) {
         dup++;
@@ -258,7 +263,7 @@ function symbols(d: CadDocument, warnings: string[]) {
       return true;
     })
     .map((s) => {
-      const ok = s.entities.filter(entityOk);
+      const ok = s.entities.filter((e) => entityOk(e, true));
       bad += s.entities.length - ok.length;
       const copy = { ...s, name: typeof s.name === "string" ? s.name : s.id, entities: ok };
       if (s.opening !== undefined && !(s.opening && typeof s.opening === "object" && isPos((s.opening as { width?: unknown }).width))) delete copy.opening;
@@ -293,7 +298,7 @@ export function parseDocument(text: string): LoadResult {
   const warnings: string[] = [];
   const seenLayers = new Set<string>();
   let dupLayers = 0;
-  const layers = (Array.isArray(d.layers) ? d.layers.filter((l) => l && typeof l.id === "string") : []).filter((l) => {
+  const layers = (Array.isArray(d.layers) ? d.layers.filter((l) => l && typeof l.id === "string" && l.id.length > 0) : []).filter((l) => {
     if (seenLayers.has(l.id)) {
       dupLayers++;
       return false;

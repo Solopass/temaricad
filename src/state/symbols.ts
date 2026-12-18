@@ -346,7 +346,7 @@ export function importLibraryOps(doc: CadDocument, text: string): { ops: Op[]; a
     throw new Error("Not a TemariCad symbol library (.tcsym): the file is not valid JSON");
   }
   if (!file || typeof file !== "object" || file.format !== "tcsym" || !Array.isArray(file.symbols)) throw new Error("Not a TemariCad symbol library (.tcsym)");
-  const entityOk = (e: unknown): boolean => !!e && typeof e === "object" && deepEntityOk(e as Entity);
+  const entityOk = (e: unknown): boolean => !!e && typeof e === "object" && deepEntityOk(e as Entity, true);
   const defs: SymbolDef[] = file.symbols.map((d, i) => {
     if (!d || typeof d !== "object" || typeof d.id !== "string" || !d.id) throw new Error(`Symbol library: symbol ${i + 1} has no id`);
     if (!Array.isArray(d.entities)) throw new Error(`Symbol library: symbol "${d.id}" has no entities list`);

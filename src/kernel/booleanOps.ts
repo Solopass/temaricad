@@ -497,8 +497,7 @@ function arcTo(a: ArcEntity, T: Vec2, pick: Vec2): ArcEntity | null {
 function trimPart(e: Entity, X: Vec2 | null, u: Vec2 | null, T: Vec2, pick: Vec2): Entity | null {
   if (e.kind === "line") {
     if (X && u) return lineTo(e, X, u, T);
-    const d = normalize(lineDir(e));
-    const side = dot(sub(pick, T), d) >= 0 ? d : scale(d, -1);
+    const side = towardPick(e, T, pick);
     return lineTo(e, T, side, T);
   }
   if (e.kind === "arc") return arcTo(e, T, pick);
