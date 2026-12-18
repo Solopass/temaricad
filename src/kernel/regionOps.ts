@@ -267,14 +267,21 @@ export function splitAllSegments(segs: Seg[]): Seg[] {
   for (let i = 0; i < segs.length; i++) {
     const [a0, a1] = segs[i];
     const ts = cuts[i].sort((x, y) => x - y);
-    let prev = ts[0];
+    const at = (t: number): Vec2 => ({ x: a0.x + (a1.x - a0.x) * t, y: a0.y + (a1.y - a0.y) * t });
+    // Each piece starts where the last emitted one ended, so a run of cuts closer than SNAP
+    // is absorbed into the next piece instead of opening a gap in the chain.
+    const first = out.length;
+    let p = at(ts[0]);
     for (let k = 1; k < ts.length; k++) {
-      if (ts[k] - prev < 1e-6) continue;
-      const p = { x: a0.x + (a1.x - a0.x) * prev, y: a0.y + (a1.y - a0.y) * prev };
-      const q = { x: a0.x + (a1.x - a0.x) * ts[k], y: a0.y + (a1.y - a0.y) * ts[k] };
-      if (dist(p, q) > SNAP) out.push([p, q]);
-      prev = ts[k];
+      const q = at(ts[k]);
+      if (dist(p, q) > SNAP) {
+        out.push([p, q]);
+        p = q;
+      }
     }
+    // A sub-SNAP tail is folded into the last piece so the segment still ends exactly at a1.
+    const end = at(ts[ts.length - 1]);
+    if (out.length > first) out[out.length - 1] = [out[out.length - 1][0], end];
   }
   return out;
 }

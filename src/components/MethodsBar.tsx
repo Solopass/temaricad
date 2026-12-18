@@ -196,9 +196,9 @@ export function MethodsBar() {
               By angle
             </label>
             {settings.chamferByAngle ? (
-              <LengthField label="Angle" kind="angle" width={60} value={settings.chamferAngle} min={0.1} max={89.9} onChange={(v) => set("chamferAngle", v)} />
+              <LengthField key="chamfer-angle" label="Angle" kind="angle" width={60} value={settings.chamferAngle} min={0.1} max={89.9} onChange={(v) => set("chamferAngle", v)} />
             ) : (
-              <LengthField label="Distance 2" value={settings.chamferD2} min={0} onChange={(v) => set("chamferD2", v)} />
+              <LengthField key="chamfer-d2" label="Distance 2" value={settings.chamferD2} min={0} onChange={(v) => set("chamferD2", v)} />
             )}
           </>
         )}
