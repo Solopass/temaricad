@@ -163,7 +163,7 @@ export function entityOk(e: Entity): boolean {
       }
       if (any.assembly !== undefined) {
         const a = any.assembly as { name?: unknown; layers?: unknown } | null;
-        const ok = !!a && typeof a === "object" && Array.isArray(a.layers) && a.layers.length > 0 && a.layers.every((l) => l && typeof l.name === "string" && isPos(l.thickness) && (l.fill === undefined || typeof l.fill === "string"));
+        const ok = !!a && typeof a === "object" && Array.isArray(a.layers) && a.layers.length > 0 && a.layers.every((l) => l && typeof l.name === "string" && isPos(l.thickness) && (l.fill === undefined || (typeof l.fill === "string" && !!patternById(l.fill))));
         // A damaged assembly is dropped; the wall stays a plain wall.
         if (!ok) delete any.assembly;
         else if (typeof a!.name !== "string") a!.name = "Custom";

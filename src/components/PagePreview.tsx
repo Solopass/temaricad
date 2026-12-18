@@ -37,6 +37,7 @@ export function PagePreview({ height = 220, plotOnly = false }: { height?: numbe
       showWeights: false,
       dimStyle: STANDARDS[doc.standard] ?? STANDARDS.ANSI,
       units: doc.units,
+      hideLocks: true, // a page preview shows what prints: no editor padlocks
     });
     drawTitleBlock(ctx, cam, doc);
   }, [doc, version, height, plotOnly]);

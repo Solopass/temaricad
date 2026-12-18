@@ -6,7 +6,7 @@ import { entityBBox, isUnbounded } from "../../kernel/prims";
 import { patternById } from "../../kernel/hatch";
 import { findEnclosedRegionWithHoles } from "../../kernel/regionOps";
 import { addPatch, type Op } from "../../state/ops";
-import { ensureSymbolOps } from "../../state/symbols";
+import { ensureSymbolOps, placesInsideItself } from "../../state/symbols";
 import { CommandError, angleArg, assertLayerWritable, lengthArg, lengthOut, pointArg, register, type Command } from "../registry";
 import { newId, type SessionLike } from "../session";
 import { tagsArg } from "./tags";
@@ -268,6 +268,8 @@ register({
     if (!b && !guideOk) throw new CommandError("bad_args", `Not a valid "${String(raw.kind)}" entity: it has no usable geometry.`, { kind: raw.kind });
     // Built-in symbols the entity uses are copied into the drawing, as placing one in the app does (DXF export only writes doc.symbols).
     const refs = entity.kind === "symbol" ? [entity.symbolId] : entity.kind === "wall" ? (entity.openings ?? []).flatMap((o) => (o.symbolId ? [o.symbolId] : [])) : [];
+    const cycle = refs.find((r) => placesInsideItself(session.doc, r));
+    if (cycle) throw new CommandError("bad_args", "Cannot place a symbol inside its own definition while editing it in place.", { symbol: cycle });
     const working = { ...session.doc, symbols: [...session.doc.symbols] };
     const symOps: Op[] = [];
     for (const r of refs)
@@ -301,15 +303,16 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
-    if (typeof a.text !== "string" || !a.text.trim()) throw new CommandError("bad_args", '"text" must be a non-empty string.', { argument: "text" });
+    if (typeof a.text !== "string") throw new CommandError("bad_args", '"text" must be a non-empty string.', { argument: "text" });
+    // `\n` is a line break and `\\` a literal backslash, in one pass, so `C:\\notes` can be written.
+    const text = a.text.replace(/\\([n\\])/g, (_m, c: string) => (c === "n" ? "\n" : "\\"));
+    if (!text.trim()) throw new CommandError("bad_args", '"text" must be a non-empty string.', { argument: "text" });
     const height = a.height === undefined ? 3 : a.height;
     if (typeof height !== "number" || !Number.isFinite(height) || !(height > 0)) throw new CommandError("bad_args", '"height" must be a finite number greater than zero.', { argument: "height" });
     const align = a.align === undefined ? "left" : a.align;
     if (align !== "left" && align !== "center" && align !== "right") throw new CommandError("bad_args", '"align" must be left, center or right.', { argument: "align" });
     const rot = a.rotationDeg === undefined ? 0 : a.rotationDeg;
     if (typeof rot !== "number" || !Number.isFinite(rot)) throw new CommandError("bad_args", '"rotationDeg" must be a finite number.', { argument: "rotationDeg" });
-    // `\n` is a line break and `\\` a literal backslash, in one pass, so `C:\\notes` can be written.
-    const text = a.text.replace(/\\([n\\])/g, (_m, c: string) => (c === "n" ? "\n" : "\\"));
     return create(s, "Text", a, (b) => ({ ...b, kind: "text", position: pointArg(a.at, s.doc.units, "at"), text, height, rotation: (rot * Math.PI) / 180, align }));
   },
 });

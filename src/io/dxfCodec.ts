@@ -17,7 +17,7 @@ import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { outlineOf, patternById } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
-import { pointInRing, ringArea } from "../kernel/regionOps";
+import { interiorPoint, pointInRing, ringArea } from "../kernel/regionOps";
 import type { DimensionEntity, LineEnding, PaperViewport, WallEntity } from "../kernel/types";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
@@ -134,6 +134,11 @@ function wallStyle(raw: unknown): NonNullable<Entity["style"]> | undefined {
   return Object.keys(st).length ? st : undefined;
 }
 
+/** JSON with object keys sorted, so two equal values compare equal whatever order their keys were written in. */
+function stableJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
+}
+
 function nameMaker() {
   const used = new Set<string>();
   return (raw: string) => {
@@ -179,7 +184,13 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     const local = doc.symbols.find((s) => s.id === id);
     if (!local) return true;
     const builtin = BUILTIN_SYMBOLS.find((b) => b.id === id);
-    return !!builtin && JSON.stringify(local) === JSON.stringify(builtin);
+    return !!builtin && stableJson(local) === stableJson(builtin);
+  };
+  /** Opening width a custom (or edited built-in) door/window block was drawn for: the block itself can't carry it. */
+  const openingWidth = (id: Id): number | undefined => {
+    if (builtinRef(id)) return undefined;
+    const w = doc.symbols.find((s) => s.id === id)?.opening?.width;
+    return typeof w === "number" && Number.isFinite(w) && w > 0 ? w : undefined;
   };
 
   // Header.
@@ -242,7 +253,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     // The exact name and colour go along too: the DXF name is upper-cased and ASCII-only, the colour snaps to the AutoCAD palette.
     const tags: string[] = [];
     if (Number.isFinite(l.scale) && l.scale > 0 && l.scale !== 1) tags.push(`scale=${fmt(l.scale)}`);
-    if (layerNames.get(l.id) !== l.name) tags.push(`name=${escText(l.name)}`);
+    if (layerNames.get(l.id) !== l.name) tags.push(...xChunks("name", escText(l.name)));
     if (l.color && aciToHex(hexToAci(l.color))?.toLowerCase() !== l.color.toLowerCase()) tags.push(`color=${escText(l.color)}`);
     if (tags.length) {
       g(1001, "TEMARICAD");
@@ -266,11 +277,13 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   const layerScale = (id: Id) => doc.layers.find((l) => l.id === id)?.scale ?? blockScale;
   const symbolScale = new Map<Id, number>();
   const scaleOfLayer = (id: Id) => doc.layers.find((l) => l.id === id)?.scale;
-  for (const e of doc.entities) if (e.kind === "symbol" && !symbolScale.has(e.symbolId)) symbolScale.set(e.symbolId, scaleOfLayer(e.layerId) ?? 1);
+  // Symbols an entity places: an instance, or the doors and windows in a wall's openings.
+  const placedBy = (e: Entity): Id[] => (e.kind === "symbol" ? [e.symbolId] : e.kind === "wall" ? (e.openings ?? []).flatMap((o) => (o.symbolId ? [o.symbolId] : [])) : []);
+  for (const e of doc.entities) for (const id of placedBy(e)) if (!symbolScale.has(id)) symbolScale.set(id, scaleOfLayer(e.layerId) ?? 1);
   for (let pass = 0; pass < 4; pass++)
     for (const s of doc.symbols)
       for (const c of s.entities)
-        if (c.kind === "symbol" && !symbolScale.has(c.symbolId) && symbolScale.has(s.id)) symbolScale.set(c.symbolId, symbolScale.get(s.id)!);
+        for (const id of placedBy(c)) if (!symbolScale.has(id) && symbolScale.has(s.id)) symbolScale.set(id, symbolScale.get(s.id)!);
   const activeScale = scaleOfLayer(doc.activeLayerId) ?? 1;
   const tol = 0.1; // mm, for curves exported as polylines
 
@@ -319,7 +332,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
     if (e.style?.fill && e.style.fillScale !== undefined && Number.isFinite(e.style.fillScale) && e.style.fillScale > 0 && e.style.fillScale !== 1) tags.push(`fillScale=${fmt(e.style.fillScale)}`);
-    if (e.tags?.length) tags.push(`tags=${escText(e.tags.join(","))}`);
+    if (e.tags?.length) tags.push(...xChunks("tags", escText(e.tags.join(","))));
     if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${escText(e.style.color)}`);
     return tags;
   };
@@ -585,9 +598,9 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1000, `dim=${e.dimType}`);
         g(1000, `pts=${e.points.map((p) => `${fmt(X(p.x))},${fmt(X(p.y))}`).join(";")}`);
         g(1000, `lp=${fmt(X(e.linePoint.x))},${fmt(X(e.linePoint.y))}`);
-        if (e.textOverride !== undefined) g(1000, `text=${escText(e.textOverride)}`);
+        if (e.textOverride !== undefined) for (const t of xChunks("text", escText(e.textOverride))) g(1000, t);
         if (e.textShift) g(1000, `shift=${fmt(X(e.textShift.x))},${fmt(X(e.textShift.y))}`);
-        if (e.tags?.length) g(1000, `tags=${escText(e.tags.join(","))}`);
+        if (e.tags?.length) for (const t of xChunks("tags", escText(e.tags.join(",")))) g(1000, t);
         if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) g(1000, `color=${escText(e.style.color)}`);
         return;
       }
@@ -643,7 +656,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           b: [X(e.b.x), X(e.b.y)],
           t: X(e.thickness),
           j: e.justify,
-          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId ? (builtinRef(o.symbolId) ? o.symbolId : blockNames.get(o.symbolId)) : undefined, h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0 })),
+          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId ? (builtinRef(o.symbolId) ? o.symbolId : blockNames.get(o.symbolId)) : undefined, ...(o.symbolId && openingWidth(o.symbolId) !== undefined ? { ow: X(openingWidth(o.symbolId)!) } : {}), h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0 })),
           ...(e.style ? { st: e.style } : {}),
           ...(e.assembly ? { as: { ...e.assembly, layers: e.assembly.layers.map((l) => ({ ...l, thickness: X(l.thickness) })) } } : {}),
         });
@@ -656,7 +669,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1000, "role=wall");
         g(1000, `n=${n}`);
         for (let i = 0; i < payload.length; i += 200) g(1000, `wall=${payload.slice(i, i + 200)}`);
-        if (e.tags?.length) g(1000, `tags=${escText(e.tags.join(","))}`);
+        if (e.tags?.length) for (const t of xChunks("tags", escText(e.tags.join(",")))) g(1000, t);
         real.push(...buf);
         return;
       }
@@ -664,7 +677,12 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   };
 
   for (const e of doc.entities) if (e.kind === "dimension" && !e.bufferOf) ensureDim(e);
-  for (const s of doc.symbols) for (const e of s.entities) if (e.kind === "dimension") ensureDim(e);
+  // A dimension inside a symbol takes that symbol's placement scale, as the rest of the block does.
+  for (const s of doc.symbols) {
+    blockScale = symbolScale.get(s.id) ?? activeScale;
+    for (const e of s.entities) if (e.kind === "dimension") ensureDim(e);
+  }
+  blockScale = 1;
 
   // Blocks (symbols), with their own origin as the base point.
   g(0, "SECTION");
@@ -908,7 +926,9 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
     i++;
     const all = new Map<number, number[]>();
     // In a spline edge, 97 is the fit-point count right before its 11/21 fit points (the loop's own 97 comes after the last edge).
-    const fitCount = (j: number) => type === 4 && it[j][0] === 97 && !all.has(97) && it[j + 1]?.[0] === 11;
+    // A spline edge's fit-point count (97) is followed by its fit points (11), or, when it is 0, by the next
+    // edge (72) or the loop's own source-object count (another 97).
+    const fitCount = (j: number) => type === 4 && it[j][0] === 97 && !all.has(97) && [11, 72, 97].includes(it[j + 1]?.[0] as number);
     while (i < it.length && it[i][0] !== 72 && (!stop(it[i][0]) || fitCount(i))) {
       const list = all.get(it[i][0]);
       const v = parseFloat(it[i][1]);
@@ -984,6 +1004,20 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
 }
 
 /** Keep dimension text on one DXF line: backslash, CR and LF are escaped in XDATA. */
+/**
+ * One XDATA string value as `key=` records of at most 200 characters each (DXF readers cap a 1000
+ * string at 255): long tag lists, names or dimension texts would otherwise be cut or rejected.
+ */
+const xChunks = (key: string, value: string): string[] => {
+  const out: string[] = [];
+  for (let i = 0; i < value.length || !out.length; i += 200) out.push(`${key}=${value.slice(i, i + 200)}`);
+  return out;
+};
+/** The value `xChunks` wrote under `key` (one record, or several in a row), or undefined. */
+const xJoined = (tags: string[], key: string): string | undefined => {
+  const parts = tags.filter((t) => t.startsWith(`${key}=`));
+  return parts.length ? parts.map((t) => t.slice(key.length + 1)).join("") : undefined;
+};
 const escText = (t: string) => t.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
 const unescText = (t: string) => t.replace(/\\([\\rn])/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : "\\"));
 
@@ -1227,9 +1261,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const v = Number(sc.slice(6));
       if (Number.isFinite(v) && v > 0) l.scale = v;
     }
-    const nm = rec.temari().find((t) => t.startsWith("name="));
-    if (nm && nm.length > 5) {
-      l.name = unescText(nm.slice(5));
+    const nm = xJoined(rec.temari(), "name");
+    if (nm) {
+      l.name = unescText(nm);
       restoredName.add(l);
     }
     const col = rec.temari().find((t) => /^color=#[0-9a-fA-F]{6}$/.test(t));
@@ -1302,8 +1336,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     // DXF text heights are model size; a text entity stores paper mm that its layer's scale multiplies.
     const layerTextScale = (lid: string) => layers.find((l) => l.id === lid)?.scale || 1;
     // A custom opening block is placed like an INSERT: its text takes the wall's layer scale unless tagged.
-    const openingBlock = (name: string) => {
+    const openingBlock = (name: string, ow?: unknown) => {
       if (!insertScale.has(name.toUpperCase())) insertScale.set(name.toUpperCase(), blockTextScale ?? layerTextScale(layerId));
+      if (typeof ow === "number" && Number.isFinite(ow) && ow > 0 && !openingWidths.has(name.toUpperCase())) openingWidths.set(name.toUpperCase(), ow * k);
       return blockId(name);
     };
     if (rec.type === "POINT" && rec.temari().includes("role=wall")) {
@@ -1311,7 +1346,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
       const json = tags.filter((t) => t.startsWith("wall=")).map((t) => t.slice(5)).join("");
       try {
-        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; h: number; f: number }[]; st?: unknown; as?: { name: string; layers: unknown[] } };
+        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; ow?: number; h: number; f: number }[]; st?: unknown; as?: { name: string; layers: unknown[] } };
         const pt = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x));
         const fin = (v: unknown) => typeof v === "number" && Number.isFinite(v);
         const openings = Array.isArray(w.o) ? w.o : [];
@@ -1320,7 +1355,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           w.as === undefined ||
           (!!w.as && typeof w.as.name === "string" && Array.isArray(w.as.layers) && w.as.layers.length > 0 && (w.as.layers as unknown[]).every((l) => {
             const q = l as { name?: unknown; thickness?: unknown; fill?: unknown } | null;
-            return !!q && typeof q === "object" && typeof q.name === "string" && fin(q.thickness) && (q.thickness as number) > 0 && (q.fill === undefined || typeof q.fill === "string");
+            return !!q && typeof q === "object" && typeof q.name === "string" && fin(q.thickness) && (q.thickness as number) > 0 && (q.fill === undefined || (typeof q.fill === "string" && !!patternById(q.fill)));
           }));
         if (!rec.flip && Number.isInteger(n) && n >= 0 && pt(w.a) && pt(w.b) && fin(w.t) && w.t > 0 && Array.isArray(w.o) && openingsOk && ["center", "left", "right"].includes(w.j)) {
           wallSkip = n;
@@ -1332,7 +1367,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             b: P(w.b[0], w.b[1]),
             thickness: w.t * k,
             justify: w.j as "center" | "left" | "right",
-            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: openingBlock(o.s) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
+            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: openingBlock(o.s, o.ow) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
             ...(wallStyle(w.st) ? { style: wallStyle(w.st) } : {}),
             ...(w.as && asOk ? { assembly: { ...w.as, layers: (w.as.layers as { thickness: number }[]).map((l) => ({ ...l, thickness: l.thickness * k })) } as unknown as WallEntity["assembly"] } : {}),
           });
@@ -1685,7 +1720,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             .filter((x) => x.r.length >= 3 && x.area > 1e-9)
             .sort((a, b) => b.area - a.area);
           const parentOf = info.map((c, i) => {
-            const probe = c.r[0];
+            // A vertex can sit on the parent's edge (a hole touching its outline): probe from inside the loop instead.
+            const probe = interiorPoint(c.r);
             let best = -1;
             for (let j = i - 1; j >= 0; j--) if (info[j].area > c.area && pointInRing(probe, info[j].r) && (best < 0 || info[j].area < info[best].area)) best = j;
             return best;
@@ -1733,7 +1769,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const [lx, ly] = lp.split(",").map(Number);
         const pointsValid = points.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
         if (known && pointsValid && points.length >= minPts && Number.isFinite(lx) && Number.isFinite(ly)) {
-          const rawText = tags.find((t) => t.startsWith("text="))?.slice(5);
+          const rawText = xJoined(tags, "text");
           const text = rawText === undefined ? undefined : unescText(rawText);
           const shift = tags.find((t) => t.startsWith("shift="))?.slice(6);
           let textShift: { x: number; y: number } | undefined;
@@ -1801,6 +1837,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const blockIds = new Map<string, Id>();
   // Layer scale of the first INSERT of each block (nested inserts inherit their block's), for the block's text heights.
   const insertScale = new Map<string, number>();
+  /** Door/window width each block was drawn for, from the wall markers that use it (upper-case block name). */
+  const openingWidths = new Map<string, number>();
   let blockTextScale: number | undefined;
   const blockId = (raw: string) => {
     const name = raw.toUpperCase();
@@ -1814,9 +1852,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
 
   // Semantic tags ride along as TEMARICAD extended data (`tags=a,b`).
   const restoreTags = (rec: Rec, list: Entity[], from: number) => {
-    const t = rec.temari().find((x) => x.startsWith("tags="));
+    const t = xJoined(rec.temari(), "tags");
     if (!t || list.length <= from) return;
-    const tags = unescText(t.slice(5)).split(",").map((x) => x.trim()).filter(Boolean);
+    const tags = unescText(t).split(",").map((x) => x.trim()).filter(Boolean);
     if (tags.length) for (let i = from; i < list.length; i++) list[i] = { ...list[i], tags };
   };
 
@@ -1889,7 +1927,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       }
       blockTextScale = undefined;
       const shown = blk.name;
-      symbols.push({ id: blockId(name), name: shown.startsWith("*") ? `Block ${shown.slice(1)}` : shown, origin: { x: blk.base.x * k, y: blk.base.y * k }, entities: ents });
+      symbols.push({ id: blockId(name), name: shown.startsWith("*") ? `Block ${shown.slice(1)}` : shown, origin: { x: blk.base.x * k, y: blk.base.y * k }, entities: ents, ...(openingWidths.has(name) ? { opening: { width: openingWidths.get(name)! } } : {}) });
     }
   }
 

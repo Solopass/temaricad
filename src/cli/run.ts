@@ -421,8 +421,10 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       if (env.ok && rasters.size) {
         const results = (env.data as { results: Envelope[] }).results;
         // Entity counts miss layer/symbol/property edits: also count any mutating step that moved the
-        // revision (the first step has no earlier revision to compare, so it counts if it mutates).
-        let lastRev: number | undefined;
+        // revision. The window reports the revision before the batch; an older window does not, and
+        // then the first step counts if it mutates.
+        const start = (env.data as { startRevision?: unknown }).startRevision;
+        let lastRev: number | undefined = typeof start === "number" ? start : undefined;
         let mutated = false;
         for (const [idx, r] of results.entries()) {
           if (!r.ok) continue;

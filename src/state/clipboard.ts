@@ -175,7 +175,14 @@ export function pasteSelection(): boolean {
     const fixed: SymbolDef = { ...d, entities: d.entities.map(fixRef) };
     // A built-in id counts as taken too: a modified copy must not shadow the built-in under its own id.
     const prev = have.get(d.id) ?? BUILTIN_SYMBOLS.find((b) => b.id === d.id);
-    if (prev && JSON.stringify({ ...prev, id: "" }) === JSON.stringify({ ...fixed, id: "" })) return;
+    const same = (x: SymbolDef) => JSON.stringify({ ...x, id: "" }) === JSON.stringify({ ...fixed, id: "" });
+    if (prev && same(prev)) return;
+    // The drawing may already hold this exact symbol under another id (pasted before, or imported): reuse it.
+    const twin = doc.symbols.find((x) => x.id !== d.id && same(x));
+    if (twin) {
+      remap.set(d.id, twin.id);
+      return;
+    }
     let id = d.id;
     if (prev) {
       id = newId("sym");
@@ -189,6 +196,11 @@ export function pasteSelection(): boolean {
     symOps.push({ op: "symbolDef", before: null, after: added, index: doc.symbols.length + symOps.length });
   };
   clip.symbols.forEach(visit);
+  // A cyclic set (a -> b -> a) fixes b before a's new id is known: resolve those back-edges now.
+  for (const o of symOps) {
+    const sd = o as Extract<Op, { op: "symbolDef" }>;
+    sd.after = { ...sd.after!, entities: sd.after!.entities.map(fixRef) };
+  }
   placed.forEach((e, k) => (placed[k] = fixRef(e)));
   const working = { ...doc, symbols: [...doc.symbols, ...symOps.map((o) => (o as { after: SymbolDef }).after)] };
   // Built-ins the copies use, directly or nested inside a pasted definition, become the drawing's own.

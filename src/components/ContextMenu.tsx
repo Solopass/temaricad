@@ -82,7 +82,7 @@ export function ContextMenu() {
         },
       ]
     : hasLocked
-      ? [unlock]
+      ? [...(ds.doc.entities.some((e) => e.bufferOf) ? [{ label: "Finish Symbol", run: toggleSymbolEdit }, "-"] as (MenuItem | "-")[] : []), unlock]
       : [
         // The instance being edited in place cannot be selected, but the edit can still be finished.
         ...(ds.doc.entities.some((e) => e.bufferOf) ? [{ label: "Finish Symbol", run: toggleSymbolEdit }, "-"] as (MenuItem | "-")[] : []),

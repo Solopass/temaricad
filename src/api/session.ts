@@ -77,7 +77,10 @@ type Changes = Partial<SessionState>;
  */
 function inEditBuffer(doc: CadDocument, e: Entity, defId: Id): boolean {
   if (e.bufferOf || e.kind === "dimension" || e.kind === "guide") return false;
-  return !(e.kind === "symbol" && nestsSymbol(doc, e.symbolId, defId));
+  if (e.kind === "symbol") return !nestsSymbol(doc, e.symbolId, defId);
+  // A wall whose door/window nests the edited symbol would put that symbol inside itself.
+  if (e.kind === "wall") return !(e.openings ?? []).some((o) => !!o.symbolId && nestsSymbol(doc, o.symbolId, defId));
+  return true;
 }
 
 /** Apply and record a patch. Empty patches change nothing. */
