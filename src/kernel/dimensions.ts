@@ -294,12 +294,16 @@ export function relocateLinePoint(d: DimensionEntity, newPts: Vec2[]): Vec2 {
   const [o1, o2] = d.points;
   const [n1, n2] = newPts;
   const lp = d.linePoint;
+  if (!o1 || !n1) return lp;
   switch (d.dimType) {
     case "horizontal":
+      if (!o2 || !n2) return lp;
       return { x: lp.x + ((n1.x - o1.x) + (n2.x - o2.x)) / 2, y: lp.y + (lp.y > (o1.y + o2.y) / 2 ? Math.max(n1.y, n2.y) - Math.max(o1.y, o2.y) : Math.min(n1.y, n2.y) - Math.min(o1.y, o2.y)) };
     case "vertical":
+      if (!o2 || !n2) return lp;
       return { x: lp.x + (lp.x > (o1.x + o2.x) / 2 ? Math.max(n1.x, n2.x) - Math.max(o1.x, o2.x) : Math.min(n1.x, n2.x) - Math.min(o1.x, o2.x)), y: lp.y + ((n1.y - o1.y) + (n2.y - o2.y)) / 2 };
     case "aligned": {
+      if (!o2 || !n2) return lp;
       if (dist(o1, o2) === 0 || dist(n1, n2) === 0) return lp;
       const on = perp(normalize(sub(o2, o1)));
       const off = dot(sub(lp, o1), on);
@@ -309,6 +313,7 @@ export function relocateLinePoint(d: DimensionEntity, newPts: Vec2[]): Vec2 {
     }
     case "angular": {
       // Keep the arc's radius and side relative to the corner.
+      if (d.points.length < 4 || newPts.length < 4) return lp;
       const X0 = lineLine(d.points[0], sub(d.points[1], d.points[0]), d.points[2], sub(d.points[3], d.points[2]))?.point;
       const X1 = lineLine(newPts[0], sub(newPts[1], newPts[0]), newPts[2], sub(newPts[3], newPts[2]))?.point;
       return X0 && X1 ? add(lp, sub(X1, X0)) : lp;

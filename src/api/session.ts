@@ -8,7 +8,8 @@ import { normalizeSheet } from "../state/sheetModel";
 import { type Patch, applyOps, invert, syncContext } from "../state/ops";
 import { withDependents } from "../state/dependents";
 import { roomTagOps } from "../state/roomTags";
-import { editingSymbol, nestsSymbol, symbolEditOp } from "../state/symbolEditOps";
+import { editingSymbol, emptiesEditBuffer, nestsSymbol, symbolEditOp } from "../state/symbolEditOps";
+import { postNotice } from "../state/notices";
 import { host } from "./host";
 
 export function newDocument(): CadDocument {
@@ -93,6 +94,10 @@ export function commitPatch(s: SessionState, p: Patch): Changes {
   // Associated dimensions follow in the same undo step. An in-place symbol
   // edit writes the definition in that same step, so every instance updates.
   const full = withDependents(s.doc, { ...p, ops });
+  if (editing && emptiesEditBuffer(s.doc, full.ops, p.label)) {
+    postNotice("A symbol needs at least one entity. Finish editing, then delete the instance instead.", "error");
+    return {};
+  }
   let next = applyOps(s.doc, s.index, full.ops);
   let recorded = full.ops;
   const extra = symbolEditOp(s.doc, next, p.label);

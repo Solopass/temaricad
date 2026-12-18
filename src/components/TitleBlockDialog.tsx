@@ -34,16 +34,19 @@ export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }
     setKey(live);
     setBase(current);
     setDraft(current);
-    latest.current = { draft: current, current };
-    seqRef.current = loadSeq;
   } else if (live !== key) {
     setKey(live);
     setBase(current);
     // Keep fields the user is still typing in; take the store's value for the rest.
     setDraft({ ...current, ...Object.fromEntries(FIELDS.filter(([k]) => draft[k] !== base[k]).map(([k]) => [k, draft[k]])) } as TitleBlock);
   }
-  // Flush edits that never got a blur (backdrop click, Enter, dialog unmount).
-  if (loadSeq === seenSeq) latest.current = { draft, current };
+  // Refs track the committed render (never written during render). Flush reads them for
+  // edits that never got a blur (backdrop click, Enter, dialog unmount).
+  useEffect(() => {
+    if (loadSeq !== seenSeq) return;
+    seqRef.current = loadSeq;
+    latest.current = { draft, current };
+  });
   const flush = () => {
     if (useDocumentStore.getState().loadSeq !== seqRef.current) return;
     const { draft: d, current: c } = latest.current;
@@ -56,7 +59,9 @@ export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }
     latest.current = { draft: d, current: { ...c, ...Object.fromEntries(changed.map(([k]) => [k, norm(k, d[k])])) } as TitleBlock };
   };
   const flushNow = useRef(flush);
-  flushNow.current = flush;
+  useEffect(() => {
+    flushNow.current = flush;
+  });
   useEffect(() => {
     const run = () => flushNow.current();
     if (flushRef) flushRef.current = run;
@@ -65,11 +70,16 @@ export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }
       if (flushRef && flushRef.current === run) flushRef.current = null;
     };
   }, [flushRef, flushOnUnmount]);
-  const commit = (next: TitleBlock) => {
-    setDraft(next);
-    setTitleBlock(next);
-    // The document normalizes a blank sheet number, so keep the draft equal to what it stored.
-    latest.current = { draft: next, current: next };
+  /** Commit one field against the live store, leaving other fields' unsaved edits (and live updates) alone. */
+  const commit = (field: keyof TitleBlock, raw: string) => {
+    if (useDocumentStore.getState().loadSeq !== seqRef.current) return;
+    const store = titleBlockOf(useDocumentStore.getState().doc);
+    const val = norm(field, raw);
+    // The document normalizes a blank sheet number, so keep the draft equal to what it stores.
+    setDraft((d) => ({ ...d, [field]: val }));
+    latest.current = { draft: { ...latest.current.draft, [field]: val }, current: { ...latest.current.current, [field]: val } };
+    if (store[field] === val) return;
+    setTitleBlock({ ...store, [field]: val });
   };
   return (
     <div className="flex flex-col gap-1">
@@ -80,13 +90,14 @@ export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }
             className={compact ? "mac-field w-[150px]" : "mac-field w-[160px]"}
             value={draft[k]}
             placeholder={k === "scale" ? "layer scale" : k === "title" ? "Untitled" : ""}
-            onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+            onChange={(e) => {
+              const v = e.target.value;
+              setDraft((d) => ({ ...d, [k]: v }));
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && norm(k, draft[k]) !== current[k]) commit({ ...current, [k]: norm(k, draft[k]) });
+              if (e.key === "Enter") commit(k, e.currentTarget.value);
             }}
-            onBlur={() => {
-              if (norm(k, draft[k]) !== current[k]) commit({ ...current, [k]: norm(k, draft[k]) });
-            }}
+            onBlur={(e) => commit(k, e.currentTarget.value)}
           />
         </label>
       ))}

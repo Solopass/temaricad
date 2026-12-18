@@ -14,7 +14,7 @@ import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, MAX_ARRAY, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
-import { canEditLayer, editableSelected } from "../state/selection";
+import { canSelect, editableSelected } from "../state/selection";
 import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
@@ -260,7 +260,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
         const editable = editableSelected(ds.doc, ds.selection);
         const noEdit = !editable.length;
         const oneEdit = editable.length < 2;
-        const canLock = ds.doc.entities.some((e) => ds.selection.has(e.id) && !e.locked && canEditLayer(ds.doc, e.layerId));
+        const canLock = ds.doc.entities.some((e) => ds.selection.has(e.id) && !e.locked && canSelect(ds.doc, e, { allowLocked: true }));
         const grouped = editable.some((e) => e.groups?.length);
         const g = settings.gridSpacing;
         const center = () => selectionCenter() ?? { x: 0, y: 0 };
