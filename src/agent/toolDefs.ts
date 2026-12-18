@@ -13,7 +13,7 @@ export interface AgentToolDef {
    * File tools: the bridge reads ("read") or writes ("write") `args.path` inside the agent
    * folder; the app only parses or produces the bytes. "list" runs in the bridge alone.
    */
-  file?: "read" | "write" | "list";
+  file?: "delete" | "read" | "write" | "list";
   /** Returns a picture (`__image`, base64 PNG) the bridge passes on as MCP image content. */
   image?: boolean;
 }
@@ -273,18 +273,18 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "new_drawing",
     description:
       "Start a new, empty drawing. type sets the scale: part = full size (1:1), building = 1:48 for feet and inches, 1:100 for metric. " +
-      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches). If the current drawing has unsaved changes the user is asked first.",
+      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches). If the current drawing has unsaved changes the user may be asked first.",
     inputSchema: obj({ type: { type: "string", enum: ["part", "building"] }, units: { type: "string", enum: UNIT_NAMES } }, ["type", "units"]),
   },
   {
     name: "open_drawing",
-    description: "Open a .tcad drawing or import a .dxf from the agent folder (see list_files). If the current drawing has unsaved changes the user is asked first.",
+    description: "Open a .tcad drawing or import a .dxf from the agent folder (see list_files). If the current drawing has unsaved changes the user may be asked first.",
     inputSchema: obj({ path: relPath(".tcad") }, ["path"]),
     file: "read",
   },
   {
     name: "save_drawing",
-    description: "Only when the user asked to save: save the drawing as a .tcad file in the agent folder. Overwriting an existing file asks the user first.",
+    description: "Only when the user asked to save: save the drawing as a .tcad file in the agent folder. Overwriting an existing file may ask the user first.",
     inputSchema: obj({ path: relPath(".tcad") }, ["path"]),
     file: "write",
   },
@@ -292,7 +292,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "export",
     description:
       "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, a4, a3, a2, a1; default letter), landscape (default true), " +
-      "and either fit (default true: fit one sheet) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). Overwriting asks the user first.",
+      "and either fit (default true: fit one sheet) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). Overwriting may ask the user first.",
     inputSchema: obj(
       {
         path: relPath(".pdf"),
@@ -305,6 +305,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       ["path", "format"],
     ),
     file: "write",
+  },
+  {
+    name: "delete_file",
+    description: "Only when the user asked for it: delete a drawing or export from the agent folder. It is moved to the .old folder there. This may ask the user first.",
+    inputSchema: obj({ path: relPath(".tcad") }, ["path"]),
+    destructive: true,
+    file: "delete",
   },
   {
     name: "list_files",

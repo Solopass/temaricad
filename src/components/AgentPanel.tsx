@@ -49,7 +49,7 @@ const Line = memo(function Line({ e }: { e: Entry }) {
 });
 
 export function AgentPanel({ onClose }: { onClose(): void }) {
-  const { entries, phase, doing, turn, maxTurns, think, problem, canResume, setThink, send, stop, newChat, checkSetup } = useAgentRun();
+  const { entries, phase, doing, turn, maxTurns, think, problem, canResume, auto, setThink, setAuto, send, stop, newChat, checkSetup } = useAgentRun();
   const asking = useAgentBridge((s) => s.confirm !== null);
   const [height, setHeight] = useState(savedHeight);
   const [draft, setDraft] = useState("");
@@ -123,6 +123,14 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
           {busy && (asking ? "waiting for you: Allow or Deny" : doing)}
           {busy && turn > 0 && ` · step ${turn} of ${maxTurns}`}
         </span>
+        <label
+          title={
+            "The agent works without asking you: it can delete objects in this drawing, save over the file it is working on, and replace or delete files it made itself.\n" +
+            "Your other files stay safe, and replaced or deleted files are kept in the .old folder."
+          }
+        >
+          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Allow save &amp; delete
+        </label>
         <label title="Let the agent think before each step. You can watch it; runs take longer.">
           <input type="checkbox" checked={think} disabled={busy} onChange={(e) => setThink(e.target.checked)} /> Think
         </label>

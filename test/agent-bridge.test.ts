@@ -60,6 +60,14 @@ describe("bridge hub", () => {
     expect(hub.connected()).toBe(true);
   });
 
+  test("a bridge started by the panel says which run it belongs to; others say nothing", async () => {
+    hub = startHub({ port: 0, log: () => {}, run: "r1" });
+    const seen: any[] = [];
+    await fakeApp(hub.port, ORIGIN, undefined, seen);
+    await until(() => seen.length > 0);
+    expect(seen[0]).toEqual({ type: "run", token: "r1" });
+  });
+
   test("no app connected gives a clear error", async () => {
     hub = startHub({ port: 0, log: () => {}, connectWaitMs: 200 });
     await expect(hub.call("zoom_fit", {})).rejects.toThrow(/turn on Window > Agent Bridge/);

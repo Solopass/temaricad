@@ -1,9 +1,9 @@
 // The agent folder: every file the agent reads or writes lives inside one
 // directory (TEMARICAD_AGENT_DIR, default ~/Documents/TemariCAD). Paths are
 // relative to it; absolute paths, "..", and links that lead outside are refused.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ToolCallError } from "./hub";
 
 export const FILE_TYPES = ["tcad", "dxf", "svg", "pdf", "png"];
@@ -28,6 +28,7 @@ export function resolveInAgentDir(root: string, name: unknown, exts = FILE_TYPES
   const n = (name as string).trim().replace(/\\/g, "/");
   if (isAbsolute(n) || /^[a-zA-Z]:/.test(n) || n.startsWith("/")) fail("Use a name inside the agent folder, not an absolute path");
   if (n.split("/").some((part) => part === ".." || part === "")) fail("'..' and empty path parts are not allowed");
+  if (n.split("/").some((part) => part.startsWith("."))) fail("Names starting with a dot are not allowed");
   if (/[<>:"|?*\x00-\x1f]/.test(n)) fail("That file name has characters Windows doesn't allow");
   const ext = n.toLowerCase().split(".").pop() ?? "";
   if (!exts.includes(ext)) fail(`Only ${exts.map((e) => "." + e).join(", ")} files`);
@@ -77,6 +78,48 @@ export function writeAgentFile(root: string, name: unknown, bytes: Uint8Array, e
   return full;
 }
 
+/** Replaced and deleted files end up here, with the time in their name. The agent can't see or touch it. */
+export const OLD_DIR = ".old";
+
+/** A free path in the .old folder for a file called `name` (no folders), with the local time in it. */
+function oldPath(root: string, name: string): string {
+  const base = resolve(root);
+  const dir = join(base, OLD_DIR);
+  mkdirSync(dir, { recursive: true });
+  if (!inside(realpathSync(base), realpathSync(dir))) fail("The .old folder leads outside the agent folder");
+  const dot = name.lastIndexOf(".");
+  const now = new Date();
+  const when = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace("T", " ").replace(/:/g, "-");
+  for (let n = 1; ; n++) {
+    const p = join(dir, `${name.slice(0, dot)} ${when}${n > 1 ? ` (${n})` : ""}${name.slice(dot)}`);
+    if (!existsSync(p)) return p;
+  }
+}
+const inOld = (full: string) => `${OLD_DIR}/${basename(full)}`;
+
+/** Keep a file's present version in the .old folder: "move" for a delete, "copy" before an overwrite. Returns its name there. */
+export function retireAgentFile(root: string, name: unknown, how: "move" | "copy", exts?: string[]): string {
+  const full = resolveInAgentDir(root, name, exts);
+  if (lstatSync(full).isSymbolicLink()) fail("Won't touch a link");
+  const to = oldPath(root, relative(resolve(root), full).split(sep).join("_"));
+  if (how === "move") renameSync(full, to);
+  else copyFileSync(full, to);
+  return inOld(to);
+}
+
+/** Put a copy of a drawing that was never on disk in the .old folder. Returns its name there. */
+export function keepCopy(root: string, stem: string, bytes: Uint8Array): string {
+  const to = oldPath(root, `${stem.replace(/[<>:"|?*\\/\x00-\x1f]/g, "_").replace(/^\.+/, "").slice(0, 100) || "drawing"}.tcad`);
+  writeFileSync(to, bytes, { flag: "wx" });
+  return inOld(to);
+}
+
+/** Changes whenever the file does. Undefined if there is no such file. */
+export function fileStamp(full: string): string | undefined {
+  const st = statSync(full, { throwIfNoEntry: false });
+  return st && `${st.mtimeMs}:${st.size}`;
+}
+
 export function listAgentFiles(root: string): { folder: string; files: { path: string; bytes: number; modified: string }[] } {
   const base = resolve(root);
   const files: { path: string; bytes: number; modified: string }[] = [];
@@ -84,7 +127,7 @@ export function listAgentFiles(root: string): { folder: string; files: { path: s
     if (depth > 3 || files.length >= 500) return;
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, ent.name);
-      if (ent.isSymbolicLink()) continue;
+      if (ent.isSymbolicLink() || ent.name.startsWith(".")) continue;
       if (ent.isDirectory()) walk(p, depth + 1);
       else if (ent.isFile() && FILE_TYPES.includes(ent.name.toLowerCase().split(".").pop() ?? "")) {
         const st = statSync(p);

@@ -7,13 +7,18 @@ import { editingSymbol } from "../state/symbolEditOps";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { STANDARDS } from "../kernel/dimensions";
-import { DASHES, FILLS } from "./toolDefs";
+import { AGENT_LABEL, DASHES, FILLS } from "./toolDefs";
 
 export interface AgentHost {
   /** PNG of the drawing, longest side at most maxPx (needs a canvas: the app provides it). */
   renderPng?(maxPx: number): Promise<{ png: Uint8Array; bbox: { minX: number; minY: number; maxX: number; maxY: number } | null }>;
   /** Ask the user to allow a destructive action. */
   confirm(message: string): Promise<boolean>;
+  /**
+   * The user ticked "Allow save & delete": never ask. What the agent is working on is allowed;
+   * anything that could lose something else is refused, with advice, instead of asked.
+   */
+  unattended?: boolean;
   zoomFit(): void;
 }
 
@@ -302,3 +307,21 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
   return fail("unreachable");
 }
 
+/**
+ * Objects the agent drew itself and nobody else touched since, read from the undo steps. A piece cut from
+ * the user's object is the user's, and so is anything the user edited. Steps too old to be undone don't count.
+ */
+export function ownObjects(): Set<string> {
+  const own = new Set<string>();
+  for (const { label, ops } of store().undoStack) {
+    const touched = ops.flatMap((o) => (o.op === "remove" ? [o.entity.id] : o.op === "replace" ? [o.before.id] : []));
+    const added = ops.flatMap((o) => (o.op === "add" ? [o.entity.id] : []));
+    const agent = label.startsWith(AGENT_LABEL);
+    const allOwn = touched.every((id) => own.has(id) || added.includes(id));
+    for (const o of ops) {
+      if (o.op === "remove" || (o.op === "replace" && !agent)) own.delete(o.op === "remove" ? o.entity.id : o.before.id);
+    }
+    if (agent && allOwn) for (const id of added) own.add(id);
+  }
+  return own;
+}

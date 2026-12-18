@@ -2,7 +2,7 @@
 // rest go to the app. Arguments starting with "_" are ours, never the model's.
 import { AGENT_TOOLS } from "../src/agent/toolDefs";
 import { type Hub, ToolCallError } from "./hub";
-import { agentFileExists, listAgentFiles, readAgentFile, writeAgentFile } from "./files";
+import { agentFileExists, fileStamp, keepCopy, listAgentFiles, readAgentFile, resolveInAgentDir, retireAgentFile, writeAgentFile } from "./files";
 
 const DEFS = new Map(AGENT_TOOLS.map((t) => [t.name, t]));
 const EXPORT_FORMATS = ["dxf", "svg", "png", "pdf"];
@@ -24,23 +24,35 @@ export async function routeCall(hub: Pick<Hub, "call">, root: string, name: stri
   if (def.file === "list") return { text: JSON.stringify(listAgentFiles(root)) };
   if (def.file === "read") {
     const f = readAgentFile(root, args.path, ["tcad", "dxf"]);
-    const r = await hub.call(name, { ...args, path: f.name, _file: { base64: Buffer.from(f.bytes).toString("base64") } });
+    const r = await hub.call(name, { ...args, path: f.name, _stamp: fileStamp(resolveInAgentDir(root, args.path)), _file: { base64: Buffer.from(f.bytes).toString("base64") } });
     return { text: JSON.stringify(r) };
+  }
+  if (def.file === "delete") {
+    if (!agentFileExists(root, args.path)) throw new ToolCallError(`No file '${args.path}' in the agent folder (use list_files)`);
+    const full = resolveInAgentDir(root, args.path);
+    const { __token: token, ...r } = (await hub.call(name, { ...args, _full: full, _stamp: fileStamp(full) })) as Record<string, unknown>;
+    const movedTo = retireAgentFile(root, args.path, "move");
+    await hub.call("_mark_done", { token }).catch(() => {}); // the file is gone either way
+    return { text: JSON.stringify({ ...r, movedTo }) };
   }
   if (def.file === "write") {
     if (name === "export" && !EXPORT_FORMATS.includes(String(args.format))) throw new ToolCallError("'format' must be dxf, svg, png or pdf");
     const exts = name === "save_drawing" ? ["tcad"] : [String(args.format)];
     const exists = agentFileExists(root, args.path, exts);
-    const r = (await hub.call(name, { ...args, _overwrite: exists })) as Record<string, unknown>;
+    const target = resolveInAgentDir(root, args.path, exts);
+    const r = (await hub.call(name, { ...args, _overwrite: exists, _full: target, _stamp: fileStamp(target) })) as Record<string, unknown>;
     const file = r?.__file as { base64?: string } | undefined;
     if (!file?.base64) throw new ToolCallError("The app sent no file data");
+    // The version being replaced is kept: an overwrite can't be undone in the app.
+    if (agentFileExists(root, args.path, exts)) retireAgentFile(root, args.path, "copy", exts);
     const full = writeAgentFile(root, args.path, fromBase64(file.base64), exts);
-    const { __file: _drop, __saved: token, ...rest } = r;
+    const { __file: _drop, __token: token, ...rest } = r;
     // The app marks the drawing saved only now that the file is really on disk.
     if (token) {
       try {
-        await hub.call("_mark_saved", { token });
+        await hub.call("_mark_done", { token, stamp: fileStamp(full), name: String(args.path) });
       } catch (e) {
+        if (name !== "save_drawing") return { text: JSON.stringify({ ...rest, file: full }) };
         const note = `The file was written, but TemariCAD could not mark the drawing as saved (${(e as Error).message}); it still shows unsaved changes.`;
         return { text: JSON.stringify({ ...rest, file: full, note }) };
       }
@@ -48,6 +60,11 @@ export async function routeCall(hub: Pick<Hub, "call">, root: string, name: stri
     return { text: JSON.stringify({ ...rest, file: full }) };
   }
   const r = (await hub.call(name, args)) as Record<string, unknown>;
+  if (r?.__keep) {
+    const { __keep, ...rest } = r;
+    const keep = __keep as { name: string; base64: string };
+    return { text: JSON.stringify({ ...rest, copyKept: keepCopy(root, keep.name, fromBase64(keep.base64)) }) };
+  }
   if (def.image && r?.__image) {
     const img = r.__image as { base64: string; mimeType?: string };
     const { __image: _drop, ...rest } = r;

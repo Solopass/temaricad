@@ -1,6 +1,7 @@
 // Runs Agent Bridge tools against the open drawing. No DOM: the host passes in
 // the things that need the UI (asking the user, zooming the view, rendering).
 // Every change is one commit labelled "Agent: <tool>", so it is one undo step.
+import { serializeDocument } from "../io/nativeJson";
 import type { Entity, Layer } from "../kernel/types";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
 import { rotateAbout, scaleAbout, transformEntity } from "../kernel/edit";
@@ -34,10 +35,9 @@ import {
   DEG,
   sizeWarnings,
   styleArgs,
-  withStyle,
-} from "./common";
+  withStyle, ownObjects } from "./common";
 import { CAD_HANDLERS } from "./cadTools";
-import { FILE_HANDLERS } from "./fileTools";
+import { FILE_HANDLERS, toBase64 } from "./fileTools";
 
 export { AgentToolError, type AgentHost } from "./common";
 
@@ -152,14 +152,23 @@ const handlers: Record<string, Handler> = {
     guardEditable(doc);
     const ents = editable(doc, idsArg(a));
     if (!ents.length) fail("'ids' is empty");
-    const kinds = [...new Set(ents.map((e) => e.kind))].join(", ");
-    const ok = await host.confirm(`The agent wants to delete ${ents.length} object${ents.length === 1 ? "" : "s"} (${kinds}). You can undo it afterwards.`);
-    if (!ok) fail("The user did not allow the delete.");
+    const own = ownObjects();
+    const others = host.unattended ? [] : ents.filter((e) => !own.has(e.id));
+    if (others.length) {
+      const kinds = [...new Set(others.map((e) => e.kind))].join(", ");
+      const what = `${others.length} object${others.length === 1 ? "" : "s"} it didn't draw itself (${kinds})`;
+      if (!(await host.confirm(`The agent wants to delete ${what}. You can undo it afterwards.`))) fail("The user did not allow the delete.");
+    }
     // The drawing may have changed while the dialog was open.
     const now = store().doc;
+    // Nobody is asked, and undo ends when another drawing is opened: keep a copy of work that is not on disk.
+    const copy =
+      host.unattended && store().isDirty() && ents.some((e) => !own.has(e.id))
+        ? { __keep: { name: `${store().fileName.replace(/\.[^.]+$/, "")} before delete`, base64: toBase64(new TextEncoder().encode(serializeDocument(now))) } }
+        : {};
     const still = editable(now, ents.map((e) => e.id));
     store().commit(removePatch(now, `${AGENT_LABEL}delete`, still.map((e) => e.id)));
-    return { deleted: still.length };
+    return { deleted: still.length, ...copy };
   },
 
   set_layer(a) {
@@ -204,9 +213,9 @@ const handlers: Record<string, Handler> = {
   },
 };
 
-// _mark_saved is the bridge confirming a save is on disk. The model never sees it: MCP lists only
-// AGENT_TOOLS and route.ts refuses any other name.
-const KNOWN = new Set([...AGENT_TOOLS.map((t) => t.name), "_mark_saved"]);
+// _mark_done is the bridge confirming that a file is written or moved. The model never sees it: MCP
+// lists only AGENT_TOOLS and route.ts refuses any other name.
+const KNOWN = new Set([...AGENT_TOOLS.map((t) => t.name), "_mark_done"]);
 
 /** Run one tool. Resolves with a JSON-serializable result; rejects with AgentToolError for refusals and bad args. */
 export async function runAgentTool(name: string, args: unknown, host: AgentHost): Promise<unknown> {

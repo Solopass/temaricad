@@ -46,6 +46,8 @@ export interface DocumentState {
   version: number;
   selection: ReadonlySet<Id>;
   undoStack: Patch[];
+  /** Goes up with every load(): tells one open drawing from the next. */
+  loads: number;
   redoStack: Patch[];
   /** Apply and record a patch. Empty patches are ignored. */
   commit(p: Patch): void;
@@ -82,6 +84,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     version: 0,
     selection: new Set(),
     undoStack: [],
+    loads: 0,
     redoStack: [],
     fileName: "Untitled",
     filePath: null,
@@ -140,6 +143,7 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
         index: buildIndex(next),
         version: get().version + 1,
         undoStack: [],
+        loads: get().loads + 1,
         redoStack: [],
         selection: new Set(),
         fileName: file.name ?? "Untitled",

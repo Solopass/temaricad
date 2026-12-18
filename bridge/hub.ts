@@ -20,6 +20,8 @@ export interface HubOptions {
   /** How long a call waits for the app to connect first. */
   connectWaitMs?: number;
   log?(msg: string): void;
+  /** The app's token for the run it started (TEMARICAD_RUN), sent back so the app knows this bridge is its own. */
+  run?: string;
 }
 
 export class ToolCallError extends Error {}
@@ -87,6 +89,7 @@ export function startHub(opts: HubOptions): Hub {
         reconnected = seenApp;
         seenApp = true;
         log("TemariCAD connected");
+        if (opts.run) ws.send(JSON.stringify({ type: "run", token: opts.run }));
       },
       message(ws, raw) {
         if (ws !== app || typeof raw !== "string") return;
@@ -121,7 +124,7 @@ export function startHub(opts: HubOptions): Hub {
       for (let waited = 0; !app && waited < (opts.connectWaitMs ?? 8000); waited += 100) await Bun.sleep(100);
       const sock = app;
       if (!sock) throw new ToolCallError("TemariCAD isn't connected. Open TemariCAD and turn on Window > Agent Bridge.");
-      if (reconnected && name !== "_mark_saved") {
+      if (reconnected && name !== "_mark_done") {
         // Stay closed until the model looks: one turn can hold several calls (draw, then save).
         if (LOOKS_FIRST.has(name)) reconnected = false;
         else

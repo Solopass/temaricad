@@ -136,9 +136,14 @@ export function describeArgs(args: string): string {
 
 interface AgentRunState extends RunView {
   think: boolean;
+  /** Work without asking: see AgentHost.unattended. */
+  auto: boolean;
+  /** Given to the program we start; its bridge sends it back. */
+  runToken: string | null;
   /** Why the agent can't be started here, or null. */
   problem: string | null;
   setThink(on: boolean): void;
+  setAuto(on: boolean): void;
   checkSetup(): Promise<void>;
   send(prompt: string): Promise<void>;
   stop(): void;
@@ -148,25 +153,37 @@ interface AgentRunState extends RunView {
 const THINK_KEY = "temaricad.agentThink";
 const NOT_DESKTOP = "The agent can be started from the TemariCad desktop app. A web page can't start programs on your computer.";
 
-function savedThink(): boolean {
+const AUTO_KEY = "temaricad.agentAuto";
+
+function saved(key: string, fallback: boolean): boolean {
   try {
-    return globalThis.localStorage?.getItem(THINK_KEY) !== "off";
+    const v = globalThis.localStorage?.getItem(key);
+    return v ? v === "on" : fallback;
   } catch {
-    return true;
+    return fallback;
+  }
+}
+function remember(key: string, on: boolean) {
+  try {
+    globalThis.localStorage?.setItem(key, on ? "on" : "off");
+  } catch {
+    /* storage unavailable */
   }
 }
 
 export const useAgentRun = create<AgentRunState>((set, get) => ({
   ...EMPTY_RUN,
-  think: savedThink(),
+  think: saved(THINK_KEY, true),
+  auto: saved(AUTO_KEY, false),
+  runToken: null,
   problem: null,
   setThink(think) {
-    try {
-      globalThis.localStorage?.setItem(THINK_KEY, think ? "on" : "off");
-    } catch {
-      /* storage unavailable */
-    }
+    remember(THINK_KEY, think);
     set({ think });
+  },
+  setAuto(auto) {
+    remember(AUTO_KEY, auto);
+    set({ auto });
   },
   async checkSetup() {
     if (!isTauri()) return set({ problem: NOT_DESKTOP });
@@ -177,7 +194,7 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     const text = prompt.trim();
     if (!text || get().phase !== "idle") return;
     // Taken at once, so a second Enter can't start a second run.
-    set((s) => ({ ...add(s, { kind: "you", text }), phase: "starting", doing: "starting", ended: false, turn: 0 }));
+    set((s) => ({ ...add(s, { kind: "you", text }), phase: "starting", doing: "starting", ended: false, turn: 0, runToken: crypto.randomUUID() }));
     await get().checkSetup();
     const { problem } = get();
     if (problem) return set((s) => ({ ...add(s, { kind: "error", text: problem }), phase: "idle", doing: "" }));
@@ -197,7 +214,7 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
       set((s) => applyEvent(s, ev));
     };
     try {
-      await invoke("agent_start", { prompt: text, think: get().think, resume: get().canResume, onEvent });
+      await invoke("agent_start", { prompt: text, think: get().think, resume: get().canResume, run: get().runToken, onEvent });
     } catch (e) {
       finish();
       set((s) => ({ ...add(s, { kind: "error", text: String(e) }), phase: "idle", doing: "" }));
@@ -216,6 +233,12 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     if (get().phase === "idle") set(EMPTY_RUN);
   },
 }));
+
+// Takes effect mid-run too.
+useAgentRun.subscribe((s) => {
+  const unattendedRun = s.auto && s.phase !== "idle" ? s.runToken : null;
+  if (useAgentBridge.getState().unattendedRun !== unattendedRun) useAgentBridge.setState({ unattendedRun });
+});
 
 // After a reload this page knows nothing about a run that is still going (and the drawing was reset): end it.
 if (isTauri()) void import("@tauri-apps/api/core").then(({ invoke }) => invoke("agent_stop"));

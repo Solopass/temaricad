@@ -105,6 +105,7 @@ pub fn agent_problem(app: AppHandle) -> Option<String> {
 
 /// Run one request. Every line the program prints is sent to `on_event`, then one `exit` event.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn agent_start(
   app: AppHandle,
   window: WebviewWindow,
@@ -112,6 +113,7 @@ pub fn agent_start(
   prompt: String,
   think: bool,
   resume: bool,
+  run: String,
   on_event: Channel<String>,
 ) -> Result<(), String> {
   let request = json!({ "prompt": prompt, "think": think, "resume": resume }).to_string();
@@ -128,6 +130,7 @@ pub fn agent_start(
     .args(&cfg.args)
     .env("TEMARICAD_BRIDGE_ORIGINS", origin(&window.url().map_err(|e| e.to_string())?))
     .envs(&cfg.env)
+    .env("TEMARICAD_RUN", run)
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());

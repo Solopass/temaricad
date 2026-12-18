@@ -161,15 +161,44 @@ describe("list, select, transform, delete, layers, undo", () => {
     expect(asked.length).toBe(0);
   });
 
-  test("delete asks first; deny changes nothing, allow deletes", async () => {
-    const { added } = await run("add_shapes", { shapes: [{ kind: "circle", center: { x: 0, y: 0 }, r: 5 }] });
+  const circle = (id: string) => ({ id, layerId: store().doc.layers[0].id, kind: "circle" as const, center: { x: 0, y: 0 }, r: 5 });
+  const userDraws = (id: string) => store().commit({ label: "Circle", ops: [{ op: "add", entity: circle(id), index: store().doc.entities.length }] });
+
+  test("deleting the user's object asks first; deny changes nothing, allow deletes", async () => {
+    userDraws("u1");
     confirmAnswer = false;
-    await expect(run("delete_entities", { ids: [added[0].id] })).rejects.toThrow(/did not allow/);
+    await expect(run("delete_entities", { ids: ["u1"] })).rejects.toThrow(/did not allow/);
     expect(store().doc.entities.length).toBe(1);
-    expect(asked[0]).toMatch(/delete 1 object \(circle\)/);
+    expect(asked[0]).toMatch(/delete 1 object it didn't draw itself \(circle\)/);
     confirmAnswer = true;
-    expect((await run("delete_entities", { ids: [added[0].id] })).deleted).toBe(1);
+    expect((await run("delete_entities", { ids: ["u1"] })).deleted).toBe(1);
     expect(store().doc.entities.length).toBe(0);
+  });
+
+  test("the agent deletes what it drew itself without asking, also after changing it", async () => {
+    const { added } = await run("add_shapes", { shapes: [{ kind: "circle", center: { x: 0, y: 0 }, r: 5 }] });
+    await run("move_rotate_scale", { ids: [added[0].id], dx: 5 });
+    expect((await run("delete_entities", { ids: [added[0].id] })).deleted).toBe(1);
+    expect(asked).toEqual([]);
+  });
+
+  test("an object the user edited, or a mix with the user's objects, asks", async () => {
+    const { added } = await run("add_shapes", { shapes: [{ kind: "circle", center: { x: 0, y: 0 }, r: 5 }, { kind: "circle", center: { x: 9, y: 0 }, r: 5 }] });
+    userDraws("u1");
+    await run("delete_entities", { ids: [added[1].id, "u1"] });
+    expect(asked).toEqual([expect.stringContaining("1 object it didn't draw itself")]);
+    const e = store().doc.entities.find((x) => x.id === added[0].id)!;
+    store().commit({ label: "Move", ops: [{ op: "replace", before: e, after: { ...e } }] });
+    await run("delete_entities", { ids: [added[0].id] });
+    expect(asked.length).toBe(2);
+  });
+
+  test("a piece the agent cut from the user's object is still the user's", async () => {
+    store().commit({ label: "Line", ops: [{ op: "add", index: 0, entity: { id: "u1", layerId: store().doc.layers[0].id, kind: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 0 } } }] });
+    await run("split", { id: "u1", at: { x: 5, y: 0 } });
+    expect(store().doc.entities.length).toBe(2);
+    confirmAnswer = false;
+    for (const e of store().doc.entities) await expect(run("delete_entities", { ids: [e.id] })).rejects.toThrow(/did not allow/);
   });
 
   test("select sets the selection", async () => {

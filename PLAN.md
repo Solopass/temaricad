@@ -241,6 +241,9 @@ Design:
 - [x] Subtract refuses a cutter that lies inside the first shape instead of dropping it silently
 - [x] A save by the agent clears the autosaved copy, like File > Save
 - [x] View menu: Delete View
+- [x] The agent deletes objects it drew itself without asking (ownership comes from the undo steps: `ownObjects`)
+- [x] "Allow save & delete" in the Agent panel: no questions during the panel's runs. What isn't the agent's work is refused, not asked.
+      New tool `delete_file` (29 in all); replaced and deleted files go to `.old` in the agent folder
 - Known gap: the "restore the unsaved drawing?" question is a browser pop-up. Where pop-ups are blocked it counts as "no"
   and the autosaved copy is deleted. It should be a box inside the app.
 - Known gap: boolean subtract of a shape fully inside another can't make a hole yet (the kernel returns nothing);

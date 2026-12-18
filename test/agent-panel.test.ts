@@ -1,6 +1,7 @@
 // The Agent panel's log: events from the agent program become lines.
 import { describe, expect, test } from "bun:test";
-import { EMPTY_RUN, applyEvent, describeArgs, type Entry, type RunView } from "../src/agent/agentRun";
+import { useAgentBridge } from "../src/agent/bridgeClient";
+import { EMPTY_RUN, applyEvent, describeArgs, useAgentRun, type Entry, type RunView } from "../src/agent/agentRun";
 
 const run = (events: unknown[], from: RunView = EMPTY_RUN) => events.reduce<RunView>((v, e) => applyEvent(v, e), from);
 const kinds = (v: RunView) => v.entries.map((e) => e.kind);
@@ -68,4 +69,18 @@ describe("agent panel log", () => {
     expect(describeArgs('{"sh')).toBe("");
     expect(describeArgs(JSON.stringify({ text: "x".repeat(200) })).length).toBe(90);
   });
+});
+
+test("only the panel's own runs work without asking, and the checkbox counts mid-run", () => {
+  const unattended = () => useAgentBridge.getState().unattendedRun === "t1";
+  useAgentRun.getState().setAuto(true);
+  expect(unattended()).toBe(false); // no run: another program on the bridge still has to ask
+  useAgentRun.setState({ phase: "working", runToken: "t1" });
+  expect(unattended()).toBe(true);
+  useAgentRun.getState().setAuto(false);
+  expect(unattended()).toBe(false);
+  useAgentRun.getState().setAuto(true);
+  useAgentRun.setState({ phase: "idle" });
+  expect(unattended()).toBe(false);
+  useAgentRun.getState().setAuto(false);
 });

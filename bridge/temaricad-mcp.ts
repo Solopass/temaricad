@@ -2,6 +2,7 @@
 // TemariCAD window. Run:  bun bridge/temaricad-mcp.ts
 // Then in TemariCAD turn on Window > Agent Bridge.
 // Env: TEMARICAD_BRIDGE_PORT (default 5190), TEMARICAD_BRIDGE_ORIGINS (comma list, replaces the defaults),
+// TEMARICAD_RUN (set by the desktop app for the agent it starts),
 // TEMARICAD_AGENT_DIR (where file tools read and write; default ~/Documents/TemariCAD).
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -14,7 +15,7 @@ import { routeCall } from "./route";
 const port = Number(process.env.TEMARICAD_BRIDGE_PORT) || BRIDGE_PORT;
 const origins = process.env.TEMARICAD_BRIDGE_ORIGINS?.split(",").map((s) => s.trim()).filter(Boolean) ?? DEFAULT_ORIGINS;
 
-const hub = startHub({ port, origins, connectWaitMs: Number(process.env.TEMARICAD_CONNECT_WAIT_MS) || 8000 });
+const hub = startHub({ port, origins, run: process.env.TEMARICAD_RUN, connectWaitMs: Number(process.env.TEMARICAD_CONNECT_WAIT_MS) || 8000 });
 const agentDir = defaultAgentDir();
 console.error(`[temaricad-bridge] waiting for TemariCAD on ws://127.0.0.1:${hub.port}/temaricad; agent folder ${agentDir}`);
 
@@ -27,7 +28,7 @@ const server = new Server(
       "Call get_drawing_info first, or new_drawing for a new one (type part or building, units as the user wrote them). Every layer shares the drawing's scale. " +
       "Use few, big calls: give many shapes, walls, symbols or dimensions at once, with colours and fills set as you draw. " +
       "If a result has warnings, fix them. Look with view_drawing before you save or export. " +
-      "Save or export only when the user asks for it. Files live in the agent folder (list_files). Deleting, overwriting and discarding unsaved work ask the user.",
+      "Save or export only when the user asks for it. Files live in the agent folder (list_files). Deleting, overwriting and discarding unsaved work may ask the user; if one is refused, do what the message says.",
   },
 );
 

@@ -166,6 +166,7 @@ The agent can only open, save and export files inside one folder: **Documents\Te
 
 - Your next message carries on the same conversation. **New Chat** starts over; the drawing stays.
 - **Stop** ends the run. What was already drawn stays, and Undo takes it back step by step.
+- **Allow save & delete** lets the agent finish without asking you anything. It can then delete objects in the open drawing, save over the file of the open drawing, and replace or delete files it made itself since the app was opened. It can't replace or delete your other files, and it must save unsaved work before it starts or opens another drawing.
 - **Think** lets the agent reason before each step. You can follow along, but runs take noticeably longer.
 - **Hide** only hides the panel; a run keeps going. Closing the app stops it.
 
@@ -182,7 +183,10 @@ The program gets one line of JSON on its input (`prompt`, `think`, `resume`), pr
 ### Safety
 - It is off until you turn it on, and it only talks to a bridge on this computer (`127.0.0.1`, port 5190).
 - Every agent action is one **Undo** step named `Agent: ...`. The agent's own undo can only undo its own steps.
-- Deleting, opening a drawing or starting a new one over unsaved work, and saving over an existing file ask you first (**Allow / Deny**). Locked objects, hidden or locked layers, and a symbol being edited are off limits.
+- Deleting something the agent didn't draw itself, deleting a file, opening a drawing or starting a new one over unsaved work, and saving over an existing file ask you first (**Allow / Deny**), unless you ticked **Allow save & delete** in the Agent panel.
+- If you change a file the agent made, it is yours from then on.
+- Files the agent replaces or deletes, and unsaved drawings it deletes your objects from without asking, are kept in a folder named `.old` inside the agent folder, with the time in their name. Empty it yourself when you like.
+- Locked objects, hidden or locked layers, and a symbol being edited are off limits.
 - The bridge refuses web pages from other sites. Programs on your own computer could still connect to it, so only run agents you trust.
 
 ---

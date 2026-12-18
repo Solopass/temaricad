@@ -40,22 +40,73 @@ function pathArg(a: Args, ext: string[]): string {
   return p as string;
 }
 
+const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+/**
+ * Files that did not exist before the agent wrote them, since the app was opened, each with the bridge's
+ * stamp (time and size) of what the agent wrote. Once anything else changes the file it is the user's.
+ */
+const made = new Map<string, string>();
+/** The agent-folder file the open drawing was opened from or saved to by the agent. */
+let current: { path: string; stamp: string; loads: number } | null = null;
+
+/** Only for tests: forget which files are the agent's. */
+export function forgetAgentFiles() {
+  made.clear();
+  current = null;
+}
+
+const isMade = (path: string, a: Args) => typeof a._stamp === "string" && made.get(norm(path)) === a._stamp;
+
+/** Is this the file of the open drawing? Also when the user opened it with File > Open. */
+function isOpenFile(path: string, a: Args): boolean {
+  const s = store();
+  if (s.filePath) return typeof a._full === "string" && norm(a._full) === norm(s.filePath);
+  return current !== null && current.loads === s.loads && current.path === norm(path) && current.stamp === a._stamp;
+}
+
 /** Ask before throwing away unsaved work. */
 async function okToDiscard(host: Parameters<Handler>[1], action: string) {
   const s = store();
   if (!s.isDirty()) return;
+  if (host.unattended) {
+    if (!s.doc.entities.length) return;
+    fail(`"${s.fileName}" has unsaved changes. Save it first with save_drawing, then ${action}.`);
+  }
   const ok = await host.confirm(`The agent wants to ${action}. "${s.fileName}" has unsaved changes that will be lost (it can't be undone).`);
   if (!ok) fail("The user kept the current drawing.");
 }
 
 async function okToOverwrite(a: Args, host: Parameters<Handler>[1], path: string) {
   if (a._overwrite !== true) return;
+  if (host.unattended) {
+    if (isMade(path, a) || isOpenFile(path, a)) return;
+    fail(`"${path}" already exists and is not a file you are working on. Use another name. (To replace it, the user can untick "Allow save & delete" and is then asked.)`);
+  }
   const ok = await host.confirm(`The agent wants to overwrite the existing file "${path}".`);
   if (!ok) fail("The user did not allow overwriting that file. Use another name.");
 }
 
-let saveSeq = 0;
-const pendingSaves = new Map<string, { top: Patch | null; name: string }>();
+interface PendingFile {
+  what: "save" | "export" | "delete";
+  path: string;
+  /** The agent's own file: new, or made by it before. */
+  own: boolean;
+  /** The open drawing and its last undo step at that moment. */
+  loads: number;
+  top: Patch | null;
+  wasOpen: boolean;
+}
+let fileSeq = 0;
+/** File work handed to the bridge. It counts only when the bridge reports it done (_mark_done). */
+const pending = new Map<string, PendingFile>();
+
+function handOver(what: PendingFile["what"], path: string, a: Args): string {
+  const token = `file-${++fileSeq}`;
+  const own = isMade(path, a) || (what !== "delete" && a._overwrite !== true);
+  pending.set(token, { what, path: norm(path), own, loads: store().loads, top: store().undoStack.at(-1) ?? null, wasOpen: isOpenFile(path, a) });
+  if (pending.size > 20) pending.delete(pending.keys().next().value!);
+  return token;
+}
 
 export const FILE_HANDLERS: Record<string, Handler> = {
   async new_drawing(a, host) {
@@ -73,7 +124,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   },
 
   async open_drawing(a, host) {
-    onlyKeys(a, ["path", "_file"], "open_drawing");
+    onlyKeys(a, ["path", "_file", "_stamp"], "open_drawing");
     const path = pathArg(a, [FILE_EXT, "dxf"]);
     const f = obj(a._file, "file (the bridge didn't send it)");
     if (typeof f.base64 !== "string") fail("The bridge sent no file data");
@@ -95,36 +146,54 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     }
     store().load(r.doc, { name, path: null });
     forgetFileHandle();
+    current = { path: norm(path), stamp: String(a._stamp ?? ""), loads: store().loads };
     return { opened: name, entities: r.doc.entities.length, warnings: r.warnings.slice(0, 20) };
   },
 
   async save_drawing(a, host) {
-    onlyKeys(a, ["path", "_overwrite"], "save_drawing");
+    onlyKeys(a, ["path", "_overwrite", "_full", "_stamp"], "save_drawing");
     const path = pathArg(a, [FILE_EXT]);
     await okToOverwrite(a, host, path);
     const data = utf8(serializeDocument(store().doc));
-    // Marked saved only when the bridge confirms the file is on disk (_mark_saved),
-    // and only up to this undo step: edits made meanwhile stay unsaved.
-    const token = `save-${++saveSeq}`;
-    pendingSaves.set(token, { top: store().undoStack.at(-1) ?? null, name: baseName(path) });
-    if (pendingSaves.size > 20) pendingSaves.delete(pendingSaves.keys().next().value!);
-    return { saved: path, bytes: data.length, ...sizeWarnings(), __file: { base64: toBase64(data) }, __saved: token };
+    // Marked saved only when the bridge confirms the file is on disk, and only up to
+    // this undo step: edits made meanwhile stay unsaved.
+    return { saved: path, bytes: data.length, ...sizeWarnings(), __file: { base64: toBase64(data) }, __token: handOver("save", path, a) };
   },
 
-  /** Internal (not offered to the model): the bridge wrote a save_drawing file. */
-  _mark_saved(a) {
-    const p = pendingSaves.get(String(a.token));
-    if (!p) return fail("Unknown save");
-    pendingSaves.delete(String(a.token));
-    useDocumentStore.setState({ fileName: p.name, filePath: null, savedTop: p.top });
-    forgetFileHandle();
-    // Like File > Save: the autosaved copy is only needed for what is not on disk yet.
-    if (!store().isDirty()) void clearRecovery();
+  /** Internal (not offered to the model): the bridge wrote, or moved away, the file. */
+  _mark_done(a) {
+    const p = pending.get(String(a.token));
+    if (!p) return fail("Unknown file step");
+    pending.delete(String(a.token));
+    const stamp = String(a.stamp ?? "");
+    if (p.what === "delete") made.delete(p.path);
+    else if (p.own) made.set(p.path, stamp);
+    if (p.loads !== store().loads) return { ok: true }; // another drawing was opened meanwhile
+    if (p.what === "save") {
+      useDocumentStore.setState({ fileName: baseName(String(a.name ?? p.path)), filePath: null, savedTop: p.top });
+      forgetFileHandle();
+      current = { path: p.path, stamp, loads: p.loads };
+      // Like File > Save: the autosaved copy is only needed for what is not on disk yet.
+      if (!store().isDirty()) void clearRecovery();
+    }
+    // The open drawing's file is gone, so the drawing counts as unsaved.
+    if (p.what === "delete" && p.wasOpen) useDocumentStore.setState({ savedTop: { label: "deleted file", ops: [] } });
     return { ok: true };
   },
 
+  /** Decides only; the bridge then moves the file to the .old folder. */
+  async delete_file(a, host) {
+    onlyKeys(a, ["path", "_full", "_stamp"], "delete_file");
+    const path = pathArg(a, ["tcad", "dxf", "svg", "png", "pdf"]);
+    if (host.unattended) {
+      if (!isMade(path, a))
+        fail(`"${path}" is not a file you made since TemariCAD was opened (or it was changed since), so it stays. (To delete it, the user can untick "Allow save & delete" and is then asked.)`);
+    } else if (!(await host.confirm(`The agent wants to delete the file "${path}". It is moved to the .old folder.`))) fail("The user did not allow deleting that file.");
+    return { deleted: path, __token: handOver("delete", path, a) };
+  },
+
   async export(a, host) {
-    onlyKeys(a, ["path", "format", "paper", "landscape", "fit", "scale", "_overwrite"], "export");
+    onlyKeys(a, ["path", "format", "paper", "landscape", "fit", "scale", "_overwrite", "_full", "_stamp"], "export");
     const format = a.format;
     if (!["dxf", "svg", "png", "pdf"].includes(format as string)) fail("'format' must be dxf, svg, png or pdf");
     const path = pathArg(a, [format as string]);
@@ -153,7 +222,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       extra = { pages: r.pages, scale: `1:${round(r.scale)}` };
     }
     await okToOverwrite(a, host, path);
-    return { exported: path, format, bytes: data.length, ...extra, ...sizeWarnings(), __file: { base64: toBase64(data) } };
+    return { exported: path, format, bytes: data.length, ...extra, ...sizeWarnings(), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
   },
 
   async view_drawing(a, host) {

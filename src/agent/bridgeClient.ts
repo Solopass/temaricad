@@ -4,6 +4,7 @@
 //
 // Messages (JSON):
 //   app → bridge  {type:"hello", app:"temaricad"}
+//   bridge → app  {type:"run", token}   (only a bridge started by the Agent panel)
 //   bridge → app  {type:"call", id, name, args}
 //   app → bridge  {type:"result", id, ok:true, result} | {type:"result", id, ok:false, error}
 //   bridge → app  {type:"cancel", id}   (the bridge gave up waiting: a pending Allow/Deny closes as Deny)
@@ -26,6 +27,11 @@ interface BridgeState {
   /** Tool calls run since the bridge was turned on. */
   calls: number;
   confirm: PendingConfirm | null;
+  /**
+   * Set by the Agent panel during its own run, when the user ticked "Allow save & delete": the token of that
+   * run. It only counts for a bridge that knows the token, so another program on the bridge still asks.
+   */
+  unattendedRun: string | null;
   setEnabled(on: boolean): void;
   /** The Agent panel needs the bridge for one run. Not remembered, so a crash can't leave it on. */
   lend(on: boolean): void;
@@ -53,6 +59,7 @@ export const useAgentBridge = create<BridgeState>((set, get) => ({
   status: "off",
   calls: 0,
   confirm: null,
+  unattendedRun: null,
   setEnabled(on) {
     try {
       globalThis.localStorage?.setItem(KEY, on ? "on" : "off");
@@ -123,6 +130,7 @@ function connect() {
     return;
   }
   ws = sock;
+  let run: string | null = null;
   sock.onopen = () => {
     backoff = 1000;
     useAgentBridge.setState({ status: "connected" });
@@ -136,29 +144,31 @@ function connect() {
   };
   sock.onmessage = (ev) => {
     if (typeof ev.data !== "string" || ev.data.length > MAX_MESSAGE) return;
-    let msg: { type?: string; id?: unknown; name?: unknown; args?: unknown };
+    let msg: { type?: string; token?: unknown; id?: unknown; name?: unknown; args?: unknown };
     try {
       msg = JSON.parse(ev.data);
     } catch {
       return;
     }
+    if (msg.type === "run" && typeof msg.token === "string") run = msg.token;
     if (typeof msg.id !== "string") return;
     if (msg.type === "cancel") {
       const c = useAgentBridge.getState().confirm;
       if (c?.id === msg.id) useAgentBridge.getState().answer(false);
       return;
     }
-    if (msg.type === "call" && typeof msg.name === "string") void handleCall(sock, msg.id, msg.name, msg.args);
+    if (msg.type === "call" && typeof msg.name === "string") void handleCall(sock, run, msg.id, msg.name, msg.args);
   };
 }
 
-async function handleCall(sock: WebSocket, id: string, name: string, args: unknown) {
+async function handleCall(sock: WebSocket, run: string | null, id: string, name: string, args: unknown) {
   const reply = (body: object) => {
     if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "result", id, ...body }));
   };
   useAgentBridge.setState((s) => ({ calls: s.calls + 1 }));
   try {
     const result = await runAgentTool(name, args, {
+      unattended: run !== null && run === useAgentBridge.getState().unattendedRun,
       confirm: (message) =>
         new Promise<boolean>((resolve) => {
           // One question at a time: a second destructive call while one is open is refused.
