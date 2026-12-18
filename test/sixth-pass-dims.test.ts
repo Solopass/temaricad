@@ -23,7 +23,8 @@ describe("withDependents with one of two attached ends transformed", () => {
       return { op: "replace", before: l, after: { ...l, a: apply(t, l.a), b: apply(t, l.b) }, transform: t };
     });
     const p = withDependents(doc, { label: "Edit", ops } as never);
-    return (p.ops.find((o) => o.op === "replace" && o.after.id === "d") as { after: DimensionEntity }).after;
+    // No replace op means the dimension did not change (Pass 6: no-op replaces are skipped).
+    return (p.ops.find((o) => o.op === "replace" && o.after.id === "d") as { after: DimensionEntity } | undefined)?.after ?? dim;
   };
 
   test("rotating one line leaves the dimension line and text offset alone", () => {
