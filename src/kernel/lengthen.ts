@@ -34,7 +34,8 @@ export function lengthenLine(e: LineEntity, which: "a" | "b", mode: LengthenMode
 export function lengthenArc(e: ArcEntity, which: "start" | "end", mode: LengthenMode, value: number, at?: Vec2): ArcEntity | null {
   if (mode === "dynamic") {
     // The picked end follows the cursor's angle; the opposite end stays put.
-    if (!at) return null;
+    // A click on the centre has no angle (atan2(0, 0) is 0), so it would snap the end to 0°.
+    if (!at || dist(at, e.center) <= 1e-9) return null;
     const ang = normAngle(Math.atan2(at.y - e.center.y, at.x - e.center.x));
     const nextSweep = which === "end" ? normAngle(ang - e.start) : normAngle(e.end - ang);
     if (nextSweep < 1e-6 || nextSweep > Math.PI * 2 - 1e-6) return null;
@@ -99,6 +100,7 @@ export function lengthenPolyline(e: PolylineEntity, which: CurveEnd, mode: Lengt
   const ang = (p: Vec2) => Math.atan2(p.y - center.y, p.x - center.x);
   let sweep: number;
   if (mode === "dynamic") {
+    if (dist(at, center) <= 1e-9) return null;
     const fixedAng = ang(fixed);
     const dirSign = which === "end" ? sign : -sign;
     const TAU = Math.PI * 2;

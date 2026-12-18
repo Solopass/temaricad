@@ -48,6 +48,15 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
     const points = basis.points.slice();
     const refs: (DimRef | null)[] = (basis.refs ?? []).slice();
     let dirty = false;
+    let transformed = false;
+    // Re-attach end i; a same-handle, same-position match is not a change (style, tag, lock…).
+    const attach = (i: number, ref: DimRef, nextRef: DimRef, nextPt: Vec2) => {
+      if (ref.entityId !== nextRef.entityId || ref.handle !== nextRef.handle || dist(points[i], nextPt) > 1e-12) {
+        refs[i] = nextRef;
+        points[i] = nextPt;
+        dirty = true;
+      }
+    };
 
     // A loaded dimension may carry more or fewer refs than points: only paired ones are tracked.
     (basis.refs ?? []).forEach((ref, i) => {
@@ -65,16 +74,17 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
       const oldPt: Vec2 = (target && resolveHandle(target, ref.handle)) ?? orig.points[i] ?? points[i];
       const r = replaced.get(ref.entityId);
       let want = oldPt;
-      if (r?.transform) want = apply(r.transform, oldPt);
+      if (r?.transform) {
+        want = apply(r.transform, oldPt);
+        transformed = true;
+      }
       else if (r?.grip && r.grip.handle === ref.handle) {
         // The dragged handle: whatever handle now sits at the drop point (a rectangle corner
         // dragged past its opposite corner gets a different name), else the same name.
         const name = handleAt(r.after, r.grip.to, 1e-6) ?? ref.handle;
         const p = resolveHandle(r.after, name);
         if (p) {
-          refs[i] = { entityId: ref.entityId, handle: name };
-          points[i] = p;
-          dirty = true;
+          attach(i, ref, { entityId: ref.entityId, handle: name }, p);
           return;
         }
       }
@@ -82,9 +92,7 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
       for (const cand of [...(r ? [r.after] : []), ...added]) {
         const name = handleAt(cand, want, MATCH_TOL * Math.max(1, Math.hypot(want.x, want.y) * 1e-6));
         if (name) {
-          refs[i] = { entityId: cand.id, handle: name };
-          points[i] = resolveHandle(cand, name)!;
-          dirty = true;
+          attach(i, ref, { entityId: cand.id, handle: name }, resolveHandle(cand, name)!);
           return;
         }
       }
@@ -93,9 +101,7 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
       if (r?.grip && target && r.after.kind === target.kind) {
         const p = resolveHandle(r.after, ref.handle);
         if (p) {
-          refs[i] = { entityId: ref.entityId, handle: ref.handle };
-          points[i] = p;
-          dirty = true;
+          attach(i, ref, { entityId: ref.entityId, handle: ref.handle }, p);
           return;
         }
       }
@@ -104,7 +110,9 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
       points[i] = oldPt;
       dirty = true;
     });
-    if (!dirty) continue;
+    // A transform can leave every point in place (a circle rotated about its centre) and still
+    // carry the dimension line or text offset with it, so those cases are checked below.
+    if (!dirty && !transformed) continue;
     // If everything it measures went through one transform (and the dimension itself did
     // not move), the dimension line goes through it too — mirrors keep their side.
     // Every attached end must have gone through it: with one end moved and the other attached
@@ -120,6 +128,7 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
     // A dragged text offset is in model space. A rigid move of the measured geometry
     // rotates that offset with it; the link to the geometry stays.
     const textShift = basis.textShift && oneT ? applyDir(oneT, basis.textShift) : basis.textShift;
+    if (!dirty && dist(linePoint, basis.linePoint) <= 1e-12 && (!textShift || !basis.textShift || dist(textShift, basis.textShift) <= 1e-12)) continue;
     const after: DimensionEntity = textShift ? { ...basis, points, refs, linePoint, textShift } : { ...basis, points, refs, linePoint };
     extra.push({ op: "replace", before: orig, after });
     merged.add(orig.id);

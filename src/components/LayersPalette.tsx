@@ -44,6 +44,11 @@ function ViewportOverrides() {
                 <option value="" style={{ color: "#000", background: "#fff" }}>
                   Layer colour
                 </option>
+                {o?.color && !COLORS.some(([v]) => v === o.color) && (
+                  <option value={o.color} style={{ color: "#000", background: "#fff" }}>
+                    {o.color}
+                  </option>
+                )}
                 {COLORS.filter(([v]) => v).map(([v, name]) => (
                   <option key={v} value={v} style={{ color: "#000", background: "#fff" }}>
                     {name}
@@ -105,6 +110,11 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => updateLayer(l.id, { color: e.target.value || undefined }, "Layer Colour")}
               >
+                {l.color && !COLORS.some(([v]) => v === l.color) && (
+                  <option value={l.color} style={{ color: "#000", background: "#fff" }}>
+                    {l.color}
+                  </option>
+                )}
                 {COLORS.map(([v, name]) => (
                   <option key={v} value={v} style={{ color: "#000", background: "#fff" }}>
                     {v ? name : "Black (default)"}

@@ -832,11 +832,12 @@ function bulgePoints(p: Pt, q: Pt, bulge: number): Pt[] {
   const dy = q.y - p.y;
   const chord = Math.hypot(dx, dy);
   if (chord < 1e-12 || Math.abs(theta) < 1e-9) return [p];
-  // Exact algebraic forms of chord/2/tan(theta/2) and chord/2/|sin(theta/2)|: no tan(±π/2) at |bulge| = 1.
-  const off = (chord * (1 - bulge * bulge)) / (4 * bulge);
+  // Exact algebraic forms of chord/2/tan(theta/2) and chord/2/|sin(theta/2)|: no tan(±π/2) at |bulge| = 1,
+  // written as 1/b ∓ b so a huge bulge doesn't overflow b² to Infinity (matches bulgeArc in kernel/prims).
+  const off = (chord * (1 / bulge - bulge)) / 4;
   const c = { x: (p.x + q.x) / 2 - (dy / chord) * off, y: (p.y + q.y) / 2 + (dx / chord) * off };
   const a0 = Math.atan2(p.y - c.y, p.x - c.x);
-  const r = (chord * (1 + bulge * bulge)) / (4 * Math.abs(bulge));
+  const r = (chord * (1 / Math.abs(bulge) + Math.abs(bulge))) / 4;
   const n = Math.max(2, Math.ceil(Math.abs(theta) / (Math.PI / 18)));
   const out: Pt[] = [];
   for (let i = 0; i < n; i++) {
@@ -1551,10 +1552,12 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         return;
       }
       case "TEXT": {
+        const content = unescapeText(rec.str(1));
+        if (!content.trim()) return degenerate();
         const h72 = rec.num(72);
         const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
-        out.push({ ...base, kind: "text", position: anchor, text: unescapeText(rec.str(1)), height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
+        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
         return;
       }
       case "MTEXT": {
@@ -1564,8 +1567,12 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         while (lines.length && !lines[0].trim()) lines.shift();
         if (!lines.length) return degenerate();
         const h = (textHeight(rec) * k) / 0.72;
-        const rot = rec.items.some(([c]) => c === 11)
-          ? Math.atan2(rec.num(21), rec.num(11))
+        // A zero-length direction vector (11/21) has no angle: fall back to the group 50 rotation.
+        const dx = rec.num(11);
+        const dy = rec.num(21);
+        const hasDir = rec.items.some(([c]) => c === 11) && Math.hypot(dx, dy) > 1e-12;
+        const rot = hasDir
+          ? Math.atan2(dy, dx)
           : f
             ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180)
             : (rec.num(50) * Math.PI) / 180;
@@ -1611,10 +1618,11 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           }
         }
         const label = it.find(([c, v]) => c === 304 && v !== "LEADER_LINE{" && !/^(CONTEXT_DATA|LEADER)\{?$/.test(v) && !v.endsWith("{") && v !== "}")?.[1];
-        if (label && it.some(([c]) => c === 12)) {
+        const text = label ? mtextLines(label).join("\n") : "";
+        if (text.trim() && it.some(([c]) => c === 12)) {
           const rawTh = rec.num(140, rec.num(40, 2.5));
           const th = rawTh > 0 ? rawTh : 2.5;
-          out.push({ id: id(), layerId, kind: "text", position: P(rec.num(12), rec.num(22)), text: mtextLines(label).join("\n"), height: (th * k) / 0.72 / textScale(layerId), rotation: 0, align: "left" });
+          out.push({ id: id(), layerId, kind: "text", position: P(rec.num(12), rec.num(22)), text, height: (th * k) / 0.72 / textScale(layerId), rotation: 0, align: "left", ...(base.style ? { style: base.style } : {}) });
           nLines++;
         }
         if (!nLines) return degenerate();
@@ -1687,7 +1695,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           const savedSkip = wallSkip;
           wallSkip = 0;
           try {
-            convert(new Rec("TEXT", att.items), ensureLayer(att.str(8, rec.str(8, "0"))).id, out, blocks, seenBlocks);
+            // ATTRIB's 73 is the field length and 74 its vertical justification, which TEXT keeps in 73.
+            const textItems: Pair[] = att.items.filter(([c]) => c !== 73).map(([c, v]): Pair => [c === 74 ? 73 : c, v]);
+            convert(new Rec("TEXT", textItems), ensureLayer(att.str(8, rec.str(8, "0"))).id, out, blocks, seenBlocks);
           } finally {
             wallSkip = savedSkip;
           }
