@@ -15,6 +15,8 @@ export function useAppLifecycle() {
   const recoveryChecked = useRef(false);
   // Autosave waits until the startup recovery question is answered, so it can't overwrite the copy being offered.
   const recoveryPending = useRef(true);
+  // A Tauri quit prompt is up: further close requests wait for it instead of stacking dialogs.
+  const closingRef = useRef(false);
   // Title: "Plan.tcad • — TemariCad" while unsaved.
   useEffect(() => {
     const update = () => {
@@ -41,11 +43,19 @@ export function useAppLifecycle() {
             const { doc } = parseDocument(r.text);
             // A drawing opened or edited while the question was up (in the app or by tcad --live) gets its own say.
             const cur = useDocumentStore.getState();
-            if ((cur.version !== 0 || cur.loadSeq !== 0) && cur.isDirty() && !(await askConfirm(`"${cur.fileName}" has unsaved changes. Replace them with the recovered drawing?`, "Restore"))) return;
-            forgetFileHandle();
-            useDocumentStore.getState().load(doc, { name: r.fileName, dirty: true });
-            // Keep the recovery copy until this drawing is saved.
-            return;
+            const replace =
+              (cur.version === 0 && cur.loadSeq === 0) ||
+              (await askConfirm(
+                cur.isDirty() ? `"${cur.fileName}" has unsaved changes. Replace them with the recovered drawing?` : `"${cur.fileName}" is open. Replace it with the recovered drawing?`,
+                "Restore",
+              ));
+            if (replace) {
+              forgetFileHandle();
+              useDocumentStore.getState().load(doc, { name: r.fileName, dirty: true });
+              // Keep the recovery copy until this drawing is saved.
+              return;
+            }
+            // Kept the open drawing: the old recovery copy is discarded below so it isn't offered again.
           } catch (e) {
             await showMessage(`The recovered copy could not be read: ${(e as Error).message}`);
           }
@@ -87,12 +97,27 @@ export function useAppLifecycle() {
       void (async () => {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const off = await getCurrentWindow().onCloseRequested(async (ev) => {
-          const s = useDocumentStore.getState();
-          if (s.isDirty() && !(await askConfirm(`"${s.fileName}" has unsaved changes. Quit without saving?`, "Quit"))) {
+          if (closingRef.current) {
             ev.preventDefault();
             return;
           }
-          await clearRecovery();
+          closingRef.current = true;
+          let prevented = false;
+          try {
+            const s = useDocumentStore.getState();
+            if (s.isDirty() && !(await askConfirm(`"${s.fileName}" has unsaved changes. Quit without saving?`, "Quit"))) {
+              prevented = true;
+              ev.preventDefault();
+              return;
+            }
+            await clearRecovery();
+          } catch (e) {
+            prevented = true;
+            throw e;
+          } finally {
+            // Quitting goes ahead: stay latched. Cancelled: allow the next close request.
+            if (prevented) closingRef.current = false;
+          }
         });
         if (active) un = off;
         else off();

@@ -40,11 +40,23 @@ export function Palette({ id, title, initial, onClose, children }: Props) {
   initialRef.current = initial;
   const el = useRef<HTMLDivElement>(null);
 
+  /** `p` kept inside the palette's container, with `posRef` in step. */
+  const clampToParent = (p: { x: number; y: number }) => {
+    const node = el.current;
+    const parent = node?.parentElement;
+    const next = clampPalettePos(p, parent?.clientWidth ?? window.innerWidth, parent?.clientHeight ?? window.innerHeight, node?.offsetWidth ?? 100, node?.offsetHeight ?? 40);
+    posRef.current = next;
+    return next;
+  };
+  const clampRef = useRef(clampToParent);
+  clampRef.current = clampToParent;
+
   useEffect(() => {
     const onReset = () => {
       setShaded(false);
-      posRef.current = initialRef.current;
-      setPos(initialRef.current);
+      setPos(clampRef.current(initialRef.current));
+      // Unshading can make the palette taller: clamp again once it has laid out.
+      requestAnimationFrame(() => setPos((p) => clampRef.current(p)));
     };
     window.addEventListener("temaricad:reset-palettes", onReset);
     return () => window.removeEventListener("temaricad:reset-palettes", onReset);
@@ -52,18 +64,7 @@ export function Palette({ id, title, initial, onClose, children }: Props) {
 
   // Keep the palette inside its viewport container after window/panel resizes.
   useEffect(() => {
-    const clamp = () => {
-      const node = el.current;
-      const parent = node?.parentElement;
-      const pw = parent?.clientWidth ?? window.innerWidth;
-      const ph = parent?.clientHeight ?? window.innerHeight;
-      const w = node?.offsetWidth ?? 100;
-      const h = node?.offsetHeight ?? 40;
-      setPos((p) => ({
-        x: Math.min(Math.max(0, p.x), Math.max(0, pw - w)),
-        y: Math.min(Math.max(20, p.y), Math.max(20, ph - h)),
-      }));
-    };
+    const clamp = () => setPos((p) => clampRef.current(p));
     clamp();
     const ro = el.current?.parentElement ? new ResizeObserver(clamp) : null;
     if (el.current?.parentElement) ro?.observe(el.current.parentElement);

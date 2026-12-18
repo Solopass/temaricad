@@ -84,6 +84,28 @@ function toLocal(inst: SymbolInstanceEntity, def: SymbolDef, bufs: Entity[], doc
   });
 }
 
+/**
+ * True when `ops` would remove every in-place copy of the symbol being edited by some
+ * step other than Finish Symbol or Delete Layer. That would empty the shared definition
+ * and leave an invisible, unselectable instance, so the caller refuses the step.
+ */
+export function emptiesEditBuffer(doc: CadDocument, ops: readonly Op[], label: string): boolean {
+  const session = editingSymbol(doc);
+  if (!session || label === "Finish Symbol" || label === "Delete Layer") return false;
+  const isBuf = (e: Entity) => e.bufferOf === session.defId && e.bufferInst === session.instanceId;
+  const live = new Set(doc.entities.filter(isBuf).map((e) => e.id));
+  if (!live.size) return false;
+  for (const o of ops) {
+    if (o.op === "add" && isBuf(o.entity)) live.add(o.entity.id);
+    else if (o.op === "remove") live.delete(o.entity.id);
+    else if (o.op === "replace") {
+      if (isBuf(o.after)) live.add(o.after.id);
+      else live.delete(o.before.id);
+    }
+  }
+  return live.size === 0;
+}
+
 /** A symbolDef op that makes the definition match the in-place copies, or null when it already does. */
 export function symbolEditOp(before: CadDocument, after: CadDocument, label: string): Op | null {
   const session = editingSymbol(before);

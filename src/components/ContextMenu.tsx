@@ -4,7 +4,7 @@ import { viewportRef } from "../canvas/controller";
 import { booleanSelection, deleteSelection, duplicate, flipSelection, reorder, selectionCenter } from "../state/arrange";
 import { pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
-import { canEditLayer, canSelect } from "../state/selection";
+import { canSelect } from "../state/selection";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -43,7 +43,7 @@ export function ContextMenu() {
   const ts = useToolStore.getState();
   // Edits act only on what may be edited; locked objects in the selection only offer Unlock.
   const sel = ds.doc.entities.filter((e) => ds.selection.has(e.id) && canSelect(ds.doc, e));
-  const hasLocked = ds.doc.entities.some((e) => ds.selection.has(e.id) && e.locked && canEditLayer(ds.doc, e.layerId));
+  const hasLocked = ds.doc.entities.some((e) => ds.selection.has(e.id) && e.locked && canSelect(ds.doc, e, { allowLocked: true }));
   const unlock: MenuItem = { label: "Unlock", run: unlockSelection };
   const g = ts.settings.gridSpacing;
   const center = () => selectionCenter() ?? { x: 0, y: 0 };

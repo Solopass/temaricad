@@ -218,8 +218,8 @@ export function syncContext(doc: CadDocument, index: EntityIndex, what: { symbol
     const style = STANDARDS[doc.standard] ?? STANDARDS.ANSI;
     const units = doc.units;
     ctx.dimPrims = (e) => geometryPrims(dimGeometry(e, scales.get(e.layerId) ?? 1, style, units));
-    // Annotation sizes follow the layer scale: re-index dimensions and text.
-    if (what.dims) for (const e of doc.entities) if (e.kind === "dimension" || e.kind === "text") index.upsert(e);
+    // Annotation sizes follow the layer scale: re-index dimensions, text and symbols (whose text scales too).
+    if (what.dims) for (const e of doc.entities) if (e.kind === "dimension" || e.kind === "text" || e.kind === "symbol") index.upsert(e);
   }
   const walls = doc.entities.filter((e): e is WallEntity => e.kind === "wall");
   if (what.walls) {

@@ -79,14 +79,16 @@ function stretchOne(e: Entity, box: BBox, delta: Vec2): StretchResult | null {
     case "line":
     case "doubleLine": {
       const m = moveEnds(e.a, e.b, box, delta);
-      if (!m) return null;
+      // Refuse to collapse the entity onto one point.
+      if (!m || dist(m.a, m.b) <= 1e-6) return null;
       const after = { ...e, a: m.a, b: m.b };
       if (m.aIn && m.bIn) return { after, transform: T };
       return { after, grip: { handle: m.aIn ? "a" : "b", to: m.aIn ? m.a : m.b } };
     }
     case "wall": {
       const m = moveEnds(e.a, e.b, box, delta);
-      if (!m) return null;
+      // Refuse to collapse the entity onto one point.
+      if (!m || dist(m.a, m.b) <= 1e-6) return null;
       let after: WallEntity = { ...e, a: m.a, b: m.b };
       if (!(m.aIn && m.bIn)) after = { ...after, openings: reseat(e, after) };
       if (m.aIn && m.bIn) return { after, transform: T };
