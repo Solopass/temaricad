@@ -787,9 +787,12 @@ export class ViewportController {
       return;
     }
     // The active command gets Escape, Enter, C-to-close, Delete and the arrow keys first.
+    const lastFrom = ev.key === "Backspace" ? this.tool.from() : null;
     if (this.tool.key(ev.key, { shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey })) {
       ev.preventDefault();
       if (!this.tool.busy()) this.commandPoints = [];
+      // Backspace took back the last point: stop offering it as a tracking anchor.
+      else if (lastFrom && this.tool.from() !== lastFrom) this.commandPoints = this.commandPoints.filter((a) => dist(a, lastFrom) > 1e-9);
       this.mark("overlay");
       return;
     }

@@ -39,7 +39,7 @@ export interface DocumentState {
    */
   savedTop: Patch | null | typeof NEVER_SAVED;
   /** `top` = undo-stack top captured when the save began (default: now). */
-  markSaved(file: { name: string; path?: string | null }, top?: Patch | null): void;
+  markSaved(file: { name: string; path?: string | null }, top?: Patch | null | typeof NEVER_SAVED): void;
   isDirty(): boolean;
   /** Display units (undoable). */
   setUnits(u: UnitSystem): void;

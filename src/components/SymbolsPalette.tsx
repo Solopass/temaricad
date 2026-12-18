@@ -5,6 +5,7 @@ import type { SymbolDef } from "../kernel/types";
 import { primBBox, toPrims } from "../kernel/prims";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
+import { editableSelected } from "../state/selection";
 import { BUILTIN_SYMBOLS, deleteSymbol, explodeSelection, exportLibrary, importLibraryOps, makeSymbol, symbolInUse } from "../state/symbols";
 import { tracePrim } from "../canvas/render";
 import { Palette } from "./Palette";
@@ -56,7 +57,9 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
   const own = doc.symbols;
   const builtins = BUILTIN_SYMBOLS.filter((b) => !own.some((s) => s.id === b.id));
   const all = useMemo(() => new Map([...BUILTIN_SYMBOLS, ...own].map((s) => [s.id, s])), [own]);
-  const hasInstances = doc.entities.some((e) => selection.has(e.id) && e.kind === "symbol");
+  // Locked objects (and ones on locked/hidden layers) stay selected after Alt-click but edits skip them.
+  const editable = editableSelected(doc, selection);
+  const hasInstances = editable.some((e) => e.kind === "symbol");
 
   const pick = (id: string) => {
     setSetting("symbolId", id);
@@ -110,7 +113,7 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
         <div className="flex flex-wrap gap-1 border-t border-black p-1">
           <button
             className="mac-btn"
-            disabled={!selection.size}
+            disabled={!editable.length}
             onClick={() => {
               const seq = useDocumentStore.getState().loadSeq;
               void askText("Symbol name", `Symbol ${own.length + 1}`).then((name) => {

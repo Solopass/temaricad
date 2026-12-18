@@ -64,12 +64,15 @@ export function circleCircle(c1: Vec2, r1: number, c2: Vec2, r2: number, eps = E
   if (d <= eps) return [];
   if (d > r1 + r2 + eps || d < Math.abs(r1 - r2) - eps) return [];
   const a = (r1 * r1 - r2 * r2 + d * d) / (2 * d);
-  const h2 = r1 * r1 - a * a;
+  // h² = (r1 - a)(r1 + a), with r1 - a factored so near-tangent circles don't cancel catastrophically.
+  const h2 = (Math.max(0, r1 + r2 - d) * Math.max(0, r2 - r1 + d) / (2 * d)) * (r1 + a);
   const ux = (c2.x - c1.x) / d;
   const uy = (c2.y - c1.y) / d;
   const base = { x: c1.x + ux * a, y: c1.y + uy * a };
-  if (h2 <= eps * Math.max(1, r1)) return [base];
-  const h = Math.sqrt(h2);
+  // Tangent when the half-chord is within a length tolerance: at least 1e-6 mm, and for big circles
+  // the rounding noise of their coordinates (h² is only known to about ε·R²).
+  const h = Math.sqrt(Math.max(0, h2));
+  if (h <= Math.max(eps, 1e-6, 2e-8 * Math.max(r1, r2))) return [base];
   return [
     { x: base.x - uy * h, y: base.y + ux * h },
     { x: base.x + uy * h, y: base.y - ux * h },

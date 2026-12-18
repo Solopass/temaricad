@@ -1,5 +1,6 @@
 // File menu commands: New, Open, Save, Save As, DXF import/export, plotting.
-import { useDocumentStore, newDocument } from "./useDocumentStore";
+import { useDocumentStore, newDocument, NEVER_SAVED } from "./useDocumentStore";
+import { UNDO_LIMIT } from "../api/session";
 import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { decodeDxf, exportDxf, importDxf, type DxfImportResult } from "../io/dxfCodec";
 import { askDxfUnits } from "./dialogs";
@@ -144,10 +145,18 @@ export async function importDxfIntoDrawing() {
 
 export async function openDrawing() {
   if (!(await confirmDiscard("open another drawing"))) return;
-  const seq = store().loadSeq;
-  const ver = store().version;
-  // The picker and the DXF units dialog are async: edits made meanwhile (in the app or by tcad --live) need their own say.
-  const stillOk = async () => (store().loadSeq === seq && store().version === ver) || confirmDiscard("open another drawing");
+  let seq = store().loadSeq;
+  let ver = store().version;
+  // The picker and the DXF units dialog are async: edits made meanwhile (in the app or by tcad --live) need their own say,
+  // and so do edits made while that second question is up.
+  const stillOk = async () => {
+    while (store().loadSeq !== seq || store().version !== ver) {
+      seq = store().loadSeq;
+      ver = store().version;
+      if (!(await confirmDiscard("open another drawing"))) return false;
+    }
+    return true;
+  };
   try {
     const f = await openFile([DRAWING, DXF, { name: "All files", extensions: ["*"] }]);
     if (!f) return;
@@ -180,6 +189,7 @@ async function writeDrawing(ask: boolean) {
   const s = store();
   const name = /\.tcad$/i.test(s.fileName) ? s.fileName : `${stem(s.fileName)}.${FILE_EXT}`;
   const savedTop = s.undoStack.at(-1) ?? null;
+  const startVersion = s.version;
   const savedDoc = s.doc;
   const seq = s.loadSeq;
   const text = serializeDocument(savedDoc);
@@ -189,7 +199,10 @@ async function writeDrawing(ask: boolean) {
   // Another drawing was loaded while the picker was open: the file was written, but it is not that drawing's file.
   if (store().loadSeq !== seq) return true;
   if (r.handle) docHandle = { handle: r.handle, seq };
-  store().markSaved({ name: r.name, path: r.path ?? s.filePath }, savedTop);
+  // Saved with an empty undo stack: that state is "undo everything". Over UNDO_LIMIT changes made while the
+  // picker was open can push the first of them off the stack, and then undoing everything no longer gets back there.
+  const evicted = savedTop === null && store().version - startVersion > UNDO_LIMIT;
+  store().markSaved({ name: r.name, path: r.path ?? s.filePath }, evicted ? NEVER_SAVED : savedTop);
   // Edits made while the picker was open stay dirty and keep their recovery copy.
   if (store().doc === savedDoc) void clearRecovery();
   return true;

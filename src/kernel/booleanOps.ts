@@ -58,6 +58,11 @@ export interface EditResult {
 
 const none = (): EditResult => ({ replace: [], remove: [], add: [] });
 const base = (e: Entity) => ({ layerId: e.layerId, style: e.style, groups: e.groups, locked: e.locked, tags: e.tags });
+/** For a new connecting piece (fillet arc, chamfer line): an open stroke, so no fill, and like an offset copy it joins no group and takes no lock. */
+const piece = (e: Entity) => {
+  const { fill: _f, fillScale: _fs, ...style } = e.style ?? {};
+  return { layerId: e.layerId, ...(Object.keys(style).length ? { style } : {}), ...(e.tags?.length ? { tags: e.tags } : {}) };
+};
 
 // ---------------------------------------------------------------- cuts
 
@@ -505,7 +510,7 @@ export function fillet(e1: Entity, pick1: Vec2, e2: Entity, pick2: Vec2, r: numb
     if (mode === "both") out.replace.push(n2);
     if (r > 0) {
       const c = add(X, scale(normalize(add(u1, u2)), r / Math.sin(th / 2)));
-      out.add.push(minorArc(c, r, T1, T2, newId(), base(e1)));
+      out.add.push(minorArc(c, r, T1, T2, newId(), piece(e1)));
     }
     return out;
   }
@@ -526,7 +531,7 @@ export function fillet(e1: Entity, pick1: Vec2, e2: Entity, pick2: Vec2, r: numb
     if (!n2) return null;
     if (n2 !== e2) out.replace.push(n2);
   }
-  out.add.push(minorArc(c.center, r, c.t1, c.t2, newId(), base(e1)));
+  out.add.push(minorArc(c.center, r, c.t1, c.t2, newId(), piece(e1)));
   return out;
 }
 
@@ -560,6 +565,6 @@ export function chamfer(e1: Entity, pick1: Vec2, e2: Entity, pick2: Vec2, spec: 
   const out = none();
   if (mode !== "none") out.replace.push(n1);
   if (mode === "both") out.replace.push(n2);
-  if (dist(P1, P2) > 1e-9) out.add.push({ id: newId(), ...base(e1), kind: "line", a: P1, b: P2 });
+  if (dist(P1, P2) > 1e-9) out.add.push({ id: newId(), ...piece(e1), kind: "line", a: P1, b: P2 });
   return out;
 }

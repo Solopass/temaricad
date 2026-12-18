@@ -6,6 +6,7 @@ import { removePatch } from "./ops";
 import { canSelect } from "./selection";
 import { explodeChild, ensureSymbolOps, findSymbol } from "./symbols";
 import { editingSymbol } from "./symbolEditOps";
+import { postNotice } from "./notices";
 import { newId, useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
@@ -21,7 +22,14 @@ export function enterSymbolEdit(): boolean {
   const def = findSymbol(doc, inst.symbolId);
   if (!def || !def.entities.length) return false;
   const T = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
-  const copies = def.entities.flatMap((e) => explodeChild(e, T, inst.scaleX, inst.scaleY, inst.rotation, newId, inst.layerId, 0, { doc, ctx: store().index.ctx }));
+  const parts = def.entities.map((e) => explodeChild(e, T, inst.scaleX, inst.scaleY, inst.rotation, newId, inst.layerId, 0, { doc, ctx: store().index.ctx }));
+  // A child that yields no copy (a nested symbol whose definition is missing) could not be written back:
+  // the first edit would rebuild the definition from the copies and silently drop it.
+  if (parts.some((p) => !p.length)) {
+    postNotice("This symbol has a nested symbol whose definition is missing or empty, so it can't be edited in place here. Edit it through an unscaled or uniformly scaled instance.", "error");
+    return false;
+  }
+  const copies = parts.flat();
   const buffers = copies.map((e) => ({ ...e, bufferOf: def.id, bufferInst: inst.id }));
   // Nothing editable (e.g. only unresolvable nested references): no undo step, keep the selection.
   if (!buffers.length) return false;

@@ -40,7 +40,7 @@ export function handleRequest(req: BridgeRequest): Envelope {
     restore();
     throw e;
   }
-  return { ok: true, command: "batch", data: { results }, changed, warnings: [], doc: { revision: store().version } };
+  return { ok: true, command: "batch", data: { results, startRevision: saved.version }, changed, warnings: [], doc: { revision: store().version } };
 }
 
 export function startBridgeClient(hot: NonNullable<ImportMeta["hot"]>) {

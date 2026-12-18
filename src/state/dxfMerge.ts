@@ -4,6 +4,7 @@ import { newId } from "../api/session";
 import type { CadDocument, Entity, Id, Layer, SymbolDef } from "../kernel/types";
 import type { Op, Patch } from "./ops";
 import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
+import { ensureSymbolOps } from "./symbols";
 
 export interface DxfMergeResult {
   patch: Patch;
@@ -71,6 +72,16 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
   symbols.forEach((after, i) => ops.push({ op: "symbolDef", before: null, after, index: doc.symbols.length + i }));
 
   const entities = imported.entities.map((e) => entity(e, true));
+  // Doors and windows written by name as built-ins ("builtin:...") become the drawing's own definitions,
+  // as placing one in the app, pasting or draw.add does (DXF export and plotting read doc.symbols).
+  const working = { ...doc, symbols: [...doc.symbols, ...symbols] };
+  const refsOf = (e: Entity): Id[] => (e.kind === "symbol" ? [e.symbolId] : e.kind === "wall" ? (e.openings ?? []).flatMap((o) => (o.symbolId ? [o.symbolId] : [])) : []);
+  for (const id of [...entities, ...symbols.flatMap((x) => x.entities)].flatMap(refsOf))
+    for (const o of ensureSymbolOps(working, id)) {
+      const sd = o as Extract<Op, { op: "symbolDef" }>;
+      ops.push({ ...sd, index: working.symbols.length });
+      working.symbols.push(sd.after as SymbolDef);
+    }
   entities.forEach((e, i) => ops.push({ op: "add", entity: e, index: doc.entities.length + i }));
   return { patch: { label: "Import DXF", ops }, layers: layers.length, symbols: symbols.length, entities: entities.length };
 }

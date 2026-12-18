@@ -214,12 +214,21 @@ export function splitAllSegments(segs: Seg[]): Seg[] {
     const cell = Math.max((2 * total) / segs.length, extent / 1024, SNAP);
     const cellOf = (v: number, o: number) => Math.floor((v - o) / cell);
     const grid = new Map<string, number[]>();
+    // A segment spanning many cells (a long diagonal among many short ones) would flood the grid,
+    // up to ~1M cells for one line: those are tested directly against every other segment instead.
+    const big: number[] = [];
+    const isBig = new Uint8Array(segs.length);
     for (let i = 0; i < segs.length; i++) {
       const [p, q] = segs[i];
       const x0 = cellOf(Math.min(p.x, q.x) - SNAP, minX);
       const x1 = cellOf(Math.max(p.x, q.x) + SNAP, minX);
       const y0 = cellOf(Math.min(p.y, q.y) - SNAP, minY);
       const y1 = cellOf(Math.max(p.y, q.y) + SNAP, minY);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) {
+        big.push(i);
+        isBig[i] = 1;
+        continue;
+      }
       for (let cx = x0; cx <= x1; cx++)
         for (let cy = y0; cy <= y1; cy++) {
           const key = `${cx},${cy}`;
@@ -243,6 +252,16 @@ export function splitAllSegments(segs: Seg[]): Seg[] {
           testPair(i, j);
         }
     }
+    for (const i of big)
+      for (let j = 0; j < segs.length; j++) {
+        if (j === i || (isBig[j] && j < i)) continue; // big-big pairs once
+        const [ip, iq] = segs[i];
+        const [jp, jq] = segs[j];
+        // Cheap box reject before the exact test.
+        if (Math.max(ip.x, iq.x) + SNAP < Math.min(jp.x, jq.x) - SNAP || Math.max(jp.x, jq.x) + SNAP < Math.min(ip.x, iq.x) - SNAP) continue;
+        if (Math.max(ip.y, iq.y) + SNAP < Math.min(jp.y, jq.y) - SNAP || Math.max(jp.y, jq.y) + SNAP < Math.min(ip.y, iq.y) - SNAP) continue;
+        testPair(i, j);
+      }
   }
   const out: Seg[] = [];
   for (let i = 0; i < segs.length; i++) {
@@ -400,7 +419,8 @@ function buildArrangement(rawSegs: Seg[], pruneDeadEnds = false): Arrangement {
   return { verts, edges, faces, comp: verts.map((_, i) => find(i)) };
 }
 
-function interiorPoint(pts: Vec2[]): Vec2 {
+/** A point strictly inside a simple ring, whatever its winding: the middle of the first inside span on a scanline. */
+export function interiorPoint(pts: Vec2[]): Vec2 {
   // Find a horizontal scanline through the midpoint of two distinct y-values and take the midpoint of the first inside span.
   const ys = [...new Set(pts.map((p) => p.y))].sort((a, b) => a - b);
   for (let i = 0; i + 1 < ys.length; i++) {

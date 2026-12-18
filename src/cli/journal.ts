@@ -61,7 +61,7 @@ export function writeJournal(file: string, fileText: string, undo: Patch[], redo
   let u = undo.slice(-MAX_STEPS).map(encode);
   let r = redo.slice(-MAX_STEPS).map(encode);
   let body = JSON.stringify({ v: 1, hash: hashOf(fileText), undo: u, redo: r } satisfies JournalFile);
-  while (body.length > MAX_BYTES && (u.length || r.length)) {
+  while (Buffer.byteLength(body, "utf8") > MAX_BYTES && (u.length || r.length)) {
     if (r.length) r = r.slice(1);
     else u = u.slice(1);
     body = JSON.stringify({ v: 1, hash: hashOf(fileText), undo: u, redo: r } satisfies JournalFile);
