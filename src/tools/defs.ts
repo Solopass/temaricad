@@ -32,6 +32,8 @@ export interface BuildCtx {
   primAt(p: Vec2): Prim | null;
   /** Nearest visible, unlocked entity to a point (within the pick radius). */
   entityAt(p: Vec2): Entity | null;
+  /** Like entityAt, but also finds locked objects and ones on locked layers: for picks that are only read from. */
+  sourceEntityAt?(p: Vec2): Entity | null;
   /** Entities the snap engine reported for each placed point (same order as pts). */
   pickIds: (Id[] | undefined)[];
   doc(): CadDocument;
@@ -60,6 +62,8 @@ export interface MethodDef {
   freehand?: boolean;
   /** Indices of clicks that pick an entity (raw cursor, must hit something) rather than a point. */
   rawPicks?: number[];
+  /** Indices of entity picks that are only read from, so they may land on locked objects or locked layers. */
+  allowLockedPicks?: number[];
   /** A many-point method that finishes when the cursor returns to the first point. */
   closes?: boolean;
   /** A many-point method that the C key closes (closes implies it). */

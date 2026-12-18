@@ -74,7 +74,12 @@ function boundaryEntities(ctx: BuildCtx): Entity[] {
   return ctx.doc().entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !e.bufferOf && !editing.has(e.id) && usableLayer(layers, e, ctx));
 }
 
-const distanceTo = (e: Entity, p: Vec2, ctx: BuildCtx) => Math.min(...primsOf(e, ctx.index().ctx).map((q) => closestOnPrim(q, p).distance));
+// A loop, not Math.min(...): a dense entity can have more prims than the call-stack argument limit.
+const distanceTo = (e: Entity, p: Vec2, ctx: BuildCtx) => {
+  let best = Infinity;
+  for (const q of primsOf(e, ctx.index().ctx)) best = Math.min(best, closestOnPrim(q, p).distance);
+  return best;
+};
 
 // ---------------------------------------------------------------- walls
 
@@ -701,6 +706,9 @@ export const matchFlags = (ctx: BuildCtx, src: Entity) => {
   return flags;
 };
 
+// The source is only read, so it may be locked or on a locked layer; targets stay strictly editable.
+const sourceAt = (ctx: BuildCtx, p: Vec2) => (ctx.sourceEntityAt ? ctx.sourceEntityAt(p) : ctx.entityAt(p));
+
 const MATCH: ToolDef = {
   id: "match",
   label: "Match Properties",
@@ -711,9 +719,10 @@ const MATCH: ToolDef = {
       label: "Onto Selection",
       points: 1,
       rawPicks: [0],
+      allowLockedPicks: [0],
       prompts: ["Click the object to copy from. Checked properties land on the selection."],
       edit: ([p], ctx) => {
-        const src = ctx.entityAt(p);
+        const src = sourceAt(ctx, p);
         if (!src) return null;
         const doc = ctx.doc();
         const selection = ctx.selection();
@@ -733,9 +742,10 @@ const MATCH: ToolDef = {
       points: "many",
       min: 2,
       rawPicks: [-1],
+      allowLockedPicks: [0],
       prompts: ["Click the object to copy from", "Click objects to change, then Enter"],
       edit: (pts, ctx) => {
-        const src = ctx.entityAt(pts[0]);
+        const src = sourceAt(ctx, pts[0]);
         if (!src) return null;
         const flags = matchFlags(ctx, src);
         const pairs: [Entity, Entity][] = [];

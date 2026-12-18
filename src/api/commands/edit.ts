@@ -14,7 +14,7 @@ import { addPatch, editPatch, removePatch, type Op } from "../../state/ops";
 import { copyEntities, MAX_ARRAY } from "../../state/arrange";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { makeSymbolPatch, placeSymbolPatch, placesInsideItself } from "../../state/symbols";
-import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register } from "../registry";
+import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register, rejectEditingInstance } from "../registry";
 import { newId, type SessionLike } from "../session";
 
 const IDS = { description: "An entity id or a list of ids." };
@@ -43,6 +43,7 @@ register({
   args: { type: "object", properties: { id: { type: "string" }, distance: LENGTH, side: POINT }, required: ["id", "distance", "side"], additionalProperties: false },
   run(s, a) {
     const e = entityById(s, String(a.id));
+    rejectEditingInstance(s, [e]);
     const lay = s.doc.layers.find((l) => l.id === e.layerId);
     if (lay && (lay.locked || lay.frozen)) throw new CommandError("locked", `Layer "${lay.name}" is ${lay.locked ? "locked" : "frozen"}.`, { layer: lay.id });
     const d = lengthArg(a.distance, u(s), "distance");
@@ -218,6 +219,9 @@ register({
     }
     if (!acc.length) throw new CommandError("no_result", op === "intersect" ? "The shapes don't overlap." : "Nothing is left after that operation.");
     const template = src[0];
+    // Like join: keep the first shape's groups and every source's tags.
+    const tags = [...new Set(src.flatMap((e) => e.tags ?? []))];
+    const keep = { ...(template.groups?.length ? { groups: template.groups } : {}), ...(tags.length ? { tags } : {}) };
     const doomed = new Set(ids);
     const ordered = s.doc.entities.map((e, i) => ({ e, i })).filter(({ e }) => doomed.has(e.id)).sort((x, y) => y.i - x.i);
     const ops: Op[] = ordered.map(({ e, i }) => ({ op: "remove" as const, entity: e, index: i }));
@@ -226,7 +230,7 @@ register({
     groupLoops(acc).forEach(({ outer, holes }, k) => {
       const id = newId();
       created.push(id);
-      ops.push({ op: "add", index: base + k, entity: { id, layerId: template.layerId, kind: "polyline", points: outer, closed: true, ...(holes.length ? { holes } : {}), ...(template.style ? { style: template.style } : {}) } });
+      ops.push({ op: "add", index: base + k, entity: { id, layerId: template.layerId, kind: "polyline", points: outer, closed: true, ...(holes.length ? { holes } : {}), ...(template.style ? { style: template.style } : {}), ...keep } });
     });
     s.commit({ label: op[0].toUpperCase() + op.slice(1), ops });
     return { created, removed: ids };
@@ -325,6 +329,12 @@ function symbolRef(s: SessionLike, ref: unknown) {
   if (def) return def.id;
   const builtin = BUILTIN_SYMBOLS.find((d) => d.id === ref || d.name === ref);
   if (builtin) return builtin.id;
+  // Names are unique regardless of case (symbol.make's rule), so a case-insensitive match is unambiguous.
+  if (typeof ref === "string") {
+    const lower = ref.toLowerCase();
+    const loose = all.find((d) => d.name.toLowerCase() === lower) ?? BUILTIN_SYMBOLS.find((d) => d.name.toLowerCase() === lower);
+    if (loose) return loose.id;
+  }
   return String(ref);
 }
 

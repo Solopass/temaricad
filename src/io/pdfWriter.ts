@@ -12,9 +12,10 @@ export interface PdfPage {
 
 /** Number formatting: short, no exponents, no "-0". */
 export const n = (v: number): string => {
-  if (!Number.isFinite(v)) throw new Error(`PDF: invalid number ${v}`);
-  const r = Math.round(v * 1000) / 1000;
-  return (Object.is(r, -0) ? 0 : r).toString();
+  // PDF numbers have no exponent form: refuse values too big for fixed notation.
+  if (!Number.isFinite(v) || Math.abs(v) >= 1e20) throw new Error(`PDF: invalid number ${v}`);
+  const s = v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  return s === "-0" ? "0" : s;
 };
 
 // WinAnsi (cp1252) codes for characters outside Latin-1 that we use; Latin-1 maps to itself.
