@@ -140,7 +140,7 @@ register({
         after.units = a.units;
       }
     }
-    if (a.standard !== undefined && !(String(a.standard) in STANDARDS)) throw new CommandError("bad_args", `Unknown standard "${String(a.standard)}". Choose one of: ${Object.keys(STANDARDS).join(", ")}.`, { argument: "standard" });
+    if (a.standard !== undefined && !Object.hasOwn(STANDARDS, String(a.standard))) throw new CommandError("bad_args", `Unknown standard "${String(a.standard)}". Choose one of: ${Object.keys(STANDARDS).join(", ")}.`, { argument: "standard" });
     if (a.standard !== undefined && a.standard !== s.doc.standard) {
       before.standard = s.doc.standard;
       after.standard = a.standard;
