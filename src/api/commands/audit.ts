@@ -22,7 +22,8 @@ function symbolRefs(ents: readonly Entity[]): Id[] {
 function unusedSymbolIds(s: SessionLike, exclude?: ReadonlySet<Id>): Id[] {
   const defs = new Map(s.doc.symbols.map((d) => [d.id, d]));
   const live = new Set<Id>();
-  const queue = symbolRefs(exclude?.size ? s.doc.entities.filter((e) => !exclude.has(e.id)) : s.doc.entities);
+  // In-place edit buffers mirror their definition, which the edited instance already reaches.
+  const queue = symbolRefs(s.doc.entities.filter((e) => !e.bufferOf && !exclude?.has(e.id)));
   while (queue.length) {
     const id = queue.pop() as Id;
     if (live.has(id)) continue;
@@ -57,10 +58,12 @@ register({
     const d = s.doc;
     const ids = new Set(d.entities.map((e) => e.id));
     const known = new Set([...d.symbols.map((x) => x.id), ...BUILTIN_SYMBOLS.map((x) => x.id)]);
-    const zeroLengthLines = d.entities.filter(isZeroLength).map((e) => e.id);
-    const invalidBBox = d.entities.filter((e) => (e.kind === "guide" ? !allFinite(e) || (!!e.dir && e.dir.x === 0 && e.dir.y === 0) : !finiteBox(s, e))).map((e) => e.id);
-    const orphanedDimRefs = d.entities.filter((e) => e.kind === "dimension" && e.refs.some((r) => r && !ids.has(r.entityId))).map((e) => e.id);
-    const missingSymbolDefs = d.entities.filter((e) => symbolRefs([e]).some((id) => !known.has(id))).map((e) => e.id);
+    // Temporary in-place symbol edit copies are checked through their definition, not as drawing entities.
+    const ents = d.entities.filter((e) => !e.bufferOf);
+    const zeroLengthLines = ents.filter(isZeroLength).map((e) => e.id);
+    const invalidBBox = ents.filter((e) => (e.kind === "guide" ? !allFinite(e) || (!!e.dir && e.dir.x === 0 && e.dir.y === 0) : !finiteBox(s, e))).map((e) => e.id);
+    const orphanedDimRefs = ents.filter((e) => e.kind === "dimension" && e.refs.some((r) => r && !ids.has(r.entityId))).map((e) => e.id);
+    const missingSymbolDefs = ents.filter((e) => symbolRefs([e]).some((id) => !known.has(id))).map((e) => e.id);
     const used = new Set(d.entities.map((e) => e.layerId));
     const emptyLayers = d.layers.filter((l) => l.id !== d.activeLayerId && !used.has(l.id)).map((l) => l.id);
     return {

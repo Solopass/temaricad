@@ -48,7 +48,7 @@ register({
   name: "copy",
   summary: "Copy entities, offset by `by` for each of `count` copies. New ids are returned in order.",
   mutates: true,
-  args: { type: "object", properties: { ids: IDS, by: POINT, count: { type: "integer", minimum: 1 } }, required: ["ids", "by"], additionalProperties: false },
+  args: { type: "object", properties: { ids: IDS, by: POINT, count: { type: "integer", minimum: 1, maximum: 1000 } }, required: ["ids", "by"], additionalProperties: false },
   run(s, a) {
     const src = editableEntities(s, a.ids);
     const d = pointArg(a.by, s.doc.units, "by");

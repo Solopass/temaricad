@@ -917,6 +917,8 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
   }
   // Edge path: 93 edge count; each edge has a type (72): 1 line, 2 arc, 3 ellipse, 4 spline.
   while (i < it.length && it[i][0] !== 93 && !stop(it[i][0])) i++;
+  // No edge count before the next loop / pattern data: an empty loop, not that tag read as a count.
+  if (i >= it.length || it[i][0] !== 93) return pts;
   const edges = parseInt(it[i]?.[1] ?? "0", 10) || 0;
   i++;
   for (let n = 0; n < edges && i < it.length; n++) {
@@ -1367,7 +1369,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             b: P(w.b[0], w.b[1]),
             thickness: w.t * k,
             justify: w.j as "center" | "left" | "right",
-            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: openingBlock(o.s, o.ow) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
+            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") && BUILTIN_SYMBOLS.some((b) => b.id === o.s) ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: openingBlock(o.s, o.ow) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}) })) } : {}),
             ...(wallStyle(w.st) ? { style: wallStyle(w.st) } : {}),
             ...(w.as && asOk ? { assembly: { ...w.as, layers: (w.as.layers as { thickness: number }[]).map((l) => ({ ...l, thickness: l.thickness * k })) } as unknown as WallEntity["assembly"] } : {}),
           });
@@ -1539,7 +1541,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       case "XLINE":
       case "RAY": {
         const d = { x: rec.num(11), y: rec.num(21) };
-        if (Math.hypot(d.x, d.y) > 0) out.push({ ...base, kind: "guide", point: P(rec.num(10), rec.num(20)), dir: d });
+        if (!(Math.hypot(d.x, d.y) > 0)) return degenerate();
+        out.push({ ...base, kind: "guide", point: P(rec.num(10), rec.num(20)), dir: d });
         return;
       }
       case "TEXT": {
@@ -1803,12 +1806,15 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
           // wallSkip counts records of the current list; the block's own list must not leak into (or eat from) ours.
           const savedSkip = wallSkip;
           wallSkip = 0;
+          const before = out.length;
           try {
             for (const r of blk.recs) convert(r, layerId, out, blocks, seenBlocks);
           } finally {
             wallSkip = savedSkip;
             seenBlocks.delete(name);
           }
+          // An empty picture imports nothing: count the dimension as skipped.
+          if (out.length === before) degenerate();
         } else degenerate(); // missing or cyclic block: skipped, not imported
         return;
       }

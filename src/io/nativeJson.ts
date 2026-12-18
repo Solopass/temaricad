@@ -111,7 +111,8 @@ export function entityOk(e: Entity): boolean {
   delete any.bufferInst;
   if (e.locked !== undefined && typeof e.locked !== "boolean") delete any.locked;
   if (e.tags !== undefined) {
-    const t = Array.isArray(e.tags) ? [...new Set(e.tags.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()))] : [];
+    // Commas and line breaks would break the comma-delimited DXF tags= XDATA (tagsArg refuses them too).
+    const t = Array.isArray(e.tags) ? [...new Set(e.tags.filter((x): x is string => typeof x === "string" && x.trim() !== "" && !/[,\r\n]/.test(x)).map((x) => x.trim()))] : [];
     if (t.length) e.tags = t;
     else delete any.tags;
   }

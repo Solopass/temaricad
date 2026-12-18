@@ -25,7 +25,13 @@ export interface PlotStyle {
 }
 
 const esc = (s: string) => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
+// Fixed notation only (SVG attributes read "1e+21" oddly, and NaN/Infinity not at all).
+const f = (v: number): string => {
+  if (!Number.isFinite(v)) return "0";
+  if (Math.abs(v) >= 1e21) return BigInt(Math.round(v)).toString();
+  const s = v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  return s === "-0" ? "0" : s;
+};
 
 export function penFor(m: { pen: number; color: string }, st: PlotStyle): number {
   return st.penByColor ? (PEN_BY_COLOR[m.color.toLowerCase()] ?? m.pen) : m.pen;
@@ -63,12 +69,14 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
   const mark = (m: Mark) => {
     switch (m.t) {
       case "stroke": {
+        if (m.pts.length < 2) return;
         const d = m.pts.map((p, i) => `${i ? "L" : "M"}${f(X(p.x))} ${f(Y(p.y))}`).join("") + (m.closed ? "Z" : "");
         const dash = m.dash ? ` stroke-dasharray="${m.dash.map(f).join(" ")}"` : "";
         body.push(`<path d="${d}" fill="none" stroke="${colorFor(m.color, st)}" stroke-width="${f(penFor(m, st))}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`);
         return;
       }
       case "fill": {
+        if (!m.rings.length) return;
         const d = m.rings.map((r) => r.map((p, i) => `${i ? "L" : "M"}${f(X(p.x))} ${f(Y(p.y))}`).join("") + "Z").join("");
         body.push(`<path d="${d}" fill="${colorFor(m.color, st)}" fill-rule="evenodd"/>`);
         return;

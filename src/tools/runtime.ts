@@ -13,6 +13,7 @@ import { type Vec2, dist, sub } from "../kernel/vec";
 import { expandSelection } from "../state/groups";
 import { canEditLayer, canSelect, deleteEditablePatch } from "../state/selection";
 import { postNotice } from "../state/notices";
+import { editingSymbol } from "../state/symbolEditOps";
 import { type Patch, addPatch, replacePatch } from "../state/ops";
 import type { ToolSettings } from "../state/useToolStore";
 import type { BuildCtx, MethodDef, Shape } from "./defs";
@@ -104,6 +105,17 @@ function layerOk(doc: CadDocument, allowLocked = false, hidden?: (layerId: Id) =
   return (e: Entity) => canSelect(doc, e, { allowLocked }) && !hidden?.(e.layerId);
 }
 
+/** A pick that is only read from (Match Properties' source): locked objects and locked layers are fine; frozen, hidden and the symbol being edited in place are not. */
+function readableOk(doc: CadDocument, hidden?: (layerId: Id) => boolean) {
+  const editing = editingSymbol(doc)?.instanceId;
+  return (e: Entity) => {
+    if (e.id === editing) return false;
+    const layer = doc.layers.find((l) => l.id === e.layerId);
+    if (layer && (layer.frozen || !layer.visible)) return false;
+    return !hidden?.(e.layerId);
+  };
+}
+
 // ---------------------------------------------------------------- drawing & editing tools
 
 export class DrawTool implements Tool {
@@ -123,17 +135,19 @@ export class DrawTool implements Tool {
     const index = this.ctx.index();
     const tol = this.ctx.tolerance();
     const ok = layerOk(this.ctx.doc(), false, this.ctx.layerHidden);
+    const readable = readableOk(this.ctx.doc(), this.ctx.layerHidden);
     // A point already placed on an entity keeps that entity, whatever the zoom is now.
-    const placedPick = (p: Vec2): Entity | null => {
+    const placedPick = (p: Vec2, accept = ok): Entity | null => {
       for (let j = 0; j < placed.pts.length; j++) {
         const id = placed.picks[j];
         if (!id || dist(placed.pts[j], p) > 1e-9) continue;
         const ent = index.get(id);
-        if (ent && ok(ent)) return ent;
+        if (ent && accept(ent)) return ent;
       }
       return null;
     };
     const entityAt = (p: Vec2) => placedPick(p) ?? index.nearest(p, tol, ok)[0]?.entity ?? null;
+    const sourceEntityAt = (p: Vec2) => placedPick(p, readable) ?? index.nearest(p, tol, readable)[0]?.entity ?? null;
     return {
       settings: this.ctx.settings(),
       pickIds,
@@ -146,6 +160,7 @@ export class DrawTool implements Tool {
       layerHidden: this.ctx.layerHidden,
       tolerance: tol,
       entityAt,
+      sourceEntityAt,
       primAt: (p: Vec2): Prim | null => {
         const picked = placedPick(p);
         const hitEntity = picked ?? index.nearest(p, tol * 2, ok)[0]?.entity;
@@ -189,7 +204,8 @@ export class DrawTool implements Tool {
     const i = this.pts.length;
     const p = this.isPick(i) ? e.raw : e.p;
     // An entity pick must land on something.
-    const picked = this.isPick(i) ? this.buildCtx().entityAt(p) : null;
+    const bctx = this.isPick(i) ? this.buildCtx() : null;
+    const picked = bctx ? (this.method.allowLockedPicks?.includes(i) ? bctx.sourceEntityAt!(p) : bctx.entityAt(p)) : null;
     if (this.isPick(i) && !picked) return;
     const last = this.pts[this.pts.length - 1];
     if (last && dist(last, p) <= 1e-9) return;

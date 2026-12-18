@@ -8,7 +8,7 @@ import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { flipDoorSwings } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
-import { selectableIds } from "../state/selection";
+import { editableSelected, selectableIds } from "../state/selection";
 import { joinSelection, selectSimilar } from "../state/modify";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -193,11 +193,12 @@ export function runCommand(id: string, host: CommandHost): boolean {
       alignSelection("vcenter");
       return true;
     case "arrange.symbol": {
-      if (!doc.selection.size) return true;
+      // Same guard as the menu: locked-only selections can't become a symbol.
+      if (!editableSelected(doc.doc, doc.selection).length) return true;
       const seq = doc.loadSeq;
       void askText("Symbol name", `Symbol ${doc.doc.symbols.length + 1}`).then((name) => {
         if (useDocumentStore.getState().loadSeq !== seq) return; // another drawing was opened while the dialog was up
-        if (name) makeSymbol(name);
+        if (name?.trim()) makeSymbol(name.trim());
       });
       return true;
     }

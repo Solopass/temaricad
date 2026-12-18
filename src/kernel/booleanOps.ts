@@ -195,7 +195,11 @@ export function extendTo(target: Entity, pick: Vec2, boundaries: Entity[], ctx?:
   const path = toPath(target);
   if (!path || path.closed || !path.segs.length) return null;
   const n = path.segs.length;
-  const atEnd = paramOf(path, pick).s > n / 2;
+  // A polyline's end is the one geometrically nearer the pick, not the one by segment count.
+  const atEnd =
+    target.kind === "polyline"
+      ? dist(pick, startOf(path.segs[0])) > dist(pick, endOf(path.segs[n - 1]))
+      : paramOf(path, pick).s > n / 2;
   const seg = atEnd ? path.segs[n - 1] : path.segs[0];
   const prim = seg.prim;
   if (prim.t === "ell" || (prim.t === "arc" && seg.reversed) || (prim.t === "arc" && target.kind !== "arc")) return null;
@@ -228,10 +232,25 @@ export function extendTo(target: Entity, pick: Vec2, boundaries: Entity[], ctx?:
     const ang = normAngle(angleOf(sub(p, target.center)));
     e = atEnd ? { ...target, end: ang } : { ...target, start: ang };
   } else if (target.kind === "polyline") {
-    const pts = target.points.slice();
-    if (atEnd) pts[pts.length - 1] = p;
-    else pts[0] = p;
+    // The path skips zero-length segments: fold duplicate vertices at the moved end
+    // into the one that moves, so none is left behind at the old end.
+    let pts = target.points.slice();
+    let bulges = target.bulges?.slice();
+    if (atEnd) {
+      let j = pts.length - 1;
+      while (j > 0 && dist(pts[j - 1], pts[j]) <= 1e-9) j--;
+      pts = pts.slice(0, j + 1);
+      bulges = bulges?.slice(0, j + 1);
+      pts[j] = p;
+    } else {
+      let i = 0;
+      while (i < pts.length - 1 && dist(pts[i], pts[i + 1]) <= 1e-9) i++;
+      pts = pts.slice(i);
+      bulges = bulges?.slice(i);
+      pts[0] = p;
+    }
     e = { ...target, points: pts };
+    if (bulges) (e as typeof target).bulges = bulges;
   } else return null;
   return { replace: [e], remove: [], add: [] };
 }
