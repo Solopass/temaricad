@@ -11,10 +11,10 @@ import { type GripCtx, gripsOf, moveHandle, resolveHandle } from "../kernel/hand
 import { simplifyPolyline } from "../kernel/simplify";
 import { type Vec2, dist, sub } from "../kernel/vec";
 import { expandSelection } from "../state/groups";
-import { canEditLayer, canSelect, deleteEditablePatch } from "../state/selection";
+import { canEditLayer, canSelect } from "../state/selection";
 import { postNotice } from "../state/notices";
 import { editingSymbol } from "../state/symbolEditOps";
-import { type Patch, addPatch, replacePatch } from "../state/ops";
+import { type Patch, addPatch, removePatch, replacePatch } from "../state/ops";
 import type { ToolSettings } from "../state/useToolStore";
 import type { BuildCtx, MethodDef, Shape } from "./defs";
 
@@ -700,7 +700,11 @@ export class SelectTool implements Tool {
   }
 
   dblclick() {
-    if (this.mode === "polygon") this.finishArea();
+    if (this.mode !== "polygon") return;
+    // A double-click's second press can land a hair off the vertex just placed. Drop that spike.
+    const n = this.path.length;
+    if (n >= 2 && dist(this.path[n - 1], this.path[n - 2]) <= this.ctx.tolerance()) this.path.pop();
+    this.finishArea();
   }
 
   key(key: string, e: { shift: boolean; ctrl: boolean } = { shift: false, ctrl: false }) {
@@ -720,9 +724,13 @@ export class SelectTool implements Tool {
       return false;
     }
     if ((key === "Delete" || key === "Backspace") && this.ctx.selection().size) {
-      const patch = deleteEditablePatch(this.ctx.doc(), this.ctx.selection());
-      if (patch) {
-        this.ctx.commit(patch);
+      // Same filter as move/nudge: entities on layers hidden in the active viewport are left alone.
+      const doc = this.ctx.doc();
+      const ok = this.editable();
+      const sel = this.ctx.selection();
+      const ids = doc.entities.filter((ent) => sel.has(ent.id) && ok(ent)).map((ent) => ent.id);
+      if (ids.length > 0) {
+        this.ctx.commit(removePatch(doc, "Delete", ids));
         this.ctx.setSelection([]);
       }
       return true;

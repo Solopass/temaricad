@@ -94,7 +94,13 @@ export interface PrimContext {
  * drawing: anchor through the placement, baseline direction through it too, height
  * scaled by the placement's area scale, and turned upright if the placement mirrors.
  */
-export function symbolTexts(inst: Extract<Entity, { kind: "symbol" }>, ctx?: PrimContext, parent?: Transform2D, depth = 0): Extract<Entity, { kind: "text" }>[] {
+export function symbolTexts(
+  inst: Extract<Entity, { kind: "symbol" }>,
+  ctx?: PrimContext,
+  parent?: Transform2D,
+  depth = 0,
+  inheritedColor: string | undefined = inst.style?.color,
+): Extract<Entity, { kind: "text" }>[] {
   const def = symbolLookup(ctx, inst.symbolId);
   if (!def || depth > 16) return [];
   const own = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
@@ -102,7 +108,7 @@ export function symbolTexts(inst: Extract<Entity, { kind: "symbol" }>, ctx?: Pri
   const det = T.a * T.d - T.b * T.c;
   const out: Extract<Entity, { kind: "text" }>[] = [];
   for (const c of def.entities) {
-    if (c.kind === "symbol") out.push(...symbolTexts(c, ctx, T, depth + 1).map((t) => ({ ...t, layerId: inst.layerId })));
+    if (c.kind === "symbol") out.push(...symbolTexts(c, ctx, T, depth + 1, c.style?.color || inheritedColor).map((t) => ({ ...t, layerId: inst.layerId })));
     if (c.kind !== "text") continue;
     const dir = applyDir(T, { x: Math.cos(c.rotation), y: Math.sin(c.rotation) });
     let rotation = Math.atan2(dir.y, dir.x);
@@ -114,7 +120,9 @@ export function symbolTexts(inst: Extract<Entity, { kind: "symbol" }>, ctx?: Pri
         align = align === "left" ? "right" : align === "right" ? "left" : align;
       }
     }
-    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)) });
+    const color = c.style?.color || inheritedColor;
+    const style = color ? { ...c.style, color } : c.style;
+    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)) });
   }
   return out;
 }

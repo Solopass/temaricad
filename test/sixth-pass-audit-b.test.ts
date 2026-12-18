@@ -16,7 +16,7 @@ import { newDocument as newStoreDoc, useDocumentStore } from "../src/state/useDo
 import { setWallStyle } from "../src/state/wallEdit";
 
 const S = () => useDocumentStore.getState();
-const line = (id: string, extra: object = {}) => ({ id, layerId: "", kind: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 0 }, ...extra }) as unknown as Entity;
+const line = (id: string, extra: object = {}) => ({ id, layerId: "L", kind: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 0 }, ...extra }) as unknown as Entity;
 
 function storeDoc(...ents: Entity[]): CadDocument {
   const d = newStoreDoc();
