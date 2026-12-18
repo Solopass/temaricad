@@ -80,7 +80,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
   let layers = doc.layers;
   let symbols = doc.symbols;
   let activeLayerId = doc.activeLayerId;
-  let props: DocProps = { units: doc.units, standard: doc.standard, sheet: doc.sheet, titleBlock: doc.titleBlock };
+  let props: DocProps = { units: doc.units, standard: doc.standard, sheet: doc.sheet, titleBlock: doc.titleBlock, views: doc.views };
   const touchedSymbols: Id[] = [];
   let wallsTouched = false;
   let layersTouched = false;
@@ -164,6 +164,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
     standard: props.standard ?? doc.standard,
     sheet: props.sheet,
     titleBlock: props.titleBlock,
+    views: props.views,
   };
   syncContext(next, index, { symbols: touchedSymbols, walls: wallsTouched, dims: layersTouched });
   return next;
