@@ -160,7 +160,7 @@ describe("cli", () => {
   });
 
   test("runLive batch reports an unreadable stdin", async () => {
-    writeFileSync(join(dir, ".tcad-bridge.json"), JSON.stringify({ url: "http://127.0.0.1:1", token: "t", pid: 1 }));
+    writeFileSync(join(dir, ".tcad-bridge.json"), JSON.stringify({ url: "http://127.0.0.1:1", token: "t", pid: process.pid }));
     const r = await runLive(["batch", "--live"], { cwd: dir, stdin: () => { throw new Error("EAGAIN"); } });
     expect(r.code).toBe(2);
   });

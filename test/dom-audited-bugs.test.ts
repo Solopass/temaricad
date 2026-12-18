@@ -75,6 +75,7 @@ describe("TitleFields sheet number", () => {
 
 describe("ToolsPalette keyboard", () => {
   test("Enter and Space on a tool button select the tool", async () => {
+    useToolStore.getState().setTool("select"); // whatever test ran before
     await render(createElement(ToolsPalette));
     const line = [...box.querySelectorAll("button[aria-pressed]")].find((b) => b.getAttribute("aria-pressed") === "false") as HTMLButtonElement;
     expect(line).toBeTruthy();

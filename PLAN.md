@@ -218,6 +218,39 @@ Design:
 - **Packaging**: `bun run tauri build` makes the Windows installers (WiX/NSIS are downloaded by Tauri on
   first build — ask the owner first). macOS builds must run on a Mac.
 
+### Agent Bridge (2026-12-17)
+
+- [x] A local AI agent can drive the open window through an MCP server (`bun bridge/temaricad-mcp.ts`): 9 tools
+      (`src/agent/toolDefs.ts`) for drawing info, listing, adding shapes, transform, select, delete, layers, undo, zoom fit
+- [x] The app connects out to `ws://127.0.0.1:5190/temaricad` only when Window > Agent Bridge is on; the bridge checks
+      the browser Origin and takes one window at a time
+- [x] Each call is one undo step (`Agent: ...`); delete asks Allow/Deny; agent undo only undoes agent steps
+- [x] More tools (28 in all): copy/array, style, offset, fillet, chamfer, trim, extend, split, boolean, dimensions,
+      walls, symbols (doors/windows into walls), measure, document units, layer scale, new/open/save/export, list files
+- [x] `view_drawing` sends a PNG of the drawing back to the model (vision)
+- [x] Files only in the agent folder (`TEMARICAD_AGENT_DIR`, default `Documents/TemariCAD`): no absolute paths, no `..`,
+      no links out, only .tcad/.dxf/.svg/.png/.pdf; the bridge reads and writes, the app never touches the disk
+- [x] Open/new over unsaved work and save over an existing file ask Allow/Deny
+- [x] 2026-12-18, after the first real use: walls, symbols, dimensions and styles go in batches (one call, one undo step);
+      shapes take colour and fill as they are drawn; `new_drawing` picks part/building and units; scale belongs to the whole
+      drawing (`set_document`), not to one layer; results carry size warnings; a door or window far from the wall it names is refused
+- [x] After a page reload during a run, the bridge refuses calls until the agent has looked at the drawing again
+- [x] 2026-12-18: Agent panel (Window > Agent, Alt+5, `src/components/AgentPanel.tsx`): ask, watch the thinking and steps live,
+      stop, carry on. The desktop app starts the one program named in `~/.temaricad/agent.json` (`src-tauri/src/agent.rs`);
+      the request goes over stdin, events come back as JSON lines, and closing stdin stops it
+- [x] Subtract makes real holes; a cutter that misses the first shape is refused instead of ignored
+- [x] A save by the agent clears the autosaved copy, like File > Save
+- [x] View menu: Delete View
+- [x] The agent deletes objects it drew itself without asking (ownership comes from the undo steps: `ownObjects`)
+- [x] "Allow save & delete" in the Agent panel: no questions during the panel's runs. What isn't the agent's work is refused, not asked.
+      New tool `delete_file` (29 in all); replaced and deleted files go to `.old` in the agent folder
+- There are two ways for a program to drive the open window. This one is for the Agent panel and small local models: few
+  tools, batches, size warnings, pictures, Allow/Deny. `tcad --live` / `tcad mcp --live` (below) offers every command and asks nothing.
+  They don't share code yet
+- The agent works in model space: it can't see or edit paper layouts, room tags or wall styles
+- Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with
+  required fields right after `kind` (a test guards it)
+
 ### Milestone 6+ (not planned yet)
 
 See `ARCHITECTURE.md` §5.

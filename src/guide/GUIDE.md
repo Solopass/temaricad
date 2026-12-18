@@ -163,12 +163,52 @@ Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool a
 
 ---
 
+## Agent Bridge (Local AI)
+
+### What it does
+An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines and text; copy and array; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, walls, doors, windows and symbols; measure; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). All numbers are millimetres.
+
+A new drawing is started as a **part** (full size) or a **building** (1:48 for feet and inches, 1:100 for metric), and every layer shares that scale. If dimensions or text come out far too big or small for the drawing, the agent is told and can fix it.
+
+### The agent folder
+The agent can only open, save and export files inside one folder: **Documents\TemariCAD** unless the bridge is started with `TEMARICAD_AGENT_DIR` set to another folder. It can't reach anything outside it, and it can only use `.tcad`, `.dxf`, `.svg`, `.png` and `.pdf` files.
+
+### The Agent panel (desktop app)
+**Window > Agent** (`Alt+5`) opens a small terminal under the drawing. Type what you want and press `Enter`; the agent's thinking, its steps and its answer appear as it works. Click a step to see exactly what it did. Drag the top edge to resize the panel.
+
+- Your next message carries on the same conversation. **New Chat** starts over; the drawing stays.
+- **Stop** ends the run. What was already drawn stays, and Undo takes it back step by step.
+- **Allow save & delete** lets the agent finish without asking you anything. It can then delete objects in the open drawing, save over the file of the open drawing, and replace or delete files it made itself since the app was opened. It can't replace or delete your other files, and it must save unsaved work before it starts or opens another drawing.
+- **Think** lets the agent reason before each step. You can follow along, but runs take noticeably longer.
+- **Hide** only hides the panel; a run keeps going. Closing the app stops it.
+
+The app doesn't include an agent: it starts the one you name in `agent.json`, in a folder called `.temaricad` in your user folder:
+
+`{"command": "path/to/program", "args": ["..."], "env": {}}`
+
+The program gets one line of JSON on its input (`prompt`, `think`, `resume`), prints one JSON event per line, and stops when its input closes. The event list is in `src/agent/agentRun.ts`. The web version can't start programs, so there the panel only shows a note.
+
+### Using another agent program
+1. Start the bridge from a terminal in the project folder: `bun bridge/temaricad-mcp.ts`. It is an MCP server, so an MCP client (a local agent loop, or an AI coding tool) usually starts it for you.
+2. In TemariCad choose **Window > Agent Bridge**. A badge in the top-right corner shows **Agent connected** while it is linked; click the badge to turn it off.
+
+### Safety
+- It is off until you turn it on, and it only talks to a bridge on this computer (`127.0.0.1`, port 5190).
+- Every agent action is one **Undo** step named `Agent: ...`. The agent's own undo can only undo its own steps.
+- Deleting something the agent didn't draw itself, deleting a file, opening a drawing or starting a new one over unsaved work, and saving over an existing file ask you first (**Allow / Deny**), unless you ticked **Allow save & delete** in the Agent panel.
+- If you change a file the agent made, it is yours from then on.
+- Files the agent replaces or deletes, and unsaved drawings it deletes your objects from without asking, are kept in a folder named `.old` inside the agent folder, with the time in their name. Empty it yourself when you like.
+- Locked objects, hidden or locked layers, and a symbol being edited are off limits.
+- The bridge refuses web pages from other sites. Programs on your own computer could still connect to it, so only run agents you trust.
+
+---
+
 ## Shortcuts & Pro Tips
 
 ### Essential Keys
 - **Tool Letters**: `V` Select, `L` Line, `D` Double Line, `W` Wall, `B` Clean Up, `R` Rect, `C` Circle, `A` Arc, `E` Ellipse, `G` Polygon, `S` Spline, `U` Guide, `M` Dimension, `T` Trim, `X` Extend, `K` Split, `O` Offset, `I` Fillet, `H` Chamfer, `Y` Symbol, `Q` Text, `N` Match, `Z` Boundary Hatch, `J` Measure.
 - **Drawing Control**: `Tab` type in HUD, `Shift` (hold) 45° lock, `Space` (hold) pan, `Enter` or Right-click finish, `Backspace` remove last vertex, `C` close continuous line/wall, `Esc` cancel / return to Select.
-- **View & Window**: `F` Fit Drawing, `Shift+F` Fit Page, `Alt+F` Zoom Selection, `Alt+Left` Previous View, `Alt+G` Grid, `Alt+W` Line Weights, `Ctrl+/` Toggle Shortcut Bar, `Alt+1..4` Toggle Palettes.
+- **View & Window**: `F` Fit Drawing, `Shift+F` Fit Page, `Alt+F` Zoom Selection, `Alt+Left` Previous View, `Alt+G` Grid, `Alt+W` Line Weights, `Ctrl+/` Toggle Shortcut Bar, `Alt+1..4` Toggle Palettes, `Alt+5` Agent Panel.
 
 ### Pro Drafting Tips
 1. **Press-and-drag OR click-click**: Every 2-point tool supports both classic Mac press-drag-release and click-move-click.

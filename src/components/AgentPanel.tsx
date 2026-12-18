@@ -1,0 +1,192 @@
+// Terminal-style strip under the drawing: ask the local agent for something and
+// watch it think and work.
+import { memo, useEffect, useRef, useState } from "react";
+import { describeArgs, useAgentRun, type Entry } from "../agent/agentRun";
+import { useAgentBridge } from "../agent/bridgeClient";
+import { matchShortcut, shortcutText } from "../input/keymap";
+
+const HEIGHT_KEY = "temaricad.agentPanel.height";
+const MIN_H = 110;
+const DEFAULT_H = 220;
+
+function savedHeight(): number {
+  try {
+    return Math.max(MIN_H, Number(localStorage.getItem(HEIGHT_KEY)) || DEFAULT_H);
+  } catch {
+    return DEFAULT_H;
+  }
+}
+
+const pretty = (s: string) => {
+  try {
+    return JSON.stringify(JSON.parse(s), null, 1).slice(0, 8000);
+  } catch {
+    return s.slice(0, 8000);
+  }
+};
+
+const MARK = { running: "…", ok: "ok", failed: "failed", stopped: "stopped" } as const;
+
+const Line = memo(function Line({ e }: { e: Entry }) {
+  if (e.kind === "step")
+    return (
+      <details className={`agent-step ${e.state}`}>
+        <summary>
+          <span className="agent-tool">{e.tool}</span>
+          <span className="agent-args">{describeArgs(e.args)}</span>
+          <span className="agent-mark">{MARK[e.state]}</span>
+        </summary>
+        <pre>{pretty(e.args)}</pre>
+        {e.result !== null && <pre>{pretty(e.result)}</pre>}
+      </details>
+    );
+  return (
+    <div className={`agent-${e.kind}`}>
+      {e.kind === "you" && "> "}
+      {e.text}
+    </div>
+  );
+});
+
+export function AgentPanel({ onClose }: { onClose(): void }) {
+  const { entries, phase, doing, turn, maxTurns, think, problem, canResume, auto, setThink, setAuto, send, stop, newChat, checkSetup } = useAgentRun();
+  const asking = useAgentBridge((s) => s.confirm !== null);
+  const [height, setHeight] = useState(savedHeight);
+  const [draft, setDraft] = useState("");
+  const log = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const stick = useRef(true);
+  const busy = phase !== "idle";
+
+  useEffect(() => {
+    void checkSetup();
+    input.current?.focus();
+  }, [checkSetup]);
+
+  // Follow the newest line unless the user scrolled up to read.
+  useEffect(() => {
+    if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [entries, height]);
+
+  const drag = (ev: React.PointerEvent<HTMLDivElement>) => {
+    ev.preventDefault();
+    const el = ev.currentTarget;
+    const from = ev.clientY;
+    const start = height;
+    let h = height;
+    el.setPointerCapture(ev.pointerId);
+    const move = (m: PointerEvent) => {
+      h = Math.round(Math.max(MIN_H, Math.min(window.innerHeight * 0.7, start + from - m.clientY)));
+      setHeight(h);
+    };
+    const done = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("lostpointercapture", done);
+      try {
+        localStorage.setItem(HEIGHT_KEY, String(h));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("lostpointercapture", done);
+  };
+
+  const submit = () => {
+    if (busy || !draft.trim()) return;
+    stick.current = true;
+    void send(draft);
+    setDraft("");
+  };
+
+  return (
+    <section
+      className="agent-panel"
+      style={{ height, maxHeight: "70vh" }}
+      aria-label="Agent"
+      // Keys used here (copying from the log, say) must not act on the drawing. Alt keys still toggle panels.
+      onKeyDown={(ev) => {
+        if (!ev.altKey) ev.stopPropagation();
+        else if (matchShortcut(ev)?.id === "window.agent") {
+          // The drawing ignores keys typed in a text field, so the panel closes itself.
+          ev.preventDefault();
+          ev.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <div className="agent-grip" onPointerDown={drag} title="Drag to resize" />
+      <div className="agent-bar">
+        <b>Agent</b>
+        <span role="status" className="min-w-0 flex-1 truncate">
+          {busy && <span className="agent-dot" />}
+          {busy && (asking ? "waiting for you: Allow or Deny" : doing)}
+          {busy && turn > 0 && ` · step ${turn} of ${maxTurns}`}
+        </span>
+        <label
+          title={
+            "The agent works without asking you: it can delete objects in this drawing, save over the file it is working on, and replace or delete files it made itself.\n" +
+            "Your other files stay safe, and replaced or deleted files are kept in the .old folder."
+          }
+        >
+          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Allow save &amp; delete
+        </label>
+        <label title="Let the agent think before each step. You can watch it; runs take longer.">
+          <input type="checkbox" checked={think} disabled={busy} onChange={(e) => setThink(e.target.checked)} /> Think
+        </label>
+        <button className="mac-btn" disabled={busy || !entries.length} onClick={newChat} title="Forget this conversation. The drawing stays.">
+          New Chat
+        </button>
+        <button className="mac-btn" disabled={phase !== "working"} onClick={stop}>
+          {phase === "stopping" ? "Stopping…" : "Stop"}
+        </button>
+        <button className="mac-btn" onClick={onClose} title={`Hide (${shortcutText("window.agent")}). A run keeps going.`}>
+          Hide
+        </button>
+      </div>
+      <div
+        ref={log}
+        className="agent-log"
+        tabIndex={0}
+        role="log"
+        aria-label="Agent log"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+      >
+        {!entries.length && <div className="agent-info">{problem ?? "Say what to draw, for example: a 120 x 60 mm plate with a 10 mm hole in each corner."}</div>}
+        {entries.map((e) => (
+          <Line key={e.id} e={e} />
+        ))}
+      </div>
+      <div className="agent-input">
+        <b>&gt;</b>
+        <textarea
+          ref={input}
+          rows={1}
+          value={draft}
+          aria-label="Message to the agent"
+          placeholder={busy ? "Working… you can type the next message" : canResume ? "Ask for a change, or something new" : "What should it draw?"}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            } else if (e.key === "Escape") e.currentTarget.blur();
+            else if (e.key === "ArrowUp" && !draft) {
+              const last = entries.filter((x) => x.kind === "you").at(-1);
+              if (last?.kind === "you") {
+                e.preventDefault();
+                setDraft(last.text);
+              }
+            }
+          }}
+        />
+        <button className="mac-btn" disabled={busy || !draft.trim()} onClick={submit}>
+          Send
+        </button>
+      </div>
+    </section>
+  );
+}

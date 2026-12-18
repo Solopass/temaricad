@@ -8,9 +8,11 @@ import { installDom, uninstallDom } from "./dom/setup";
 
 describe("where an installed app keeps its bridge file", () => {
   test("per platform, matching Tauri's app local data folder", () => {
-    expect(installedBridgePath("darwin", {}, "/Users/jc")).toBe("/Users/jc/Library/Application Support/com.solopass.temaricad/tcad-bridge.json");
-    expect(installedBridgePath("linux", {}, "/home/jc")).toBe("/home/jc/.local/share/com.solopass.temaricad/tcad-bridge.json");
-    expect(installedBridgePath("linux", { XDG_DATA_HOME: "/data" }, "/home/jc")).toBe("/data/com.solopass.temaricad/tcad-bridge.json");
+    // path.join writes this machine's separator.
+    const installedPath = (...a: Parameters<typeof installedBridgePath>) => installedBridgePath(...a).replace(/\\/g, "/");
+    expect(installedPath("darwin", {}, "/Users/jc")).toBe("/Users/jc/Library/Application Support/com.solopass.temaricad/tcad-bridge.json");
+    expect(installedPath("linux", {}, "/home/jc")).toBe("/home/jc/.local/share/com.solopass.temaricad/tcad-bridge.json");
+    expect(installedPath("linux", { XDG_DATA_HOME: "/data" }, "/home/jc")).toBe("/data/com.solopass.temaricad/tcad-bridge.json");
     expect(installedBridgePath("win32", { LOCALAPPDATA: "C:\\Users\\jc\\AppData\\Local" }, "C:\\Users\\jc")).toContain("com.solopass.temaricad");
   });
 });
@@ -18,7 +20,7 @@ describe("where an installed app keeps its bridge file", () => {
 describe("findBridge", () => {
   const dir = mkdtempSync(join(tmpdir(), "tcad-find-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
-  const info = (url: string) => JSON.stringify({ url, token: "t", pid: 1 });
+  const info = (url: string) => JSON.stringify({ url, token: "t", pid: process.pid });
 
   test("falls back to the installed app's file when there is no dev server", () => {
     const cwd = join(dir, "a");

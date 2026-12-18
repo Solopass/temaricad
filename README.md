@@ -40,6 +40,10 @@ bun run tcad schema            # every command with its JSON Schema
 - **MCP:** `bun run tcad mcp --file plan.tcad` or `bun run tcad mcp --live` serves every command as an MCP tool over stdio (draw.line becomes `draw_line`, plus `batch`).
 - `export.svg` and `export.png` (or `render --as png`) write pictures an agent can look at. PNG is rasterised with resvg and is available from the CLI, MCP, and `--live` (the CLI fetches the window's SVG and rasterises it locally).
 
+## Agent panel (desktop app)
+
+**Window > Agent** runs an AI agent program of your choice and shows its thinking and steps while it draws. It uses a separate, smaller MCP server (`bun bridge/temaricad-mcp.ts`) that asks before anything destructive. See "Agent Bridge" in the in-app guide. `tcad mcp --live` is the other way in: every command, no questions.
+
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): feature contract, data model and decisions
