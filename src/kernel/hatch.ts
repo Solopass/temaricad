@@ -122,6 +122,8 @@ function familyLines(rings: Vec2[][], f: LineFamily, k: number, out: HatchResult
       } else {
         // Walk the dash pattern (anchored at the row's base point) across [s0, s1].
         let s = Math.floor(s0 / period) * period;
+        // Too many dashes for this row, or `s` too large for `period` to move it: go dense.
+        if (s1 - s0 > period * LIMIT || s + period <= s) return false;
         let guard = 0;
         while (s < s1 && guard++ < 100000) {
           for (const dash of dashes) {
@@ -136,6 +138,8 @@ function familyLines(rings: Vec2[][], f: LineFamily, k: number, out: HatchResult
           }
           if (out.segs.length + out.dots.length > LIMIT) return false;
         }
+        // The guard ran out mid-row: report dense rather than a silently truncated row.
+        if (s < s1) return false;
       }
       if (out.segs.length + out.dots.length > LIMIT) return false;
     }

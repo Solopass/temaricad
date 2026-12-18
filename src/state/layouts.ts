@@ -57,8 +57,10 @@ export function viewportAt(layout: Layout, paper: Vec2): PaperViewport | null {
 function contentCenter(doc: CadDocument): Vec2 {
   const ctx = useDocumentStore.getState().index.ctx;
   let box: ReturnType<typeof entityBBox> = null;
+  // Same rule as the plot extent: skip guides, symbol-edit buffers and hidden, frozen or no-plot layers.
+  const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   for (const e of doc.entities) {
-    if (e.kind === "guide") continue;
+    if (e.kind === "guide" || e.bufferOf || e.bufferInst || hidden.has(e.layerId)) continue;
     const b = entityBBox(e, ctx);
     if (b) box = box ? unionBox(box, b) : b;
   }

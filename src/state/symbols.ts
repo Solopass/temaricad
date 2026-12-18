@@ -107,7 +107,7 @@ export function explodeChild(
   env?: { doc: CadDocument; ctx?: PrimContext },
 ): Entity[] {
   const docOf = () => env?.doc ?? store().doc;
-  const ctxOf = (): PrimContext | undefined => env?.ctx ?? (env ? { symbols: Object.fromEntries(env.doc.symbols.map((s) => [s.id, s])) } : store().index.ctx);
+  const ctxOf = (): PrimContext | undefined => env?.ctx ?? (env ? { symbols: new Map([...BUILTIN_SYMBOLS, ...env.doc.symbols].map((s) => [s.id, s])) } : store().index.ctx);
   let isSim = true;
   try {
     similarityOf(T);
@@ -120,7 +120,19 @@ export function explodeChild(
     const def = findSymbol(docOf(), child.symbolId);
     if (!def || depth > 8) return [];
     const inner = multiply(T, symbolTransform(def.origin, child.position, child.rotation, child.scaleX, child.scaleY));
-    return def.entities.flatMap((c) => explodeChild(c, inner, sx * child.scaleX, sy * child.scaleY, rot + child.rotation, idFn, layerId, depth + 1, env));
+    const parts = def.entities.flatMap((c) => explodeChild(c, inner, sx * child.scaleX, sy * child.scaleY, rot + child.rotation, idFn, layerId, depth + 1, env));
+    // The instance's own colour, tags and groups carry onto what it expands into.
+    const color = child.style?.color;
+    const tags = child.tags?.length ? child.tags : undefined;
+    const groups = child.groups?.length ? child.groups : undefined;
+    if (!color && !tags && !groups) return parts;
+    return parts.map((e) => {
+      const out = { ...e } as Entity;
+      if (color && !e.style?.color) out.style = { ...e.style, color };
+      if (tags) out.tags = [...new Set([...(e.tags ?? []), ...tags])];
+      if (groups) out.groups = [...groups, ...(e.groups ?? []).filter((g) => !groups.includes(g))];
+      return out;
+    });
   }
   const id = idFn();
   const m = (p: Vec2) => apply(T, p);
@@ -425,7 +437,8 @@ export function symbolInUse(doc: CadDocument, id: Id): boolean {
     }
     return out;
   };
-  const queue = refs(doc.entities);
+  // Edit-buffer copies are transient views of a definition, not uses of it.
+  const queue = refs(doc.entities.filter((e) => !e.bufferOf));
   while (queue.length) {
     const sid = queue.pop() as Id;
     if (sid === id) return true;
