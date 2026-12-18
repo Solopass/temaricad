@@ -202,6 +202,9 @@ export function booleanSelection(op: BooleanOp): boolean {
     return false;
   }
   const template = src[0];
+  // Like join: keep the first shape's groups and every source's tags.
+  const tags = [...new Set(src.flatMap((e) => e.tags ?? []))];
+  const keep = { ...(template.groups?.length ? { groups: template.groups } : {}), ...(tags.length ? { tags } : {}) };
   const ops: Op[] = [];
   const nextIds: Id[] = [];
   // Remove in descending draw-order index so undo restores exact positions.
@@ -226,6 +229,7 @@ export function booleanSelection(op: BooleanOp): boolean {
         closed: true,
         ...(holes.length ? { holes } : {}),
         ...(template.style ? { style: template.style } : {}),
+        ...keep,
       },
     });
   });

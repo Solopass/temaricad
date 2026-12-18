@@ -176,16 +176,18 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
   const vi = name.startsWith("vertex:") ? +name.slice(7) : -1;
   switch (e.kind) {
     case "line":
-      if (name === "a") return { ...e, a: p };
-      if (name === "b") return { ...e, b: p };
+      // Dragging an end onto the other end would collapse it to zero length.
+      if (name === "a") return dist(p, e.b) > 1e-6 ? { ...e, a: p } : e;
+      if (name === "b") return dist(e.a, p) > 1e-6 ? { ...e, b: p } : e;
       if (name === "mid") {
         const d = sub(p, mid(e.a, e.b));
         return { ...e, a: add(e.a, d), b: add(e.b, d) };
       }
       return e;
     case "doubleLine":
-      if (name === "a") return { ...e, a: p };
-      if (name === "b") return { ...e, b: p };
+      // Dragging an end onto the other end would collapse it to zero length.
+      if (name === "a") return dist(p, e.b) > 1e-6 ? { ...e, a: p } : e;
+      if (name === "b") return dist(e.a, p) > 1e-6 ? { ...e, b: p } : e;
       if (name === "mid") {
         const d = sub(p, mid(e.a, e.b));
         return { ...e, a: add(e.a, d), b: add(e.b, d) };
@@ -194,9 +196,13 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
     case "wall": {
       if (name.startsWith("open:")) return moveOpening(e, name, p);
       let next: typeof e;
-      if (name === "a") next = { ...e, a: p };
-      else if (name === "b") next = { ...e, b: p };
-      else if (name === "mid") {
+      if (name === "a") {
+        if (dist(p, e.b) <= 1e-6) return e;
+        next = { ...e, a: p };
+      } else if (name === "b") {
+        if (dist(e.a, p) <= 1e-6) return e;
+        next = { ...e, b: p };
+      } else if (name === "mid") {
         const d = sub(p, mid(e.a, e.b));
         return { ...e, a: add(e.a, d), b: add(e.b, d) };
       } else return e;

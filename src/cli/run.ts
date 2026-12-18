@@ -244,6 +244,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const unknown = Object.keys(p.flags).find((k) => k !== "units" && k !== "standard");
     if (unknown) return fail("new", "bad_args", `Unknown flag --${unknown} for new. Accepted: --units, --standard (plus --force).`, 2);
     if (p.reserved["save-as"] !== undefined) return fail("new", "bad_args", "--save-as is not valid for new.", 2);
+    if (p.reserved.args !== undefined) return fail("new", "bad_args", "--args is not valid for new.", 2);
     const dry = p.reserved["dry-run"] === true;
     if (existsSync(file) && p.reserved.force !== true) return fail("new", "file_format", `${file} already exists. Use --force to replace it.`, 3);
     const session = new Session(newDocument());

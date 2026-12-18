@@ -303,7 +303,7 @@ describe("DXF wall round trip", () => {
         justify: "center",
         openings: [
           { id: "o1", at: 1000, width: 900, symbolId: "my-door" },
-          { id: "o2", at: 3000, width: 900, symbolId: "builtin:door" },
+          { id: "o2", at: 3000, width: 900, symbolId: "builtin:door-single" },
         ],
         ...extra,
       } as WallEntity,
@@ -318,7 +318,7 @@ describe("DXF wall round trip", () => {
     const custom = w.openings!.find((o) => o.at === 1000)!;
     expect(custom.symbolId).toBeTruthy();
     expect(back.doc.symbols.some((s) => s.id === custom.symbolId && s.name === "MY_DOOR")).toBe(true);
-    expect(w.openings!.find((o) => o.at === 3000)!.symbolId).toBe("builtin:door");
+    expect(w.openings!.find((o) => o.at === 3000)!.symbolId).toBe("builtin:door-single");
   });
 
   test("a malformed st in the wall= XDATA is sanitized", () => {

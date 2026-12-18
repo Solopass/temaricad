@@ -18,7 +18,7 @@ export function DxfImportDialog({ req }: { req: Extract<DialogRequest, { kind: "
   const [scale, setScale] = useState("1");
   const [error, setError] = useState("");
   const cancel = () => settle(req.id, null);
-  useEscape(cancel);
+  useEscape(cancel, true, req.id);
 
   const ok = () => {
     const k = Number(scale.trim().replace(/^1\s*:\s*/, ""));
