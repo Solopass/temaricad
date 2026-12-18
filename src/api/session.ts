@@ -88,8 +88,12 @@ function inEditBuffer(doc: CadDocument, e: Entity, defId: Id): boolean {
 export function commitPatch(s: SessionState, p: Patch): Changes {
   if (!p.ops.length) return {};
   const editing = editingSymbol(s.doc);
+  // A patch can define a symbol and place it in one step (Make Symbol, Paste): check nesting
+  // against those new definitions too, or an instance of B (holding A) could land in A's buffer.
+  const newDefs = editing ? p.ops.flatMap((o) => (o.op === "symbolDef" && o.after ? [o.after] : [])) : [];
+  const docForCheck = newDefs.length ? { ...s.doc, symbols: [...s.doc.symbols, ...newDefs] } : s.doc;
   const ops = editing
-    ? p.ops.map((o) => (o.op === "add" && inEditBuffer(s.doc, o.entity, editing.defId) ? { ...o, entity: { ...o.entity, bufferOf: editing.defId, bufferInst: editing.instanceId } } : o))
+    ? p.ops.map((o) => (o.op === "add" && inEditBuffer(docForCheck, o.entity, editing.defId) ? { ...o, entity: { ...o.entity, bufferOf: editing.defId, bufferInst: editing.instanceId } } : o))
     : p.ops;
   // Associated dimensions follow in the same undo step. An in-place symbol
   // edit writes the definition in that same step, so every instance updates.

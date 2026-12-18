@@ -555,7 +555,10 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
             ? e.points[0]
             : e.dimType === "diameter" && e.points[0] && e.points[1]
               ? { x: 2 * e.points[0].x - e.points[1].x, y: 2 * e.points[0].y - e.points[1].y }
-              : e.linePoint;
+              : e.dimType === "angular"
+                ? // AcDb2LineAngularDimension: 10/20 is the second line's far end; the arc point goes in 16/26.
+                  (e.points[3] ?? e.linePoint)
+                : e.linePoint;
         g(10, X(defPt.x));
         g(20, X(defPt.y));
         g(30, 0);
@@ -581,7 +584,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
           if (e.points[0]) pt(13, e.points[0]);
           if (e.points[1]) pt(14, e.points[1]);
           if (e.points[2]) pt(15, e.points[2]);
-          if (e.points[3]) pt(16, e.points[3]);
+          pt(16, e.linePoint);
         } else if (e.dimType === "radius" || e.dimType === "diameter") {
           g(100, e.dimType === "radius" ? "AcDbRadialDimension" : "AcDbDiametricDimension");
           if (e.points[1]) pt(15, e.points[1]);
@@ -1065,9 +1068,11 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
   }
   if (type === 2) {
     if (!has(15) || !has(16)) return null;
+    // AcDb2LineAngularDimension: 13/14 first line, 15 and 10 second line, 16 the point on the arc.
     const p3 = P(rec.num(15), rec.num(25));
-    const p4 = P(rec.num(16), rec.num(26));
-    return { kind: "dimension" as const, dimType: "angular" as const, points: [p1, p2, p3, p4], refs: [null, null, null, null], linePoint, ...(text ? { textOverride: text } : {}) };
+    const p4 = linePoint;
+    const arcPt = P(rec.num(16), rec.num(26));
+    return { kind: "dimension" as const, dimType: "angular" as const, points: [p1, p2, p3, p4], refs: [null, null, null, null], linePoint: arcPt, ...(text ? { textOverride: text } : {}) };
   }
   return null;
 }

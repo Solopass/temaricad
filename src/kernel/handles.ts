@@ -234,8 +234,16 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
     case "arc":
       if (name === "center") return { ...e, center: p };
       // On the centre the angle is undefined: leave the arc alone rather than snap the end to 0°.
-      if (name === "start") return dist(p, e.center) > 1e-9 ? { ...e, start: normAngle(angleOf(sub(p, e.center))) } : e;
-      if (name === "end") return dist(p, e.center) > 1e-9 ? { ...e, end: normAngle(angleOf(sub(p, e.center))) } : e;
+      if (name === "start" || name === "end") {
+        if (dist(p, e.center) <= 1e-9) return e;
+        const a = normAngle(angleOf(sub(p, e.center)));
+        const nextStart = name === "start" ? a : e.start;
+        const nextEnd = name === "end" ? a : e.end;
+        // start === end reads as a full 2π sweep: dropping one grip on the other would flip the arc into a circle.
+        const sweep = normAngle(nextEnd - nextStart);
+        if (sweep < 1e-6 || sweep > 2 * Math.PI - 1e-6) return e;
+        return name === "start" ? { ...e, start: a } : { ...e, end: a };
+      }
       if (name === "mid") return dist(p, e.center) > 1e-9 ? { ...e, r: dist(p, e.center) } : e;
       return e;
     case "ellipse": {
