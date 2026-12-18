@@ -78,6 +78,7 @@ export function MethodsBar() {
             options={[
               ["all", "All objects"],
               ["line", "Lines"],
+              ["doubleLine", "Double Lines"],
               ["arc", "Arcs"],
               ["circle", "Circles"],
               ["ellipse", "Ellipses"],
