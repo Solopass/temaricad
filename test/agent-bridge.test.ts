@@ -75,6 +75,24 @@ describe("bridge hub", () => {
     expect(seen.map((m) => m.type)).toEqual(["call", "cancel"]);
     expect(seen[1].id).toBe(seen[0].id);
   });
+
+  test("after a page reload the calls are refused until the model looks at the drawing again", async () => {
+    hub = startHub({ port: 0, log: () => {} });
+    const ok = (m: any, ws: WebSocket) => ws.send(JSON.stringify({ type: "result", id: m.id, ok: true, result: m.name }));
+    const first = await fakeApp(hub.port, ORIGIN, ok);
+    await until(() => hub!.connected());
+    expect(await hub.call("add_shapes", {})).toBe("add_shapes");
+    first.close();
+    await until(() => !hub!.connected());
+    const seen: any[] = [];
+    await fakeApp(hub.port, ORIGIN, ok, seen);
+    await until(() => hub!.connected());
+    await expect(hub.call("add_shapes", {})).rejects.toThrow(/may have changed. This call was not run/);
+    await expect(hub.call("save_drawing", {})).rejects.toThrow(/was not run/); // the second call of the same turn
+    expect(seen.length).toBe(0);
+    await hub.call("get_drawing_info", {});
+    expect(await hub.call("add_shapes", {})).toBe("add_shapes");
+  });
 });
 
 describe("MCP server", () => {

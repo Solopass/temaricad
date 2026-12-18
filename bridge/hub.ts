@@ -40,12 +40,18 @@ export interface Hub {
 /** Calls that may wait on the user's Allow/Deny (delete, overwrite, discard unsaved work). */
 const DESTRUCTIVE = new Set(AGENT_TOOLS.filter((t) => t.destructive || t.file === "read" || t.file === "write" || t.name === "new_drawing").map((t) => t.name));
 
+/** Calls that settle which drawing is open after a reconnect. */
+const LOOKS_FIRST = new Set(["get_drawing_info", "new_drawing", "open_drawing"]);
+
 export function startHub(opts: HubOptions): Hub {
   const origins = new Set(opts.origins ?? DEFAULT_ORIGINS);
   const log = opts.log ?? ((m: string) => console.error(`[temaricad-bridge] ${m}`));
   const pending = new Map<string, Pending>();
   let app: ServerWebSocket<unknown> | null = null;
   let seq = 0;
+  let seenApp = false;
+  /** The app came back mid-run: its page was probably reloaded, so the drawing may be another one. */
+  let reconnected = false;
 
   const dropAll = (why: string) => {
     for (const [id, p] of pending) {
@@ -78,6 +84,8 @@ export function startHub(opts: HubOptions): Hub {
           return;
         }
         app = ws;
+        reconnected = seenApp;
+        seenApp = true;
         log("TemariCAD connected");
       },
       message(ws, raw) {
@@ -113,6 +121,12 @@ export function startHub(opts: HubOptions): Hub {
       for (let waited = 0; !app && waited < (opts.connectWaitMs ?? 8000); waited += 100) await Bun.sleep(100);
       const sock = app;
       if (!sock) throw new ToolCallError("TemariCAD isn't connected. Open TemariCAD and turn on Window > Agent Bridge.");
+      if (reconnected && name !== "_mark_saved") {
+        // Stay closed until the model looks: one turn can hold several calls (draw, then save).
+        if (LOOKS_FIRST.has(name)) reconnected = false;
+        else
+          throw new ToolCallError("TemariCAD was reloaded or reconnected, so the open drawing may have changed. This call was not run. Check with get_drawing_info before going on.");
+      }
       const id = `c${++seq}`;
       const wait = DESTRUCTIVE.has(name) ? (opts.confirmTimeoutMs ?? 120_000) : (opts.timeoutMs ?? 30_000);
       return new Promise((resolve, reject) => {

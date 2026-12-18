@@ -231,6 +231,12 @@ Design:
 - [x] Files only in the agent folder (`TEMARICAD_AGENT_DIR`, default `Documents/TemariCAD`): no absolute paths, no `..`,
       no links out, only .tcad/.dxf/.svg/.png/.pdf; the bridge reads and writes, the app never touches the disk
 - [x] Open/new over unsaved work and save over an existing file ask Allow/Deny
+- [x] 2026-12-18, after the first real use: walls, symbols, dimensions and styles go in batches (one call, one undo step);
+      shapes take colour and fill as they are drawn; `new_drawing` picks part/building and units; scale belongs to the whole
+      drawing (`set_document`), not to one layer; results carry size warnings; a door or window far from the wall it names is refused
+- [x] After a page reload during a run, the bridge refuses calls until the agent has looked at the drawing again
+- Known gap: the "restore the unsaved drawing?" question is a browser pop-up. Where pop-ups are blocked it counts as "no"
+  and the autosaved copy is deleted. It should be a box inside the app.
 - Known gap: boolean subtract of a shape fully inside another can't make a hole yet (the kernel returns nothing);
   the agent is told to leave the inner shape drawn instead
 - Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with

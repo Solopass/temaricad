@@ -16,7 +16,30 @@ import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { newStyle } from "../tools/runtime";
 import { AGENT_LABEL } from "./toolDefs";
-import { type Args, type Handler, DEG, bboxOf, editable, fail, findLayer, guardEditable, idsArg, numArg, onlyKeys, pointArg, round, rp, store } from "./common";
+import {
+  AgentToolError,
+  type Args,
+  type Handler,
+  DEG,
+  STYLE_KEYS,
+  bboxOf,
+  editable,
+  fail,
+  findLayer,
+  guardEditable,
+  idsArg,
+  layerScaleOf,
+  numArg,
+  obj,
+  onlyKeys,
+  pointArg,
+  round,
+  rp,
+  sizeWarnings,
+  store,
+  styleArgs,
+  withStyle,
+} from "./common";
 
 const label = (what: string) => `${AGENT_LABEL}${what}`;
 
@@ -32,6 +55,21 @@ function activeLayerOk() {
   if (!layer) return fail("There is no layer to draw on.");
   if (layer.locked || !layer.visible) fail(`Layer '${layer.name}' is locked or hidden`);
   return layer;
+}
+
+/** Run `fn` over the list in a[k]; an error names the item, and nothing has been committed yet. */
+function eachItem<T>(a: Args, k: string, max: number, fn: (item: Args) => T): T[] {
+  const v = a[k];
+  if (!Array.isArray(v) || !v.length || v.length > max) return fail(`'${k}' must be an array of 1 to ${max} items`);
+  return v.map((raw, i) => {
+    const item = obj(raw, `${k}[${i}]`);
+    try {
+      return fn(item);
+    } catch (e) {
+      if (e instanceof AgentToolError) fail(`${k}[${i}]: ${e.message} (nothing in this call was done)`);
+      throw e;
+    }
+  });
 }
 
 /** Commit a kernel edit result; returns the ids it added. */
@@ -68,7 +106,6 @@ const pathLength = (e: Entity): number => {
   return len;
 };
 
-const FILLABLE = new Set(["rect", "circle", "ellipse", "polygon", "wall"]);
 const SYMBOL_ALIASES: Record<string, string> = {
   "door-single": "builtin:door-single",
   door: "builtin:door-single",
@@ -77,6 +114,13 @@ const SYMBOL_ALIASES: Record<string, string> = {
   north: "builtin:north",
   section: "builtin:section",
 };
+
+/** Distance from p to a wall's centre line segment. */
+function wallDistance(w: WallEntity, p: Vec2): number {
+  const d = { x: w.b.x - w.a.x, y: w.b.y - w.a.y };
+  const t = Math.max(0, Math.min(1, ((p.x - w.a.x) * d.x + (p.y - w.a.y) * d.y) / (d.x * d.x + d.y * d.y || 1)));
+  return dist(p, { x: w.a.x + t * d.x, y: w.a.y + t * d.y });
+}
 
 /** Which handle of a nearby entity sits on p, for associative dimensions. */
 function refAt(p: Vec2): DimRef | null {
@@ -87,6 +131,62 @@ function refAt(p: Vec2): DimRef | null {
     if (name) return { entityId: entity.id, handle: name };
   }
   return null;
+}
+
+/** One add_dimensions item as an entity (not committed). */
+function buildDimension(a: Args, layerId: Id): DimensionEntity {
+  onlyKeys(a, ["type", "p1", "p2", "offset", "id", "textAt", "id1", "id2", "at"], "dimension");
+  const t = a.type;
+  let dim: Omit<DimensionEntity, "id" | "layerId">;
+  if (t === "horizontal" || t === "vertical" || t === "aligned") {
+    const p1 = pointArg(a, "p1")!;
+    const p2 = pointArg(a, "p2")!;
+    if (dist(p1, p2) < 1e-9) fail("p1 and p2 are the same point");
+    const off = numArg(a, "offset", { def: 10 });
+    let lp: Vec2;
+    if (t === "horizontal") lp = { x: (p1.x + p2.x) / 2, y: off >= 0 ? Math.max(p1.y, p2.y) + off : Math.min(p1.y, p2.y) + off };
+    else if (t === "vertical") lp = { x: off >= 0 ? Math.max(p1.x, p2.x) + off : Math.min(p1.x, p2.x) + off, y: (p1.y + p2.y) / 2 };
+    else {
+      const L = dist(p1, p2);
+      const n = { x: -(p2.y - p1.y) / L, y: (p2.x - p1.x) / L };
+      lp = { x: (p1.x + p2.x) / 2 + n.x * off, y: (p1.y + p2.y) / 2 + n.y * off };
+    }
+    dim = { kind: "dimension", dimType: t, points: [p1, p2], refs: [refAt(p1), refAt(p2)], linePoint: lp };
+  } else if (t === "radius" || t === "diameter") {
+    const c = oneId(a, "id");
+    if (c.kind !== "circle" && c.kind !== "arc") return fail("radius/diameter needs a circle or arc id");
+    let pt: Vec2;
+    let handle: string;
+    if (c.kind === "circle") {
+      pt = { x: c.center.x + c.r, y: c.center.y };
+      handle = "quad:0";
+    } else {
+      let sweep = (((c.end - c.start) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      if (sweep < 1e-12) sweep = 2 * Math.PI;
+      const m = c.start + sweep / 2;
+      pt = { x: c.center.x + c.r * Math.cos(m), y: c.center.y + c.r * Math.sin(m) };
+      handle = "mid";
+    }
+    const textAt = pointArg(a, "textAt", false) ?? { x: c.center.x + c.r * 1.4 * Math.SQRT1_2, y: c.center.y + c.r * 1.4 * Math.SQRT1_2 };
+    dim = { kind: "dimension", dimType: t, points: [c.center, pt], refs: [{ entityId: c.id, handle: "center" }, { entityId: c.id, handle }], linePoint: textAt };
+  } else if (t === "angular") {
+    const l1 = oneId(a, "id1");
+    const l2 = oneId(a, "id2");
+    if (l1.kind !== "line" || l2.kind !== "line" || l1.id === l2.id) return fail("angular needs two different line ids");
+    dim = {
+      kind: "dimension",
+      dimType: "angular",
+      points: [l1.a, l1.b, l2.a, l2.b],
+      refs: [
+        { entityId: l1.id, handle: "a" },
+        { entityId: l1.id, handle: "b" },
+        { entityId: l2.id, handle: "a" },
+        { entityId: l2.id, handle: "b" },
+      ],
+      linePoint: pointArg(a, "at")!,
+    };
+  } else return fail("'type' must be horizontal, vertical, aligned, radius, diameter or angular");
+  return { ...dim, id: newId(), layerId } as DimensionEntity;
 }
 
 export const CAD_HANDLERS: Record<string, Handler> = {
@@ -112,40 +212,26 @@ export const CAD_HANDLERS: Record<string, Handler> = {
   },
 
   set_style(a) {
-    onlyKeys(a, ["ids", "penWeight", "color", "dash", "fill"], "set_style");
+    onlyKeys(a, ["changes"], "set_style");
     const { doc } = store();
     guardEditable(doc);
-    const ents = editable(doc, idsArg(a));
-    if (!ents.length) fail("'ids' is empty");
-    const pen = a.penWeight === undefined ? undefined : numArg(a, "penWeight", { min: 0.13 });
-    if (pen !== undefined && pen > 2) fail("'penWeight' must be 0.13 to 2");
-    if (a.color !== undefined && (typeof a.color !== "string" || (a.color && !/^#[0-9a-fA-F]{6}$/.test(a.color)))) fail("'color' must be #rrggbb or empty");
-    const DASHES = ["solid", "dashed", "dotted", "dashdot", "center", "hidden"];
-    if (a.dash !== undefined && !DASHES.includes(a.dash as string)) fail(`'dash' must be one of ${DASHES.join(", ")}`);
-    if (a.fill !== undefined && typeof a.fill !== "string") fail("'fill' must be a pattern name or none");
-    if (pen === undefined && a.color === undefined && a.dash === undefined && a.fill === undefined) fail("Nothing to change");
     const skipped: Id[] = [];
-    const pairs: [Entity, Entity][] = ents.map((e) => {
-      const st = { ...(e.style ?? {}) };
-      if (pen !== undefined) st.penWeight = pen;
-      if (a.color !== undefined) {
-        if (a.color) st.color = a.color as string;
-        else delete st.color;
+    // Later changes build on earlier ones, so an id may appear twice.
+    const now = new Map<Id, Entity>();
+    const before = new Map<Id, Entity>();
+    eachItem(a, "changes", 100, (c) => {
+      onlyKeys(c, ["ids", ...STYLE_KEYS], "change");
+      const ents = editable(doc, idsArg(c));
+      if (!ents.length) fail("'ids' is empty");
+      if (STYLE_KEYS.every((k) => c[k] === undefined)) fail("nothing to change");
+      const st = styleArgs(c);
+      for (const e of ents) {
+        before.set(e.id, e);
+        now.set(e.id, withStyle(now.get(e.id) ?? e, st, skipped));
       }
-      if (a.dash !== undefined) {
-        if (a.dash === "solid") delete st.dash;
-        else st.dash = a.dash as string;
-      }
-      if (a.fill !== undefined) {
-        const closed = FILLABLE.has(e.kind) || (e.kind === "polyline" && e.closed);
-        if (!closed) skipped.push(e.id);
-        else if (a.fill === "none") delete st.fill;
-        else st.fill = a.fill as string;
-      }
-      return [e, { ...e, style: st } as Entity];
     });
-    store().commit(replacePatch(label("style"), pairs));
-    return { changed: ents.length, ...(skipped.length ? { fillSkippedOpenShapes: skipped } : {}) };
+    store().commit(replacePatch(label("style"), [...now].map(([id, e]) => [before.get(id)!, e])));
+    return { changed: now.size, ...(skipped.length ? { fillSkippedOpenShapes: [...new Set(skipped)] } : {}) };
   },
 
   offset(a) {
@@ -247,101 +333,92 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     return { added, removed: src.map((e) => e.id) };
   },
 
-  add_dimension(a) {
-    onlyKeys(a, ["type", "p1", "p2", "offset", "id", "textAt", "id1", "id2", "at"], "add_dimension");
+  add_dimensions(a) {
+    onlyKeys(a, ["dimensions"], "add_dimensions");
     const { doc } = store();
     guardEditable(doc);
     const layer = activeLayerOk();
-    const t = a.type;
-    let dim: Omit<DimensionEntity, "id" | "layerId">;
-    if (t === "horizontal" || t === "vertical" || t === "aligned") {
-      const p1 = pointArg(a, "p1")!;
-      const p2 = pointArg(a, "p2")!;
-      if (dist(p1, p2) < 1e-9) fail("p1 and p2 are the same point");
-      const off = numArg(a, "offset", { def: 10 });
-      let lp: Vec2;
-      if (t === "horizontal") lp = { x: (p1.x + p2.x) / 2, y: off >= 0 ? Math.max(p1.y, p2.y) + off : Math.min(p1.y, p2.y) + off };
-      else if (t === "vertical") lp = { x: off >= 0 ? Math.max(p1.x, p2.x) + off : Math.min(p1.x, p2.x) + off, y: (p1.y + p2.y) / 2 };
-      else {
-        const L = dist(p1, p2);
-        const n = { x: -(p2.y - p1.y) / L, y: (p2.x - p1.x) / L };
-        lp = { x: (p1.x + p2.x) / 2 + n.x * off, y: (p1.y + p2.y) / 2 + n.y * off };
-      }
-      dim = { kind: "dimension", dimType: t, points: [p1, p2], refs: [refAt(p1), refAt(p2)], linePoint: lp };
-    } else if (t === "radius" || t === "diameter") {
-      const c = oneId(a, "id");
-      if (c.kind !== "circle" && c.kind !== "arc") return fail("radius/diameter needs a circle or arc id");
-      let pt: Vec2;
-      let handle: string;
-      if (c.kind === "circle") {
-        pt = { x: c.center.x + c.r, y: c.center.y };
-        handle = "quad:0";
-      } else {
-        let sweep = (((c.end - c.start) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-        if (sweep < 1e-12) sweep = 2 * Math.PI;
-        const m = c.start + sweep / 2;
-        pt = { x: c.center.x + c.r * Math.cos(m), y: c.center.y + c.r * Math.sin(m) };
-        handle = "mid";
-      }
-      const textAt = pointArg(a, "textAt", false) ?? { x: c.center.x + c.r * 1.4 * Math.SQRT1_2, y: c.center.y + c.r * 1.4 * Math.SQRT1_2 };
-      dim = { kind: "dimension", dimType: t, points: [c.center, pt], refs: [{ entityId: c.id, handle: "center" }, { entityId: c.id, handle }], linePoint: textAt };
-    } else if (t === "angular") {
-      const l1 = oneId(a, "id1");
-      const l2 = oneId(a, "id2");
-      if (l1.kind !== "line" || l2.kind !== "line" || l1.id === l2.id) return fail("angular needs two different line ids");
-      dim = {
-        kind: "dimension",
-        dimType: "angular",
-        points: [l1.a, l1.b, l2.a, l2.b],
-        refs: [
-          { entityId: l1.id, handle: "a" },
-          { entityId: l1.id, handle: "b" },
-          { entityId: l2.id, handle: "a" },
-          { entityId: l2.id, handle: "b" },
-        ],
-        linePoint: pointArg(a, "at")!,
-      };
-    } else return fail("'type' must be horizontal, vertical, aligned, radius, diameter or angular");
-    const e = { ...dim, id: newId(), layerId: layer.id } as Entity;
-    store().commit(addPatch(doc, label(`${t} dimension`), [e]));
-    return { added: [e.id], associative: (e as DimensionEntity).refs.filter(Boolean).length };
+    const dims = eachItem(a, "dimensions", 100, (d) => buildDimension(d, layer.id));
+    store().commit(addPatch(doc, label(dims.length === 1 ? `${dims[0].dimType} dimension` : `${dims.length} dimensions`), dims));
+    return { added: dims.map((d) => ({ id: d.id, type: d.dimType, attachedPoints: d.refs.filter(Boolean).length })), ...sizeWarnings() };
   },
 
-  add_wall(a) {
-    onlyKeys(a, ["a", "b", "thickness", "justify"], "add_wall");
+  add_walls(a) {
+    onlyKeys(a, ["walls"], "add_walls");
     const { doc } = store();
     guardEditable(doc);
     const layer = activeLayerOk();
     const s = useToolStore.getState().settings;
-    const pa = pointArg(a, "a")!;
-    const pb = pointArg(a, "b")!;
-    if (dist(pa, pb) < 1e-6) fail("a and b are the same point");
-    const justify = (a.justify ?? s.wallJustify ?? "center") as WallEntity["justify"];
-    if (!["center", "left", "right"].includes(justify)) fail("'justify' must be center, left or right");
-    const w: Entity = { id: newId(), layerId: layer.id, kind: "wall", a: pa, b: pb, thickness: a.thickness === undefined ? s.wallThickness : numArg(a, "thickness", { pos: true }), justify, style: newStyle(s, "wall") };
-    store().commit(addPatch(doc, label("wall"), [w]));
-    return { added: [w.id], thickness: round((w as WallEntity).thickness) };
+    const walls = eachItem(a, "walls", 200, (w) => {
+      onlyKeys(w, ["a", "b", "thickness", "justify", "color", "fill"], "wall");
+      const pa = pointArg(w, "a")!;
+      const pb = pointArg(w, "b")!;
+      if (dist(pa, pb) < 1e-6) fail("a and b are the same point");
+      const justify = (w.justify ?? s.wallJustify ?? "center") as WallEntity["justify"];
+      if (!["center", "left", "right"].includes(justify)) fail("'justify' must be center, left or right");
+      const e: Entity = { id: newId(), layerId: layer.id, kind: "wall", a: pa, b: pb, thickness: w.thickness === undefined ? s.wallThickness : numArg(w, "thickness", { pos: true }), justify, style: newStyle(s, "wall") };
+      return withStyle(e, styleArgs(w), []) as WallEntity;
+    });
+    store().commit(addPatch(doc, label(walls.length === 1 ? "wall" : `${walls.length} walls`), walls));
+    return { added: walls.map((w) => ({ id: w.id, a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness) };
   },
 
-  insert_symbol(a) {
-    onlyKeys(a, ["symbol", "position", "rotationDeg", "scale", "wallId"], "insert_symbol");
-    const { doc } = store();
-    guardEditable(doc);
+  insert_symbols(a) {
+    onlyKeys(a, ["symbols"], "insert_symbols");
+    const start = store().doc;
+    guardEditable(start);
     const layer = activeLayerOk();
-    if (typeof a.symbol !== "string" || !a.symbol) fail("'symbol' must be a symbol name or id");
-    const symId = SYMBOL_ALIASES[a.symbol as string] ?? (a.symbol as string);
-    let wall: WallEntity | null = null;
-    if (a.wallId !== undefined) {
-      const w = oneId(a, "wallId");
-      if (w.kind !== "wall") fail("'wallId' must be a wall");
-      wall = w as WallEntity;
-    }
-    const before = new Set(doc.entities.map((e) => e.id));
-    const p = placeSymbolPatch(doc, symId, pointArg(a, "position")!, a.scale === undefined ? 1 : numArg(a, "scale", { pos: true }), numArg(a, "rotationDeg"), wall, layer.id);
-    if (!p) return fail(wall ? "That opening doesn't fit in the wall there" : `No symbol '${a.symbol}' (built in: door-single, door-double, window, north, section)`);
-    store().commit({ ...p, label: label(`place ${a.symbol}`) });
-    const added = store().doc.entities.filter((e) => !before.has(e.id)).map((e) => e.id);
-    return wall ? { openingIn: wall.id } : { added };
+    // Each placement sees the ones before it (two windows in one wall), but all commit as one step.
+    let doc = start;
+    const ops: Op[] = [];
+    const failed: { item: number; error: string }[] = [];
+    const place = (s: Args) => {
+      onlyKeys(s, ["symbol", "position", "rotationDeg", "scale", "wallId"], "symbol");
+      if (typeof s.symbol !== "string" || !s.symbol) fail("'symbol' must be a symbol name or id");
+      const symId = SYMBOL_ALIASES[s.symbol as string] ?? (s.symbol as string);
+      let wall: WallEntity | null = null;
+      if (s.wallId !== undefined) {
+        const id = oneId(s, "wallId").id;
+        const w = doc.entities.find((e) => e.id === id)!;
+        if (w.kind !== "wall") return fail("'wallId' must be a wall");
+        wall = w;
+        // The opening lands at the nearest point of the named wall, so a mixed-up id would
+        // silently put a door in the wrong room.
+        const at = pointArg(s, "position")!;
+        const off = wallDistance(w, at);
+        if (off > w.thickness + 300) {
+          const near = doc.entities.filter((e): e is WallEntity => e.kind === "wall" && !e.bufferOf).sort((x, y) => wallDistance(x, at) - wallDistance(y, at))[0];
+          fail(`position is ${round(off)} mm away from wall ${w.id}. The wall nearest to that position is ${near.id}, from (${round(near.a.x)}, ${round(near.a.y)}) to (${round(near.b.x)}, ${round(near.b.y)})`);
+        }
+      }
+      const p = placeSymbolPatch(doc, symId, pointArg(s, "position")!, s.scale === undefined ? 1 : numArg(s, "scale", { pos: true }), numArg(s, "rotationDeg"), wall, layer.id);
+      if (!p) return fail(wall ? "that opening doesn't fit in the wall there (too close to a wall end or another opening)" : `no symbol '${s.symbol}' (built in: door-single, door-double, window, north, section)`);
+      let added: Id | null = null;
+      for (const o of p.ops) {
+        if (o.op === "add") {
+          added = o.entity.id;
+          doc = { ...doc, entities: [...doc.entities, o.entity] };
+        } else if (o.op === "replace") doc = { ...doc, entities: doc.entities.map((e) => (e.id === o.after.id ? o.after : e)) };
+        else if (o.op === "symbolDef" && o.after) doc = { ...doc, symbols: [...doc.symbols, o.after] };
+      }
+      ops.push(...p.ops);
+      return { symbol: s.symbol, ...(added ? { id: added } : { openingIn: wall!.id }) };
+    };
+    // Place what fits and report the rest: one window too many shouldn't cost a resend of them all.
+    let item = -1;
+    const placed = eachItem(a, "symbols", 100, (s) => {
+      item++;
+      try {
+        return place(s);
+      } catch (e) {
+        if (!(e instanceof AgentToolError)) throw e;
+        failed.push({ item, error: e.message });
+        return null;
+      }
+    }).filter((p) => p !== null);
+    if (!placed.length) fail(`Nothing was placed. ${failed.map((f) => `symbols[${f.item}]: ${f.error}`).join("; ")}`);
+    store().commit({ label: label(placed.length === 1 ? `place ${placed[0].symbol}` : `place ${placed.length} symbols`), ops });
+    return { placed, ...(failed.length ? { failed } : {}) };
   },
 
   measure(a) {
@@ -365,8 +442,9 @@ export const CAD_HANDLERS: Record<string, Handler> = {
   },
 
   set_document(a) {
-    onlyKeys(a, ["units", "standard"], "set_document");
+    onlyKeys(a, ["units", "standard", "scale"], "set_document");
     const { doc } = store();
+    guardEditable(doc);
     const UNITS: UnitSystem[] = ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"];
     const STDS: DraftingStandard[] = ["ANSI", "ISO", "DIN", "JIS", "BS308"];
     const after: { units?: UnitSystem; standard?: DraftingStandard } = {};
@@ -381,8 +459,18 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       after.standard = a.standard as DraftingStandard;
       before.standard = doc.standard;
     }
-    if (!Object.keys(after).length) fail("Give units or standard");
-    store().commit({ label: label("document settings"), ops: [{ op: "docProps", before, after }] });
-    return { units: store().doc.units, standard: store().doc.standard };
+    if (!Object.keys(after).length && a.scale === undefined) fail("Give units, standard or scale");
+    const differs = (after.units !== undefined && after.units !== before.units) || (after.standard !== undefined && after.standard !== before.standard);
+    const ops: Op[] = differs ? [{ op: "docProps", before, after }] : [];
+    if (a.scale !== undefined) {
+      const scale = numArg(a, "scale", { pos: true });
+      if (scale > 10000) fail("'scale' must be at most 10000");
+      doc.layers.forEach((l, index) => {
+        if (!l.locked && l.scale !== scale) ops.push({ op: "layer", before: l, after: { ...l, scale }, index });
+      });
+    }
+    store().commit({ label: label("document settings"), ops });
+    const now = store().doc;
+    return { units: now.units, standard: now.standard, scale: `1:${+layerScaleOf(now, now.activeLayerId).toFixed(4)}`, ...sizeWarnings() };
   },
 };

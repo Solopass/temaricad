@@ -48,12 +48,29 @@ describe("add_shapes schema", () => {
     expect(branches.at(-1).required).toEqual(["kind", "text", "position", "size"]);
   });
 
-  test("every tool lists its required arguments first (grammar order)", () => {
-    for (const t of AGENT_TOOLS) {
-      const sch = t.inputSchema as { properties: Record<string, unknown>; required?: string[] };
-      const req = sch.required ?? [];
-      expect([t.name, Object.keys(sch.properties).slice(0, req.length)]).toEqual([t.name, req]);
+  test("fill comes before color, the order models write them in", () => {
+    const shapes = (AGENT_TOOLS.find((t) => t.name === "add_shapes")!.inputSchema as any).properties.shapes.items.anyOf;
+    for (const b of shapes) {
+      const keys = Object.keys(b.properties);
+      if (keys.includes("fill")) expect(keys.indexOf("fill")).toBeLessThan(keys.indexOf("color"));
     }
+  });
+
+  test("every tool, and every item inside its lists, puts required arguments first (grammar order)", () => {
+    let checked = 0;
+    const walk = (name: string, sch: any) => {
+      if (!sch || typeof sch !== "object") return;
+      if (sch.properties) {
+        const req: string[] = sch.required ?? [];
+        expect([name, Object.keys(sch.properties).slice(0, req.length)]).toEqual([name, req]);
+        checked++;
+        for (const [k, v] of Object.entries(sch.properties)) walk(`${name}.${k}`, v);
+      }
+      walk(`${name}[]`, sch.items);
+      (sch.anyOf ?? []).forEach((b: unknown, i: number) => walk(`${name}|${i}`, b));
+    };
+    for (const t of AGENT_TOOLS) walk(t.name, t.inputSchema);
+    expect(checked).toBeGreaterThan(AGENT_TOOLS.length);
   });
 });
 
@@ -170,15 +187,6 @@ describe("list, select, transform, delete, layers, undo", () => {
     expect(store().doc.activeLayerId).toBe(notes.id);
     await run("add_shapes", { layer: "Layer 1", shapes: [{ kind: "circle", center: { x: 0, y: 0 }, r: 5 }] });
     expect(store().doc.entities[0].layerId).toBe("layer-1");
-  });
-
-  test("set_layer sets the drawing scale on a new or existing layer", async () => {
-    expect((await run("set_layer", { name: "Part", scale: 1 })).scale).toBe("1:1");
-    expect(store().doc.layers.find((l) => l.name === "Part")!.scale).toBe(1);
-    expect((await run("set_layer", { name: "Layer 1", scale: 2 })).scale).toBe("1:2");
-    expect(store().doc.layers[0].scale).toBe(2);
-    expect(store().doc.activeLayerId).toBe("layer-1");
-    await expect(run("set_layer", { name: "x", scale: 0 })).rejects.toThrow(/greater than 0/);
   });
 
   test("undo only undoes the agent's own steps", async () => {

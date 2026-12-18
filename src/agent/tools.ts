@@ -5,7 +5,7 @@ import type { Entity, Layer } from "../kernel/types";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
 import { rotateAbout, scaleAbout, transformEntity } from "../kernel/edit";
 import { entityBBox } from "../kernel/prims";
-import { type Op, addPatch, removePatch, replacePatch } from "../state/ops";
+import { addPatch, removePatch, replacePatch } from "../state/ops";
 import { editingSymbol } from "../state/symbolEditOps";
 import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -13,6 +13,7 @@ import { newStyle } from "../tools/runtime";
 import { AGENT_LABEL, AGENT_TOOLS } from "./toolDefs";
 import {
   type AgentHost,
+  type Args,
   type Handler,
   bboxOf,
   buildShape,
@@ -31,6 +32,9 @@ import {
   store,
   summarize,
   DEG,
+  sizeWarnings,
+  styleArgs,
+  withStyle,
 } from "./common";
 import { CAD_HANDLERS } from "./cadTools";
 import { FILE_HANDLERS } from "./fileTools";
@@ -98,9 +102,17 @@ const handlers: Record<string, Handler> = {
     const scale = layer.scale || 1;
     const shapes = (a.shapes as unknown[]).map((sh, i) => buildShape(sh, i, scale));
     const settings = useToolStore.getState().settings;
-    const entities = shapes.map((s) => ({ ...s, id: newId(), layerId: layer.id, style: newStyle(settings, s.kind as string) }) as Entity);
+    const skipped: string[] = [];
+    const entities = shapes.map((s, i) => {
+      const e = { ...s, id: newId(), layerId: layer.id, style: newStyle(settings, s.kind as string) } as Entity;
+      return withStyle(e, styleArgs((a.shapes as Args[])[i]), skipped);
+    });
     store().commit(addPatch(doc, `${AGENT_LABEL}add ${entities.length === 1 ? entities[0].kind : entities.length + " shapes"}`, entities));
-    return { added: entities.map((e) => ({ id: e.id, kind: e.kind })) };
+    return {
+      added: entities.map((e) => ({ id: e.id, kind: e.kind })),
+      ...(skipped.length ? { fillSkippedOpenShapes: skipped } : {}),
+      ...(entities.some((e) => e.kind === "text") ? sizeWarnings() : {}),
+    };
   },
 
   move_rotate_scale(a) {
@@ -151,25 +163,18 @@ const handlers: Record<string, Handler> = {
   },
 
   set_layer(a) {
-    onlyKeys(a, ["name", "scale"], "set_layer");
+    onlyKeys(a, ["name"], "set_layer");
     const { doc } = store();
     guardEditable(doc);
     if (typeof a.name !== "string" || !a.name.trim() || a.name.length > 80) fail("'name' must be a layer name (1-80 characters)");
     const name = (a.name as string).trim();
-    const scale = a.scale === undefined ? undefined : numArg(a, "scale", { pos: true });
-    if (scale !== undefined && scale > 10000) fail("'scale' must be at most 10000");
     const existing = findLayer(doc, name);
     if (existing) {
-      const ops: Op[] = [];
-      if (scale !== undefined && scale !== existing.scale) {
-        ops.push({ op: "layer", before: existing, after: { ...existing, scale }, index: doc.layers.indexOf(existing) });
-      }
-      if (existing.id !== doc.activeLayerId) ops.push({ op: "activeLayer", before: doc.activeLayerId, after: existing.id });
-      if (ops.length) store().commit({ label: `${AGENT_LABEL}set layer`, ops });
-      return { layer: existing.name, created: false, scale: `1:${+(scale ?? existing.scale).toFixed(4)}` };
+      if (existing.id !== doc.activeLayerId) store().commit({ label: `${AGENT_LABEL}set layer`, ops: [{ op: "activeLayer", before: doc.activeLayerId, after: existing.id }] });
+      return { layer: existing.name, created: false, scale: `1:${+existing.scale.toFixed(4)}` };
     }
     const active = findLayer(doc, doc.activeLayerId);
-    const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: scale ?? active?.scale ?? 48 };
+    const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48 };
     store().commit({
       label: `${AGENT_LABEL}new layer`,
       ops: [

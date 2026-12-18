@@ -24,8 +24,9 @@ const server = new Server(
     capabilities: { tools: {} },
     instructions:
       "Tools act on the drawing open in the user's TemariCAD window. All lengths are millimetres, y grows up, angles in degrees CCW. " +
-      "Call get_drawing_info first. For a part drawn full size, use set_layer with scale 1 before adding text or dimensions. " +
-      "Batch shapes into one add_shapes call. Use view_drawing to check your work. " +
+      "Call get_drawing_info first, or new_drawing for a new one (type part or building, units as the user wrote them). Every layer shares the drawing's scale. " +
+      "Use few, big calls: give many shapes, walls, symbols or dimensions at once, with colours and fills set as you draw. " +
+      "If a result has warnings, fix them. Look with view_drawing before you save or export. " +
       "Files live in the agent folder (list_files). Deleting, overwriting and discarding unsaved work ask the user.",
   },
 );

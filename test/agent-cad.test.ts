@@ -32,15 +32,15 @@ describe("copies, style, measure, document", () => {
       { kind: "rect", center: { x: 0, y: 0 }, width: 10, height: 10 },
       { kind: "line", a: { x: 0, y: 0 }, b: { x: 5, y: 0 } },
     ]);
-    const res = await run("set_style", { ids: [r, l], penWeight: 0.5, color: "#ff0000", dash: "dashed", fill: "ansi31" });
+    const res = await run("set_style", { changes: [{ ids: [r, l], penWeight: 0.5, color: "#ff0000", dash: "dashed", fill: "ansi31" }] });
     expect(res.fillSkippedOpenShapes).toEqual([l]);
     expect(ent(r).style).toMatchObject({ penWeight: 0.5, color: "#ff0000", dash: "dashed", fill: "ansi31" });
     expect(ent(l).style.fill).toBeUndefined();
-    await run("set_style", { ids: [r], color: "", dash: "solid", fill: "none" });
+    await run("set_style", { changes: [{ ids: [r], color: "" }, { ids: [r], dash: "solid", fill: "none" }] });
     expect(ent(r).style.color).toBeUndefined();
     expect(ent(r).style.dash).toBeUndefined();
     expect(ent(r).style.fill).toBeUndefined();
-    await expect(run("set_style", { ids: [r], color: "red" })).rejects.toThrow(/#rrggbb/);
+    await expect(run("set_style", { changes: [{ ids: [r], color: "red" }] })).rejects.toThrow(/#rrggbb/);
   });
 
   test("measure reports area, perimeter and length", async () => {
@@ -57,7 +57,7 @@ describe("copies, style, measure, document", () => {
 
   test("set_document changes units and standard as one agent step", async () => {
     const r = await run("set_document", { units: "mm", standard: "ISO" });
-    expect(r).toEqual({ units: "mm", standard: "ISO" });
+    expect(r).toEqual({ units: "mm", standard: "ISO", scale: "1:48" });
     expect(lastLabel()).toBe("Agent: document settings");
     await expect(run("set_document", { units: "furlongs" })).rejects.toThrow(/units/);
   });
@@ -133,13 +133,13 @@ describe("editing", () => {
 describe("dimensions, walls, symbols", () => {
   test("a horizontal dimension on a rectangle's corners is associative", async () => {
     const [r] = await add([{ kind: "line", a: { x: 0, y: 0 }, b: { x: 100, y: 0 } }]);
-    const d = await run("add_dimension", { type: "horizontal", p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 }, offset: 10 });
-    expect(d.associative).toBe(2);
-    const dim = ent(d.added[0]);
+    const d = await run("add_dimensions", { dimensions: [{ type: "horizontal", p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 }, offset: 10 }] });
+    expect(d.added[0].attachedPoints).toBe(2);
+    const dim = ent(d.added[0].id);
     expect(dim.linePoint).toEqual({ x: 50, y: 10 });
     expect(dim.refs[0].entityId).toBe(r);
     await run("move_rotate_scale", { ids: [r], dx: 5 });
-    expect(ent(d.added[0]).points[0].x).toBeCloseTo(5, 9);
+    expect(ent(d.added[0].id).points[0].x).toBeCloseTo(5, 9);
   });
 
   test("radius, diameter and angular dimensions", async () => {
@@ -148,22 +148,152 @@ describe("dimensions, walls, symbols", () => {
       { kind: "line", a: { x: 0, y: 0 }, b: { x: 10, y: 0 } },
       { kind: "line", a: { x: 0, y: 0 }, b: { x: 0, y: 10 } },
     ]);
-    expect((await run("add_dimension", { type: "radius", id: c })).associative).toBe(2);
-    expect((await run("add_dimension", { type: "diameter", id: c, textAt: { x: 20, y: 20 } })).associative).toBe(2);
-    expect((await run("add_dimension", { type: "angular", id1: l1, id2: l2, at: { x: 5, y: 5 } })).associative).toBe(4);
-    await expect(run("add_dimension", { type: "radius", id: l1 })).rejects.toThrow(/circle or arc/);
-    await expect(run("add_dimension", { type: "horizontal", p1: { x: 0, y: 0 }, p2: { x: 0, y: 0 } })).rejects.toThrow(/same point/);
+    expect((await run("add_dimensions", { dimensions: [{ type: "radius", id: c }] })).added[0].attachedPoints).toBe(2);
+    expect((await run("add_dimensions", { dimensions: [{ type: "diameter", id: c, textAt: { x: 20, y: 20 } }] })).added[0].attachedPoints).toBe(2);
+    expect((await run("add_dimensions", { dimensions: [{ type: "angular", id1: l1, id2: l2, at: { x: 5, y: 5 } }] })).added[0].attachedPoints).toBe(4);
+    await expect(run("add_dimensions", { dimensions: [{ type: "radius", id: l1 }] })).rejects.toThrow(/circle or arc/);
+    await expect(run("add_dimensions", { dimensions: [{ type: "horizontal", p1: { x: 0, y: 0 }, p2: { x: 0, y: 0 } }] })).rejects.toThrow(/same point/);
   });
 
   test("walls, a window opening in a wall, and a free symbol", async () => {
-    const w = await run("add_wall", { a: { x: 0, y: 0 }, b: { x: 3000, y: 0 }, thickness: 150 });
-    expect(ent(w.added[0]).thickness).toBe(150);
-    const win = await run("insert_symbol", { symbol: "window", position: { x: 1500, y: 100 }, wallId: w.added[0] });
-    expect(win.openingIn).toBe(w.added[0]);
-    expect(ent(w.added[0]).openings.length).toBe(1);
-    const north = await run("insert_symbol", { symbol: "north", position: { x: 0, y: 2000 } });
-    expect(ent(north.added[0]).kind).toBe("symbol");
-    await expect(run("insert_symbol", { symbol: "unicorn", position: { x: 0, y: 0 } })).rejects.toThrow(/No symbol/);
+    const w = await run("add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 3000, y: 0 }, thickness: 150 }] });
+    expect(ent(w.added[0].id).thickness).toBe(150);
+    const win = await run("insert_symbols", { symbols: [{ symbol: "window", position: { x: 1500, y: 100 }, wallId: w.added[0].id }] });
+    expect(win.placed[0].openingIn).toBe(w.added[0].id);
+    expect(ent(w.added[0].id).openings.length).toBe(1);
+    const north = await run("insert_symbols", { symbols: [{ symbol: "north", position: { x: 0, y: 2000 } }] });
+    expect(ent(north.placed[0].id).kind).toBe("symbol");
+    await expect(run("insert_symbols", { symbols: [{ symbol: "unicorn", position: { x: 0, y: 0 } }] })).rejects.toThrow(/no symbol/);
     expect(store().undoStack.every((p) => p.label.startsWith("Agent: "))).toBe(true);
+  });
+});
+
+describe("batches", () => {
+  test("add_shapes styles shapes as they are drawn, in one undo step", async () => {
+    const r = await run("add_shapes", {
+      shapes: [
+        { kind: "circle", center: { x: 0, y: 0 }, r: 5, color: "#ff00aa", fill: "solid" },
+        { kind: "line", a: { x: 0, y: 0 }, b: { x: 9, y: 0 }, color: "#00ff00", penWeight: 0.7, dash: "dashed" },
+        { kind: "polyline", points: [{ x: 0, y: 0 }, { x: 1, y: 1 }], fill: "solid" },
+      ],
+    });
+    expect(ent(r.added[0].id).style).toMatchObject({ color: "#ff00aa", fill: "solid" });
+    expect(ent(r.added[1].id).style).toMatchObject({ color: "#00ff00", penWeight: 0.7, dash: "dashed" });
+    expect(r.fillSkippedOpenShapes).toEqual([r.added[2].id]);
+    expect(store().undoStack.length).toBe(1);
+  });
+
+  test("walls, then doors and windows (two in one wall), are one step each", async () => {
+    const w = await run("add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 6000, y: 0 }, thickness: 150 }, { a: { x: 6000, y: 0 }, b: { x: 6000, y: 4000 }, thickness: 150 }] });
+    expect(w.added.length).toBe(2);
+    const s = await run("insert_symbols", {
+      symbols: [
+        { symbol: "window", position: { x: 1500, y: 0 }, wallId: w.added[0].id },
+        { symbol: "door-single", position: { x: 4000, y: 50 }, wallId: w.added[0].id },
+        { symbol: "north", position: { x: 0, y: 5000 } },
+        { symbol: "north", position: { x: 500, y: 5000 } },
+      ],
+    });
+    expect(s.placed.length).toBe(4);
+    expect(ent(w.added[0].id).openings.length).toBe(2);
+    expect(store().undoStack.length).toBe(2);
+    store().undo();
+    expect(ent(w.added[0].id).openings ?? []).toEqual([]);
+    expect(store().doc.entities.length).toBe(2);
+    store().redo();
+    expect(ent(w.added[0].id).openings.length).toBe(2);
+    expect(store().doc.entities.length).toBe(4);
+  });
+
+  test("a door far from the wall it names is refused, with the right wall in the message", async () => {
+    const w = await run("add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 6000, y: 0 } }, { a: { x: 0, y: 4000 }, b: { x: 6000, y: 4000 } }] });
+    const [low, high] = w.added.map((x: any) => x.id);
+    await expect(run("insert_symbols", { symbols: [{ symbol: "door-single", position: { x: 3000, y: 4000 }, wallId: low }] })).rejects.toThrow(new RegExp(`4000 mm away from wall ${low}. The wall nearest to that position is ${high}`));
+    expect(ent(low).openings ?? []).toEqual([]);
+    await run("insert_symbols", { symbols: [{ symbol: "door-single", position: { x: 3000, y: 4000 }, wallId: high }] });
+    expect(ent(high).openings.length).toBe(1);
+  });
+
+  test("symbols that fit are placed and the others reported", async () => {
+    const r = await run("insert_symbols", { symbols: [{ symbol: "unicorn", position: { x: 0, y: 0 } }, { symbol: "north", position: { x: 0, y: 0 } }] });
+    expect(r.placed.length).toBe(1);
+    expect(r.failed).toEqual([{ item: 0, error: expect.stringMatching(/no symbol 'unicorn'/) }]);
+    expect(store().doc.entities.length).toBe(1);
+    expect(store().undoStack.length).toBe(1);
+  });
+
+  test("one bad item stops the whole batch and is named", async () => {
+    await expect(run("add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 9, y: 0 } }, { a: { x: 1, y: 1 }, b: { x: 1, y: 1 } }] })).rejects.toThrow(/walls\[1\]: a and b are the same point/);
+    await expect(run("add_dimensions", { dimensions: [] })).rejects.toThrow(/1 to 100/);
+    expect(store().doc.entities.length).toBe(0);
+    expect(store().undoStack.length).toBe(0);
+  });
+});
+
+describe("scale and size warnings", () => {
+  const plate = { kind: "rect", center: { x: 0, y: 0 }, width: 80, height: 50 };
+  const width = { type: "horizontal", p1: { x: -40, y: -25 }, p2: { x: 40, y: -25 }, offset: -10 };
+
+  test("the plate from the live run: 1:48 dimensions warn, and the suggested fix clears it", async () => {
+    await add([plate]);
+    const d = await run("add_dimensions", { dimensions: [width] });
+    expect(d.warnings[0]).toMatch(/far too big.*set_document \{"scale": 1\}/);
+    const r = await run("set_document", { scale: 1 });
+    expect(r.scale).toBe("1:1");
+    expect(r.warnings).toBeUndefined();
+  });
+
+  test("new_drawing part and building pick units and scale, and new layers follow", async () => {
+    await run("new_drawing", { type: "part", units: "mm" });
+    await add([plate]);
+    expect((await run("add_dimensions", { dimensions: [width] })).warnings).toBeUndefined();
+    expect(store().doc.units).toBe("mm");
+    expect((await run("new_drawing", { type: "building", units: "feet" })).scale).toBe("1:48");
+    expect((await run("new_drawing", { type: "building", units: "m" })).scale).toBe("1:100");
+    expect((await run("set_layer", { name: "Walls" })).scale).toBe("1:100");
+    await run("set_document", { scale: 50 });
+    expect(store().doc.layers.map((l) => l.scale)).toEqual([50, 50]);
+    store().undo();
+    expect(store().doc.layers.map((l) => l.scale)).toEqual([100, 100]);
+    await expect(run("new_drawing", {})).rejects.toThrow(/part or building/);
+  });
+
+  test("text far out of proportion is named; sensible text is not", async () => {
+    await run("new_drawing", { type: "part", units: "mm" });
+    const r = await run("add_shapes", { shapes: [plate, { kind: "text", text: "A", position: { x: 0, y: 0 }, size: 60 }, { kind: "text", text: "B", position: { x: 0, y: 0 }, size: 5 }] });
+    expect(r.warnings).toEqual([`Text too big for a drawing 80 mm across: ${r.added[1].id}. Resize it with move_rotate_scale {"ids", "scale"}.`]);
+  });
+
+  test("changing the scale says which text became too small, and the named fix works", async () => {
+    const r = await run("add_shapes", { shapes: [plate, { kind: "text", text: "A", position: { x: 0, y: 0 }, size: 5 }] });
+    const id = r.added[1].id;
+    expect((await run("set_document", { scale: 1 })).warnings[0]).toContain(`Text too small for a drawing 80 mm across: ${id}`);
+    await run("move_rotate_scale", { ids: [id], scale: 48 });
+    expect((await run("set_document", { units: "mm" })).warnings).toBeUndefined();
+    expect((await run("list_entities", { kind: "text" })).entities[0].height).toBeCloseTo(5, 3);
+  });
+
+  test("no scale advice when layers differ on purpose or are locked", async () => {
+    await add([plate]);
+    const l = store().doc.layers[0];
+    await run("add_dimensions", { dimensions: [width] });
+    store().commit({ label: "detail layer", ops: [{ op: "layer", before: null, after: { ...l, id: "d", name: "Detail", scale: 1 }, index: 1 }] });
+    await run("set_layer", { name: "Detail" });
+    expect((await run("add_dimensions", { dimensions: [width] })).warnings).toBeUndefined();
+  });
+
+  test("setting the same units again adds no undo step", async () => {
+    await run("new_drawing", { type: "part", units: "mm" });
+    await run("set_document", { units: "mm", scale: 1 });
+    expect(store().undoStack.length).toBe(0);
+    expect(store().isDirty()).toBe(false);
+    await expect(run("set_document", {})).rejects.toThrow(/Give units/);
+  });
+
+  test("set_document leaves locked layers alone", async () => {
+    const l = store().doc.layers[0];
+    store().commit({ label: "lock", ops: [{ op: "layer", before: l, after: { ...l, locked: true }, index: 0 }] });
+    await run("set_document", { units: "mm", scale: 1 });
+    expect(store().doc.layers[0].scale).toBe(48);
   });
 });

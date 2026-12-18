@@ -26,6 +26,14 @@ const obj = (properties: Record<string, unknown>, required: string[]) => ({ type
 const trimMode = { type: "string", enum: ["both", "first", "none"], description: "Which objects get trimmed to the new corner (default both)." };
 const relPath = (ext: string) => ({ type: "string", description: `File name or sub-path inside the agent folder, e.g. "plate${ext}".` });
 
+export const DASHES = ["solid", "dashed", "dotted", "dashdot", "center", "hidden"];
+export const FILLS = ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand"];
+export const UNIT_NAMES = ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"];
+const positive = { type: "number", exclusiveMinimum: 0 };
+const PEN: [string, unknown][] = [["color", { type: "string", description: "#rrggbb" }], ["penWeight", { type: "number", minimum: 0.13, maximum: 2 }], ["dash", { type: "string", enum: DASHES }]];
+// Models write fill, then its colour. A field can only follow ones listed before it (see add_shapes), so fill goes first.
+const FILL: [string, unknown][] = [["fill", { type: "string", enum: FILLS }]];
+
 /** A shape item for add_shapes: `kind` first, then required fields, then optional ones. */
 function shape(kind: string, required: [string, unknown][], optional: [string, unknown][] = []) {
   return {
@@ -38,17 +46,17 @@ function shape(kind: string, required: [string, unknown][], optional: [string, u
 const mm = (d: string) => ({ type: "number", description: `${d} (mm)` });
 const deg = (d: string) => ({ type: "number", description: `${d} (degrees, CCW)` });
 const SHAPE_SCHEMAS = [
-  shape("line", [["a", point], ["b", point]]),
-  shape("polyline", [["points", { type: "array", items: point, minItems: 2 }]], [["closed", { type: "boolean" }]]),
-  shape("rect", [["center", point], ["width", mm("width")], ["height", mm("height")]], [["cornerRadius", mm("corner radius")], ["rotation", deg("rotation")]]),
-  shape("circle", [["center", point], ["r", mm("radius")]]),
-  shape("arc", [["center", point], ["r", mm("radius")], ["startDeg", deg("start angle")], ["endDeg", deg("end angle")]]),
-  shape("ellipse", [["center", point], ["rx", mm("x radius")], ["ry", mm("y radius")]], [["rotation", deg("rotation")]]),
-  shape("polygon", [["points", { type: "array", items: point, minItems: 3 }]]),
+  shape("line", [["a", point], ["b", point]], PEN),
+  shape("polyline", [["points", { type: "array", items: point, minItems: 2 }]], [["closed", { type: "boolean" }], ...FILL, ...PEN]),
+  shape("rect", [["center", point], ["width", mm("width")], ["height", mm("height")]], [["cornerRadius", mm("corner radius")], ["rotation", deg("rotation")], ...FILL, ...PEN]),
+  shape("circle", [["center", point], ["r", mm("radius")]], [...FILL, ...PEN]),
+  shape("arc", [["center", point], ["r", mm("radius")], ["startDeg", deg("start angle")], ["endDeg", deg("end angle")]], PEN),
+  shape("ellipse", [["center", point], ["rx", mm("x radius")], ["ry", mm("y radius")]], [["rotation", deg("rotation")], ...FILL, ...PEN]),
+  shape("polygon", [["points", { type: "array", items: point, minItems: 3 }]], [...FILL, ...PEN]),
   shape(
     "text",
     [["text", { type: "string" }], ["position", point], ["size", mm("letter height")]],
-    [["align", { type: "string", enum: ["left", "center", "right"] }], ["rotation", deg("rotation")]],
+    [["align", { type: "string", enum: ["left", "center", "right"] }], ["rotation", deg("rotation")], PEN[0]],
   ),
 ];
 
@@ -86,7 +94,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       `Add one or more shapes in a single undo step; returns their new ids. ${UNITS} ` +
       "Shapes: line {a,b}; polyline {points, closed?}; rect {center, width, height, rotation?, cornerRadius?}; " +
       "circle {center, r}; arc {center, r, startDeg, endDeg} (CCW from start to end); ellipse {center, rx, ry, rotation?}; " +
-      "polygon {points} (closed); text {text, position (baseline), size (letter height in mm), align? left|center|right, rotation?}.",
+      "polygon {points} (closed); text {text, position (baseline), size (letter height in mm), align? left|center|right, rotation?}. " +
+      "Any shape also takes color (#rrggbb), and all but text take penWeight (paper mm) and dash; closed shapes take fill (in their color). Set them here rather than with set_style afterwards. Later shapes cover earlier ones: add filled areas before the text on them.",
     inputSchema: {
       type: "object",
       properties: {
@@ -128,11 +137,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "set_layer",
-    description:
-      "Make a layer active, creating it if no layer has that name, and optionally set its drawing scale. New shapes go on the active layer. " +
-      "scale = model mm per paper mm: 1 for parts drawn full size, 2 for half size, 48 for 1/4\" = 1'-0\" buildings. Dimension text and arrows are " +
-      "sized for paper, so on a 1:48 layer they come out 48 times bigger: for a small part, set scale 1 (or 2, 5) before adding dimensions.",
-    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, scale: { type: "number", exclusiveMinimum: 0, maximum: 10000 } }, ["name"]),
+    description: "Make a layer active, creating it if no layer has that name. New shapes go on the active layer. A new layer gets the drawing's scale.",
+    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 } }, ["name"]),
   },
   {
     name: "undo",
@@ -151,16 +157,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "set_style",
-    description: "Change pen weight (paper mm, 0.13-2), colour (#rrggbb or empty for layer colour), line type and hatch fill of entities. Fill applies to closed shapes (rect, circle, ellipse, polygon, closed polyline, wall).",
+    description:
+      "Restyle existing entities, all in one call: each change has ids plus any of color (#rrggbb, or empty for the layer colour), penWeight (paper mm, 0.13-2), dash and fill. " +
+      "Fill applies to closed shapes and walls. For new shapes give the style in add_shapes instead.",
     inputSchema: obj(
-      {
-        ids,
-        penWeight: { type: "number", minimum: 0.13, maximum: 2 },
-        color: { type: "string" },
-        dash: { type: "string", enum: ["solid", "dashed", "dotted", "dashdot", "center", "hidden"] },
-        fill: { type: "string", enum: ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand"] },
-      },
-      ["ids"],
+      { changes: { type: "array", minItems: 1, maxItems: 100, items: obj({ ids, ...Object.fromEntries([...FILL, ...PEN]) }, ["ids"]) } },
+      ["changes"],
     ),
   },
   {
@@ -199,34 +201,52 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: obj({ op: { type: "string", enum: ["union", "subtract", "intersect"] }, ids }, ["op", "ids"]),
   },
   {
-    name: "add_dimension",
+    name: "add_dimensions",
     description:
-      `Add a dimension. horizontal/vertical/aligned: p1, p2 (points to measure, e.g. corners) and offset (distance of the dimension line from p1-p2; + = above/right/left-of-direction). ` +
+      `Add one or more dimensions in a single call. horizontal/vertical/aligned: p1, p2 (points to measure, e.g. corners) and offset (distance of the dimension line from p1-p2; + = above/right/left-of-direction). ` +
       `radius/diameter: id of a circle or arc (textAt optional). angular: id1, id2 (two lines) and at (a point inside the angle where the arc goes). Dimensions follow the objects they touch. ${UNITS}`,
     inputSchema: obj(
       {
-        type: { type: "string", enum: ["horizontal", "vertical", "aligned", "radius", "diameter", "angular"] },
-        p1: point,
-        p2: point,
-        offset: num,
-        id,
-        textAt: point,
-        id1: id,
-        id2: id,
-        at: point,
+        dimensions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          items: {
+            anyOf: [
+              obj({ type: { type: "string", enum: ["horizontal", "vertical", "aligned"] }, p1: point, p2: point, offset: num }, ["type", "p1", "p2"]),
+              obj({ type: { type: "string", enum: ["radius", "diameter"] }, id, textAt: point }, ["type", "id"]),
+              obj({ type: { const: "angular" }, id1: id, id2: id, at: point }, ["type", "id1", "id2", "at"]),
+            ],
+          },
+        },
       },
-      ["type"],
+      ["dimensions"],
     ),
   },
   {
-    name: "add_wall",
-    description: `Add a straight wall from a to b. Walls that meet join cleanly (L, T, X). thickness default: the app's wall setting. ${UNITS}`,
-    inputSchema: obj({ a: point, b: point, thickness: { type: "number", exclusiveMinimum: 0 }, justify: { type: "string", enum: ["center", "left", "right"] } }, ["a", "b"]),
+    name: "add_walls",
+    description: `Add one or more straight walls in a single call, each from a to b. Walls that meet join cleanly (L, T, X). thickness default: the app's wall setting. ${UNITS}`,
+    inputSchema: obj(
+      {
+        walls: {
+          type: "array",
+          minItems: 1,
+          maxItems: 200,
+          items: obj({ a: point, b: point, thickness: positive, justify: { type: "string", enum: ["center", "left", "right"] }, ...Object.fromEntries([...FILL, PEN[0]]) }, ["a", "b"]),
+        },
+      },
+      ["walls"],
+    ),
   },
   {
-    name: "insert_symbol",
-    description: `Place a symbol: door-single, door-double, window, north, section, or a library symbol id. A door or window with wallId becomes an opening in that wall at 'position' (the side of the wall it is on sets the swing). ${UNITS}`,
-    inputSchema: obj({ symbol: { type: "string" }, position: point, rotationDeg: num, scale: { type: "number", exclusiveMinimum: 0 }, wallId: { type: "string" } }, ["symbol", "position"]),
+    name: "insert_symbols",
+    description:
+      "Place one or more symbols in a single call: door-single, door-double, window, north, section, or a library symbol id. " +
+      `Give a door or window the wallId of its wall: it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing). Without wallId it is only drawn on top. Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
+    inputSchema: obj(
+      { symbols: { type: "array", minItems: 1, maxItems: 100, items: obj({ symbol: { type: "string" }, position: point, wallId: { type: "string" }, rotationDeg: num, scale: positive }, ["symbol", "position"]) } },
+      ["symbols"],
+    ),
   },
   {
     name: "measure",
@@ -235,22 +255,26 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "set_document",
-    description: "Set the drawing's display units (architectural, engineering, inches, feet, mm, cm, m) and drafting standard for dimensions. Tool numbers stay in mm either way.",
+    description:
+      "Settings for the whole drawing: display units, drafting standard for dimensions, and scale. Tool numbers stay in mm either way. " +
+      "scale = model mm per paper mm, for every unlocked layer: 1 for parts drawn full size, 48 (1/4\" = 1'-0\") or 100 for buildings. Dimension text, arrows and text already drawn grow and shrink with it.",
     inputSchema: obj(
-      { units: { type: "string", enum: ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"] }, standard: { type: "string", enum: ["ANSI", "ISO", "DIN", "JIS", "BS308"] } },
+      { units: { type: "string", enum: UNIT_NAMES }, standard: { type: "string", enum: ["ANSI", "ISO", "DIN", "JIS", "BS308"] }, scale: { type: "number", exclusiveMinimum: 0, maximum: 10000 } },
       [],
     ),
   },
   {
     name: "view_drawing",
-    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm). Use it after drawing to check the result.",
+    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm). Use it to check the result before saving or exporting.",
     inputSchema: obj({ maxSize: { type: "integer", minimum: 256, maximum: 1600, description: "Longest side in pixels (default 1024)." } }, []),
     image: true,
   },
   {
     name: "new_drawing",
-    description: "Start a new, empty drawing. If the current one has unsaved changes the user is asked first.",
-    inputSchema: obj({}, []),
+    description:
+      "Start a new, empty drawing. type sets the scale: part = full size (1:1), building = 1:48 for feet and inches, 1:100 for metric. " +
+      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches). If the current drawing has unsaved changes the user is asked first.",
+    inputSchema: obj({ type: { type: "string", enum: ["part", "building"] }, units: { type: "string", enum: UNIT_NAMES } }, ["type", "units"]),
   },
   {
     name: "open_drawing",

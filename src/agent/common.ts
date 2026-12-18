@@ -6,6 +6,8 @@ import { canSelect } from "../state/selection";
 import { editingSymbol } from "../state/symbolEditOps";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
+import { STANDARDS } from "../kernel/dimensions";
+import { DASHES, FILLS } from "./toolDefs";
 
 export interface AgentHost {
   /** PNG of the drawing, longest side at most maxPx (needs a canvas: the app provides it). */
@@ -112,6 +114,81 @@ export function bboxOf(ents: Entity[]) {
   return box;
 }
 
+// ---------------------------------------------------------------- style
+
+export const STYLE_KEYS = ["color", "penWeight", "dash", "fill"];
+export interface StyleChange {
+  pen?: number;
+  color?: string;
+  dash?: string;
+  fill?: string;
+}
+
+export function styleArgs(a: Args): StyleChange {
+  const pen = a.penWeight === undefined ? undefined : numArg(a, "penWeight", { min: 0.13 });
+  if (pen !== undefined && pen > 2) fail("'penWeight' must be 0.13 to 2");
+  if (a.color !== undefined && (typeof a.color !== "string" || (a.color && !/^#[0-9a-fA-F]{6}$/.test(a.color)))) fail("'color' must be #rrggbb or empty");
+  if (a.dash !== undefined && !DASHES.includes(a.dash as string)) fail(`'dash' must be one of ${DASHES.join(", ")}`);
+  if (a.fill !== undefined && !FILLS.includes(a.fill as string)) fail(`'fill' must be one of ${FILLS.join(", ")}`);
+  return { pen, color: a.color as string | undefined, dash: a.dash as string | undefined, fill: a.fill as string | undefined };
+}
+
+const FILLABLE = new Set(["rect", "circle", "ellipse", "polygon", "wall"]);
+
+/** The entity with the style applied. A fill on an open shape is left out and its id reported in `skipped`. */
+export function withStyle(e: Entity, c: StyleChange, skipped: Id[]): Entity {
+  const st = { ...(e.style ?? {}) };
+  if (c.pen !== undefined) st.penWeight = c.pen;
+  if (c.color) st.color = c.color;
+  else if (c.color === "") delete st.color;
+  if (c.dash === "solid") delete st.dash;
+  else if (c.dash !== undefined) st.dash = c.dash;
+  if (c.fill !== undefined) {
+    if (!FILLABLE.has(e.kind) && !(e.kind === "polyline" && e.closed)) skipped.push(e.id);
+    else if (c.fill === "none") delete st.fill;
+    else st.fill = c.fill;
+  }
+  return { ...e, style: st } as Entity;
+}
+
+// ---------------------------------------------------------------- size check
+
+/** A usual scale that puts `size` model mm on a sheet. */
+function usualScale(size: number, imperial: boolean): number {
+  const list = imperial && size > 3000 ? [12, 24, 48, 96, 192, 384] : [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+  return list.find((s) => size / s <= 250) ?? list[list.length - 1];
+}
+
+/**
+ * Text and dimensions that are far too big or small for what is drawn, which happens when the
+ * layer scale doesn't suit the drawing. Returned with tool results so the model can fix it.
+ */
+export function sizeWarnings(): { warnings?: string[] } {
+  const { doc } = store();
+  const ents = doc.entities.filter((e) => !e.bufferOf);
+  const box = bboxOf(ents.filter((e) => !["text", "dimension", "symbol", "guide"].includes(e.kind)));
+  const size = box ? Math.max(box.maxX - box.minX, box.maxY - box.minY) : 0;
+  if (!(size > 0)) return {};
+  const out: string[] = [];
+  const want = usualScale(size, ["architectural", "engineering", "feet", "inches"].includes(doc.units));
+  const dimH = (STANDARDS[doc.standard] ?? STANDARDS.ANSI).textHeight;
+  // Locked layers can't be fixed by the agent. Layers at different scales are the user's choice:
+  // one scale for all would spoil that, so there is nothing to suggest.
+  const open = new Set(doc.layers.filter((l) => !l.locked).map((l) => l.id));
+  const mixed = new Set(doc.layers.filter((l) => open.has(l.id)).map((l) => l.scale)).size > 1;
+  for (const id of mixed ? [] : new Set(ents.filter((e) => e.kind === "dimension" && open.has(e.layerId)).map((e) => e.layerId))) {
+    const k = layerScaleOf(doc, id);
+    const big = dimH * k > size * 0.2 && want < k;
+    if (big || (dimH * k < size / 300 && want > k))
+      out.push(`Dimension text is ${round(dimH * k)} mm tall, far too ${big ? "big" : "small"} for a drawing ${round(size)} mm across. Fix it with set_document {"scale": ${want}} (text already drawn changes size with it).`);
+  }
+  for (const [word, test] of [["big", (h: number) => h > size * 0.25], ["small", (h: number) => h < size / 400]] as const) {
+    const bad = ents.filter((e) => e.kind === "text" && open.has(e.layerId) && test(e.height * layerScaleOf(doc, e.layerId)));
+    if (bad.length) out.push(`Text too ${word} for a drawing ${round(size)} mm across: ${bad.slice(0, 10).map((e) => e.id).join(", ")}${bad.length > 10 ? " ..." : ""}. Resize it with move_rotate_scale {"ids", "scale"}.`);
+  }
+  return out.length ? { warnings: [...new Set(out)] } : {};
+}
+
 /** Short, model-friendly description of an entity. */
 export function summarize(e: Entity, doc: CadDocument): Record<string, unknown> {
   const layer = doc.layers.find((l) => l.id === e.layerId)?.name ?? e.layerId;
@@ -158,7 +235,7 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
   const kind = s.kind;
   if (typeof kind !== "string" || !SHAPE_FIELDS[kind]) fail(`shapes[${i}].kind must be one of ${Object.keys(SHAPE_FIELDS).join(", ")}`);
   const k = kind as string;
-  onlyKeys(s, ["kind", ...SHAPE_FIELDS[k]], `shapes[${i}] (${k})`);
+  onlyKeys(s, ["kind", ...SHAPE_FIELDS[k], ...STYLE_KEYS], `shapes[${i}] (${k})`);
   try {
     switch (k) {
       case "line": {

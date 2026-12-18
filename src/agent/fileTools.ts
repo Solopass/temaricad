@@ -10,7 +10,9 @@ import { pdfBytes } from "../io/pdfWriter";
 import { displayList, forgetFileHandle, previewPdf } from "../state/fileCommands";
 import { newDocument, useDocumentStore } from "../state/useDocumentStore";
 import type { Patch } from "../state/ops";
-import { type Args, type Handler, fail, numArg, obj, onlyKeys, round, store } from "./common";
+import { type Args, type Handler, fail, numArg, obj, onlyKeys, round, sizeWarnings, store } from "./common";
+import type { UnitSystem } from "../kernel/types";
+import { UNIT_NAMES } from "./toolDefs";
 
 const MAX_OPEN_BYTES = 20 * 1024 * 1024;
 
@@ -56,11 +58,17 @@ const pendingSaves = new Map<string, { top: Patch | null; name: string }>();
 
 export const FILE_HANDLERS: Record<string, Handler> = {
   async new_drawing(a, host) {
-    onlyKeys(a, [], "new_drawing");
+    onlyKeys(a, ["type", "units"], "new_drawing");
+    if (a.type !== "part" && a.type !== "building") fail("'type' must be part or building");
+    if (!UNIT_NAMES.includes(a.units as string)) fail(`'units' must be one of ${UNIT_NAMES.join(", ")}`);
+    const units = a.units as UnitSystem;
+    const metric = ["mm", "cm", "m"].includes(units);
+    const scale = a.type === "part" ? 1 : metric ? 100 : 48;
     await okToDiscard(host, "start a new drawing");
-    store().load(newDocument());
+    const doc = newDocument();
+    store().load({ ...doc, units, standard: metric ? "ISO" : doc.standard, layers: doc.layers.map((l) => ({ ...l, scale })) });
     forgetFileHandle();
-    return { ok: true };
+    return { ok: true, units, standard: store().doc.standard, scale: `1:${scale}`, layer: doc.layers[0].name };
   },
 
   async open_drawing(a, host) {
@@ -99,7 +107,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     const token = `save-${++saveSeq}`;
     pendingSaves.set(token, { top: store().undoStack.at(-1) ?? null, name: baseName(path) });
     if (pendingSaves.size > 20) pendingSaves.delete(pendingSaves.keys().next().value!);
-    return { saved: path, bytes: data.length, __file: { base64: toBase64(data) }, __saved: token };
+    return { saved: path, bytes: data.length, ...sizeWarnings(), __file: { base64: toBase64(data) }, __saved: token };
   },
 
   /** Internal (not offered to the model): the bridge wrote a save_drawing file. */
@@ -142,7 +150,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       extra = { pages: r.pages, scale: `1:${round(r.scale)}` };
     }
     await okToOverwrite(a, host, path);
-    return { exported: path, format, bytes: data.length, ...extra, __file: { base64: toBase64(data) } };
+    return { exported: path, format, bytes: data.length, ...extra, ...sizeWarnings(), __file: { base64: toBase64(data) } };
   },
 
   async view_drawing(a, host) {
@@ -155,6 +163,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     return {
       shows: b ? { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } : "empty drawing (the sheet)",
       entities: store().doc.entities.length,
+      ...sizeWarnings(),
       __image: { base64: toBase64(r.png), mimeType: "image/png" },
     };
   },

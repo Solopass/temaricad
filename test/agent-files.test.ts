@@ -61,11 +61,11 @@ describe("file tools, app side", () => {
   test("open and new ask before discarding unsaved work; deny keeps the drawing", async () => {
     await drawPlate();
     answer = false;
-    await expect(run("new_drawing")).rejects.toThrow(/kept the current drawing/);
+    await expect(run("new_drawing", { type: "part", units: "mm" })).rejects.toThrow(/kept the current drawing/);
     expect(store().doc.entities.length).toBe(2);
     expect(asked[0]).toMatch(/unsaved changes/);
     answer = true;
-    await run("new_drawing");
+    await run("new_drawing", { type: "part", units: "mm" });
     expect(store().doc.entities.length).toBe(0);
   });
 

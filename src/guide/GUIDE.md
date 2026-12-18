@@ -156,6 +156,8 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 ### What it does
 An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines and text; copy and array; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, walls, doors, windows and symbols; measure; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). All numbers are millimetres.
 
+A new drawing is started as a **part** (full size) or a **building** (1:48 for feet and inches, 1:100 for metric), and every layer shares that scale. If dimensions or text come out far too big or small for the drawing, the agent is told and can fix it.
+
 ### The agent folder
 The agent can only open, save and export files inside one folder: **Documents\TemariCAD** unless the bridge is started with `TEMARICAD_AGENT_DIR` set to another folder. It can't reach anything outside it, and it can only use `.tcad`, `.dxf`, `.svg`, `.png` and `.pdf` files.
 
