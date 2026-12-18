@@ -315,13 +315,19 @@ export function extendToBar(stem: WallEntity, bar: WallEntity): WallEntity | nul
   if (!hit || hit.u < -0.02 || hit.u > 1.02) return null;
   const len = dist(stem.a, stem.b);
   if (len < EPS) return null;
-  const reseat = (next: WallEntity): WallEntity =>
-    stem.openings?.length ? { ...next, openings: reseatOpenings(stem, next) } : next;
-  if (hit.t > 1.02) return reseat({ ...stem, b: hit.point });
-  if (hit.t < -0.02) return reseat({ ...stem, a: hit.point });
+  // Null when nothing would move (already on the bar) or the wall would collapse to zero length.
+  const moveEnd = (end: "a" | "b"): WallEntity | null => {
+    const moving = stem[end];
+    const fixed = end === "a" ? stem.b : stem.a;
+    if (dist(hit.point, moving) < EPS || dist(hit.point, fixed) <= EPS) return null;
+    const next = { ...stem, [end]: hit.point };
+    return stem.openings?.length ? { ...next, openings: reseatOpenings(stem, next) } : next;
+  };
+  if (hit.t > 1.02) return moveEnd("b");
+  if (hit.t < -0.02) return moveEnd("a");
   const gap = Math.min(hit.t, 1 - hit.t) * len;
   if (gap > Math.max(stem.thickness, bar.thickness)) return null;
-  return reseat(hit.t < 0.5 ? { ...stem, a: hit.point } : { ...stem, b: hit.point });
+  return moveEnd(hit.t < 0.5 ? "a" : "b");
 }
 
 /**

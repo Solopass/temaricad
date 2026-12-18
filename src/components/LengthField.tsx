@@ -22,7 +22,7 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
   useEffect(() => {
     setText(show(value));
     setBad(false);
-  }, [value, units]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [value, units, kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skipCommit = useRef(false);
   const commit = () => {
