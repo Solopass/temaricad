@@ -20,6 +20,7 @@ import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, saveFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
 import { host } from "../api/host";
+import type { Layout } from "../kernel/types";
 import { postNotice } from "./notices";
 import { storeRecent } from "./recentFiles";
 import { templateById } from "./templates";
@@ -233,50 +234,12 @@ async function exportDxfFileRaw() {
   await saveFile({ suggestedName: `${stem(s.fileName)}.dxf`, filters: [DXF], data: exportDxf(s.doc, s.index.ctx ?? {}) });
 }
 
-/** A picture of the drawing (white background, true pen weights). Guides are left out. */
-export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
-async function exportPngFileRaw() {
+/**
+ * A picture of the drawing (white background, true pen weights), longest side at most `maxPx`.
+ * Guides are left out. Returns the PNG and the model box it shows (null for an empty drawing).
+ */
+export async function renderDrawingPng(maxPx = 3200): Promise<{ png: Uint8Array; bbox: { minX: number; minY: number; maxX: number; maxY: number } | null } | null> {
   const s = store();
-  const layout = activeLayout(s.doc);
-  if (layout) {
-    // Paper space: the sheet with its viewports and title block, like the layout canvas.
-    const noPlot = new Set(s.doc.layers.filter((l) => l.plot === false).map((l) => l.id));
-    const paper = paperMm(normalizeSheet(s.doc.sheet));
-    const lz = Math.min(3200 / paper.w, 3200 / paper.h);
-    const lw = Math.max(2, Math.round(paper.w * lz));
-    const lh = Math.max(2, Math.round(paper.h * lz));
-    const lcanvas = document.createElement("canvas");
-    lcanvas.width = lw;
-    lcanvas.height = lh;
-    const lctx = lcanvas.getContext("2d");
-    if (!lctx) return;
-    lctx.fillStyle = "#ffffff";
-    lctx.fillRect(0, 0, lw, lh);
-    drawPaperSpace(
-      lctx,
-      { cx: paper.w / 2, cy: paper.h / 2, zoom: lz, width: lw, height: lh },
-      s.doc,
-      layout,
-      s.doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf && !noPlot.has(e.layerId)),
-      {
-        theme: CLASSIC,
-        layers: new Map(s.doc.layers.map((l) => [l.id, l])),
-        symbols: s.index.ctx ?? {},
-        showWeights: true,
-        dimStyle: STANDARDS[s.doc.standard] ?? STANDARDS.ANSI,
-        units: s.doc.units,
-        hideLocks: true,
-      },
-    );
-    const lblob = await new Promise<Blob | null>((res) => lcanvas.toBlob(res, "image/png"));
-    if (!lblob) return;
-    await saveFile({
-      suggestedName: `${stem(s.fileName)}.png`,
-      filters: [{ name: "PNG", extensions: ["png"] }],
-      data: new Uint8Array(await lblob.arrayBuffer()),
-    });
-    return;
-  }
   const off = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   const real = s.doc.entities.some((e) => e.kind !== "guide" && !e.bufferOf && !off.has(e.layerId));
   let box = real ? plotExtent() : sheetBounds(s.doc);
@@ -285,14 +248,14 @@ async function exportPngFileRaw() {
   box = { minX: box.minX - pad, minY: box.minY - pad, maxX: box.maxX + pad, maxY: box.maxY + pad };
   const w = box.maxX - box.minX;
   const h = box.maxY - box.minY;
-  const zoom = Math.min(3200 / w, 3200 / h);
+  const zoom = Math.min(maxPx / w, maxPx / h);
   const width = Math.max(2, Math.round(w * zoom));
   const height = Math.max(2, Math.round(h * zoom));
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return null;
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
   drawEntities(
@@ -310,16 +273,60 @@ async function exportPngFileRaw() {
     },
   );
   const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
-  if (!blob) return;
+  if (!blob) return null;
+  return { png: new Uint8Array(await blob.arrayBuffer()), bbox: real ? box : null };
+}
+
+/** Paper space: the sheet with its viewports and title block, like the layout canvas. */
+async function renderLayoutPng(layout: Layout): Promise<Uint8Array | null> {
+  const s = store();
+  const noPlot = new Set(s.doc.layers.filter((l) => l.plot === false).map((l) => l.id));
+  const paper = paperMm(normalizeSheet(s.doc.sheet));
+  const lz = Math.min(3200 / paper.w, 3200 / paper.h);
+  const lw = Math.max(2, Math.round(paper.w * lz));
+  const lh = Math.max(2, Math.round(paper.h * lz));
+  const lcanvas = document.createElement("canvas");
+  lcanvas.width = lw;
+  lcanvas.height = lh;
+  const lctx = lcanvas.getContext("2d");
+  if (!lctx) return null;
+  lctx.fillStyle = "#ffffff";
+  lctx.fillRect(0, 0, lw, lh);
+  drawPaperSpace(
+    lctx,
+    { cx: paper.w / 2, cy: paper.h / 2, zoom: lz, width: lw, height: lh },
+    s.doc,
+    layout,
+    s.doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf && !noPlot.has(e.layerId)),
+    {
+      theme: CLASSIC,
+      layers: new Map(s.doc.layers.map((l) => [l.id, l])),
+      symbols: s.index.ctx ?? {},
+      showWeights: true,
+      dimStyle: STANDARDS[s.doc.standard] ?? STANDARDS.ANSI,
+      units: s.doc.units,
+      hideLocks: true,
+    },
+  );
+  const lblob = await new Promise<Blob | null>((res) => lcanvas.toBlob(res, "image/png"));
+  return lblob && new Uint8Array(await lblob.arrayBuffer());
+}
+
+export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
+async function exportPngFileRaw() {
+  const { doc, fileName } = store();
+  const layout = activeLayout(doc);
+  const png = layout ? await renderLayoutPng(layout) : ((await renderDrawingPng(3200))?.png ?? null);
+  if (!png) return;
   await saveFile({
-    suggestedName: `${stem(s.fileName)}.png`,
+    suggestedName: `${stem(fileName)}.png`,
     filters: [{ name: "PNG", extensions: ["png"] }],
-    data: new Uint8Array(await blob.arrayBuffer()),
+    data: png,
   });
 }
 
 /** Plot: tolerance follows the plot scale so curves stay smooth on paper. */
-function displayList(scale: number) {
+export function displayList(scale: number) {
   const s = store();
   return buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
 }

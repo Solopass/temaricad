@@ -1,3 +1,4 @@
+mod agent;
 mod bridge;
 
 use bridge::Bridge;
@@ -35,7 +36,9 @@ pub fn run() {
     // (recovery copies) plus whatever the user picks in a dialog.
     .plugin(tauri_plugin_fs::init())
     .manage(state.clone())
-    .invoke_handler(tauri::generate_handler![tcad_hello, tcad_respond])
+    // The Agent panel: run the user's own agent program (see agent.rs).
+    .manage(agent::AgentState::default())
+    .invoke_handler(tauri::generate_handler![tcad_hello, tcad_respond, agent::agent_problem, agent::agent_start, agent::agent_stop])
     .setup(move |app| {
       if cfg!(debug_assertions) {
         // `tauri dev` loads the Vite dev server, which has its own bridge.
