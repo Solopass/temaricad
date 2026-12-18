@@ -400,12 +400,17 @@ pub fn listen(bridge: Arc<Bridge>, send: Arc<dyn Fn(Value) -> Result<(), String>
         active.fetch_sub(1, Ordering::SeqCst);
         continue; // over the limit: drop the connection
       }
-      let (bridge, send, active) = (bridge.clone(), send.clone(), active.clone());
-      std::thread::spawn(move || {
-        // Releases the connection slot even if `serve` panics.
-        let _guard = ActiveGuard(active);
+      // Taken before spawning: it releases the connection slot even if `serve` panics, and also
+      // when the worker thread can't be created (the closure, guard included, is dropped then).
+      let guard = ActiveGuard(active.clone());
+      let (bridge, send) = (bridge.clone(), send.clone());
+      // Builder::spawn reports failure instead of panicking, so the accept loop keeps running.
+      if let Err(e) = std::thread::Builder::new().spawn(move || {
+        let _guard = guard;
         serve(stream, &bridge, port, &*send);
-      });
+      }) {
+        eprintln!("live bridge: cannot spawn worker thread: {e}");
+      }
     }
   });
   Ok(port)
@@ -829,5 +834,28 @@ mod tests {
     .join();
     assert!(r.is_err());
     assert_eq!(active.load(Ordering::SeqCst), 0);
+  }
+
+  #[test]
+  fn active_guard_taken_before_spawn_releases_the_slot_when_the_worker_never_runs() {
+    // listen() takes the guard before Builder::spawn; if the spawn fails the closure that owns it
+    // is dropped without running, which must still give the slot back.
+    let active = Arc::new(AtomicUsize::new(0));
+    active.fetch_add(1, Ordering::SeqCst);
+    let guard = ActiveGuard(active.clone());
+    let work = move || {
+      let _guard = guard;
+    };
+    drop(work);
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+  }
+
+  #[test]
+  fn listener_keeps_serving_after_many_connections() {
+    let (port, _token, _bridge) = start(true, true);
+    for _ in 0..(MAX_CONNECTIONS * 2) {
+      let (status, _) = http(port, "GET /nope HTTP/1.1", "");
+      assert!(status >= 400);
+    }
   }
 }
