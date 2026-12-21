@@ -202,7 +202,8 @@ export function GuideDialog({ initialTab = 0, onClose }: { initialTab?: number; 
     [q],
   );
 
-  const active = GUIDE_SECTIONS[tab] ?? GUIDE_SECTIONS[0];
+  // Undefined only when the guide has no sections at all.
+  const active: GuideSection | undefined = GUIDE_SECTIONS[tab] ?? GUIDE_SECTIONS[0];
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/15 p-4" onPointerDown={onClose}>
@@ -264,8 +265,12 @@ export function GuideDialog({ initialTab = 0, onClose }: { initialTab?: number; 
           </nav>
 
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-3">
-            <h2 className="mb-2 border-b-2 border-black pb-1 text-[15px] font-bold">{active.title}</h2>
-            <MarkdownView body={active.body} query={q} />
+            {active && (
+              <>
+                <h2 className="mb-2 border-b-2 border-black pb-1 text-[15px] font-bold">{active.title}</h2>
+                <MarkdownView body={active.body} query={q} />
+              </>
+            )}
           </div>
         </div>
 
