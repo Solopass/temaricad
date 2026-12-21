@@ -288,7 +288,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "set_sheet",
     description:
-      "Set the paper size, orientation and title block used by every layout and PDF export. Lengths are paper mm. Set the sheet before adding layouts: changing the paper does not resize viewports. titleBlock: only the fields you give change; scale is the words shown, e.g. 1:50 (blank shows the active layer's scale).",
+      "Set the paper size, orientation and title block used by every layout and PDF export. Lengths are paper mm. Set the sheet before adding layouts: changing the paper does not resize viewports. titleBlock: only the fields you give change; scale is the words shown, e.g. 1:50 (blank shows the layout's scale (its largest viewport's), or the active layer's in model space).",
     inputSchema: obj(
       {
         paper: { type: "string", enum: PAPERS },
@@ -301,7 +301,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "add_layout",
     description:
-      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50 (default: the active layer's). center is the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the active layer's scale unless set_sheet gives titleBlock.scale.",
+      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50 (default: the active layer's). center is the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the largest viewport's scale unless set_sheet gives titleBlock.scale.",
     inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, scale: positive, center: point }, []),
   },
   {

@@ -110,7 +110,7 @@ register({
       if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
       const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
       const sheet = paperMm(normalizeSheet(s.doc.sheet));
-      content = exportSvg(dl, { scale: 1, monochrome, margin, sheet, ...bgOpt, ...(a.titleBlock !== false ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
+      content = exportSvg(dl, { scale: 1, monochrome, margin, sheet, ...bgOpt, ...(a.titleBlock !== false ? { titleBlock: titleBlockLocal(s.doc, layout) } : {}) });
     } else {
       const ext = plotExtent(s);
       if (!ext) throw new CommandError("no_result", "The drawing has nothing visible to export.");
@@ -169,7 +169,7 @@ register({
       if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
       const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
       const landscape = sheet.w >= sheet.h;
-      const r = plotPaper(dl, sheet, { paper, landscape, scale: 1, monochrome: a.monochrome === true, title: layout.name, ...(titleBlock ? { titleBlock } : {}) });
+      const r = plotPaper(dl, sheet, { paper, landscape, scale: 1, monochrome: a.monochrome === true, title: layout.name, ...(titleBlock ? { titleBlock: titleBlockLocal(s.doc, layout) } : {}) });
       return { format: "pdf", pages: r.pages, scale: r.scale, bytes: r.pdf.length, base64: btoa(r.pdf) };
     }
     const ext = plotExtent(s);

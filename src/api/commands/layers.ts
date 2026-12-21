@@ -174,7 +174,7 @@ register({
       title: { type: "string" },
       drawnBy: { type: "string" },
       date: { type: "string" },
-      scale: { type: "string", description: "Blank shows the active layer's scale." },
+      scale: { type: "string", description: "Blank shows the layout's scale (its largest viewport's), or the active layer's in model space." },
       sheetNo: { type: "string" },
     },
     additionalProperties: false,
