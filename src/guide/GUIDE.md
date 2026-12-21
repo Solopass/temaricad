@@ -101,7 +101,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
   - Double-click a dimension (or press `Alt+Shift+T`) to enter or clear a custom **text override** while keeping associativity.
   - Press `Alt+Shift+F` to **flip** the dimension line/arrows to the opposite side.
 - **Drafting Standards**: Switch between `ANSI Y14.5`, `ISO`, `DIN`, `JIS`, and `BS 308` under `Layout ▸ Standard`.
-- **Dimension Settings**: `Layout ▸ Dimension Settings` changes decimals (or the nearest fraction), whether the unit is shown, text height, and arrow size and style for every dimension in the drawing. **Use Standard** goes back to the drafting standard's look.
+- **Dimension Settings**: `Layout ▸ Dimension Settings` changes decimals (or the nearest fraction), whether the unit is shown, text height, and arrow size and style for every dimension in the drawing. **Use Standard** goes back to the drafting standard's look. Dimensions imported from another program's DXF keep the look they had there, until you choose **Use These Settings** in the same window.
 
 ### Text & Leader Callouts (`Q`)
 - **Click to Type**: Place single or multi-line text (use `\n` in text edits for multiple lines). Double-click any text entity to edit its contents; use the Methods bar for paper height, alignment, and rotation.

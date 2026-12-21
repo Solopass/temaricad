@@ -2,9 +2,10 @@
 // text, built from a dimension entity, its layer's scale, a drafting
 // standard and the document's units. Sizes in a DimStyle are paper
 // millimetres; model size = paper size × layer scale.
-import type { ArrowKind, DimSettings, DimensionEntity, DraftingStandard, UnitSystem } from "./types";
+import type { ArrowKind, DimLook, DimSettings, DimensionEntity, DraftingStandard, UnitSystem } from "./types";
 import type { Prim } from "./prims";
 import { lineLine } from "./intersections";
+import { formatDimNumber, readDimNumber } from "./dimNumber";
 import { type FormatOptions, formatLength } from "./units";
 import { LINE_HEIGHT, textLines, textWidth } from "./textMetrics";
 import { type Vec2, TAU, add, angleInSweep, angleOf, dist, dot, fromAngle, mid, normAngle, normalize, perp, rotate, scale, sub } from "./vec";
@@ -75,6 +76,27 @@ export function dimStyleOf(doc: { standard: DraftingStandard; dimStyle?: DimSett
   };
 }
 
+/** Keep a well-formed look from untrusted data. */
+export function readDimLook(raw: unknown): DimLook | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const num = (k: string, min: number) => typeof r[k] === "number" && Number.isFinite(r[k]) && (r[k] as number) >= min;
+  const number = readDimNumber(r.number);
+  if (!number || !num("textHeight", 1e-9) || !["arrowSize", "extGap", "extBeyond", "textGap", "anglePrecision"].every((k) => num(k, 0)) || !ARROWS.includes(r.arrow as ArrowKind) || (r.anglePrecision as number) > 8) return undefined;
+  return {
+    textHeight: r.textHeight as number,
+    arrowSize: r.arrowSize as number,
+    arrow: r.arrow as ArrowKind,
+    extGap: r.extGap as number,
+    extBeyond: r.extBeyond as number,
+    textGap: r.textGap as number,
+    textPlacement: r.textPlacement === "above" ? "above" : "inline",
+    ...(r.textLevel === true ? { textLevel: true } : {}),
+    anglePrecision: Math.round(r.anglePrecision as number),
+    number,
+  };
+}
+
 export interface DimText {
   pos: Vec2;
   /** Baseline angle, always upright (between -90° and 90°). */
@@ -134,7 +156,11 @@ function fmtAngle(rad: number, places: number): string {
 }
 
 /** Build dimension geometry. `k` = layer scale (model mm per paper mm). */
-export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: UnitSystem): DimGeometry {
+export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, units: UnitSystem): DimGeometry {
+  const look = d.look;
+  const st: DimStyle = look ? { ...docStyle, ...look } : docStyle;
+  const level = !!look?.textLevel;
+  const length = (v: number, symbol = "") => (look ? formatDimNumber(v, look.number, symbol) : symbol + formatLength(v, units, st.format));
   const h = st.textHeight * k;
   const g: DimGeometry = { lines: [], arcs: [], arrows: [], filledArrows: st.arrow === "filled" || st.arrow === "dot", text: null, value: 0 };
   const arrow = (tip: Vec2, dir: Vec2) => {
@@ -174,9 +200,9 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
     }
     const value = dist(d1, d2);
     g.value = value;
-    const str = label(d, formatLength(value, units, st.format));
+    const str = label(d, length(value));
     const dir = value > 0 ? normalize(sub(d2, d1)) : { x: 1, y: 0 };
-    const ang = upright(angleOf(dir));
+    const ang = level ? 0 : upright(angleOf(dir));
     const m = mid(d1, d2);
     const tw = textWidth(str, h);
     const room = value >= 2.5 * st.arrowSize * k;
@@ -189,14 +215,20 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
       arrow(d2, scale(dir, -1));
       g.lines.push([add(d1, scale(dir, -2 * st.arrowSize * k)), d1], [d2, add(d2, scale(dir, 2 * st.arrowSize * k))]);
     }
-    if (st.textPlacement === "inline" && value > tw + 2 * st.textGap * k + 2 * st.arrowSize * k) {
-      const half = tw / 2 + st.textGap * k;
+    // How much of the line the text covers: its width, or for level text whatever the slope leaves of its box.
+    const cover = level ? Math.min(Math.abs(dir.x) > 1e-9 ? tw / Math.abs(dir.x) : Infinity, Math.abs(dir.y) > 1e-9 ? h / Math.abs(dir.y) : Infinity) : tw;
+    // Slashes take no room along the line; the standards' own rule is left as it was.
+    const arrowRoom = look && st.arrow === "tick" ? 0 : 2 * st.arrowSize * k;
+    if (st.textPlacement === "inline" && value > cover + 2 * st.textGap * k + arrowRoom) {
+      const half = cover / 2 + st.textGap * k;
       g.lines.push([d1, add(m, scale(dir, -half))], [add(m, scale(dir, half)), d2]);
       setText(g, d, m, ang, str, h);
     } else {
       g.lines.push([d1, d2]);
-      const up = perp(fromAngle(ang));
-      setText(g, d, add(m, scale(up, st.textGap * k + h / 2)), ang, str, h);
+      // Beside the line: far enough off it that the text box clears it.
+      const up = perp(fromAngle(level ? upright(angleOf(dir)) : ang));
+      const clear = level ? (Math.abs(up.x) * tw + Math.abs(up.y) * h) / 2 : h / 2;
+      setText(g, d, add(m, scale(up, st.textGap * k + clear)), ang, str, h);
     }
     return g;
   }
@@ -244,7 +276,7 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
     }
     const midA = best.start + best.sweep / 2;
     const str = label(d, fmtAngle(best.sweep, st.anglePrecision));
-    setText(g, d, add(X, fromAngle(midA, r + st.textGap * k + h / 2)), upright(midA - Math.PI / 2), str, h);
+    setText(g, d, add(X, fromAngle(midA, r + st.textGap * k + h / 2)), level ? 0 : upright(midA - Math.PI / 2), str, h);
     return g;
   }
 
@@ -265,9 +297,9 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
       arrow(edge, outside ? scale(dir, -1) : dir);
       arrow(opp, scale(dir, -1));
     }
-    const str = label(d, (d.dimType === "radius" ? "R" : "⌀") + formatLength(g.value, units, st.format));
+    const str = label(d, length(g.value, d.dimType === "radius" ? "R" : "⌀"));
     const pos = outside ? add(lp, { x: (dir.x >= 0 ? 1 : -1) * (textWidth(str, h) / 2 + st.textGap * k), y: 0 }) : add(mid(c, edge), scale(perp(dir), st.textGap * k + h / 2));
-    setText(g, d, pos, outside ? 0 : upright(angleOf(dir)), str, h);
+    setText(g, d, pos, outside || level ? 0 : upright(angleOf(dir)), str, h);
     return g;
   }
 

@@ -2,7 +2,7 @@
 import type { Layer } from "../../kernel/types";
 import { DIM_SETTING_KEYS, DIM_SETTING_RULES, STANDARDS, dimStyleOf } from "../../kernel/dimensions";
 import { formatLength } from "../../kernel/units";
-import { type DimChanges, dimStyleOp } from "../../state/dimSettings";
+import { type DimChanges, dimStyleOp, dropLooksOps, importedLooks } from "../../state/dimSettings";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { titleBlockOf } from "../../state/titleBlock";
 import { layerDeleteOps } from "../../state/layerDelete";
@@ -154,7 +154,7 @@ register({
 
 register({
   name: "doc.dimStyle",
-  summary: "Change how every dimension in the drawing looks: decimals, unit label, text height, arrows. Only the settings you give change; null puts one back to the drafting standard's, and reset: true puts them all back. With no arguments, returns the current settings.",
+  summary: "Change how the drawing's dimensions look (imported ones keep their file's look unless includeImported is true): decimals, unit label, text height, arrows. Only the settings you give change; null puts one back to the drafting standard's, and reset: true puts them all back. With no arguments, returns the current settings.",
   mutates: true,
   args: {
     type: "object",
@@ -165,6 +165,7 @@ register({
       textHeight: { type: ["number", "null"], description: "Text height in paper mm (multiplied by the layer's scale)." },
       arrowSize: { type: ["number", "null"], description: "Arrow length in paper mm." },
       arrow: { type: ["string", "null"], description: "filled, open, tick (a slash) or dot." },
+      includeImported: { type: "boolean", description: "Make dimensions imported from other programs' DXF files follow these settings too." },
       reset: { type: "boolean", description: "Go back to the drafting standard's look before applying the other settings." },
     },
     additionalProperties: false,
@@ -177,9 +178,11 @@ register({
       changes[k] = a[k];
     }
     const op = dimStyleOp(s.doc, changes as DimChanges);
-    if (op) s.commit({ label: "Dimension Settings", ops: [op] });
+    const ops = [...(op ? [op] : []), ...(a.includeImported === true ? dropLooksOps(s.doc) : [])];
+    if (ops.length) s.commit({ label: "Dimension Settings", ops });
+    const imported = importedLooks(s.doc).length;
     const st = dimStyleOf(s.doc);
-    return { dimStyle: s.doc.dimStyle ?? {}, textHeight: st.textHeight, arrowSize: st.arrowSize, arrow: st.arrow, example: formatLength(2438.4, s.doc.units, st.format) };
+    return { dimStyle: s.doc.dimStyle ?? {}, ...(imported ? { importedKeepingTheirLook: imported } : {}), textHeight: st.textHeight, arrowSize: st.arrowSize, arrow: st.arrow, example: formatLength(2438.4, s.doc.units, st.format) };
   },
 });
 

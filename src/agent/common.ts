@@ -227,7 +227,7 @@ export function sizeWarnings(): { warnings?: string[] } {
   // one scale for all would spoil that, so there is nothing to suggest.
   const open = new Set(doc.layers.filter((l) => !l.locked && !l.frozen).map((l) => l.id));
   const mixed = new Set(doc.layers.filter((l) => open.has(l.id)).map((l) => l.scale)).size > 1;
-  for (const id of mixed ? [] : new Set(ents.filter((e) => e.kind === "dimension" && open.has(e.layerId)).map((e) => e.layerId))) {
+  for (const id of mixed ? [] : new Set(ents.filter((e) => e.kind === "dimension" && !e.look && open.has(e.layerId)).map((e) => e.layerId))) {
     const k = layerScaleOf(doc, id);
     const big = dimH * k > size * 0.2 && want < k;
     if (big || (dimH * k < size / 300 && want > k))

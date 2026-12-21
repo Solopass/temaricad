@@ -2,7 +2,7 @@
 // document's own `version` is the schema version (migrated before validation).
 import { patternById } from "../kernel/hatch";
 import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
-import { STANDARDS, readDimSettings } from "../kernel/dimensions";
+import { STANDARDS, readDimLook, readDimSettings } from "../kernel/dimensions";
 import { normalizeSheet } from "../state/sheetModel";
 
 export const FILE_EXT = "tcad";
@@ -217,6 +217,11 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         const n = e.points.length;
         if (refs.length > n) refs.length = n;
         while (refs.length < n) refs.push(null);
+      }
+      if (any.look !== undefined) {
+        const look = readDimLook(any.look);
+        if (look) any.look = look;
+        else delete any.look; // damaged: the drawing's own dimension style
       }
       return DIM_TYPES.has(e.dimType) && isPts(e.points, e.dimType === "centerMark" ? 1 : e.dimType === "angular" ? 4 : 2) && isPt(e.linePoint);
     case "symbol":
