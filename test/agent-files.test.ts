@@ -134,7 +134,7 @@ describe("file tools, app side", () => {
   test("layout is refused with dxf, sheet settings and unknown names", async () => {
     await drawPlate();
     await run("add_layout", { name: "A" });
-    await expect(run("export", { path: "p.dxf", format: "dxf", layout: "A" })).rejects.toThrow(/model space only/);
+    await expect(run("export", { path: "p.dxf", format: "dxf", layout: "A" })).rejects.toThrow(/every sheet/);
     for (const extra of [{ paper: "a4" }, { landscape: true }, { fit: true }, { scale: 2 }])
       await expect(run("export", { path: "p.pdf", format: "pdf", layout: "A", ...extra })).rejects.toThrow(/sheet decides/);
     await expect(run("export", { path: "p.pdf", format: "pdf", layout: "B" })).rejects.toThrow(/The layouts are: A\./);

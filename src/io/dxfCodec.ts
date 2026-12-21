@@ -1,15 +1,16 @@
 // DXF import/export.
 //  Writer: AutoCAD 2000 ASCII (AC1015). R2000 is the oldest release that has real
 //  HATCH entities and DIMENSION subclasses. Units are inches
-//  for imperial drawings and millimetres otherwise. No handles.
+//  for imperial drawings and millimetres otherwise. Paper-space sheets go out as LAYOUTs with
+//  VIEWPORTs. `dxfFile.ts` adds the handles, tables and objects a complete file needs.
 //  Reader: R12 and R2000+ ASCII (binary DXF is refused with a clear message): LINE, CIRCLE, ARC,
 //  LWPOLYLINE, POLYLINE/VERTEX (3D meshes skipped), ELLIPSE, SPLINE, XLINE/RAY, TEXT, MTEXT (one
 //  multi-line text), SOLID, TRACE, 3DFACE, LEADER, basic MLEADER, INSERT/MINSERT with ATTRIBs (+BLOCKS),
 //  HATCH (bulged, ellipse and spline boundaries), DIMENSION (as a dimension when TemariCAD wrote it,
 //  otherwise its block), layers, ACI/true colours, lineweights, linetypes and line-ending extended data.
 //  POINT and ATTDEF carry no drawing geometry and are left out without a warning. Paper space (group 67)
-//  stays off the model; its VIEWPORTs become layout windows.
-import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, SymbolDef, UnitSystem } from "../kernel/types";
+//  stays off the model; its VIEWPORTs become layout windows, one sheet per LAYOUT.
+import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, LayerOverride, Layout, Sheet, SymbolDef, TitleBlock, UnitSystem } from "../kernel/types";
 import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf } from "../kernel/prims";
 import { STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textShiftFor } from "../kernel/dimensions";
@@ -23,6 +24,10 @@ import type { DimensionEntity, LineEnding, PaperViewport, WallEntity } from "../
 import { LINE_HEIGHT, textLines, wrapText } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
 import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
+import { normalizeSheet, paperMm } from "../state/sheetModel";
+import type { TitleMark } from "../state/titleBlock";
+import { type DxfSheet, structureDxf } from "./dxfFile";
+import { PAPER_SIZES } from "./plot";
 
 // ---------------------------------------------------------------- colours
 
@@ -155,7 +160,24 @@ function isIntCode(c: number): boolean {
   return (c >= 60 && c <= 79) || (c >= 90 && c <= 99) || (c >= 170 && c <= 179) || (c >= 270 && c <= 299) || (c >= 370 && c <= 389);
 }
 
-export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
+export interface DxfExportOptions {
+  /** The title block to draw on a sheet. Left out: sheets go out without one. */
+  titleBlock?: (layout: Layout) => TitleMark;
+}
+
+/** A tab name other programs accept: none of their reserved characters, not "Model", and unique ignoring case. */
+function layoutNameMaker() {
+  const used = new Set(["MODEL"]);
+  return (raw: string) => {
+    const base = raw.replace(/[<>/\\":;?*|,=`\x00-\x1f]+/g, "_").trim().slice(0, 200) || "Layout";
+    let name = base;
+    for (let i = 2; used.has(name.toUpperCase()); i++) name = `${base} (${i})`;
+    used.add(name.toUpperCase());
+    return name;
+  };
+}
+
+export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOptions = {}): string {
   const imperial = IMPERIAL.includes(doc.units);
   const u = imperial ? 1 / 25.4 : 1;
   const out: string[] = [];
@@ -737,7 +759,94 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   for (const e of doc.entities) if (!e.bufferOf) emit(e, layerNames.get(e.layerId) ?? "0");
   g(0, "ENDSEC");
   g(0, "EOF");
-  return out.join("\r\n") + "\r\n";
+
+  // Sheets. Paper space is in the drawing's units too, at full size.
+  const paper = paperMm(normalizeSheet(doc.sheet));
+  const layoutName = layoutNameMaker();
+  const sheets = (doc.layouts ?? []).map((layout, i): DxfSheet => {
+    const name = layoutName(layout.name);
+    const tags = ["role=sheet"];
+    if (name !== layout.name) tags.push(...xChunks("name", escText(layout.name)));
+    if (i === 0 && doc.titleBlock) tags.push(...xChunks("titleBlock", JSON.stringify(doc.titleBlock)));
+    const body: string[] = [];
+    const block = opts.titleBlock?.(layout);
+    if (block) {
+      sink = body;
+      const at = (q: { x: number; y: number }) => ({ x: X(paper.w - block.w - 8 + q.x), y: X(8 + q.y) }); // where the plots put it
+      const mark = () => {
+        g(1001, "TEMARICAD");
+        g(1000, "role=sheet");
+      };
+      for (const [a, b] of block.lines) {
+        g(0, "LINE");
+        g(8, "0");
+        g(370, 40);
+        g(10, at(a).x);
+        g(20, at(a).y);
+        g(30, 0);
+        g(11, at(b).x);
+        g(21, at(b).y);
+        g(31, 0);
+        mark();
+      }
+      for (const t of block.texts) {
+        g(0, "TEXT");
+        g(8, "0");
+        g(10, at(t.pos).x);
+        g(20, at(t.pos).y);
+        g(30, 0);
+        g(40, X(t.h * 0.72));
+        g(1, t.str.replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%"));
+        if (t.align === "center") {
+          g(72, 1);
+          g(11, at(t.pos).x);
+          g(21, at(t.pos).y);
+          g(31, 0);
+        }
+        mark();
+      }
+      sink = out;
+    }
+    return {
+      name: encodeText(name),
+      paper,
+      body,
+      tags: tags.map(encodeText),
+      viewports: layout.viewports.map((v) => {
+        const layersOf = Object.entries(v.layerOverrides ?? {}).filter(([lid]) => layerNames.has(lid));
+        // AutoCAD 2000 can hide a layer in one window but not recolour it, so colours travel as our own data.
+        const colors = Object.fromEntries(layersOf.flatMap(([lid, o]) => (o.color ? [[layerNames.get(lid)!, o.color]] : [])));
+        return {
+          x: X(v.x),
+          y: X(v.y),
+          w: X(v.w),
+          h: X(v.h),
+          cx: X(v.cx),
+          cy: X(v.cy),
+          viewHeight: X(v.h * v.scale),
+          locked: !!v.locked,
+          frozen: layersOf.filter(([, o]) => o.frozen).map(([lid]) => layerNames.get(lid)!),
+          tags: Object.keys(colors).length ? xChunks("colors", JSON.stringify(colors)).map(encodeText) : [],
+        };
+      }),
+    };
+  });
+  const dimVars: [number, string][] = [
+    [40, fmt(activeScale)],
+    [41, fmt(X(style.arrowSize))],
+    [42, fmt(X(style.extGap))],
+    [44, fmt(X(style.extBeyond))],
+    [140, fmt(X(style.textHeight * 0.72))],
+    [141, fmt(X(style.centerMark))],
+    [147, fmt(X(style.textGap))],
+    [73, "0"],
+    [74, "0"],
+    [77, style.textPlacement === "above" ? "1" : "0"],
+    [271, String(style.format?.precision ?? (doc.units === "mm" ? 0 : 4))],
+    [277, doc.units === "architectural" ? "4" : doc.units === "engineering" ? "3" : "2"],
+    [278, "46"],
+  ];
+  return structureDxf(out, { sheets, imperial, dimVars }).join("\r\n") + "\r\n";
 }
 
 function startOfArc(s: { prim: { t: string; c?: { x: number; y: number }; r?: number; start?: number; sweep?: number }; reversed: boolean }) {
@@ -1275,7 +1384,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   let dimStyle: DimSettings | undefined;
   const restoredName = new Set<Layer>();
   for (const rec of records(tables)) {
-    if (rec.type !== "LAYER") continue;
+    if (rec.type !== "LAYER" || rec.temari().includes("role=sheet")) continue; // the layer our sheet windows' frames sit on
     const std = rec.temari().find((t) => t.startsWith("standard="))?.slice(9);
     if (std && Object.hasOwn(STANDARDS, std)) standard = std as DraftingStandard;
     const dims = xJoined(rec.temari(), "dimStyle");
@@ -1968,47 +2077,93 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const layoutOrder: string[] = [];
   const layoutViewports = new Map<string, PaperViewport[]>();
   let vpSeq = 0;
-  for (const rec of records(sections.get("ENTITIES") ?? [])) {
-    if (rec.type === "VIEWPORT") {
-      const vid = rec.num(69, 0);
-      if (vid === 1) continue; // the sheet's own overall viewport
-      const [w, h, vh] = [rec.num(40) * k, rec.num(41) * k, rec.num(45) * k];
-      if (!(w > 0 && h > 0 && vh > 0)) {
-        paperSkipped++;
-        continue;
-      }
-      const name = rec.str(410, "Layout1") || "Layout1";
-      // 12/22 is the view centre in DCS, whose origin is the WCS target 17/27: AutoCAD often writes 12=0 beside a real target.
-      const view = P(rec.num(17) + rec.num(12), rec.num(27) + rec.num(22));
-      const frozen: Record<Id, { frozen: true }> = {};
-      for (const [c, v] of rec.items) {
-        if ((c === 331 || c === 341) && layerByHandle.has(v.toUpperCase())) frozen[layerByHandle.get(v.toUpperCase())!.id] = { frozen: true };
-      }
-      const list = layoutViewports.get(name) ?? [];
-      if (!layoutViewports.has(name)) layoutOrder.push(name);
-      list.push({
-        id: `dxf-vp-${++vpSeq}`,
-        x: rec.num(10) * k - w / 2,
-        y: rec.num(20) * k - h / 2,
-        w,
-        h,
-        cx: view.x,
-        cy: view.y,
-        scale: vh / h,
-        ...(Object.keys(frozen).length ? { layerOverrides: frozen } : {}),
-      });
-      layoutViewports.set(name, list);
-      counts.VIEWPORT = (counts.VIEWPORT ?? 0) + 1;
-      continue;
+  // One LAYOUT object per tab, in tab order. It names the paper-space block that holds the sheet.
+  const tabs = records(sections.get("OBJECTS") ?? [])
+    .filter((r) => r.type === "LAYOUT")
+    .flatMap((r) => {
+      const from = r.items.findIndex(([c, v]) => c === 100 && v === "AcDbLayout");
+      if (from < 0) return [];
+      const own = new Rec("LAYOUT", r.items.slice(from));
+      const space = own.items.filter(([c]) => c === 330).map(([, v]) => blockRecordName.get(v.toUpperCase())?.toUpperCase()).find((n) => n !== undefined);
+      if (!space?.startsWith("*PAPER_SPACE")) return [];
+      const turned = r.num(73) === 1 || r.num(73) === 3;
+      return [{ name: unescapeText(own.str(1)) || "Layout", order: own.num(71), space, tags: own.temari(), paper: turned ? { w: r.num(45), h: r.num(44) } : { w: r.num(44), h: r.num(45) } }];
+    })
+    .sort((a, b) => a.order - b.order);
+  const layoutColors = (rec: Rec): Record<string, unknown> => {
+    try {
+      const v: unknown = JSON.parse(xJoined(rec.temari(), "colors") ?? "{}");
+      return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+    } catch {
+      return {}; // damaged tag: the layers' own colours
     }
-    if (rec.num(67) === 1) {
+  };
+  /** A paper-space record: a window goes on its sheet, anything else is left out. */
+  const paperRecord = (rec: Rec, name: string) => {
+    if (rec.type !== "VIEWPORT") {
+      if (!rec.temari().includes("role=sheet")) paperSkipped++;
+      return;
+    }
+    if (rec.num(69, 0) === 1) return; // the sheet's own overall viewport
+    const [w, h, vh] = [rec.num(40) * k, rec.num(41) * k, rec.num(45) * k];
+    if (!(w > 0 && h > 0 && vh > 0)) {
       paperSkipped++;
+      return;
+    }
+    // 12/22 is the view centre in DCS, whose origin is the WCS target 17/27: AutoCAD often writes 12=0 beside a real target.
+    const view = P(rec.num(17) + rec.num(12), rec.num(27) + rec.num(22));
+    const overrides: Record<Id, LayerOverride> = {};
+    for (const [c, v] of rec.items) {
+      const l = c === 331 || c === 341 ? layerByHandle.get(v.toUpperCase()) : undefined;
+      if (l) overrides[l.id] = { frozen: true };
+    }
+    for (const [layer, color] of Object.entries(layoutColors(rec))) {
+      const l = layerByName.get(layer.toUpperCase());
+      if (l && typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) overrides[l.id] = { ...overrides[l.id], color };
+    }
+    const list = layoutViewports.get(name) ?? [];
+    if (!layoutViewports.has(name)) layoutOrder.push(name);
+    list.push({
+      id: `dxf-vp-${++vpSeq}`,
+      x: rec.num(10) * k - w / 2,
+      y: rec.num(20) * k - h / 2,
+      w,
+      h,
+      cx: view.x,
+      cy: view.y,
+      scale: vh / h,
+      ...(rec.num(90) & 16384 ? { locked: true } : {}),
+      ...(Object.keys(overrides).length ? { layerOverrides: overrides } : {}),
+    });
+    layoutViewports.set(name, list);
+    counts.VIEWPORT = (counts.VIEWPORT ?? 0) + 1;
+  };
+  // Our own sheets come back even when empty; another program's empty tabs are not worth one.
+  for (const t of tabs) {
+    if (!t.tags.includes("role=sheet")) continue;
+    layoutOrder.push(t.name);
+    layoutViewports.set(t.name, []);
+  }
+  const openTab = tabs.find((t) => t.space === "*PAPER_SPACE")?.name ?? "Layout1";
+  for (const rec of records(sections.get("ENTITIES") ?? [])) {
+    if (rec.type === "VIEWPORT" || rec.num(67) === 1) {
+      paperRecord(rec, unescapeText(rec.str(410)) || openTab);
       continue;
     }
     const before = entities.length;
     convert(rec, ensureLayer(rec.str(8, "0")).id, entities, blocks);
     restoreTags(rec, entities, before);
   }
+  // Only the sheet that was open is among the entities: the others are in their own blocks.
+  for (const t of tabs) if (t.space !== "*PAPER_SPACE") for (const rec of blocks.get(t.space)?.recs ?? []) paperRecord(rec, t.name);
+  layoutOrder.sort((a, b) => tabs.findIndex((t) => t.name === a) - tabs.findIndex((t) => t.name === b));
+  const firstTab = tabs.find((t) => t.name === layoutOrder[0]);
+  const sheet = firstTab && sheetOf(firstTab.paper);
+  const titleBlock = titleBlockFrom(tabs.map((t) => xJoined(t.tags, "titleBlock")).find((t) => t !== undefined));
+  const shownName = (name: string) => {
+    const own = xJoined(tabs.find((t) => t.name === name)?.tags ?? [], "name");
+    return own ? unescText(own) : name;
+  };
   wallSkip = 0;
 
   // Symbols for every block that an INSERT used (directly or nested).
@@ -2046,9 +2201,31 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     activeLayerId: layers[0].id,
     entities,
     symbols,
-    ...(layoutOrder.length ? { layouts: layoutOrder.map((name, i) => ({ id: `dxf-layout-${i + 1}`, name, viewports: layoutViewports.get(name)! })) } : {}),
+    ...(sheet ? { sheet } : {}),
+    ...(titleBlock ? { titleBlock } : {}),
+    ...(layoutOrder.length ? { layouts: layoutOrder.map((name, i) => ({ id: `dxf-layout-${i + 1}`, name: shownName(name), viewports: layoutViewports.get(name)! })) } : {}),
   };
   return { doc, warnings, counts, unitsDetected, ...(measurement !== undefined && Number.isFinite(measurement) ? { measurement } : {}) };
+}
+
+/** The sheet for a paper size in millimetres, when it is one we have. */
+function sheetOf(paper: { w: number; h: number }): Sheet | undefined {
+  const near = (a: number, b: number) => Math.abs(a - b) < 1;
+  const size = PAPER_SIZES.find((q) => near(Math.min(q.w, q.h), Math.min(paper.w, paper.h)) && near(Math.max(q.w, q.h), Math.max(paper.w, paper.h)));
+  return size && normalizeSheet({ paperId: size.id, landscape: paper.w >= paper.h });
+}
+
+/** The title block's words from our own tag, which anyone can edit: keep only strings. */
+function titleBlockFrom(tag: string | undefined): TitleBlock | undefined {
+  if (!tag) return undefined;
+  try {
+    const v = JSON.parse(tag) as Record<string, unknown> | null;
+    if (!v || typeof v !== "object") return undefined;
+    const s = (key: string) => (typeof v[key] === "string" ? (v[key] as string) : "");
+    return { title: s("title"), drawnBy: s("drawnBy"), date: s("date"), scale: s("scale"), sheetNo: s("sheetNo") || "1" };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Group a section's pairs into entity/table records; POLYLINE collects its VERTEXes, an INSERT with attributes its ATTRIBs. */

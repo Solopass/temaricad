@@ -143,8 +143,8 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 - Unsaved changes show a `•` in the title bar and trigger an automatic crash-recovery backup every 30 seconds.
 
 ### DXF Import & Export (`Ctrl+Shift+E`)
-- **Export DXF**: Writes AutoCAD R12/2000-compatible ASCII DXF with layers, ACI colours, linetypes, blocks, bulges, line endings, `HATCH` entities, and real `DIMENSION` entities.
-- **Open DXF**: Reads `LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `POLYLINE`, `ELLIPSE`, `SPLINE`, `XLINE`/`RAY`, `TEXT`/`MTEXT`, `INSERT`/`BLOCKS`, `HATCH`, and `DIMENSION`.
+- **Export DXF**: Writes AutoCAD 2000 ASCII DXF with layers, ACI colours, linetypes, blocks, bulges, line endings, `HATCH` entities, and real `DIMENSION` entities. Every layout goes along as a sheet, with its paper size, viewports (scale, lock, hidden layers) and title block.
+- **Open DXF**: Reads `LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `POLYLINE`, `ELLIPSE`, `SPLINE`, `XLINE`/`RAY`, `TEXT`/`MTEXT`, `INSERT`/`BLOCKS`, `HATCH`, and `DIMENSION`. Viewports on every layout come in as layout tabs with the same paper size. Other paper-space objects, such as another program's title block, are left out.
 
 ### Tracing a Raster Image
 A blueprint photo, JPG, or PNG is a picture, not geometry. Trace it to DXF with openvector, then import that file.
@@ -159,7 +159,7 @@ Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool a
 - **Rulers & Drawing Size (`Alt+Shift+R`)**: Configure paper size (Letter, Legal, Tabloid, ANSI C/D, A4–A1), orientation, multi-page sheet grid (`Pages across × up`), and ruler scale.
 - **Title Block (`Alt+Shift+B`)**: Set **Title**, **Drawn by**, **Date**, **Scale**, and **Sheet no.**—rendered live on the sheet and in PDF plots. Leave **Scale** blank and a layout shows the scale of its largest viewport; model space shows the active layer's.
 - **Plot (`Ctrl+P`)**: Preview the sheet, choose plot scale or **Fit to one sheet**, toggle **Black and white** or **Pen widths by colour** (MacPlot-style), and export **Vector PDF** (with automatic multi-page tiling) or **True-size SVG**.
-- **Layer overrides per viewport**: On a layout tab, select a viewport frame and open the Layers palette. The "Layers in the selected viewport" list freezes or recolours a layer in that window only. The sheet, PDF/SVG plots and CLI renders respect it; model space is unchanged. CLI/MCP: `viewport.layer`. (DXF export is model space only, so overrides are not written there.)
+- **Layer overrides per viewport**: On a layout tab, select a viewport frame and open the Layers palette. The "Layers in the selected viewport" list freezes or recolours a layer in that window only. The sheet, PDF/SVG plots and CLI renders respect it; model space is unchanged. CLI/MCP: `viewport.layer`. (In DXF export, other programs hide the layers you froze but show recoloured ones in their own colour. TemariCad reads both back.)
 - **Export PNG (`Ctrl+Alt+E`)**: Save a crisp raster image of the drawing.
 
 ---

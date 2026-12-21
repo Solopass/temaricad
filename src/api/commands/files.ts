@@ -72,11 +72,11 @@ const bytesOf = (text: string) => new TextEncoder().encode(text).length;
 
 register({
   name: "export.dxf",
-  summary: "The drawing as an AutoCAD-compatible ASCII DXF.",
+  summary: "The drawing as an AutoCAD-compatible ASCII DXF, with every layout as a paper-space sheet (viewports, title block).",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
   run(s) {
-    const content = exportDxf(s.doc, s.index.ctx ?? {});
+    const content = exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => titleBlockLocal(s.doc, l) });
     return { format: "dxf", bytes: bytesOf(content), content };
   },
 });

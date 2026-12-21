@@ -231,7 +231,7 @@ export const saveDrawingAs = async (): Promise<boolean> => (await reported("Save
 export const exportDxfFile = () => reported("Export DXF", exportDxfFileRaw);
 async function exportDxfFileRaw() {
   const s = store();
-  await saveFile({ suggestedName: `${stem(s.fileName)}.dxf`, filters: [DXF], data: exportDxf(s.doc, s.index.ctx ?? {}) });
+  await saveFile({ suggestedName: `${stem(s.fileName)}.dxf`, filters: [DXF], data: exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => titleBlockLocal(s.doc, l) }) });
 }
 
 /**
