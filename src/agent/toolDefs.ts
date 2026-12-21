@@ -29,6 +29,8 @@ const relPath = (ext: string) => ({ type: "string", description: `File name or s
 export const DASHES = ["solid", "dashed", "dotted", "dashdot", "center", "hidden"];
 export const FILLS = ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand"];
 export const UNIT_NAMES = ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"];
+/** Built-in wall styles (src/kernel/wallStyles.ts; a test keeps the two in step). */
+export const WALL_STYLE_IDS = ["stud", "insulated", "double-cavity", "brick-cavity"];
 const positive = { type: "number", exclusiveMinimum: 0 };
 const PEN: [string, unknown][] = [["color", { type: "string", description: "#rrggbb" }], ["penWeight", { type: "number", minimum: 0.13, maximum: 2 }], ["dash", { type: "string", enum: DASHES }]];
 // Models write fill, then its colour. A field can only follow ones listed before it (see add_shapes), so fill goes first.
@@ -236,6 +238,33 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         },
       },
       ["walls"],
+    ),
+  },
+  {
+    name: "set_wall_style",
+    description:
+      "Give walls built-in layers (studs, insulation, brick and so on), or none to remove them. The wall's thickness becomes the total of its layers: stud 115, insulated 182, double-cavity 425, brick-cavity 275 mm. none keeps the thickness. Give every wall in a single call.",
+    inputSchema: obj({ walls: { type: "array", minItems: 1, maxItems: 100, items: obj({ ids, style: { type: "string", enum: [...WALL_STYLE_IDS, "none"] } }, ["ids", "style"]) } }, ["walls"]),
+  },
+  {
+    name: "tag_rooms",
+    description:
+      `Label rooms with their name and net floor area, all in one call. The area is measured from the walls and follows them. New: name and at (a point inside the room, which must be closed by walls or lines), optional labelAt (centre of the label, default at), size (letter height in mm) and showArea (default true). Change one: id plus name, at or showArea. Use this rather than text for room names. ${UNITS}`,
+    inputSchema: obj(
+      {
+        rooms: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          items: {
+            anyOf: [
+              obj({ name: { type: "string", minLength: 1 }, at: point, labelAt: point, size: positive, showArea: { type: "boolean" } }, ["name", "at"]),
+              obj({ id, name: { type: "string", minLength: 1 }, at: point, showArea: { type: "boolean" } }, ["id"]),
+            ],
+          },
+        },
+      },
+      ["rooms"],
     ),
   },
   {

@@ -233,7 +233,10 @@ export function summarize(e: Entity, doc: CadDocument): Record<string, unknown> 
       return { ...base, center: rp(e.center), r: round(e.r), startDeg: round(e.start / DEG), endDeg: round(e.end / DEG) };
     case "ellipse":
       return { ...base, center: rp(e.center), rx: round(e.rx), ry: round(e.ry), rotation: round(e.rotation / DEG) };
+    case "wall":
+      return { ...base, a: rp(e.a), b: rp(e.b), thickness: round(e.thickness), ...(e.justify && e.justify !== "center" ? { justify: e.justify } : {}), ...(e.assembly ? { style: e.assembly.name } : {}) };
     case "text":
+      if (e.room) return { ...base, room: e.room.name, at: rp(e.room.seed), position: rp(e.position), ...(e.room.area === undefined ? {} : { areaMm2: round(e.room.area) }), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
       return { ...base, position: rp(e.position), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
     default: {
       const b = entityBBox(e, store().index.ctx);

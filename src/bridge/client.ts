@@ -2,8 +2,8 @@
 // sends, on the drawing that is open, so each change is an undo step the
 // person can see and take back.
 import { execute, type Changed, type Envelope } from "../api/commands";
-import { storeSession } from "../state/storeSession";
-import { buildIndex, useDocumentStore } from "../state/useDocumentStore";
+import { snapshotStore, storeSession } from "../state/storeSession";
+import { useDocumentStore } from "../state/useDocumentStore";
 import type { BridgeRequest } from "./relay";
 
 const sum = (a: Changed, b: Changed): Changed => ({ added: a.added + b.added, removed: a.removed + b.removed, replaced: a.replaced + b.replaced });
@@ -15,22 +15,15 @@ export function handleRequest(req: BridgeRequest): Envelope {
   }
   if (!req.batch) return execute(storeSession, req.command ?? "", req.args ?? {});
   const store = useDocumentStore.getState;
-  const snap = store();
-  const saved = { doc: snap.doc, selection: snap.selection, undoStack: snap.undoStack, redoStack: snap.redoStack, savedTop: snap.savedTop, fileName: snap.fileName, filePath: snap.filePath, version: snap.version, loadSeq: snap.loadSeq };
+  const startRevision = store().version;
+  const restore = snapshotStore();
   const results: Envelope[] = [];
   let changed: Changed = { added: 0, removed: 0, replaced: 0 };
-  // loadSeq only moves when a step loaded another drawing: a bump would drop the open file's
-  // save handle and cancel the person's open dialogs over a batch that changed nothing.
-  const restore = () => {
-    const seq = store().loadSeq === saved.loadSeq ? saved.loadSeq : Math.max(store().loadSeq, saved.loadSeq) + 1;
-    useDocumentStore.setState({ ...(saved as Partial<typeof snap>), index: buildIndex(snap.doc), version: store().version + 1, loadSeq: seq });
-  };
   try {
   for (const [i, step] of req.batch.entries()) {
     const r = execute(storeSession, step.command, step.args ?? {});
     results.push(r);
     if (!r.ok) {
-      // Restore the whole snapshot: undo cannot, once the stack is full or a step ran undo/import.
       restore();
       return { ok: false, command: "batch", error: { code: "batch_failed", message: `Step ${i + 1} (${step.command}) failed: ${r.error.message.replace(/\.$/, "")}. Nothing was changed.`, details: { index: i, command: step.command, error: r.error } } };
     }
@@ -40,7 +33,7 @@ export function handleRequest(req: BridgeRequest): Envelope {
     restore();
     throw e;
   }
-  return { ok: true, command: "batch", data: { results, startRevision: saved.version }, changed, warnings: [], doc: { revision: store().version } };
+  return { ok: true, command: "batch", data: { results, startRevision }, changed, warnings: [], doc: { revision: store().version } };
 }
 
 export function startBridgeClient(hot: NonNullable<ImportMeta["hot"]>) {
