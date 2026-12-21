@@ -130,7 +130,7 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
       const pos = toPaper(vp, m.pos);
       const height = m.height / vp.scale;
       // Keep text whose body reaches into the viewport even when its anchor is outside; the exporters cut it to `clip`.
-      const reach = Math.max(textWidth(m.str, height), textLines(m.str).length * LINE_HEIGHT * height) + height;
+      const reach = Math.max(textWidth(m.str, height) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * height) + height;
       if (pos.x + reach < r.minX || pos.x - reach > r.maxX || pos.y + reach < r.minY || pos.y - reach > r.maxY) continue;
       out.push({ ...m, pos, height, clip: [vp.x, vp.y, vp.w, vp.h] });
     }

@@ -37,15 +37,39 @@ export function textWidth(str: string, h: number): number {
   return max;
 }
 
+/**
+ * Break each line of `str` at spaces so it fits `width` at em size `h`, like a CAD paragraph with a set width.
+ * A word wider than `width` stays whole. A width of 0 (or less) means no limit.
+ */
+export function wrapText(str: string, h: number, width: number): string[] {
+  const lines = textLines(str);
+  if (!(width > 0) || !(h > 0)) return lines;
+  const max = width * 1.0001; // text set to exactly its own width must not break
+  return lines.flatMap((line) => {
+    if (singleLineWidth(line, h) <= max) return [line];
+    const out: string[] = [];
+    let cur = "";
+    // Each piece is a word with the spaces before it; spaces at a break are dropped.
+    for (const piece of line.match(/\s*\S+/g) ?? []) {
+      if (cur && singleLineWidth(cur + piece, h) > max) {
+        out.push(cur);
+        cur = piece.trimStart();
+      } else cur += piece;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [""];
+  });
+}
+
 export type TextAlign = "left" | "center" | "right";
 
 /**
  * Corners of a text box (CCW from bottom-left). The anchor is on the first line's
  * baseline at the left, centre or right; additional lines step down by LINE_HEIGHT * h.
  */
-export function textBoxCorners(anchor: Vec2, str: string, h: number, angle: number, align: TextAlign = "left"): Vec2[] {
+export function textBoxCorners(anchor: Vec2, str: string, h: number, angle: number, align: TextAlign = "left", widthFactor = 1): Vec2[] {
   const lines = textLines(str);
-  const w = textWidth(str, h);
+  const w = textWidth(str, h) * widthFactor;
   const x0 = align === "left" ? 0 : align === "center" ? -w / 2 : -w;
   const lo = -0.22 * h - Math.max(0, lines.length - 1) * LINE_HEIGHT * h;
   const hi = 0.78 * h;

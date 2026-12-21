@@ -256,6 +256,8 @@ export interface TextEntity extends EntityBase {
   height: number;
   rotation: number;
   align: "left" | "center" | "right";
+  /** Stretches the letters along the baseline (1 or missing = normal). */
+  widthFactor?: number;
   /** Makes this an associative room tag; `text` is then generated, not typed. */
   room?: RoomTag;
 }
