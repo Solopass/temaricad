@@ -559,8 +559,9 @@ export function drawCrosshair(ctx: CanvasRenderingContext2D, cam: Camera, p: Vec
 export const symbolsCtx = (defs: SymbolDef[]): PrimContext => ({ symbols: new Map(defs.map((d) => [d.id, d])) });
 
 /** Title block in the lower-right of every page. Same geometry the plot uses. `paperSpace` draws it at 1:1 on the sheet. */
-export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, paperSpace = false) {
-  const local = titleBlockLocal(doc);
+export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, layout?: Layout) {
+  const local = titleBlockLocal(doc, layout);
+  const paperSpace = !!layout;
   const k = paperSpace ? 1 : activeScale(doc);
   const pages = paperSpace ? [{ x: 0, y: 0, ...paperMm(normalizeSheet(doc.sheet)) }] : sheetPages(doc);
   ctx.save();
@@ -619,7 +620,7 @@ export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, 
     ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, r.w, r.h);
   }
   ctx.restore();
-  drawTitleBlock(ctx, paperCam, doc, true);
+  drawTitleBlock(ctx, paperCam, doc, layout);
 }
 
 /** Screen rectangle of one viewport, for overlay clipping. */

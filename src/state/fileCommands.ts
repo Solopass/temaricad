@@ -360,7 +360,7 @@ function layoutSheet(layout: Layout | null = activeLayout(store().doc)) {
   const s = store();
   if (!layout) return null;
   const paper = paperMm(normalizeSheet(s.doc.sheet));
-  return { paper, dl: layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05), title: titleBlockLocal(s.doc) };
+  return { paper, dl: layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05), title: titleBlockLocal(s.doc, layout) };
 }
 
 /** `layout` null plots model space; left out, it is whatever tab is open. */

@@ -1,0 +1,40 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
+import { execute } from "../src/api/commands";
+import { storeSession } from "../src/state/storeSession";
+import { titleBlockLocal } from "../src/state/titleBlock";
+
+const store = () => useDocumentStore.getState();
+const run = (name: string, args: Record<string, unknown> = {}) => {
+  const r = execute(storeSession, name, args);
+  if (!r.ok) throw new Error(r.error.message);
+  return r.data as any;
+};
+const shown = (i?: number) => titleBlockLocal(store().doc, i === undefined ? null : store().doc.layouts![i]).texts[3].str;
+const svg = (args: Record<string, unknown>) => run("export.svg", args).content as string;
+
+beforeEach(() => {
+  store().load(newDocument()); // active layer at 1:48
+  run("draw.line", { from: [0, 0], to: [5000, 3000] });
+  run("layout.add", { name: "A", scale: 50 });
+});
+
+describe("title block scale", () => {
+  test("a layout shows its own scale; model space keeps the active layer's", () => {
+    expect([shown(0), shown()]).toEqual(["1:50", `1/4" = 1'-0"`]);
+    expect(svg({ layout: "A" })).toContain(">1:50<");
+  });
+
+  test("the largest viewport decides, whatever order they are in", () => {
+    run("viewport.add", { layout: "A", x: 10, y: 40, w: 50, h: 40, center: [0, 0], scale: 5 });
+    const [l] = store().doc.layouts!;
+    expect(shown(0)).toBe("1:50");
+    store().commit({ label: "swap", ops: [{ op: "docProps", before: { layouts: [l] }, after: { layouts: [{ ...l, viewports: [...l.viewports].reverse() }] } }] });
+    expect(shown(0)).toBe("1:50");
+  });
+
+  test("a typed scale still wins", () => {
+    run("doc.titleBlock", { scale: "As noted" });
+    expect([shown(0), shown()]).toEqual(["As noted", "As noted"]);
+  });
+});

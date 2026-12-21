@@ -89,7 +89,7 @@ export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }
           <input
             className={compact ? "mac-field w-[150px]" : "mac-field w-[160px]"}
             value={draft[k]}
-            placeholder={k === "scale" ? "layer scale" : k === "title" ? "Untitled" : ""}
+            placeholder={k === "scale" ? "automatic" : k === "title" ? "Untitled" : ""}
             onChange={(e) => {
               const v = e.target.value;
               setDraft((d) => ({ ...d, [k]: v }));
