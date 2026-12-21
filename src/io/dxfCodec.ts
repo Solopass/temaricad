@@ -19,7 +19,7 @@ import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
 import { interiorPoint, pointInRing, ringArea } from "../kernel/regionOps";
 import type { DimensionEntity, LineEnding, PaperViewport, WallEntity } from "../kernel/types";
-import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
+import { LINE_HEIGHT, textLines, wrapText } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
 import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 
@@ -161,7 +161,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   let sink = out;
   const g = (code: number, value: string | number) => {
     sink.push(String(code));
-    sink.push(typeof value === "number" ? (isIntCode(code) ? String(Math.round(Number.isFinite(value) ? value : 0)) : fmt(value)) : value.replace(/[\r\n]+/g, " "));
+    sink.push(typeof value === "number" ? (isIntCode(code) ? String(Math.round(Number.isFinite(value) ? value : 0)) : fmt(value)) : encodeText(value.replace(/[\r\n]+/g, " ")));
   };
   const fmt = (v: number) => {
     if (!Number.isFinite(v)) return "0.0";
@@ -198,6 +198,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   g(2, "HEADER");
   g(9, "$ACADVER");
   g(1, "AC1015");
+  g(9, "$DWGCODEPAGE");
+  g(3, "ANSI_1252"); // the file itself is plain ASCII: other characters go out as \U+XXXX
   g(9, "$INSUNITS");
   g(70, imperial ? 1 : 4);
   g(9, "$LUNITS");
@@ -430,7 +432,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     dimName.set(e.id, name);
     return name;
   };
-  const text = (e: Entity, layer: string, p: { x: number; y: number }, str: string, em: number, angle: number, align: "left" | "center" | "right", extra: string[] = []) => {
+  const text = (e: Entity, layer: string, p: { x: number; y: number }, str: string, em: number, angle: number, align: "left" | "center" | "right", extra: string[] = [], widthFactor = 1) => {
     const lines = textLines(str);
     const step = LINE_HEIGHT * em;
     const s = Math.sin(angle);
@@ -444,7 +446,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
       g(20, X(py));
       g(30, 0);
       g(40, X(em * 0.72)); // DXF height is the cap height
-      g(1, line.replace(/[\r\n]+/g, " "));
+      g(1, line.replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%")); // typed percent signs, not an underline code
+      if (widthFactor !== 1) g(41, widthFactor);
       if (angle) g(50, (normAngle(angle) * 180) / Math.PI);
       if (align !== "left") {
         g(72, align === "center" ? 1 : 2);
@@ -458,7 +461,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1001, "TEMARICAD");
         g(1000, "role=room");
         g(1000, `n=${lines.length}`);
-        for (let j = 0; j < payload.length; j += 200) g(1000, `room=${payload.slice(j, j + 200)}`);
+        for (const t of xChunks("room", payload)) g(1000, t);
         // One TEMARICAD block per entity: tags and exact colour join the room payload.
         for (const t of noteTags(e)) g(1000, t);
         for (const t of extra) g(1000, t);
@@ -525,7 +528,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
       case "text": {
         // Symbol text renders at its placement's layer scale; the block records that scale so import can undo it.
         const s = inBlock ? blockScale : layerScale(e.layerId);
-        return text(e, layer, e.position, e.text, e.height * s, e.rotation, e.align, inBlock && s !== 1 ? [`textScale=${fmt(s)}`] : []);
+        return text(e, layer, e.position, e.text, e.height * s, e.rotation, e.align, inBlock && s !== 1 ? [`textScale=${fmt(s)}`] : [], e.widthFactor);
       }
       case "symbol": {
         const name = blockNames.get(e.symbolId);
@@ -671,7 +674,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1001, "TEMARICAD");
         g(1000, "role=wall");
         g(1000, `n=${n}`);
-        for (let i = 0; i < payload.length; i += 200) g(1000, `wall=${payload.slice(i, i + 200)}`);
+        for (const t of xChunks("wall", payload)) g(1000, t);
         if (e.tags?.length) for (const t of xChunks("tags", escText(e.tags.join(",")))) g(1000, t);
         real.push(...buf);
         return;
@@ -752,7 +755,7 @@ export function decodeDxf(bytes: Uint8Array): string {
   const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   if (bom) return new TextDecoder("utf-8").decode(bytes.subarray(3));
   if (ver >= 1021) return new TextDecoder("utf-8").decode(bytes);
-  // Older files are Windows-1252, but TemariCad writes UTF-8 under AC1015: try strict UTF-8 first.
+  // Older files are Windows-1252, but TemariCad used to write UTF-8 under AC1015: try strict UTF-8 first.
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
@@ -807,7 +810,7 @@ class Rec {
     let on = false;
     for (const [c, v] of this.items) {
       if (c === 1001) on = v.trim().toUpperCase() === "TEMARICAD";
-      else if (on && c === 1000) out.push(v);
+      else if (on && c === 1000) out.push(decodeXText(v));
     }
     return out;
   }
@@ -1013,10 +1016,23 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
 /**
  * One XDATA string value as `key=` records of at most 200 characters each (DXF readers cap a 1000
  * string at 255): long tag lists, names or dimension texts would otherwise be cut or rejected.
+ * A character that `encodeText` writes as \U+XXXX counts as 7, and an escape pair (`\\`) is never split.
  */
 const xChunks = (key: string, value: string): string[] => {
   const out: string[] = [];
-  for (let i = 0; i < value.length || !out.length; i += 200) out.push(`${key}=${value.slice(i, i + 200)}`);
+  let cur = "";
+  let n = 0;
+  for (const part of value.match(/\\[\s\S]|[\s\S]/g) ?? []) {
+    const size = encodeText(part).length;
+    if (n + size > 200) {
+      out.push(`${key}=${cur}`);
+      cur = "";
+      n = 0;
+    }
+    cur += part;
+    n += size;
+  }
+  if (cur || !out.length) out.push(`${key}=${cur}`);
   return out;
 };
 /** The value `xChunks` wrote under `key` (one record, or several in a row), or undefined. */
@@ -1024,6 +1040,10 @@ const xJoined = (tags: string[], key: string): string | undefined => {
   const parts = tags.filter((t) => t.startsWith(`${key}=`));
   return parts.length ? parts.map((t) => t.slice(key.length + 1)).join("") : undefined;
 };
+/** AutoCAD 2000 files are not UTF-8: anything outside ASCII is written the way AutoCAD does, as \U+XXXX. */
+const encodeText = (t: string) => t.replace(/[^\x00-\x7e]/g, (c) => `\\U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+/** Undo `encodeText` in our extended data. An escaped backslash (`\\`) is left for the value's own decoder. */
+const decodeXText = (t: string) => t.replace(/\\(?:\\|U\+([0-9A-Fa-f]{4}))/g, (m, h?: string) => (h ? String.fromCharCode(parseInt(h, 16)) : m));
 const escText = (t: string) => t.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
 const unescText = (t: string) => t.replace(/\\([\\rn])/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : "\\"));
 
@@ -1078,15 +1098,13 @@ function standardDimension(rec: Rec, P: (x: number, y: number, flip?: boolean) =
   return null;
 }
 
-const PERCENT_CODES: Record<string, string> = { d: "°", p: "±", c: "⌀", "%": "%" };
+// %%u, %%o and %%k switch underline, overline and strikethrough on and off: text here has no such style, so they are dropped.
+const PERCENT_CODES: Record<string, string> = { d: "°", p: "±", c: "⌀", "%": "%", u: "", o: "", k: "" };
 
 const unescapeText = (s: string) =>
   s
     .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
-    .replace(/%%[dD]/g, "°")
-    .replace(/%%[pP]/g, "±")
-    .replace(/%%[cC]/g, "⌀")
-    .replace(/%%%/g, "%");
+    .replace(/%%(?:([dpcuok%])|(\d{3}))/gi, (_m, c: string | undefined, n: string) => (c ? PERCENT_CODES[c.toLowerCase()] : String.fromCharCode(+n)));
 
 /** Strip MTEXT formatting codes; returns lines. */
 function mtextLines(raw: string): string[] {
@@ -1324,6 +1342,12 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     return Object.keys(st).length ? st : undefined;
   };
 
+  /** Letter stretch, left out when it is normal. */
+  const stretch = (v: number) => (v > 0 && Math.abs(v - 1) > 1e-6 ? { widthFactor: Math.min(100, Math.max(0.01, v)) } : {});
+  /** Width factors of the text styles that are not 1, by upper-case name (MTEXT takes its style's). */
+  const styleWidth = new Map<string, number>();
+  for (const r of records(tables)) if (r.type === "STYLE" && r.str(2) && r.num(41, 1) > 0) styleWidth.set(r.str(2).toUpperCase(), r.num(41, 1));
+
   const textHeight = (rec: Rec) => {
     const h = rec.num(40, 2.5);
     return h > 0 ? h : 2.5;
@@ -1557,16 +1581,20 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const h72 = rec.num(72);
         const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
-        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align });
+        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align, ...stretch(rec.num(41, 1)) });
         return;
       }
       case "MTEXT": {
         const raw = rec.items.filter(([c]) => c === 3).map(([, v]) => v).join("") + rec.str(1);
-        const lines = mtextLines(raw);
+        const h = (textHeight(rec) * k) / 0.72;
+        // A \W code ahead of all the words sets the stretch for the whole text; otherwise the text style does.
+        const lead = /^(?:\{|\\[ACFHQTfhcaqtp][^;\\]*;|\\[LlOoKk])*\\W([\d.]+)x?;/.exec(raw)?.[1];
+        const wide = stretch(lead ? parseFloat(lead) : (styleWidth.get(rec.str(7, "STANDARD").toUpperCase()) ?? 1));
+        // Group 41 is the width of the paragraph: lines longer than that wrap.
+        const lines = wrapText(mtextLines(raw).join("\n"), h * (wide.widthFactor ?? 1), rec.num(41) * k);
         while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
         while (lines.length && !lines[0].trim()) lines.shift();
         if (!lines.length) return degenerate();
-        const h = (textHeight(rec) * k) / 0.72;
         // A zero-length direction vector (11/21) has no angle: fall back to the group 50 rotation.
         const dx = rec.num(11);
         const dy = rec.num(21);
@@ -1582,7 +1610,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         // First baseline sits about one cap height below a top-attached insertion point.
         const step = LINE_HEIGHT * h;
         const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - (lines.length - 1) * step) / 2 : -(lines.length - 1) * step;
-        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align });
+        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align, ...wide });
         return;
       }
       case "POINT":

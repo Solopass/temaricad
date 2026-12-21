@@ -93,8 +93,12 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
         lines.forEach((line, i) => {
           const px = m.pos.x + Math.sin(m.angle) * step * i;
           const py = m.pos.y - Math.cos(m.angle) * step * i;
+          // Stretched text is drawn at the origin of its own scaled frame.
+          const wf = m.widthFactor ?? 1;
+          const at = wf === 1 ? `x="${f(X(px))}" y="${f(Y(py))}"` : `x="0" y="0"`;
+          const turn = wf === 1 ? `rotate(${f(deg)} ${f(X(px))} ${f(Y(py))})` : `translate(${f(X(px))} ${f(Y(py))}) rotate(${f(deg)}) scale(${f(wf)} 1)`;
           body.push(
-            `<text x="${f(X(px))}" y="${f(Y(py))}" font-family="Helvetica, Arial, sans-serif" font-size="${f(m.height / s)}" text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="rotate(${f(deg)} ${f(X(px))} ${f(Y(py))})">${esc(line)}</text>`,
+            `<text ${at} font-family="Helvetica, Arial, sans-serif" font-size="${f(m.height / s)}" text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="${turn}">${esc(line)}</text>`,
           );
         });
         if (m.clip) body.splice(start, body.length - start, `<g clip-path="url(#${clipId(m.clip)})">`, ...body.slice(start), "</g>");

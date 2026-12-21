@@ -18,7 +18,7 @@ export type Mark =
   | { t: "stroke"; pts: Vec2[]; closed: boolean; /** paper mm */ pen: number; color: string; /** paper mm */ dash?: number[] }
   | { t: "fill"; rings: Vec2[][]; color: string }
   | { t: "dot"; p: Vec2; /** paper mm */ r: number; color: string }
-  | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
+  | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; /** letter stretch along the baseline, default 1 */ widthFactor?: number; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
 
 /** Dash patterns in paper mm (the canvas uses screen-pixel versions). */
 export const PLOT_DASHES: Record<string, number[]> = {
@@ -61,7 +61,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, ctx))) fillMarks(v, ctx, k, ink, marks);
     if (e.kind === "symbol") {
       symbolFills(e, ctx, k, ink, marks);
-      for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, color: t.style?.color || ink });
+      for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), color: t.style?.color || ink });
     }
 
     if (e.kind === "dimension") {
@@ -73,7 +73,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
       continue;
     }
     if (e.kind === "text") {
-      marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, color: ink });
+      marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), color: ink });
       continue;
     }
     const pen = effectivePen(e.style?.penWeight, layer?.lineWeight, DEFAULT_PEN);

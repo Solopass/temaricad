@@ -227,6 +227,7 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
     case "text":
       def("rotation", 0);
       def("align", "left");
+      if (any.widthFactor !== undefined && !isPos(any.widthFactor)) delete any.widthFactor;
       if (any.room !== undefined) {
         const r = any.room as Record<string, unknown> | null;
         // A malformed room tag degrades to plain text instead of failing the entity.
