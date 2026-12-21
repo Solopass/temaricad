@@ -379,3 +379,29 @@ describe("scale and size warnings", () => {
     expect(store().doc.layers[0].scale).toBe(48);
   });
 });
+
+describe("results stay sound", () => {
+  test("trim and extend ignore hidden layers and dimensions unless they are named", async () => {
+    const [cut, wall] = await add([
+      { kind: "line", a: { x: 0, y: 0 }, b: { x: 100, y: 0 } },
+      { kind: "line", a: { x: 80, y: -9 }, b: { x: 80, y: 9 } },
+    ]);
+    await run("set_layer", { name: "Hidden" });
+    const [ghost] = await add([{ kind: "line", a: { x: 30, y: -9 }, b: { x: 30, y: 9 } }]);
+    const l = store().doc.layers[1];
+    store().commit({ label: "hide", ops: [{ op: "layer", before: l, after: { ...l, visible: false }, index: 1 }] });
+    await run("trim", { id: cut, pick: { x: 10, y: 0 } });
+    expect(ent(cut).a.x).toBeCloseTo(80, 9);
+    store().undo();
+    await run("trim", { id: cut, pick: { x: 10, y: 0 }, cutters: [ghost, wall] });
+    expect(ent(cut).a.x).toBeCloseTo(30, 9);
+  });
+
+  test("runaway scaling is refused and changes nothing", async () => {
+    const [c] = await add([{ kind: "circle", center: { x: 5, y: 0 }, r: 5 }]);
+    await expect(run("copy_entities", { ids: [c], scale: 100, count: 200 })).rejects.toThrow(/too big or too far/);
+    await expect(run("move_rotate_scale", { ids: [c], scale: 1e7, about: { x: 1e7, y: 0 } })).rejects.toThrow(/too big or too far/);
+    expect(store().doc.entities.length).toBe(1);
+    expect(ent(c).r).toBe(5);
+  });
+});

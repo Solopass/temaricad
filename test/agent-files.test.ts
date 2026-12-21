@@ -104,6 +104,32 @@ describe("file tools, app side", () => {
   });
 });
 
+describe("file tools, app side: what must not get lost", () => {
+  test("an overwrite is called off when another drawing was opened while the user was asked", async () => {
+    await drawPlate();
+    const swap: AgentHost = { ...host, confirm: async () => (store().load(newDocument()), true) };
+    await expect(runAgentTool("save_drawing", { path: "a.tcad", _overwrite: true }, swap)).rejects.toThrow(/nothing was written/);
+  });
+
+  test("an unsaved title block counts as work even with nothing drawn", async () => {
+    store().commit({ label: "Title Block", ops: [{ op: "docProps", before: {}, after: { titleBlock: { title: "House", drawnBy: "", date: "", scale: "", sheetNo: "" } } }] });
+    await expect(runAgentTool("new_drawing", { type: "part", units: "mm" }, { ...host, unattended: true })).rejects.toThrow(/Save it first/);
+    expect(store().doc.titleBlock?.title).toBe("House");
+  });
+
+  test("saving over the file the user opened keeps File > Save on that file; another name doesn't", async () => {
+    await drawPlate();
+    useDocumentStore.setState({ fileName: "a.tcad", filePath: "/d/a.tcad" });
+    const save = async (name: string) => {
+      const r = await run("save_drawing", { path: name, _overwrite: true, _full: `/d/${name}` });
+      await run("_mark_done", { token: r.__token, stamp: "1", name });
+      return store().filePath;
+    };
+    expect(await save("a.tcad")).toBe("/d/a.tcad");
+    expect(await save("b.tcad")).toBeNull();
+  });
+});
+
 describe("agent folder (bridge)", () => {
   const root = mkdtempSync(join(tmpdir(), "tcad-agent-"));
   const outside = mkdtempSync(join(tmpdir(), "tcad-outside-"));
@@ -224,7 +250,9 @@ describe("allow save & delete: nothing is asked, and only its own work is touche
     await go("export", { path: "plate.dxf", format: "dxf" });
     const first = readFileSync(join(root, "plate.tcad"), "utf8");
     await drawPlate();
-    await go("save_drawing", { path: "Plate.tcad" });
+    // Where file names ignore case (Windows, macOS), "Plate" is the same file as "plate".
+    const sameFile = existsSync(join(root, "PLATE.tcad"));
+    await go("save_drawing", { path: sameFile ? "Plate.tcad" : "plate.tcad" });
     await go("export", { path: "plate.dxf", format: "dxf" });
     expect(asked).toEqual([]);
     expect(old().length).toBe(2);

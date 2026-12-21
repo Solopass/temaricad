@@ -12,7 +12,7 @@ import { displayList, forgetFileHandle, previewPdf } from "../state/fileCommands
 import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocumentStore";
 import type { Patch } from "../state/ops";
 import { type Args, type Handler, fail, numArg, obj, onlyKeys, round, sizeWarnings, store } from "./common";
-import type { UnitSystem } from "../kernel/types";
+import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
 
 const MAX_OPEN_BYTES = 20 * 1024 * 1024;
@@ -64,12 +64,15 @@ function isOpenFile(path: string, a: Args): boolean {
   return current !== null && current.loads === s.loadSeq && current.path === norm(path) && current.stamp === a._stamp;
 }
 
+/** No shapes, and nothing else someone would have to make again: title block, layouts, views, own symbols. */
+const nothingToLose = (d: CadDocument) => !d.entities.length && !d.symbols.length && !d.titleBlock && !d.layouts?.length && !d.views?.length;
+
 /** Ask before throwing away unsaved work. */
 async function okToDiscard(host: Parameters<Handler>[1], action: string) {
   const s = store();
   if (!s.isDirty()) return;
   if (host.unattended) {
-    if (!s.doc.entities.length) return;
+    if (nothingToLose(s.doc)) return;
     fail(`"${s.fileName}" has unsaved changes. Save it first with save_drawing, then ${action}.`);
   }
   const ok = await host.confirm(`The agent wants to ${action}. "${s.fileName}" has unsaved changes that will be lost (it can't be undone).`);
@@ -83,8 +86,11 @@ async function okToOverwrite(a: Args, host: Parameters<Handler>[1], path: string
     if (isMade(path, a) || isOpenFile(path, a)) return;
     fail(`"${path}" already exists and is not a file you are working on. Use another name. (To replace it, the user can untick "Allow save & delete" and is then asked.)`);
   }
+  const { loadSeq } = store();
   const ok = await host.confirm(`The agent wants to overwrite the existing file "${path}".`);
   if (!ok) fail("The user did not allow overwriting that file. Use another name.");
+  // The answer was about the drawing that was open when the question came up.
+  if (store().loadSeq !== loadSeq) fail("Another drawing was opened while the user was being asked, so nothing was written. Look at it again first.");
 }
 
 interface PendingFile {
@@ -171,7 +177,9 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     else if (p.own) made.set(p.path, stamp);
     if (p.loads !== store().loadSeq) return { ok: true }; // another drawing was opened meanwhile
     if (p.what === "save") {
-      useDocumentStore.setState({ fileName: baseName(String(a.name ?? p.path)), filePath: null, savedTop: p.top });
+      // Saved over the file the user opened: File > Save keeps going there. Anywhere else, it asks.
+      const filePath = p.wasOpen ? store().filePath : null;
+      useDocumentStore.setState({ fileName: baseName(String(a.name ?? p.path)), filePath, savedTop: p.top });
       forgetFileHandle();
       current = { path: p.path, stamp, loads: p.loads };
       // Like File > Save: the autosaved copy is only needed for what is not on disk yet.

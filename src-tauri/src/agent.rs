@@ -79,7 +79,17 @@ fn no_console(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn no_console(_cmd: &mut Command) {}
 
-/// Last resort for a program that ignores the closed stdin.
+/// Puts the program in its own process group, so `kill` also reaches what it started.
+#[cfg(unix)]
+fn own_group(cmd: &mut Command) {
+  use std::os::unix::process::CommandExt;
+  cmd.process_group(0);
+}
+#[cfg(not(unix))]
+fn own_group(_cmd: &mut Command) {}
+
+/// Last resort for a program that ignores the closed stdin: ends it and everything it started.
+/// Anything left would hold its output open, and the panel would wait for it forever.
 fn kill(pid: u32) {
   #[cfg(windows)]
   let mut cmd = {
@@ -90,7 +100,7 @@ fn kill(pid: u32) {
   #[cfg(not(windows))]
   let mut cmd = {
     let mut c = Command::new("kill");
-    c.arg(pid.to_string());
+    c.args(["-KILL", "--", &format!("-{pid}")]);
     c
   };
   no_console(&mut cmd);
@@ -135,6 +145,7 @@ pub fn agent_start(
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
   no_console(&mut cmd);
+  own_group(&mut cmd);
   let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {}: {e}", cfg.command))?;
 
   let mut stdin = child.stdin.take().ok_or("no stdin")?;
@@ -203,6 +214,25 @@ mod tests {
     assert_eq!((c.command.as_str(), c.args.len(), c.env.len()), ("uv", 1, 0));
     assert!(parse_config("{\"command\": \" \"}").is_err());
     assert!(parse_config("{}").is_err());
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn kill_ends_a_stubborn_program_and_what_it_started() {
+    use std::io::Read;
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "trap '' TERM; (trap '' TERM; sleep 60) & echo up; sleep 60"]).stdout(Stdio::piped());
+    own_group(&mut cmd);
+    let mut child = cmd.spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let started = std::time::Instant::now();
+    kill(child.id());
+    // Ends only when every process holding the output is gone.
+    out.read_to_string(&mut line).unwrap();
+    child.wait().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(20));
   }
 
   #[test]

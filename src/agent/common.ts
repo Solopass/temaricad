@@ -114,6 +114,20 @@ export function editable(doc: CadDocument, ids: Id[]): Entity[] {
   return out;
 }
 
+/** What trim and extend meet when no cutters are named: what the user can see, like the Trim tool. */
+export function visibleOthers(doc: CadDocument, id: Id): Entity[] {
+  const shown = new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id));
+  return doc.entities.filter((e) => e.id !== id && e.kind !== "dimension" && !e.bufferOf && shown.has(e.layerId));
+}
+
+const usable = (v: unknown): boolean => (typeof v === "number" ? Math.abs(v) <= 1e12 : v && typeof v === "object" ? Object.values(v).every(usable) : true);
+
+/** Refuse a result with runaway numbers (scale 100, 200 times over): past the float range they save as null and the drawing is spoiled. */
+export function inRange(ents: Entity[]): Entity[] {
+  if (!ents.every(usable)) fail("That would make objects too big or too far away to draw. Nothing was changed.");
+  return ents;
+}
+
 export function bboxOf(ents: Entity[]) {
   const ctx = store().index.ctx;
   let box = null;

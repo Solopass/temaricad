@@ -26,6 +26,7 @@ import {
   findLayer,
   guardEditable,
   idsArg,
+  inRange,
   layerScaleOf,
   numArg,
   obj,
@@ -136,7 +137,8 @@ const handlers: Record<string, Handler> = {
     let T: Transform2D = scaleAbout(about, k);
     if (ang) T = multiply(rotateAbout(about, ang * DEG), T);
     if (dx || dy) T = multiply(translation(dx, dy), T);
-    store().commit(replacePatch(`${AGENT_LABEL}transform`, ents.map((e) => [e, transformEntity(e, T)]), { transform: T }));
+    const moved = inRange(ents.map((e) => transformEntity(e, T)));
+    store().commit(replacePatch(`${AGENT_LABEL}transform`, ents.map((e, i) => [e, moved[i]]), { transform: T }));
     return { changed: ents.length };
   },
 

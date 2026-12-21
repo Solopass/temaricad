@@ -29,6 +29,7 @@ import {
   findLayer,
   guardEditable,
   idsArg,
+  inRange,
   layerScaleOf,
   numArg,
   obj,
@@ -39,6 +40,7 @@ import {
   sizeWarnings,
   store,
   styleArgs,
+  visibleOthers,
   withStyle,
 } from "./common";
 
@@ -235,7 +237,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       all.push(...copyEntities(src, Tk));
       Tk = multiply(T!, Tk);
     }
-    store().commit(addPatch(doc, label(count > 1 ? "array" : "copy"), all));
+    store().commit(addPatch(doc, label(count > 1 ? "array" : "copy"), inRange(all)));
     return { added: all.map((e) => e.id) };
   },
 
@@ -302,7 +304,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     const { doc, index } = store();
     guardEditable(doc);
     const e = oneId(a, "id");
-    const cutters = a.cutters === undefined ? doc.entities.filter((x) => x.id !== e.id && !x.bufferOf) : idsArg({ ids: a.cutters }).map((i) => index.get(i) ?? fail(`No entity with id ${i}`));
+    const cutters = a.cutters === undefined ? visibleOthers(doc, e.id) : idsArg({ ids: a.cutters }).map((i) => index.get(i) ?? fail(`No entity with id ${i}`));
     const r = trimAt(e, pointArg(a, "pick")!, cutters, newId, index.ctx);
     return commitEdit("trim", r, "Nothing to trim there: the pick must be on a piece between two crossings (or an end)");
   },
@@ -312,7 +314,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     const { doc, index } = store();
     guardEditable(doc);
     const e = oneId(a, "id");
-    const bounds = a.boundaries === undefined ? doc.entities.filter((x) => x.id !== e.id && !x.bufferOf) : idsArg({ ids: a.boundaries }).map((i) => index.get(i) ?? fail(`No entity with id ${i}`));
+    const bounds = a.boundaries === undefined ? visibleOthers(doc, e.id) : idsArg({ ids: a.boundaries }).map((i) => index.get(i) ?? fail(`No entity with id ${i}`));
     const r = extendTo(e, pointArg(a, "pick")!, bounds, index.ctx);
     return commitEdit("extend", r, "That end doesn't reach any boundary");
   },
