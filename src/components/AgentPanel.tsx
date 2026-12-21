@@ -2,7 +2,7 @@
 // watch it think and work.
 import { memo, useEffect, useRef, useState } from "react";
 import { describeArgs, useAgentRun, type Entry } from "../agent/agentRun";
-import { useAgentBridge } from "../agent/bridgeClient";
+import { AgentStatusLine } from "./AgentBridgePanel";
 import { matchShortcut, shortcutText } from "../input/keymap";
 
 const HEIGHT_KEY = "temaricad.agentPanel.height";
@@ -49,8 +49,7 @@ const Line = memo(function Line({ e }: { e: Entry }) {
 });
 
 export function AgentPanel({ onClose }: { onClose(): void }) {
-  const { entries, phase, doing, turn, maxTurns, think, problem, canResume, auto, setThink, setAuto, send, stop, newChat, checkSetup } = useAgentRun();
-  const asking = useAgentBridge((s) => s.confirm !== null);
+  const { entries, phase, think, problem, canResume, auto, setThink, setAuto, send, stop, newChat, checkSetup } = useAgentRun();
   const [height, setHeight] = useState(savedHeight);
   const [draft, setDraft] = useState("");
   const log = useRef<HTMLDivElement>(null);
@@ -130,11 +129,7 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
       <div className="agent-grip" onPointerDown={drag} title="Drag to resize" />
       <div className="agent-bar">
         <b>Agent</b>
-        <span role="status" className="min-w-0 flex-1 truncate">
-          {busy && <span className="agent-dot" />}
-          {busy && (asking ? "waiting for you: Allow or Deny" : doing)}
-          {busy && turn > 0 && ` · step ${turn} of ${maxTurns}`}
-        </span>
+        <span className="flex min-w-0 flex-1 items-center">{busy && <AgentStatusLine />}</span>
         <label
           title={
             "The agent works without asking you: it can delete objects in this drawing, save over the file it is working on, and replace or delete files it made itself.\n" +

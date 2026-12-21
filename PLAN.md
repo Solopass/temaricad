@@ -252,6 +252,8 @@ Design:
 - [x] Sheets and layouts (`set_sheet`, `add_layout`, `edit_viewports`, 35 tools; `layout` on `export` and `view_drawing`): no delete
       tools (the agent undoes its own), locked viewports are refused and viewports must stay on the sheet. PDF export without `layout`
       now plots model space whichever tab is open. Not yet tried in the desktop app.
+- [x] 2026-12-21: live status (`src/agent/agentStatus.ts`): the badge and the panel say what the agent is doing and for how long,
+      list its latest steps, and say how a run ended when the panel is hidden. New optional event `status`
 - Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with
   required fields right after `kind` (a test guards it)
 

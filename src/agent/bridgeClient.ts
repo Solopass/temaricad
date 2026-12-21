@@ -9,11 +9,22 @@
 //   app → bridge  {type:"result", id, ok:true, result} | {type:"result", id, ok:false, error}
 //   bridge → app  {type:"cancel", id}   (the bridge gave up waiting: a pending Allow/Deny closes as Deny)
 import { create } from "zustand";
+import { describeStep } from "./agentStatus";
 import { AGENT_TOOLS, BRIDGE_PORT } from "./toolDefs";
 import { AgentToolError, runAgentTool } from "./tools";
 import { renderDrawingPng, renderLayoutPng } from "../state/fileCommands";
 
 export type BridgeStatus = "off" | "connecting" | "connected" | "waiting";
+
+/** One tool call, for the list under the badge. Holds words, not the arguments (files travel in those). */
+export interface AgentStep {
+  id: string;
+  text: string;
+  state: "running" | "ok" | "failed";
+  error: string;
+  at: number;
+  endedAt: number;
+}
 
 interface PendingConfirm {
   id: string;
@@ -26,6 +37,8 @@ interface BridgeState {
   status: BridgeStatus;
   /** Tool calls run since the bridge was turned on. */
   calls: number;
+  /** The latest of those calls, oldest first. */
+  steps: AgentStep[];
   confirm: PendingConfirm | null;
   /**
    * Set by the Agent panel during its own run, when the user ticked "Allow save & delete": the token of that
@@ -38,6 +51,7 @@ interface BridgeState {
   answer(ok: boolean): void;
 }
 
+const MAX_STEPS = 8;
 const KEY = "temaricad.agentBridge";
 /** Files travel base64 in messages: allow a 20 MB drawing plus overhead. */
 const MAX_MESSAGE = 64 * 1024 * 1024;
@@ -58,6 +72,7 @@ export const useAgentBridge = create<BridgeState>((set, get) => ({
   enabled: false,
   status: "off",
   calls: 0,
+  steps: [],
   confirm: null,
   unattendedRun: null,
   setEnabled(on) {
@@ -66,13 +81,13 @@ export const useAgentBridge = create<BridgeState>((set, get) => ({
     } catch {
       /* storage unavailable */
     }
-    set({ enabled: on });
+    set(on && !get().enabled ? { enabled: on, calls: 0, steps: [] } : { enabled: on });
     if (on) connect();
     else disconnect();
   },
   lend(on) {
     if (on === get().enabled || (!on && savedEnabled())) return;
-    set({ enabled: on });
+    set(on ? { enabled: on, calls: 0, steps: [] } : { enabled: on });
     if (on) connect();
     else disconnect();
   },
@@ -165,7 +180,13 @@ async function handleCall(sock: WebSocket, run: string | null, id: string, name:
   const reply = (body: object) => {
     if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "result", id, ...body }));
   };
-  useAgentBridge.setState((s) => ({ calls: s.calls + 1 }));
+  // Names starting with "_" are the bridge's own follow-ups, not something the agent did.
+  const shown = !name.startsWith("_");
+  const step: AgentStep = { id, text: shown ? describeStep(name, args) : "", state: "running", error: "", at: Date.now(), endedAt: 0 };
+  if (shown) useAgentBridge.setState((s) => ({ calls: s.calls + 1, steps: [...s.steps, step].slice(-MAX_STEPS) }));
+  // Compared by `at` too: ids start over when the agent restarts its bridge.
+  const end = (state: "ok" | "failed", error = "") =>
+    useAgentBridge.setState((s) => ({ steps: s.steps.map((x) => (x.id === id && x.at === step.at ? { ...x, state, error, endedAt: Date.now() } : x)) }));
   try {
     const result = await runAgentTool(name, args, {
       unattended: run !== null && run === useAgentBridge.getState().unattendedRun,
@@ -182,8 +203,11 @@ async function handleCall(sock: WebSocket, run: string | null, id: string, name:
         return r;
       },
     });
+    end("ok");
     reply({ ok: true, result });
   } catch (e) {
-    reply({ ok: false, error: e instanceof AgentToolError ? e.message : `Internal error: ${(e as Error)?.message ?? e}` });
+    const error = e instanceof AgentToolError ? e.message : `Internal error: ${(e as Error)?.message ?? e}`;
+    end("failed", error);
+    reply({ ok: false, error });
   }
 }

@@ -2,6 +2,7 @@
 // The desktop app starts the program (src-tauri/src/agent.rs) and passes its events on.
 import { create } from "zustand";
 import { isTauri } from "../io/platform";
+import { WAITING_FOR_MODEL, describeStep } from "./agentStatus";
 import { useAgentBridge } from "./bridgeClient";
 
 interface TextEntry {
@@ -31,9 +32,13 @@ export interface RunView {
   canResume: boolean;
   /** This run already reported how it ended. */
   ended: boolean;
+  /** The model has answered something in this run, so it is loaded. */
+  heard: boolean;
+  /** How the last run ended, for the badge. Empty before the first run and during one. */
+  outcome: string;
 }
 
-export const EMPTY_RUN: RunView = { entries: [], phase: "idle", doing: "", turn: 0, maxTurns: 0, canResume: false, ended: false };
+export const EMPTY_RUN: RunView = { entries: [], phase: "idle", doing: "", turn: 0, maxTurns: 0, canResume: false, ended: false, heard: false, outcome: "" };
 
 const MAX_ENTRIES = 600;
 let seq = 0;
@@ -66,17 +71,20 @@ export function applyEvent(v: RunView, raw: unknown): RunView {
   const phase = v.phase === "stopping" ? v.phase : "working";
   switch (ev.type) {
     case "start":
-      return { ...v, phase, doing: "waiting for the model", canResume: true };
+      return { ...v, phase, doing: WAITING_FOR_MODEL, canResume: true };
+    // Optional: the program can say what it is busy with before the model answers, e.g. "loading the model".
+    case "status":
+      return str("text").trim() ? { ...v, phase, doing: str("text").trim().slice(0, 120) } : v;
     case "turn":
-      return { ...v, phase, doing: "waiting for the model", turn: Number(ev.n) || 0, maxTurns: Number(ev.max) || 0 };
+      return { ...v, phase, doing: WAITING_FOR_MODEL, turn: Number(ev.n) || 0, maxTurns: Number(ev.max) || 0 };
     case "think":
-      return { ...stream(v, "think", str("text")), doing: "thinking" };
+      return { ...stream(v, "think", str("text")), doing: "thinking", heard: true };
     case "text":
-      return { ...stream(v, "text", str("text")), doing: "writing" };
+      return { ...stream(v, "text", str("text")), doing: "writing", heard: true };
     case "preparing":
-      return { ...v, doing: `preparing ${str("tool")}` };
+      return { ...v, doing: `getting ready: ${describeStep(str("tool"))}`, heard: true };
     case "call":
-      return { ...add(v, { kind: "step", call: str("id"), tool: str("tool"), args: str("args"), result: null, state: "running" }), doing: str("tool") };
+      return { ...add(v, { kind: "step", call: str("id"), tool: str("tool"), args: str("args"), result: null, state: "running" }), doing: describeStep(str("tool"), parsed(str("args"))), heard: true };
     case "result": {
       // Calls run one at a time, so at most one step is open.
       const i = v.entries.findIndex((e) => e.kind === "step" && e.state === "running" && e.call === str("id"));
@@ -96,12 +104,12 @@ export function applyEvent(v: RunView, raw: unknown): RunView {
       else if (text) next = add(v, { kind: "text", text });
       if (str("stopped") === "max_steps") next = add(next, { kind: "info", text: "It ran out of steps. Send another message to carry on." });
       if (str("stopped") === "length") next = add(next, { kind: "info", text: "Its answer was cut off. Send another message to carry on." });
-      return { ...closeSteps(next), ended: true };
+      return { ...closeSteps(next), ended: true, outcome: str("stopped") === "max_steps" ? "ran out of steps" : str("stopped") === "length" ? "answer was cut off" : "finished" };
     }
     case "stopped":
-      return { ...add(closeSteps(v), { kind: "info", text: "Stopped. What it drew is still there; Undo takes it back." }), ended: true };
+      return { ...add(closeSteps(v), { kind: "info", text: "Stopped. What it drew is still there; Undo takes it back." }), ended: true, outcome: "stopped" };
     case "error":
-      return { ...add(closeSteps(v), { kind: "error", text: str("text") || "The agent failed." }), ended: true };
+      return { ...add(closeSteps(v), { kind: "error", text: str("text") || "The agent failed." }), ended: true, outcome: "failed" };
     case "exit": {
       let next = closeSteps(v);
       if (!v.ended && v.phase === "stopping") next = add(next, { kind: "info", text: "Stopped." });
@@ -109,21 +117,39 @@ export function applyEvent(v: RunView, raw: unknown): RunView {
         const code = typeof ev.code === "number" ? ` (code ${ev.code})` : "";
         next = add(next, { kind: "error", text: `The agent program ended unexpectedly${code}.${str("log") ? `\n${str("log")}` : ""}` });
       }
-      return { ...next, phase: "idle", doing: "", turn: 0 };
+      return { ...next, phase: "idle", doing: "", turn: 0, outcome: v.outcome || (v.phase === "stopping" ? "stopped" : "failed") };
     }
     default:
       return v;
   }
 }
 
+function parsed(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+}
+
+/** When things happened, so the status line can say how long they take. */
+interface RunTimes {
+  startedAt: number;
+  /** When `doing` last changed. */
+  doingAt: number;
+  /** When the program last said anything. */
+  heardAt: number;
+}
+
+export function timed(v: RunView & RunTimes, ev: unknown, now: number): RunView & RunTimes {
+  const next = applyEvent(v, ev);
+  if (next === v) return v;
+  return { ...v, ...next, heardAt: now, doingAt: next.doing !== v.doing || next.turn !== v.turn ? now : v.doingAt };
+}
+
 /** A step in a few words: "5 shapes", a file name, or the start of the arguments. */
 export function describeArgs(args: string): string {
-  let a: unknown;
-  try {
-    a = JSON.parse(args);
-  } catch {
-    return "";
-  }
+  const a = parsed(args);
   if (!a || typeof a !== "object") return "";
   const parts = Object.entries(a).map(([k, v]) => {
     if (Array.isArray(v)) return `${v.length} ${v.length === 1 ? k.replace(/s$/, "") : k}`;
@@ -134,7 +160,7 @@ export function describeArgs(args: string): string {
   return s.length > 90 ? `${s.slice(0, 89)}…` : s;
 }
 
-interface AgentRunState extends RunView {
+interface AgentRunState extends RunView, RunTimes {
   think: boolean;
   /** Work without asking: see AgentHost.unattended. */
   auto: boolean;
@@ -148,6 +174,8 @@ interface AgentRunState extends RunView {
   send(prompt: string): Promise<void>;
   stop(): void;
   newChat(): void;
+  /** The user has seen how the last run ended. */
+  clearOutcome(): void;
 }
 
 const THINK_KEY = "temaricad.agentThink";
@@ -173,6 +201,9 @@ function remember(key: string, on: boolean) {
 
 export const useAgentRun = create<AgentRunState>((set, get) => ({
   ...EMPTY_RUN,
+  startedAt: 0,
+  doingAt: 0,
+  heardAt: 0,
   think: saved(THINK_KEY, true),
   auto: saved(AUTO_KEY, false),
   runToken: null,
@@ -194,10 +225,11 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     const text = prompt.trim();
     if (!text || get().phase !== "idle") return;
     // Taken at once, so a second Enter can't start a second run.
-    set((s) => ({ ...add(s, { kind: "you", text }), phase: "starting", doing: "starting", ended: false, turn: 0, runToken: crypto.randomUUID() }));
+    const now = Date.now();
+    set((s) => ({ ...add(s, { kind: "you", text }), phase: "starting", doing: "starting", ended: false, heard: false, outcome: "", turn: 0, startedAt: now, doingAt: now, heardAt: now, runToken: crypto.randomUUID() }));
     await get().checkSetup();
     const { problem } = get();
-    if (problem) return set((s) => ({ ...add(s, { kind: "error", text: problem }), phase: "idle", doing: "" }));
+    if (problem) return set((s) => ({ ...add(s, { kind: "error", text: problem }), phase: "idle", doing: "", outcome: "failed" }));
     // The agent draws over the bridge; afterwards the bridge is as the user had it.
     const finish = () => useAgentBridge.getState().lend(false);
     useAgentBridge.getState().lend(true);
@@ -211,13 +243,13 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
         return; // not an event: something the program printed
       }
       if ((ev as { type?: string } | null)?.type === "exit") finish();
-      set((s) => applyEvent(s, ev));
+      set((s) => timed(s, ev, Date.now()));
     };
     try {
       await invoke("agent_start", { prompt: text, think: get().think, resume: get().canResume, run: get().runToken, onEvent });
     } catch (e) {
       finish();
-      set((s) => ({ ...add(s, { kind: "error", text: String(e) }), phase: "idle", doing: "" }));
+      set((s) => ({ ...add(s, { kind: "error", text: String(e) }), phase: "idle", doing: "", outcome: "failed" }));
       return;
     }
     // Stop works from here on, also while the agent is still starting up.
@@ -225,12 +257,15 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
   },
   stop() {
     if (get().phase !== "working") return;
-    set({ phase: "stopping", doing: "stopping" });
+    set({ phase: "stopping", doing: "stopping", doingAt: Date.now() });
     useAgentBridge.getState().answer(false); // an open Allow/Deny question is answered by stopping
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("agent_stop"));
   },
   newChat() {
     if (get().phase === "idle") set(EMPTY_RUN);
+  },
+  clearOutcome() {
+    if (get().outcome) set({ outcome: "" });
   },
 }));
 

@@ -171,6 +171,9 @@ button:focus-visible,
   background: #1a9c3a;
   animation: agent-pulse 1s ease-in-out infinite alternate;
 }
+.agent-dot.still {
+  animation: none;
+}
 @keyframes agent-pulse {
   to {
     opacity: 0.25;
