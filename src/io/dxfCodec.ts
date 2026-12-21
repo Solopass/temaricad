@@ -963,12 +963,13 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
       const a1 = ((vals.get(51) ?? 0) * Math.PI) / 180;
       const ccw = (vals.get(73) ?? 1) !== 0;
       if (![cx, cy, r, a0, a1].every(Number.isFinite) || !(r > 0)) continue;
-      let sweep = (((ccw ? a1 - a0 : a0 - a1) % TAU) + TAU) % TAU;
+      let sweep = (((a1 - a0) % TAU) + TAU) % TAU;
       if (sweep <= 1e-12) sweep = TAU;
-      const delta = ccw ? sweep : -sweep;
+      // A clockwise edge stores its angles mirrored: 0 to 90 runs from 0 down to -90 degrees.
+      const dir = ccw ? 1 : -1;
       const steps = 12;
       for (let s = 0; s < steps; s++) {
-        const a = a0 + (delta * s) / steps;
+        const a = dir * (a0 + (sweep * s) / steps);
         pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
       }
     } else if (type === 3) {
@@ -979,12 +980,12 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
       const t1 = ((vals.get(51) ?? 360) * Math.PI) / 180;
       const ccw = (vals.get(73) ?? 1) !== 0;
       if (![cx, cy, mx, my, ratio, t0, t1].every(Number.isFinite)) continue;
-      let sweep = (((ccw ? t1 - t0 : t0 - t1) % TAU) + TAU) % TAU;
+      let sweep = (((t1 - t0) % TAU) + TAU) % TAU;
       if (sweep <= 1e-12) sweep = TAU;
-      const delta = ccw ? sweep : -sweep;
+      const dir = ccw ? 1 : -1; // clockwise angles are mirrored, as for arcs
       const steps = Math.max(8, Math.ceil((sweep / TAU) * 48));
       for (let s = 0; s < steps; s++) {
-        const t = t0 + (delta * s) / steps;
+        const t = dir * (t0 + (sweep * s) / steps);
         pts.push({ x: cx + Math.cos(t) * mx - Math.sin(t) * ratio * my, y: cy + Math.cos(t) * my + Math.sin(t) * ratio * mx });
       }
     } else if (type === 4) {
