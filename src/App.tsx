@@ -131,7 +131,7 @@ export default function App() {
       <CoordinatesHUD keysOpen={keysOpen} onToggleKeys={() => updateKeys((v) => !v)} />
       <ContextMenu />
       <AppDialogs />
-      <AgentBridgePanel />
+      <AgentBridgePanel panelOpen={agentOpen} />
     </div>
   );
 }

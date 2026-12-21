@@ -189,11 +189,18 @@ The app doesn't include an agent: it starts the one you name in `agent.json`, in
 
 `{"command": "path/to/program", "args": ["..."], "env": {}}`
 
-The program gets one line of JSON on its input (`prompt`, `think`, `resume`), prints one JSON event per line, and stops when its input closes. The event list is in `src/agent/agentRun.ts`. The web version can't start programs, so there the panel only shows a note.
+The program gets one line of JSON on its input (`prompt`, `think`, `resume`), prints one JSON event per line, and stops when its input closes. The event list is in `src/agent/agentRun.ts`; `{"type": "status", "text": "loading the model"}` sets the status line. The web version can't start programs, so there the panel only shows a note.
 
 ### Using another agent program
 1. Start the bridge from a terminal in the project folder: `bun bridge/temaricad-mcp.ts`. It is an MCP server, so an MCP client (a local agent loop, or an AI coding tool) usually starts it for you.
-2. In TemariCad choose **Window > Agent Bridge**. A badge in the top-right corner shows **Agent connected** while it is linked; click the badge to turn it off.
+2. In TemariCad choose **Window > Agent Bridge**. The badge in the top-right corner says when it is linked; click it and choose **Turn Off Bridge** to turn it off.
+
+### Following along
+While an agent works, the badge in the top-right corner says what it is doing and for how long, also when the Agent panel is hidden: waiting for the model, thinking, drawing 5 shapes. Click it for the latest steps, what went wrong with a failed one, and **Stop**.
+
+- The first answer can take a while when a local model still has to load. After a few seconds the badge says so.
+- If you hid the panel, the badge stays after the run to say how it ended.
+- An agent started outside TemariCad is only heard when it does something in the drawing, so the badge shows its last step and how long ago that was.
 
 ### Safety
 - It is off until you turn it on, and it only talks to a bridge on this computer (`127.0.0.1`, port 5190).
