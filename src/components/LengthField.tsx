@@ -32,6 +32,8 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
     }
     try {
       let v = kind === "length" ? parseLength(text, units) : kind === "angle" ? (parseAngle(text) * 180) / Math.PI : kind === "number" ? parseNumber(text) : Math.round(parseNumber(text));
+      // A huge angle passes the parser and overflows when it is converted.
+      if (!Number.isFinite(v)) throw new Error("Invalid number");
       if (min !== undefined) v = Math.max(min, v);
       if (max !== undefined) v = Math.min(max, v);
       setBad(false);

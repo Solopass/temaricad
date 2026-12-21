@@ -95,7 +95,7 @@ export function InlineTextOverlay() {
         if (e.key === "Escape") {
           e.preventDefault();
           finish(false, seq);
-        } else if (e.key === "Enter" && !e.shiftKey) {
+        } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault();
           finish(true, seq);
         }
