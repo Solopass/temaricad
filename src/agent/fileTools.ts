@@ -4,6 +4,7 @@
 // return. Paths never reach the browser's own file APIs.
 import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
+import { titleBlockLocal } from "../state/titleBlock";
 import { exportSvg } from "../io/svgExporter";
 import { PAPER_SIZES } from "../io/plot";
 import { clearRecovery } from "../io/recovery";
@@ -218,13 +219,13 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (!s.doc.entities.some((e) => e.kind !== "guide")) fail("The drawing is empty: nothing to export");
     const layout = a.layout === undefined ? null : layoutArg(s.doc, a.layout);
     if (layout) {
-      if (format === "dxf") fail("'layout' is not for dxf, which holds model space only");
+      if (format === "dxf") fail("'layout' is not for dxf, which always holds the drawing and every sheet");
       for (const k of ["paper", "landscape", "fit", "scale"]) if (a[k] !== undefined) fail(`'${k}' can't be used with 'layout': the sheet decides it (see set_sheet)`);
     }
     if (format !== "pdf") for (const k of ["paper", "landscape", "fit"]) if (a[k] !== undefined) fail(`'${k}' is only for pdf`);
     let data: Uint8Array;
     let extra: Record<string, unknown> = {};
-    if (format === "dxf") data = utf8(exportDxf(s.doc, s.index.ctx ?? {}));
+    if (format === "dxf") data = utf8(exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => titleBlockLocal(s.doc, l) }));
     else if (format === "png") {
       if (a.scale !== undefined) fail("'scale' is not used for png");
       if (!host.renderPng) return fail("This app window can't render pictures");
