@@ -11,11 +11,19 @@ import { pdfBytes } from "../io/pdfWriter";
 import { displayList, forgetFileHandle, previewPdf } from "../state/fileCommands";
 import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocumentStore";
 import type { Patch } from "../state/ops";
-import { type Args, type Handler, fail, numArg, obj, onlyKeys, round, sizeWarnings, store } from "./common";
+import { type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, sizeWarnings, store, viewportInfo } from "./common";
+import { execute } from "../api/commands";
+import { storeSession } from "../state/storeSession";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
 
 const MAX_OPEN_BYTES = 20 * 1024 * 1024;
+
+/** A paper layout as PDF or SVG, from the `tcad` export command. */
+function exportLayout(format: "pdf" | "svg", layout: string) {
+  const r = execute(storeSession, `export.${format}`, { layout });
+  return r.ok ? (r.data as { base64?: string; content?: string; pages?: number }) : fail(r.error.message);
+}
 
 export function toBase64(bytes: Uint8Array): string {
   let bin = "";
@@ -202,43 +210,58 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   },
 
   async export(a, host) {
-    onlyKeys(a, ["path", "format", "paper", "landscape", "fit", "scale", "_overwrite", "_full", "_stamp"], "export");
+    onlyKeys(a, ["path", "format", "paper", "landscape", "fit", "scale", "layout", "_overwrite", "_full", "_stamp"], "export");
     const format = a.format;
     if (!["dxf", "svg", "png", "pdf"].includes(format as string)) fail("'format' must be dxf, svg, png or pdf");
     const path = pathArg(a, [format as string]);
     const s = store();
     if (!s.doc.entities.some((e) => e.kind !== "guide")) fail("The drawing is empty: nothing to export");
+    const layout = a.layout === undefined ? null : layoutArg(s.doc, a.layout);
+    if (layout) {
+      if (format === "dxf") fail("'layout' is not for dxf, which holds model space only");
+      for (const k of ["paper", "landscape", "fit", "scale"]) if (a[k] !== undefined) fail(`'${k}' can't be used with 'layout': the sheet decides it (see set_sheet)`);
+    }
     if (format !== "pdf") for (const k of ["paper", "landscape", "fit"]) if (a[k] !== undefined) fail(`'${k}' is only for pdf`);
     let data: Uint8Array;
     let extra: Record<string, unknown> = {};
     if (format === "dxf") data = utf8(exportDxf(s.doc, s.index.ctx ?? {}));
-    else if (format === "svg") {
-      const scale = numArg(a, "scale", { pos: true, def: 1 });
-      data = utf8(exportSvg(displayList(scale), { scale }));
-    } else if (format === "png") {
+    else if (format === "png") {
       if (a.scale !== undefined) fail("'scale' is not used for png");
       if (!host.renderPng) return fail("This app window can't render pictures");
-      const r = await host.renderPng(3200);
+      const r = await host.renderPng(3200, ...(layout ? [layout] : []));
       data = r.png;
+    } else if (layout) {
+      const r = exportLayout(format as "pdf" | "svg", layout.id);
+      data = format === "svg" ? utf8(r.content!) : fromBase64(r.base64!);
+      if (format === "pdf") extra = { pages: r.pages };
+    } else if (format === "svg") {
+      const scale = numArg(a, "scale", { pos: true, def: 1 });
+      data = utf8(exportSvg(displayList(scale), { scale }));
     } else {
       const paper = PAPER_SIZES.find((p) => p.id === (a.paper ?? "letter"));
       if (!paper) return fail(`'paper' must be one of ${PAPER_SIZES.map((p) => p.id).join(", ")}`);
       if (a.landscape !== undefined && typeof a.landscape !== "boolean") fail("'landscape' must be true or false");
       if (a.fit !== undefined && typeof a.fit !== "boolean") fail("'fit' must be true or false");
       const fit = a.scale === undefined ? a.fit !== false : a.fit === true;
-      const r = previewPdf({ paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) });
+      const r = previewPdf({ paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) }, null);
       data = pdfBytes(r.pdf);
       extra = { pages: r.pages, scale: `1:${round(r.scale)}` };
     }
     await okToOverwrite(a, host, path);
-    return { exported: path, format, bytes: data.length, ...extra, ...sizeWarnings(), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
+    return { exported: path, format, ...(layout ? { layout: layout.name } : {}), bytes: data.length, ...extra, ...sizeWarnings(), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
   },
 
   async view_drawing(a, host) {
-    onlyKeys(a, ["maxSize"], "view_drawing");
+    onlyKeys(a, ["maxSize", "layout"], "view_drawing");
     const max = Math.floor(numArg(a, "maxSize", { def: 1024 }));
     if (max < 256 || max > 1600) fail("'maxSize' must be 256 to 1600");
+    const layout = a.layout === undefined ? null : layoutArg(store().doc, a.layout);
     if (!host.renderPng) return fail("This app window can't render pictures");
+    if (layout) {
+      const { png } = await host.renderPng(max, layout);
+      const { doc } = store();
+      return { layout: layout.name, sheet: sheetInfo(doc), viewports: layout.viewports.map((v) => viewportInfo(doc, v)), __image: { base64: toBase64(png), mimeType: "image/png" } };
+    }
     const r = await host.renderPng(max);
     const b = r.bbox;
     return {

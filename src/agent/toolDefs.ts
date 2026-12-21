@@ -36,6 +36,24 @@ const PEN: [string, unknown][] = [["color", { type: "string", description: "#rrg
 // Models write fill, then its colour. A field can only follow ones listed before it (see add_shapes), so fill goes first.
 const FILL: [string, unknown][] = [["fill", { type: "string", enum: FILLS }]];
 
+const PAPERS = ["letter", "legal", "tabloid", "ansiC", "ansiD", "a4", "a3", "a2", "a1"];
+const layoutRef = { type: "string", description: "Layout name or id (see get_drawing_info)." };
+const VIEW = {
+  x: { type: "number", description: "Left edge on the sheet, paper mm." },
+  y: { type: "number", description: "Bottom edge on the sheet, paper mm." },
+  w: { ...positive, description: "Width, paper mm." },
+  h: { ...positive, description: "Height, paper mm." },
+  center: { ...point, description: "Model point shown in the middle, model mm." },
+  scale: { ...positive, description: "Model mm per paper mm, e.g. 50 for 1:50." },
+  layers: {
+    type: "array",
+    minItems: 1,
+    maxItems: 100,
+    description: "Hide or recolour a layer in this viewport only; reset removes that.",
+    items: obj({ layer: { type: "string" }, hidden: { type: "boolean" }, color: { type: "string", description: "#rrggbb" }, reset: { type: "boolean" } }, ["layer"]),
+  },
+};
+
 /** A shape item for add_shapes: `kind` first, then required fields, then optional ones. */
 function shape(kind: string, required: [string, unknown][], optional: [string, unknown][] = []) {
   return {
@@ -67,7 +85,7 @@ const UNITS = "All coordinates and lengths are millimetres; x grows right, y gro
 export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "get_drawing_info",
-    description: "Overview of the open TemariCAD drawing: layers (id, name, visible, locked, scale), active layer, default text height (mm), entity count by kind, bounding box (mm) and selected ids.",
+    description: "Overview of the open TemariCAD drawing: layers (id, name, visible, locked, scale), active layer, default text height (mm), entity count by kind, bounding box (mm), selected ids, the paper sheet, title block and paper layouts with their viewports.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -268,6 +286,34 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "set_sheet",
+    description:
+      "Set the paper size, orientation and title block used by every layout and PDF export. Lengths are paper mm. Set the sheet before adding layouts: changing the paper does not resize viewports. titleBlock: only the fields you give change; scale is the words shown, e.g. 1:50 (blank shows the active layer's scale).",
+    inputSchema: obj(
+      {
+        paper: { type: "string", enum: PAPERS },
+        landscape: { type: "boolean" },
+        titleBlock: obj({ title: { type: "string" }, drawnBy: { type: "string" }, date: { type: "string" }, scale: { type: "string" }, sheetNo: { type: "string" } }, []),
+      },
+      [],
+    ),
+  },
+  {
+    name: "add_layout",
+    description:
+      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50 (default: the active layer's). center is the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the active layer's scale unless set_sheet gives titleBlock.scale.",
+    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, scale: positive, center: point }, []),
+  },
+  {
+    name: "edit_viewports",
+    description:
+      "Add or change the viewports (windows on the drawing) of one layout, all in one call. x, y, w, h are paper mm from the sheet's lower left corner and must stay on the sheet; the title block takes the bottom 36 mm. center is model mm. New: x, y, w, h, center, scale. Change one: its id plus what changes. Locked viewports can't be changed.",
+    inputSchema: obj(
+      { layout: layoutRef, viewports: { type: "array", minItems: 1, maxItems: 20, items: { anyOf: [obj(VIEW, ["x", "y", "w", "h", "center", "scale"]), obj({ id: { type: "string", description: "Viewport id." }, ...VIEW }, ["id"])] } } },
+      ["layout", "viewports"],
+    ),
+  },
+  {
     name: "insert_symbols",
     description:
       "Place one or more symbols in a single call: door-single, door-double, window, north, section, or a library symbol id. " +
@@ -294,8 +340,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "view_drawing",
-    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm). Use it to check the result before saving or exporting.",
-    inputSchema: obj({ maxSize: { type: "integer", minimum: 256, maximum: 1600, description: "Longest side in pixels (default 1024)." } }, []),
+    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm), or with layout, of that paper sheet and its viewports. Use it to check the result before saving or exporting.",
+    inputSchema: obj({ maxSize: { type: "integer", minimum: 256, maximum: 1600, description: "Longest side in pixels (default 1024)." }, layout: layoutRef }, []),
     image: true,
   },
   {
@@ -321,15 +367,16 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "export",
     description:
       "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, a4, a3, a2, a1; default letter), landscape (default true), " +
-      "and either fit (default true: fit one sheet) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). Overwriting may ask the user first.",
+      "and either fit (default true: fit one sheet) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). Without layout these show model space. layout (pdf, svg or png) exports that paper sheet instead; the sheet decides size and scale, so give no paper, landscape, fit or scale. Overwriting may ask the user first.",
     inputSchema: obj(
       {
         path: relPath(".pdf"),
         format: { type: "string", enum: ["dxf", "svg", "png", "pdf"] },
-        paper: { type: "string", enum: ["letter", "legal", "tabloid", "ansiC", "ansiD", "a4", "a3", "a2", "a1"] },
+        paper: { type: "string", enum: PAPERS },
         landscape: { type: "boolean" },
         fit: { type: "boolean" },
         scale: { type: "number", exclusiveMinimum: 0 },
+        layout: layoutRef,
       },
       ["path", "format"],
     ),

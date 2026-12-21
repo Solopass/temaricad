@@ -1,8 +1,10 @@
 // Shared helpers for the Agent Bridge tools: argument checks, lookups, summaries.
-import type { CadDocument, Entity, Id, Layer } from "../kernel/types";
+import type { CadDocument, Entity, Id, Layer, Layout, PaperViewport } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { canSelect } from "../state/selection";
+import { PAPER_SIZES } from "../io/plot";
+import { normalizeSheet, paperMm } from "../state/sheetModel";
 import { editingSymbol } from "../state/symbolEditOps";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -11,7 +13,8 @@ import { AGENT_LABEL, DASHES, FILLS } from "./toolDefs";
 
 export interface AgentHost {
   /** PNG of the drawing, longest side at most maxPx (needs a canvas: the app provides it). */
-  renderPng?(maxPx: number): Promise<{ png: Uint8Array; bbox: { minX: number; minY: number; maxX: number; maxY: number } | null }>;
+  /** With `layout`, the picture is that paper sheet and there is no model bbox. */
+  renderPng?(maxPx: number, layout?: Layout): Promise<{ png: Uint8Array; bbox: { minX: number; minY: number; maxX: number; maxY: number } | null }>;
   /** Ask the user to allow a destructive action. */
   confirm(message: string): Promise<boolean>;
   /**
@@ -90,6 +93,23 @@ export const defaultTextPaperMm = () => useToolStore.getState().settings.textHei
 
 export function findLayer(doc: CadDocument, ref: string): Layer | undefined {
   return doc.layers.find((l) => l.id === ref) ?? doc.layers.find((l) => l.name.toLowerCase() === ref.toLowerCase());
+}
+
+export function layoutArg(doc: CadDocument, ref: unknown): Layout {
+  const all = doc.layouts ?? [];
+  const l = all.find((x) => x.id === ref) ?? all.find((x) => x.name === ref);
+  return l ?? fail(`No layout ${JSON.stringify(ref)}. ${all.length ? `The layouts are: ${all.map((x) => x.name).join(", ")}.` : "There are no layouts; make one with add_layout."}`);
+}
+
+export function sheetInfo(doc: CadDocument) {
+  const sheet = normalizeSheet(doc.sheet);
+  const { w, h } = paperMm(sheet);
+  return { paper: PAPER_SIZES.find((p) => p.id === sheet.paperId)!.id, landscape: sheet.landscape, width: round(w), height: round(h) };
+}
+
+export function viewportInfo(doc: CadDocument, v: PaperViewport) {
+  const layers = Object.entries(v.layerOverrides ?? {}).map(([id, o]) => ({ layer: doc.layers.find((l) => l.id === id)?.name ?? id, ...(o.frozen ? { hidden: true } : {}), ...(o.color ? { color: o.color } : {}) }));
+  return { id: v.id, x: round(v.x), y: round(v.y), w: round(v.w), h: round(v.h), center: { x: round(v.cx), y: round(v.cy) }, scale: +v.scale.toFixed(6), ...(v.locked ? { locked: true } : {}), ...(layers.length ? { layers } : {}) };
 }
 
 /** Refuse to draw on a layer the user closed. */
@@ -177,9 +197,16 @@ export function withStyle(e: Entity, c: StyleChange, skipped: Id[]): Entity {
 
 // ---------------------------------------------------------------- size check
 
+/** The usual scales for a drawing `size` model mm across, smallest first. */
+export function scaleList(size: number, imperial: boolean): number[] {
+  return imperial && size > 3000 ? [12, 24, 48, 96, 192, 384] : [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+}
+
+export const isImperial = (doc: CadDocument) => ["architectural", "engineering", "feet", "inches"].includes(doc.units);
+
 /** A usual scale that puts `size` model mm on a sheet. */
 function usualScale(size: number, imperial: boolean): number {
-  const list = imperial && size > 3000 ? [12, 24, 48, 96, 192, 384] : [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+  const list = scaleList(size, imperial);
   return list.find((s) => size / s <= 250) ?? list[list.length - 1];
 }
 
@@ -194,7 +221,7 @@ export function sizeWarnings(): { warnings?: string[] } {
   const size = box ? Math.max(box.maxX - box.minX, box.maxY - box.minY) : 0;
   if (!(size > 0)) return {};
   const out: string[] = [];
-  const want = usualScale(size, ["architectural", "engineering", "feet", "inches"].includes(doc.units));
+  const want = usualScale(size, isImperial(doc));
   const dimH = (STANDARDS[doc.standard] ?? STANDARDS.ANSI).textHeight;
   // Locked layers can't be fixed by the agent. Layers at different scales are the user's choice:
   // one scale for all would spoil that, so there is nothing to suggest.

@@ -8,6 +8,7 @@ import { rotateAbout, scaleAbout, transformEntity } from "../kernel/edit";
 import { entityBBox } from "../kernel/prims";
 import { addPatch, removePatch, replacePatch } from "../state/ops";
 import { editingSymbol } from "../state/symbolEditOps";
+import { titleBlockOf } from "../state/titleBlock";
 import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import type { Shape } from "../tools/defs";
@@ -38,7 +39,7 @@ import {
   DEG,
   sizeWarnings,
   styleArgs,
-  withStyle, ownObjects } from "./common";
+  withStyle, ownObjects, sheetInfo, viewportInfo } from "./common";
 import { CAD_HANDLERS } from "./cadTools";
 import { COMMAND_HANDLERS } from "./commands";
 import { FILE_HANDLERS, toBase64 } from "./fileTools";
@@ -64,6 +65,9 @@ const handlers: Record<string, Handler> = {
       defaultTextHeightMm: round(defaultTextPaperMm() * layerScaleOf(doc, doc.activeLayerId)),
       entityCount: doc.entities.length,
       byKind,
+      sheet: sheetInfo(doc),
+      titleBlock: titleBlockOf(doc),
+      layouts: (doc.layouts ?? []).map((l) => ({ id: l.id, name: l.name, viewports: l.viewports.map((v) => viewportInfo(doc, v)) })),
       bbox: box ? { minX: round(box.minX), minY: round(box.minY), maxX: round(box.maxX), maxY: round(box.maxY) } : null,
       selection: [...selection],
       editingSymbol: !!editingSymbol(doc),

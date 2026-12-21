@@ -11,7 +11,7 @@
 import { create } from "zustand";
 import { AGENT_TOOLS, BRIDGE_PORT } from "./toolDefs";
 import { AgentToolError, runAgentTool } from "./tools";
-import { renderDrawingPng } from "../state/fileCommands";
+import { renderDrawingPng, renderLayoutPng } from "../state/fileCommands";
 
 export type BridgeStatus = "off" | "connecting" | "connected" | "waiting";
 
@@ -176,8 +176,8 @@ async function handleCall(sock: WebSocket, run: string | null, id: string, name:
           useAgentBridge.setState({ confirm: { id, message, resolve } });
         }),
       zoomFit: () => window.dispatchEvent(new Event("temaricad:fit")),
-      renderPng: async (maxPx) => {
-        const r = await renderDrawingPng(maxPx);
+      renderPng: async (maxPx, layout) => {
+        const r = layout ? await renderLayoutPng(layout, maxPx).then((png) => png && { png, bbox: null }) : await renderDrawingPng(maxPx);
         if (!r) throw new Error("could not render the drawing");
         return r;
       },

@@ -5,6 +5,7 @@ import { AGENT_TOOLS, WALL_STYLE_IDS } from "../src/agent/toolDefs";
 import { ownObjects } from "../src/agent/common";
 import { WALL_STYLES } from "../src/kernel/wallStyles";
 import { enterSymbolEdit } from "../src/state/symbolEdit";
+import { useLayoutStore } from "../src/state/layouts";
 import { UNDO_LIMIT } from "../src/api/session";
 
 const store = () => useDocumentStore.getState();
@@ -140,5 +141,129 @@ describe("set_wall_style", () => {
     expect(WALL_STYLE_IDS).toEqual(WALL_STYLES.map((s) => s.id));
     const text = AGENT_TOOLS.find((t) => t.name === "set_wall_style")!.description;
     for (const s of WALL_STYLES) expect(text).toContain(`${s.id} ${s.layers.reduce((t, l) => t + l.thickness, 0)}`);
+  });
+});
+
+const layouts = () => store().doc.layouts ?? [];
+const sheetA = async (name = "A", scale = 50) => run("add_layout", { name, scale });
+
+describe("set_sheet", () => {
+  test("sets paper and title block in one step, keeps other fields, and one undo takes it back", async () => {
+    await run("set_sheet", { titleBlock: { drawnBy: "JC" } });
+    const before = steps();
+    const r = await run("set_sheet", { paper: "a3", landscape: true, titleBlock: { title: "Flat" } });
+    expect(r).toEqual({ sheet: { paper: "a3", landscape: true, width: 420, height: 297 }, titleBlock: { title: "Flat", drawnBy: "JC", date: "", scale: "", sheetNo: "1" } });
+    expect(steps()).toBe(before + 1);
+    expect((await run("get_drawing_info")).sheet.paper).toBe("a3");
+    await run("undo");
+    expect(store().doc.titleBlock?.title).toBe("");
+    expect((await run("get_drawing_info")).sheet.paper).toBe("letter");
+  });
+
+  test("warns about viewports that no longer fit, locked ones included, and only then", async () => {
+    const { viewport } = await sheetA();
+    expect((await run("set_sheet", { paper: "a3" })).warnings).toBeUndefined();
+    await run("edit_viewports", { layout: "A", viewports: [{ id: viewport.id, x: 10, y: 40, w: 390, h: 240 }] });
+    const r = await run("set_sheet", { paper: "a4" });
+    expect(r.warnings).toEqual([expect.stringMatching(/Layout "A" .*a4 sheet \(297 x 210 mm\)/)]);
+    expect((await run("set_sheet", { titleBlock: { title: "x" } })).warnings).toBeUndefined();
+    const [l] = layouts();
+    store().commit({ label: "lock", ops: [{ op: "docProps", before: { layouts: layouts() }, after: { layouts: [{ ...l, viewports: [{ ...l.viewports[0], locked: true }] }] } }] });
+    expect((await run("set_sheet", { paper: "letter" })).warnings[0]).toContain("locked");
+  });
+
+  test("refuses nothing to do, bad values and a symbol being edited", async () => {
+    await expect(run("set_sheet", {})).rejects.toThrow(/Give paper/);
+    await expect(run("set_sheet", { titleBlock: {} })).rejects.toThrow(/at least one/);
+    await expect(run("set_sheet", { paper: "a0" })).rejects.toThrow(/must be one of/);
+    await expect(run("set_sheet", { paper: "a3", landscape: "yes" })).rejects.toThrow(/landscape/);
+    expect(store().doc.sheet?.paperId ?? "letter").toBe("letter");
+    await editSymbol();
+    await expect(run("set_sheet", { paper: "a3" })).rejects.toThrow(/editing a symbol/);
+  });
+});
+
+describe("add_layout", () => {
+  test("adds one undo step without switching tabs, and undo removes it", async () => {
+    const before = steps();
+    const r = await run("add_layout", { name: "Plan", scale: 50, center: { x: 4000, y: 1500 } });
+    expect(r).toMatchObject({ name: "Plan", viewport: { x: 10, y: 36, center: { x: 4000, y: 1500 }, scale: 50 } });
+    expect(r.warnings).toBeUndefined();
+    expect(steps()).toBe(before + 1);
+    expect(useLayoutStore.getState().activeId).toBeNull();
+    expect((await run("get_drawing_info")).layouts).toEqual([{ id: r.layout, name: "Plan", viewports: [r.viewport] }]);
+    await run("undo");
+    expect(layouts()).toEqual([]);
+  });
+
+  test("warns when the drawing doesn't fit, naming the smallest usual scale that does", async () => {
+    const r = await run("add_layout", { scale: 20 });
+    // 8.1 x 3.1 m on a letter viewport 259.4 x 169.9 mm, in feet and inches: 1:48 is the first usual scale that fits.
+    expect(r.warnings).toEqual([expect.stringMatching(/8100 x 3100 mm.*1:48 is the smallest usual scale/)]);
+    expect((await run("add_layout", { scale: 48 })).warnings).toBeUndefined();
+    store().setUnits("mm");
+    expect((await run("add_layout", { scale: 20 })).warnings).toEqual([expect.stringMatching(/1:50 is the smallest usual scale/)]);
+  });
+
+  test("refuses a used name and a symbol being edited", async () => {
+    await sheetA();
+    await expect(sheetA()).rejects.toThrow(/already exists/);
+    await editSymbol();
+    await expect(sheetA("B")).rejects.toThrow(/editing a symbol/);
+    expect(layouts().length).toBe(1);
+  });
+});
+
+describe("edit_viewports", () => {
+  let first = "";
+  beforeEach(async () => {
+    first = (await sheetA()).viewport.id;
+  });
+  const detail = { x: 200, y: 40, w: 60, h: 50, center: { x: 1000, y: 1000 }, scale: 20 };
+  const edit = (viewports: unknown[], layout = "A") => run("edit_viewports", { layout, viewports });
+
+  test("adds and changes in one undo step", async () => {
+    const before = steps();
+    const r = await edit([{ id: first, w: 180 }, detail]);
+    expect(r.viewports.map((v: any) => [v.w, v.scale])).toEqual([[180, 50], [60, 20]]);
+    expect(steps()).toBe(before + 1);
+    await run("undo");
+    expect(layouts()[0].viewports.map((v) => Math.round(v.w * 10) / 10)).toEqual([259.4]);
+  });
+
+  test("hides a layer in one viewport only", async () => {
+    const layer = store().doc.layers[0];
+    const r = await edit([{ ...detail, layers: [{ layer: layer.name, hidden: true, color: "#cc0000" }] }]);
+    expect(r.viewports[0].layers).toEqual([{ layer: layer.name, hidden: true, color: "#cc0000" }]);
+    expect(layouts()[0].viewports[0].layerOverrides).toBeUndefined();
+    expect(store().doc.layers[0]).toBe(layer);
+    await edit([{ id: r.viewports[0].id, layers: [{ layer: layer.id, reset: true }] }]);
+    expect(layouts()[0].viewports[1].layerOverrides).toBeUndefined();
+  });
+
+  test("a failing second item changes nothing", async () => {
+    const { doc, undoStack } = store();
+    await expect(edit([detail, { ...detail, x: 5000 }])).rejects.toThrow(/viewports\[1\]: .*edge of the sheet, which is 279.4 x 215.9 mm.*nothing in this call was done/);
+    await expect(edit([detail, { ...detail, layers: [{ layer: "nope", hidden: true }] }])).rejects.toThrow(/viewports\[1\]: layers\[0\]: No layer named "nope"/);
+    expect(store().doc).toBe(doc);
+    expect(store().undoStack).toEqual(undoStack);
+  });
+
+  test("allows the paper edge with rounding, and refuses past it", async () => {
+    await edit([{ id: first, x: 0, y: 0, w: 279.4, h: 215.9 }]);
+    await expect(edit([{ id: first, x: 0.01 }])).rejects.toThrow(/edge of the sheet/);
+    await expect(edit([{ id: first, x: -1 }])).rejects.toThrow(/edge of the sheet/);
+  });
+
+  test("refuses a locked viewport, unknown names and a symbol being edited", async () => {
+    await expect(edit([detail], "Z")).rejects.toThrow(/No layout "Z". The layouts are: A\./);
+    await expect(edit([{ id: "nope", scale: 10 }])).rejects.toThrow(/No viewport "nope"/);
+    await expect(edit([{ id: first }])).rejects.toThrow(/to change/);
+    const [l] = layouts();
+    store().commit({ label: "lock", ops: [{ op: "docProps", before: { layouts: layouts() }, after: { layouts: [{ ...l, viewports: [{ ...l.viewports[0], locked: true }] }] } }] });
+    for (const change of [{ scale: 10 }, { center: { x: 0, y: 0 } }, { layers: [{ layer: store().doc.layers[0].name, hidden: true }] }])
+      await expect(edit([{ id: first, ...change }])).rejects.toThrow(/is locked/);
+    await editSymbol();
+    await expect(edit([detail])).rejects.toThrow(/editing a symbol/);
   });
 });

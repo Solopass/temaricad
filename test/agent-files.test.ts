@@ -8,6 +8,7 @@ import { forgetAgentFiles, fromBase64, toBase64 } from "../src/agent/fileTools";
 import { agentFileExists, listAgentFiles, readAgentFile, resolveInAgentDir, writeAgentFile } from "../bridge/files";
 import { routeCall } from "../bridge/route";
 import { parseDocument } from "../src/io/nativeJson";
+import { useLayoutStore } from "../src/state/layouts";
 
 const store = () => useDocumentStore.getState();
 let answer = true;
@@ -96,6 +97,48 @@ describe("file tools, app side", () => {
     const v = await run("view_drawing", { maxSize: 512 });
     expect(v.__image.mimeType).toBe("image/png");
     expect(v.entities).toBe(2);
+  });
+
+  const box = (pdf: { __file: { base64: string } }) => text(pdf.__file.base64).match(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/)!.slice(1).map(Number);
+
+  test("pdf plots model space with a layout tab open, and the sheet when a layout is named", async () => {
+    await drawPlate();
+    const model = await run("export", { path: "m.pdf", format: "pdf", paper: "a4" });
+    const { layout } = await run("add_layout", { name: "A", scale: 2 });
+    useLayoutStore.getState().setActive(layout);
+    try {
+      const open = await run("export", { path: "m2.pdf", format: "pdf", paper: "a4" });
+      expect([open.scale, box(open)]).toEqual([model.scale, box(model)]);
+      const sheet = await run("export", { path: "s.pdf", format: "pdf", layout: "A" });
+      expect(sheet).toMatchObject({ layout: "A", pages: 1 });
+      expect(box(sheet)[0]).toBeCloseTo((279.4 / 25.4) * 72, 1);
+      expect(box(sheet)[1]).toBeCloseTo((215.9 / 25.4) * 72, 1);
+    } finally {
+      useLayoutStore.getState().setActive(null);
+    }
+  });
+
+  test("layout works for svg, png and view_drawing", async () => {
+    await drawPlate();
+    const { layout, viewport } = await run("add_layout", { name: "A", scale: 2 });
+    const seen: unknown[] = [];
+    const spy: AgentHost = { ...host, renderPng: async (max, l) => (seen.push([max, l?.id]), { png: new Uint8Array([1]), bbox: null }) };
+    expect(text((await run("export", { path: "s.svg", format: "svg", layout })).__file.base64)).toContain('width="279.4mm"');
+    await runAgentTool("export", { path: "s.png", format: "png", layout: "A" }, spy);
+    const v = (await runAgentTool("view_drawing", { layout: "A", maxSize: 512 }, spy)) as any;
+    expect(seen).toEqual([[3200, layout], [512, layout]]);
+    expect(v).toMatchObject({ layout: "A", sheet: { paper: "letter" }, viewports: [viewport] });
+    expect(v.warnings).toBeUndefined();
+  });
+
+  test("layout is refused with dxf, sheet settings and unknown names", async () => {
+    await drawPlate();
+    await run("add_layout", { name: "A" });
+    await expect(run("export", { path: "p.dxf", format: "dxf", layout: "A" })).rejects.toThrow(/model space only/);
+    for (const extra of [{ paper: "a4" }, { landscape: true }, { fit: true }, { scale: 2 }])
+      await expect(run("export", { path: "p.pdf", format: "pdf", layout: "A", ...extra })).rejects.toThrow(/sheet decides/);
+    await expect(run("export", { path: "p.pdf", format: "pdf", layout: "B" })).rejects.toThrow(/The layouts are: A\./);
+    await expect(run("view_drawing", { layout: "B" })).rejects.toThrow(/No layout/);
   });
 
   test("base64 round trip handles large binary data", () => {

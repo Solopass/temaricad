@@ -2,10 +2,14 @@
 // The adapter adds what those commands leave out: the agent's undo label, its stricter
 // limits (checked by each tool first), and one undo step for a whole call, or no change.
 import { execute } from "../api/commands";
+import { plotExtent } from "../api/commands/files";
 import { NEVER_SAVED, UNDO_LIMIT, type SessionLike } from "../api/session";
 import { snapshotStore, storeSession } from "../state/storeSession";
 import { useDocumentStore } from "../state/useDocumentStore";
-import { type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, sizeWarnings, store } from "./common";
+import { titleBlockOf } from "../state/titleBlock";
+import { PAPER_SIZES } from "../io/plot";
+import type { CadDocument, PaperViewport } from "../kernel/types";
+import { type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, sizeWarnings, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
 import { AGENT_LABEL, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
@@ -15,25 +19,21 @@ const agentSession: SessionLike = Object.create(storeSession, {
 
 type RunCommand = (command: string, args: Args) => unknown;
 
-/** Run `fn` for each item of a[key] as one undo step called `label`. If one fails, nothing in the call is done. */
-function asOneStep<T>(a: Args, key: string, max: number, label: string, fn: (item: Args, run: RunCommand) => T): T[] {
+/** Run `fn`'s commands as one undo step called `label`. If it fails, nothing is done. */
+function oneStep<T>(label: string, fn: (run: RunCommand) => T): T {
   guardEditable(store().doc);
-  const items = a[key];
-  if (!Array.isArray(items) || !items.length || items.length > max) return fail(`'${key}' must be an array of 1 to ${max} items`);
   const { undoStack: before, savedTop } = store();
   const restore = snapshotStore();
   const run: RunCommand = (command, args) => {
     const r = execute(agentSession, command, args);
     return r.ok ? r.data : fail(r.error.message);
   };
-  const out: T[] = [];
-  for (const [i, raw] of items.entries()) {
-    try {
-      out.push(fn(obj(raw, "item"), run));
-    } catch (e) {
-      if (store().undoStack !== before) restore();
-      fail(`${key}[${i}]: ${(e as Error).message} (nothing in this call was done)`);
-    }
+  let out: T;
+  try {
+    out = fn(run);
+  } catch (e) {
+    if (store().undoStack !== before) restore();
+    throw e;
   }
   const had = new Set(before);
   const added = store().undoStack.filter((p) => !had.has(p));
@@ -44,6 +44,66 @@ function asOneStep<T>(a: Args, key: string, max: number, label: string, fn: (ite
     useDocumentStore.setState({ undoStack, savedTop: lost ? NEVER_SAVED : savedTop });
   }
   return out;
+}
+
+/** Run `fn` for each item of a[key] as one undo step called `label`. If one fails, nothing in the call is done. */
+function asOneStep<T>(a: Args, key: string, max: number, label: string, fn: (item: Args, run: RunCommand) => T): T[] {
+  guardEditable(store().doc);
+  const items = a[key];
+  if (!Array.isArray(items) || !items.length || items.length > max) return fail(`'${key}' must be an array of 1 to ${max} items`);
+  return oneStep(label, (run) =>
+    items.map((raw, i) => {
+      try {
+        return fn(obj(raw, "item"), run);
+      } catch (e) {
+        return fail(`${key}[${i}]: ${(e as Error).message} (nothing in this call was done)`);
+      }
+    }),
+  );
+}
+
+const TITLE_KEYS = ["title", "drawnBy", "date", "scale", "sheetNo"];
+const VP_KEYS = ["x", "y", "w", "h", "center", "scale"];
+/** Rounding allowed at the paper's edge, mm. */
+const EDGE = 0.001;
+
+const offSheet = (v: PaperViewport, paper: { width: number; height: number }) => v.x < -EDGE || v.y < -EDGE || v.x + v.w > paper.width + EDGE || v.y + v.h > paper.height + EDGE;
+
+/** Viewports the current paper no longer holds, one warning per layout. */
+function offSheetWarnings(doc: CadDocument): string[] {
+  const paper = sheetInfo(doc);
+  return (doc.layouts ?? []).flatMap((l) => {
+    const out = l.viewports.filter((v) => offSheet(v, paper));
+    if (!out.length) return [];
+    const ids = out.map((v) => (v.locked ? `${v.id} (locked: only the user can move it)` : v.id)).join(", ");
+    return [`Layout "${l.name}" has viewports off the ${paper.paper} sheet (${paper.width} x ${paper.height} mm): ${ids}. Move or shrink them with edit_viewports.`];
+  });
+}
+
+/** A warning when the drawing is larger than the viewport shows, naming the smallest usual scale that fits. */
+function fitWarning(layout: string, v: PaperViewport): string[] {
+  const box = plotExtent(storeSession);
+  if (!box) return [];
+  const w = box.maxX - box.minX;
+  const h = box.maxY - box.minY;
+  const fits = (k: number) => w / k <= v.w + EDGE && h / k <= v.h + EDGE;
+  if (fits(v.scale)) return [];
+  const better = scaleList(Math.max(w, h), isImperial(store().doc)).find(fits);
+  const advice = better
+    ? `1:${better} is the smallest usual scale that shows all of it: edit_viewports {"layout": ${JSON.stringify(layout)}, "viewports": [{"id": ${JSON.stringify(v.id)}, "scale": ${better}}]}.`
+    : "No usual scale shows all of it in this viewport: use larger paper.";
+  return [`The drawing is ${round(w)} x ${round(h)} mm, but the viewport shows only ${round(v.w * v.scale)} x ${round(v.h * v.scale)} mm at 1:${+v.scale.toFixed(4)}. ${advice}`];
+}
+
+/** One `layers` entry of a viewport, as viewport.layer arguments. */
+function layerOverrideArgs(raw: unknown): Args {
+  const o = obj(raw, "layer entry");
+  onlyKeys(o, ["layer", "hidden", "color", "reset"], "layer entry");
+  const layer = (typeof o.layer === "string" ? findLayer(store().doc, o.layer) : undefined) ?? fail(`No layer named ${JSON.stringify(o.layer)}`);
+  for (const k of ["hidden", "reset"]) if (o[k] !== undefined && typeof o[k] !== "boolean") fail(`'${k}' must be true or false`);
+  if (o.reset === true && (o.hidden !== undefined || o.color !== undefined)) fail("Give either reset, or hidden and color, not both");
+  if (o.reset !== true && o.hidden === undefined && o.color === undefined) fail("Give hidden, color or reset");
+  return { layer: layer.id, ...(o.hidden === undefined ? {} : { frozen: o.hidden }), ...(o.color === undefined ? {} : { color: o.color }), ...(o.reset === true ? { reset: true } : {}) };
 }
 
 interface RoomResult {
@@ -98,5 +158,81 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     });
     const ids = new Set(changed.flat());
     return { changed: store().doc.entities.flatMap((e) => (e.kind === "wall" && ids.has(e.id) ? [{ id: e.id, thickness: round(e.thickness) }] : [])) };
+  },
+
+  set_sheet(a) {
+    onlyKeys(a, ["paper", "landscape", "titleBlock"], "set_sheet");
+    const resized = a.paper !== undefined || a.landscape !== undefined;
+    if (!resized && a.titleBlock === undefined) fail("Give paper, landscape or titleBlock");
+    if (a.paper !== undefined && !PAPER_SIZES.some((p) => p.id === a.paper)) fail(`'paper' must be one of ${PAPER_SIZES.map((p) => p.id).join(", ")}`);
+    let title: Args | undefined;
+    if (a.titleBlock !== undefined) {
+      title = obj(a.titleBlock, "'titleBlock'");
+      onlyKeys(title, TITLE_KEYS, "titleBlock");
+      if (!Object.keys(title).length) fail(`'titleBlock' needs at least one of ${TITLE_KEYS.join(", ")}`);
+      for (const [k, v] of Object.entries(title)) if (typeof v !== "string" || v.length > 200) fail(`'${k}' must be text (max 200 characters)`);
+    }
+    oneStep("sheet", (run) => {
+      if (resized) run("doc.sheet", { ...(a.paper === undefined ? {} : { paper: a.paper }), ...(a.landscape === undefined ? {} : { landscape: a.landscape }) });
+      if (title) run("doc.titleBlock", title);
+    });
+    const { doc } = store();
+    const warnings = resized ? offSheetWarnings(doc) : [];
+    return { sheet: sheetInfo(doc), titleBlock: titleBlockOf(doc), ...(warnings.length ? { warnings } : {}) };
+  },
+
+  add_layout(a) {
+    onlyKeys(a, ["name", "scale", "center"], "add_layout");
+    if (a.name !== undefined && (typeof a.name !== "string" || !a.name.trim() || a.name.length > 80)) fail("'name' must be a layout name (1-80 characters)");
+    const scale = a.scale === undefined ? undefined : numArg(a, "scale", { pos: true });
+    const center = pointArg(a, "center", false);
+    const args: Args = { ...(a.name === undefined ? {} : { name: a.name }), ...(scale === undefined ? {} : { scale }), ...(center ? { center } : {}) };
+    const made = oneStep("new layout", (run) => run("layout.add", args) as { layout: string; name: string; viewport: PaperViewport });
+    const warnings = fitWarning(made.name, made.viewport);
+    return { layout: made.layout, name: made.name, sheet: sheetInfo(store().doc), viewport: viewportInfo(store().doc, made.viewport), ...(warnings.length ? { warnings } : {}) };
+  },
+
+  edit_viewports(a) {
+    onlyKeys(a, ["layout", "viewports"], "edit_viewports");
+    const layout = layoutArg(store().doc, a.layout).id;
+    const touched = asOneStep(a, "viewports", 20, "viewports", (v, run) => {
+      const changing = v.id !== undefined;
+      onlyKeys(v, [...(changing ? ["id"] : []), ...VP_KEYS, "layers"], "viewport");
+      let id = "";
+      if (changing) {
+        const all = layoutArg(store().doc, layout).viewports;
+        const vp = all.find((x) => x.id === v.id) ?? fail(`No viewport ${JSON.stringify(v.id)} in this layout. Its viewports are: ${all.map((x) => x.id).join(", ")}.`);
+        if (vp.locked) fail(`Viewport "${vp.id}" is locked, so it can't be changed; only the user can unlock it.`);
+        id = vp.id;
+      }
+      const fields: Args = {};
+      for (const k of ["x", "y"]) if (!changing || v[k] !== undefined) fields[k] = numArg(v, k, { req: true });
+      for (const k of ["w", "h", "scale"]) if (!changing || v[k] !== undefined) fields[k] = numArg(v, k, { req: true, pos: true });
+      const center = pointArg(v, "center", !changing);
+      if (center) fields.center = center;
+      if (v.layers !== undefined && (!Array.isArray(v.layers) || !v.layers.length || v.layers.length > 100)) fail("'layers' must be an array of 1 to 100 entries");
+      if (changing && !Object.keys(fields).length && v.layers === undefined) fail(`Give ${VP_KEYS.join(", ")} or layers to change`);
+
+      if (Object.keys(fields).length) {
+        const done = run(changing ? "viewport.set" : "viewport.add", { layout, ...(changing ? { viewport: id } : {}), ...fields }) as { viewport: PaperViewport };
+        id = done.viewport.id;
+        // The commands take any position; a new or moved window must stay on the paper.
+        const paper = sheetInfo(store().doc);
+        if ((!changing || ["x", "y", "w", "h"].some((k) => k in fields)) && offSheet(done.viewport, paper))
+          fail(`The viewport would cross the edge of the sheet, which is ${paper.width} x ${paper.height} mm (x and y are its lower left corner).`);
+      }
+      for (const [i, raw] of ((v.layers ?? []) as unknown[]).entries()) {
+        try {
+          run("viewport.layer", { layout, viewport: id, ...layerOverrideArgs(raw) });
+        } catch (e) {
+          fail(`layers[${i}]: ${(e as Error).message}`);
+        }
+      }
+      return id;
+    });
+    const { doc } = store();
+    const l = layoutArg(doc, layout);
+    const ids = new Set(touched);
+    return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)) };
   },
 };
