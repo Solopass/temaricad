@@ -1,6 +1,8 @@
 // Layers and document settings.
 import type { Layer } from "../../kernel/types";
-import { STANDARDS } from "../../kernel/dimensions";
+import { DIM_SETTING_KEYS, DIM_SETTING_RULES, STANDARDS, dimStyleOf } from "../../kernel/dimensions";
+import { formatLength } from "../../kernel/units";
+import { type DimChanges, dimStyleOp } from "../../state/dimSettings";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { titleBlockOf } from "../../state/titleBlock";
 import { layerDeleteOps } from "../../state/layerDelete";
@@ -147,6 +149,37 @@ register({
     }
     if (Object.keys(after).length) s.commit({ label: "Change Document", ops: [{ op: "docProps", before, after }] });
     return { units: s.doc.units, standard: s.doc.standard };
+  },
+});
+
+register({
+  name: "doc.dimStyle",
+  summary: "Change how every dimension in the drawing looks: decimals, unit label, text height, arrows. Only the settings you give change; null puts one back to the drafting standard's, and reset: true puts them all back. With no arguments, returns the current settings.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      decimals: { type: ["integer", "null"], description: "Decimal places, 0 to 8, for decimal units (mm, cm, m, inches, feet, engineering)." },
+      fraction: { type: ["integer", "null"], description: "Smallest fraction of an inch for architectural units: 16 means 1/16\". One of 1, 2, 4, 8, 16, 32, 64." },
+      unitLabel: { type: ["boolean", "null"], description: "false leaves the unit off decimal lengths: 8000 instead of 8000 mm." },
+      textHeight: { type: ["number", "null"], description: "Text height in paper mm (multiplied by the layer's scale)." },
+      arrowSize: { type: ["number", "null"], description: "Arrow length in paper mm." },
+      arrow: { type: ["string", "null"], description: "filled, open, tick (a slash) or dot." },
+      reset: { type: "boolean", description: "Go back to the drafting standard's look before applying the other settings." },
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const changes: Record<string, unknown> = a.reset === true ? Object.fromEntries(DIM_SETTING_KEYS.map((k) => [k, null])) : {};
+    for (const k of DIM_SETTING_KEYS) {
+      if (a[k] === undefined) continue;
+      if (a[k] !== null && !DIM_SETTING_RULES[k].ok(a[k])) throw new CommandError("bad_args", `"${k}" must be ${DIM_SETTING_RULES[k].want}.`, { argument: k });
+      changes[k] = a[k];
+    }
+    const op = dimStyleOp(s.doc, changes as DimChanges);
+    if (op) s.commit({ label: "Dimension Settings", ops: [op] });
+    const st = dimStyleOf(s.doc);
+    return { dimStyle: s.doc.dimStyle ?? {}, textHeight: st.textHeight, arrowSize: st.arrowSize, arrow: st.arrow, example: formatLength(2438.4, s.doc.units, st.format) };
   },
 });
 

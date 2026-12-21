@@ -319,6 +319,24 @@ export interface SymbolDef {
 
 export type UnitSystem = "architectural" | "engineering" | "inches" | "feet" | "mm" | "cm" | "m";
 
+/** "filled", "open", "tick" (a slash) or "dot": how the ends of a dimension line are drawn. */
+export type ArrowKind = "filled" | "open" | "tick" | "dot";
+
+/** The drawing's own changes to its drafting standard's dimensions. Anything missing follows the standard. */
+export interface DimSettings {
+  /** Decimal places, for decimal units. */
+  decimals?: number;
+  /** Smallest fraction of an inch, for feet and inches: 16 means 1/16". */
+  fraction?: number;
+  /** False leaves the unit off decimal lengths: "8000" instead of "8000 mm". */
+  unitLabel?: boolean;
+  /** Paper mm. */
+  textHeight?: number;
+  /** Paper mm. */
+  arrowSize?: number;
+  arrow?: ArrowKind;
+}
+
 export type DraftingStandard = "ANSI" | "ISO" | "DIN" | "JIS" | "BS308";
 
 /** The sheet the drawing sits on. Pages tile from the origin (lower left) in +x/+y. */
@@ -391,6 +409,8 @@ export interface CadDocument {
   version: number;
   units: UnitSystem;
   standard: DraftingStandard;
+  /** Dimension settings that differ from the standard's. */
+  dimStyle?: DimSettings;
   layers: Layer[];
   activeLayerId: Id;
   /** Draw order: later entities draw on top. */

@@ -9,10 +9,10 @@
 //  otherwise its block), layers, ACI/true colours, lineweights, linetypes and line-ending extended data.
 //  POINT and ATTDEF carry no drawing geometry and are left out without a warning. Paper space (group 67)
 //  stays off the model; its VIEWPORTs become layout windows.
-import type { CadDocument, Entity, Id, Layer, SymbolDef, UnitSystem } from "../kernel/types";
+import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, SymbolDef, UnitSystem } from "../kernel/types";
 import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf } from "../kernel/prims";
-import { STANDARDS, dimGeometry } from "../kernel/dimensions";
+import { STANDARDS, dimGeometry, dimStyleOf, readDimSettings } from "../kernel/dimensions";
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { outlineOf, patternById } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
@@ -242,6 +242,10 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     g(62, 7);
     g(6, "CONTINUOUS");
   }
+  // The dimension look is the document's, not a layer's, but a layer record is the one place every file has: the first carries it.
+  const docTags: string[] = [];
+  if (doc.standard !== "ANSI") docTags.push(`standard=${doc.standard}`);
+  if (doc.dimStyle) docTags.push(...xChunks("dimStyle", JSON.stringify(doc.dimStyle)));
   for (const l of doc.layers) {
     g(0, "LAYER");
     g(2, layerNames.get(l.id)!);
@@ -253,7 +257,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
     if (l.plot === false) g(290, 0);
     // Annotation scale: text, dimensions and hatch patterns are sized from it, so it has to survive a round trip.
     // The exact name and colour go along too: the DXF name is upper-cased and ASCII-only, the colour snaps to the AutoCAD palette.
-    const tags: string[] = [];
+    const tags: string[] = docTags.splice(0);
     if (Number.isFinite(l.scale) && l.scale > 0 && l.scale !== 1) tags.push(`scale=${fmt(l.scale)}`);
     if (layerNames.get(l.id) !== l.name) tags.push(...xChunks("name", escText(l.name)));
     if (l.color && aciToHex(hexToAci(l.color))?.toLowerCase() !== l.color.toLowerCase()) tags.push(`color=${escText(l.color)}`);
@@ -272,7 +276,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
   g(0, "ENDTAB");
   g(0, "ENDSEC");
 
-  const style = STANDARDS[doc.standard] ?? STANDARDS.ANSI;
+  const style = dimStyleOf(doc);
   // Built-in symbol children carry layerId "": inside a block they take their placement's layer scale.
   let blockScale = 1;
   let inBlock = false;
@@ -1264,9 +1268,21 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   };
   const tables = sections.get("TABLES") ?? [];
   const layerByHandle = new Map<string, Layer>();
+  let standard: DraftingStandard = "ANSI";
+  let dimStyle: DimSettings | undefined;
   const restoredName = new Set<Layer>();
   for (const rec of records(tables)) {
     if (rec.type !== "LAYER") continue;
+    const std = rec.temari().find((t) => t.startsWith("standard="))?.slice(9);
+    if (std && Object.hasOwn(STANDARDS, std)) standard = std as DraftingStandard;
+    const dims = xJoined(rec.temari(), "dimStyle");
+    if (dims) {
+      try {
+        dimStyle = readDimSettings(JSON.parse(dims));
+      } catch {
+        /* damaged tag: the standard's look */
+      }
+    }
     const l = ensureLayer(rec.str(2, "0"));
     if (rec.str(5)) layerByHandle.set(rec.str(5).toUpperCase(), l);
     const c = rec.num(62, 7);
@@ -1986,7 +2002,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const doc: CadDocument = {
     version: DOCUMENT_VERSION,
     units,
-    standard: "ANSI",
+    standard,
+    ...(dimStyle ? { dimStyle } : {}),
     layers,
     activeLayerId: layers[0].id,
     entities,

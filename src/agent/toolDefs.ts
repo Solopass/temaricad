@@ -332,9 +332,22 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "set_document",
     description:
       "Settings for the whole drawing: display units, drafting standard for dimensions, and scale. Tool numbers stay in mm either way. " +
-      "scale = model mm per paper mm, for every unlocked layer: 1 for parts drawn full size, 48 (1/4\" = 1'-0\") or 100 for buildings. Dimension text, arrows and text already drawn grow and shrink with it.",
+      "scale = model mm per paper mm, for every unlocked layer: 1 for parts drawn full size, 48 (1/4\" = 1'-0\") or 100 for buildings. Dimension text, arrows and text already drawn grow and shrink with it. " +
+      "dimensions = how every dimension reads and looks, e.g. {\"decimals\": 0, \"unitLabel\": false} for 8000 instead of 8000.00 mm.",
     inputSchema: obj(
-      { units: { type: "string", enum: UNIT_NAMES }, standard: { type: "string", enum: ["ANSI", "ISO", "DIN", "JIS", "BS308"] }, scale: { type: "number", exclusiveMinimum: 0, maximum: 10000 } },
+      { units: { type: "string", enum: UNIT_NAMES }, standard: { type: "string", enum: ["ANSI", "ISO", "DIN", "JIS", "BS308"] }, scale: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
+        dimensions: obj(
+          {
+            decimals: { type: "integer", minimum: 0, maximum: 8 },
+            fraction: { type: "integer", enum: [1, 2, 4, 8, 16, 32, 64], description: "Feet and inches only: 16 = to the nearest 1/16 inch." },
+            unitLabel: { type: "boolean" },
+            textHeight: { type: "number", exclusiveMinimum: 0, maximum: 100, description: "Paper mm." },
+            arrowSize: { type: "number", exclusiveMinimum: 0, maximum: 100, description: "Paper mm." },
+            arrow: { type: "string", enum: ["filled", "open", "tick", "dot"] },
+          },
+          [],
+        ),
+      },
       [],
     ),
   },

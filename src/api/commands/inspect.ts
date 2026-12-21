@@ -36,6 +36,7 @@ register({
     return {
       units: d.units,
       standard: d.standard,
+      ...(d.dimStyle ? { dimStyle: d.dimStyle } : {}),
       activeLayer: d.activeLayerId,
       layers: d.layers.map((l) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, scale: l.scale })),
       entityCount: d.entities.length,

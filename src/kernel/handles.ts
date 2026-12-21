@@ -2,9 +2,9 @@
 // associative dimension refs ("b", "vertex:2", "center", ...), and to
 // re-attach refs by position after an edit.
 import { reseatOpenings } from "./wallSolver";
-import type { DraftingStandard, Entity, UnitSystem, WallEntity } from "./types";
+import type { DimSettings, DraftingStandard, Entity, UnitSystem, WallEntity } from "./types";
 import { bandOffsets, rectCorners } from "./prims";
-import { STANDARDS, dimGeometry, textShiftFor } from "./dimensions";
+import { dimStyleOf, dimGeometry, textShiftFor } from "./dimensions";
 import { type Vec2, add, angleOf, dist, dot, fromAngle, mid, normAngle, perp, rotate, scale, sub } from "./vec";
 
 export interface Handle {
@@ -19,6 +19,7 @@ export interface GripCtx {
   scale: number;
   units: UnitSystem;
   standard: DraftingStandard;
+  dimStyle?: DimSettings;
 }
 
 export function handlesOf(e: Entity): Handle[] {
@@ -91,7 +92,7 @@ export function attachPointsOf(e: Entity): Handle[] {
 export function gripsOf(e: Entity, ctx?: GripCtx): Handle[] {
   const hs = handlesOf(e);
   if (e.kind === "dimension" && ctx) {
-    const g = dimGeometry(e, ctx.scale, STANDARDS[ctx.standard] ?? STANDARDS.ANSI, ctx.units);
+    const g = dimGeometry(e, ctx.scale, dimStyleOf(ctx), ctx.units);
     if (g.text) hs.push({ name: "text", p: g.text.pos });
   }
   if (e.kind === "wall") hs.push(...openingGrips(e, ctx?.scale ?? 1));
@@ -267,7 +268,7 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
     case "dimension": {
       if (name === "line") return { ...e, linePoint: p };
       if (name === "text" && ctx) {
-        const shift = textShiftFor(e, p, ctx.scale, STANDARDS[ctx.standard] ?? STANDARDS.ANSI, ctx.units);
+        const shift = textShiftFor(e, p, ctx.scale, dimStyleOf(ctx), ctx.units);
         const next = { ...e };
         if (shift) next.textShift = shift;
         else delete next.textShift;

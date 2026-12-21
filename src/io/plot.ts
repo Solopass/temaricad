@@ -5,7 +5,7 @@
 import type { CadDocument, Entity, Layer, Id } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf, symbolTexts, symbolTransform, entityBBox, unionBox } from "../kernel/prims";
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
-import { STANDARDS, dimGeometry } from "../kernel/dimensions";
+import { dimStyleOf, dimGeometry } from "../kernel/dimensions";
 import { entityHatch, fillRings, outlineOf, patternById } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { type Transform2D, apply, multiply } from "../kernel/transform";
@@ -44,7 +44,7 @@ const DIM_PEN = 0.18;
  */
 export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number): DisplayList {
   const layers = new Map<Id, Layer>(doc.layers.map((l) => [l.id, l]));
-  const style = STANDARDS[doc.standard] ?? STANDARDS.ANSI;
+  const style = dimStyleOf(doc);
   const marks: Mark[] = [];
   let bbox: BBox | null = null;
 

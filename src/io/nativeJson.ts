@@ -2,7 +2,7 @@
 // document's own `version` is the schema version (migrated before validation).
 import { patternById } from "../kernel/hatch";
 import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
-import { STANDARDS } from "../kernel/dimensions";
+import { STANDARDS, readDimSettings } from "../kernel/dimensions";
 import { normalizeSheet } from "../state/sheetModel";
 
 export const FILE_EXT = "tcad";
@@ -348,6 +348,7 @@ export function parseDocument(text: string): LoadResult {
     version: DOCUMENT_VERSION,
     units: UNITS.has(d.units) ? d.units : "architectural",
     standard: Object.prototype.hasOwnProperty.call(STANDARDS, d.standard) ? d.standard : "ANSI",
+    ...(readDimSettings(d.dimStyle) ? { dimStyle: readDimSettings(d.dimStyle) } : {}),
     layers,
     activeLayerId: layerIds.has(d.activeLayerId) ? d.activeLayerId : layers[0].id,
     entities,
