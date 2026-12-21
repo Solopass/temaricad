@@ -12,7 +12,8 @@
 import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, SymbolDef, UnitSystem } from "../kernel/types";
 import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf } from "../kernel/prims";
-import { STANDARDS, dimGeometry, dimStyleOf, readDimSettings } from "../kernel/dimensions";
+import { STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textShiftFor } from "../kernel/dimensions";
+import { type DimVars, dimLookFrom, headerDimVars, overrideDimVars, styleDimVars } from "./dxfDimStyle";
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { outlineOf, patternById } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
@@ -609,6 +610,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext): string {
         g(1000, `pts=${e.points.map((p) => `${fmt(X(p.x))},${fmt(X(p.y))}`).join(";")}`);
         g(1000, `lp=${fmt(X(e.linePoint.x))},${fmt(X(e.linePoint.y))}`);
         if (e.textOverride !== undefined) for (const t of xChunks("text", escText(e.textOverride))) g(1000, t);
+        if (e.look) for (const t of xChunks("look", JSON.stringify(e.look))) g(1000, t);
         if (e.textShift) g(1000, `shift=${fmt(X(e.textShift.x))},${fmt(X(e.textShift.y))}`);
         if (e.tags?.length) for (const t of xChunks("tags", escText(e.tags.join(",")))) g(1000, t);
         if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) g(1000, `color=${escText(e.style.color)}`);
@@ -1358,6 +1360,16 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     return Object.keys(st).length ? st : undefined;
   };
 
+  /** Dimension variables: the header's, then the DIMSTYLE's, then the dimension's own changes. */
+  const headerDims = headerDimVars(hv);
+  const dimStyles = new Map<string, DimVars>();
+  const blockRecordName = new Map<string, string>();
+  for (const r of records(tables)) {
+    if (r.type === "DIMSTYLE" && r.str(2)) dimStyles.set(r.str(2).toUpperCase(), styleDimVars(r.items));
+    else if (r.type === "BLOCK_RECORD" && r.str(5)) blockRecordName.set(r.str(5).toUpperCase(), r.str(2));
+  }
+  const dimVarsOf = (rec: Rec): DimVars => new Map([...(dimStyles.get(rec.str(3, "STANDARD").toUpperCase()) ?? headerDims), ...overrideDimVars(rec.items)]);
+
   /** Letter stretch, left out when it is normal. */
   const stretch = (v: number) => (v > 0 && Math.abs(v - 1) > 1e-6 ? { widthFactor: Math.min(100, Math.max(0.01, v)) } : {});
   /** Width factors of the text styles that are not 1, by upper-case name (MTEXT takes its style's). */
@@ -1839,6 +1851,12 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             const [sx, sy] = shift.split(",").map(Number);
             if (Number.isFinite(sx) && Number.isFinite(sy)) textShift = P(sx, sy, f);
           }
+          let look: ReturnType<typeof readDimLook>;
+          try {
+            look = readDimLook(JSON.parse(xJoined(tags, "look") ?? "null"));
+          } catch {
+            /* damaged tag: the drawing's own dimension style */
+          }
           out.push({
             ...base,
             kind: "dimension",
@@ -1848,12 +1866,31 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             linePoint: P(lx, ly, f),
             ...(text !== undefined ? { textOverride: text } : {}),
             ...(textShift ? { textShift } : {}),
+            ...(look ? { look } : {}),
           });
           return;
         }
         const standard = standardDimension(rec, P);
         if (standard) {
-          out.push({ ...base, ...standard });
+          const drawn = blocks.get(rec.str(2).toUpperCase())?.recs.find((r) => (r.type === "MTEXT" || r.type === "TEXT") && r.num(40) > 0);
+          const look = dimLookFrom(dimVarsOf(rec), {
+            mmPerUnit: k,
+            annotationScale: textScale(layerId),
+            drawnHeight: drawn?.num(40),
+            drawnText: drawn && mtextLines(drawn.str(1)).join(" "),
+            blockName: (h) => blockRecordName.get(h.trim().toUpperCase()),
+          });
+          const dim: DimensionEntity = { ...base, ...standard, ...(look ? { look } : {}) };
+          // 11/21 is the middle of the text. Believe it when someone dragged the text there (group 70 bit 128) or
+          // when the stored picture has its text there too; a small difference is only the fonts'.
+          if (rec.items.some(([c]) => c === 11)) {
+            const [tx, ty] = [rec.num(11), rec.num(21)];
+            const size = drawn?.num(40) ?? 0;
+            const pictured = !!drawn && drawn.num(71) === 5 && Math.hypot(drawn.num(10) - tx, drawn.num(20) - ty) < size;
+            const textShift = rec.num(70) & 128 || pictured ? textShiftFor(dim, P(tx, ty), textScale(layerId), STANDARDS.ANSI, units) : undefined;
+            if (textShift && Math.hypot(textShift.x, textShift.y) > (size * k) / 2) dim.textShift = textShift;
+          }
+          out.push(dim);
           return;
         }
         // No definition we understand: use the anonymous block's picture.

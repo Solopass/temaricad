@@ -4,7 +4,7 @@ import { useEscape } from "./useEscape";
 import { DIM_SETTING_RULES, STANDARDS, dimStyleOf } from "../kernel/dimensions";
 import type { ArrowKind, DimSettings } from "../kernel/types";
 import { formatLength } from "../kernel/units";
-import { setDimStyle } from "../state/dimSettings";
+import { applyToImported, importedLooks, setDimStyle } from "../state/dimSettings";
 import { useDocumentStore } from "../state/useDocumentStore";
 
 const ARROW_LABELS: Record<ArrowKind, string> = { filled: "Filled arrow", open: "Open arrow", tick: "Slash", dot: "Dot" };
@@ -47,6 +47,7 @@ export function DimStyleDialog({ onClose }: { onClose(): void }) {
   const d: DimSettings = doc.dimStyle ?? {};
   const std = STANDARDS[doc.standard] ?? STANDARDS.ANSI;
   const fractions = doc.units === "architectural";
+  const imported = importedLooks(doc).length;
   const pick = (v: string) => (v === "" ? null : Number(v));
 
   return (
@@ -99,6 +100,16 @@ export function DimStyleDialog({ onClose }: { onClose(): void }) {
             </select>
           </label>
           <p className="text-[11px] text-[#444]">Lengths will read like {formatLength(2438.4, doc.units, dimStyleOf(doc).format)}.</p>
+          {imported > 0 && (
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[#444]">
+              <span>
+                {imported} imported dimension{imported === 1 ? " keeps its" : "s keep their"} original look.
+              </span>
+              <button className="mac-btn" onClick={applyToImported}>
+                Use These Settings
+              </button>
+            </div>
+          )}
           <div className="mt-2 flex justify-between">
             <button className="mac-btn" disabled={!doc.dimStyle} onClick={() => setDimStyle({ decimals: null, fraction: null, unitLabel: null, textHeight: null, arrowSize: null, arrow: null })}>
               Use Standard

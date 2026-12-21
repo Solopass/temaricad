@@ -206,6 +206,41 @@ export interface DimRef {
   handle: string;
 }
 
+/** How an imported dimension writes a length. */
+export interface DimNumber {
+  form: "decimal" | "architectural" | "engineering" | "fractional";
+  /** Units shown per model millimetre (inches for the feet-and-inches forms). */
+  per: number;
+  /** Decimal places; for fractions, the power of two of the smallest one (4 = 1/16). */
+  decimals: number;
+  dropLeading?: boolean;
+  dropTrailing?: boolean;
+  dropZeroFeet?: boolean;
+  dropZeroInches?: boolean;
+  mark?: ",";
+  prefix?: string;
+  suffix?: string;
+  /** Round to a multiple of this, in shown units. */
+  roundTo?: number;
+  /** A second value shown in brackets. */
+  alt?: DimNumber;
+}
+
+/** A dimension's own look, kept from the program it was imported from. Sizes are paper mm, like the standard's. */
+export interface DimLook {
+  textHeight: number;
+  arrowSize: number;
+  arrow: ArrowKind;
+  extGap: number;
+  extBeyond: number;
+  textGap: number;
+  textPlacement: "inline" | "above";
+  /** Text stays level instead of following the dimension line. */
+  textLevel?: boolean;
+  anglePrecision: number;
+  number: DimNumber;
+}
+
 export interface DimensionEntity extends EntityBase {
   kind: "dimension";
   dimType: DimensionType;
@@ -217,6 +252,8 @@ export interface DimensionEntity extends EntityBase {
   textOverride?: string;
   /** Extra shift of the text from its default spot, in model millimetres. Dragging the text sets this. */
   textShift?: Vec2;
+  /** Set on dimensions from other programs' files; used instead of the drawing's dimension style. */
+  look?: DimLook;
   /** Chain/baseline group id. */
   groupId?: Id;
 }
