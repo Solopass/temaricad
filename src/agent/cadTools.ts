@@ -8,8 +8,10 @@ import { rotateAbout, scaleAbout } from "../kernel/edit";
 import { type EditResult, type TrimMode, chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt } from "../kernel/booleanOps";
 import { booleanPolygons, entityAreaAndPerimeter, entityToRings, groupLoops, ringArea, type BooleanOp } from "../kernel/regionOps";
 import { entityBBox, flattenPrim, primsOf } from "../kernel/prims";
+import { DIM_SETTING_KEYS, DIM_SETTING_RULES } from "../kernel/dimensions";
 import { handleAt } from "../kernel/handles";
 import { copyEntities } from "../state/arrange";
+import { type DimChanges, dimStyleOp } from "../state/dimSettings";
 import { type Op, addPatch, editPatch, replacePatch } from "../state/ops";
 import { placeSymbolPatch } from "../state/symbols";
 import { newId } from "../state/useDocumentStore";
@@ -475,7 +477,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
   },
 
   set_document(a) {
-    onlyKeys(a, ["units", "standard", "scale"], "set_document");
+    onlyKeys(a, ["units", "standard", "scale", "dimensions"], "set_document");
     const { doc } = store();
     guardEditable(doc);
     const UNITS: UnitSystem[] = ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"];
@@ -492,9 +494,17 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       after.standard = a.standard as DraftingStandard;
       before.standard = doc.standard;
     }
-    if (!Object.keys(after).length && a.scale === undefined) fail("Give units, standard or scale");
+    if (!Object.keys(after).length && a.scale === undefined && a.dimensions === undefined) fail("Give units, standard, scale or dimensions");
     const differs = (after.units !== undefined && after.units !== before.units) || (after.standard !== undefined && after.standard !== before.standard);
     const ops: Op[] = differs ? [{ op: "docProps", before, after }] : [];
+    if (a.dimensions !== undefined) {
+      const dims = a.dimensions as Record<string, unknown>;
+      if (!dims || typeof dims !== "object" || Array.isArray(dims)) fail(`'dimensions' must be an object like {"decimals": 0, "unitLabel": false}`);
+      onlyKeys(dims, DIM_SETTING_KEYS, "dimensions");
+      for (const k of DIM_SETTING_KEYS) if (dims[k] !== undefined && !DIM_SETTING_RULES[k].ok(dims[k])) fail(`'dimensions.${k}' must be ${DIM_SETTING_RULES[k].want}`);
+      const op = dimStyleOp(doc, dims as DimChanges);
+      if (op) ops.push(op);
+    }
     if (a.scale !== undefined) {
       const scale = numArg(a, "scale", { pos: true });
       if (scale > 10000) fail("'scale' must be at most 10000");
@@ -504,6 +514,6 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     }
     store().commit({ label: label("document settings"), ops });
     const now = store().doc;
-    return { units: now.units, standard: now.standard, scale: `1:${+layerScaleOf(now, now.activeLayerId).toFixed(4)}`, ...sizeWarnings() };
+    return { units: now.units, standard: now.standard, ...(now.dimStyle ? { dimensions: now.dimStyle } : {}), scale: `1:${+layerScaleOf(now, now.activeLayerId).toFixed(4)}`, ...sizeWarnings() };
   },
 };

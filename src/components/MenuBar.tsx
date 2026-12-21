@@ -20,6 +20,7 @@ import { copySelection, cutSelection, pasteSelection } from "../state/clipboard"
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
 import { describeSelection } from "../state/inspect";
 import { SheetDialog } from "./SheetDialog";
+import { DimStyleDialog } from "./DimStyleDialog";
 import { TitleBlockDialog } from "./TitleBlockDialog";
 import { GUIDE_SECTIONS, GuideDialog } from "./GuideDialog";
 import { TemplateDialog } from "./TemplateDialog";
@@ -93,6 +94,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
   const [plotOpen, setPlotOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [titleOpen, setTitleOpen] = useState(false);
+  const [dimStyleOpen, setDimStyleOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<number | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
   const layoutId = useLayoutStore((s) => s.activeId);
@@ -376,6 +378,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
       items: [
         { label: "Rulers & Drawing Size…", shortcut: sc("layout.sheet"), run: () => setSheetOpen(true) },
         { label: "Title Block…", shortcut: sc("layout.title"), run: () => setTitleOpen(true) },
+        { label: "Dimension Settings…", run: () => setDimStyleOpen(true) },
         { label: "New Layout", run: () => useLayoutStore.getState().setActive(addLayout().id) },
         {
           label: "Delete Layout",
@@ -442,6 +445,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
     {plotOpen && <PlotDialog onClose={() => setPlotOpen(false)} />}
     {templateOpen && <TemplateDialog onClose={() => setTemplateOpen(false)} />}
     {sheetOpen && <SheetDialog onClose={() => setSheetOpen(false)} />}
+    {dimStyleOpen && <DimStyleDialog onClose={() => setDimStyleOpen(false)} />}
     {titleOpen && <TitleBlockDialog onClose={() => setTitleOpen(false)} />}
     {guideTab !== null && <GuideDialog initialTab={guideTab} onClose={() => setGuideTab(null)} />}
     {dialog && (

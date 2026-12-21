@@ -8,7 +8,7 @@ import { normalizeSheet, paperMm } from "../state/sheetModel";
 import { editingSymbol } from "../state/symbolEditOps";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
-import { STANDARDS } from "../kernel/dimensions";
+import { dimStyleOf } from "../kernel/dimensions";
 import { AGENT_LABEL, DASHES, FILLS } from "./toolDefs";
 
 export interface AgentHost {
@@ -222,7 +222,7 @@ export function sizeWarnings(): { warnings?: string[] } {
   if (!(size > 0)) return {};
   const out: string[] = [];
   const want = usualScale(size, isImperial(doc));
-  const dimH = (STANDARDS[doc.standard] ?? STANDARDS.ANSI).textHeight;
+  const dimH = dimStyleOf(doc).textHeight;
   // Locked layers can't be fixed by the agent. Layers at different scales are the user's choice:
   // one scale for all would spoil that, so there is nothing to suggest.
   const open = new Set(doc.layers.filter((l) => !l.locked && !l.frozen).map((l) => l.id));

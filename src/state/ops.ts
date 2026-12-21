@@ -2,13 +2,13 @@
 // typed ops. applyOps() is the only function that changes a document; it
 // updates the CadDocument (immutably) and the EntityIndex together, and is
 // used for commit, undo, redo and file load alike.
-import type { CadDocument, DraftingStandard, Entity, Id, Layer, Layout, SavedView, Sheet, SymbolDef, TitleBlock, UnitSystem, WallEntity } from "../kernel/types";
+import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, Layout, SavedView, Sheet, SymbolDef, TitleBlock, UnitSystem, WallEntity } from "../kernel/types";
 import type { EntityIndex } from "../kernel/spatialIndex";
 import type { WallSolveEntry } from "../kernel/prims";
 import { type Transform2D, invert as invertT } from "../kernel/transform";
 import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 import { solveWalls } from "../kernel/wallSolver";
-import { STANDARDS, dimGeometry, geometryPrims } from "../kernel/dimensions";
+import { dimStyleOf, dimGeometry, geometryPrims } from "../kernel/dimensions";
 
 export type Op =
   | { op: "add"; entity: Entity; index: number }
@@ -33,6 +33,7 @@ export type Op =
 export interface DocProps {
   units?: UnitSystem;
   standard?: DraftingStandard;
+  dimStyle?: DimSettings;
   sheet?: Sheet;
   titleBlock?: TitleBlock;
   views?: SavedView[];
@@ -81,7 +82,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
   let layers = doc.layers;
   let symbols = doc.symbols;
   let activeLayerId = doc.activeLayerId;
-  let props: DocProps = { units: doc.units, standard: doc.standard, sheet: doc.sheet, titleBlock: doc.titleBlock, layouts: doc.layouts, views: doc.views };
+  let props: DocProps = { units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle, sheet: doc.sheet, titleBlock: doc.titleBlock, layouts: doc.layouts, views: doc.views };
   const touchedSymbols: Id[] = [];
   let wallsTouched = false;
   let layersTouched = false;
@@ -158,7 +159,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
         // `null` is how a journal file spells an explicit `undefined` (a cleared optional field).
         props = { ...props, ...o.after };
         for (const [k, v] of Object.entries(o.after)) if (v === null) (props as Record<string, unknown>)[k] = undefined;
-        if ("units" in o.after || "standard" in o.after) layersTouched = true;
+        if ("units" in o.after || "standard" in o.after || "dimStyle" in o.after) layersTouched = true;
         break;
       case "activeLayer":
         activeLayerId = o.after;
@@ -175,6 +176,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
     activeLayerId,
     units: props.units ?? doc.units,
     standard: props.standard ?? doc.standard,
+    dimStyle: props.dimStyle,
     sheet: props.sheet,
     titleBlock: props.titleBlock,
     layouts: props.layouts,
@@ -215,7 +217,7 @@ export function syncContext(doc: CadDocument, index: EntityIndex, what: { symbol
   if (what.dims || !ctx.dimPrims) {
     const scales = new Map(doc.layers.map((l) => [l.id, l.scale]));
     ctx.layerScale = (id) => scales.get(id) ?? 1;
-    const style = STANDARDS[doc.standard] ?? STANDARDS.ANSI;
+    const style = dimStyleOf(doc);
     const units = doc.units;
     ctx.dimPrims = (e) => geometryPrims(dimGeometry(e, scales.get(e.layerId) ?? 1, style, units));
     // Annotation sizes follow the layer scale: re-index dimensions, text and symbols (whose text scales too).

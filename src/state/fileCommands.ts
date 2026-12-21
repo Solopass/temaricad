@@ -11,7 +11,7 @@ import { exportSvg, type PlotStyle } from "../io/svgExporter";
 import { layoutDisplayList } from "../io/layoutPlot";
 import { plotPaper, plotPdf, sheetLayout, type PdfOptions } from "../io/pdfPlotter";
 import { entityBBox, unionBox } from "../kernel/prims";
-import { STANDARDS } from "../kernel/dimensions";
+import { dimStyleOf } from "../kernel/dimensions";
 import { CLASSIC, drawEntities, drawPaperSpace } from "../canvas/render";
 import { activeLayout } from "./layouts";
 import { normalizeSheet, paperMm, sheetBounds } from "./sheetModel";
@@ -267,7 +267,7 @@ export async function renderDrawingPng(maxPx = 3200): Promise<{ png: Uint8Array;
       layers: new Map(s.doc.layers.map((l) => [l.id, l])),
       symbols: s.index.ctx ?? {},
       showWeights: true,
-      dimStyle: STANDARDS[s.doc.standard] ?? STANDARDS.ANSI,
+      dimStyle: dimStyleOf(s.doc),
       units: s.doc.units,
       hideLocks: true,
     },
@@ -303,7 +303,7 @@ export async function renderLayoutPng(layout: Layout, maxPx = 3200): Promise<Uin
       layers: new Map(s.doc.layers.map((l) => [l.id, l])),
       symbols: s.index.ctx ?? {},
       showWeights: true,
-      dimStyle: STANDARDS[s.doc.standard] ?? STANDARDS.ANSI,
+      dimStyle: dimStyleOf(s.doc),
       units: s.doc.units,
       hideLocks: true,
     },

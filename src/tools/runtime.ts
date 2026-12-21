@@ -534,7 +534,7 @@ export class SelectTool implements Tool {
 
   private gripCtx(e: Entity): GripCtx {
     const doc = this.ctx.doc();
-    return { scale: doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1, units: doc.units, standard: doc.standard };
+    return { scale: doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1, units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle };
   }
 
   /** A handle of a selected entity under the cursor. */

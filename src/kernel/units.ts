@@ -202,6 +202,8 @@ export interface FormatOptions {
   precision?: number;
   /** Smallest fraction for architectural (default 16 → 1/16"). */
   denominator?: number;
+  /** False leaves the unit off decimal systems (feet-and-inches marks always stay). */
+  label?: boolean;
 }
 
 const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
@@ -216,6 +218,7 @@ function formatLengthRaw(mm: number, system: UnitSystem, opts: FormatOptions): s
   const neg = mm < 0;
   const a = Math.abs(mm);
   const sign = neg ? "-" : "";
+  const unit = (u: string) => (opts.label === false ? "" : u);
   switch (system) {
     case "architectural": {
       const den = opts.denominator ?? 16;
@@ -234,17 +237,17 @@ function formatLengthRaw(mm: number, system: UnitSystem, opts: FormatOptions): s
       return n === 0 ? `0'-0"` : `${sign}${feet}'-${inch}"`;
     }
     case "engineering":
-      return `${sign}${(a / MM_PER.ft).toFixed(opts.precision ?? 3)}'`;
+      return `${sign}${(a / MM_PER.ft).toFixed(opts.precision ?? 3)}${unit("'")}`;
     case "feet":
-      return `${sign}${(a / MM_PER.ft).toFixed(opts.precision ?? 4)}'`;
+      return `${sign}${(a / MM_PER.ft).toFixed(opts.precision ?? 4)}${unit("'")}`;
     case "inches":
-      return `${sign}${(a / MM_PER.in).toFixed(opts.precision ?? 4)}"`;
+      return `${sign}${(a / MM_PER.in).toFixed(opts.precision ?? 4)}${unit('"')}`;
     case "mm":
-      return `${sign}${a.toFixed(opts.precision ?? 2)} mm`;
+      return `${sign}${a.toFixed(opts.precision ?? 2)}${unit(" mm")}`;
     case "cm":
-      return `${sign}${(a / MM_PER.cm).toFixed(opts.precision ?? 3)} cm`;
+      return `${sign}${(a / MM_PER.cm).toFixed(opts.precision ?? 3)}${unit(" cm")}`;
     case "m":
-      return `${sign}${(a / MM_PER.m).toFixed(opts.precision ?? 4)} m`;
+      return `${sign}${(a / MM_PER.m).toFixed(opts.precision ?? 4)}${unit(" m")}`;
   }
 }
 

@@ -1,7 +1,7 @@
 // The sheet, fitted into a canvas. The on-screen page and the Plot dialog both
 // draw with drawGrid, drawEntities and drawTitleBlock, so the preview is the page.
 import { useEffect, useRef } from "react";
-import { STANDARDS } from "../kernel/dimensions";
+import { dimStyleOf } from "../kernel/dimensions";
 import { fitBox } from "../canvas/camera";
 import { CLASSIC, drawEntities, drawGrid, drawTitleBlock } from "../canvas/render";
 import { sheetBounds, sheetPages } from "../state/sheetModel";
@@ -35,7 +35,7 @@ export function PagePreview({ height = 220, plotOnly = false }: { height?: numbe
       layers,
       symbols: ds.index.ctx ?? {},
       showWeights: false,
-      dimStyle: STANDARDS[doc.standard] ?? STANDARDS.ANSI,
+      dimStyle: dimStyleOf(doc),
       units: doc.units,
       hideLocks: true, // a page preview shows what prints: no editor padlocks
     });

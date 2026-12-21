@@ -4,7 +4,7 @@
 import type { Entity, Id, PaperViewport } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
 import { entityBBox, unionBox } from "../kernel/prims";
-import { STANDARDS } from "../kernel/dimensions";
+import { dimStyleOf } from "../kernel/dimensions";
 import { layersForViewport } from "../kernel/viewportLayers";
 import { normalizeSheet, paperMm, sheetBounds, sheetPages } from "../state/sheetModel";
 import { activeLayout, paperToModel, updateLayout, useLayoutStore, viewportAt } from "../state/layouts";
@@ -839,7 +839,7 @@ export class ViewportController {
       layers: new Map((vp ? layersForViewport(ds.doc.layers, vp) : ds.doc.layers).map((l) => [l.id, l])),
       symbols: ds.index.ctx ?? {},
       showWeights: useToolStore.getState().settings.showWeights,
-      dimStyle: STANDARDS[ds.doc.standard] ?? STANDARDS.ANSI,
+      dimStyle: dimStyleOf(ds.doc),
       units: ds.doc.units,
     };
   }
@@ -924,7 +924,7 @@ export class ViewportController {
       const layer = e ? dc.layers.get(e.layerId) : undefined;
       if (e && !(layer && (layer.visible === false || layer.frozen))) {
         const doc = ds.doc;
-        drawHandles(ctx, cam, handlePoints(e, { scale: doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1, units: doc.units, standard: doc.standard }));
+        drawHandles(ctx, cam, handlePoints(e, { scale: doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1, units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle }));
       }
     }
 

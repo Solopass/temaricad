@@ -2,14 +2,14 @@
 // text, built from a dimension entity, its layer's scale, a drafting
 // standard and the document's units. Sizes in a DimStyle are paper
 // millimetres; model size = paper size × layer scale.
-import type { DimensionEntity, DraftingStandard, UnitSystem } from "./types";
+import type { ArrowKind, DimSettings, DimensionEntity, DraftingStandard, UnitSystem } from "./types";
 import type { Prim } from "./prims";
 import { lineLine } from "./intersections";
-import { formatLength } from "./units";
+import { type FormatOptions, formatLength } from "./units";
 import { LINE_HEIGHT, textLines, textWidth } from "./textMetrics";
 import { type Vec2, TAU, add, angleInSweep, angleOf, dist, dot, fromAngle, mid, normAngle, normalize, perp, rotate, scale, sub } from "./vec";
 
-export type ArrowKind = "filled" | "open" | "tick" | "dot";
+export type { ArrowKind };
 
 export interface DimStyle {
   textHeight: number;
@@ -27,6 +27,8 @@ export interface DimStyle {
   centerMark: number;
   /** Decimal places for angles. */
   anglePrecision: number;
+  /** How lengths are written; missing parts use the units' usual form. */
+  format?: FormatOptions;
 }
 
 export const STANDARDS: Record<DraftingStandard, DimStyle> = {
@@ -36,6 +38,42 @@ export const STANDARDS: Record<DraftingStandard, DimStyle> = {
   JIS: { textHeight: 3.5, arrowSize: 3.0, arrow: "filled", extGap: 1.0, extBeyond: 2.0, textGap: 1.0, textPlacement: "above", centerMark: 3.0, anglePrecision: 0 },
   BS308: { textHeight: 3.5, arrowSize: 3.0, arrow: "open", extGap: 1.0, extBeyond: 2.5, textGap: 1.0, textPlacement: "above", centerMark: 3.0, anglePrecision: 0 },
 };
+
+const ARROWS: ArrowKind[] = ["filled", "open", "tick", "dot"];
+const FRACTIONS = [1, 2, 4, 8, 16, 32, 64];
+const paperSize = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 100;
+/** What each dimension setting accepts, with the words to say so. */
+export const DIM_SETTING_RULES: { [K in keyof Required<DimSettings>]: { ok(v: unknown): boolean; want: string } } = {
+  decimals: { ok: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 8, want: "a whole number from 0 to 8" },
+  fraction: { ok: (v) => FRACTIONS.includes(v as number), want: `one of ${FRACTIONS.join(", ")}` },
+  unitLabel: { ok: (v) => typeof v === "boolean", want: "true or false" },
+  textHeight: { ok: paperSize, want: "more than 0 and at most 100 (paper mm)" },
+  arrowSize: { ok: paperSize, want: "more than 0 and at most 100 (paper mm)" },
+  arrow: { ok: (v) => ARROWS.includes(v as ArrowKind), want: `one of ${ARROWS.join(", ")}` },
+};
+export const DIM_SETTING_KEYS = Object.keys(DIM_SETTING_RULES) as (keyof DimSettings)[];
+
+/** Keep the well-formed settings of untrusted data; undefined when none are left. */
+export function readDimSettings(raw: unknown): DimSettings | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const kept = DIM_SETTING_KEYS.filter((k) => Object.hasOwn(r, k) && DIM_SETTING_RULES[k].ok(r[k]));
+  return kept.length ? (Object.fromEntries(kept.map((k) => [k, r[k]])) as DimSettings) : undefined;
+}
+
+/** The style a drawing's dimensions use: its standard, with the drawing's own settings on top. */
+export function dimStyleOf(doc: { standard: DraftingStandard; dimStyle?: DimSettings }): DimStyle {
+  const base = STANDARDS[doc.standard] ?? STANDARDS.ANSI;
+  const d = doc.dimStyle;
+  if (!d) return base;
+  return {
+    ...base,
+    textHeight: d.textHeight ?? base.textHeight,
+    arrowSize: d.arrowSize ?? base.arrowSize,
+    arrow: d.arrow ?? base.arrow,
+    format: { precision: d.decimals, denominator: d.fraction, label: d.unitLabel },
+  };
+}
 
 export interface DimText {
   pos: Vec2;
@@ -136,7 +174,7 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
     }
     const value = dist(d1, d2);
     g.value = value;
-    const str = label(d, formatLength(value, units));
+    const str = label(d, formatLength(value, units, st.format));
     const dir = value > 0 ? normalize(sub(d2, d1)) : { x: 1, y: 0 };
     const ang = upright(angleOf(dir));
     const m = mid(d1, d2);
@@ -227,7 +265,7 @@ export function dimGeometry(d: DimensionEntity, k: number, st: DimStyle, units: 
       arrow(edge, outside ? scale(dir, -1) : dir);
       arrow(opp, scale(dir, -1));
     }
-    const str = label(d, (d.dimType === "radius" ? "R" : "⌀") + formatLength(g.value, units));
+    const str = label(d, (d.dimType === "radius" ? "R" : "⌀") + formatLength(g.value, units, st.format));
     const pos = outside ? add(lp, { x: (dir.x >= 0 ? 1 : -1) * (textWidth(str, h) / 2 + st.textGap * k), y: 0 }) : add(mid(c, edge), scale(perp(dir), st.textGap * k + h / 2));
     setText(g, d, pos, outside ? 0 : upright(angleOf(dir)), str, h);
     return g;
