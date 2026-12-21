@@ -1,6 +1,6 @@
 // The title block drawn in the corner of every sheet. One layout, used by the
 // on-screen page, the Plot dialog's preview, and the PDF.
-import type { CadDocument, TitleBlock } from "../kernel/types";
+import type { CadDocument, Layout, TitleBlock } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { activeScale } from "./sheetModel";
 import { scaleLabel } from "./layers";
@@ -25,10 +25,15 @@ export function titleBlockOf(doc: CadDocument): TitleBlock {
   };
 }
 
-/** The block's lines and words, independent of where on the page it sits. */
-export function titleBlockLocal(doc: CadDocument): TitleMark {
+/** A sheet with viewports at several scales is labelled with its main one: the largest. */
+function layoutScale(layout: Layout): number | undefined {
+  return [...layout.viewports].sort((a, b) => b.w * b.h - a.w * a.h)[0]?.scale;
+}
+
+/** The block's lines and words, independent of where on the page it sits. `layout` is the sheet it is drawn on, if any. */
+export function titleBlockLocal(doc: CadDocument, layout?: Layout | null): TitleMark {
   const tb = titleBlockOf(doc);
-  const scale = tb.scale || scaleLabel(activeScale(doc));
+  const scale = tb.scale || scaleLabel((layout && layoutScale(layout)) || activeScale(doc));
   const w = 168;
   const h = 22;
   const lines: [Vec2, Vec2][] = [

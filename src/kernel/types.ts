@@ -356,7 +356,7 @@ export interface TitleBlock {
   title: string;
   drawnBy: string;
   date: string;
-  /** Blank shows the active layer's scale. */
+  /** Blank shows the layout's scale (its largest viewport's), or the active layer's in model space. */
   scale: string;
   sheetNo: string;
 }
