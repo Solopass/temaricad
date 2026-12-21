@@ -243,11 +243,13 @@ Design:
 - [x] View menu: Delete View
 - [x] The agent deletes objects it drew itself without asking (ownership comes from the undo steps: `ownObjects`)
 - [x] "Allow save & delete" in the Agent panel: no questions during the panel's runs. What isn't the agent's work is refused, not asked.
-      New tool `delete_file` (29 in all); replaced and deleted files go to `.old` in the agent folder
+      New tool `delete_file` (30 in all); replaced and deleted files go to `.old` in the agent folder
 - There are two ways for a program to drive the open window. This one is for the Agent panel and small local models: few
   tools, batches, size warnings, pictures, Allow/Deny. `tcad --live` / `tcad mcp --live` (below) offers every command and asks nothing.
-  They don't share code yet
-- The agent works in model space: it can't see or edit paper layouts, room tags or wall styles
+  They share the batch rollback (`snapshotStore`), and `src/agent/commands.ts` runs `tcad` commands as agent tools; drawing,
+  fillet, trim and combining shapes still have their own code on each side
+- [x] Room tags and wall styles (`tag_rooms`, `set_wall_style`, 32 tools): the `room.*` and `wall.style` commands, one undo step a call
+- [ ] The agent works in model space: it can't see or edit paper layouts, the sheet or the title block yet
 - Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with
   required fields right after `kind` (a test guards it)
 

@@ -40,6 +40,7 @@ import {
   styleArgs,
   withStyle, ownObjects } from "./common";
 import { CAD_HANDLERS } from "./cadTools";
+import { COMMAND_HANDLERS } from "./commands";
 import { FILE_HANDLERS, toBase64 } from "./fileTools";
 
 export { AgentToolError, type AgentHost } from "./common";
@@ -49,6 +50,7 @@ export { AgentToolError, type AgentHost } from "./common";
 
 const handlers: Record<string, Handler> = {
   ...CAD_HANDLERS,
+  ...COMMAND_HANDLERS,
   ...FILE_HANDLERS,
   get_drawing_info() {
     const { doc, selection } = store();
