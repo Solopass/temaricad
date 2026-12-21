@@ -1,7 +1,7 @@
 // Associative room tags: a name plus the net floor area of the region around a point.
 // The label is recomputed by the session after every change, so it follows the walls.
 import type { RoomTag, TextEntity } from "../../kernel/types";
-import { formatArea } from "../../kernel/units";
+import { formatRoomArea } from "../../kernel/units";
 import { addPatch, replacePatch } from "../../state/ops";
 import { isRoomTag, roomArea, roomLabel } from "../../state/roomTags";
 import { CommandError, assertLayerWritable, editableEntities, pointArg, register } from "../registry";
@@ -62,7 +62,7 @@ register({
 function describe(s: SessionLike, id: string) {
   const e = s.doc.entities.find((x) => x.id === id);
   if (!e || !isRoomTag(e)) throw new CommandError("not_found", `No room tag "${id}".`, { id });
-  return { id, name: e.room.name, area: e.room.area ?? null, areaText: e.room.area === undefined ? null : formatArea(e.room.area, s.doc.units), text: e.text, seed: [e.room.seed.x, e.room.seed.y] };
+  return { id, name: e.room.name, area: e.room.area ?? null, areaText: e.room.area === undefined ? null : formatRoomArea(e.room.area, s.doc.units), text: e.text, seed: [e.room.seed.x, e.room.seed.y] };
 }
 
 register({

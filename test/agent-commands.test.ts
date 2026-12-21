@@ -7,6 +7,7 @@ import { WALL_STYLES } from "../src/kernel/wallStyles";
 import { enterSymbolEdit } from "../src/state/symbolEdit";
 import { useLayoutStore } from "../src/state/layouts";
 import { UNDO_LIMIT } from "../src/api/session";
+import { formatRoomArea } from "../src/kernel/units";
 
 const store = () => useDocumentStore.getState();
 const host: AgentHost = { confirm: async () => true, zoomFit: () => {} };
@@ -265,5 +266,18 @@ describe("edit_viewports", () => {
       await expect(edit([{ id: first, ...change }])).rejects.toThrow(/is locked/);
     await editSymbol();
     await expect(edit([detail])).rejects.toThrow(/editing a symbol/);
+  });
+});
+
+describe("room areas in a mm drawing", () => {
+  test("read in m² on the label and in the result", async () => {
+    store().setUnits("mm");
+    const [room] = (await run("tag_rooms", { rooms: [{ name: "K", at: { x: 2000, y: 1500 } }] })).rooms;
+    expect(room).toMatchObject({ areaMm2: 3900 * 2900, area: "11.31 m²" });
+    expect(ent(room.id).text).toBe("K\n11.31 m²");
+  });
+
+  test("a sliver too small for two decimals of a m² stays in mm²", () => {
+    expect([formatRoomArea(99999, "mm"), formatRoomArea(100000, "mm")]).toEqual(["99999.0 mm²", "0.10 m²"]);
   });
 });

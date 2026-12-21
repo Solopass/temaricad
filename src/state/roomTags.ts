@@ -2,7 +2,7 @@
 // is recomputed from the surrounding walls after every committed change, in the same undo step.
 import { findEnclosedRegionWithHoles, ringArea } from "../kernel/regionOps";
 import type { PrimContext } from "../kernel/prims";
-import { formatArea } from "../kernel/units";
+import { formatRoomArea } from "../kernel/units";
 import type { CadDocument, Entity, RoomTag, TextEntity } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import type { Op } from "./ops";
@@ -24,7 +24,7 @@ export function roomArea(seed: Vec2, doc: Pick<CadDocument, "entities" | "layers
 
 /** The label a tag shows for a computed area. */
 export function roomLabel(room: RoomTag, area: number | undefined, units: CadDocument["units"]): string {
-  return room.showArea === false || area === undefined ? room.name : `${room.name}\n${formatArea(area, units)}`;
+  return room.showArea === false || area === undefined ? room.name : `${room.name}\n${formatRoomArea(area, units)}`;
 }
 
 /** Recompute one tag; returns the same entity when nothing changed. */
