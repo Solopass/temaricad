@@ -1,0 +1,62 @@
+// TemariCAD Agent Bridge: an MCP server (stdio) whose tools act on the open
+// TemariCAD window. Run:  bun bridge/temaricad-mcp.ts
+// Then in TemariCAD turn on Window > Agent Bridge.
+// Env: TEMARICAD_BRIDGE_PORT (default 5190), TEMARICAD_BRIDGE_ORIGINS (comma list, replaces the defaults),
+// TEMARICAD_RUN (set by the desktop app for the agent it starts),
+// TEMARICAD_AGENT_DIR (where file tools read and write; default ~/Documents/TemariCAD).
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { AGENT_TOOLS, BRIDGE_PORT } from "../src/agent/toolDefs";
+import { DEFAULT_ORIGINS, ToolCallError, startHub } from "./hub";
+import { defaultAgentDir } from "./files";
+import { routeCall } from "./route";
+
+const port = Number(process.env.TEMARICAD_BRIDGE_PORT) || BRIDGE_PORT;
+const origins = process.env.TEMARICAD_BRIDGE_ORIGINS?.split(",").map((s) => s.trim()).filter(Boolean) ?? DEFAULT_ORIGINS;
+
+const hub = startHub({ port, origins, run: process.env.TEMARICAD_RUN, connectWaitMs: Number(process.env.TEMARICAD_CONNECT_WAIT_MS) || 8000 });
+const agentDir = defaultAgentDir();
+console.error(`[temaricad-bridge] waiting for TemariCAD on ws://127.0.0.1:${hub.port}/temaricad; agent folder ${agentDir}`);
+
+const server = new Server(
+  { name: "temaricad", version: "0.1.0" },
+  {
+    capabilities: { tools: {} },
+    instructions:
+      "Tools act on the drawing open in the user's TemariCAD window. All lengths are millimetres, y grows up, angles in degrees CCW. " +
+      "Call get_drawing_info first, or new_drawing for a new one (type part or building, units as the user wrote them). Every layer shares the drawing's scale. " +
+      "Use few, big calls: give many shapes, walls, symbols or dimensions at once, with colours and fills set as you draw. " +
+      "If a result has warnings, fix them. Look with view_drawing before you save or export. " +
+      "Save or export only when the user asks for it. Files live in the agent folder (list_files). Deleting, overwriting and discarding unsaved work may ask the user; if one is refused, do what the message says.",
+  },
+);
+
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: AGENT_TOOLS.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema as { type: "object"; [k: string]: unknown },
+    annotations: { destructiveHint: !!t.destructive, readOnlyHint: ["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files"].includes(t.name) },
+  })),
+}));
+
+server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  try {
+    const r = await routeCall(hub, agentDir, req.params.name, req.params.arguments ?? {});
+    return { content: r.image ? [{ type: "text", text: r.text }, { type: "image", data: r.image.data, mimeType: r.image.mimeType }] : [{ type: "text", text: r.text }] };
+  } catch (e) {
+    const msg = e instanceof ToolCallError ? e.message : `Bridge error: ${(e as Error).message}`;
+    return { content: [{ type: "text", text: msg }], isError: true };
+  }
+});
+
+const shutdown = () => {
+  hub.stop();
+  process.exit(0);
+};
+process.stdin.on("close", shutdown);
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+
+await server.connect(new StdioServerTransport());

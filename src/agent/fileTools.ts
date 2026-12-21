@@ -1,0 +1,255 @@
+// Agent tools for files and pictures, app side. The bridge owns the disk: for
+// "read" tools it passes the file in `_file` ({name, base64}); for "write" tools
+// it says whether the target exists (`_overwrite`) and writes the `__file` we
+// return. Paths never reach the browser's own file APIs.
+import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
+import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
+import { exportSvg } from "../io/svgExporter";
+import { PAPER_SIZES } from "../io/plot";
+import { clearRecovery } from "../io/recovery";
+import { pdfBytes } from "../io/pdfWriter";
+import { displayList, forgetFileHandle, previewPdf } from "../state/fileCommands";
+import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocumentStore";
+import type { Patch } from "../state/ops";
+import { type Args, type Handler, fail, numArg, obj, onlyKeys, round, sizeWarnings, store } from "./common";
+import type { CadDocument, UnitSystem } from "../kernel/types";
+import { UNIT_NAMES } from "./toolDefs";
+
+const MAX_OPEN_BYTES = 20 * 1024 * 1024;
+
+export function toBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+export function fromBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+const utf8 = (s: string) => new TextEncoder().encode(s);
+const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+const stem = (n: string) => n.replace(/\.[^.]+$/, "");
+
+function pathArg(a: Args, ext: string[]): string {
+  const p = a.path;
+  if (typeof p !== "string" || !p.trim() || p.length > 260) fail("'path' must be a file name in the agent folder");
+  const e = (p as string).toLowerCase().split(".").pop() ?? "";
+  if (!ext.includes(e)) fail(`'path' must end in ${ext.map((x) => "." + x).join(" or ")}`);
+  return p as string;
+}
+
+const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+/**
+ * Files that did not exist before the agent wrote them, since the app was opened, each with the bridge's
+ * stamp (time and size) of what the agent wrote. Once anything else changes the file it is the user's.
+ */
+const made = new Map<string, string>();
+/** The agent-folder file the open drawing was opened from or saved to by the agent. */
+let current: { path: string; stamp: string; loads: number } | null = null;
+
+/** Only for tests: forget which files are the agent's. */
+export function forgetAgentFiles() {
+  made.clear();
+  current = null;
+}
+
+const isMade = (path: string, a: Args) => typeof a._stamp === "string" && made.get(norm(path)) === a._stamp;
+
+/** Is this the file of the open drawing? Also when the user opened it with File > Open. */
+function isOpenFile(path: string, a: Args): boolean {
+  const s = store();
+  if (s.filePath) return typeof a._full === "string" && norm(a._full) === norm(s.filePath);
+  return current !== null && current.loads === s.loadSeq && current.path === norm(path) && current.stamp === a._stamp;
+}
+
+/** No shapes, and nothing else someone would have to make again: title block, layouts, views, own symbols. */
+const nothingToLose = (d: CadDocument) => !d.entities.length && !d.symbols.length && !d.titleBlock && !d.layouts?.length && !d.views?.length;
+
+/** Ask before throwing away unsaved work. */
+async function okToDiscard(host: Parameters<Handler>[1], action: string) {
+  const s = store();
+  if (!s.isDirty()) return;
+  if (host.unattended) {
+    if (nothingToLose(s.doc)) return;
+    fail(`"${s.fileName}" has unsaved changes. Save it first with save_drawing, then ${action}.`);
+  }
+  const ok = await host.confirm(`The agent wants to ${action}. "${s.fileName}" has unsaved changes that will be lost (it can't be undone).`);
+  if (!ok) fail("The user kept the current drawing.");
+  if (store().version !== s.version || store().loadSeq !== s.loadSeq) fail("The drawing changed while the user was being asked, so nothing was done. Look at it again first.");
+}
+
+async function okToOverwrite(a: Args, host: Parameters<Handler>[1], path: string) {
+  if (a._overwrite !== true) return;
+  if (host.unattended) {
+    if (isMade(path, a) || isOpenFile(path, a)) return;
+    fail(`"${path}" already exists and is not a file you are working on. Use another name. (To replace it, the user can untick "Allow save & delete" and is then asked.)`);
+  }
+  const { loadSeq } = store();
+  const ok = await host.confirm(`The agent wants to overwrite the existing file "${path}".`);
+  if (!ok) fail("The user did not allow overwriting that file. Use another name.");
+  // The answer was about the drawing that was open when the question came up.
+  if (store().loadSeq !== loadSeq) fail("Another drawing was opened while the user was being asked, so nothing was written. Look at it again first.");
+}
+
+interface PendingFile {
+  what: "save" | "export" | "delete";
+  path: string;
+  /** The agent's own file: new, or made by it before. */
+  own: boolean;
+  /** The open drawing and its last undo step at that moment. */
+  loads: number;
+  top: Patch | null;
+  wasOpen: boolean;
+}
+let fileSeq = 0;
+/** File work handed to the bridge. It counts only when the bridge reports it done (_mark_done). */
+const pending = new Map<string, PendingFile>();
+
+function handOver(what: PendingFile["what"], path: string, a: Args): string {
+  const token = `file-${++fileSeq}`;
+  const own = isMade(path, a) || (what !== "delete" && a._overwrite !== true);
+  pending.set(token, { what, path: norm(path), own, loads: store().loadSeq, top: store().undoStack.at(-1) ?? null, wasOpen: isOpenFile(path, a) });
+  if (pending.size > 20) pending.delete(pending.keys().next().value!);
+  return token;
+}
+
+export const FILE_HANDLERS: Record<string, Handler> = {
+  async new_drawing(a, host) {
+    onlyKeys(a, ["type", "units"], "new_drawing");
+    if (a.type !== "part" && a.type !== "building") fail("'type' must be part or building");
+    if (!UNIT_NAMES.includes(a.units as string)) fail(`'units' must be one of ${UNIT_NAMES.join(", ")}`);
+    const units = a.units as UnitSystem;
+    const metric = ["mm", "cm", "m"].includes(units);
+    const scale = a.type === "part" ? 1 : metric ? 100 : 48;
+    await okToDiscard(host, "start a new drawing");
+    const doc = newDocument();
+    store().load({ ...doc, units, standard: metric ? "ISO" : doc.standard, layers: doc.layers.map((l) => ({ ...l, scale })) });
+    forgetFileHandle();
+    return { ok: true, units, standard: store().doc.standard, scale: `1:${scale}`, layer: doc.layers[0].name };
+  },
+
+  async open_drawing(a, host) {
+    onlyKeys(a, ["path", "_file", "_stamp"], "open_drawing");
+    const path = pathArg(a, [FILE_EXT, "dxf"]);
+    const f = obj(a._file, "file (the bridge didn't send it)");
+    if (typeof f.base64 !== "string") fail("The bridge sent no file data");
+    const bytes = fromBase64(f.base64 as string);
+    if (bytes.length > MAX_OPEN_BYTES) fail("That file is too big (over 20 MB)");
+    await okToDiscard(host, `open "${path}"`);
+    const name = baseName(path);
+    if (/\.dxf$/i.test(name)) {
+      const r = importDxf(decodeDxf(bytes));
+      store().load(r.doc, { name: `${stem(name)}.${FILE_EXT}`, path: null, dirty: true });
+      forgetFileHandle();
+      return { opened: name, imported: true, entities: r.doc.entities.length, warnings: r.warnings.slice(0, 20) };
+    }
+    let r;
+    try {
+      r = parseDocument(new TextDecoder("utf-8").decode(bytes));
+    } catch (e) {
+      return fail(`Not a TemariCad drawing: ${(e as Error).message}`);
+    }
+    store().load(r.doc, { name, path: null });
+    forgetFileHandle();
+    current = { path: norm(path), stamp: String(a._stamp ?? ""), loads: store().loadSeq };
+    return { opened: name, entities: r.doc.entities.length, warnings: r.warnings.slice(0, 20) };
+  },
+
+  async save_drawing(a, host) {
+    onlyKeys(a, ["path", "_overwrite", "_full", "_stamp"], "save_drawing");
+    const path = pathArg(a, [FILE_EXT]);
+    await okToOverwrite(a, host, path);
+    const data = utf8(serializeDocument(store().doc));
+    // Marked saved only when the bridge confirms the file is on disk, and only up to
+    // this undo step: edits made meanwhile stay unsaved.
+    return { saved: path, bytes: data.length, ...sizeWarnings(), __file: { base64: toBase64(data) }, __token: handOver("save", path, a) };
+  },
+
+  /** Internal (not offered to the model): the bridge wrote, or moved away, the file. */
+  _mark_done(a) {
+    const p = pending.get(String(a.token));
+    if (!p) return fail("Unknown file step");
+    pending.delete(String(a.token));
+    const stamp = String(a.stamp ?? "");
+    if (p.what === "delete") made.delete(p.path);
+    else if (p.own) made.set(p.path, stamp);
+    if (p.loads !== store().loadSeq) return { ok: true }; // another drawing was opened meanwhile
+    if (p.what === "save") {
+      // Saved over the file the user opened: File > Save keeps going there. Anywhere else, it asks.
+      const filePath = p.wasOpen ? store().filePath : null;
+      useDocumentStore.setState({ fileName: baseName(String(a.name ?? p.path)), filePath, savedTop: p.top });
+      forgetFileHandle();
+      current = { path: p.path, stamp, loads: p.loads };
+      // Like File > Save: the autosaved copy is only needed for what is not on disk yet.
+      if (!store().isDirty()) void clearRecovery();
+    }
+    // The open drawing's file is gone, so the drawing counts as unsaved.
+    if (p.what === "delete" && p.wasOpen) useDocumentStore.setState({ savedTop: NEVER_SAVED });
+    return { ok: true };
+  },
+
+  /** Decides only; the bridge then moves the file to the .old folder. */
+  async delete_file(a, host) {
+    onlyKeys(a, ["path", "_full", "_stamp"], "delete_file");
+    const path = pathArg(a, ["tcad", "dxf", "svg", "png", "pdf"]);
+    if (host.unattended) {
+      if (!isMade(path, a))
+        fail(`"${path}" is not a file you made since TemariCAD was opened (or it was changed since), so it stays. (To delete it, the user can untick "Allow save & delete" and is then asked.)`);
+    } else if (!(await host.confirm(`The agent wants to delete the file "${path}". It is moved to the .old folder.`))) fail("The user did not allow deleting that file.");
+    return { deleted: path, __token: handOver("delete", path, a) };
+  },
+
+  async export(a, host) {
+    onlyKeys(a, ["path", "format", "paper", "landscape", "fit", "scale", "_overwrite", "_full", "_stamp"], "export");
+    const format = a.format;
+    if (!["dxf", "svg", "png", "pdf"].includes(format as string)) fail("'format' must be dxf, svg, png or pdf");
+    const path = pathArg(a, [format as string]);
+    const s = store();
+    if (!s.doc.entities.some((e) => e.kind !== "guide")) fail("The drawing is empty: nothing to export");
+    if (format !== "pdf") for (const k of ["paper", "landscape", "fit"]) if (a[k] !== undefined) fail(`'${k}' is only for pdf`);
+    let data: Uint8Array;
+    let extra: Record<string, unknown> = {};
+    if (format === "dxf") data = utf8(exportDxf(s.doc, s.index.ctx ?? {}));
+    else if (format === "svg") {
+      const scale = numArg(a, "scale", { pos: true, def: 1 });
+      data = utf8(exportSvg(displayList(scale), { scale }));
+    } else if (format === "png") {
+      if (a.scale !== undefined) fail("'scale' is not used for png");
+      if (!host.renderPng) return fail("This app window can't render pictures");
+      const r = await host.renderPng(3200);
+      data = r.png;
+    } else {
+      const paper = PAPER_SIZES.find((p) => p.id === (a.paper ?? "letter"));
+      if (!paper) return fail(`'paper' must be one of ${PAPER_SIZES.map((p) => p.id).join(", ")}`);
+      if (a.landscape !== undefined && typeof a.landscape !== "boolean") fail("'landscape' must be true or false");
+      if (a.fit !== undefined && typeof a.fit !== "boolean") fail("'fit' must be true or false");
+      const fit = a.scale === undefined ? a.fit !== false : a.fit === true;
+      const r = previewPdf({ paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) });
+      data = pdfBytes(r.pdf);
+      extra = { pages: r.pages, scale: `1:${round(r.scale)}` };
+    }
+    await okToOverwrite(a, host, path);
+    return { exported: path, format, bytes: data.length, ...extra, ...sizeWarnings(), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
+  },
+
+  async view_drawing(a, host) {
+    onlyKeys(a, ["maxSize"], "view_drawing");
+    const max = Math.floor(numArg(a, "maxSize", { def: 1024 }));
+    if (max < 256 || max > 1600) fail("'maxSize' must be 256 to 1600");
+    if (!host.renderPng) return fail("This app window can't render pictures");
+    const r = await host.renderPng(max);
+    const b = r.bbox;
+    return {
+      shows: b ? { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } : "empty drawing (the sheet)",
+      entities: store().doc.entities.length,
+      ...sizeWarnings(),
+      __image: { base64: toBase64(r.png), mimeType: "image/png" },
+    };
+  },
+
+  list_files() {
+    return fail("list_files runs in the bridge, not the app");
+  },
+};

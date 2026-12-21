@@ -1,0 +1,244 @@
+// The Agent panel's run: what was asked, what the agent is thinking and doing.
+// The desktop app starts the program (src-tauri/src/agent.rs) and passes its events on.
+import { create } from "zustand";
+import { isTauri } from "../io/platform";
+import { useAgentBridge } from "./bridgeClient";
+
+interface TextEntry {
+  id: number;
+  kind: "you" | "think" | "text" | "info" | "error";
+  text: string;
+}
+interface StepEntry {
+  id: number;
+  kind: "step";
+  call: string;
+  tool: string;
+  args: string;
+  result: string | null;
+  state: "running" | "ok" | "failed" | "stopped";
+}
+export type Entry = TextEntry | StepEntry;
+
+export interface RunView {
+  entries: Entry[];
+  phase: "idle" | "starting" | "working" | "stopping";
+  /** What it is doing right now, for the title bar. */
+  doing: string;
+  turn: number;
+  maxTurns: number;
+  /** The agent has a conversation to carry on. */
+  canResume: boolean;
+  /** This run already reported how it ended. */
+  ended: boolean;
+}
+
+export const EMPTY_RUN: RunView = { entries: [], phase: "idle", doing: "", turn: 0, maxTurns: 0, canResume: false, ended: false };
+
+const MAX_ENTRIES = 600;
+let seq = 0;
+
+function add(v: RunView, e: Omit<TextEntry, "id"> | Omit<StepEntry, "id">): RunView {
+  return { ...v, entries: [...v.entries, { ...e, id: ++seq } as Entry].slice(-MAX_ENTRIES) };
+}
+
+function replaceLast(v: RunView, e: Entry): RunView {
+  return { ...v, entries: [...v.entries.slice(0, -1), e] };
+}
+
+/** Add streamed words to the last block of the same kind, or start a new one. */
+function stream(v: RunView, kind: "think" | "text", text: string): RunView {
+  const last = v.entries.at(-1);
+  if (last?.kind === kind) return replaceLast(v, { ...last, text: last.text + text });
+  return text.trim() ? add(v, { kind, text: text.trimStart() }) : v;
+}
+
+const closeSteps = (v: RunView): RunView => ({
+  ...v,
+  entries: v.entries.map((e) => (e.kind === "step" && e.state === "running" ? { ...e, state: "stopped" } : e)),
+});
+
+/** One event from the agent program. Unknown events are ignored, so either side can be newer. */
+export function applyEvent(v: RunView, raw: unknown): RunView {
+  if (!raw || typeof raw !== "object") return v;
+  const ev = raw as Record<string, unknown>;
+  const str = (k: string) => (typeof ev[k] === "string" ? (ev[k] as string) : "");
+  const phase = v.phase === "stopping" ? v.phase : "working";
+  switch (ev.type) {
+    case "start":
+      return { ...v, phase, doing: "waiting for the model", canResume: true };
+    case "turn":
+      return { ...v, phase, doing: "waiting for the model", turn: Number(ev.n) || 0, maxTurns: Number(ev.max) || 0 };
+    case "think":
+      return { ...stream(v, "think", str("text")), doing: "thinking" };
+    case "text":
+      return { ...stream(v, "text", str("text")), doing: "writing" };
+    case "preparing":
+      return { ...v, doing: `preparing ${str("tool")}` };
+    case "call":
+      return { ...add(v, { kind: "step", call: str("id"), tool: str("tool"), args: str("args"), result: null, state: "running" }), doing: str("tool") };
+    case "result": {
+      // Calls run one at a time, so at most one step is open.
+      const i = v.entries.findIndex((e) => e.kind === "step" && e.state === "running" && e.call === str("id"));
+      if (i < 0) return v;
+      const entries = [...v.entries];
+      entries[i] = { ...(entries[i] as StepEntry), result: str("text"), state: ev.error ? "failed" : "ok" };
+      return { ...v, entries, doing: "reading the result" };
+    }
+    case "check":
+      return { ...add(v, { kind: "info", text: "Checking its work against your request…" }), doing: "checking" };
+    case "done": {
+      const last = v.entries.at(-1);
+      const text = str("text");
+      let next = v;
+      // The words were streamed already; the final text is the cleaned-up version.
+      if (last?.kind === "text") next = text ? replaceLast(v, { ...last, text }) : v;
+      else if (text) next = add(v, { kind: "text", text });
+      if (str("stopped") === "max_steps") next = add(next, { kind: "info", text: "It ran out of steps. Send another message to carry on." });
+      if (str("stopped") === "length") next = add(next, { kind: "info", text: "Its answer was cut off. Send another message to carry on." });
+      return { ...closeSteps(next), ended: true };
+    }
+    case "stopped":
+      return { ...add(closeSteps(v), { kind: "info", text: "Stopped. What it drew is still there; Undo takes it back." }), ended: true };
+    case "error":
+      return { ...add(closeSteps(v), { kind: "error", text: str("text") || "The agent failed." }), ended: true };
+    case "exit": {
+      let next = closeSteps(v);
+      if (!v.ended && v.phase === "stopping") next = add(next, { kind: "info", text: "Stopped." });
+      else if (!v.ended) {
+        const code = typeof ev.code === "number" ? ` (code ${ev.code})` : "";
+        next = add(next, { kind: "error", text: `The agent program ended unexpectedly${code}.${str("log") ? `\n${str("log")}` : ""}` });
+      }
+      return { ...next, phase: "idle", doing: "", turn: 0 };
+    }
+    default:
+      return v;
+  }
+}
+
+/** A step in a few words: "5 shapes", a file name, or the start of the arguments. */
+export function describeArgs(args: string): string {
+  let a: unknown;
+  try {
+    a = JSON.parse(args);
+  } catch {
+    return "";
+  }
+  if (!a || typeof a !== "object") return "";
+  const parts = Object.entries(a).map(([k, v]) => {
+    if (Array.isArray(v)) return `${v.length} ${v.length === 1 ? k.replace(/s$/, "") : k}`;
+    if (v && typeof v === "object") return k;
+    return k === "path" ? String(v) : `${k} ${v}`;
+  });
+  const s = parts.join(", ");
+  return s.length > 90 ? `${s.slice(0, 89)}…` : s;
+}
+
+interface AgentRunState extends RunView {
+  think: boolean;
+  /** Work without asking: see AgentHost.unattended. */
+  auto: boolean;
+  /** Given to the program we start; its bridge sends it back. */
+  runToken: string | null;
+  /** Why the agent can't be started here, or null. */
+  problem: string | null;
+  setThink(on: boolean): void;
+  setAuto(on: boolean): void;
+  checkSetup(): Promise<void>;
+  send(prompt: string): Promise<void>;
+  stop(): void;
+  newChat(): void;
+}
+
+const THINK_KEY = "temaricad.agentThink";
+const NOT_DESKTOP = "The agent can be started from the TemariCad desktop app. A web page can't start programs on your computer.";
+
+const AUTO_KEY = "temaricad.agentAuto";
+
+function saved(key: string, fallback: boolean): boolean {
+  try {
+    const v = globalThis.localStorage?.getItem(key);
+    return v ? v === "on" : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function remember(key: string, on: boolean) {
+  try {
+    globalThis.localStorage?.setItem(key, on ? "on" : "off");
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+export const useAgentRun = create<AgentRunState>((set, get) => ({
+  ...EMPTY_RUN,
+  think: saved(THINK_KEY, true),
+  auto: saved(AUTO_KEY, false),
+  runToken: null,
+  problem: null,
+  setThink(think) {
+    remember(THINK_KEY, think);
+    set({ think });
+  },
+  setAuto(auto) {
+    remember(AUTO_KEY, auto);
+    set({ auto });
+  },
+  async checkSetup() {
+    if (!isTauri()) return set({ problem: NOT_DESKTOP });
+    const { invoke } = await import("@tauri-apps/api/core");
+    set({ problem: await invoke<string | null>("agent_problem").catch((e) => String(e)) });
+  },
+  async send(prompt) {
+    const text = prompt.trim();
+    if (!text || get().phase !== "idle") return;
+    // Taken at once, so a second Enter can't start a second run.
+    set((s) => ({ ...add(s, { kind: "you", text }), phase: "starting", doing: "starting", ended: false, turn: 0, runToken: crypto.randomUUID() }));
+    await get().checkSetup();
+    const { problem } = get();
+    if (problem) return set((s) => ({ ...add(s, { kind: "error", text: problem }), phase: "idle", doing: "" }));
+    // The agent draws over the bridge; afterwards the bridge is as the user had it.
+    const finish = () => useAgentBridge.getState().lend(false);
+    useAgentBridge.getState().lend(true);
+    const { invoke, Channel } = await import("@tauri-apps/api/core");
+    const onEvent = new Channel<string>();
+    onEvent.onmessage = (line) => {
+      let ev: unknown;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        return; // not an event: something the program printed
+      }
+      if ((ev as { type?: string } | null)?.type === "exit") finish();
+      set((s) => applyEvent(s, ev));
+    };
+    try {
+      await invoke("agent_start", { prompt: text, think: get().think, resume: get().canResume, run: get().runToken, onEvent });
+    } catch (e) {
+      finish();
+      set((s) => ({ ...add(s, { kind: "error", text: String(e) }), phase: "idle", doing: "" }));
+      return;
+    }
+    // Stop works from here on, also while the agent is still starting up.
+    if (get().phase === "starting") set({ phase: "working" });
+  },
+  stop() {
+    if (get().phase !== "working") return;
+    set({ phase: "stopping", doing: "stopping" });
+    useAgentBridge.getState().answer(false); // an open Allow/Deny question is answered by stopping
+    void import("@tauri-apps/api/core").then(({ invoke }) => invoke("agent_stop"));
+  },
+  newChat() {
+    if (get().phase === "idle") set(EMPTY_RUN);
+  },
+}));
+
+// Takes effect mid-run too.
+useAgentRun.subscribe((s) => {
+  const unattendedRun = s.auto && s.phase !== "idle" ? s.runToken : null;
+  if (useAgentBridge.getState().unattendedRun !== unattendedRun) useAgentBridge.setState({ unattendedRun });
+});
+
+// After a reload this page knows nothing about a run that is still going (and the drawing was reset): end it.
+if (isTauri()) void import("@tauri-apps/api/core").then(({ invoke }) => invoke("agent_stop"));

@@ -29,6 +29,7 @@ import { addLayout, removeLayout, useLayoutStore } from "../state/layouts";
 import { runCommand } from "../input/runCommand";
 import { askText, showMessage } from "../state/dialogs";
 import { useEscape } from "./useEscape";
+import { useAgentBridge } from "../agent/bridgeClient";
 
 const STANDARD_LABELS: [DraftingStandard, string][] = [
   ["ANSI", "ANSI Y14.5"],
@@ -86,7 +87,7 @@ const UNITS: [UnitSystem, string][] = [
   ["m", "Meters"],
 ];
 
-export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteState; setPalette(id: PaletteId, v: boolean): void; keysOpen?: boolean }) {
+export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palettes: PaletteState; setPalette(id: PaletteId, v: boolean): void; keysOpen?: boolean; agentOpen?: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [plotOpen, setPlotOpen] = useState(false);
@@ -157,6 +158,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
   }, []);
   const ds = useDocumentStore();
   const settings = useToolStore((s) => s.settings);
+  const agentOn = useAgentBridge((s) => s.enabled);
   const setSetting = useToolStore((s) => s.setSetting);
   const lastUndo = ds.undoStack[ds.undoStack.length - 1];
   const lastRedo = ds.redoStack[ds.redoStack.length - 1];
@@ -247,6 +249,7 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
           },
         },
         ...(ds.doc.views ?? []).map((v) => ({ label: `View: ${v.name}`, run: () => viewportRef.current?.restoreView(v) })),
+        ...(ds.doc.views ?? []).map((v) => ({ label: `Delete View: ${v.name}`, run: () => ds.deleteView(v.id) })),
         "-",
         { label: "Show Grid", shortcut: sc("view.grid"), checked: settings.gridVisible, run: () => setSetting("gridVisible", !settings.gridVisible) },
         { label: "Show Line Weights", shortcut: sc("view.weights"), checked: settings.showWeights, run: () => setSetting("showWeights", !settings.showWeights) },
@@ -400,6 +403,8 @@ export function MenuBar({ palettes, setPalette, keysOpen }: { palettes: PaletteS
         ).map(([id, label, sid]) => ({ label, shortcut: sc(sid), checked: palettes[id], run: () => setPalette(id, !palettes[id]) })),
         "-",
         { label: "Shortcuts", shortcut: sc("window.shortcuts"), checked: Boolean(keysOpen), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "window.shortcuts" })) },
+        { label: "Agent", shortcut: sc("window.agent"), checked: Boolean(agentOpen), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "window.agent" })) },
+        { label: "Agent Bridge", checked: agentOn, run: () => useAgentBridge.getState().setEnabled(!agentOn) },
         {
           label: "Reset Palettes",
           run: () => {

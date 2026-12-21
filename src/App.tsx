@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { MenuBar } from "./components/MenuBar";
+import { AgentBridgePanel } from "./components/AgentBridgePanel";
+import { AgentPanel } from "./components/AgentPanel";
 import { MethodsBar } from "./components/MethodsBar";
 import { Viewport } from "./components/Viewport";
 import { ToolsPalette } from "./components/ToolsPalette";
@@ -42,9 +44,11 @@ export function loadOpen(): PaletteState {
   return def;
 }
 
-function loadKeys(): boolean {
+const AGENT_OPEN = "temaricad.agentPanel.open";
+
+function loadFlag(key: string): boolean {
   try {
-    return localStorage.getItem(KEYS_OPEN) === "1";
+    return localStorage.getItem(key) === "1";
   } catch {
     return false;
   }
@@ -53,13 +57,24 @@ function loadKeys(): boolean {
 export default function App() {
   useAppLifecycle();
   const [open, setOpenState] = useState<PaletteState>(loadOpen);
-  const [keysOpen, setKeysOpen] = useState(loadKeys);
+  const [keysOpen, setKeysOpen] = useState(() => loadFlag(KEYS_OPEN));
+  const [agentOpen, setAgentOpen] = useState(() => loadFlag(AGENT_OPEN));
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
     setKeysOpen((prev) => {
       const v = f(prev);
       try {
         localStorage.setItem(KEYS_OPEN, v ? "1" : "0");
+      } catch {
+        /* storage unavailable */
+      }
+      return v;
+    });
+  const updateAgent = (f: (prev: boolean) => boolean) =>
+    setAgentOpen((prev) => {
+      const v = f(prev);
+      try {
+        localStorage.setItem(AGENT_OPEN, v ? "1" : "0");
       } catch {
         /* storage unavailable */
       }
@@ -81,6 +96,7 @@ export default function App() {
     const onCmd = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       if (id === "window.shortcuts") updateKeys((v) => !v);
+      if (id === "window.agent") updateAgent((v) => !v);
       const palettes: Record<string, PaletteId> = {
         "window.modifiers": "modifiers",
         "window.layers": "layers",
@@ -96,7 +112,7 @@ export default function App() {
   }, []);
   return (
     <div className="flex h-full flex-col">
-      <MenuBar palettes={open} setPalette={setOpen} keysOpen={keysOpen} />
+      <MenuBar palettes={open} setPalette={setOpen} keysOpen={keysOpen} agentOpen={agentOpen} />
       <MethodsBar />
       <div className="relative min-h-0 flex-1">
         <Viewport />
@@ -108,12 +124,14 @@ export default function App() {
         {open.attributes && <AttributesPalette onClose={() => setOpen("attributes", false)} />}
         {open.symbols && <SymbolsPalette onClose={() => setOpen("symbols", false)} />}
       </div>
+      {agentOpen && <AgentPanel onClose={() => updateAgent(() => false)} />}
       {keysOpen && <ShortcutBar onClose={() => setKeys(false)} />}
       <LayoutTabs />
       <CommandLine />
       <CoordinatesHUD keysOpen={keysOpen} onToggleKeys={() => updateKeys((v) => !v)} />
       <ContextMenu />
       <AppDialogs />
+      <AgentBridgePanel />
     </div>
   );
 }

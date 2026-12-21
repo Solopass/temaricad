@@ -1,0 +1,229 @@
+// Runs Agent Bridge tools against the open drawing. No DOM: the host passes in
+// the things that need the UI (asking the user, zooming the view, rendering).
+// Every change is one commit labelled "Agent: <tool>", so it is one undo step.
+import { serializeDocument } from "../io/nativeJson";
+import type { Entity, Layer } from "../kernel/types";
+import { type Transform2D, multiply, translation } from "../kernel/transform";
+import { rotateAbout, scaleAbout, transformEntity } from "../kernel/edit";
+import { entityBBox } from "../kernel/prims";
+import { addPatch, removePatch, replacePatch } from "../state/ops";
+import { editingSymbol } from "../state/symbolEditOps";
+import { newId } from "../state/useDocumentStore";
+import { useToolStore } from "../state/useToolStore";
+import type { Shape } from "../tools/defs";
+import { newStyle } from "../tools/runtime";
+import { AGENT_LABEL, AGENT_TOOLS } from "./toolDefs";
+import {
+  type AgentHost,
+  type Args,
+  type Handler,
+  bboxOf,
+  buildShape,
+  defaultTextPaperMm,
+  drawable,
+  editable,
+  fail,
+  findLayer,
+  guardEditable,
+  idsArg,
+  inRange,
+  layerScaleOf,
+  numArg,
+  obj,
+  onlyKeys,
+  pointArg,
+  round,
+  store,
+  summarize,
+  DEG,
+  sizeWarnings,
+  styleArgs,
+  withStyle, ownObjects } from "./common";
+import { CAD_HANDLERS } from "./cadTools";
+import { FILE_HANDLERS, toBase64 } from "./fileTools";
+
+export { AgentToolError, type AgentHost } from "./common";
+
+// ---------------------------------------------------------------- tools
+
+
+const handlers: Record<string, Handler> = {
+  ...CAD_HANDLERS,
+  ...FILE_HANDLERS,
+  get_drawing_info() {
+    const { doc, selection } = store();
+    const byKind: Record<string, number> = {};
+    for (const e of doc.entities) if (!e.bufferOf) byKind[e.kind] = (byKind[e.kind] ?? 0) + 1;
+    const box = bboxOf(doc.entities.filter((e) => e.kind !== "guide"));
+    return {
+      units: "mm (display units: " + doc.units + ")",
+      layers: doc.layers.map((l) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, ...(l.frozen ? { frozen: true } : {}), scale: `1:${+l.scale.toFixed(4)}` })),
+      activeLayer: findLayer(doc, doc.activeLayerId)?.name,
+      defaultTextHeightMm: round(defaultTextPaperMm() * layerScaleOf(doc, doc.activeLayerId)),
+      entityCount: doc.entities.length,
+      byKind,
+      bbox: box ? { minX: round(box.minX), minY: round(box.minY), maxX: round(box.maxX), maxY: round(box.maxY) } : null,
+      selection: [...selection],
+      editingSymbol: !!editingSymbol(doc),
+    };
+  },
+
+  list_entities(a) {
+    onlyKeys(a, ["kind", "layer", "bbox", "limit"], "list_entities");
+    const { doc, index } = store();
+    const limit = Math.min(200, Math.max(1, Math.floor(numArg(a, "limit", { def: 50 }))));
+    let ents = doc.entities.filter((e) => !e.bufferOf);
+    if (a.kind !== undefined) ents = ents.filter((e) => e.kind === a.kind);
+    if (a.layer !== undefined) {
+      const l = typeof a.layer === "string" ? findLayer(doc, a.layer) : undefined;
+      if (!l) fail(`No layer named ${JSON.stringify(a.layer)}`);
+      ents = ents.filter((e) => e.layerId === l!.id);
+    }
+    if (a.bbox !== undefined) {
+      const b = obj(a.bbox, "'bbox'");
+      const q = { minX: numArg(b, "minX", { req: true }), minY: numArg(b, "minY", { req: true }), maxX: numArg(b, "maxX", { req: true }), maxY: numArg(b, "maxY", { req: true }) };
+      ents = ents.filter((e) => {
+        const eb = entityBBox(e, index.ctx);
+        return !!eb && eb.minX <= q.maxX && eb.maxX >= q.minX && eb.minY <= q.maxY && eb.maxY >= q.minY;
+      });
+    }
+    return { total: ents.length, entities: ents.slice(0, limit).map((e) => summarize(e, doc)) };
+  },
+
+  add_shapes(a) {
+    onlyKeys(a, ["shapes", "layer"], "add_shapes");
+    const { doc } = store();
+    guardEditable(doc);
+    if (!Array.isArray(a.shapes) || !a.shapes.length || a.shapes.length > 100) fail("'shapes' must be an array of 1 to 100 shapes");
+    let layer = findLayer(doc, doc.activeLayerId);
+    if (a.layer !== undefined) {
+      layer = typeof a.layer === "string" ? findLayer(doc, a.layer) : undefined;
+      if (!layer) fail(`No layer named ${JSON.stringify(a.layer)} (use set_layer to create it)`);
+    }
+    if (!layer) return fail("There is no layer to draw on.");
+    drawable(layer);
+    const scale = layer.scale || 1;
+    const shapes = (a.shapes as unknown[]).map((sh, i) => buildShape(sh, i, scale));
+    const settings = useToolStore.getState().settings;
+    const skipped: string[] = [];
+    const entities = shapes.map((s, i) => {
+      const e = { ...s, id: newId(), layerId: layer.id, style: newStyle(settings, s as unknown as Shape) } as Entity;
+      return withStyle(e, styleArgs((a.shapes as Args[])[i]), skipped);
+    });
+    store().commit(addPatch(doc, `${AGENT_LABEL}add ${entities.length === 1 ? entities[0].kind : entities.length + " shapes"}`, entities));
+    return {
+      added: entities.map((e) => ({ id: e.id, kind: e.kind })),
+      ...(skipped.length ? { fillSkippedOpenShapes: skipped } : {}),
+      ...(entities.some((e) => e.kind === "text") ? sizeWarnings() : {}),
+    };
+  },
+
+  move_rotate_scale(a) {
+    onlyKeys(a, ["ids", "dx", "dy", "angleDeg", "scale", "about"], "move_rotate_scale");
+    const { doc } = store();
+    guardEditable(doc);
+    const ents = editable(doc, idsArg(a));
+    if (!ents.length) fail("'ids' is empty");
+    const dx = numArg(a, "dx");
+    const dy = numArg(a, "dy");
+    const ang = numArg(a, "angleDeg");
+    const k = a.scale === undefined ? 1 : numArg(a, "scale", { pos: true });
+    if (!dx && !dy && !ang && k === 1) fail("Nothing to do: give dx/dy, angleDeg or scale");
+    let about = pointArg(a, "about", false);
+    if (!about) {
+      const b = bboxOf(ents);
+      about = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
+    }
+    let T: Transform2D = scaleAbout(about, k);
+    if (ang) T = multiply(rotateAbout(about, ang * DEG), T);
+    if (dx || dy) T = multiply(translation(dx, dy), T);
+    const moved = inRange(ents.map((e) => transformEntity(e, T)));
+    store().commit(replacePatch(`${AGENT_LABEL}transform`, ents.map((e, i) => [e, moved[i]]), { transform: T }));
+    return { changed: ents.length };
+  },
+
+  select(a) {
+    onlyKeys(a, ["ids"], "select");
+    const { doc } = store();
+    const ents = editable(doc, idsArg(a));
+    store().setSelection(ents.map((e) => e.id));
+    return { selected: ents.length };
+  },
+
+  async delete_entities(a, host) {
+    onlyKeys(a, ["ids"], "delete_entities");
+    const { doc } = store();
+    guardEditable(doc);
+    const ents = editable(doc, idsArg(a));
+    if (!ents.length) fail("'ids' is empty");
+    const own = ownObjects();
+    const others = host.unattended ? [] : ents.filter((e) => !own.has(e.id));
+    if (others.length) {
+      const kinds = [...new Set(others.map((e) => e.kind))].join(", ");
+      const what = `${others.length} object${others.length === 1 ? "" : "s"} it didn't draw itself (${kinds})`;
+      if (!(await host.confirm(`The agent wants to delete ${what}. You can undo it afterwards.`))) fail("The user did not allow the delete.");
+    }
+    // The drawing may have changed while the dialog was open.
+    const now = store().doc;
+    // Nobody is asked, and undo ends when another drawing is opened: keep a copy of work that is not on disk.
+    const copy =
+      host.unattended && store().isDirty() && ents.some((e) => !own.has(e.id))
+        ? { __keep: { name: `${store().fileName.replace(/\.[^.]+$/, "")} before delete`, base64: toBase64(new TextEncoder().encode(serializeDocument(now))) } }
+        : {};
+    const still = editable(now, ents.map((e) => e.id));
+    store().commit(removePatch(now, `${AGENT_LABEL}delete`, still.map((e) => e.id)));
+    return { deleted: still.length, ...copy };
+  },
+
+  set_layer(a) {
+    onlyKeys(a, ["name"], "set_layer");
+    const { doc } = store();
+    guardEditable(doc);
+    if (typeof a.name !== "string" || !a.name.trim() || a.name.length > 80) fail("'name' must be a layer name (1-80 characters)");
+    const name = (a.name as string).trim();
+    const existing = findLayer(doc, name);
+    if (existing) {
+      if (existing.id !== doc.activeLayerId) store().commit({ label: `${AGENT_LABEL}set layer`, ops: [{ op: "activeLayer", before: doc.activeLayerId, after: existing.id }] });
+      return { layer: existing.name, created: false, scale: `1:${+existing.scale.toFixed(4)}` };
+    }
+    const active = findLayer(doc, doc.activeLayerId);
+    const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48 };
+    store().commit({
+      label: `${AGENT_LABEL}new layer`,
+      ops: [
+        { op: "layer", before: null, after: layer, index: doc.layers.length },
+        { op: "activeLayer", before: doc.activeLayerId, after: layer.id },
+      ],
+    });
+    return { layer: name, created: true, scale: `1:${+layer.scale.toFixed(4)}` };
+  },
+
+  undo(a) {
+    onlyKeys(a, ["steps"], "undo");
+    const steps = Math.floor(numArg(a, "steps", { def: 1 }));
+    if (steps < 1 || steps > 10) fail("'steps' must be 1 to 10");
+    let done = 0;
+    while (done < steps && store().undoStack.at(-1)?.label.startsWith(AGENT_LABEL)) {
+      store().undo();
+      done++;
+    }
+    if (!done) fail("The last step was not the agent's, so there is nothing of the agent's to undo.");
+    return { undone: done };
+  },
+
+  zoom_fit(_a, host) {
+    host.zoomFit();
+    return { ok: true };
+  },
+};
+
+// _mark_done is the bridge confirming that a file is written or moved. The model never sees it: MCP
+// lists only AGENT_TOOLS and route.ts refuses any other name.
+const KNOWN = new Set([...AGENT_TOOLS.map((t) => t.name), "_mark_done"]);
+
+/** Run one tool. Resolves with a JSON-serializable result; rejects with AgentToolError for refusals and bad args. */
+export async function runAgentTool(name: string, args: unknown, host: AgentHost): Promise<unknown> {
+  if (!KNOWN.has(name) || !handlers[name]) fail(`Unknown tool '${name}'`);
+  const a = args === undefined || args === null ? {} : obj(args, "arguments");
+  return handlers[name](a, host);
+}
