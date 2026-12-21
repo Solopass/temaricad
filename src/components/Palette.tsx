@@ -77,11 +77,17 @@ export function Palette({ id, title, initial, onClose, children }: Props) {
 
   const onDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      /* the pointer is already gone, or capture is not supported */
+    }
     drag.current = { dx: e.clientX - pos.x, dy: e.clientY - pos.y, moved: false };
   };
   const onMove = (e: React.PointerEvent) => {
     if (!drag.current) return;
+    // Without capture the release can happen outside the title bar: stop at the first move with no button down.
+    if (e.buttons === 0) return endDrag();
     const node = el.current;
     const parent = node?.parentElement;
     drag.current.moved = true;
@@ -95,7 +101,7 @@ export function Palette({ id, title, initial, onClose, children }: Props) {
     posRef.current = next;
     setPos(next);
   };
-  const onUp = () => {
+  const endDrag = () => {
     const moved = drag.current?.moved;
     drag.current = null;
     if (!moved) return;
@@ -116,10 +122,9 @@ export function Palette({ id, title, initial, onClose, children }: Props) {
         }}
         onPointerDown={onDown}
         onPointerMove={onMove}
-        onPointerUp={onUp}
-        onPointerCancel={() => {
-          drag.current = null;
-        }}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
       >
         {onClose && <button className="mac-close" aria-label={`Close ${title}`} onClick={onClose} />}
         <span>{title}</span>
