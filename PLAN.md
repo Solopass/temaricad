@@ -249,7 +249,9 @@ Design:
   They share the batch rollback (`snapshotStore`), and `src/agent/commands.ts` runs `tcad` commands as agent tools; drawing,
   fillet, trim and combining shapes still have their own code on each side
 - [x] Room tags and wall styles (`tag_rooms`, `set_wall_style`, 32 tools): the `room.*` and `wall.style` commands, one undo step a call
-- [ ] The agent works in model space: it can't see or edit paper layouts, the sheet or the title block yet
+- [x] Sheets and layouts (`set_sheet`, `add_layout`, `edit_viewports`, 35 tools; `layout` on `export` and `view_drawing`): no delete
+      tools (the agent undoes its own), locked viewports are refused and viewports must stay on the sheet. PDF export without `layout`
+      now plots model space whichever tab is open. Not yet tried in the desktop app.
 - Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with
   required fields right after `kind` (a test guards it)
 

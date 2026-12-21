@@ -278,11 +278,11 @@ export async function renderDrawingPng(maxPx = 3200): Promise<{ png: Uint8Array;
 }
 
 /** Paper space: the sheet with its viewports and title block, like the layout canvas. */
-async function renderLayoutPng(layout: Layout): Promise<Uint8Array | null> {
+export async function renderLayoutPng(layout: Layout, maxPx = 3200): Promise<Uint8Array | null> {
   const s = store();
   const noPlot = new Set(s.doc.layers.filter((l) => l.plot === false).map((l) => l.id));
   const paper = paperMm(normalizeSheet(s.doc.sheet));
-  const lz = Math.min(3200 / paper.w, 3200 / paper.h);
+  const lz = Math.min(maxPx / paper.w, maxPx / paper.h);
   const lw = Math.max(2, Math.round(paper.w * lz));
   const lh = Math.max(2, Math.round(paper.h * lz));
   const lcanvas = document.createElement("canvas");
@@ -356,16 +356,16 @@ export function plotExtent() {
 /** Sheets and scale for these options, without building any geometry. */
 export const plotLayout = (o: PdfOptions) => sheetLayout(plotExtent(), o);
 
-function layoutSheet() {
+function layoutSheet(layout: Layout | null = activeLayout(store().doc)) {
   const s = store();
-  const layout = activeLayout(s.doc);
   if (!layout) return null;
   const paper = paperMm(normalizeSheet(s.doc.sheet));
   return { paper, dl: layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05), title: titleBlockLocal(s.doc) };
 }
 
-export function previewPdf(o: PdfOptions) {
-  const laid = layoutSheet();
+/** `layout` null plots model space; left out, it is whatever tab is open. */
+export function previewPdf(o: PdfOptions, layout: Layout | null = activeLayout(store().doc)) {
+  const laid = layoutSheet(layout);
   if (laid) return plotPaper(laid.dl, laid.paper, { ...o, title: stem(store().fileName), titleBlock: laid.title });
   const used = plotLayout(o).scale;
   return plotPdf(displayList(used), { ...o, title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc) });

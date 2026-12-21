@@ -166,7 +166,9 @@ Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool a
 ## Agent Bridge (Local AI)
 
 ### What it does
-An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines and text; copy and array; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, walls, doors, windows and symbols; give walls a layered style; tag rooms with their name and area; measure; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). All numbers are millimetres.
+An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines and text; copy and array; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, walls, doors, windows and symbols; give walls a layered style; tag rooms with their name and area; set the paper size and title block; make paper layouts and add, move or rescale their viewports, hiding or recolouring layers in one; measure; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). All numbers are millimetres.
+
+Exports and pictures show model space unless the agent names a layout, whichever tab you have open. The agent can't delete layouts or viewports (Undo takes back its own) and can't change a locked viewport.
 
 A new drawing is started as a **part** (full size) or a **building** (1:48 for feet and inches, 1:100 for metric), and every layer shares that scale. If dimensions or text come out far too big or small for the drawing, the agent is told and can fix it.
 
