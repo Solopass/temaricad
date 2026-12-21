@@ -15,7 +15,8 @@ import { saveFile } from "../io/platform";
 function Preview({ def, symbols }: { def: SymbolDef; symbols: Map<string, SymbolDef> }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const c = ref.current!;
+    const c = ref.current;
+    if (!c) return;
     const dpr = window.devicePixelRatio || 1;
     c.width = 40 * dpr;
     c.height = 40 * dpr;

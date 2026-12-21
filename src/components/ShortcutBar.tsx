@@ -1,7 +1,7 @@
 // Slim strip of every shortcut, built from the same list the keys use.
 import { panelShortcuts, SECTIONS, chordLabel } from "../input/keymap";
 
-const mac = typeof navigator !== "undefined" && navigator.platform.toLowerCase().includes("mac");
+const mac = typeof navigator !== "undefined" && (navigator.platform ?? "").toLowerCase().includes("mac");
 
 function Keycap({ text }: { text: string }) {
   return (

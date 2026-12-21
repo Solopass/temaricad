@@ -87,6 +87,7 @@ export function CoordinatesHUD({ keysOpen, onToggleKeys }: { keysOpen?: boolean;
   const submit = () => {
     try {
       const p = resolveTypedPoint(edits, units, base, point);
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Error("Invalid number");
       viewportRef.current?.typedPoint(p);
       setEdits({});
       setError("");

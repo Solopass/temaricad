@@ -74,13 +74,22 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
     const from = ev.clientY;
     const start = height;
     let h = height;
-    el.setPointerCapture(ev.pointerId);
+    const id = ev.pointerId;
+    try {
+      el.setPointerCapture(id);
+    } catch {
+      /* the pointer is already gone, or capture is not supported */
+    }
     const move = (m: PointerEvent) => {
+      if (m.pointerId !== id) return;
       h = Math.round(Math.max(MIN_H, Math.min(window.innerHeight * 0.7, start + from - m.clientY)));
       setHeight(h);
     };
-    const done = () => {
-      el.removeEventListener("pointermove", move);
+    const done = (d: PointerEvent) => {
+      if (d.pointerId !== id) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", done);
+      window.removeEventListener("pointercancel", done);
       el.removeEventListener("lostpointercapture", done);
       try {
         localStorage.setItem(HEIGHT_KEY, String(h));
@@ -88,7 +97,10 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
         /* storage unavailable */
       }
     };
-    el.addEventListener("pointermove", move);
+    // On the window, so the drag also works and ends when capture is not available.
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", done);
+    window.addEventListener("pointercancel", done);
     el.addEventListener("lostpointercapture", done);
   };
 

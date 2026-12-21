@@ -34,6 +34,7 @@ export function Dialog({ title, fields, note, okLabel = "OK", onOk, onCancel }: 
       for (const f of fields) {
         const t = text[f.key];
         out[f.key] = f.kind === "length" ? parseLength(t, units) : f.kind === "angle" ? parseAngle(t) : f.kind === "count" ? Math.round(parseNumber(t)) : parseNumber(t);
+        if (!Number.isFinite(out[f.key])) throw new Error("Invalid number");
       }
       onOk(out);
     } catch (e) {
@@ -57,7 +58,7 @@ export function Dialog({ title, fields, note, okLabel = "OK", onOk, onCancel }: 
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => setText({ ...text, [f.key]: e.target.value })}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") submit();
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
                   }}
                 />
               </label>
