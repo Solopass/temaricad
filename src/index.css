@@ -249,6 +249,22 @@ button:focus-visible,
 .agent-step.failed .agent-mark {
   color: #ff9a8f;
 }
+.agent-log[hidden],
+.agent-input[hidden] {
+  display: none;
+}
+.agent-plan {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+}
 .agent-input {
   display: flex;
   align-items: center;

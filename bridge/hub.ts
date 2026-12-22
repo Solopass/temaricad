@@ -20,6 +20,8 @@ export interface HubOptions {
   /** How long a call waits for the app to connect first. */
   connectWaitMs?: number;
   log?(msg: string): void;
+  /** How long to stay off the port for the app's own agent when that agent never takes it. */
+  yieldMs?: number;
   /** The app's token for the run it started (TEMARICAD_RUN), sent back so the app knows this bridge is its own. */
   run?: string;
 }
@@ -42,6 +44,8 @@ export interface Hub {
 /** Calls that may wait on the user's Allow/Deny (delete, overwrite, discard unsaved work). */
 const DESTRUCTIVE = new Set(AGENT_TOOLS.filter((t) => t.destructive || t.file === "read" || t.file === "write" || t.name === "new_drawing").map((t) => t.name));
 
+const BUSY = "TemariCAD's own agent is working in the drawing now. Try again when it has finished.";
+
 /** Calls that settle which drawing is open after a reconnect. */
 const LOOKS_FIRST = new Set(["get_drawing_info", "new_drawing", "open_drawing"]);
 
@@ -63,9 +67,41 @@ export function startHub(opts: HubOptions): Hub {
     }
   };
 
-  const server: Server<unknown> = Bun.serve({
+  /**
+   * The app's own agent brings its own bridge, on this same port. Step aside, and come back when that bridge
+   * has come and gone (or never came).
+   */
+  let away: ReturnType<typeof setTimeout> | null = null;
+  const stepAside = () => {
+    if (opts.run || away) return;
+    log("TemariCAD's own agent is starting: leaving the port to it for now");
+    dropAll(BUSY);
+    app = null;
+    void server.stop(true);
+    const until = Date.now() + (opts.yieldMs ?? 180_000);
+    let taken = false;
+    const look = async () => {
+      const busy = await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false);
+      taken ||= busy;
+      if (!away) return; // stopped meanwhile
+      if (!busy && (taken || Date.now() >= until)) {
+        try {
+          server = listen(port);
+          away = null;
+          log(`back on port ${port}`);
+          return;
+        } catch {
+          /* taken again just now */
+        }
+      }
+      away = setTimeout(look, 500);
+    };
+    away = setTimeout(look, 500);
+  };
+
+  const listen = (at: number): Server<unknown> => Bun.serve({
     hostname: "127.0.0.1",
-    port: opts.port,
+    port: at,
     fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname !== PATH) return new Response("Not found", { status: 404 });
@@ -99,6 +135,7 @@ export function startHub(opts: HubOptions): Hub {
         } catch {
           return;
         }
+        if (msg.type === "yield") return stepAside();
         if (msg.type !== "result" || typeof msg.id !== "string") return;
         const p = pending.get(msg.id);
         if (!p) return;
@@ -115,14 +152,17 @@ export function startHub(opts: HubOptions): Hub {
       },
     },
   });
+  let server = listen(opts.port);
+  const port = server.port ?? opts.port;
 
   return {
-    port: server.port ?? opts.port,
+    port,
     connected: () => app !== null,
     async call(name, args) {
       // The app retries every few seconds, so give it a moment after the bridge starts.
       for (let waited = 0; !app && waited < (opts.connectWaitMs ?? 8000); waited += 100) await Bun.sleep(100);
       const sock = app;
+      if (!sock && away) throw new ToolCallError(BUSY);
       if (!sock) throw new ToolCallError("TemariCAD isn't connected. Open TemariCAD and turn on Window > Agent Bridge.");
       if (reconnected && name !== "_mark_done") {
         // Stay closed until the model looks: one turn can hold several calls (draw, then save).
@@ -145,7 +185,9 @@ export function startHub(opts: HubOptions): Hub {
     },
     stop() {
       dropAll("Bridge stopped.");
-      server.stop(true);
+      if (away) clearTimeout(away);
+      away = null;
+      void server.stop(true);
     },
   };
 }

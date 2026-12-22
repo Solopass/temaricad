@@ -1,6 +1,7 @@
 // Agent Bridge tool definitions: names, descriptions and JSON schemas.
-// Pure data with no imports, so the MCP bridge server (bridge/) can load it
+// Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
+import { WRITING_RULES } from "./instructions";
 
 export interface AgentToolDef {
   name: string;
@@ -408,7 +409,17 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: obj({}, []),
     file: "list",
   },
+  {
+    name: "send_instructions",
+    description: `Only when the user wants their local agent to do the drawing: send it instructions instead of drawing yourself. The user checks them in TemariCad's Agent panel and starts the run. Look at the open drawing first if the task changes it. ${WRITING_RULES}`,
+    inputSchema: obj({ task: { type: "string", minLength: 1, maxLength: 2000, description: "What to draw, in a sentence or two." }, instructions: { type: "string", minLength: 1, description: "The numbered steps, as plain text." } }, ["task", "instructions"]),
+  },
 ];
+
+/** Tools that change nothing. The only ones allowed while the local model writes instructions. */
+export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files"]);
+/** For an AI outside the app. The agent the panel starts draws itself, so its bridge leaves this out. */
+export const SEND_INSTRUCTIONS = "send_instructions";
 
 /** Undo labels of agent steps start with this. */
 export const AGENT_LABEL = "Agent: ";

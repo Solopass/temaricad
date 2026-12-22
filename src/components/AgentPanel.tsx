@@ -2,6 +2,8 @@
 // watch it think and work.
 import { memo, useEffect, useRef, useState } from "react";
 import { describeArgs, useAgentRun, type Entry } from "../agent/agentRun";
+import { useAgentPlan } from "../agent/agentPlan";
+import { AgentPlanCard } from "./AgentPlanCard";
 import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
 import { AgentStatusLine } from "./AgentBridgePanel";
 import { openAgentSettings } from "./AgentSettingsDialog";
@@ -42,6 +44,13 @@ const Line = memo(function Line({ e }: { e: Entry }) {
         {e.result !== null && <pre>{pretty(e.result)}</pre>}
       </details>
     );
+  if (e.kind === "plan")
+    return (
+      <details className="agent-step">
+        <summary>Instructions</summary>
+        <pre>{e.text}</pre>
+      </details>
+    );
   return (
     <div className={`agent-${e.kind}`}>
       {e.kind === "you" && "> "}
@@ -51,24 +60,27 @@ const Line = memo(function Line({ e }: { e: Entry }) {
 });
 
 export function AgentPanel({ onClose }: { onClose(): void }) {
-  const { entries, phase, problem, canResume, auto, send, stop, newChat, checkSetup } = useAgentRun();
+  const { entries, phase, problem, canResume, auto, send, writePlan, stop, newChat, checkSetup } = useAgentRun();
   const [height, setHeight] = useState(savedHeight);
   const [draft, setDraft] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const busy = phase !== "idle";
+  const { on: planFirst, writer, plan, setOn, show } = useAgentPlan();
+  const card = !!plan && !busy;
   const undoable = useUndoableRun();
 
   useEffect(() => {
     void checkSetup();
-    input.current?.focus();
+    // Opened by itself for instructions that just came in: the user may be drawing, so leave the keys alone.
+    if (!useAgentPlan.getState().plan) input.current?.focus();
   }, [checkSetup]);
 
   // Follow the newest line unless the user scrolled up to read.
   useEffect(() => {
     if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [entries, height]);
+  }, [entries, height, card]);
 
   const drag = (ev: React.PointerEvent<HTMLDivElement>) => {
     ev.preventDefault();
@@ -109,7 +121,9 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
   const submit = () => {
     if (busy || !draft.trim()) return;
     stick.current = true;
-    void send(draft);
+    if (!planFirst) void send(draft);
+    else if (writer === "local") void writePlan(draft);
+    else show({ task: draft.trim(), from: "web" });
     setDraft("");
   };
 
@@ -133,6 +147,9 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
       <div className="agent-bar">
         <b>Agent</b>
         <span className="flex min-w-0 flex-1 items-center">{busy && <AgentStatusLine />}</span>
+        <label className="shrink-0" title="Before it draws, get step-by-step instructions from a web AI or your local model, and check them.">
+          <input type="checkbox" checked={planFirst} onChange={(e) => setOn(e.target.checked)} /> Instructions first
+        </label>
         <button className="mac-btn" disabled={!undoable} onClick={() => void undoAgentRun()} title="Take back everything the agent did in its last run. Asks first, and Redo brings it back.">
           Undo Run…
         </button>
@@ -154,8 +171,10 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
           Hide
         </button>
       </div>
+      {card && <AgentPlanCard />}
       <div
         ref={log}
+        hidden={card}
         className="agent-log"
         tabIndex={0}
         role="log"
@@ -170,14 +189,15 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
           <Line key={e.id} e={e} />
         ))}
       </div>
-      <div className="agent-input">
+      {plan && busy && <div className="agent-info px-[10px] py-1">Instructions are waiting for you to check. They open here when this run ends.</div>}
+      <div className="agent-input" hidden={card}>
         <b>&gt;</b>
         <textarea
           ref={input}
           rows={1}
           value={draft}
           aria-label="Message to the agent"
-          placeholder={busy ? "Working… you can type the next message" : canResume ? "Ask for a change, or something new" : "What should it draw?"}
+          placeholder={busy ? "Working… you can type the next message" : planFirst ? "What should the instructions be for?" : canResume ? "Ask for a change, or something new" : "What should it draw?"}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -194,7 +214,7 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
           }}
         />
         <button className="mac-btn" disabled={busy || !draft.trim()} onClick={submit}>
-          Send
+          {planFirst ? "Next" : "Send"}
         </button>
       </div>
     </section>
