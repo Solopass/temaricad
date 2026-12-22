@@ -1,5 +1,5 @@
 // Undoing a whole agent run: which steps go, what the question says, and one redo for all of it.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { lastRun, markSteps, noteRun } from "../src/agent/agentHistory";
 import { EMPTY_RUN, useAgentRun } from "../src/agent/agentRun";
 import { runAgentTool } from "../src/agent/tools";
@@ -29,6 +29,8 @@ beforeEach(() => {
   useDialogStore.setState({ queue: [] });
   st().load(newDocument());
 });
+// Leave nothing unsaved behind: a later test file would be asked about it.
+afterAll(() => st().load(newDocument()));
 afterEach(() => useAgentRun.setState({ ...EMPTY_RUN }));
 
 describe("undo agent run", () => {
