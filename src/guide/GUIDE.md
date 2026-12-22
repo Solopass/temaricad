@@ -181,6 +181,7 @@ The agent can only open, save and export files inside one folder: **Documents\Te
 
 - Your next message carries on the same conversation. **New Chat** starts over; the drawing stays.
 - **Stop** ends the run. What was already drawn stays, and Undo takes it back step by step.
+- **Undo Run…** (also **Edit > Undo Agent Run…**) takes back everything the agent did for your last message. It asks first, and says so when changes of your own made since then would go too. One **Redo** brings the whole run back, as long as you haven't changed the drawing in between. Saved files stay as they are.
 - **Allow save & delete** lets the agent finish without asking you anything. It can then delete objects in the open drawing, save over the file of the open drawing, and replace or delete files it made itself since the app was opened. It can't replace or delete your other files, and it must save unsaved work before it starts or opens another drawing.
 - **Think** lets the agent reason before each step. You can follow along, but runs take noticeably longer.
 - **Hide** only hides the panel; a run keeps going. Closing the app stops it.

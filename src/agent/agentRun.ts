@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { isTauri } from "../io/platform";
 import { WAITING_FOR_MODEL, describeStep } from "./agentStatus";
+import { noteRun } from "./agentHistory";
 import { useAgentBridge } from "./bridgeClient";
 
 interface TextEntry {
@@ -107,7 +108,7 @@ export function applyEvent(v: RunView, raw: unknown): RunView {
       return { ...closeSteps(next), ended: true, outcome: str("stopped") === "max_steps" ? "ran out of steps" : str("stopped") === "length" ? "answer was cut off" : "finished" };
     }
     case "stopped":
-      return { ...add(closeSteps(v), { kind: "info", text: "Stopped. What it drew is still there; Undo takes it back." }), ended: true, outcome: "stopped" };
+      return { ...add(closeSteps(v), { kind: "info", text: "Stopped. What it drew is still there; Undo Run takes it back." }), ended: true, outcome: "stopped" };
     case "error":
       return { ...add(closeSteps(v), { kind: "error", text: str("text") || "The agent failed." }), ended: true, outcome: "failed" };
     case "exit": {
@@ -226,7 +227,9 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     if (!text || get().phase !== "idle") return;
     // Taken at once, so a second Enter can't start a second run.
     const now = Date.now();
-    set((s) => ({ ...add(s, { kind: "you", text }), phase: "starting", doing: "starting", ended: false, heard: false, outcome: "", turn: 0, startedAt: now, doingAt: now, heardAt: now, runToken: crypto.randomUUID() }));
+    const runToken = crypto.randomUUID();
+    noteRun(runToken, text);
+    set((s) => ({ ...add(s, { kind: "you", text }), phase: "starting", doing: "starting", ended: false, heard: false, outcome: "", turn: 0, startedAt: now, doingAt: now, heardAt: now, runToken }));
     await get().checkSetup();
     const { problem } = get();
     if (problem) return set((s) => ({ ...add(s, { kind: "error", text: problem }), phase: "idle", doing: "", outcome: "failed" }));

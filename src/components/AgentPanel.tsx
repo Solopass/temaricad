@@ -2,6 +2,7 @@
 // watch it think and work.
 import { memo, useEffect, useRef, useState } from "react";
 import { describeArgs, useAgentRun, type Entry } from "../agent/agentRun";
+import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
 import { AgentStatusLine } from "./AgentBridgePanel";
 import { matchShortcut, shortcutText } from "../input/keymap";
 
@@ -56,6 +57,7 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const busy = phase !== "idle";
+  const undoable = useUndoableRun();
 
   useEffect(() => {
     void checkSetup();
@@ -141,6 +143,9 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
         <label title="Let the agent think before each step. You can watch it; runs take longer.">
           <input type="checkbox" checked={think} disabled={busy} onChange={(e) => setThink(e.target.checked)} /> Think
         </label>
+        <button className="mac-btn" disabled={!undoable} onClick={() => void undoAgentRun()} title="Take back everything the agent did in its last run. Asks first, and Redo brings it back.">
+          Undo Run…
+        </button>
         <button className="mac-btn" disabled={busy || !entries.length} onClick={newChat} title="Forget this conversation. The drawing stays.">
           New Chat
         </button>

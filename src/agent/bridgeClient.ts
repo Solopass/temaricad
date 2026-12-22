@@ -10,8 +10,10 @@
 //   bridge → app  {type:"cancel", id}   (the bridge gave up waiting: a pending Allow/Deny closes as Deny)
 import { create } from "zustand";
 import { describeStep } from "./agentStatus";
+import { markSteps } from "./agentHistory";
 import { AGENT_TOOLS, BRIDGE_PORT } from "./toolDefs";
 import { AgentToolError, runAgentTool } from "./tools";
+import { useDocumentStore } from "../state/useDocumentStore";
 import { renderDrawingPng, renderLayoutPng } from "../state/fileCommands";
 
 export type BridgeStatus = "off" | "connecting" | "connected" | "waiting";
@@ -202,7 +204,7 @@ async function handleCall(sock: WebSocket, run: string | null, id: string, name:
         if (!r) throw new Error("could not render the drawing");
         return r;
       },
-    });
+    }).finally(() => markSteps(run, useDocumentStore.getState().undoStack));
     end("ok");
     reply({ ok: true, result });
   } catch (e) {
