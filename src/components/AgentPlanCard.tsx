@@ -17,18 +17,27 @@ export function AgentPlanCard() {
   const [copied, setCopied] = useState(false);
   /** The prompt, shown for copying by hand when the clipboard is not available. */
   const [byHand, setByHand] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const task = plan?.task ?? "";
   useEffect(() => {
     setCopied(false);
     setByHand(null);
+    setCopyError(null);
   }, [task]);
   if (!plan) return null;
   const ready = !!plan.text.trim() && !!task.trim();
   const fits = fitsRequest(runPrompt(task, plan.text));
 
   const copy = async () => {
-    const prompt = webPrompt(task.trim(), await describeDrawing());
+    setCopyError(null);
+    let prompt: string;
+    try {
+      prompt = webPrompt(task.trim(), await describeDrawing());
+    } catch (e) {
+      setCopyError(`Couldn't read the open drawing: ${(e as Error)?.message ?? e}`);
+      return;
+    }
     try {
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
@@ -73,6 +82,7 @@ export function AgentPlanCard() {
         }}
       />
       {!fits && <p className="text-[#c0261c]">These instructions are too long for the agent. Shorten them, or start with the first part.</p>}
+      {copyError && <p className="text-[#c0261c]">{copyError}</p>}
       {problem && <p className="text-[#c0261c]">{problem}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button className="mac-btn" onClick={close}>

@@ -62,6 +62,7 @@ export function titleBlockLocal(doc: CadDocument, layout?: Layout | null): Title
 
 export function setTitleBlock(next: TitleBlock) {
   const { doc, commit } = useDocumentStore.getState();
-  if (JSON.stringify(titleBlockOf(doc)) === JSON.stringify(next)) return;
-  commit({ label: "Title Block", ops: [{ op: "docProps", before: { titleBlock: doc.titleBlock }, after: { titleBlock: next } }] });
+  const normalized = { ...next, sheetNo: next.sheetNo || "1" };
+  if (JSON.stringify(titleBlockOf(doc)) === JSON.stringify(normalized)) return;
+  commit({ label: "Title Block", ops: [{ op: "docProps", before: { titleBlock: doc.titleBlock }, after: { titleBlock: normalized } }] });
 }

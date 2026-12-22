@@ -272,20 +272,34 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     // The agent draws over the bridge; afterwards the bridge is as the user had it.
     const finish = () => useAgentBridge.getState().lend(false);
     useAgentBridge.getState().lend(true);
-    const { invoke, Channel } = await import("@tauri-apps/api/core");
-    const onEvent = new Channel<string>();
-    onEvent.onmessage = (line) => {
-      let ev: unknown;
-      try {
-        ev = JSON.parse(line);
-      } catch {
-        return; // not an event: something the program printed
-      }
-      if ((ev as { type?: string } | null)?.type === "exit") finish();
-      set((s) => timed(s, ev, Date.now()));
-      if (writing && (ev as { type?: string } | null)?.type === "exit") finishWriting(text, first);
-    };
     try {
+      const { invoke, Channel } = await import("@tauri-apps/api/core");
+      const onEvent = new Channel<string>();
+      onEvent.onmessage = (line) => {
+        let ev: unknown;
+        try {
+          ev = JSON.parse(line);
+        } catch {
+          return; // not an event: something the program printed
+        }
+        const isExit = (ev as { type?: string } | null)?.type === "exit";
+        if (isExit) finish();
+        let planText: string | null = null;
+        set((s) => {
+          const next = timed(s, ev, Date.now());
+          if (!writing || !isExit) return next;
+          // That conversation was about writing, not drawing: the next message must not carry it on.
+          if (next.outcome === "stopped" || next.outcome === "failed") return { ...next, writing: false, canResume: false };
+          const written = writtenPlan(next.entries.filter((e) => e.id > first));
+          if (written) {
+            planText = written;
+            return { ...next, writing: false, canResume: false };
+          }
+          // Fail atomically so queued messages stay held and notifications don't claim it finished.
+          return { ...add(next, { kind: "error", text: "The model didn't write any instructions. Try again, or use a web AI." }), writing: false, canResume: false, outcome: "failed" };
+        });
+        if (planText !== null) useAgentPlan.getState().show({ task: text, text: planText, from: "local" });
+      };
       await invoke("agent_start", { prompt: full ?? text, think: get().think, resume: !full && get().canResume, mode, run: get().runToken, onEvent });
     } catch (e) {
       finish();
@@ -297,7 +311,14 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     return true;
   },
   async writePlan(task) {
-    await get().send(task, { mode: "instructions", full: localPrompt(task.trim(), await describeDrawing()) });
+    let drawing: string;
+    try {
+      drawing = await describeDrawing();
+    } catch (e) {
+      set((s) => ({ ...add(s, { kind: "error", text: `Couldn't read the open drawing: ${(e as Error)?.message ?? e}` }), ...(s.phase === "idle" ? { outcome: "failed" } : {}) }));
+      return;
+    }
+    await get().send(task, { mode: "instructions", full: localPrompt(task.trim(), drawing) });
   },
   async startPlan() {
     const { plan } = useAgentPlan.getState();
@@ -320,17 +341,6 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     if (get().outcome) set({ outcome: "" });
   },
 }));
-
-/** A writing run ended: put what it wrote in front of the user. */
-function finishWriting(task: string, first: number) {
-  const { entries, outcome } = useAgentRun.getState();
-  const text = writtenPlan(entries.filter((e) => e.id > first));
-  // That conversation was about writing, not drawing: the next message must not carry it on.
-  useAgentRun.setState({ writing: false, canResume: false });
-  if (outcome === "stopped" || outcome === "failed") return;
-  if (text) useAgentPlan.getState().show({ task, text, from: "local" });
-  else useAgentRun.setState((s) => add(s, { kind: "error", text: "The model didn't write any instructions. Try again, or use a web AI." }));
-}
 
 // Takes effect mid-run too.
 useAgentRun.subscribe((s) => {
