@@ -7,6 +7,7 @@ import { entityBBox, unionBox } from "../kernel/prims";
 import { dimStyleOf } from "../kernel/dimensions";
 import { layersForViewport } from "../kernel/viewportLayers";
 import { normalizeSheet, paperMm, sheetBounds, sheetPages } from "../state/sheetModel";
+import { highlightFrame, highlighted } from "../agent/highlight";
 import { activeLayout, paperToModel, updateLayout, useLayoutStore, viewportAt } from "../state/layouts";
 import { dragViewport, hitViewportFrame, type ViewportGrip } from "../state/viewportEdit";
 import { matchShortcut } from "../input/keymap";
@@ -62,6 +63,8 @@ export function isWheelZoom(ev: { ctrlKey: boolean; deltaMode: number; deltaX: n
   const trackpad = typeof legacy === "number" && legacy !== 0 && Math.abs(legacy + 3 * ev.deltaY) <= 3;
   return !trackpad;
 }
+
+const AGENT_MARK = "#1a9c3a";
 
 export function modalOpen(doc: Document = document): boolean {
   return !!doc.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal-overlay');
@@ -817,6 +820,8 @@ export class ViewportController {
   }
 
   private seenSize = false;
+  /** The agent marks as last drawn. */
+  private marks = "";
 
   private resize() {
     const r = this.host.getBoundingClientRect();
@@ -874,6 +879,11 @@ export class ViewportController {
       }
       this.dirty.static = false;
     }
+    const marks = highlightFrame();
+    if (marks !== this.marks) {
+      this.marks = marks;
+      this.dirty.overlay = true;
+    }
     if (this.dirty.overlay) {
       this.drawOverlay();
       this.dirty.overlay = false;
@@ -917,6 +927,26 @@ export class ViewportController {
   private paintOverlay(ctx: CanvasRenderingContext2D, cam: Camera, info: PointerInfo | null, zoomWindow: boolean, vp?: PaperViewport) {
     const dc = this.drawContext(cam, vp);
     const ds = useDocumentStore.getState();
+
+    // What the agent just did, under everything else: a wide see-through band along each object.
+    if (this.marks) {
+      ctx.save();
+      for (const [id, strength] of highlighted()) {
+        const e = ds.index.get(id);
+        const layer = e && dc.layers.get(e.layerId);
+        if (!e || !strength || layer?.visible === false || layer?.frozen) continue;
+        ctx.globalAlpha = 0.45 * strength;
+        // Lettering has no outline to widen, so its box is tinted instead.
+        const box = (e.kind === "text" || e.kind === "dimension") && entityBBox(e, dc.symbols);
+        if (box) {
+          const a = worldToScreen(cam, { x: box.minX, y: box.maxY });
+          const b = worldToScreen(cam, { x: box.maxX, y: box.minY });
+          ctx.fillStyle = AGENT_MARK;
+          ctx.fillRect(a.x - 3, a.y - 3, b.x - a.x + 6, b.y - a.y + 6);
+        } else strokeEntity(ctx, e, dc, { color: AGENT_MARK, width: 7, dash: [] });
+      }
+      ctx.restore();
+    }
 
     // Selection handles.
     for (const id of ds.selection) {

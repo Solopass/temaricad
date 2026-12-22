@@ -81,6 +81,18 @@ describe("AppDialogs", () => {
     expect(yes).toBe(true);
   });
 
+  test("a careful confirm: Enter means no, on the button or anywhere; only its own button says yes", async () => {
+    for (const how of ["window", "button", "click"]) {
+      let answer: Promise<boolean>;
+      await act(async () => void (answer = askConfirm("Undo everything?", "Undo Run", { careful: true })));
+      expect(document.activeElement?.textContent).toBe("Cancel");
+      if (how === "click") await click("Undo Run");
+      else if (how === "window") await key("Enter");
+      else await click(document.activeElement!.textContent!);
+      expect(await answer!).toBe(how === "click");
+    }
+  });
+
   test("a message has a single OK and keeps line breaks", async () => {
     let closed = false;
     await act(async () => void showMessage("Area: 4 m²\nPerimeter: 8 m").then(() => (closed = true)));

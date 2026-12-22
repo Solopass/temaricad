@@ -11,10 +11,14 @@ export function shouldHandleDialogKey(key: string, kind: string, targetTag?: str
   return "ok";
 }
 
+const DEFAULT_BTN = { boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" };
+
 function Box({ req }: { req: Exclude<DialogRequest, { kind: "dxfUnits" }> }) {
   const [text, setText] = useState(req.kind === "prompt" ? req.initial : "");
   const cancel = () => settle(req.id, req.kind === "prompt" ? null : false);
   const ok = () => settle(req.id, req.kind === "prompt" ? text : true);
+
+  const careful = req.kind === "confirm" && !!req.careful;
 
   // Enter and Escape work even when no field has focus (confirm and message boxes).
   useEffect(() => {
@@ -22,7 +26,8 @@ function Box({ req }: { req: Exclude<DialogRequest, { kind: "dxfUnits" }> }) {
       if (shouldHandleDialogKey(e.key, req.kind, (e.target as HTMLElement | null)?.tagName) === "ok") {
         e.preventDefault();
         e.stopPropagation();
-        ok();
+        if (careful) cancel();
+        else ok();
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -60,11 +65,11 @@ function Box({ req }: { req: Exclude<DialogRequest, { kind: "dxfUnits" }> }) {
           )}
           <div className="mt-4 flex justify-end gap-3">
             {req.kind !== "message" && (
-              <button className="mac-btn" onClick={cancel}>
+              <button className="mac-btn" style={careful ? DEFAULT_BTN : undefined} autoFocus={careful} onClick={cancel}>
                 Cancel
               </button>
             )}
-            <button className="mac-btn" style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} autoFocus={req.kind !== "prompt"} onClick={ok}>
+            <button className="mac-btn" style={careful ? undefined : DEFAULT_BTN} autoFocus={req.kind !== "prompt" && !careful} onClick={ok}>
               {req.kind === "confirm" ? req.okLabel : "OK"}
             </button>
           </div>

@@ -181,6 +181,7 @@ The agent can only open, save and export files inside one folder: **Documents\Te
 
 - Your next message carries on the same conversation. **New Chat** starts over; the drawing stays.
 - **Stop** ends the run. What was already drawn stays, and Undo takes it back step by step.
+- **Undo Run…** (also **Edit > Undo Agent Run…**) takes back everything the agent did for your last message. It asks first, and says so when changes of your own made since then would go too. One **Redo** brings the whole run back, as long as you haven't changed the drawing in between. Saved files stay as they are.
 - **Settings…** (also **Window > Agent Settings…**) holds the options below, says whether your agent is set up, and turns the Agent Bridge on for other AIs.
 - **Allow save & delete without asking** lets the agent finish without asking you anything. It can then delete objects in the open drawing, save over the file of the open drawing, and replace or delete files it made itself since the app was opened. It can't replace or delete your other files, and it must save unsaved work before it starts or opens another drawing.
 - **Think before each step** lets the agent reason before each step. You can follow along, but runs take noticeably longer.
@@ -210,6 +211,7 @@ The program gets one line of JSON on its input (`prompt`, `think`, `resume`, and
 ### Following along
 While an agent works, the badge in the top-right corner says what it is doing and for how long, also when the Agent panel is hidden: waiting for the model, thinking, drawing 5 shapes. Click it for the latest steps, what went wrong with a failed one, and **Stop**.
 
+- What the agent just added or changed is marked green on the drawing for a few seconds.
 - The first answer can take a while when a local model still has to load. After a few seconds the badge says so.
 - If you hid the panel, the badge stays after the run to say how it ended.
 - An agent started outside TemariCad is only heard when it does something in the drawing, so the badge shows its last step and how long ago that was.

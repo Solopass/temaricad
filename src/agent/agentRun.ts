@@ -5,6 +5,7 @@ import { isTauri } from "../io/platform";
 import { WAITING_FOR_MODEL, describeStep } from "./agentStatus";
 import { describeDrawing, useAgentPlan } from "./agentPlan";
 import { cleanInstructions, localPrompt, runPrompt } from "./instructions";
+import { noteRun } from "./agentHistory";
 import { useAgentBridge } from "./bridgeClient";
 
 interface TextEntry {
@@ -116,7 +117,7 @@ export function applyEvent(v: RunView, raw: unknown): RunView {
       return { ...closeSteps(next), ended: true, outcome: str("stopped") === "max_steps" ? "ran out of steps" : str("stopped") === "length" ? "answer was cut off" : "finished" };
     }
     case "stopped":
-      return { ...add(closeSteps(v), { kind: "info", text: "Stopped. What it drew is still there; Undo takes it back." }), ended: true, outcome: "stopped" };
+      return { ...add(closeSteps(v), { kind: "info", text: "Stopped. What it drew is still there; Undo Run takes it back." }), ended: true, outcome: "stopped" };
     case "error":
       return { ...add(closeSteps(v), { kind: "error", text: str("text") || "The agent failed." }), ended: true, outcome: "failed" };
     case "exit": {
@@ -252,13 +253,15 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     const writing = mode === "instructions";
     // Taken at once, so a second Enter can't start a second run.
     const now = Date.now();
+    const runToken = crypto.randomUUID();
+    noteRun(runToken, text);
     let first = 0;
     set((s) => {
       let v = add(s, { kind: "you", text });
       if (plan) v = add(v, { kind: "plan", text: plan });
       if (writing) v = add(v, { kind: "info", text: "Writing instructions for you to check. Nothing is drawn yet." });
       first = v.entries.at(-1)!.id;
-      return { ...v, writing, phase: "starting", doing: "starting", ended: false, heard: false, outcome: "", turn: 0, startedAt: now, doingAt: now, heardAt: now, runToken: crypto.randomUUID() };
+      return { ...v, writing, phase: "starting", doing: "starting", ended: false, heard: false, outcome: "", turn: 0, startedAt: now, doingAt: now, heardAt: now, runToken };
     });
     await get().checkSetup();
     const { problem } = get();

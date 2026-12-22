@@ -13,7 +13,7 @@ export interface DxfUnitChoice {
 export type DialogRequest =
   | { id: number; kind: "dxfUnits"; message: string; fileName: string; initial: DxfUnitChoice["units"]; resolve(v: DxfUnitChoice | null): void }
   | { id: number; kind: "prompt"; message: string; initial: string; resolve(v: string | null): void }
-  | { id: number; kind: "confirm"; message: string; okLabel: string; resolve(v: boolean): void }
+  | { id: number; kind: "confirm"; message: string; okLabel: string; careful?: boolean; resolve(v: boolean): void }
   | { id: number; kind: "message"; message: string; resolve(): void };
 
 interface DialogState {
@@ -29,9 +29,9 @@ const push = (r: DialogRequest) => useDialogStore.setState((s) => ({ queue: [...
 export const askText = (message: string, initial = ""): Promise<string | null> =>
   new Promise((resolve) => push({ id: nextId++, kind: "prompt", message, initial, resolve }));
 
-/** Ask yes/no. */
-export const askConfirm = (message: string, okLabel = "OK"): Promise<boolean> =>
-  new Promise((resolve) => push({ id: nextId++, kind: "confirm", message, okLabel, resolve }));
+/** Ask yes/no. With `careful`, Enter means Cancel, so a stray key can't say yes. */
+export const askConfirm = (message: string, okLabel = "OK", opts: { careful?: boolean } = {}): Promise<boolean> =>
+  new Promise((resolve) => push({ id: nextId++, kind: "confirm", message, okLabel, ...opts, resolve }));
 
 /** Ask which units (and drawing scale) a DXF without units is in. Resolves null when cancelled. */
 export const askDxfUnits = (fileName: string, initial: DxfUnitChoice["units"] = "mm"): Promise<DxfUnitChoice | null> =>

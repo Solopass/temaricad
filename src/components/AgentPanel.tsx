@@ -4,6 +4,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { describeArgs, useAgentRun, type Entry } from "../agent/agentRun";
 import { useAgentPlan } from "../agent/agentPlan";
 import { AgentPlanCard } from "./AgentPlanCard";
+import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
 import { AgentStatusLine } from "./AgentBridgePanel";
 import { openAgentSettings } from "./AgentSettingsDialog";
 import { matchShortcut, shortcutText } from "../input/keymap";
@@ -68,6 +69,7 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
   const busy = phase !== "idle";
   const { on: planFirst, writer, plan, setOn, show } = useAgentPlan();
   const card = !!plan && !busy;
+  const undoable = useUndoableRun();
 
   useEffect(() => {
     void checkSetup();
@@ -148,6 +150,9 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
         <label className="shrink-0" title="Before it draws, get step-by-step instructions from a web AI or your local model, and check them.">
           <input type="checkbox" checked={planFirst} onChange={(e) => setOn(e.target.checked)} /> Instructions first
         </label>
+        <button className="mac-btn" disabled={!undoable} onClick={() => void undoAgentRun()} title="Take back everything the agent did in its last run. Asks first, and Redo brings it back.">
+          Undo Run…
+        </button>
         {auto && (
           <button className="shrink-0 underline" onClick={openAgentSettings} title="The agent may save and delete without asking you. Click to change it.">
             May save &amp; delete
