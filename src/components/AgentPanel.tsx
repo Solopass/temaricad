@@ -3,6 +3,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { describeArgs, useAgentRun, type Entry } from "../agent/agentRun";
 import { useAgentPlan } from "../agent/agentPlan";
+import { askAgent, sendNext, unqueue, useAgentQueue } from "../agent/agentQueue";
 import { AgentPlanCard } from "./AgentPlanCard";
 import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
 import { AgentStatusLine } from "./AgentBridgePanel";
@@ -60,14 +61,15 @@ const Line = memo(function Line({ e }: { e: Entry }) {
 });
 
 export function AgentPanel({ onClose }: { onClose(): void }) {
-  const { entries, phase, problem, canResume, auto, send, writePlan, stop, newChat, checkSetup } = useAgentRun();
+  const { entries, phase, problem, canResume, auto, stop, newChat, checkSetup } = useAgentRun();
   const [height, setHeight] = useState(savedHeight);
   const [draft, setDraft] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const busy = phase !== "idle";
-  const { on: planFirst, writer, plan, setOn, show } = useAgentPlan();
+  const { on: planFirst, plan, setOn } = useAgentPlan();
+  const queue = useAgentQueue((s) => s.items);
   const card = !!plan && !busy;
   const undoable = useUndoableRun();
 
@@ -119,11 +121,9 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
   };
 
   const submit = () => {
-    if (busy || !draft.trim()) return;
+    if (!draft.trim()) return;
     stick.current = true;
-    if (!planFirst) void send(draft);
-    else if (writer === "local") void writePlan(draft);
-    else show({ task: draft.trim(), from: "web" });
+    askAgent(draft);
     setDraft("");
   };
 
@@ -190,6 +190,27 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
         ))}
       </div>
       {plan && busy && <div className="agent-info px-[10px] py-1">Instructions are waiting for you to check. They open here when this run ends.</div>}
+      {queue.length > 0 && (
+        <div className="agent-queue">
+          <ol aria-label="Messages waiting">
+            {queue.map((m) => (
+              <li key={m.id}>
+                <span className="min-w-0 truncate" title={m.text}>
+                  Next: {m.text}
+                </span>
+                <button onClick={() => unqueue(m.id)} aria-label={`Remove: ${m.text}`} title="Remove">
+                  ×
+                </button>
+              </li>
+            ))}
+          </ol>
+          {!busy && !card && (
+            <div>
+              On hold until you send it. <button onClick={sendNext}>Send next</button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="agent-input" hidden={card}>
         <b>&gt;</b>
         <textarea
@@ -197,14 +218,18 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
           rows={1}
           value={draft}
           aria-label="Message to the agent"
-          placeholder={busy ? "Working… you can type the next message" : planFirst ? "What should the instructions be for?" : canResume ? "Ask for a change, or something new" : "What should it draw?"}
+          placeholder={busy ? "Working… your next message will wait its turn" : planFirst ? "What should the instructions be for?" : canResume ? "Ask for a change, or something new" : "What should it draw?"}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();
             } else if (e.key === "Escape") e.currentTarget.blur();
-            else if (e.key === "ArrowUp" && !draft) {
+            else if (e.key === "ArrowUp" && !draft && queue.length) {
+              // Back into the box, to change it before it is sent.
+              e.preventDefault();
+              setDraft(unqueue(queue[queue.length - 1].id));
+            } else if (e.key === "ArrowUp" && !draft) {
               const last = entries.filter((x) => x.kind === "you").at(-1);
               if (last?.kind === "you") {
                 e.preventDefault();
@@ -213,8 +238,8 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
             }
           }}
         />
-        <button className="mac-btn" disabled={busy || !draft.trim()} onClick={submit}>
-          {planFirst ? "Next" : "Send"}
+        <button className="mac-btn" disabled={!draft.trim()} onClick={submit}>
+          {busy ? "Queue" : planFirst ? "Next" : "Send"}
         </button>
       </div>
     </section>

@@ -180,6 +180,7 @@ The agent can only open, save and export files inside one folder: **Documents\Te
 **Window > Agent** (`Alt+5`) opens a small terminal under the drawing. Type what you want and press `Enter`; the agent's thinking, its steps and its answer appear as it works. Click a step to see exactly what it did. Drag the top edge to resize the panel.
 
 - Your next message carries on the same conversation. **New Chat** starts over; the drawing stays.
+- You can send more messages while it works. They wait in line above the input and start one by one as each run finishes. Press **×** to remove one, or `Up` in the empty box to change the last one. If a run is stopped, fails or is cut off, the rest are held until you choose **Send next**.
 - **Stop** ends the run. What was already drawn stays, and Undo takes it back step by step.
 - **Undo Run…** (also **Edit > Undo Agent Run…**) takes back everything the agent did for your last message. It asks first, and says so when changes of your own made since then would go too. One **Redo** brings the whole run back, as long as you haven't changed the drawing in between. Saved files stay as they are.
 - **Settings…** (also **Window > Agent Settings…**) holds the options below, says whether your agent is set up, and turns the Agent Bridge on for other AIs.
@@ -213,6 +214,7 @@ While an agent works, the badge in the top-right corner says what it is doing an
 
 - What the agent just added or changed is marked green on the drawing for a few seconds.
 - The first answer can take a while when a local model still has to load. After a few seconds the badge says so.
+- When another window is in front, a desktop notification says when a run ends or the agent needs your Allow or Deny, and the taskbar button flashes. Turn it off in **Agent Settings** (**Notify me when it is done or needs me**).
 - If you hid the panel, the badge stays after the run to say how it ended.
 - An agent started outside TemariCad is only heard when it does something in the drawing, so the badge shows its last step and how long ago that was.
 
