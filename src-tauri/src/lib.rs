@@ -35,6 +35,8 @@ pub fn run() {
     // File access, scoped in capabilities/default.json to the app's own data folder
     // (recovery copies) plus whatever the user picks in a dialog.
     .plugin(tauri_plugin_fs::init())
+    // Says when the agent is done or needs an answer.
+    .plugin(tauri_plugin_notification::init())
     .manage(state.clone())
     // The Agent panel: run the user's own agent program (see agent.rs).
     .manage(agent::AgentState::default())

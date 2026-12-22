@@ -1,5 +1,6 @@
 // Window ▸ Agent Settings. Everything about the agent that is a choice, in one place. Changes apply at once.
 import { type ReactNode, useEffect, useState } from "react";
+import { useAgentNotify } from "../agent/agentNotify";
 import { useAgentPlan } from "../agent/agentPlan";
 import { useAgentRun } from "../agent/agentRun";
 import { useAgentBridge } from "../agent/bridgeClient";
@@ -40,6 +41,7 @@ export function AgentSettingsDialog({ onClose }: { onClose(): void }) {
   const { think, auto, problem, phase, setThink, setAuto, checkSetup } = useAgentRun();
   const bridge = useAgentBridge();
   const plan = useAgentPlan();
+  const notify = useAgentNotify();
   const [checked, setChecked] = useState(false);
   const busy = phase !== "idle";
   useEffect(() => {
@@ -83,6 +85,12 @@ export function AgentSettingsDialog({ onClose }: { onClose(): void }) {
               note="It can delete objects in this drawing, save over the file it is working on, and replace or delete files it made itself. Your other files stay safe, and replaced or deleted files are kept in the .old folder."
               checked={auto}
               onChange={setAuto}
+            />
+            <Check
+              label="Notify me when it is done or needs me"
+              note="A desktop notification when a run ends or waits for Allow or Deny, only while another window is in front."
+              checked={notify.on}
+              onChange={notify.setOn}
             />
           </Section>
           <Section title="Your local agent">
