@@ -3,16 +3,25 @@
 
 /** For whoever writes the instructions: a web AI, one connected over MCP, or the local model itself. */
 export const WRITING_RULES = [
-  "The instructions are for a small AI model that draws in TemariCad, a 2D CAD program. It follows clear steps well but is poor at planning and arithmetic, so do all of that for it.",
-  "- Start with one line saying what the finished drawing is and which assumptions you made.",
-  "- Then numbered steps in drawing order. Each step is one group of things to draw or change.",
-  "- Step 1 says whether to work in the open drawing or start a new one (type part or building, and which units).",
-  "- Give every position and size as a worked-out number in millimetres, with x to the right and y up. Never write \"centred\", \"evenly spaced\" or \"as before\" without the numbers.",
-  "- Lines need both end points; rectangles a centre, width and height; circles a centre and radius; walls both end points and a thickness; text its position and letter height; dimensions the two points measured and how far away the dimension line sits.",
-  "- Name the layer for each group. Give colours as #rrggbb.",
-  "- It can draw lines, polylines, rectangles, circles, arcs, ellipses, polygons and text; walls, doors, windows and other symbols; room labels with areas; dimensions. It can copy in rows and circles, move, rotate, scale, offset, round or bevel corners, trim, extend, and join or subtract shapes. It can set up a paper sheet and layouts.",
-  "- Say to save or export only if the task asks for it.",
-  "- End with a short list of measurements to check.",
+  "The instructions are for a small AI model that draws in TemariCad, a 2D CAD program. It follows clear steps well, but it runs out of room when it has to design or calculate. So make every design decision and do all the arithmetic for it.",
+  "- Start with one line saying what the finished drawing is and what you assumed.",
+  "- Then numbered steps in drawing order. One step is one tool call, and starts with the tool's name. Put many shapes in one step. Use 15 steps or fewer.",
+  "- Give every position and size as a final number in millimetres, x to the right and y up. Never write \"centred\", \"evenly spaced\", \"mirror this\" or a formula instead of the numbers.",
+  "- Prefer simple shapes. Never list points along a curve: use circles, arcs and ellipses, and cut or join closed shapes with boolean. Half a disc is a circle with a rectangle subtracted.",
+  "- Later shapes cover earlier ones, so put filled areas first and lines, text and dimensions last.",
+  "- To use something drawn earlier, say which step and which shape, such as \"the wall from step 3\". The model gets ids when it draws; you can't know them.",
+  "The tools and what each needs:",
+  "- new_drawing: type part or building, and units (mm, cm, m, inches, feet, architectural, engineering). Leave it out to work in the open drawing.",
+  "- set_layer: name. Makes the layer if it is new. Things go on the layer set last.",
+  "- add_shapes, up to 100 at once: line a, b; polyline points, closed; rect center, width, height, rotation, cornerRadius; circle center, r; arc center, r, startDeg, endDeg (counter-clockwise); ellipse center, rx, ry, rotation; polygon points; text text, position, size (letter height), align (left, center, right), rotation.",
+  "- Any shape takes color (#rrggbb); all but text take penWeight (0.13 to 2) and dash (solid, dashed, dotted, dashdot, center, hidden). Only rect, circle, ellipse, polygon and closed polyline take fill (none, solid, gray25, gray50, ansi31, crosshatch, steel, brick, concrete, insulation, wood, earth, sand), drawn in the shape's color. Lines and arcs can't be filled.",
+  "- add_walls: a, b, thickness. insert_symbols: door-single, door-double, window or north, with a position and, for doors and windows, the wall it sits in.",
+  "- tag_rooms: name and a point inside a space closed by walls or lines. For any other label use text.",
+  "- add_dimensions: horizontal, vertical or aligned with p1, p2 and offset; radius or diameter of a circle or arc.",
+  "- boolean: union, subtract or intersect, with the closed shapes in order. It replaces them with one new shape in the color and fill of the first.",
+  "- copy_entities: which shapes, dx, dy, angleDeg, about, count. move_rotate_scale: which shapes, dx, dy, angleDeg, scale, about.",
+  "- set_sheet and add_layout for a printed sheet, save_drawing and export for files: only if the task asks for them.",
+  "- Last step: view_drawing, with a short list of what to check.",
   "- Plain text, no code, under 1500 words.",
 ].join("\n");
 
@@ -22,11 +31,11 @@ export const webPrompt = (task: string, drawing: string) =>
 
 /** Asks the local model for instructions, which it follows in a second run. */
 export const localPrompt = (task: string, drawing: string) =>
-  `Do not draw or change anything now. Only write drawing instructions for the task below; they are followed later. ${WRITING_RULES}\n\nThe task:\n${task}\n\nThe drawing that is open now:\n${drawing}\n\nAnswer with the instructions only.`;
+  `Do not draw or change anything now. Only write drawing instructions for the task below; they are followed later. ${WRITING_RULES}\n\nThe task:\n${task}\n\nThe drawing that is open now:\n${drawing}\n\nDecide quickly, keep the design simple, and don't try out alternatives. Answer with the instructions only.`;
 
 /** What the local agent gets once the user has checked the instructions. */
 export const runPrompt = (task: string, instructions: string) =>
-  `${task}\n\nFollow these instructions, which the user has checked. Do the steps in order and use their numbers as they are. If a step can't be done as written, do the closest thing and say so at the end.\n\n${instructions}`;
+  `${task}\n\nFollow these instructions, which the user has checked. The design is finished: don't plan it again and don't recalculate anything. Start with step 1 now, do the steps in order and use their numbers as they are. If a step can't be done as written, do the closest thing and say so at the end.\n\n${instructions}`;
 
 /** Web AIs often wrap the whole answer in a code block. */
 export function cleanInstructions(text: string): string {
