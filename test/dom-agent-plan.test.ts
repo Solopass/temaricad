@@ -15,6 +15,7 @@ const { runAgentTool } = await import("../src/agent/tools");
 const { execute } = await import("../src/api/commands");
 const { setHost } = await import("../src/api/host");
 const { storeSession } = await import("../src/state/storeSession");
+const { newDocument, useDocumentStore } = await import("../src/state/useDocumentStore");
 const { AgentPanel } = await import("../src/components/AgentPanel");
 
 // A stand-in for the desktop side: remembers what was started and lets a test send events back.
@@ -25,6 +26,7 @@ const RealWS = globalThis.WebSocket;
 beforeEach(() => {
   started = [];
   refuse = null;
+  useDocumentStore.getState().load(newDocument());
   globalThis.WebSocket = class { static OPEN = 1; readyState = 0; close() {} } as never;
   const callbacks = new Map<number, (m: unknown) => void>();
   (window as any).__TAURI_INTERNALS__ = {
