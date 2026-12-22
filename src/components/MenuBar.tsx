@@ -32,6 +32,7 @@ import { askText, showMessage } from "../state/dialogs";
 import { useEscape } from "./useEscape";
 import { useAgentBridge } from "../agent/bridgeClient";
 import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
+import { openAgentSettings } from "./AgentSettingsDialog";
 
 const STANDARD_LABELS: [DraftingStandard, string][] = [
   ["ANSI", "ANSI Y14.5"],
@@ -412,6 +413,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         { label: "Shortcuts", shortcut: sc("window.shortcuts"), checked: Boolean(keysOpen), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "window.shortcuts" })) },
         { label: "Agent", shortcut: sc("window.agent"), checked: Boolean(agentOpen), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "window.agent" })) },
         { label: "Agent Bridge", checked: agentOn, run: () => useAgentBridge.getState().setEnabled(!agentOn) },
+        { label: "Agent Settings…", run: openAgentSettings },
         {
           label: "Reset Palettes",
           run: () => {
