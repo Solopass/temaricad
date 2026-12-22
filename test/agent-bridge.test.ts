@@ -103,6 +103,37 @@ describe("bridge hub", () => {
   });
 });
 
+describe("stepping aside for the app's own agent", () => {
+  test("leaves the port, says why, and comes back once that agent's bridge is gone", async () => {
+    hub = startHub({ port: 0, log: () => {}, connectWaitMs: 100 });
+    const ws = await fakeApp(hub.port, ORIGIN);
+    await until(() => hub!.connected());
+    ws.send(JSON.stringify({ type: "yield" }));
+    await until(() => !hub!.connected());
+    await expect(hub.call("get_drawing_info", {})).rejects.toThrow("own agent is working");
+    const own = startHub({ port: hub.port, log: () => {}, run: "r1" }); // the port is free at once
+    const second = await fakeApp(hub.port, ORIGIN);
+    second.send(JSON.stringify({ type: "yield" })); // the run's own bridge never leaves
+    await Bun.sleep(700);
+    expect(own.connected()).toBe(true);
+    own.stop();
+    await Bun.sleep(1200);
+    await fakeApp(hub.port, ORIGIN, (m, w) => w.send(JSON.stringify({ type: "result", id: m.id, ok: true, result: 1 })));
+    await until(() => hub!.connected());
+    await expect(hub.call("add_shapes", {})).rejects.toThrow("may have changed");
+    expect(await hub.call("get_drawing_info", {})).toBe(1);
+  });
+
+  test("comes back by itself when that agent never starts", async () => {
+    hub = startHub({ port: 0, log: () => {}, yieldMs: 0 });
+    (await fakeApp(hub.port, ORIGIN)).send(JSON.stringify({ type: "yield" }));
+    await Bun.sleep(900);
+    await fakeApp(hub.port, ORIGIN);
+    await until(() => hub!.connected());
+    expect(hub.connected()).toBe(true);
+  });
+});
+
 describe("MCP server", () => {
   test("lists the tools over stdio and reports a missing app as a tool error", async () => {
     const port = 15190 + Math.floor(Math.random() * 500);

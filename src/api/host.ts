@@ -6,6 +6,8 @@ export interface Host {
   prompt(message: string, initial?: string): string | null | Promise<string | null>;
   /** Ask yes/no. */
   confirm(message: string): boolean | Promise<boolean>;
+  /** Show instructions for the local agent to the user. Only the app has this. Throws when refused. */
+  offerInstructions?(task: unknown, instructions: unknown): unknown;
   /** Tell the view something happened (e.g. "fit" after a drawing loads). */
   emit(event: "fit" | "fit-sheet"): void;
 }

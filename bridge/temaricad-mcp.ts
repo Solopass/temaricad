@@ -7,7 +7,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { AGENT_TOOLS, BRIDGE_PORT } from "../src/agent/toolDefs";
+import { AGENT_TOOLS, BRIDGE_PORT, READ_ONLY_TOOLS, SEND_INSTRUCTIONS } from "../src/agent/toolDefs";
 import { DEFAULT_ORIGINS, ToolCallError, startHub } from "./hub";
 import { defaultAgentDir } from "./files";
 import { routeCall } from "./route";
@@ -34,11 +34,11 @@ const server = new Server(
 );
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: AGENT_TOOLS.map((t) => ({
+  tools: AGENT_TOOLS.filter((t) => !process.env.TEMARICAD_RUN || t.name !== SEND_INSTRUCTIONS).map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: t.inputSchema as { type: "object"; [k: string]: unknown },
-    annotations: { destructiveHint: !!t.destructive, readOnlyHint: ["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files"].includes(t.name) },
+    annotations: { destructiveHint: !!t.destructive, readOnlyHint: READ_ONLY_TOOLS.has(t.name) },
   })),
 }));
 

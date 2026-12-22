@@ -9,4 +9,5 @@ import "./edit";
 import "./tags";
 import "./rooms";
 import "./wallstyles";
+import "./agent";
 export * from "../registry";

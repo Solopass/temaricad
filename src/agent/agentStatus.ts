@@ -45,6 +45,7 @@ const PHRASES: Record<string, (a: A) => string> = {
   save_drawing: (a) => `saving${named(a.path) || " the drawing"}`,
   export: (a) => `exporting${named(a.path) || " the drawing"}`,
   delete_file: (a) => `deleting file${named(a.path)}`,
+  send_instructions: () => "sending instructions for you to check",
   list_files: () => "looking at the agent folder",
 };
 

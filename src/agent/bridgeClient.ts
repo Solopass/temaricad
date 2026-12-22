@@ -7,8 +7,10 @@
 //   bridge → app  {type:"run", token}   (only a bridge started by the Agent panel)
 //   bridge → app  {type:"call", id, name, args}
 //   app → bridge  {type:"result", id, ok:true, result} | {type:"result", id, ok:false, error}
+//   app → bridge  {type:"yield"}  (the panel's own agent needs the port: a bridge started elsewhere steps aside until it is done)
 //   bridge → app  {type:"cancel", id}   (the bridge gave up waiting: a pending Allow/Deny closes as Deny)
 import { create } from "zustand";
+import { offerInstructions } from "./agentPlan";
 import { describeStep } from "./agentStatus";
 import { markSteps } from "./agentHistory";
 import { highlightSteps } from "./highlight";
@@ -48,6 +50,8 @@ interface BridgeState {
    * run. It only counts for a bridge that knows the token, so another program on the bridge still asks.
    */
   unattendedRun: string | null;
+  /** The token of a run in which the local model only writes instructions. */
+  planningRun: string | null;
   setEnabled(on: boolean): void;
   /** The Agent panel needs the bridge for one run. Not remembered, so a crash can't leave it on. */
   lend(on: boolean): void;
@@ -78,6 +82,7 @@ export const useAgentBridge = create<BridgeState>((set, get) => ({
   steps: [],
   confirm: null,
   unattendedRun: null,
+  planningRun: null,
   setEnabled(on) {
     try {
       globalThis.localStorage?.setItem(KEY, on ? "on" : "off");
@@ -89,6 +94,11 @@ export const useAgentBridge = create<BridgeState>((set, get) => ({
     else disconnect();
   },
   lend(on) {
+    // Whoever is linked before the run starts is another program, on the port the agent's bridge needs.
+    if (on && ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "yield" }));
+      backoff = 1000;
+    }
     if (on === get().enabled || (!on && savedEnabled())) return;
     set(on ? { enabled: on, calls: 0, steps: [] } : { enabled: on });
     if (on) connect();
@@ -199,6 +209,8 @@ async function handleCall(sock: WebSocket, run: string | null, id: string, name:
           if (useAgentBridge.getState().confirm) return resolve(false);
           useAgentBridge.setState({ confirm: { id, message, resolve } });
         }),
+      readOnly: run !== null && run === useAgentBridge.getState().planningRun,
+      offerInstructions: run === null ? offerInstructions : undefined,
       zoomFit: () => window.dispatchEvent(new Event("temaricad:fit")),
       renderPng: async (maxPx, layout) => {
         const r = layout ? await renderLayoutPng(layout, maxPx).then((png) => png && { png, bbox: null }) : await renderDrawingPng(maxPx);
