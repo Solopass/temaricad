@@ -9,7 +9,7 @@ const { createRoot } = await import("react-dom/client");
 const { act } = await import("react");
 const { EMPTY_RUN, useAgentRun, writtenPlan } = await import("../src/agent/agentRun");
 const { describeDrawing, offerInstructions, useAgentPlan } = await import("../src/agent/agentPlan");
-const { cleanInstructions, fitsRequest, runPrompt } = await import("../src/agent/instructions");
+const { WRITING_RULES, cleanInstructions, fitsRequest, runPrompt } = await import("../src/agent/instructions");
 const { useAgentBridge } = await import("../src/agent/bridgeClient");
 const { runAgentTool } = await import("../src/agent/tools");
 const { execute } = await import("../src/api/commands");
@@ -215,6 +215,16 @@ test("the drawing's description stays short and says what it leaves out", async 
   expect(text.length).toBeLessThan(10_000);
   expect(text).toContain("1234.5");
   expect(text).toMatch(/\(\d+ more not listed\)/);
+});
+
+test("the writing rules name real tools, dashes and fills, and say what can't be filled", async () => {
+  const { AGENT_TOOLS, DASHES, FILLS, UNIT_NAMES } = await import("../src/agent/toolDefs");
+  const names = new Set(AGENT_TOOLS.map((t) => t.name));
+  const said = WRITING_RULES.match(/\b[a-z]+_[a-z_]+\b/g)!;
+  expect(said.length).toBeGreaterThan(8);
+  for (const n of said) expect(names).toContain(n);
+  for (const w of [...DASHES, ...FILLS, ...UNIT_NAMES]) expect(WRITING_RULES).toContain(w);
+  expect(WRITING_RULES).toContain("Lines and arcs can't be filled");
 });
 
 test("text helpers", () => {
