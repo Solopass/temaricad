@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { MenuBar } from "./components/MenuBar";
 import { AgentBridgePanel } from "./components/AgentBridgePanel";
 import { AgentPanel } from "./components/AgentPanel";
+import { AgentSettingsDialog } from "./components/AgentSettingsDialog";
 import { MethodsBar } from "./components/MethodsBar";
 import { Viewport } from "./components/Viewport";
 import { ToolsPalette } from "./components/ToolsPalette";
@@ -59,6 +60,7 @@ export default function App() {
   const [open, setOpenState] = useState<PaletteState>(loadOpen);
   const [keysOpen, setKeysOpen] = useState(() => loadFlag(KEYS_OPEN));
   const [agentOpen, setAgentOpen] = useState(() => loadFlag(AGENT_OPEN));
+  const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
     setKeysOpen((prev) => {
@@ -97,6 +99,7 @@ export default function App() {
       const id = (e as CustomEvent<string>).detail;
       if (id === "window.shortcuts") updateKeys((v) => !v);
       if (id === "window.agent") updateAgent((v) => !v);
+      if (id === "agent.settings") setAgentSettings(true);
       const palettes: Record<string, PaletteId> = {
         "window.modifiers": "modifiers",
         "window.layers": "layers",
@@ -132,6 +135,7 @@ export default function App() {
       <ContextMenu />
       <AppDialogs />
       <AgentBridgePanel panelOpen={agentOpen} />
+      {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>
   );
 }
