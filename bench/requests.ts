@@ -25,6 +25,16 @@ function outline(d: CadDocument): BBox | null {
   const boxes = d.entities.filter((e) => ["rect", "polygon", "polyline", "line"].includes(e.kind)).map((e) => entityBBox(e)).filter((b) => b !== null);
   return boxes.length ? boxes.reduce(unionBox) : null;
 }
+/** Round holes: loose circles, and holes cut out of a shape (kept as many-sided outlines). */
+function roundHoles(d: CadDocument): { center: Vec2; r: number }[] {
+  const cut = all(d, "polyline").flatMap((p) => p.holes ?? []).flatMap((pts) => {
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    const center = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    const r = (Math.max(...xs) - Math.min(...xs)) / 2;
+    return pts.length >= 12 && pts.every((p) => near(Math.hypot(p.x - center.x, p.y - center.y), r)) ? [{ center, r }] : [];
+  });
+  return [...all(d, "circle"), ...cut];
+}
 const isSize = (b: BBox | null, w: number, h: number) => !!b && near(b.maxX - b.minX, w) && near(b.maxY - b.minY, h);
 
 const same = (a: Entity | undefined, b: Entity) => JSON.stringify(a) === JSON.stringify(b);
@@ -57,7 +67,7 @@ export const REQUESTS: BenchRequest[] = [
     ask: "Start a new part drawing in mm. Draw a 100 x 60 mm plate with four 6 mm holes, one near each corner, each hole's centre 10 mm from both edges. Save it as plate.",
     check(d, _before, files) {
       const b = outline(d);
-      const holes = all(d, "circle");
+      const holes = roundHoles(d);
       const spots = b ? [b.minX + 10, b.maxX - 10].flatMap((x) => [b.minY + 10, b.maxY - 10].map((y) => ({ x, y }))) : [];
       return [
         ["plate is 100 x 60", isSize(b, 100, 60)],
