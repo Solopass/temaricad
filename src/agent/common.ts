@@ -22,6 +22,10 @@ export interface AgentHost {
    * anything that could lose something else is refused, with advice, instead of asked.
    */
   unattended?: boolean;
+  /** The local model is writing instructions: only tools that change nothing. */
+  readOnly?: boolean;
+  /** Shows instructions from an outside AI to the user. Absent for the agent the panel started. Throws when refused. */
+  offerInstructions?(task: unknown, instructions: unknown): unknown;
   zoomFit(): void;
 }
 

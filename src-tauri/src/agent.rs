@@ -123,10 +123,11 @@ pub fn agent_start(
   prompt: String,
   think: bool,
   resume: bool,
+  mode: String,
   run: String,
   on_event: Channel<String>,
 ) -> Result<(), String> {
-  let request = json!({ "prompt": prompt, "think": think, "resume": resume }).to_string();
+  let request = json!({ "prompt": prompt, "think": think, "resume": resume, "mode": mode }).to_string();
   if request.len() > MAX_REQUEST {
     return Err("That message is too long for the agent.".into());
   }

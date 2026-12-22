@@ -186,11 +186,22 @@ The agent can only open, save and export files inside one folder: **Documents\Te
 - **Think before each step** lets the agent reason before each step. You can follow along, but runs take noticeably longer.
 - **Hide** only hides the panel; a run keeps going. Closing the app stops it.
 
+#### Instructions first
+A small local model draws better from clear steps than from a short wish. Tick **Instructions first** in the panel's bar and your request opens a card instead of starting the agent:
+
+1. **Copy Prompt** and paste it into any web AI. The prompt holds your task, the rules for good instructions and a description of the open drawing, so don't paste it anywhere you wouldn't share the drawing.
+2. Paste the AI's answer back, check it and change what you like.
+3. **Start Agent**. Your local agent draws from those steps, in a new conversation. Later messages carry on from there.
+
+**Let Local AI Write Them** has your own model write the steps instead, so nothing leaves your computer; it can't draw while it does. **Agent Settings** makes that the usual way. **Skip Instructions** starts straight away.
+
+Claude, or another AI connected over MCP, can put instructions on the card too: ask it to "send instructions to my local agent". The panel opens by itself, and nothing runs until you press **Start Agent**. An AI on the Agent Bridge is disconnected while your local agent works, and can connect again shortly after. It can't replace instructions you are still editing.
+
 The app doesn't include an agent: it starts the one you name in `agent.json`, in a folder called `.temaricad` in your user folder:
 
 `{"command": "path/to/program", "args": ["..."], "env": {}}`
 
-The program gets one line of JSON on its input (`prompt`, `think`, `resume`), prints one JSON event per line, and stops when its input closes. The event list is in `src/agent/agentRun.ts`; `{"type": "status", "text": "loading the model"}` sets the status line. The web version can't start programs, so there the panel only shows a note.
+The program gets one line of JSON on its input (`prompt`, `think`, `resume`, and `mode`: `draw`, or `instructions` when it should only answer with text), prints one JSON event per line, and stops when its input closes. The event list is in `src/agent/agentRun.ts`; `{"type": "status", "text": "loading the model"}` sets the status line. The web version can't start programs, so there the panel only shows a note.
 
 ### Using another agent program
 1. Start the bridge from a terminal in the project folder: `bun bridge/temaricad-mcp.ts`. It is an MCP server, so an MCP client (a local agent loop, or an AI coding tool) usually starts it for you.

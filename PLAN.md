@@ -254,6 +254,9 @@ Design:
       now plots model space whichever tab is open. Not yet tried in the desktop app.
 - [x] 2026-12-21: live status (`src/agent/agentStatus.ts`): the badge and the panel say what the agent is doing and for how long,
       list its latest steps, and say how a run ended when the panel is hidden. New optional event `status`
+- [x] 2026-12-22: Agent Settings window and instructions first (`src/agent/instructions.ts` has the wording, `agentPlan.ts` the card's
+      state): a web AI, the local model or an AI on MCP writes the steps (`send_instructions` on the bridge, `agent.instructions` in
+      `tcad --live`), the user checks them, the local agent draws. An outside bridge gives up the port during the panel's runs (`yield`)
 - Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with
   required fields right after `kind` (a test guards it)
 

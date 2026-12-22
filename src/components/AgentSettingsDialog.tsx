@@ -1,5 +1,6 @@
 // Window ▸ Agent Settings. Everything about the agent that is a choice, in one place. Changes apply at once.
 import { type ReactNode, useEffect, useState } from "react";
+import { useAgentPlan } from "../agent/agentPlan";
 import { useAgentRun } from "../agent/agentRun";
 import { useAgentBridge } from "../agent/bridgeClient";
 import { useEscape } from "./useEscape";
@@ -29,12 +30,16 @@ function Check({ label, note, checked, disabled, onChange }: { label: string; no
   );
 }
 
+/** Focus without scrolling the top of a tall window out of sight. */
+const focusQuietly = (el: HTMLElement | null) => el?.focus({ preventScroll: true });
+
 const LINK = { off: "Off", connecting: "Connecting", waiting: "On, waiting for an AI to connect", connected: "On and connected" } as const;
 
 export function AgentSettingsDialog({ onClose }: { onClose(): void }) {
   useEscape(onClose);
   const { think, auto, problem, phase, setThink, setAuto, checkSetup } = useAgentRun();
   const bridge = useAgentBridge();
+  const plan = useAgentPlan();
   const [checked, setChecked] = useState(false);
   const busy = phase !== "idle";
   useEffect(() => {
@@ -47,6 +52,30 @@ export function AgentSettingsDialog({ onClose }: { onClose(): void }) {
       <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Agent Settings" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex max-h-[80vh] w-[440px] max-w-[92vw] flex-col gap-3 overflow-y-auto p-4 text-[12px]">
           <b>Agent Settings</b>
+          <Section title="Instructions first">
+            <Check
+              label="Get instructions before each run"
+              note="A stronger AI works out the steps, you check them, and your local agent draws them. Your request opens a card instead of starting the agent."
+              checked={plan.on}
+              onChange={plan.setOn}
+            />
+            <div role="radiogroup" aria-label="Who writes them" className="flex flex-col gap-2">
+              {(
+                [
+                  ["web", "A web AI writes them", "Copy a prompt into any web AI and paste its answer back. The prompt describes the open drawing."],
+                  ["local", "My local model writes them", "Nothing leaves this computer. It writes first, then draws once you have checked."],
+                ] as const
+              ).map(([id, label, note]) => (
+                <label key={id} className="flex items-start gap-2">
+                  <input type="radio" name="agent-plan-writer" className="mt-[2px]" checked={plan.writer === id} disabled={!plan.on} onChange={() => plan.setWriter(id)} />
+                  <span>
+                    {label}
+                    <span className="block text-[11px] text-[#444]">{note}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </Section>
           <Section title="While it works">
             <Check label="Think before each step" note="You can watch it think. Runs take longer." checked={think} disabled={busy} onChange={setThink} />
             <Check
@@ -68,9 +97,10 @@ export function AgentSettingsDialog({ onClose }: { onClose(): void }) {
               disabled={busy}
               onChange={bridge.setEnabled}
             />
+            <p className="text-[11px] text-[#444]">It can draw by itself, or send instructions for your local agent. Those always wait in the Agent panel until you start them.</p>
           </Section>
           <div className="flex justify-end">
-            <button className="mac-btn" autoFocus style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={onClose}>
+            <button className="mac-btn" ref={focusQuietly} style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={onClose}>
               Done
             </button>
           </div>

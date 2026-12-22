@@ -3,11 +3,14 @@
 import { create } from "zustand";
 import { isTauri } from "../io/platform";
 import { WAITING_FOR_MODEL, describeStep } from "./agentStatus";
+import { describeDrawing, useAgentPlan } from "./agentPlan";
+import { cleanInstructions, localPrompt, runPrompt } from "./instructions";
 import { useAgentBridge } from "./bridgeClient";
 
 interface TextEntry {
   id: number;
-  kind: "you" | "think" | "text" | "info" | "error";
+  /** "plan": the instructions a run was given. */
+  kind: "you" | "plan" | "think" | "text" | "info" | "error";
   text: string;
 }
 interface StepEntry {
@@ -62,6 +65,12 @@ const closeSteps = (v: RunView): RunView => ({
   ...v,
   entries: v.entries.map((e) => (e.kind === "step" && e.state === "running" ? { ...e, state: "stopped" } : e)),
 });
+
+/** The instructions among what a writing run said: its longest text, since a closing remark may follow them. */
+export function writtenPlan(entries: Entry[]): string {
+  const said = entries.flatMap((e) => (e.kind === "text" ? [cleanInstructions(e.text)] : []));
+  return said.reduce((best, t) => (t.length > best.length ? t : best), "");
+}
 
 /** One event from the agent program. Unknown events are ignored, so either side can be newer. */
 export function applyEvent(v: RunView, raw: unknown): RunView {
@@ -160,6 +169,14 @@ export function describeArgs(args: string): string {
   return s.length > 90 ? `${s.slice(0, 89)}…` : s;
 }
 
+interface SendOptions {
+  /** What the agent gets, when that is more than what the user asked. Such a run starts a new conversation. */
+  full?: string;
+  /** Shown in the log under the request. */
+  plan?: string;
+  mode?: "draw" | "instructions";
+}
+
 interface AgentRunState extends RunView, RunTimes {
   think: boolean;
   /** Work without asking: see AgentHost.unattended. */
@@ -171,7 +188,14 @@ interface AgentRunState extends RunView, RunTimes {
   setThink(on: boolean): void;
   setAuto(on: boolean): void;
   checkSetup(): Promise<void>;
-  send(prompt: string): Promise<void>;
+  /** The local model is writing instructions in this run, not drawing. */
+  writing: boolean;
+  /** Start a run. Resolves true once the program is running. */
+  send(prompt: string, opts?: SendOptions): Promise<boolean>;
+  /** Have the local model write instructions for the user to check. */
+  writePlan(task: string): Promise<void>;
+  /** Run the agent with the instructions the user has checked. */
+  startPlan(): Promise<void>;
   stop(): void;
   newChat(): void;
   /** The user has seen how the last run ended. */
@@ -207,6 +231,7 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
   think: saved(THINK_KEY, true),
   auto: saved(AUTO_KEY, false),
   runToken: null,
+  writing: false,
   problem: null,
   setThink(think) {
     remember(THINK_KEY, think);
@@ -221,15 +246,26 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     const { invoke } = await import("@tauri-apps/api/core");
     set({ problem: await invoke<string | null>("agent_problem").catch((e) => String(e)) });
   },
-  async send(prompt) {
+  async send(prompt, { full, plan, mode = "draw" } = {}) {
     const text = prompt.trim();
-    if (!text || get().phase !== "idle") return;
+    if (!text || get().phase !== "idle") return false;
+    const writing = mode === "instructions";
     // Taken at once, so a second Enter can't start a second run.
     const now = Date.now();
-    set((s) => ({ ...add(s, { kind: "you", text }), phase: "starting", doing: "starting", ended: false, heard: false, outcome: "", turn: 0, startedAt: now, doingAt: now, heardAt: now, runToken: crypto.randomUUID() }));
+    let first = 0;
+    set((s) => {
+      let v = add(s, { kind: "you", text });
+      if (plan) v = add(v, { kind: "plan", text: plan });
+      if (writing) v = add(v, { kind: "info", text: "Writing instructions for you to check. Nothing is drawn yet." });
+      first = v.entries.at(-1)!.id;
+      return { ...v, writing, phase: "starting", doing: "starting", ended: false, heard: false, outcome: "", turn: 0, startedAt: now, doingAt: now, heardAt: now, runToken: crypto.randomUUID() };
+    });
     await get().checkSetup();
     const { problem } = get();
-    if (problem) return set((s) => ({ ...add(s, { kind: "error", text: problem }), phase: "idle", doing: "", outcome: "failed" }));
+    if (problem) {
+      set((s) => ({ ...add(s, { kind: "error", text: problem }), writing: false, phase: "idle", doing: "", outcome: "failed" }));
+      return false;
+    }
     // The agent draws over the bridge; afterwards the bridge is as the user had it.
     const finish = () => useAgentBridge.getState().lend(false);
     useAgentBridge.getState().lend(true);
@@ -244,16 +280,29 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
       }
       if ((ev as { type?: string } | null)?.type === "exit") finish();
       set((s) => timed(s, ev, Date.now()));
+      if (writing && (ev as { type?: string } | null)?.type === "exit") finishWriting(text, first);
     };
     try {
-      await invoke("agent_start", { prompt: text, think: get().think, resume: get().canResume, run: get().runToken, onEvent });
+      await invoke("agent_start", { prompt: full ?? text, think: get().think, resume: !full && get().canResume, mode, run: get().runToken, onEvent });
     } catch (e) {
       finish();
-      set((s) => ({ ...add(s, { kind: "error", text: String(e) }), phase: "idle", doing: "", outcome: "failed" }));
-      return;
+      set((s) => ({ ...add(s, { kind: "error", text: String(e) }), writing: false, phase: "idle", doing: "", outcome: "failed" }));
+      return false;
     }
     // Stop works from here on, also while the agent is still starting up.
     if (get().phase === "starting") set({ phase: "working" });
+    return true;
+  },
+  async writePlan(task) {
+    await get().send(task, { mode: "instructions", full: localPrompt(task.trim(), await describeDrawing()) });
+  },
+  async startPlan() {
+    const { plan } = useAgentPlan.getState();
+    if (!plan?.text.trim()) return;
+    const text = plan.text.trim();
+    const started = await get().send(plan.task, { full: runPrompt(plan.task.trim(), text), plan: text });
+    // Kept when it didn't start, and when a newer one arrived meanwhile.
+    if (started && useAgentPlan.getState().plan === plan) useAgentPlan.getState().close();
   },
   stop() {
     if (get().phase !== "working") return;
@@ -269,10 +318,23 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
   },
 }));
 
+/** A writing run ended: put what it wrote in front of the user. */
+function finishWriting(task: string, first: number) {
+  const { entries, outcome } = useAgentRun.getState();
+  const text = writtenPlan(entries.filter((e) => e.id > first));
+  // That conversation was about writing, not drawing: the next message must not carry it on.
+  useAgentRun.setState({ writing: false, canResume: false });
+  if (outcome === "stopped" || outcome === "failed") return;
+  if (text) useAgentPlan.getState().show({ task, text, from: "local" });
+  else useAgentRun.setState((s) => add(s, { kind: "error", text: "The model didn't write any instructions. Try again, or use a web AI." }));
+}
+
 // Takes effect mid-run too.
 useAgentRun.subscribe((s) => {
   const unattendedRun = s.auto && s.phase !== "idle" ? s.runToken : null;
   if (useAgentBridge.getState().unattendedRun !== unattendedRun) useAgentBridge.setState({ unattendedRun });
+  const planningRun = s.writing && s.phase !== "idle" ? s.runToken : null;
+  if (useAgentBridge.getState().planningRun !== planningRun) useAgentBridge.setState({ planningRun });
 });
 
 // After a reload this page knows nothing about a run that is still going (and the drawing was reset): end it.

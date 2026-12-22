@@ -18,6 +18,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { AppDialogs } from "./components/AppDialogs";
 import { NoticeBanner } from "./components/NoticeBanner";
 import { WelcomeCard } from "./components/WelcomeCard";
+import { useAgentPlan } from "./agent/agentPlan";
 import { useAppLifecycle } from "./components/useAppLifecycle";
 
 export type PaletteId = "modifiers" | "layers" | "attributes" | "symbols";
@@ -82,6 +83,11 @@ export default function App() {
       }
       return v;
     });
+  // A connected AI sent instructions: show them.
+  const offers = useAgentPlan((s) => s.offers);
+  useEffect(() => {
+    if (offers) updateAgent(() => true);
+  }, [offers]);
   const setKeys = (v: boolean) => updateKeys(() => v);
   const updateOpen = (id: PaletteId, f: (prev: boolean) => boolean) =>
     setOpenState((s) => {

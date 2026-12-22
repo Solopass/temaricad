@@ -13,7 +13,7 @@ import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import type { Shape } from "../tools/defs";
 import { newStyle } from "../tools/runtime";
-import { AGENT_LABEL, AGENT_TOOLS } from "./toolDefs";
+import { AGENT_LABEL, AGENT_TOOLS, READ_ONLY_TOOLS } from "./toolDefs";
 import {
   type AgentHost,
   type Args,
@@ -217,6 +217,16 @@ const handlers: Record<string, Handler> = {
     return { undone: done };
   },
 
+  send_instructions(a, host) {
+    onlyKeys(a, ["task", "instructions"], "send_instructions");
+    if (!host.offerInstructions) return fail("You are the agent that draws: follow the instructions you have.");
+    try {
+      return host.offerInstructions(a.task, a.instructions);
+    } catch (e) {
+      return fail((e as Error).message);
+    }
+  },
+
   zoom_fit(_a, host) {
     host.zoomFit();
     return { ok: true };
@@ -230,6 +240,7 @@ const KNOWN = new Set([...AGENT_TOOLS.map((t) => t.name), "_mark_done"]);
 /** Run one tool. Resolves with a JSON-serializable result; rejects with AgentToolError for refusals and bad args. */
 export async function runAgentTool(name: string, args: unknown, host: AgentHost): Promise<unknown> {
   if (!KNOWN.has(name) || !handlers[name]) fail(`Unknown tool '${name}'`);
+  if (host.readOnly && !READ_ONLY_TOOLS.has(name)) fail("Nothing may be drawn or changed now. Only write the instructions, as your answer.");
   const a = args === undefined || args === null ? {} : obj(args, "arguments");
   return handlers[name](a, host);
 }
