@@ -1,7 +1,7 @@
 // Classic menu bar. Click a title to open; hover moves between open menus.
 import { useEffect, useState } from "react";
 import type { UnitSystem } from "../kernel/types";
-import { useDocumentStore } from "../state/useDocumentStore";
+import { redoCount, useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { viewportRef } from "../canvas/controller";
 import { Dialog, type DialogField } from "./Dialog";
@@ -31,6 +31,7 @@ import { runCommand } from "../input/runCommand";
 import { askText, showMessage } from "../state/dialogs";
 import { useEscape } from "./useEscape";
 import { useAgentBridge } from "../agent/bridgeClient";
+import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
 import { openAgentSettings } from "./AgentSettingsDialog";
 
 const STANDARD_LABELS: [DraftingStandard, string][] = [
@@ -165,6 +166,8 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
   const setSetting = useToolStore((s) => s.setSetting);
   const lastUndo = ds.undoStack[ds.undoStack.length - 1];
   const lastRedo = ds.redoStack[ds.redoStack.length - 1];
+  const undoableRun = useUndoableRun();
+  const redoSteps = redoCount(ds.redoStack);
   const sc = shortcutText;
 
   useEffect(() => {
@@ -197,11 +200,12 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
             ds.undo();
           },
         },
-        { label: lastRedo ? `Redo ${lastRedo.label}` : "Can't Redo", shortcut: sc("edit.redo"), disabled: !lastRedo, run: () => {
+        { label: lastRedo ? (redoSteps > 1 ? `Redo ${redoSteps} Steps` : `Redo ${lastRedo.label}`) : "Can't Redo", shortcut: sc("edit.redo"), disabled: !lastRedo, run: () => {
             viewportRef.current?.cancelCurrentTool();
             ds.redo();
           },
         },
+        { label: "Undo Agent Run…", disabled: !undoableRun, run: () => void undoAgentRun() },
         "-",
         { label: "Cut", shortcut: sc("edit.cut"), disabled: !ds.selection.size, run: cutSelection },
         { label: "Copy", shortcut: sc("edit.copy"), disabled: !ds.selection.size, run: copySelection },

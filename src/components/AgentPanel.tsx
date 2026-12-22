@@ -2,6 +2,7 @@
 // watch it think and work.
 import { memo, useEffect, useRef, useState } from "react";
 import { describeArgs, useAgentRun, type Entry } from "../agent/agentRun";
+import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
 import { AgentStatusLine } from "./AgentBridgePanel";
 import { openAgentSettings } from "./AgentSettingsDialog";
 import { matchShortcut, shortcutText } from "../input/keymap";
@@ -57,6 +58,7 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const busy = phase !== "idle";
+  const undoable = useUndoableRun();
 
   useEffect(() => {
     void checkSetup();
@@ -131,6 +133,9 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
       <div className="agent-bar">
         <b>Agent</b>
         <span className="flex min-w-0 flex-1 items-center">{busy && <AgentStatusLine />}</span>
+        <button className="mac-btn" disabled={!undoable} onClick={() => void undoAgentRun()} title="Take back everything the agent did in its last run. Asks first, and Redo brings it back.">
+          Undo Run…
+        </button>
         {auto && (
           <button className="shrink-0 underline" onClick={openAgentSettings} title="The agent may save and delete without asking you. Click to change it.">
             May save &amp; delete

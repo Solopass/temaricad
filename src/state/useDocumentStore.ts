@@ -22,7 +22,10 @@ export interface DocumentState {
   /** Apply and record a patch. Empty patches are ignored. */
   commit(p: Patch): void;
   undo(): void;
+  /** Brings back the last undone step, or all the steps undoSteps() undid together. */
   redo(): void;
+  /** Undo several steps at once. One redo() then brings them all back, still as separate steps. */
+  undoSteps(n: number): void;
   /** Replace the drawing. `dirty` marks it unsaved (e.g. a restored recovery copy). */
   /** Counts load() calls, so an async save can tell that another drawing replaced its own. */
   loadSeq: number;
@@ -48,6 +51,14 @@ export interface DocumentState {
   saveView(v: SavedView): void;
   deleteView(id: Id): void;
 }
+
+/** Steps undone together: the one redo starts with, and how many there are. */
+const undoneTogether = new WeakMap<Patch, number>();
+/** How many steps the next redo() brings back. */
+export const redoCount = (redoStack: readonly Patch[]) => {
+  const top = redoStack.at(-1);
+  return top ? Math.min(undoneTogether.get(top) ?? 1, redoStack.length) : 0;
+};
 
 export const useDocumentStore = create<DocumentState>((set, get) => {
   const init = initialSessionState();
@@ -76,8 +87,20 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     },
 
     redo() {
-      const c = redoPatch(get());
-      if (c.doc) set(c);
+      const top = get().redoStack.at(-1);
+      const n = redoCount(get().redoStack);
+      if (top) undoneTogether.delete(top);
+      for (let i = 0; i < n; i++) {
+        const c = redoPatch(get());
+        if (c.doc) set(c);
+      }
+    },
+
+    undoSteps(n) {
+      const steps = Math.min(n, get().undoStack.length);
+      for (let i = 0; i < steps; i++) get().undo();
+      const top = get().redoStack.at(-1);
+      if (top && steps > 1) undoneTogether.set(top, steps);
     },
 
     load(doc, file = {}) {
