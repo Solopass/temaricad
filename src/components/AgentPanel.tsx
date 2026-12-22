@@ -3,6 +3,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { describeArgs, useAgentRun, type Entry } from "../agent/agentRun";
 import { AgentStatusLine } from "./AgentBridgePanel";
+import { openAgentSettings } from "./AgentSettingsDialog";
 import { matchShortcut, shortcutText } from "../input/keymap";
 
 const HEIGHT_KEY = "temaricad.agentPanel.height";
@@ -49,7 +50,7 @@ const Line = memo(function Line({ e }: { e: Entry }) {
 });
 
 export function AgentPanel({ onClose }: { onClose(): void }) {
-  const { entries, phase, think, problem, canResume, auto, setThink, setAuto, send, stop, newChat, checkSetup } = useAgentRun();
+  const { entries, phase, problem, canResume, auto, send, stop, newChat, checkSetup } = useAgentRun();
   const [height, setHeight] = useState(savedHeight);
   const [draft, setDraft] = useState("");
   const log = useRef<HTMLDivElement>(null);
@@ -130,17 +131,14 @@ export function AgentPanel({ onClose }: { onClose(): void }) {
       <div className="agent-bar">
         <b>Agent</b>
         <span className="flex min-w-0 flex-1 items-center">{busy && <AgentStatusLine />}</span>
-        <label
-          title={
-            "The agent works without asking you: it can delete objects in this drawing, save over the file it is working on, and replace or delete files it made itself.\n" +
-            "Your other files stay safe, and replaced or deleted files are kept in the .old folder."
-          }
-        >
-          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Allow save &amp; delete
-        </label>
-        <label title="Let the agent think before each step. You can watch it; runs take longer.">
-          <input type="checkbox" checked={think} disabled={busy} onChange={(e) => setThink(e.target.checked)} /> Think
-        </label>
+        {auto && (
+          <button className="shrink-0 underline" onClick={openAgentSettings} title="The agent may save and delete without asking you. Click to change it.">
+            May save &amp; delete
+          </button>
+        )}
+        <button className="mac-btn" onClick={openAgentSettings}>
+          Settings…
+        </button>
         <button className="mac-btn" disabled={busy || !entries.length} onClick={newChat} title="Forget this conversation. The drawing stays.">
           New Chat
         </button>
