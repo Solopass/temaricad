@@ -200,6 +200,7 @@ The program gets one line of JSON on its input (`prompt`, `think`, `resume`), pr
 ### Following along
 While an agent works, the badge in the top-right corner says what it is doing and for how long, also when the Agent panel is hidden: waiting for the model, thinking, drawing 5 shapes. Click it for the latest steps, what went wrong with a failed one, and **Stop**.
 
+- What the agent just added or changed is marked green on the drawing for a few seconds.
 - The first answer can take a while when a local model still has to load. After a few seconds the badge says so.
 - If you hid the panel, the badge stays after the run to say how it ended.
 - An agent started outside TemariCad is only heard when it does something in the drawing, so the badge shows its last step and how long ago that was.
