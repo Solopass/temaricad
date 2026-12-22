@@ -179,6 +179,26 @@ describe("a connected AI", () => {
   });
 });
 
+test("a run asks an AI linked from outside to step aside", async () => {
+  const sent: string[] = [];
+  let sock: any;
+  globalThis.WebSocket = class {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() {
+      sock = this;
+    }
+    send(m: string) {
+      sent.push(JSON.parse(m).type);
+    }
+    close() {}
+  } as never;
+  useAgentBridge.getState().setEnabled(true);
+  sock.onopen();
+  await useAgentRun.getState().send("draw");
+  expect(sent).toEqual(["hello", "yield"]);
+});
+
 test("while instructions are written, only tools that change nothing work", async () => {
   const host = { confirm: async () => true, zoomFit() {}, readOnly: true };
   await runAgentTool("get_drawing_info", {}, host);
