@@ -44,6 +44,8 @@ bun run tcad schema            # every command with its JSON Schema
 
 **Window > Agent** runs an AI agent program of your choice and shows its thinking and steps while it draws. It uses a separate, smaller MCP server (`bun bridge/temaricad-mcp.ts`) that asks before anything destructive. See "Agent Bridge" in the in-app guide. `tcad mcp --live` is the other way in: every command, no questions.
 
+**Test drawings:** `bun run bench` gives that agent program the same five requests every time, checks each drawing (sizes, holes, rooms, sheet) and compares with the last run, so you can see whether a new model, prompt or tool made it better or worse. It draws in memory, not in the open window. Results, with a picture of each drawing, go to `bench/results`. Options are at the top of `bench/run.ts`; the requests and their checks are in `bench/requests.ts`.
+
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): feature contract, data model and decisions

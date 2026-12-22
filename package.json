@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "tauri": "tauri",
-    "tcad": "bun src/cli/main.ts"
+    "tcad": "bun src/cli/main.ts",
+    "bench": "bun bench/run.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
