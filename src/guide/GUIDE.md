@@ -214,6 +214,7 @@ While an agent works, the badge in the top-right corner says what it is doing an
 
 - What the agent just added or changed is marked green on the drawing for a few seconds.
 - The first answer can take a while when a local model still has to load. After a few seconds the badge says so.
+- When another window is in front, a desktop notification says when a run ends or the agent needs your Allow or Deny, and the taskbar button flashes. Turn it off in **Agent Settings** (**Notify me when it is done or needs me**).
 - If you hid the panel, the badge stays after the run to say how it ended.
 - An agent started outside TemariCad is only heard when it does something in the drawing, so the badge shows its last step and how long ago that was.
 
