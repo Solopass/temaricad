@@ -38,6 +38,22 @@ describe("test drawings for the agent", () => {
     expect(failed("plate", doc(), ["plate.tcad"])).toEqual([]);
   });
 
+  test("plate with its holes cut out", async () => {
+    await run("new_drawing", { type: "part", units: "mm" });
+    const plate = { kind: "rect", center: { x: 50, y: 30 }, width: 100, height: 60 };
+    const cut = async (r: number) => {
+      const holes = [10, 90].flatMap((x) => [10, 50].map((y) => ({ kind: "circle", center: { x, y }, r })));
+      const { added } = await run("add_shapes", { shapes: [plate, ...holes] });
+      return run("boolean", { op: "subtract", ids: added.map((e: { id: string }) => e.id) });
+    };
+    const wrong = await cut(4);
+    expect(circles()).toEqual([]);
+    expect(failed("plate", doc(), ["plate.tcad"])).toEqual(["holes are 6 mm across"]);
+    await run("delete_entities", { ids: wrong.added });
+    await cut(3);
+    expect(failed("plate", doc(), ["plate.tcad"])).toEqual([]);
+  });
+
   test("dimensions", async () => {
     const before = await start("dimensions");
     await run("add_dimensions", {
