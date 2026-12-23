@@ -86,6 +86,8 @@ test("the same number means the same panel: not mirrored, not turned", () => {
 test("thin strips and pieces are pointed out", () => {
   expect(layoutPanels(wall({ width: 194.25 }), "architectural").warnings).toEqual([expect.stringMatching(/1\/4" x 96"/)]);
   expect(layoutPanels(wall({ width: 193.75 }), "architectural").warnings).toEqual([expect.stringMatching(/strip of 1\/4" is left open at the right/)]);
+  // The first panel ends at 48; the window's gap starts at 1 1/2 and at 46 on the other side of it.
+  expect(layoutPanels(wall({ width: 48, openings: [{ x: 2, y: 30, width: 43.5, height: 40 }] }), "architectural").warnings).toEqual(['Less than 4" is left beside a cut-out: 1.']);
   expect(() => wall({ openings: [{ x: 190, y: 0, width: 20, height: 20 }] })).toThrow(/sticks out/);
   expect(() => wall({ openings: [{ x: 10, y: 0, width: 20, height: 20 }, { x: 20, y: 10, width: 20, height: 20 }] })).toThrow(/overlap/);
 });

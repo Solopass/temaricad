@@ -430,6 +430,9 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   }
   const thin = types.filter((t) => Math.min(t.width, t.height) < SLIVER);
   if (thin.length) warnings.push(`Very narrow: ${thin.slice(0, 8).map((t) => `${t.mark} (${text(t.width)} x ${text(t.height)})`).join(", ")}${thin.length > 8 ? " and more" : ""}.`);
+  // What stays beside a cut-out can be too thin to make, though the panel itself is large.
+  const legs = types.filter((t) => t.cuts?.some((c) => [c.x, t.width - c.x - c.width, c.y, t.height - c.y - c.height].some((v) => v > EPS && v < SLIVER)));
+  if (legs.length) warnings.push(`Less than ${text(SLIVER)} is left beside a cut-out: ${legs.map((t) => t.mark).join(", ")}.`);
   if (types.some((t) => !t.cuts)) warnings.push(`Not a simple cut-out, see the drawing: ${types.filter((t) => !t.cuts).map((t) => t.mark).join(", ")}.`);
   return { panels, types, columns: x.spans, rows: y.spans, warnings };
 }
