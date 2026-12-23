@@ -1,6 +1,7 @@
 // Document data model. Everything is plain, serializable data (no functions,
 // no class instances) so it can go straight into the store, undo stack and
 // the .tcad file. Model units are millimetres; angles are radians, CCW.
+import type { SolidsRecipe } from "./solidItems";
 import type { Vec2 } from "./vec";
 
 export type Id = string;
@@ -71,6 +72,13 @@ export interface PolylineEntity extends EntityBase {
    * Made by Subtract when the result has an island of empty space.
    */
   holes?: Vec2[][];
+  /**
+   * On one shape of a 3D view: what the whole view (its innermost group) is made from, so it can be
+   * redrawn. `outline` is this shape's own outline as the picture had it; comparing it with `points`
+   * tells where the view has been moved, turned or scaled to since. `shapes` is how many shapes the
+   * view has, to notice when others were added to or taken from its group. See state/solidViews.
+   */
+  view3d?: SolidsRecipe & { outline: Vec2[]; shapes: number };
 }
 
 export interface DoubleLineEntity extends EntityBase {

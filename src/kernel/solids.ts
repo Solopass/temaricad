@@ -3,16 +3,12 @@
 // drawn. Solids may stand in any order, touch, or pass through one another.
 //
 // Space: x to the right, y away from the viewer, z up (mm).
-import type { SolidView } from "./solidViews";
+import { type Box3, type Camera, type Vec3, cameraFor } from "./camera3d";
+import type { ViewSpec } from "./solidViews";
 import { type Vec2, cross, dist, sub } from "./vec";
 import { booleanPolygons, groupLoops, ringArea } from "./regionOps";
 
-export interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
-
+export type { Vec3 } from "./camera3d";
 
 /**
  * A straight-sided body: `outline` (and holes in it) swept along an axis.
@@ -28,11 +24,18 @@ export interface Sweep {
   color: string;
 }
 
+interface Region {
+  outer: Vec2[];
+  holes: Vec2[][];
+  /** Which solid it belongs to: its place in the list. */
+  solid: number;
+}
+
 export interface SolidPicture {
   /** Coloured areas. None of them overlap. */
-  areas: { outer: Vec2[]; holes: Vec2[][]; color: string }[];
+  areas: (Region & { color: string })[];
   /** Visible edges, as closed outlines. */
-  edges: { outer: Vec2[]; holes: Vec2[][] }[];
+  edges: Region[];
 }
 
 type Rings = Vec2[][];
@@ -49,21 +52,14 @@ interface Face {
   convex: boolean;
 }
 
-const C30 = Math.sqrt(3) / 2;
-const HALF45 = Math.SQRT1_2 / 2;
-/** Where one mm along x, y and z goes in the picture, and the direction towards the viewer. */
-const VIEWS: Record<SolidView, { x: Vec2; y: Vec2; eye: Vec3 }> = {
-  "iso-right": { x: { x: C30, y: -0.5 }, y: { x: C30, y: 0.5 }, eye: { x: 1, y: -1, z: 1 } },
-  "iso-left": { x: { x: C30, y: 0.5 }, y: { x: -C30, y: 0.5 }, eye: { x: -1, y: -1, z: 1 } },
-  "front-right": { x: { x: 1, y: 0 }, y: { x: HALF45, y: HALF45 }, eye: { x: HALF45, y: -1, z: HALF45 } },
-  "front-left": { x: { x: 1, y: 0 }, y: { x: -HALF45, y: HALF45 }, eye: { x: -HALF45, y: -1, z: HALF45 } },
-};
-const dot3 = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
-
-/** Where a point in space lands in the picture. */
-export function projectPoint(view: SolidView, p: Vec3): Vec2 {
-  const v = VIEWS[view];
-  return { x: p.x * v.x.x + p.y * v.y.x, y: p.x * v.x.y + p.y * v.y.y + p.z };
+/** The box around all solids. */
+export function solidsBox(solids: Sweep[]): Box3 {
+  const pts = solids.flatMap((s) => s.outline.flatMap((p) => [at(s.axis, p, s.from), at(s.axis, p, s.from + s.length)]));
+  const all = (k: keyof Vec3, f: (a: number, b: number) => number, start: number) => pts.reduce((m, p) => f(m, p[k]), start);
+  return {
+    min: { x: all("x", Math.min, Infinity), y: all("y", Math.min, Infinity), z: all("z", Math.min, Infinity) },
+    max: { x: all("x", Math.max, -Infinity), y: all("y", Math.max, -Infinity), z: all("z", Math.max, -Infinity) },
+  };
 }
 
 /** Mix towards white (t > 0) or black (t < 0). */
@@ -74,11 +70,11 @@ function tint(hex: string, t: number): string {
   return `#${[16, 8, 0].map((s) => Math.round(((n >> s) & 255) * (1 - k) + to * k).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Light from above and the front: tops are lighter, the visible side is darker. In steps, so round bodies show bands. */
-function shade(view: SolidView, n: Vec3): number {
-  const side = Math.max(0, n.x * Math.sign(VIEWS[view].eye.x));
-  const t = n.z > 0 ? 0.45 * n.z * n.z : 0;
-  return Math.round((t - 0.22 * side) / 0.055) * 0.055;
+/** Light from above and the front: tops are lighter, the visible side and undersides are darker. In steps, so round bodies show bands. */
+function shade(side: number, n: Vec3): number {
+  const turned = side ? Math.max(0, n.x * side) : Math.abs(n.x);
+  const t = n.z > 0 ? 0.45 * n.z * n.z : -0.35 * n.z * n.z;
+  return Math.round((t - 0.22 * turned) / 0.055) * 0.055;
 }
 
 const at = (axis: Sweep["axis"], p: Vec2, w: number): Vec3 => (axis === "x" ? { x: w, y: p.x, z: p.y } : axis === "y" ? { x: p.x, y: w, z: p.y } : { x: p.x, y: p.y, z: w });
@@ -108,13 +104,12 @@ export function insetOutline(pts: Vec2[], t: number): Vec2[] | null {
   return ok ? out : null;
 }
 
-function facesOf(s: Sweep, solid: number, view: SolidView): Face[] {
-  const eye = VIEWS[view].eye;
+function facesOf(s: Sweep, solid: number, cam: Camera): Face[] {
   const out: Face[] = [];
   const add = (rings3: Vec3[][], n: Vec3, surface: number) => {
-    if (dot3(n, eye) < 1e-9) return;
     const ring3 = rings3[0];
-    const flat = rings3.map((r) => r.map((p) => projectPoint(view, p)));
+    if (cam.facing(n, ring3[0]) < 1e-9) return;
+    const flat = rings3.map((r) => r.map((p) => cam.project(p)));
     const rings = flat.length === 1 && ringArea(flat[0]) < 0 ? [[...flat[0]].reverse()] : flat;
     const pts = flat[0];
     // Depth is linear over a flat face: take it from three corners that are well apart.
@@ -125,14 +120,14 @@ function facesOf(s: Sweep, solid: number, view: SolidView): Face[] {
     const v = sub(pts[i2], pts[0]);
     const det = cross(u, v);
     if (Math.abs(det) < 1e-9) return;
-    const d0 = dot3(ring3[0], eye);
-    const du = dot3(ring3[i1], eye) - d0;
-    const dv = dot3(ring3[i2], eye) - d0;
+    const d0 = cam.depth(ring3[0]);
+    const du = cam.depth(ring3[i1]) - d0;
+    const dv = cam.depth(ring3[i2]) - d0;
     const a = (du * v.y - dv * u.y) / det;
     const b = (dv * u.x - du * v.x) / det;
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
-    out.push({ rings, depth: [a, b, d0 - a * pts[0].x - b * pts[0].y], color: tint(s.color, shade(view, n)), solid, surface, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], convex: convex(rings) });
+    out.push({ rings, depth: [a, b, d0 - a * pts[0].x - b * pts[0].y], color: tint(s.color, shade(cam.side, n)), solid, surface, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], convex: convex(rings) });
   };
   const outer = ringArea(s.outline) < 0 ? [...s.outline].reverse() : s.outline;
   const holes = (s.holes ?? []).map((h) => (ringArea(h) > 0 ? [...h].reverse() : h));
@@ -226,8 +221,9 @@ const TOUCH = 0.01;
 /** Smaller specks are left out, mm². */
 const SPECK = 0.01;
 
-export function drawSolids(solids: Sweep[], view: SolidView): SolidPicture {
-  const faces = solids.flatMap((s, i) => facesOf(s, i, view));
+export function drawSolids(solids: Sweep[], view: ViewSpec): SolidPicture {
+  const cam = cameraFor(view, solidsBox(solids));
+  const faces = solids.flatMap((s, i) => facesOf(s, i, cam));
   const seen = faces.map((f, i) => {
     let left: Rings = f.rings;
     for (let j = 0; j < faces.length && left.length; j++) {
@@ -257,8 +253,8 @@ export function drawSolids(solids: Sweep[], view: SolidView): SolidPicture {
     return [...parts.values()].flatMap(({ f, rings }) =>
       groupLoops(rings)
         .filter((g) => Math.abs(ringArea(g.outer)) >= SPECK)
-        .map((g) => ({ outer: tidy(g.outer), holes: g.holes.filter((h) => Math.abs(ringArea(h)) >= SPECK).map(tidy), color: f.color })),
+        .map((g) => ({ outer: tidy(g.outer), holes: g.holes.filter((h) => Math.abs(ringArea(h)) >= SPECK).map(tidy), color: f.color, solid: f.solid })),
     );
   };
-  return { areas: merged((f) => f.color), edges: merged(() => "").map(({ outer, holes }) => ({ outer, holes })) };
+  return { areas: merged((f) => f.color), edges: merged(() => "").map(({ outer, holes, solid }) => ({ outer, holes, solid })) };
 }

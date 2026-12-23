@@ -2,7 +2,7 @@
 // Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
 import { WRITING_RULES } from "./instructions";
-import { SOLID_VIEWS } from "../kernel/solidViews";
+import { VIEW_NAMES } from "../kernel/solidViews";
 
 export interface AgentToolDef {
   name: string;
@@ -95,13 +95,21 @@ const SHAPE_SCHEMAS = [
 const REPEAT: [string, unknown] = ["repeat", obj({ count: { type: "integer", minimum: 1, maximum: 100 }, dx: num, dy: num, dz: num }, ["count"])];
 const COLOR: [string, unknown] = ["color", { type: "string", description: "#rrggbb" }];
 const HOLLOW: [string, unknown][] = [["board", positive], ["back", { type: "string", description: "#rrggbb" }]];
+const PIECE: [string, unknown][] = [NAME, COLOR, ["layer", { type: "string", description: "an existing layer" }], REPEAT];
 const xyz: [string, unknown][] = [["x", num], ["y", num], ["z", num]];
 const SOLID_SCHEMAS = [
-  shape("box", [...xyz, ["w", positive], ["d", positive], ["h", positive]], [...HOLLOW, COLOR, REPEAT]),
-  shape("cylinder", [...xyz, ["r", positive], ["length", positive]], [["axis", { type: "string", enum: ["z", "x", "y"] }], COLOR, REPEAT]),
-  shape("profile", [["points", corners("z", 2)], ["y", num], ["d", positive]], [...HOLLOW, COLOR, REPEAT]),
-  shape("slab", [["points", corners("y", 2)], ["z", num], ["h", positive]], [COLOR, REPEAT]),
+  shape("box", [...xyz, ["w", positive], ["d", positive], ["h", positive]], [...HOLLOW, ...PIECE]),
+  shape("cylinder", [...xyz, ["r", positive], ["length", positive]], [["axis", { type: "string", enum: ["z", "x", "y"] }], ...PIECE]),
+  shape("profile", [["points", corners("z", 2)], ["y", num], ["d", positive]], [...HOLLOW, ...PIECE]),
+  shape("slab", [["points", corners("y", 2)], ["z", num], ["h", positive]], PIECE),
+  shape("rail", [["points", { type: "array", items: obj({ y: num, z: num, via: obj({ y: num, z: num }, ["y", "z"]) }, ["y", "z"]), minItems: 2, maxItems: 200 }], ["x", num], ["w", positive]], PIECE),
 ];
+const SOLIDS_VIEW = {
+  anyOf: [
+    { type: "string", enum: [...VIEW_NAMES] },
+    obj({ turn: { type: "number", minimum: -180, maximum: 180 }, tilt: { type: "number", minimum: -90, maximum: 90 }, perspective: { type: "number", minimum: 0, maximum: 100 } }, []),
+  ],
+};
 
 const UNITS = "All coordinates and lengths are millimetres; x grows right, y grows up; angles are degrees, counter-clockwise.";
 
@@ -224,18 +232,34 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     description:
       "Draw a 3D-looking view of furniture or parts from simple solids. Give real sizes in mm: x goes right, y goes back, z goes up from the floor. The app works out the perspective, what hides what, shading and edges, so never work out slanted outlines yourself. Solids may touch or cross, in any order. " +
       "box: x, y, z = its left front bottom corner, w (width), d (depth), h (height). cylinder: x, y, z = middle of its bottom, r, length; axis x or y lays it down (then x, y, z = middle of its left or front end). " +
-      "profile: an outline seen from the front (x, z), from y, d deep. slab: an outline seen from above (x, y), from z, h high, such as a table top. Their points take via for curved sides, as path does. " +
+      "profile: an outline seen from the front (x, z), from y, d deep. slab: an outline seen from above (x, y), from z, h high, such as a table top. rail: an outline seen from the right (y, z), from x, w long, such as a girt or a ribbed panel. Their points take via for curved sides, as path does. " +
       "board (thickness) makes a box or profile hollow and open at the front, like a shelf box; back is the colour of its back panel. color is that of the front; tops are made lighter and sides darker. repeat {count, dx, dy, dz} makes count of them in all, each that much further along. " +
-      "Everything becomes flat shapes under one name. at is where the lower left corner of the picture goes. view: iso-right (default) and iso-left are isometric and show the front, top and that side; front-right and front-left keep the front undistorted.",
+      "Everything becomes flat shapes under one name. at is where the lower left corner of the picture goes. view: iso-right (default) and iso-left are isometric and show the front, top and that side; front-right and front-left keep the front undistorted; perspective-right and perspective-left look like a photo. Or {turn, tilt, perspective} in degrees: turn 35 = walked round to the right, tilt 20 = looking down a little, perspective 0 to 100. Change it later with edit_solids.",
     inputSchema: obj(
       {
         solids: { type: "array", minItems: 1, maxItems: 100, items: { anyOf: SOLID_SCHEMAS } },
         at: point,
         name: nameArg,
-        view: { type: "string", enum: [...SOLID_VIEWS] },
+        view: SOLIDS_VIEW,
         scale: { ...positive, description: "Size of the picture, 0.5 = half. Default 1." },
       },
       ["solids", "at"],
+    ),
+  },
+  {
+    name: "edit_solids",
+    description:
+      "Change a 3D view made by draw_solids; it is redrawn in its place. name: the view's name. With only the name it returns what the view is made from. " +
+      "change: for each solid, solid (its own name, or its place in the list from 0) and the fields to change, as in draw_solids. remove: solids by name or place. add: new solids. view: another viewpoint.",
+    inputSchema: obj(
+      {
+        name: nameArg,
+        change: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", properties: { solid: { type: ["string", "integer"] } }, required: ["solid"] } },
+        remove: { type: "array", minItems: 1, items: { type: ["string", "integer"] } },
+        add: { type: "array", minItems: 1, maxItems: 100, items: { anyOf: SOLID_SCHEMAS } },
+        view: SOLIDS_VIEW,
+      },
+      ["name"],
     ),
   },
   {
