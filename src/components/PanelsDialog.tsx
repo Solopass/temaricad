@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { host } from "../api/host";
 import { MATERIALS, materialById } from "../kernel/materials";
-import { type PanelLayout, type PanelOpening, type PanelSystem, flatText, isImperial, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../kernel/panels";
+import { ENDS, type PanelCorner, type PanelLayout, type PanelOpening, type PanelSystem, flatText, isDoor, isImperial, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../kernel/panels";
 import { sheetOrder } from "../kernel/panelOrder";
 import { textWidth } from "../kernel/textMetrics";
 import { formatLength, parseLength } from "../kernel/units";
@@ -191,6 +191,10 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                       </g>
                     );
                   })}
+                  {ENDS.map((end) => {
+                    const c = p.corners?.[end];
+                    return c?.kind === "covered" ? <rect key={end} x={(end === "left" ? 0 : p.width - c.size) * scale} width={c.size * scale} height={p.height * scale} fill="#eee" stroke="#666" strokeDasharray="4 3" /> : null;
+                  })}
                   {p.grids?.map((g) => <line key={`g${g.name}`} x1={g.x * scale} x2={g.x * scale} y1={0} y2={p.height * scale} stroke="#06c" strokeDasharray="8 2 2 2" />)}
                   {p.levels?.map((l) => <line key={`l${l.name}`} x1={0} x2={p.width * scale} y1={(p.height - l.y) * scale} y2={(p.height - l.y) * scale} stroke="#06c" strokeDasharray="8 2 2 2" />)}
                   {p.openings.map((o, i) => (
@@ -282,6 +286,10 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
               {layout.openings.map((o, i) => (
                 <div key={i} className="mb-1 flex flex-col gap-1 border-b border-[#bbb] pb-1">
                   <div className="flex gap-1">
+                    <select className="mac-field" aria-label={`Kind of opening ${i + 1}`} value={isDoor(o) ? "door" : "window"} onChange={(e) => opening(i, { kind: e.target.value as "door" })}>
+                      <option value="window">Window</option>
+                      <option value="door">Door</option>
+                    </select>
                     <input className="mac-field min-w-0 flex-1" aria-label={`Name of opening ${i + 1}`} placeholder={`Opening ${i + 1} (name)`} value={o.name ?? ""} onChange={(e) => opening(i, { name: e.target.value })} />
                     <button className="mac-btn px-1" aria-label={`Remove opening ${i + 1}`} onClick={() => set({ openings: layout.openings.filter((_, j) => j !== i) })}>
                       ×
@@ -296,6 +304,21 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                 </div>
               ))}
             </div>
+            {ENDS.map((end) => {
+              const now = layout.corners?.[end];
+              const put = (c: PanelCorner | undefined) => {
+                const { [end]: _old, ...other } = layout.corners ?? {};
+                const next = { ...other, ...(c ? { [end]: c } : {}) };
+                set({ corners: Object.keys(next).length ? next : undefined });
+              };
+              const usual = now && now.kind !== "inside" ? now.size : isImperial(units) ? 152.4 : 150;
+              return (
+                <div key={end} className="flex flex-col gap-1">
+                  {choice(end === "left" ? "Left end" : "Right end", now?.kind ?? "end", [["end", "Panels stop there"], ["wraps", "Folds around the corner"], ["covered", "Covered by next wall"], ["inside", "Inside corner"]] as ["end" | PanelCorner["kind"], string][], (kind) => put(kind === "end" ? undefined : kind === "inside" ? { kind } : { kind, size: usual }))}
+                  {now && now.kind !== "inside" && length(end === "left" ? "Around the left corner" : "Around the right corner", now.size, (size) => put({ kind: now.kind, size }))}
+                </div>
+              );
+            })}
             {places("Gridlines", isImperial(units) ? "1: 2', 2: 26'" : "1: 600, 2: 8000", layout.grids, (g) => g.x, (v) => set({ grids: v.length ? v.map((g) => ({ name: g.name, x: g.at })) : undefined }))}
             {places("Floors", isImperial(units) ? "Level 1: 0, Level 2: 14'" : "Level 1: 0, Level 2: 4000", layout.levels, (l) => l.y, (v) => set({ levels: v.length ? v.map((l) => ({ name: l.name, y: l.at })) : undefined }))}
             {!!layout.levels?.length && length("Bottom of wall is at", layout.elevation ?? 0, (elevation) => set({ elevation: elevation || undefined }))}

@@ -146,8 +146,10 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
     else shapes.set(key, e);
   }
 
-  // Line ends that nearly meet.
+  // Line ends that nearly meet. Where the program drew a whole sheet of panels or details, they end where they should.
+  const ours = new Set(items.flatMap(({ e }) => (e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats) ? e.groups!.slice(-1) : [])));
   const ends = solidItems.flatMap((x) => {
+    if (ours.has(x.e.groups?.at(-1) ?? "")) return [];
     if (x.e.kind !== "line" && x.e.kind !== "arc" && !(x.e.kind === "polyline" && !x.e.closed)) return [];
     const prims = primsOf(x.e, ctx);
     if (!prims.length) return [];

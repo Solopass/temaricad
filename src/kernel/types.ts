@@ -79,6 +79,14 @@ export interface LineEntity extends EntityBase {
   b: Vec2;
 }
 
+/** What a set of flat patterns is made from: the layout as it was drawn, and its group id. */
+export interface PanelFlats {
+  of: PanelLayout;
+  layout?: Id;
+  /** Patterns side by side. */
+  columns: number;
+}
+
 export interface PolylineEntity extends EntityBase {
   kind: "polyline";
   points: Vec2[];
@@ -106,6 +114,8 @@ export interface PolylineEntity extends EntityBase {
   panels?: PanelLayout & { shapes: number };
   /** On the frame around a set of panel details: what it is made from, the layer scale it was drawn at, and how many shapes it has. See state/panelDetails. */
   panelDetails?: PanelDetails & { k: number; shapes: number };
+  /** On the frame around the flat patterns of a panel layout. See state/panelFlats. */
+  panelFlats?: PanelFlats & { k: number; shapes: number };
 }
 
 export interface DoubleLineEntity extends EntityBase {

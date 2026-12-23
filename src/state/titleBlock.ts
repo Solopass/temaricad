@@ -31,7 +31,7 @@ function layoutScale(doc: CadDocument, layout: Layout): string | undefined {
   if (!main?.scale) return undefined;
   // Panel details are enlarged, and each has its own scale under its title.
   const details = doc.entities.some((e) => {
-    if (e.kind !== "polyline" || !e.panelDetails) return false;
+    if (e.kind !== "polyline" || !(e.panelDetails || e.panelFlats)) return false;
     const [a, , c] = e.points;
     return Math.hypot((a.x + c.x) / 2 - main.cx, (a.y + c.y) / 2 - main.cy) < 1e-3 * main.scale;
   });

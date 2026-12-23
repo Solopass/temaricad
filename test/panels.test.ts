@@ -284,7 +284,9 @@ test("flat sizes: every folded edge adds its depth less what the fold takes off"
 test("weights count the folded edges, and leave out what is cut out", () => {
   // 1 m x 2 m with a hole of 0.5 x 0.5, edges adding 20 mm a side, 10 kg/m².
   const p = readPanels({ width: 1000, height: 2000, panelWidth: 1000, panelHeight: 2000, joint: 0, returns: [22], fold: 2, weight: 10, openings: [{ x: 200, y: 200, width: 500, height: 500 }] });
-  expect(layoutPanels(p, "mm").types[0].weight).toBeCloseTo((1.04 * 2.04 - 0.25) * 10, 9);
+  // The edges in the hole stay on the panel: it is 0.46 square in the flat. Each corner loses 20 x 20 mm, 4 mm off the end
+  // of the edge above or below it down to the fold (4 x 21), and 1 mm off the end of the one beside it.
+  expect(layoutPanels(p, "mm").types[0].weight).toBeCloseTo((1.04 * 2.04 - 0.46 ** 2 - (4 * (20 * 20 + 4 * 21 + 20)) / 1e6) * 10, 9);
 });
 
 test("panels too large for a sheet are pointed out, by the way the finish runs", () => {
@@ -305,7 +307,7 @@ test("every panel has a number, and the list keeps equal ones together", () => {
 test("the notes say what the sizes mean and what is still to be checked", () => {
   const p = { ...wall({}), returns: [IN], fold: 2, finish: "Jade", direction: "up" as const, weight: 7 };
   const all = panelNotes(p, "architectural").join("\n");
-  for (const w of ["FINISH: JADE", "FINISHED FACE", "TEST BEND", "ADD THE FOLDED EDGES AROUND THEM", 'JOINTS 1/2"', "ARROWS", "WITHOUT FRAMES", "ENGINEER"]) expect(all).toContain(w);
+  for (const w of ["FINISH: JADE", "FINISHED FACE", "TEST BEND", "THE FLAT PATTERNS SHOW THE FOLDED EDGES AROUND THEM", 'JOINTS 1/2"', "ARROWS", "WITHOUT FRAMES", "ENGINEER"]) expect(all).toContain(w);
   expect(panelNotes(p, "architectural").at(-1)).toStartWith("DO NOT FABRICATE");
   expect(panelNotes({ ...p, verified: true }, "architectural").join()).not.toContain("DO NOT FABRICATE");
   expect(panelNotes(wall({}), "architectural").join()).not.toMatch(/FOLDED|ARROWS|WEIGHTS/);

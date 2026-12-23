@@ -1,7 +1,7 @@
 // draw.panels: a wall face divided into panels, numbered, with a table of their sizes.
 // panels.info and panels.edit read and change it.
 import { MATERIAL_IDS } from "../../kernel/materials";
-import { ACROSS, PANEL_FIELDS, type PanelLayout, type PanelPicture, type PanelSystem, SYSTEM_IDS, UP, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../../kernel/panels";
+import { ACROSS, CORNER_KINDS, ENDS, PANEL_FIELDS, type PanelLayout, type PanelPicture, type PanelSystem, SYSTEM_IDS, UP, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../../kernel/panels";
 import { panelWorkbook } from "../../kernel/panelList";
 import { sheetOrder } from "../../kernel/panelOrder";
 import type { PolylineEntity } from "../../kernel/types";
@@ -27,7 +27,7 @@ const FIELDS = {
   columns: { type: "array", description: "Widths of the first columns from the left, when they differ; full panels follow. Goes with across: left and around: notch." },
   rows: { type: "array", description: "Heights of the first rows from the bottom; full panels follow. Goes with up: bottom and around: notch." },
   around: { enum: ["notch", "joints"], description: "joints (default): joints run along the sides of every opening, so all panels stay rectangles. notch: panels are cut around openings." },
-  openings: { type: "array", items: { type: "object" }, description: "Windows and doors: [{x, y, width, height, name}]. x and y of the lower left corner, from the lower left corner of the wall." },
+  openings: { type: "array", items: { type: "object" }, description: "Windows and doors: [{x, y, width, height, name, kind}], kind window or door (left out: a door when it stands at the bottom). x and y of the lower left corner, from the lower left corner of the wall." },
   numbers: { enum: ["same", "each"], description: "each (default): every panel has its own number, and the table lists equal panels together. same: panels of one size and shape share a number." },
   prefix: { type: "string", description: "Put before every number, e.g. \"A-\"." },
   start: { type: "integer", minimum: 0, description: "First number. Default 1." },
@@ -49,6 +49,7 @@ const FIELDS = {
   marks: { type: "string", description: "Letters of the close-up details to show in circles, e.g. \"ABCD\". draw.details sets them." },
   grids: { type: "array", items: { type: "object" }, description: "Gridlines of the building that cross the wall, so installers can find each panel: [{name, x}], x from the left end of the wall." },
   levels: { type: "array", items: { type: "object" }, description: "Floors: [{name, y}], y from the bottom of the wall, e.g. {name: \"Level 2\", y: \"14'\"}." },
+  corners: { type: "object", properties: Object.fromEntries(ENDS.map((e) => [e, { type: ["object", "null"], properties: { kind: { enum: [...CORNER_KINDS] }, size: {} }, required: ["kind"], additionalProperties: false }])), additionalProperties: false, description: "What happens at the ends of the wall: {left, right}, each {kind, size}. wraps: the end panels go on around an outside corner for size, in one folded piece (composite). covered: the next wall's panels do, and cover the first size of this wall. inside: an inside corner; the panels stop a joint before it." },
   elevation: { description: "Height of the bottom of the wall in the building's levels, e.g. 100'. The levels are then written with it. mm or unit text." },
   verified: { type: "boolean", description: "true once the wall and openings were measured on site. Until then a note says not to fabricate. Only set it when the user says so." },
 };
@@ -62,7 +63,7 @@ const told = (s: SessionLike, pic: PanelPicture, p: PanelLayout) => {
   return {
   ...(order?.sheets.length ? { order: { sheets: order.sheets.length, sheet: order.sheet, used: +order.used.toFixed(3), ...(order.tooLarge.length ? { tooLarge: order.tooLarge } : {}) } } : {}),
   count: pic.panels.length,
-  panels: pic.types.map((t) => ({ number: t.mark, count: t.count, width: t.width, height: t.height, flat: t.flat, ...(t.weight ? { weight: t.weight } : {}), size: `${sizeText(t.width, s.doc.units)} x ${sizeText(t.height, s.doc.units)}`, area: t.area, ...(t.cuts?.length ? { cutOuts: t.cuts } : {}), ...(t.cuts ? {} : { seeDrawing: true }) })),
+  panels: pic.types.map((t) => ({ number: t.mark, count: t.count, width: t.width, height: t.height, flat: t.flat, ...(t.wrap ? { aroundCorner: t.wrap } : {}), ...(t.weight ? { weight: t.weight } : {}), size: `${sizeText(t.width, s.doc.units)} x ${sizeText(t.height, s.doc.units)}`, area: t.area, ...(t.cuts?.length ? { cutOuts: t.cuts } : {}), ...(t.cuts ? {} : { seeDrawing: true }) })),
   ...(pic.warnings.length ? { warnings: pic.warnings } : {}),
   };
 };

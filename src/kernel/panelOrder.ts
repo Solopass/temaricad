@@ -1,7 +1,7 @@
 // How many sheets a panel layout needs: every flat piece is placed on a sheet, the way a saw or router would cut it.
 // It is a good arrangement, not proven to be the very best one, so it never promises fewer sheets than it can show.
 import type { PanelLayout, PanelPicture } from "./panels";
-import { edgeExtra } from "./panels";
+import { flatSize } from "./panels";
 
 export interface PlacedPiece {
   mark: string;
@@ -76,10 +76,9 @@ export function sheetOrder(p: PanelLayout, pic: PanelPicture): SheetOrder | null
   if (!p.sheet) return null;
   const trim = p.trim ?? 0;
   const [W, L] = p.sheet.map((v) => v - 2 * trim);
-  const more = 2 * edgeExtra(p);
   const tooLarge: string[] = [];
   const items = pic.panels.flatMap((q): Item[] => {
-    const [w, h] = [q.width + more, q.height + more];
+    const [w, h] = flatSize(p, q);
     // The finish runs along the sheet.
     const ways = ([...(p.direction !== "across" ? [[w, h]] : []), ...(p.direction !== "up" ? [[h, w]] : [])] as [number, number][]).filter(([a, b]) => a <= W + EPS && b <= L + EPS);
     if (!ways.length) tooLarge.push(q.mark);

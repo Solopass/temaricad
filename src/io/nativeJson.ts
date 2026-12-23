@@ -219,6 +219,15 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
           delete any.panelDetails;
         }
       }
+      if (any.panelFlats !== undefined) {
+        const { of, layout, columns, k, shapes } = (any.panelFlats ?? {}) as Record<string, unknown>;
+        try {
+          if (!Number.isInteger(shapes) || !isPos(k) || !Number.isInteger(columns) || (columns as number) < 1) throw new Error();
+          any.panelFlats = { of: readPanels(of), ...(typeof layout === "string" ? { layout } : {}), columns, k, shapes };
+        } catch {
+          delete any.panelFlats;
+        }
+      }
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":
       if (any.mask !== undefined) {

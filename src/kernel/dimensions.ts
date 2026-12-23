@@ -208,7 +208,8 @@ export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, u
     const ang = level ? 0 : upright(angleOf(dir));
     const m = mid(d1, d2);
     const tw = textWidth(str, h);
-    const room = value >= 2.5 * st.arrowSize * k;
+    // Slashes need no room between the extension lines.
+    const room = value >= 2.5 * st.arrowSize * k || (!!look && st.arrow === "tick");
     if (room) {
       arrow(d1, scale(dir, -1));
       arrow(d2, dir);

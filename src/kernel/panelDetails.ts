@@ -7,8 +7,10 @@ import type { UnitSystem } from "./types";
 import { MM_PER } from "./units";
 import type { Vec2 } from "./vec";
 
-/** In the order of their letters: A, B, C and so on. A letter always means the same place. */
-export const DETAIL_KINDS = ["joint-across", "joint-up", "base", "top", "corner", "head", "sill", "jamb"] as const;
+/** In the order of their letters. A letter always means the same place. */
+export const DETAIL_KINDS = ["joint-across", "joint-up", "base", "top", "corner", "head", "sill", "jamb", "inside-corner", "door-head", "door-jamb"] as const;
+/** Without I, which looks like a 1 on a drawing. */
+const LETTERS = "ABCDEFGHJKL";
 export type DetailKind = (typeof DETAIL_KINDS)[number];
 export const DETAIL_TITLES: Record<DetailKind, string> = {
   "joint-across": "HORIZONTAL JOINT",
@@ -19,10 +21,13 @@ export const DETAIL_TITLES: Record<DetailKind, string> = {
   head: "TOP OF WINDOW",
   sill: "BOTTOM OF WINDOW",
   jamb: "SIDE OF WINDOW",
+  "inside-corner": "INSIDE CORNER",
+  "door-head": "TOP OF DOOR",
+  "door-jamb": "SIDE OF DOOR",
 };
-export const detailLetter = (kind: DetailKind) => String.fromCharCode(65 + DETAIL_KINDS.indexOf(kind));
+export const detailLetter = (kind: DetailKind) => LETTERS[DETAIL_KINDS.indexOf(kind)];
 /** Cut level, seen from above. The others are cut upright, seen from the side. */
-const PLAN: readonly DetailKind[] = ["joint-up", "corner", "jamb"];
+const PLAN: readonly DetailKind[] = ["joint-up", "corner", "jamb", "inside-corner", "door-jamb"];
 
 export const DETAIL_SYSTEMS = ["composite", "phenolic"] as const;
 export const JOINT_FILLS = ["strip", "sealant"] as const;
@@ -51,8 +56,12 @@ export interface PanelDetails {
   name?: string;
   /** Group id of the panel layout these belong to; its kind of panel, joint and folds are followed. */
   layout?: string;
+  /** Composite: the panel at an outside corner goes this far around it, in one piece. Missing: two panels meet there. */
+  wrap?: number;
+  /** Widest joint in the layout, where equal panels leave some wider than asked for. */
+  widest?: number;
 }
-export const DETAIL_FIELDS = ["system", "details", "joint", "returns", "panel", "fill", "insulation", "sheathing", "cavity", "framing", "scale", "columns", "color", "name", "layout"] as const;
+export const DETAIL_FIELDS = ["system", "details", "joint", "returns", "panel", "fill", "insulation", "sheathing", "cavity", "framing", "scale", "columns", "color", "name", "layout", "wrap", "widest"] as const;
 
 const IN = MM_PER.in;
 const fail = (message: string): never => {
@@ -122,6 +131,13 @@ export function readDetails(raw: unknown, base: PanelDetails, len: (v: unknown, 
     if (v !== undefined && (typeof v !== "string" || v.length > 200)) fail(`"${k}" must be a short text.`);
     if (typeof v === "string" && v.trim()) p[k] = v.trim();
   }
+  for (const k of ["wrap", "widest"] as const) {
+    const v = r[k] === undefined ? base[k] : r[k];
+    if (v === undefined || v === null || (k === "wrap" && p.system === "phenolic")) continue;
+    const n = len(v, k);
+    p[k] = Number.isFinite(n) && n > 0 && n <= 1e5 ? n : fail(`"${k}" must be greater than zero.`);
+  }
+  if (p.wrap !== undefined && p.wrap < 2 * p.returns.reduce((a, b) => a + b, 0)) fail('"wrap" must be at least twice the depth of the folded edges.');
   return p;
 }
 
@@ -191,6 +207,7 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
   const notes: DetailNote[] = [];
   const dims: DetailDim[] = [];
   const text = (mm: number) => sizeText(mm, units) + (isImperial(units) ? "" : " MM");
+  const joint = p.widest && p.widest - j > 0.1 ? `${text(j)} TO ${text(p.widest)}` : text(j);
   // Makers give the thickness of panels in mm everywhere.
   const thick = `${+t.toFixed(1)} MM`;
 
@@ -288,12 +305,12 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     screw(wall - 3, frame + 25, bracket + 35);
   };
   /** The same rail in a level cut: flange from s0 to s1, web at s, bracket on side g of the web. */
-  const railAlong = (s0: number, s1: number, s: number, g: 1 | -1, off = 32) => {
+  const railAlong = (s0: number, s1: number, s: number, g: 1 | -1, off = 32, long = 50) => {
     const web = Math.min(front + Math.max(12, 0.3 * (wall - front)), wall - 4);
     bar("metal", t, t + GIRT, s0, s1);
     bar("metal", t + GIRT, web, s, s + g * GIRT);
     const b = s + g * GIRT;
-    poly("metal", [[(t + web) / 2, b], [(t + web) / 2, b + g * 3], [wall - 3, b + g * 3], [wall - 3, b + g * 50], [wall, b + g * 50], [wall, b]]);
+    poly("metal", [[(t + web) / 2, b], [(t + web) / 2, b + g * 3], [wall - 3, b + g * 3], [wall - 3, b + g * long], [wall, b + g * long], [wall, b]]);
     screw(wall - 3, frame + 25, b + g * off);
   };
   const rivet = (s: number) => {
@@ -319,6 +336,14 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     ends([g * (SPACE + 80)], mid - 20, mid + 22);
   };
 
+  /** A door in its frame, in place of a window. */
+  const doorFrame = (g: 1 | -1) => {
+    const s = (v: number) => g * (SPACE + v);
+    poly("frame", [[front, s(0)], [front + FRAME + 12, s(0)], [front + FRAME + 12, s(50)], [front + 58, s(50)], [front + 58, s(34)], [front, s(34)]]);
+    bar("seen", front + 8, front + 53, s(38), s(84));
+    ends([g * (SPACE + 84)], front, front + 61);
+  };
+
   // Words used in several details.
   const W = {
     panel: composite ? `COMPOSITE PANEL, ${thick}, EDGES FOLDED BACK ${p.returns.map(text).join(", THEN ")}` : `PHENOLIC BOARD, ${thick}`,
@@ -332,7 +357,8 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     rail: "UPRIGHT ALUMINUM RAIL",
     bracket: "BRACKET SCREWED TO THE FRAMING",
     rivet: `RIVET IN PANEL COLOR, ${text(RIVET_IN)} FROM THE EDGE. ONE FIXED HOLE PER BOARD, THE OTHERS LARGER SO IT CAN MOVE`,
-    fill: p.fill === "strip" ? `${text(j)} JOINT WITH A FILLER STRIP IN PANEL COLOR. NOT SEALED, SO IT DRAINS` : `${text(j)} JOINT, SEALANT ON BACKER ROD`,
+    fill: p.fill === "strip" ? `${joint} JOINT WITH A FILLER STRIP IN PANEL COLOR. NOT SEALED, SO IT DRAINS` : `${joint} JOINT, SEALANT ON BACKER ROD`,
+    door: `DOOR AND FRAME, BY OTHERS. PANELS STOP ${text(j)} FROM THE OPENING`,
     window: `WINDOW, BY OTHERS. PANELS STOP ${text(j)} FROM THE OPENING`,
   };
   const wallNotes = (s: number, o: { insulation?: number; framing?: number } = {}) => {
@@ -380,12 +406,12 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       }
       edge(j / 2, 1);
       edge(-j / 2, -1);
-      note(t / 2, 0, `OPEN JOINT, ${text(j)}`);
+      note(t / 2, 0, `OPEN JOINT, ${joint}`);
       note((t + front) / 2 + 2, plan ? 75 : 78, `AIR SPACE, ${text(p.cavity)}, OPEN AT THE BOTTOM AND TOP`);
       if (!plan) measure([t, H], [front, H], "top");
     }
     // Too narrow on paper for its words: a note says it anyway.
-    if (plan && j / p.scale > 7) measure([0, -j / 2], [0, j / 2], "bottom");
+    if (plan && j / p.scale > 7 && joint === text(j)) measure([0, -j / 2], [0, j / 2], "bottom");
     if (p.insulation && !plan) measure([front, H], [wall, H], "top");
     note(t / 2, plan ? -72 : 62, W.panel);
     if (plan) wallNotes(88, { framing: composite ? 8 : 24 });
@@ -393,9 +419,10 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     ends([-H, H]);
   }
 
-  if (kind === "base" || kind === "head") {
+  const door = kind === "door-head" || kind === "door-jamb";
+  if (kind === "base" || kind === "head" || kind === "door-head") {
     // The panel ends at s0; below it a sheet metal flashing leads water out.
-    const head = kind === "head";
+    const head = kind !== "base";
     const s0 = head ? j : 0;
     const web = head ? 4 : -j + 2;
     const under = web - 3;
@@ -427,8 +454,8 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     if (head) line("membrane", [[wall - 2.5, under + 40], [wall - 2.5, under + 62]]);
     note(-10, under - 10, head ? "METAL FLASHING WITH A DRIP, ITS TOP EDGE SEALED TO THE BARRIER" : "METAL FLASHING WITH A DRIP, UNDER THE BARRIER");
     if (head) {
-      windowFrame(-1);
-      note(front + 0.7 * FRAME, -SPACE - 22, W.window);
+      (door ? doorFrame : windowFrame)(-1);
+      note(front + 0.7 * FRAME, -SPACE - 22, door ? W.door : W.window);
     } else {
       bar("concrete", wall, end, -75, low);
       note(wall + 30, low - 20, "FOUNDATION OR FLOOR, BY OTHERS. HEIGHT ABOVE THE GROUND BY THE ARCHITECT");
@@ -491,7 +518,10 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     // Wall one runs to the right with its outside below, wall two runs up with its outside at the left.
     const one: At = (d, s) => ({ x: s, y: d });
     const two: At = (d, s) => ({ x: d, y: s });
-    const far = Math.max(H + 40, end + 30);
+    const wrap = composite ? p.wrap : undefined;
+    // A joint further along the second wall lies outside the picture.
+    const shown = !!wrap && wrap <= 220;
+    const far = Math.max(H + 40, end + 30, shown ? wrap + j + 60 : 0);
     at = one;
     const ell = (look: Look, a: number, b: number) => poly(look, [[a, a], [a, far], [b, far], [b, b], [far, b], [far, a]]);
     if (p.insulation) ell("insulation", front + (composite ? GIRT : 0), wall);
@@ -505,43 +535,129 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     if (composite) {
       ell("metal", front, front + GIRT);
       ell("metal", wall - GIRT, wall);
-      edge(0, 1, far);
-      at = two;
-      edge(start, 1, far);
-      clip(start, 1, true);
-      // The first panel's clip steps back into the joint, where one screw holds it.
-      at = one;
-      const c = CLIP;
-      poly("metal", [[t + 4, t], [back + 1 + c, t], [back + 1 + c, back], [start - 2, back], [start - 2, back + c], [back + 1, back + c], [back + 1, t + c], [t + 4, t + c]]);
-      at = two;
-      closeJoint(start - j / 2);
-      note(p.fill === "strip" ? back - 2.5 - t / 2 : 3, start - j / 2, W.fill);
-      note(back, start - 3, "CLIP AT THE CORNER, RIVETED TO THE FIRST PANEL", true);
-      note(front + 1, far - 45, "GIRTS MEET AT THE CORNER", true);
-      note(front + 6, start - j / 2, W.screw, true);
+      if (wrap) {
+        const [r, f] = p.returns;
+        const w = (v: number) => wrap - v;
+        // The leg on the second wall, with its folded edge, and the face on the first one: one piece.
+        const leg: [number, number][] = shown ? (f ? [[0, wrap], [r, wrap], [r, w(f)], [r - t, w(f)], [r - t, w(t)], [t, w(t)]] : [[0, wrap], [r, wrap], [r, w(t)], [t, w(t)]]) : [[0, far], [t, far]];
+        at = two;
+        poly("panel", [[0, 0], ...leg, [t, t], [far, t], [far, 0]]);
+        const c = CLIP;
+        const a = Math.max(20, back - 2);
+        poly("metal", [[t, t], [t, a], [t + c, a], [t + c, t + c], [a, t + c], [a, t]]);
+        note(t + c, a - 6, "ALUMINUM ANGLE INSIDE THE CORNER, HOLDS THE FOLD", true);
+        if (shown) {
+          clip(wrap, -1);
+          edge(wrap + j, 1, far);
+          clip(wrap + j, 1, true);
+          closeJoint(wrap + j / 2);
+          note(p.fill === "strip" ? back - 2.5 - t / 2 : 3, wrap + j / 2, W.fill);
+          note(front + 6, wrap + j / 2, W.screw, true);
+        }
+        note(front + 1, far - 30, "GIRTS MEET AT THE CORNER", true);
+      } else {
+        edge(0, 1, far);
+        at = two;
+        edge(start, 1, far);
+        clip(start, 1, true);
+        // The first panel's clip steps back into the joint, where one screw holds it.
+        at = one;
+        const c = CLIP;
+        poly("metal", [[t + 4, t], [back + 1 + c, t], [back + 1 + c, back], [start - 2, back], [start - 2, back + c], [back + 1, back + c], [back + 1, t + c], [t + 4, t + c]]);
+        at = two;
+        closeJoint(start - j / 2);
+        note(p.fill === "strip" ? back - 2.5 - t / 2 : 3, start - j / 2, W.fill);
+        note(back, start - 3, "CLIP AT THE CORNER, RIVETED TO THE FIRST PANEL", true);
+        note(front + 1, far - 45, "GIRTS MEET AT THE CORNER", true);
+        note(front + 6, start - j / 2, W.screw, true);
+      }
     } else {
       railAlong(t, wall + 10, wall + 8, 1);
       edge(0, 1, far);
       rivet(RIVET_IN);
       at = two;
-      railAlong(t, wall + 10, wall + 8, 1);
+      // Its screw goes into the next stud, clear of the one of the first wall.
+      railAlong(t, wall + 10, wall + 8, 1, 60, 72);
       edge(start, 1, far);
       rivet(start + RIVET_IN);
-      note(t / 2, start - j / 2, `OPEN JOINT, ${text(j)}, CLOSED BEHIND BY THE RAIL`);
+      note(t / 2, start - j / 2, `OPEN JOINT, ${joint}, CLOSED BEHIND BY THE RAIL`);
       note(-1, start + RIVET_IN, W.rivet, true);
       note(t + 1, t + 24, "RAILS JOINED AT THE CORNER", true);
       note(wall - 1.5, wall + 50, W.bracket, true);
     }
     note(t / 2, far - 22, W.panel);
     at = one;
-    note(t / 2, 60, "PANEL OF THE FIRST WALL COVERS THE CORNER");
+    note(t / 2, 60, wrap ? `ONE PANEL FOLDED AROUND THE CORNER, ${text(wrap)} ON THE SECOND WALL` : "PANEL OF THE FIRST WALL COVERS THE CORNER");
     wallNotes(far - 6, { framing: frame + 30 });
     ends([far]);
     at = two;
     ends([far]);
   }
 
-  if (kind === "jamb") {
+  if (kind === "inside-corner") {
+    // Wall one runs to the left with its outside below, wall two runs down with its outside at the left.
+    const one: At = (d, s) => ({ x: -s, y: d });
+    const two: At = (d, s) => ({ x: d, y: -s });
+    const far = H + 40;
+    at = one;
+    const ell = (look: Look, a: number, b: number) => poly(look, [[a, far], [a, -a], [-far, -a], [-far, -b], [b, -b], [b, far]]);
+    if (p.insulation) ell("insulation", front + (composite ? GIRT : 0), wall);
+    ell("sheathing", wall, frame);
+    line("membrane", [[wall, far], [wall, -wall], [-far, -wall]]);
+    for (const w of [one, two]) {
+      at = w;
+      stud(20);
+    }
+    at = one;
+    if (composite) {
+      ell("metal", front, front + GIRT);
+      ell("metal", wall - GIRT, wall);
+      for (const w of [one, two]) {
+        at = w;
+        edge(j, 1, far);
+        clip(j, 1);
+        bar("thin", back + CLIP, front, 2, j - 2);
+        screw(back, front + GIRT + 12, j / 2, 2.5, Math.min(9, j - 3));
+      }
+      // One bent strip closes the joints of both panels.
+      at = one;
+      const room = back - 2.5;
+      const [a, b] = [room - t, j - 0.75];
+      poly("strip", [[a, b], [a, -a], [-b, -a], [-b, -room], [room, -room], [room, b]]);
+      if (p.fill === "sealant") {
+        bar("sealant", a - 5, a, j - 6, j);
+        at = two;
+        bar("sealant", a - 5, a, j - 6, j);
+        at = one;
+      }
+      note((a + room) / 2, 0, p.fill === "strip" ? "STRIP IN PANEL COLOR, BENT TO THE CORNER. NOT SEALED, SO IT DRAINS" : "STRIP IN PANEL COLOR, BENT TO THE CORNER, SEALED TO BOTH PANELS");
+      note(back + CLIP / 2, j + (p.returns[1] ? 8 : t), W.clip, true);
+      note(front + 6, j / 2, W.screw, true);
+      note(front + 1, far - 30, "GIRTS MEET AT THE CORNER", true);
+    } else {
+      for (const w of [one, two]) {
+        at = w;
+        railAlong(4, 64, 4, 1, 20);
+        edge(j, 1, far);
+        rivet(j + RIVET_IN);
+      }
+      at = one;
+      poly("strip", [[t, 4], [t, -t], [-4, -t], [-4, -t - GIRT], [t + GIRT, -t - GIRT], [t + GIRT, 4]]);
+      note(t + 1, -t / 2, "BENT METAL STRIP CLOSES THE CORNER, DARK SO IT ISN'T SEEN");
+      note(t / 2, 0, `OPEN JOINT, ${text(j)}, AT BOTH WALLS`);
+      note(-1, j + RIVET_IN, W.rivet, true);
+      note(t + 1, 58, W.rail, true);
+      note(wall - 1.5, 46, W.bracket, true);
+    }
+    note(t / 2, far - 14, W.panel);
+    if (j / p.scale > 7) measure([0, 0], [0, j], "bottom");
+    ends([far]);
+    at = two;
+    wallNotes(far - 10, { framing: 45 });
+    ends([far]);
+  }
+
+  if (kind === "jamb" || kind === "door-jamb") {
     // The opening is at the left, the wall at the right.
     behind(0, H, { from: composite ? 4 + GIRT : 4, wrap: 0 });
     stud(1.5);
@@ -567,8 +683,8 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     const seal = composite ? 4 : 2;
     bar("sealant", front + 3, front + 9, -SPACE, seal);
     round("rod", front + 9 + (SPACE + seal) / 2, (seal - SPACE) / 2, (SPACE + seal) / 2);
-    windowFrame(-1);
-    note(front + 0.7 * FRAME, -SPACE - 22, W.window);
+    (door ? doorFrame : windowFrame)(-1);
+    note(front + 0.7 * FRAME, -SPACE - 22, door ? W.door : W.window);
     note(front + 5, (seal - SPACE) / 2, "SEALANT ON BACKER ROD");
     if (j / p.scale > 7) measure([0, 0], [0, j], "bottom");
     note(t / 2, 74, W.panel);
