@@ -17,8 +17,11 @@ import { ShortcutBar } from "./components/ShortcutBar";
 import { ContextMenu } from "./components/ContextMenu";
 import { SolidViewDialog } from "./components/SolidViewDialog";
 import { WallViewDialog } from "./components/WallViewDialog";
+import { TableDialog } from "./components/TableDialog";
+import { type FoundTable, selectedTable } from "./state/tables";
 import type { SolidsRecipe } from "./kernel/solidItems";
 import { postNotice } from "./state/notices";
+import { useDocumentStore } from "./state/useDocumentStore";
 import { selectedView } from "./state/solidViewEdit";
 import type { FoundView } from "./state/solidViews";
 import { AppDialogs } from "./components/AppDialogs";
@@ -67,6 +70,7 @@ export default function App() {
   const [open, setOpenState] = useState<PaletteState>(loadOpen);
   const [keysOpen, setKeysOpen] = useState(() => loadFlag(KEYS_OPEN));
   const [agentOpen, setAgentOpen] = useState(() => loadFlag(AGENT_OPEN));
+  const [table, setTable] = useState<{ table: FoundTable | null } | null>(null);
   const [solidView, setSolidView] = useState<{ view: FoundView | null; wall: boolean; pieces?: SolidsRecipe } | null>(null);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
@@ -119,6 +123,12 @@ export default function App() {
         // A selected view opens in the window it was made in.
         else setSolidView({ view, wall: view ? !!view.recipe.wall : id === "wall3d.open" });
       }
+      if (id === "table.open") {
+        const { doc, selection } = useDocumentStore.getState();
+        const t = selectedTable(doc, selection);
+        if (typeof t === "string") postNotice(t);
+        else setTable({ table: t });
+      }
       const palettes: Record<string, PaletteId> = {
         "window.modifiers": "modifiers",
         "window.layers": "layers",
@@ -156,6 +166,7 @@ export default function App() {
       <AgentBridgePanel panelOpen={agentOpen} />
       {solidView?.wall && <WallViewDialog view={solidView.view} onClose={() => setSolidView(null)} onPieces={(pieces) => setSolidView({ view: solidView.view, wall: false, pieces })} />}
       {solidView && !solidView.wall && <SolidViewDialog view={solidView.view} start={solidView.pieces} onClose={() => setSolidView(null)} />}
+      {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>
   );

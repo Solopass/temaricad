@@ -33,10 +33,11 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
   const set = useToolStore((s) => s.setSetting);
   // Show the first selected object's attributes when there is a selection.
   const first = useDocumentStore((s) => {
-    for (const e of s.doc.entities) if (s.selection.has(e.id) && canSelect(s.doc, e)) return JSON.stringify(e.style ?? {});
+    for (const e of s.doc.entities) if (s.selection.has(e.id) && canSelect(s.doc, e)) return JSON.stringify({ style: e.style ?? {}, text: e.kind === "text", callout: e.kind === "text" && !!e.callout });
     return null;
   });
-  const sel: StyleRef | null = first ? JSON.parse(first) : null;
+  const kinds: { style: StyleRef; text: boolean; callout: boolean } | null = first ? JSON.parse(first) : null;
+  const sel = kinds?.style ?? null;
   const pen = sel?.penWeight ?? settings.penWeight;
   const dash = sel ? (sel.dash || "solid") : settings.dash;
   const color = sel ? (sel.color ?? "") : settings.color;
@@ -161,6 +162,24 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
             ))}
           </select>
         </label>
+        {sel && (startCap || endCap || kinds?.callout) && (
+          <label className="flex items-center justify-between">
+            Arrow size
+            <select className="mac-field w-[100px]" value={String(sel.endingSize ?? 3.2)} onChange={(e) => styleSelection({ endingSize: +e.target.value === 3.2 ? undefined : +e.target.value })}>
+              {[1, 1.5, 2, 2.5, 3.2, 4, 5, 8, ...([1, 1.5, 2, 2.5, 3.2, 4, 5, 8].includes(sel.endingSize ?? 3.2) ? [] : [sel.endingSize!])].map((k) => (
+                <option key={k} value={k}>
+                  {k} mm
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {kinds?.text && (
+          <label className="flex items-center gap-1">
+            <input type="checkbox" aria-label="Bold" checked={!!sel?.bold} onChange={(e) => styleSelection({ bold: e.target.checked || undefined })} />
+            Bold text
+          </label>
+        )}
         <p className="text-[10px] leading-tight text-[#666]">Arrows sit on open lines, arcs and curves. Fills apply to closed shapes and walls.</p>
       </div>
     </Palette>

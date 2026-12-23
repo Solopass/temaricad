@@ -233,3 +233,15 @@ test("add_callouts and add_view_dimensions point at the layers of a wall by name
   expect(store().doc.entities.find((e) => e.id === d.dimensions[0].id)).toMatchObject({ real: 100 });
   await expect(run("add_callouts", { callouts: [{ text: "x", view: "M1", part: "brick" }] })).rejects.toThrow(/metal panels, insulation/);
 });
+
+test("add_table and edit_table: a spec block in the drawing's own mm", async () => {
+  const d = newDocument();
+  store().load({ ...d, layers: [{ ...d.layers[0], scale: 10 }] });
+  const t = await run("add_table", { rows: [["TYPE:", "ACM"], ["FINISH:", "A LONG TEXT THAT HAS TO WRAP"]], at: p(0, 1000), widths: [300, 400], size: 40 });
+  expect(t).toMatchObject({ name: "table-1", width: 700, bbox: { minX: 0, maxY: 1000 } });
+  expect(named("table-1").map((e) => e.height * 10)).toEqual([40, 40, 40, 40]);
+  const e = await run("edit_table", { name: "table-1", set: [{ row: 0, column: 1, text: "STEEL" }], lines: "grid" });
+  expect(e.rows).toBe(2);
+  expect(await run("edit_table", { name: "table-1" })).toMatchObject({ rows: [["TYPE:", "STEEL"], ["FINISH:", expect.any(String)]], size: 40, widths: [300, 400], lines: "grid" });
+  await expect(run("edit_table", { name: "nope" })).rejects.toThrow(/no table called/);
+});

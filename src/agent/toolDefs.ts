@@ -131,6 +131,14 @@ const WALL_LAYERS = [
   shape("gap", [THICK], [NAME]),
 ];
 
+const TABLE_LOOK = {
+  widths: { type: "array", items: positive },
+  size: positive,
+  lines: { type: "string", enum: ["none", "rows", "grid"] },
+  title: nameArg,
+  header: { type: "boolean", description: "true: the first row is a bold heading" },
+};
+
 const UNITS = "All coordinates and lengths are millimetres; x grows right, y grows up; angles are degrees, counter-clockwise.";
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -301,6 +309,28 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         notes: { type: "boolean", description: "true: also add a callout for every named layer and a dimension for every thick one. A layer's note is what its callout says; {thickness} in it becomes the thickness." },
       },
       ["at"],
+    ),
+  },
+  {
+    name: "add_table",
+    description:
+      "Add text in columns: a spec block (labels on the left, values on the right), numbered notes, or with lines grid a table such as a sheet index or schedule. Long text wraps in its column and the rows are placed for you, so never build these from single texts. at: the top left corner. rows: each a list of cells. widths: of the columns in mm. size: letter height in mm. Change it later with edit_table.",
+    inputSchema: obj({ rows: { type: "array", minItems: 1, maxItems: 500, items: { type: "array", items: { type: "string" } } }, at: point, name: nameArg, ...TABLE_LOOK }, ["rows", "at"]),
+  },
+  {
+    name: "edit_table",
+    description:
+      "Change a table made by add_table; it is laid out again in its place. name: its name. With only the name it returns its rows. set: new text for single cells, row and column counted from 0. add: rows, each with cells and before (a row number; left out: at the end). remove: row numbers. rows: all new rows instead.",
+    inputSchema: obj(
+      {
+        name: nameArg,
+        set: { type: "array", minItems: 1, items: obj({ row: { type: "integer", minimum: 0 }, column: { type: "integer", minimum: 0 }, text: { type: "string" } }, ["row", "column", "text"]) },
+        add: { type: "array", minItems: 1, items: obj({ cells: { type: "array", items: { type: "string" } }, before: { type: "integer", minimum: 0 } }, ["cells"]) },
+        remove: { type: "array", minItems: 1, items: { type: "integer", minimum: 0 } },
+        rows: { type: "array", minItems: 1, items: { type: "array", items: { type: "string" } } },
+        ...TABLE_LOOK,
+      },
+      ["name"],
     ),
   },
   {

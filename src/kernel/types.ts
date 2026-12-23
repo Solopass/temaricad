@@ -33,6 +33,8 @@ export interface StyleRef {
   startEnding?: LineEnding;
   /** Cap at the end of an open path. */
   endEnding?: LineEnding;
+  /** Bold letters, for text. */
+  bold?: true;
   /** Length of the caps in paper mm (3.2 when missing). */
   endingSize?: number;
 }
@@ -345,6 +347,24 @@ export interface Callout {
   on?: PartAnchor;
 }
 
+/** A table or spec block, drawn as a group of texts and lines. Sizes are paper mm. */
+export interface TableSpec {
+  /** Top to bottom; each cell may hold line breaks. */
+  rows: string[][];
+  /** Text height. */
+  height: number;
+  /** Column widths. Missing or 0: as wide as the longest words, unwrapped. */
+  widths?: number[];
+  align?: ("left" | "center" | "right")[];
+  /** none: a spec block; rows: a line under every row; grid: all lines. */
+  lines: "none" | "rows" | "grid";
+  title?: string;
+  /** The first row is a heading in bold. */
+  header?: true;
+  /** Extra space between rows. */
+  gap?: number;
+}
+
 export interface TextEntity extends EntityBase {
   kind: "text";
   /** Baseline anchor point. */
@@ -358,6 +378,8 @@ export interface TextEntity extends EntityBase {
   /** Makes this an associative room tag; `text` is then generated, not typed. */
   room?: RoomTag;
   callout?: Callout;
+  /** On the first text of a table: what the table is made from, where its top left corner is seen from this text, and how many shapes it has. */
+  table?: TableSpec & { corner: Vec2; shapes: number };
 }
 
 export type Entity =

@@ -20,7 +20,7 @@ export type Mark =
   | { t: "stroke"; pts: Vec2[]; closed: boolean; /** paper mm */ pen: number; color: string; /** paper mm */ dash?: number[] }
   | { t: "fill"; rings: Vec2[][]; color: string; /** a material or fade; `color` is what stands in for it */ paint?: Paint }
   | { t: "dot"; p: Vec2; /** paper mm */ r: number; color: string }
-  | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; /** letter stretch along the baseline, default 1 */ widthFactor?: number; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
+  | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; /** letter stretch along the baseline, default 1 */ widthFactor?: number; bold?: true; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
 
 /** Dash patterns in paper mm (the canvas uses screen-pixel versions). */
 export const PLOT_DASHES: Record<string, number[]> = {
@@ -63,7 +63,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, ctx))) fillMarks(v, ctx, k, ink, marks);
     if (e.kind === "symbol") {
       symbolFills(e, ctx, k, ink, marks);
-      for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), color: t.style?.color || ink });
+      for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), ...(t.style?.bold ? { bold: true as const } : {}), color: t.style?.color || ink });
       for (const t of symbolTexts(e, ctx)) {
         const line = calloutLine(t, k);
         if (line) lineMarks(line, ctx, layer, tol, t.style?.color || ink, marks);
@@ -81,7 +81,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (e.kind === "text") {
       const line = calloutLine(e, k);
       if (line) lineMarks(line, ctx, layer, tol, ink, marks);
-      marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), color: ink });
+      marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), ...(e.style?.bold ? { bold: true as const } : {}), color: ink });
       continue;
     }
     lineMarks(e, ctx, layer, tol, ink, marks);

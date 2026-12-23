@@ -1,6 +1,7 @@
 // Agent tools that run the `tcad` commands (src/api/commands) on the open drawing.
 // The adapter adds what those commands leave out: the agent's undo label, its stricter
 // limits (checked by each tool first), and one undo step for a whole call, or no change.
+import { tableOf } from "../state/tables";
 import { execute } from "../api/commands";
 import { plotExtent } from "../api/commands/files";
 import { NEVER_SAVED, UNDO_LIMIT, type SessionLike } from "../api/session";
@@ -251,6 +252,40 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
   },
 
+  add_table(a) {
+    onlyKeys(a, ["rows", "at", "name", "widths", "size", "lines", "title", "header"], "add_table");
+    const { doc } = store();
+    const at = pointArg(a, "at")!;
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    const k = layer.scale || 1;
+    let n = 1;
+    while (idsFor(`table-${n}`)[0] !== `table-${n}`) n++;
+    const name = nameTag(a).tags?.[0] ?? `table-${n}`;
+    const { name: _n, at: _at, size, widths, ...rest } = a;
+    // The model works in the drawing's own mm; tables are kept in paper mm.
+    const r = oneStep("table", (run) => run("draw.table", { ...rest, at, layer: layer.id, tags: [name], ...paperSizes(size, widths, k) })) as { width: number; height: number };
+    return { name, width: round(r.width), height: round(r.height), bbox: { minX: round(at.x), minY: round(at.y - r.height), maxX: round(at.x + r.width), maxY: round(at.y) } };
+  },
+
+  edit_table(a) {
+    onlyKeys(a, ["name", "set", "add", "remove", "rows", "widths", "size", "lines", "title", "header"], "edit_table");
+    if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a table");
+    const { doc } = store();
+    const hit = doc.entities.find((e) => idsFor(a.name as string).includes(e.id) && tableOf(doc, e));
+    if (!hit) return fail(`There is no table called '${a.name}'.`);
+    const k = doc.layers.find((l) => l.id === hit.layerId)?.scale || 1;
+    const { name, size, widths, ...rest } = a;
+    if (Object.keys(a).length > 1) {
+      const r = oneStep("table", (run) => run("table.edit", { ...rest, id: hit.id, ...paperSizes(size, widths, k) })) as { rows: number; width: number; height: number };
+      return { name, rows: r.rows, width: round(r.width), height: round(r.height) };
+    }
+    const r = execute(agentSession, "table.info", { id: hit.id });
+    if (!r.ok) return fail(r.error.message);
+    const { group: _g, at: _at, height, widths: w, ...info } = r.data as { group: string; at: number[]; height: number; widths?: number[] };
+    return { name, ...info, size: round(height * k), ...(w ? { widths: w.map((v) => round(v * k)) } : {}) };
+  },
+
   add_callouts(a) {
     onlyKeys(a, ["callouts"], "add_callouts");
     const made = asOneStep(a, "callouts", 30, "callouts", (c, run) => {
@@ -369,6 +404,12 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
     ...(r.origin ? { frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) } } : {}),
     note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.`,
   };
+}
+
+/** Sizes of a table from drawing mm to paper mm. */
+function paperSizes(size: unknown, widths: unknown, k: number) {
+  if (size !== undefined && !(typeof size === "number" && size > 0)) fail("'size' must be a letter height in mm");
+  return { ...(size === undefined ? {} : { height: (size as number) / k }), ...(widths === undefined ? {} : { widths: Array.isArray(widths) ? widths.map((w) => (typeof w === "number" ? w / k : w)) : widths }) };
 }
 
 /** A shape of the 3D view that goes by this name. */

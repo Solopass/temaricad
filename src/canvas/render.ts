@@ -451,7 +451,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   const s = worldToScreen(dc.cam, e.position);
   if (px < 2) {
     // Too small to read: a grey bar the size of the text keeps its place visible.
-    const w = textWidth(e.text, e.height * (layer?.scale ?? 1)) * (e.widthFactor ?? 1) * dc.cam.zoom;
+    const w = textWidth(e.text, e.height * (layer?.scale ?? 1), e.style?.bold) * (e.widthFactor ?? 1) * dc.cam.zoom;
     ctx.save();
     ctx.translate(s.x, s.y);
     ctx.rotate(-e.rotation);
@@ -464,7 +464,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   ctx.translate(s.x, s.y);
   ctx.rotate(-e.rotation);
   if (e.widthFactor) ctx.scale(e.widthFactor, 1);
-  ctx.font = `${px}px ${TEXT_FONT}`;
+  ctx.font = `${e.style?.bold ? "bold " : ""}${px}px ${TEXT_FONT}`;
   ctx.textAlign = e.align;
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = color || e.style?.color || layer?.color || dc.theme.ink;
