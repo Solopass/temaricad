@@ -143,7 +143,7 @@ export function symbolTexts(
 /** Corners of a text entity's box in model space. */
 export function textCorners(e: Extract<Entity, { kind: "text" }>, ctx?: PrimContext): Vec2[] {
   const k = ctx?.layerScale?.(e.layerId) ?? 1;
-  return textBoxCorners(e.position, e.text, e.height * k, e.rotation, e.align, e.widthFactor, e.style?.bold);
+  return textBoxCorners(e.position, e.text, e.height * k, e.rotation, e.align, e.widthFactor, e.style);
 }
 
 /** True when an ellipse entity is a closed full ellipse (not a partial arc or an opened 360° arc). */

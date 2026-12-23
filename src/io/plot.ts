@@ -7,6 +7,7 @@ import type { CadDocument, Entity, Layer, Id } from "../kernel/types";
 import { drawnWith, type PrimContext, flattenPrim, paintSymbol, primsOf, symbolTexts, entityBBox, unionBox } from "../kernel/prims";
 import { calloutLine } from "../kernel/callout";
 import { type Cover, hasOutline, isCover, isPicture, placedCover } from "../kernel/cover";
+import { type TextLook, lookOf } from "../kernel/fonts";
 import { pictureBox, pictureRings } from "../kernel/picture";
 import { endingKind, endingOutline, endingSize, pathEnds } from "../kernel/endings";
 import { dimStyleOf, dimGeometry } from "../kernel/dimensions";
@@ -22,7 +23,7 @@ export type Mark =
   | { t: "fill"; rings: Vec2[][]; color: string; /** a material or fade; `color` is what stands in for it */ paint?: Paint; /** blank paper: this colour even when all plots black */ blank?: true }
   | { t: "image"; /** PNG or JPEG data URL */ href: string; /** its lower left, lower right and upper left corners */ at: [Vec2, Vec2, Vec2]; /** the part that shows */ rings: Vec2[][]; opacity: number }
   | { t: "dot"; p: Vec2; /** paper mm */ r: number; color: string }
-  | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; /** letter stretch along the baseline, default 1 */ widthFactor?: number; bold?: true; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
+  | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; /** letter stretch along the baseline, default 1 */ widthFactor?: number; look?: TextLook; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
 
 /** Dash patterns in paper mm (the canvas uses screen-pixel versions). */
 export const PLOT_DASHES: Record<string, number[]> = {
@@ -76,7 +77,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
         },
         (prims, as) => lineMarks(as, ctx, layer, tol, as.style?.color || ink, marks, prims),
       );
-      for (const t of symbolTexts(e, inBlocks)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), ...(t.style?.bold ? { bold: true as const } : {}), color: t.style?.color || ink });
+      for (const t of symbolTexts(e, inBlocks)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), ...lookOf(t.style), color: t.style?.color || ink });
       for (const t of symbolTexts(e, inBlocks)) {
         const line = calloutLine(t, k);
         if (line) lineMarks(line, ctx, layer, tol, t.style?.color || ink, marks);
@@ -94,7 +95,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (e.kind === "text") {
       const line = calloutLine(e, k);
       if (line) lineMarks(line, ctx, layer, tol, ink, marks);
-      marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), ...(e.style?.bold ? { bold: true as const } : {}), color: ink });
+      marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), ...lookOf(e.style), color: ink });
       continue;
     }
     if (isCover(e)) coverMarks(e, marks, doc.pictures, ink);
@@ -135,7 +136,7 @@ function lineMarks(e: Entity, ctx: PrimContext, layer: Layer | undefined, tol: n
   for (const end of pathEnds(e)) {
     const kind = endingKind(e, end.at);
     if (!kind) continue;
-    const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k);
+    const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k, e.style?.slimEnding);
     if (shape.fill) marks.push({ t: "fill", rings: [shape.pts], color: ink });
     else marks.push({ t: "stroke", pts: shape.pts, closed: false, pen, color: ink });
   }

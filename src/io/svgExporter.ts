@@ -2,6 +2,7 @@
 import type { BBox } from "../kernel/types";
 import { imageSize } from "../kernel/underlay";
 import { SvgPaints, digits } from "./svgPaint";
+import { faceOf } from "../kernel/fonts";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import type { DisplayList, Mark } from "./plot";
 import { PEN_BY_COLOR } from "./plot";
@@ -110,16 +111,18 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
         const deg = (-m.angle * 180) / Math.PI;
         const lines = textLines(m.str);
         const step = LINE_HEIGHT * m.height;
+        const face = faceOf(m.look?.font);
+        const family = m.look?.font ? face.family.replace(/"/g, "'") : "Helvetica, Arial, sans-serif";
         const start = body.length;
         lines.forEach((line, i) => {
           const px = m.pos.x + Math.sin(m.angle) * step * i;
           const py = m.pos.y - Math.cos(m.angle) * step * i;
           // Stretched text is drawn at the origin of its own scaled frame.
-          const wf = m.widthFactor ?? 1;
+          const wf = (m.widthFactor ?? 1) * face.squeeze;
           const at = wf === 1 ? `x="${f(X(px))}" y="${f(Y(py))}"` : `x="0" y="0"`;
           const turn = wf === 1 ? `rotate(${f(deg)} ${f(X(px))} ${f(Y(py))})` : `translate(${f(X(px))} ${f(Y(py))}) rotate(${f(deg)}) scale(${f(wf)} 1)`;
           body.push(
-            `<text ${at} font-family="Helvetica, Arial, sans-serif"${m.bold ? ' font-weight="bold"' : ""} font-size="${f(m.height / s)}"${/^ |  | $/.test(line) ? ' xml:space="preserve"' : ""} text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="${turn}">${esc(line)}</text>`,
+            `<text ${at} font-family="${family}"${m.look?.bold ? ' font-weight="bold"' : ""}${m.look?.italic ? ' font-style="italic"' : ""} font-size="${f((m.height * face.grow) / s)}"${/^ |  | $/.test(line) ? ' xml:space="preserve"' : ""} text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="${turn}">${esc(line)}</text>`,
           );
         });
         if (m.clip) body.splice(start, body.length - start, `<g clip-path="url(#${clipId(m.clip)})">`, ...body.slice(start), "</g>");
