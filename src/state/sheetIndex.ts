@@ -20,7 +20,7 @@ export function boxOf(doc: CadDocument, ctx: PrimContext | undefined, ids: strin
 }
 
 /** The drawing after a step that only adds and removes shapes and sets its properties. */
-const after = (doc: CadDocument, patch: Patch): CadDocument =>
+export const after = (doc: CadDocument, patch: Patch): CadDocument =>
   patch.ops.reduce((d, op): CadDocument => {
     if (op.op === "add") return { ...d, entities: [...d.entities.slice(0, op.index), op.entity, ...d.entities.slice(op.index)] };
     if (op.op === "remove") return { ...d, entities: d.entities.filter((e) => e.id !== op.entity.id) };
