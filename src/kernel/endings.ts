@@ -66,6 +66,9 @@ export function endingKind(e: Entity, at: "start" | "end"): LineEnding | undefin
   return at === "start" ? e.style?.startEnding : e.style?.endEnding;
 }
 
+/** Length of the caps of a line, paper mm. */
+export const endingSize = (e: Entity): number => e.style?.endingSize ?? 3.2;
+
 /** Polygon for a filled cap (arrow or dot). Open arrows and ticks are two-point strokes; those return a polyline of 2. */
 export function endingOutline(tip: Vec2, dir: Vec2, kind: LineEnding, size: number): { fill: boolean; pts: Vec2[] } {
   const d = normalize(dir);

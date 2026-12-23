@@ -409,7 +409,7 @@ export function entityTouchesBox(e: Entity, box: BBox, index: EntityIndex): bool
     // The box sits wholly inside the text's box.
     return inPolygon({ x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }, tc);
   };
-  if (e.kind === "text") return textTouches(e);
+  if (e.kind === "text" && textTouches(e)) return true;
   for (const prim of primsOf(e, index.ctx)) {
     if (prim.t !== "xline" && inside(flattenPrim(prim).pts[0])) return true;
     for (const edge of edges) if (intersectPrims(prim, edge).length) return true;
@@ -449,8 +449,9 @@ export function entitiesInPolygon(poly: Vec2[], index: EntityIndex, ok: (e: Enti
   return index.spatial.searchInside(box).filter((id) => {
     const e = index.get(id);
     if (!e || !ok(e)) return false;
-    if (e.kind === "text") return boxInside(textCorners(e, index.ctx));
     const prims = primsOf(e, index.ctx);
+    if (e.kind === "text" && !boxInside(textCorners(e, index.ctx))) return false;
+    if (e.kind === "text" && !prims.length) return true;
     const texts = e.kind === "symbol" ? symbolTexts(e, index.ctx).filter((t) => t.text) : [];
     if (!prims.length && !texts.length) return false;
     const primsOk = prims.every(

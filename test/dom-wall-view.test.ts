@@ -53,7 +53,15 @@ test("a ready wall is drawn, opened again, and changed in one undo step each", a
 
   m = await mount();
   expect(m.el.textContent).toContain("Change 3D Wall");
+  // It came with callouts and dimensions; the window doesn't add them again.
+  expect(S().doc.entities.filter((e) => e.kind === "text").length).toBe(8);
+  expect(m.get<HTMLInputElement>("Callouts and dimensions").checked).toBe(false);
   await m.pick("insulation");
+  await act(async () => {
+    const note = m.get<HTMLTextAreaElement>("Callout");
+    note.value = "{thickness} ROCKWOOL";
+    note.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
   await typed(m, "Thickness", "4");
   await typed(m, "Right", "9");
   await m.pick("metal studs");
@@ -62,6 +70,8 @@ test("a ready wall is drawn, opened again, and changed in one undo step each", a
   await m.press("OK");
   await m.done();
   expect(S().undoStack.length).toBe(2);
+  expect(S().doc.entities.filter((e) => e.kind === "text").length).toBe(8);
+  expect(S().doc.entities.some((e) => e.kind === "text" && e.text === '4.0000" ROCKWOOL')).toBe(true);
   const w = made();
   expect(w.layers.find((l: any) => l.name === "insulation")).toMatchObject({ thickness: 101.6, cut: { right: 228.6 } });
   expect(w.layers.at(-1)).toMatchObject({ kind: "sheet", name: "board" });

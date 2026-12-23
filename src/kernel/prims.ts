@@ -1,6 +1,7 @@
 // Every entity is broken into a few geometric primitives. Intersections,
 // snapping, hit-testing and bounding boxes all work on primitives, so new
 // entity kinds only need a toPrims() case.
+import { calloutPath, mapCallout } from "./callout";
 import type { BBox, Entity, Id, SymbolDef, WallOpening } from "./types";
 import { type Transform2D, apply, applyDir, multiply, rotation, scaling, translation } from "./transform";
 import { textBoxCorners } from "./textMetrics";
@@ -122,7 +123,7 @@ export function symbolTexts(
     }
     const color = c.style?.color || inheritedColor;
     const style = color ? { ...c.style, color } : c.style;
-    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)) });
+    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)), ...mapCallout(c, (p) => apply(T, p)) });
   }
   return out;
 }
@@ -407,7 +408,7 @@ export function entityBBox(e: Entity, ctx?: PrimContext): BBox | null {
   let out: BBox | null = null;
   if (e.kind === "text") {
     const b = emptyBox();
-    for (const p of textCorners(e, ctx)) grow(b, p);
+    for (const p of [...textCorners(e, ctx), ...calloutPath(e, ctx?.layerScale?.(e.layerId) ?? 1)]) grow(b, p);
     return e.text ? b : null;
   }
   if (e.kind === "dimension") {
@@ -453,7 +454,7 @@ export function entityBBox(e: Entity, ctx?: PrimContext): BBox | null {
     for (const t of symbolTexts(e, ctx)) {
       if (!t.text) continue;
       const b = emptyBox();
-      for (const p of textCorners(t, ctx)) grow(b, p);
+      for (const p of [...textCorners(t, ctx), ...calloutPath(t, ctx?.layerScale?.(t.layerId) ?? 1)]) grow(b, p);
       out = out ? unionBox(out, b) : b;
     }
   }
@@ -781,8 +782,8 @@ const boxSize = (b: BBox) => Math.max(b.maxX - b.minX, b.maxY - b.minY, 1e-9);
 export function toPrims(e: Entity, ctx?: PrimContext, depth = 0): Prim[] {
   switch (e.kind) {
     case "text":
-      // No geometry to snap to or cut; picked by its box (see EntityIndex.distanceTo).
-      return [];
+      // The letters are no geometry to snap to or cut; they are picked by their box (see EntityIndex.distanceTo).
+      return depth ? [] : polySegs(calloutPath(e, ctx?.layerScale?.(e.layerId) ?? 1), false);
     case "line":
       return [{ t: "seg", a: e.a, b: e.b }];
     case "polyline": {

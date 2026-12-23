@@ -119,7 +119,7 @@ const SOLIDS_VIEW = {
 };
 
 const CUT = obj({ top: num, bottom: num, left: num, right: num }, []);
-const PART: [string, unknown][] = [NAME, ["material", { type: "string", enum: MATERIAL_IDS }], COLOR, ["within", { type: "boolean", description: "inside the depth of the layer before it" }], ["cut", CUT]];
+const PART: [string, unknown][] = [["note", nameArg], NAME, ["material", { type: "string", enum: MATERIAL_IDS }], COLOR, ["within", { type: "boolean", description: "inside the depth of the layer before it" }], ["cut", CUT]];
 const THICK: [string, unknown] = ["thickness", positive];
 const RUNS: [string, unknown] = ["runs", { type: "string", enum: ["up", "across"] }];
 const WALL_LAYERS = [
@@ -298,9 +298,22 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         height: positive,
         view: SOLIDS_VIEW,
         scale: { ...positive, description: "Size of the picture, 0.5 = half. Default 1." },
+        notes: { type: "boolean", description: "true: also add a callout for every named layer and a dimension for every thick one. A layer's note is what its callout says; {thickness} in it becomes the thickness." },
       },
       ["at"],
     ),
+  },
+  {
+    name: "add_callouts",
+    description:
+      "Add texts with an arrow. To point at a part of a 3D view or a layer of a 3D wall give view (its name) and part (the part's name): the app finds the spot, puts the text beside the view, and the arrow stays on the part when the view changes. For anything else give tip, where the arrow points, and at, where the text starts. Use \\n for a new line.",
+    inputSchema: obj({ callouts: { type: "array", minItems: 1, maxItems: 30, items: obj({ text: nameArg, view: nameArg, part: nameArg, tip: point, at: point }, ["text"]) } }, ["callouts"]),
+  },
+  {
+    name: "add_view_dimensions",
+    description:
+      "Add dimensions to a 3D view or 3D wall that lie along its slanted edges and show the real size. view: its name. For each: measure thickness (front to back), width or height; part: the name of the piece or layer, left out for the whole view; to: a second part, to measure from the first through this one. For flat drawings use add_dimensions.",
+    inputSchema: obj({ view: nameArg, dimensions: { type: "array", minItems: 1, maxItems: 30, items: obj({ measure: { type: "string", enum: ["thickness", "width", "height"] }, part: nameArg, to: nameArg, side: { type: "string", enum: ["left", "right", "top", "bottom"] } }, ["measure"]) } }, ["view", "dimensions"]),
   },
   {
     name: "edit_wall_view",

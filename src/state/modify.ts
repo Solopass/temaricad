@@ -1,6 +1,7 @@
 // Modify commands that a 2D CAD user reaches for: move and copy by a base
 // point, mirror across a line, stretch by a crossing window, join, and
 // select similar. Geometry in, patches out, so the tools and the tests share it.
+import { mapCallout } from "../kernel/callout";
 import type { BBox, Entity, WallEntity } from "../kernel/types";
 import { mirrorAcross, translateEntity, transformEntity } from "../kernel/edit";
 import { translation, type Transform2D } from "../kernel/transform";
@@ -128,8 +129,17 @@ function stretchOne(e: Entity, box: BBox, delta: Vec2): StretchResult | null {
     case "circle":
     case "arc":
     case "ellipse":
-    case "text":
-      return whole(e.kind === "text" ? e.position : e.center);
+      return whole(e.center);
+    case "text": {
+      if (!e.callout) return whole(e.position);
+      // The words and the arrow stretch apart, like the ends of a line.
+      const move = (p: Vec2) => (inside(p, box) ? add(p, delta) : p);
+      const after = { ...e, position: move(e.position), ...mapCallout(e, move) };
+      const still = [e.position, ...e.callout.points].filter((p) => !inside(p, box)).length;
+      if (still === 1 + e.callout.points.length) return null;
+      if (!still) return whole(e.position);
+      return { after, ...(inside(e.callout.points[0], box) ? { grip: { handle: "tip", to: after.callout!.points[0] } } : {}) };
+    }
     case "rect":
       return whole(e.center);
     case "symbol":

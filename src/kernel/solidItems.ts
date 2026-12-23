@@ -1,7 +1,7 @@
 // The pieces of a 3D view as people and agents write them down (sizes, colours, repeats), and the
 // picture made from them. A view keeps this description, so it can be opened again and changed.
 import { MAX_PERSPECTIVE, PERSPECTIVE_VIEWS, SOLID_VIEWS, VIEW_NAMES, type SolidView, type ViewSpec } from "./solidViews";
-import { cameraFor } from "./camera3d";
+import { type Box3, type Camera, cameraFor } from "./camera3d";
 import { MATERIAL_IDS, materialById } from "./materials";
 import { type PathPoint, flattenOutline, pathOutline } from "./outline";
 import { ringArea } from "./regionOps";
@@ -226,6 +226,24 @@ export interface RecipePicture extends SolidPicture {
   /** Where the point (0, 0, 0) lands. Missing when it is behind the viewer. */
   origin: Vec2 | null;
 }
+
+/** The camera a view is drawn with, and the box around each named piece. */
+export function viewSpace(recipe: SolidsRecipe): { cam: Camera; all: Box3; parts: Map<string, Box3> } {
+  const sweeps = recipe.solids.map(repeated);
+  const parts = new Map<string, Box3>();
+  recipe.solids.forEach((s, i) => {
+    if (!s.name) return;
+    const [box, old] = [solidsBox(sweeps[i]), parts.get(s.name)];
+    parts.set(s.name, old ? joinBoxes(old, box) : box);
+  });
+  const all = solidsBox(sweeps.flat());
+  return { cam: cameraFor(recipe.view, all), all, parts };
+}
+
+export const joinBoxes = (a: Box3, b: Box3): Box3 => ({
+  min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
+  max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
+});
 
 /** Work out the picture. Lengths are mm; the caller places it on the drawing. */
 export function pictureOf(recipe: SolidsRecipe): RecipePicture {

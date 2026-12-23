@@ -24,6 +24,8 @@ const PHRASES: Record<string, (a: A) => string> = {
   arrange: (a) => `lining up ${many(a.items, "object")}`,
   edit_solids: () => "changing a 3D view",
   draw_wall_view: () => "drawing a 3D wall",
+  add_callouts: (a) => `adding ${many(a.callouts, "callout")}`,
+  add_view_dimensions: (a) => `adding ${many(a.dimensions, "dimension")} to a 3D view`,
   edit_wall_view: () => "changing a 3D wall",
   draw_solids: (a) => `drawing a 3D view of ${many(a.solids, "piece")}`,
   set_style: (a) => `styling ${many(idsIn(a.changes), "object")}`,

@@ -33,6 +33,7 @@ export function applyMatch(src: Entity, target: Entity, flags: MatchFlags): Enti
   if (flags.dash) take("dash");
   if (flags.endings) {
     take("startEnding");
+    take("endingSize");
     take("endEnding");
   }
   if (flags.fill) {

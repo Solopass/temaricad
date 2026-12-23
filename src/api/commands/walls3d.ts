@@ -8,12 +8,14 @@ import { savedWalls, wallByName } from "../../state/savedWalls";
 import type { FoundView } from "../../state/solidViews";
 import { CommandError, editableEntities, layerByRef, lengthArg, register } from "../registry";
 import type { SessionLike } from "../session";
+import { notesLook } from "./viewNotes";
+import { wallNotes } from "../../state/viewNotes";
 import { EDGE, ID, VIEW, drawView, edgeArg, reading, redrawView, viewArg } from "./solids";
 
 const LAYERS =
   "Outside to inside. Every layer takes kind, thickness, name, material (" +
   MATERIAL_IDS.join(", ") +
-  "), color (#rrggbb), and cut {top, bottom, left, right}: how far it stops short of the wall's edges (they step back by themselves when left out; below zero sticks out). within: true puts it in the depth of the layer before it, like girts in insulation (thickness may then be left out). Kinds: " +
+  "), color (#rrggbb), note (what its callout says, \\n for a new line, {thickness} for its thickness; the name when left out), and cut {top, bottom, left, right}: how far it stops short of the wall's edges (they step back by themselves when left out; below zero sticks out). within: true puts it in the depth of the layer before it, like girts in insulation (thickness may then be left out). Kinds: " +
   "sheet {edge: straight or wavy}: boards, insulation, membranes; " +
   "panels {w, h, joint, face, lip, screws}: panels with joints (w and h left out: they share the wall evenly; face: thickness of the sheet itself when its edges are folded back by lip; screws: distance between them); " +
   "ribs {pitch, runs: across or up}: ribbed metal; " +
@@ -30,7 +32,7 @@ const summary = (wall: WallBuild, view: Parameters<typeof sideOf>[0]) => {
 
 const draw = (s: SessionLike, wall: WallBuild, a: Record<string, unknown>) => {
   const view = reading("view", () => readView(a.view ?? { ...PERSPECTIVE_VIEWS["perspective-right"] }));
-  return { wall: summary(wall, view), ...drawView(s, a, "3D Wall", () => reading("layers", () => ({ ...wallRecipe(wall, view), ...edgeArg(a) }))) };
+  return { wall: summary(wall, view), ...drawView(s, a, "3D Wall", () => reading("layers", () => ({ ...wallRecipe(wall, view), ...edgeArg(a) })), a.notes === true ? (shapes, group, recipe, m) => wallNotes(shapes, group, recipe, m, notesLook(s, a.notesLayer ?? a.layer, a.textHeight), { callouts: true, dims: true }) : undefined) };
 };
 
 register({
@@ -50,6 +52,9 @@ register({
       layers: { type: "array", minItems: 1, items: { type: "object" }, description: LAYERS },
       step: { description: "How much further back each layer starts than the one behind it." },
       view: { ...VIEW, description: VIEW.description.replace("iso-right (default)", "iso-right").replace("perspective-right:", "perspective-right (default):") },
+      notes: { type: "boolean", description: "Add a callout for every named layer and a dimension for every layer of an inch or more. They follow the wall when it changes. More with wall3d.notes, draw.callout and draw.dim3d." },
+      notesLayer: { type: "string", description: "Layer id or name for the callouts and dimensions." },
+      textHeight: { type: "number", exclusiveMinimum: 0, description: "Height of the callouts, paper mm. Default 3." },
       edgeColor: EDGE,
       group: { type: "string", description: "Id for the group (generated when omitted)." },
       layer: { type: "string", description: "Layer id or name (the active layer when omitted), for layers of the wall that don't name their own." },

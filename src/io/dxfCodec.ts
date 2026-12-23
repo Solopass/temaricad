@@ -15,7 +15,8 @@ import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf } from "../kernel/prims";
 import { STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textShiftFor } from "../kernel/dimensions";
 import { type DimVars, dimLookFrom, headerDimVars, overrideDimVars, styleDimVars } from "./dxfDimStyle";
-import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
+import { calloutLine } from "../kernel/callout";
+import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { outlineOf, patternById } from "../kernel/hatch";
 import { FILL_FIELDS, cleanFill, paintOf } from "../kernel/materials";
 import { wallLayerFills } from "../kernel/wallSolver";
@@ -380,7 +381,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     for (const end of pathEnds(e)) {
       const kind = endingKind(e, end.at);
       if (!kind) continue;
-      const shape = endingOutline(end.tip, end.dir, kind, 3.2 * k);
+      const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k);
       polyline(e, layer, shape.pts, !!shape.fill, undefined, () => {
         g(1001, "TEMARICAD");
         g(1000, "role=ending");
@@ -563,6 +564,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       case "text": {
         // Symbol text renders at its placement's layer scale; the block records that scale so import can undo it.
         const s = inBlock ? blockScale : layerScale(e.layerId);
+        const arrow = calloutLine(e, s);
+        if (arrow) emit(arrow, layer);
         return text(e, layer, e.position, e.text, e.height * s, e.rotation, e.align, inBlock && s !== 1 ? [`textScale=${fmt(s)}`] : [], e.widthFactor);
       }
       case "symbol": {
@@ -581,6 +584,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
         return;
       }
       case "dimension": {
+        // Other programs would work the size out again from the slanted lines, so they get the picture.
+        if (e.slant) return picture(e, layer);
         const name = ensureDim(e);
         const geo = dimGeometry(e, layerScale(e.layerId), style, doc.units);
         g(0, "DIMENSION");

@@ -1,4 +1,5 @@
 // Arrange menu commands on the current selection. Each is one undo step.
+import { relink } from "./viewNotes";
 import type { Entity, Id } from "../kernel/types";
 import type { Transform2D } from "../kernel/transform";
 import { translation } from "../kernel/transform";
@@ -44,6 +45,7 @@ export function copyEntities(ents: Entity[], T: Transform2D, idFn: () => Id = ne
     if (!n) groups.set(g, (n = idFn()));
     return n;
   };
+  for (const e of ents) e.groups?.forEach(groupOf);
   return ents.map((e) => {
     const c = transformEntity(e, T);
     const chain = c.kind === "dimension" ? c.groupId : undefined;
@@ -54,6 +56,8 @@ export function copyEntities(ents: Entity[], T: Transform2D, idFn: () => Id = ne
     if (rest.kind === "dimension") delete rest.groupId;
     const nested = e.groups?.map(groupOf);
     const chainId = chain ? groupOf(chain) : undefined;
+    // A callout or 3D dimension follows the copy of its view when that is copied too.
+    relink(rest, (view) => groups.get(view));
     const base = { ...rest, id: map.get(e.id)!, ...(nested?.length ? { groups: nested } : {}), ...(chainId ? { groupId: chainId } : {}) } as Entity;
     if (base.kind === "dimension") {
       return { ...base, refs: base.refs.map((r) => (r && map.has(r.entityId) ? { ...r, entityId: map.get(r.entityId)! } : null)) };

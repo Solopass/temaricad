@@ -33,6 +33,8 @@ export interface StyleRef {
   startEnding?: LineEnding;
   /** Cap at the end of an open path. */
   endEnding?: LineEnding;
+  /** Length of the caps in paper mm (3.2 when missing). */
+  endingSize?: number;
 }
 
 interface EntityBase {
@@ -257,6 +259,23 @@ export interface DimLook {
   number: DimNumber;
 }
 
+export type SolidDimSide = "left" | "right" | "top" | "bottom";
+
+/** A size in a 3D view. */
+export interface SolidDim {
+  /** Group id of the view. */
+  view: Id;
+  /** x: width, y: depth (the thickness of a wall layer), z: height. */
+  along: "x" | "y" | "z";
+  /** Names of the first and last piece it spans. Missing: the whole view. */
+  from?: string;
+  to?: string;
+  /** Where the dimension line stands. */
+  side: SolidDimSide;
+  /** How far it stands off everything in the view, mm in the view's own size. */
+  off: number;
+}
+
 export interface DimensionEntity extends EntityBase {
   kind: "dimension";
   dimType: DimensionType;
@@ -270,6 +289,12 @@ export interface DimensionEntity extends EntityBase {
   textShift?: Vec2;
   /** Set on dimensions from other programs' files; used instead of the drawing's dimension style. */
   look?: DimLook;
+  /** Ends of the dimension line when its extension lines run at a slant, as in a 3D view. */
+  slant?: [Vec2, Vec2];
+  /** The size to show, mm, when the measured points stand for something of another size. */
+  real?: number;
+  /** What it measures in a 3D view. The points, slant and real size follow from it. */
+  solid?: SolidDim;
   /** Chain/baseline group id. */
   groupId?: Id;
 }
@@ -301,6 +326,25 @@ export interface RoomTag {
 }
 
 /** A line of text. `height` is the em size in paper mm (× layer scale in the model). */
+/** The part of a 3D view a callout points at. */
+export interface PartAnchor {
+  /** Group id of the view. */
+  view: Id;
+  /** Name of the piece or layer. */
+  part: string;
+  /** Where in the box around what shows of the part, from 0 to 1. */
+  at: [number, number];
+  /** The words come from the wall layer's note too, until someone types others. */
+  auto?: true;
+}
+
+/** An arrow from a text. */
+export interface Callout {
+  /** The tip of the arrow, then any corners of the line. It ends beside the text by itself. */
+  points: Vec2[];
+  on?: PartAnchor;
+}
+
 export interface TextEntity extends EntityBase {
   kind: "text";
   /** Baseline anchor point. */
@@ -313,6 +357,7 @@ export interface TextEntity extends EntityBase {
   widthFactor?: number;
   /** Makes this an associative room tag; `text` is then generated, not typed. */
   room?: RoomTag;
+  callout?: Callout;
 }
 
 export type Entity =

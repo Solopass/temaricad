@@ -72,6 +72,7 @@ export function WallViewDialog({ view, onClose, onPieces }: { view: FoundView | 
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(savedWalls);
   const [from, setFrom] = useState("");
+  const [notes, setNotes] = useState(!view);
 
   const built = useMemo(() => {
     try {
@@ -113,7 +114,7 @@ export function WallViewDialog({ view, onClose, onPieces }: { view: FoundView | 
   };
   const ok = () => {
     const cam = viewportRef.current?.currentView();
-    if (applySolidView(view, built.recipe, { x: cam?.cx ?? 0, y: cam?.cy ?? 0 })) onClose();
+    if (applySolidView(view, built.recipe, { x: cam?.cx ?? 0, y: cam?.cy ?? 0 }, notes)) onClose();
   };
   const start = (id: string) => {
     const w = wallByName(id);
@@ -165,6 +166,10 @@ export function WallViewDialog({ view, onClose, onPieces }: { view: FoundView | 
               {length("step", wall.step ?? Math.min(wall.width, wall.height) / 14, (step) => tryWall({ ...wall, step }), "Step back")}
               <span>Total thickness {formatLength(wallThickness(wall), units)}</span>
             </div>
+            <label className="flex items-center gap-1">
+              <input type="checkbox" aria-label="Callouts and dimensions" checked={notes} onChange={(e) => setNotes(e.target.checked)} />
+              {view ? "Add the callouts and dimensions it doesn't have yet" : "Add callouts and dimensions"}
+            </label>
             <button className="mac-btn self-start" disabled={!!error} onClick={() => onPieces(built.recipe)}>
               Edit as Loose Pieces…
             </button>
@@ -264,6 +269,16 @@ export function WallViewDialog({ view, onClose, onPieces }: { view: FoundView | 
                   />
                   {part.kind !== "gap" && <input type="color" aria-label="Colour" value={colorOf(part)} onChange={(e) => change({ color: e.target.value })} />}
                 </div>
+                {part.kind !== "gap" && (
+                  <textarea
+                    className="mac-field h-[34px] resize-none"
+                    aria-label="Callout"
+                    title="What its callout says. {thickness} becomes the thickness of the layer."
+                    placeholder={part.name ? `Callout: ${part.name.toUpperCase()}` : "Callout (give the layer a name first)"}
+                    defaultValue={part.note ?? ""}
+                    onBlur={(e) => change({ note: e.target.value.trim() || undefined })}
+                  />
+                )}
                 {part.kind !== "gap" && <MaterialFields value={part} onChange={(f) => change({ ...f })} />}
                 {at > 0 && part.kind !== "gap" && (
                   <label className="flex items-center gap-1">
