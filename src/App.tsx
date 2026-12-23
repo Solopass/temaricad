@@ -15,6 +15,10 @@ import { CommandLine } from "./components/CommandLine";
 import { LayoutTabs } from "./components/LayoutTabs";
 import { ShortcutBar } from "./components/ShortcutBar";
 import { ContextMenu } from "./components/ContextMenu";
+import { SolidViewDialog } from "./components/SolidViewDialog";
+import { postNotice } from "./state/notices";
+import { selectedView } from "./state/solidViewEdit";
+import type { FoundView } from "./state/solidViews";
 import { AppDialogs } from "./components/AppDialogs";
 import { NoticeBanner } from "./components/NoticeBanner";
 import { WelcomeCard } from "./components/WelcomeCard";
@@ -61,6 +65,7 @@ export default function App() {
   const [open, setOpenState] = useState<PaletteState>(loadOpen);
   const [keysOpen, setKeysOpen] = useState(() => loadFlag(KEYS_OPEN));
   const [agentOpen, setAgentOpen] = useState(() => loadFlag(AGENT_OPEN));
+  const [solidView, setSolidView] = useState<{ view: FoundView | null } | null>(null);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
@@ -106,6 +111,11 @@ export default function App() {
       if (id === "window.shortcuts") updateKeys((v) => !v);
       if (id === "window.agent") updateAgent((v) => !v);
       if (id === "agent.settings") setAgentSettings(true);
+      if (id === "view3d.open") {
+        const view = selectedView();
+        if (typeof view === "string") postNotice(view);
+        else setSolidView({ view });
+      }
       const palettes: Record<string, PaletteId> = {
         "window.modifiers": "modifiers",
         "window.layers": "layers",
@@ -141,6 +151,7 @@ export default function App() {
       <ContextMenu />
       <AppDialogs />
       <AgentBridgePanel panelOpen={agentOpen} />
+      {solidView && <SolidViewDialog view={solidView.view} onClose={() => setSolidView(null)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>
   );

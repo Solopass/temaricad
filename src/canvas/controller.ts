@@ -18,6 +18,8 @@ import { canSelect } from "../state/selection";
 import { isRoomTag, roomLabel } from "../state/roomTags";
 import { expandSelection } from "../state/groups";
 import { editDimensionText } from "../state/dimEdit";
+import { viewOf } from "../state/solidViews";
+import { openSolidView } from "../state/solidViewEdit";
 import { enterSymbolEdit } from "../state/symbolEdit";
 import { useToolStore } from "../state/useToolStore";
 import { useCursorStore } from "../state/useCursorStore";
@@ -684,6 +686,11 @@ export class ViewportController {
       if (hit?.kind === "symbol" && !ds.doc.entities.some((e) => e.bufferInst === hit.id)) {
         ds.setSelection([hit.id]);
         enterSymbolEdit();
+        return;
+      }
+      // The first click of the two has selected the whole view.
+      if (hit && ds.selection.has(hit.id) && viewOf(ds.doc, hit)) {
+        openSolidView();
         return;
       }
     }

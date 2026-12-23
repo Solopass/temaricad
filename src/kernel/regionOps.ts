@@ -331,20 +331,22 @@ function buildArrangement(rawSegs: Seg[], pruneDeadEnds = false): Arrangement {
   const split = splitAllSegments(rawSegs);
   const verts: Vec2[] = [];
   // Spatial hash (cell = SNAP): only the 3x3 neighbouring cells can hold a vertex within SNAP.
-  const grid = new Map<string, number[]>();
+  const grid = new Map<number, number[]>();
   const cellOf = (v: number) => Math.floor(v / SNAP);
+  // Far cells may share a key; the distance check below keeps their points apart.
+  const cellKey = (cx: number, cy: number) => cx * 1000003 + cy;
   const vertKey = (p: Vec2): number => {
     const cx = cellOf(p.x);
     const cy = cellOf(p.y);
     let best = -1;
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++) {
-        const list = grid.get(`${cx + dx},${cy + dy}`);
+        const list = grid.get(cellKey(cx + dx, cy + dy));
         if (list) for (const i of list) if ((best < 0 || i < best) && dist(verts[i], p) <= SNAP) best = i;
       }
     if (best >= 0) return best;
     verts.push(p);
-    const key = `${cx},${cy}`;
+    const key = cellKey(cx, cy);
     const l = grid.get(key);
     if (l) l.push(verts.length - 1);
     else grid.set(key, [verts.length - 1]);
