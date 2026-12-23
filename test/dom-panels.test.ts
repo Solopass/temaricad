@@ -1,0 +1,73 @@
+// Arrange ▸ Panel Layout: from a selected wall, then changed in place.
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { installDom, uninstallDom } from "./dom/setup";
+
+installDom();
+afterAll(uninstallDom);
+
+const { createRoot } = await import("react-dom/client");
+const { act, createElement } = await import("react");
+const { newDocument, useDocumentStore } = await import("../src/state/useDocumentStore");
+const { PanelsDialog } = await import("../src/components/PanelsDialog");
+const { selectedPanels } = await import("../src/state/panels");
+const { addPatch } = await import("../src/state/ops");
+const S = () => useDocumentStore.getState();
+const IN = 25.4;
+
+beforeEach(() => S().load(newDocument()));
+
+const mount = async () => {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  const found = selectedPanels(S().doc, S().selection);
+  if (typeof found === "string") throw new Error(found);
+  await act(async () => root.render(createElement(PanelsDialog, { found, onClose: () => {} })));
+  const get = (label: string) => {
+    const n = el.querySelector(`[aria-label="${label}"]`) as any;
+    return n.tagName === "SPAN" ? n.querySelector("input") : n;
+  };
+  const press = (b: string) => act(async () => ([...el.querySelectorAll("button")].find((x) => x.textContent === b)!).click());
+  const type = async (label: string, value: string) => {
+    await act(async () => {
+      const node = get(label);
+      const proto = { SELECT: HTMLSelectElement, INPUT: HTMLInputElement }[node.tagName as "INPUT"].prototype;
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(node, value);
+      node.dispatchEvent(new Event(node.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+    });
+    await act(async () => void get(label).dispatchEvent(new Event("focusout", { bubbles: true })));
+  };
+  return { el, get, press, type, done: () => act(async () => root.unmount()) };
+};
+const made = () => (selectedPanels(S().doc, S().selection) as any)?.layout;
+const rows = () => (S().doc.entities.find((e) => e.kind === "text" && e.table) as any)?.table.rows;
+
+test("a selected wall with a window becomes a layout; a change redraws it and its table", async () => {
+  const base = { layerId: S().doc.activeLayerId, rotation: 0, cornerRadius: 0, kind: "rect" as const };
+  S().commit(addPatch(S().doc, "Rectangle", [
+    { ...base, id: "w", center: { x: 100 * IN, y: 48 * IN }, width: 200 * IN, height: 96 * IN },
+    { ...base, id: "o", center: { x: 80 * IN, y: 50 * IN }, width: 40 * IN, height: 40 * IN },
+  ]));
+  S().setSelection(["w", "o"]);
+  let m = await mount();
+  expect(m.el.textContent).toContain("a wall with 1 opening");
+  await m.press("OK");
+  await m.done();
+  expect(made()).toMatchObject({ width: 5080, panelWidth: 1219.2, joint: 12.7, openings: [{ x: 1524, y: 762, width: 1016, height: 1016 }] });
+  expect(rows().at(-1)[1]).toBe("5");
+
+  m = await mount();
+  await m.type("Panel width", '60"');
+  await m.type("Joint", "500'");
+  expect(m.el.querySelector('[role="alert"]')!.textContent).toContain("joint");
+  await m.type("Joint", '1"');
+  await m.type("First columns", '10", 20"');
+  await m.press("OK");
+  await m.done();
+  expect(made()).toMatchObject({ panelWidth: 60 * IN, joint: IN, columns: [10 * IN, 20 * IN] });
+  // 10 + 20 + 60 + 60 with their joints leave 47: a joint and a panel of 46.
+  expect(rows().at(-1)[1]).toBe("5");
+  S().undo();
+  S().undo();
+  expect(S().doc.entities.map((e) => e.id)).toEqual(["w", "o"]);
+});

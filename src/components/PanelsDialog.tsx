@@ -1,0 +1,289 @@
+// Arrange ▸ Panel Layout. A wall face divided into panels, with its windows and doors, and the list of panels.
+// Nothing changes on the drawing until OK, which is one undo step.
+import { useMemo, useState } from "react";
+import { viewportRef } from "../canvas/controller";
+import { MATERIALS, materialById } from "../kernel/materials";
+import { type PanelLayout, type PanelOpening, isImperial, layoutPanels, readPanels, sizeText } from "../kernel/panels";
+import { textWidth } from "../kernel/textMetrics";
+import { formatLength, parseLength } from "../kernel/units";
+import type { Vec2 } from "../kernel/vec";
+import { postNotice } from "../state/notices";
+import { addPatch } from "../state/ops";
+import { type FoundPanels, newPanels, panelTables, redrawPanels, wallFromShapes } from "../state/panels";
+import { canEditLayer } from "../state/selection";
+import { newId, useDocumentStore } from "../state/useDocumentStore";
+import { useToolStore } from "../state/useToolStore";
+import { LengthField } from "./LengthField";
+import { useEscape } from "./useEscape";
+
+const FT = 304.8;
+const WIDE = 520;
+const TALL = 250;
+const ACROSS: [PanelLayout["across"], string][] = [["left", "Full panels from the left"], ["right", "Full panels from the right"], ["center", "Centred, equal cut ends"], ["even", "All the same width"]];
+const UP: [PanelLayout["up"], string][] = [["bottom", "Full panels from the bottom"], ["top", "Full panels from the top"], ["center", "Centred, equal cut ends"], ["even", "All the same height"]];
+
+/** A new layout: the selected wall and its windows, or a wall to start from. */
+function fresh(): { layout: PanelLayout; at: Vec2 | null; note: string | null } {
+  const { doc, selection, index } = useDocumentStore.getState();
+  const metric = !isImperial(doc.units);
+  const start: PanelLayout = { width: metric ? 12000 : 40 * FT, height: metric ? 4000 : 14 * FT, panelWidth: metric ? 1200 : 4 * FT, panelHeight: metric ? 2400 : 8 * FT, joint: metric ? 12 : 12.7, across: "left", up: "bottom", around: "notch", numbers: "same", openings: [] };
+  const chosen = doc.entities.filter((e) => selection.has(e.id) && !["text", "dimension", "guide"].includes(e.kind));
+  if (!chosen.length) return { layout: start, at: null, note: null };
+  try {
+    const { at, ...wall } = wallFromShapes(chosen, index.ctx);
+    return { layout: { ...start, ...wall }, at, note: `Taken from the selection: a wall with ${wall.openings.length === 1 ? "1 opening" : `${wall.openings.length} openings`}.` };
+  } catch (e) {
+    return { layout: start, at: null, note: `The selection isn't used: ${(e as Error).message}` };
+  }
+}
+
+export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; onClose(): void }) {
+  useEscape(onClose);
+  const units = useDocumentStore((s) => s.doc.units);
+  const [from] = useState(() => (found ? null : fresh()));
+  const [layout, setLayout] = useState<PanelLayout>(() => found?.layout ?? from!.layout);
+  const [table, setTable] = useState(() => !found || panelTables(useDocumentStore.getState().doc, found.carrier.groups!.at(-1)!).length > 0);
+  const [badList, setBadList] = useState<string | null>(null);
+  const read = useMemo(() => {
+    try {
+      const p = readPanels(layout);
+      return { p, pic: layoutPanels(p, units) };
+    } catch (e) {
+      return { problem: (e as Error).message };
+    }
+  }, [layout, units]);
+  const set = (fields: Partial<PanelLayout>) => setLayout((l) => Object.fromEntries(Object.entries({ ...l, ...fields }).filter(([, v]) => v !== undefined)) as unknown as PanelLayout);
+  const opening = (i: number, fields: Partial<PanelOpening>) => set({ openings: layout.openings.map((o, j) => (j === i ? { ...o, ...fields } : o)) });
+  const problem = badList ?? read.problem;
+
+  const ok = () => {
+    if (!read.p || badList) return;
+    const { doc, commit, setSelection } = useDocumentStore.getState();
+    try {
+      if (found) {
+        const { patch, shapes } = redrawPanels(doc, found, read.p, newId, table);
+        commit(patch);
+        setSelection(shapes.map((e) => e.id));
+        return onClose();
+      }
+      const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
+      if (!layer || !canEditLayer(doc, layer.id)) return postNotice("The active layer is locked or frozen.", "error");
+      const cam = viewportRef.current?.currentView();
+      const at = from?.at ?? { x: (cam?.cx ?? 0) - read.p.width / 2, y: (cam?.cy ?? 0) - read.p.height / 2 };
+      const p = read.p.textHeight ? read.p : { ...read.p, textHeight: useToolStore.getState().settings.textHeight };
+      const made = newPanels(doc, p, at, { newId, layerId: layer.id, k: layer.scale || 1, groups: [newId("g")] }, table);
+      commit(addPatch(doc, "Panel Layout", [...made.shapes, ...made.table]));
+      setSelection(made.shapes.map((e) => e.id));
+      onClose();
+    } catch (e) {
+      postNotice((e as Error).message, "error");
+    }
+  };
+
+  const length = (label: string, value: number, onChange: (v: number) => void, width = 84) => (
+    <span className="flex items-center justify-between gap-1">
+      {label}
+      <span aria-label={label}>
+        <LengthField width={width} value={value} onChange={onChange} />
+      </span>
+    </span>
+  );
+  const choice = <T extends string>(label: string, value: T, from: [T, string][], onChange: (v: T) => void) => (
+    <label className="flex items-center justify-between gap-1">
+      {label}
+      <select className="mac-field w-[172px]" aria-label={label} value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {from.map(([k, name]) => (
+          <option key={k} value={k}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const sizes = (label: string, key: "columns" | "rows", hint: string, off: boolean) => (
+    <label className="flex items-center justify-between gap-1">
+      {label}
+      <input
+        className="mac-field w-[172px]"
+        aria-label={label}
+        placeholder={hint}
+        disabled={off}
+        defaultValue={(layout[key] ?? []).map((v) => formatLength(v, units)).join(", ")}
+        onBlur={(e) => {
+          const words = e.target.value.split(",").filter((w) => w.trim());
+          try {
+            const list = words.map((w) => parseLength(w, units));
+            setBadList(null);
+            set({ [key]: list.length ? list : undefined });
+          } catch {
+            setBadList(`${label}: write sizes with commas between them.`);
+          }
+        }}
+      />
+    </label>
+  );
+  const tick = (label: string, on: boolean, onChange: (v: boolean) => void) => (
+    <label className="flex items-center gap-1">
+      <input type="checkbox" aria-label={label} checked={on} onChange={(e) => onChange(e.target.checked)} />
+      {label}
+    </label>
+  );
+
+  const { p, pic } = read;
+  const scale = p ? Math.min((WIDE - 4) / p.width, (TALL - 4) / p.height) : 1;
+  const color = layout.color ?? materialById(layout.material)?.color ?? "#ffffff";
+  const ring = (r: Vec2[]) => `M${r.map((q) => `${(q.x * scale).toFixed(2)} ${((p!.height - q.y) * scale).toFixed(2)}`).join("L")}Z`;
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-6" onPointerDown={onClose}>
+      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Panel Layout" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
+        <div className="flex gap-4 p-4 text-[12px]">
+          <div className="flex flex-col gap-2" style={{ width: WIDE }}>
+            <b>{found ? "Change Panel Layout" : "New Panel Layout"}</b>
+            <svg width={WIDE} height={TALL} viewBox={`-2 -2 ${WIDE} ${TALL}`} className="border border-black bg-white" aria-label="Preview">
+              {p && pic && (
+                <>
+                  <rect width={p.width * scale} height={p.height * scale} fill="#fff" stroke="#000" />
+                  {pic.panels.map((q, i) => {
+                    const [w, h] = [(q.label.x1 - q.label.x0) * scale, (q.label.y1 - q.label.y0) * scale];
+                    const size = Math.min(12, h / 1.4, (0.9 * w) / textWidth(q.mark, 1, true));
+                    return (
+                      <g key={i}>
+                        <path d={[q.outer, ...q.holes].map(ring).join("")} fill={color} fillRule="evenodd" stroke="#000" strokeWidth={0.6} />
+                        {size > 4 && (
+                          <text x={((q.label.x0 + q.label.x1) / 2) * scale} y={(p.height - (q.label.y0 + q.label.y1) / 2) * scale + 0.36 * size} fontSize={size} textAnchor="middle" fontFamily="Helvetica, Arial, sans-serif">
+                            {q.mark}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                  {p.openings.map((o, i) => (
+                    <rect key={i} x={o.x * scale} y={(p.height - o.y - o.height) * scale} width={o.width * scale} height={o.height * scale} fill="none" stroke="#000" strokeWidth={1.2} />
+                  ))}
+                </>
+              )}
+            </svg>
+            {from?.note && <p className="text-[11px] text-[#444]">{from.note}</p>}
+            <div className="h-[132px] overflow-auto border border-black p-1" aria-label="Panels">
+              {pic && (
+                <table className="w-full">
+                  <thead>
+                    <tr className="text-left">
+                      <th>Panel</th>
+                      <th>Count</th>
+                      <th>Width</th>
+                      <th>Height</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pic.types.slice(0, 200).map((t) => (
+                      <tr key={t.mark}>
+                        <td>{t.mark}</td>
+                        <td>{t.count}</td>
+                        <td>{sizeText(t.width, units)}</td>
+                        <td>{sizeText(t.height, units)}</td>
+                        <td>{t.cuts?.length === 0 ? "" : t.cuts ? "cut-out" : "see drawing"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            {pic && <p>{`${pic.panels.length} panels, ${pic.types.length} ${layout.numbers === "each" ? "numbers" : "kinds"}`}</p>}
+            {pic?.warnings.map((w) => (
+              <p key={w} className="text-[#8a4b00]">
+                {w}
+              </p>
+            ))}
+          </div>
+
+          <div className="flex w-[330px] flex-col gap-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+              {length("Wall width", layout.width, (width) => set({ width }))}
+              {length("Wall height", layout.height, (height) => set({ height }))}
+              {length("Panel width", layout.panelWidth, (panelWidth) => set({ panelWidth }))}
+              {length("Panel height", layout.panelHeight, (panelHeight) => set({ panelHeight }))}
+              {length("Joint", layout.joint, (joint) => set({ joint }))}
+              {length("Wall edge", layout.edge ?? 0, (edge) => set({ edge: edge || undefined }))}
+              {length("At openings", layout.gap ?? layout.joint, (gap) => set({ gap: gap === layout.joint ? undefined : gap }))}
+            </div>
+            {choice("Across", layout.across, ACROSS, (across) => set({ across, ...(across === "left" ? {} : { columns: undefined }) }))}
+            {choice("Up", layout.up, UP, (up) => set({ up, ...(up === "bottom" ? {} : { rows: undefined }) }))}
+            {choice("Around openings", layout.around, [["notch", "Cut panels to fit"], ["joints", "Joints along their sides"]], (around) => set({ around, ...(around === "notch" ? {} : { columns: undefined, rows: undefined }) }))}
+            {sizes("First columns", "columns", "e.g. 2', 3'-6\"", layout.across !== "left" || layout.around === "joints")}
+            {sizes("First rows", "rows", "from the bottom", layout.up !== "bottom" || layout.around === "joints")}
+            <div className="flex items-center justify-between">
+              <b>Windows and doors</b>
+              <button
+                className="mac-btn"
+                onClick={() => {
+                  const last = layout.openings.at(-1);
+                  const [width, height] = [Math.min(4 * FT, layout.width / 4), Math.min(4 * FT, layout.height / 3)];
+                  const x = last ? last.x + last.width + 2 * FT : 2 * FT;
+                  set({ openings: [...layout.openings, { x: Math.max(0, Math.min(x, layout.width - width)), y: Math.min(last?.y ?? 3 * FT, layout.height - height), width, height }] });
+                }}
+              >
+                Add
+              </button>
+            </div>
+            <div className="h-[132px] overflow-auto border border-black p-1" aria-label="Openings">
+              {layout.openings.map((o, i) => (
+                <div key={i} className="mb-1 flex flex-col gap-1 border-b border-[#bbb] pb-1">
+                  <div className="flex gap-1">
+                    <input className="mac-field min-w-0 flex-1" aria-label={`Name of opening ${i + 1}`} placeholder={`Opening ${i + 1} (name)`} value={o.name ?? ""} onChange={(e) => opening(i, { name: e.target.value })} />
+                    <button className="mac-btn px-1" aria-label={`Remove opening ${i + 1}`} onClick={() => set({ openings: layout.openings.filter((_, j) => j !== i) })}>
+                      ×
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                    {length("From left", o.x, (x) => opening(i, { x }), 74)}
+                    {length("From bottom", o.y, (y) => opening(i, { y }), 74)}
+                    {length("Width", o.width, (width) => opening(i, { width }), 74)}
+                    {length("Height", o.height, (height) => opening(i, { height }), 74)}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {choice("Numbers", layout.numbers, [["same", "Same panel, same number"], ["each", "Every panel its own"]], (numbers) => set({ numbers }))}
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-1">
+                Prefix
+                <input className="mac-field w-[50px]" aria-label="Prefix" maxLength={20} value={layout.prefix ?? ""} onChange={(e) => set({ prefix: e.target.value || undefined })} />
+              </label>
+              <LengthField kind="count" label="First number" width={50} min={0} max={999999} value={layout.start ?? 1} onChange={(start) => set({ start })} />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <select className="mac-field w-[150px]" aria-label="Material" value={layout.material ?? ""} onChange={(e) => set({ material: e.target.value || undefined, color: undefined })}>
+                <option value="">Plain colour</option>
+                {MATERIALS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <input type="color" aria-label="Colour" value={color} onChange={(e) => set({ color: e.target.value })} />
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {tick("Table of panels", table, setTable)}
+              {tick("Dimensions", layout.dims !== false, (on) => set({ dims: on ? undefined : false }))}
+              {tick("Sizes on the panels", !!layout.sizes, (on) => set({ sizes: on || undefined }))}
+            </div>
+            <p role="alert" className="min-h-[16px] text-[#b00018]">
+              {problem}
+            </p>
+            <div className="mt-auto flex justify-end gap-2">
+              <button className="mac-btn" onClick={onClose}>
+                Cancel
+              </button>
+              <button className="mac-btn" disabled={!!problem} style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={ok}>
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

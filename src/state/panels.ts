@@ -1,0 +1,238 @@
+// Panel layouts in the drawing: a group of flat shapes. The outline of the wall carries what the layout is
+// made from, so it can be opened, changed and drawn again where it stands. The list of panels is an
+// ordinary table that knows which layout it belongs to, so it can stand anywhere on the sheet.
+import { dimStyleOf } from "../kernel/dimensions";
+import { transformEntity } from "../kernel/edit";
+import { type PanelLayout, type PanelOpening, type PanelPicture, layoutPanels, panelTable, sizeText } from "../kernel/panels";
+import { type PrimContext, entityBBox } from "../kernel/prims";
+import { textWidth } from "../kernel/textMetrics";
+import { type Transform2D, apply } from "../kernel/transform";
+import type { CadDocument, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
+import { formatLength } from "../kernel/units";
+import { type Vec2, dist } from "../kernel/vec";
+import type { Op, Patch } from "./ops";
+import { canSelect } from "./selection";
+import { type FoundTable, redrawTable, tableOf, tableShapes } from "./tables";
+
+export interface PanelLook {
+  newId(): Id;
+  layerId: Id;
+  /** The scale of that layer. */
+  k: number;
+  /** Outermost first; the last one is the layout's own group. */
+  groups: Id[];
+  tags?: string[];
+}
+type Doc = Pick<CadDocument, "units" | "standard" | "dimStyle">;
+
+/** Distances in paper mm. */
+const DIM_FIRST = 9;
+const DIM_NEXT = 9;
+const TABLE_AWAY = 12;
+
+/** Dimensions of a row of sizes: joint to joint, or runs of equal ones together when they are too close for their words. */
+function chain(spans: [number, number][], total: number, doc: Doc, k: number): { a: number; b: number; text?: string }[] {
+  if (spans.length < 2) return [];
+  const h = dimStyleOf(doc).textHeight;
+  // Finer than the drawing's own fractions only where the size needs it.
+  const words = (mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatLength(mm, doc.units, { denominator: 64 }) : undefined);
+  const plain = (mm: number) => words(mm) ?? formatLength(mm, doc.units, dimStyleOf(doc).format);
+  const at = [0, ...spans.slice(1).map((s, i) => (spans[i][1] + s[0]) / 2), total];
+  const parts = at.slice(1).map((b, i) => ({ a: at[i], b, n: 1 }));
+  const tight = (p: { a: number; b: number; n: number }) => textWidth(p.n > 1 ? `${p.n} @ ${plain((p.b - p.a) / p.n)} = ${plain(p.b - p.a)}` : plain(p.b - p.a), h) > (p.b - p.a) / k - 1;
+  if (parts.some(tight)) {
+    for (let i = 1; i < parts.length; ) {
+      const [p, q] = [parts[i - 1], parts[i]];
+      if (Math.abs((p.b - p.a) / p.n - (q.b - q.a)) < 0.01) {
+        parts.splice(i - 1, 2, { a: p.a, b: q.b, n: p.n + 1 });
+      } else i++;
+    }
+  }
+  return parts.map((p) => {
+    const text = p.n > 1 ? `${p.n} @ ${plain((p.b - p.a) / p.n)} = ${plain(p.b - p.a)}` : words(p.b - p.a);
+    return { a: p.a, b: p.b, ...(text ? { text } : {}) };
+  });
+}
+
+/** The shapes of a layout. `T` takes the lower left corner of the wall to its place. */
+export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, look: PanelLook): Entity[] {
+  const { k } = look;
+  const base = () => ({ id: look.newId(), layerId: look.layerId, groups: look.groups, ...(look.tags?.length ? { tags: look.tags } : {}) });
+  const box = (x: number, y: number, w: number, h: number): Vec2[] => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
+  const fill: StyleRef = p.material ? { fill: p.material, ...(p.color ? { fillColor: p.color } : {}) } : p.color ? { fill: "solid", fillColor: p.color } : {};
+  const out: Entity[] = [{ ...base(), kind: "polyline", closed: true, points: box(0, 0, p.width, p.height), style: { penWeight: 0.35 } }];
+  for (const q of pic.panels) out.push({ ...base(), kind: "polyline", closed: true, points: q.outer, ...(q.holes.length ? { holes: q.holes } : {}), style: { ...fill, penWeight: 0.25 } });
+
+  const h = p.textHeight ?? 3;
+  const words = (at: Vec2, lines: string[], size: number, turned: boolean, bold: boolean): TextEntity[] =>
+    lines.map((text, i) => {
+      // Lines around the middle, by the height of their capitals.
+      const down = (i - (lines.length - 1) / 2) * 1.45 * size + 0.36 * size;
+      const s = i ? 0.75 * size : size;
+      const move = (down - (i ? 0.09 * size : 0)) * k;
+      return { ...base(), kind: "text", text, height: s, align: "center", rotation: turned ? Math.PI / 2 : 0, position: turned ? { x: at.x + move, y: at.y } : { x: at.x, y: at.y - move }, ...(bold && !i ? { style: { bold: true as const } } : {}) };
+    });
+  for (const o of p.openings) {
+    const [a, b, c, d] = box(o.x, o.y, o.width, o.height);
+    out.push({ ...base(), kind: "polyline", closed: true, points: [a, b, c, d], style: { penWeight: 0.35 } });
+    if (o.name) out.push(...words({ x: o.x + o.width / 2, y: o.y + o.height / 2 }, [o.name], Math.min(h, (0.85 * o.width * h) / k / textWidth(o.name, h, true), (0.7 * o.height) / k), false, false));
+    else for (const [s, e] of [[a, c], [b, d]]) out.push({ ...base(), kind: "line", a: s, b: e, style: { penWeight: 0.13 } });
+  }
+  for (const q of pic.panels) {
+    const [w, t] = [q.label.x1 - q.label.x0, q.label.y1 - q.label.y0];
+    // Numbers turn and shrink to stay inside their panel. The size is left out where it could no longer be read.
+    const fitted = (lines: string[]) => {
+      const need = Math.max(textWidth(lines[0], h, true), lines[1] ? textWidth(lines[1], 0.75 * h) : 0);
+      const fit = (along: number, up: number) => Math.min(1, (0.9 * along) / k / need, up / k / (lines.length > 1 ? 2.8 * h : 1.5 * h));
+      const turned = fit(w, t) < 1 && fit(t, w) > fit(w, t) + 1e-9;
+      return { lines, turned, fit: turned ? fit(t, w) : fit(w, t) };
+    };
+    const both = p.sizes ? fitted([q.mark, `${sizeText(q.width, doc.units)} x ${sizeText(q.height, doc.units)}`]) : null;
+    const { lines, turned, fit } = both && both.fit >= 0.6 ? both : fitted([q.mark]);
+    out.push(...words({ x: (q.label.x0 + q.label.x1) / 2, y: (q.label.y0 + q.label.y1) / 2 }, lines, h * fit, turned, true));
+  }
+
+  if (p.dims !== false) {
+    const dim = (a: Vec2, b: Vec2, linePoint: Vec2, text?: string): DimensionEntity => ({ ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, ...(text ? { textOverride: text } : {}) });
+    const across = chain(pic.columns, p.width, doc, k);
+    const up = chain(pic.rows, p.height, doc, k);
+    const y = -DIM_FIRST * k;
+    for (const c of across) out.push(dim({ x: c.a, y: 0 }, { x: c.b, y: 0 }, { x: (c.a + c.b) / 2, y }, c.text));
+    out.push(dim({ x: 0, y: 0 }, { x: p.width, y: 0 }, { x: p.width / 2, y: y - (across.length ? DIM_NEXT * k : 0) }));
+    for (const c of up) out.push(dim({ x: 0, y: c.a }, { x: 0, y: c.b }, { x: y, y: (c.a + c.b) / 2 }, c.text));
+    out.push(dim({ x: 0, y: 0 }, { x: 0, y: p.height }, { x: y - (up.length ? DIM_NEXT * k : 0), y: p.height / 2 }));
+  }
+  const placed = out.map((e) => transformEntity(e, T));
+  placed[0] = { ...(placed[0] as PolylineEntity), panels: { ...p, shapes: placed.length } };
+  return placed;
+}
+
+export interface FoundPanels {
+  carrier: PolylineEntity;
+  members: Entity[];
+  layout: PanelLayout;
+  /** From the lower left corner of the wall to the drawing. */
+  place: Transform2D;
+}
+
+const close = (a: Vec2, b: Vec2, size: number) => dist(a, b) <= 1e-6 * size + 1e-4;
+
+/** The layout this object belongs to. "changed" when it was scaled, mirrored or altered by hand: its sizes would no longer be true. */
+export function panelsOf(doc: CadDocument, e: Entity | undefined): FoundPanels | "changed" | null {
+  const group = e?.groups?.at(-1);
+  if (!group) return null;
+  const members = doc.entities.filter((x) => x.groups?.at(-1) === group);
+  const carriers = members.filter((x): x is PolylineEntity => x.kind === "polyline" && !!x.panels);
+  if (!carriers.length) return null;
+  const [carrier] = carriers;
+  const { shapes, ...layout } = carrier.panels!;
+  if (carriers.length > 1 || members.length !== shapes || carrier.points.length !== 4) return "changed";
+  const [o, r] = carrier.points;
+  const [c, s] = [(r.x - o.x) / layout.width, (r.y - o.y) / layout.width];
+  const place: Transform2D = { a: c, b: s, c: -s, d: c, e: o.x, f: o.y };
+  const size = layout.width + layout.height;
+  const corners = [{ x: 0, y: 0 }, { x: layout.width, y: 0 }, { x: layout.width, y: layout.height }, { x: 0, y: layout.height }];
+  if (Math.abs(Math.hypot(c, s) - 1) > 1e-6 || corners.some((q, i) => !close(apply(place, q), carrier.points[i], size))) return "changed";
+  // A panel that was stretched or moved by itself. Equal panels are rounded to the units the drawing had then.
+  const outlines = members.filter((x): x is PolylineEntity => x.kind === "polyline" && x !== carrier);
+  const intact = (["architectural", "mm"] as const).some((units) => {
+    try {
+      const { panels } = layoutPanels(layout, units);
+      return panels.every((q, i) => outlines[i]?.points.length === q.outer.length && q.outer.every((v, j) => close(apply(place, v), outlines[i].points[j], size)));
+    } catch {
+      return false;
+    }
+  });
+  return intact ? { carrier, members, layout, place } : "changed";
+}
+
+export const CHANGED = "This panel layout was changed by hand (scaled, mirrored, or a panel moved, added or removed), so it can't be drawn again.";
+
+/** The tables that list this layout. Ones changed by hand are left out. */
+export function panelTables(doc: CadDocument, group: Id): FoundTable[] {
+  return doc.entities.flatMap((e) => {
+    const t = e.kind === "text" && e.table?.panels === group ? tableOf(doc, e) : null;
+    return t && t !== "changed" ? [t] : [];
+  });
+}
+
+/** A new list of panels, to the right of the wall. */
+function newTable(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, group: Id, look: Omit<PanelLook, "groups">): Entity[] {
+  const at = apply(T, { x: p.width + TABLE_AWAY * look.k, y: p.height });
+  return tableShapes({ ...panelTable(pic, doc.units), panels: group }, at, { ...look, groups: [look.newId()], rotation: Math.atan2(T.b, T.a) });
+}
+
+/** A layout and, when asked for, its table. */
+export function newPanels(doc: Doc, p: PanelLayout, at: Vec2, look: PanelLook, table: boolean): { pic: PanelPicture; shapes: Entity[]; table: Entity[] } {
+  const pic = layoutPanels(p, doc.units);
+  const T = { a: 1, b: 0, c: 0, d: 1, e: at.x, f: at.y };
+  const shapes = panelShapes(doc, p, pic, T, look);
+  return { pic, shapes, table: table ? newTable(doc, p, pic, T, look.groups.at(-1)!, look) : [] };
+}
+
+/** Draws a changed layout where the old one stands, and its tables again with it, as one step. `table`: whether it should have one. */
+export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, newId: () => Id, table?: boolean): { patch: Patch; pic: PanelPicture; shapes: Entity[]; tables: number } {
+  const { carrier } = v;
+  const group = carrier.groups!.at(-1)!;
+  const pic = layoutPanels(p, doc.units);
+  const look = { newId, layerId: carrier.layerId, k: doc.layers.find((l) => l.id === carrier.layerId)?.scale || 1, tags: carrier.tags };
+  const shapes = panelShapes(doc, p, pic, v.place, { ...look, groups: carrier.groups! });
+  const ops: Op[] = [];
+  let now = doc;
+  /** Takes these out and puts `add` where the first of them was; without any, at the end. */
+  const swap = (gone: Entity[], add: Entity[]) => {
+    const ids = new Set(gone.map((e) => e.id));
+    const start = gone.length ? now.entities.findIndex((e) => ids.has(e.id)) : now.entities.length;
+    ops.push(...now.entities.flatMap((entity, index): Op[] => (ids.has(entity.id) ? [{ op: "remove", entity, index }] : [])).reverse(), ...add.map((entity, i): Op => ({ op: "add", entity, index: start + i })));
+    const rest = now.entities.filter((e) => !ids.has(e.id));
+    now = { ...now, entities: [...rest.slice(0, start), ...add, ...rest.slice(start)] };
+  };
+  swap(v.members, shapes);
+  const tables = panelTables(doc, group);
+  for (const t of tables) swap(t.members, table === false ? [] : redrawTable(now, t, panelTable(pic, doc.units, t.spec), newId).shapes);
+  if (table && !tables.length) swap([], newTable(doc, p, pic, v.place, group, look));
+  return { patch: { label: "Change Panels", ops }, pic, shapes, tables: table === false ? 0 : tables.length || (table ? 1 : 0) };
+}
+
+/** A wall and its openings from shapes already drawn: the largest is the wall, the ones inside it are openings. */
+export function wallFromShapes(ents: Entity[], ctx?: PrimContext): { at: Vec2; width: number; height: number; openings: PanelOpening[] } {
+  const things = new Map<Id, Entity[]>();
+  for (const e of ents) {
+    if (e.kind === "text" || e.kind === "dimension" || e.kind === "guide") continue;
+    const key = e.groups?.[0] ?? e.id;
+    things.set(key, [...(things.get(key) ?? []), e]);
+  }
+  const boxes = [...things.values()].flatMap((list) => {
+    const bs = list.flatMap((e) => entityBBox(e, ctx) ?? []);
+    if (!bs.length) return [];
+    const b = { minX: Math.min(...bs.map((x) => x.minX)), minY: Math.min(...bs.map((x) => x.minY)), maxX: Math.max(...bs.map((x) => x.maxX)), maxY: Math.max(...bs.map((x) => x.maxY)) };
+    return b.maxX - b.minX > 1 && b.maxY - b.minY > 1 ? [{ ...b, list, area: (b.maxX - b.minX) * (b.maxY - b.minY) }] : [];
+  });
+  boxes.sort((a, b) => b.area - a.area);
+  const [wall, ...rest] = boxes;
+  if (!wall) throw new Error("Select the outline of a wall first, with its windows and doors.");
+  const [only] = wall.list;
+  const ring = only.kind === "polyline" || only.kind === "polygon" ? only.points : null;
+  const square = (pts: Vec2[]) => pts.length >= 4 && Math.abs(Math.abs(pts.reduce((s, p, i) => s + p.x * pts[(i + 1) % pts.length].y - pts[(i + 1) % pts.length].x * p.y, 0)) / 2 - wall.area) < 1e-6 * wall.area;
+  if (wall.list.length === 1 && ((ring && !square(ring)) || (only.kind === "rect" && Math.abs(Math.sin(2 * only.rotation)) > 1e-6) || !["polyline", "polygon", "rect"].includes(only.kind)))
+    throw new Error("The wall must be a rectangle that isn't turned. Sloped and stepped walls can't be laid out yet.");
+  const inside = (a: (typeof boxes)[number], b: (typeof boxes)[number]) => a.minX >= b.minX - 1e-6 && a.maxX <= b.maxX + 1e-6 && a.minY >= b.minY - 1e-6 && a.maxY <= b.maxY + 1e-6;
+  // Glass and frames drawn inside a window belong to it.
+  const holes = rest.filter((o, i) => !rest.slice(0, i).some((b) => inside(o, b)));
+  if (holes.some((o) => !inside(o, wall))) throw new Error("One of the shapes sticks out of the wall. Select the wall and what is inside it.");
+  return { at: { x: wall.minX, y: wall.minY }, width: wall.maxX - wall.minX, height: wall.maxY - wall.minY, openings: holes.sort((a, b) => a.minX - b.minX || b.minY - a.minY).map((o) => ({ x: Math.max(0, o.minX - wall.minX), y: Math.max(0, o.minY - wall.minY), width: o.maxX - o.minX, height: o.maxY - o.minY })) };
+}
+
+/** Shows the Panel Layout window: for the selected layout, or for a new one. */
+export function openPanels() {
+  window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "panels.open" }));
+}
+
+/** The layout in the selection; a text says why it can't be opened. */
+export function selectedPanels(doc: CadDocument, selection: ReadonlySet<Id>): FoundPanels | string | null {
+  const hit = doc.entities.find((e) => selection.has(e.id) && !!e.groups?.length && panelsOf(doc, e));
+  const v = panelsOf(doc, hit);
+  if (v === "changed") return CHANGED;
+  if (v && [...v.members, ...panelTables(doc, v.carrier.groups!.at(-1)!).flatMap((t) => t.members)].some((e) => !canSelect(doc, e))) return "Part of this panel layout is locked, or on a hidden or locked layer. Unlock it first.";
+  return v;
+}
