@@ -7,7 +7,7 @@ import type { SolidsRecipe } from "../kernel/solidItems";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, PartAnchor, PolylineEntity, SolidDim, TextEntity, UnitSystem } from "../kernel/types";
-import { formatLength } from "../kernel/units";
+import { formatLength, withoutZeroFeet } from "../kernel/units";
 import { type Vec2, add, dist, scale, sub } from "../kernel/vec";
 import { type WallBuild, type WallPart, placeParts, sideOf } from "../kernel/wallBuild";
 import type { Op } from "./ops";
@@ -172,7 +172,7 @@ export function besideView(shapes: Entity[], view: Id, tip: Vec2, h: number): { 
 export function noteText(wall: WallBuild, i: number, units: UnitSystem): string {
   const l = wall.layers[i];
   const p = placeParts(wall)[i];
-  return (l.note ?? (l.name ?? l.kind).toUpperCase()).replace(/\{thickness\}/g, formatLength(p.y1 - p.y0, units).replace(/^0'-/, ""));
+  return (l.note ?? (l.name ?? l.kind).toUpperCase()).replace(/\{thickness\}/g, withoutZeroFeet(formatLength(p.y1 - p.y0, units)));
 }
 const layerIndex = (wall: WallBuild, part: string) => wall.layers.findIndex((l) => l.name === part);
 

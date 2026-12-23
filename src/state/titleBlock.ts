@@ -35,7 +35,7 @@ function layoutScale(doc: CadDocument, layout: Layout): string | undefined {
 }
 
 /** A scale as the drawing's units have it: 1/4" = 1'-0" says little in a drawing in millimeters. */
-const scaleWords = (doc: CadDocument, k: number) => (isImperial(doc.units) || k === 1 ? scaleLabel(k) : `1:${+k.toFixed(4)}`);
+export const scaleWords = (doc: CadDocument, k: number) => (isImperial(doc.units) || k === 1 ? scaleLabel(k) : `1:${+k.toFixed(4)}`);
 
 /**
  * The number of a sheet. The one filled in is that of the first sheet, and the next ones count on from it: 1, 2, 3 or

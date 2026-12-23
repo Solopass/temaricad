@@ -43,7 +43,9 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
   const [from] = useState(() => (found ? null : fresh()));
   const [layout, setLayout] = useState<PanelLayout>(() => found?.layout ?? from!.layout);
   const [table, setTable] = useState(() => !found || panelTables(useDocumentStore.getState().doc, found.carrier.groups!.at(-1)!).length > 0);
-  const [badList, setBadList] = useState<string | null>(null);
+  // By field, so that a good value in one doesn't hide a bad one in another.
+  const [bad, setBad] = useState<Record<string, string>>({});
+  const mark = (field: string, words: string | null) => setBad((b) => (words ? { ...b, [field]: words } : Object.fromEntries(Object.entries(b).filter(([k]) => k !== field))));
   const read = useMemo(() => {
     try {
       const p = readPanels(layout);
@@ -52,13 +54,17 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
       return { problem: (e as Error).message };
     }
   }, [layout, units]);
-  const set = (fields: Partial<PanelLayout>) => setLayout((l) => Object.fromEntries(Object.entries({ ...l, ...fields }).filter(([, v]) => v !== undefined)) as unknown as PanelLayout);
-  const opening = (i: number, fields: Partial<PanelOpening>) => set({ openings: layout.openings.map((o, j) => (j === i ? { ...o, ...fields } : o)) });
-  const problem = badList ?? read.problem;
+  /** From what the layout is by then, so that two changes in a row both count. */
+  const change = (make: (l: PanelLayout) => Partial<PanelLayout>) => setLayout((l) => Object.fromEntries(Object.entries({ ...l, ...make(l) }).filter(([, v]) => v !== undefined)) as unknown as PanelLayout);
+  const set = (fields: Partial<PanelLayout>) => change(() => fields);
+  const opening = (i: number, fields: Partial<PanelOpening>) => change((l) => ({ openings: l.openings.map((o, j) => (j === i ? { ...o, ...fields } : o)) }));
+  const offColumns = layout.across !== "left" || layout.around === "joints";
+  const offRows = layout.up !== "bottom" || layout.around === "joints";
+  const problem = Object.entries(bad).find(([k]) => !(k === "First columns" && offColumns) && !(k === "First rows" && offRows))?.[1] ?? read.problem;
   const order = useMemo(() => (read.p ? sheetOrder(read.p, read.pic) : null), [read]);
 
   const ok = () => {
-    if (!read.p || badList) return;
+    if (!read.p || problem) return;
     const { doc, commit, setSelection } = useDocumentStore.getState();
     try {
       if (found) {
@@ -84,11 +90,11 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
   };
 
   const list = (v: number[] | undefined) => (v ?? []).map((x) => formatLength(x, units)).join(", ");
-  const length = (label: string, value: number, onChange: (v: number) => void, width = 84) => (
+  const length = (label: string, value: number, onChange: (v: number) => void, width = 84, field = label) => (
     <span className="flex items-center justify-between gap-1">
       {label}
       <span aria-label={label}>
-        <LengthField width={width} value={value} onChange={onChange} />
+        <LengthField width={width} value={value} onChange={onChange} onBad={(b) => mark(field, b ? `${field}: this isn't a length.` : null)} />
       </span>
     </span>
   );
@@ -108,6 +114,8 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
     <label className="flex items-center justify-between gap-1">
       {label}
       <input
+        // Another way of dividing drops the sizes, so the field must not go on showing them.
+        key={off ? "off" : "on"}
         className="mac-field w-[172px]"
         aria-label={label}
         placeholder={hint}
@@ -117,10 +125,10 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
           const words = e.target.value.split(",").filter((w) => w.trim());
           try {
             const list = words.map((w) => parseLength(w, units));
-            setBadList(null);
+            mark(label, null);
             set({ [key]: list.length ? list : undefined });
           } catch {
-            setBadList(`${label}: write sizes with commas between them.`);
+            mark(label, `${label}: write sizes with commas between them.`);
           }
         }}
       />
@@ -142,10 +150,10 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
               if (i < 1) throw new Error();
               return { name: w.slice(0, i).trim(), at: parseLength(w.slice(i + 1), units) };
             });
-            setBadList(null);
+            mark(label, null);
             set(list);
           } catch {
-            setBadList(`${label}: write a name, a colon and a distance, with commas between them, e.g. ${hint}`);
+            mark(label, `${label}: write a name, a colon and a distance, with commas between them, e.g. ${hint}`);
           }
         }}
       />
@@ -257,17 +265,17 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
             {choice("Finish runs", layout.direction ?? "any", [["up", "Up"], ["across", "Across"], ["any", "Doesn't matter"]], (d) => set({ direction: d === "any" ? undefined : (d as "up") }))}
             {layout.system !== "plain" && layout.system && (
               <div key={layout.system} className="grid grid-cols-2 gap-x-3 gap-y-1">
-                {layout.system === "composite" && length("Folded edge", layout.returns?.[0] ?? 0, (v) => set({ returns: v > 0 ? [v, ...(layout.returns?.slice(1) ?? [])] : undefined }))}
-                {layout.system === "composite" && length("Second fold", layout.returns?.[1] ?? 0, (v) => set({ returns: layout.returns ? [layout.returns[0], ...(v > 0 ? [v] : [])] : undefined }))}
-                {length("Sheet width", layout.sheet?.[0] ?? 0, (v) => set({ sheet: v > 0 ? [v, layout.sheet?.[1] ?? v] : undefined }))}
-                {length("Sheet length", layout.sheet?.[1] ?? 0, (v) => set({ sheet: v > 0 ? [layout.sheet?.[0] ?? v, v] : undefined }))}
+                {layout.system === "composite" && length("Folded edge", layout.returns?.[0] ?? 0, (v) => change((l) => ({ returns: v > 0 ? [v, ...(l.returns?.slice(1) ?? [])] : undefined })))}
+                {layout.system === "composite" && length("Second fold", layout.returns?.[1] ?? 0, (v) => change((l) => ({ returns: l.returns ? [l.returns[0], ...(v > 0 ? [v] : [])] : undefined })))}
+                {length("Sheet width", layout.sheet?.[0] ?? 0, (v) => change((l) => ({ sheet: v > 0 ? [v, l.sheet?.[1] ?? v] : undefined })))}
+                {length("Sheet length", layout.sheet?.[1] ?? 0, (v) => change((l) => ({ sheet: v > 0 ? [l.sheet?.[0] ?? v, v] : undefined })))}
               </div>
             )}
             {choice("Across", layout.across, ACROSS, (across) => set({ across, ...(across === "left" ? {} : { columns: undefined }) }))}
             {choice("Up", layout.up, UP, (up) => set({ up, ...(up === "bottom" ? {} : { rows: undefined }) }))}
             {choice("Around openings", layout.around, [["notch", "Cut panels to fit"], ["joints", "Joints along their sides"]], (around) => set({ around, ...(around === "notch" ? {} : { columns: undefined, rows: undefined }) }))}
-            {sizes("First columns", "columns", "e.g. 2', 3'-6\"", layout.across !== "left" || layout.around === "joints")}
-            {sizes("First rows", "rows", "from the bottom", layout.up !== "bottom" || layout.around === "joints")}
+            {sizes("First columns", "columns", "e.g. 2', 3'-6\"", offColumns)}
+            {sizes("First rows", "rows", "from the bottom", offRows)}
             <div className="flex items-center justify-between">
               <b>Windows and doors</b>
               <button
@@ -291,26 +299,27 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                       <option value="door">Door</option>
                     </select>
                     <input className="mac-field min-w-0 flex-1" aria-label={`Name of opening ${i + 1}`} placeholder={`Opening ${i + 1} (name)`} value={o.name ?? ""} onChange={(e) => opening(i, { name: e.target.value })} />
-                    <button className="mac-btn px-1" aria-label={`Remove opening ${i + 1}`} onClick={() => set({ openings: layout.openings.filter((_, j) => j !== i) })}>
+                    <button className="mac-btn px-1" aria-label={`Remove opening ${i + 1}`} onClick={() => change((l) => ({ openings: l.openings.filter((_, j) => j !== i) }))}>
                       ×
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                    {length("From left", o.x, (x) => opening(i, { x }), 74)}
-                    {length("From bottom", o.y, (y) => opening(i, { y }), 74)}
-                    {length("Width", o.width, (width) => opening(i, { width }), 74)}
-                    {length("Height", o.height, (height) => opening(i, { height }), 74)}
+                    {length("From left", o.x, (x) => opening(i, { x }), 74, `Opening ${i + 1}, from left`)}
+                    {length("From bottom", o.y, (y) => opening(i, { y }), 74, `Opening ${i + 1}, from bottom`)}
+                    {length("Width", o.width, (width) => opening(i, { width }), 74, `Opening ${i + 1}, width`)}
+                    {length("Height", o.height, (height) => opening(i, { height }), 74, `Opening ${i + 1}, height`)}
                   </div>
                 </div>
               ))}
             </div>
             {ENDS.map((end) => {
               const now = layout.corners?.[end];
-              const put = (c: PanelCorner | undefined) => {
-                const { [end]: _old, ...other } = layout.corners ?? {};
-                const next = { ...other, ...(c ? { [end]: c } : {}) };
-                set({ corners: Object.keys(next).length ? next : undefined });
-              };
+              const put = (c: PanelCorner | undefined) =>
+                change((l) => {
+                  const { [end]: _old, ...other } = l.corners ?? {};
+                  const next = { ...other, ...(c ? { [end]: c } : {}) };
+                  return { corners: Object.keys(next).length ? next : undefined };
+                });
               const usual = now && now.kind !== "inside" ? now.size : isImperial(units) ? 152.4 : 150;
               return (
                 <div key={end} className="flex flex-col gap-1">

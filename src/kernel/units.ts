@@ -233,7 +233,8 @@ function formatLengthRaw(mm: number, system: UnitSystem, opts: FormatOptions): s
         fn /= g;
         fd /= g;
       }
-      const inch = fn ? (whole ? `${whole} ${fn}/${fd}` : `${fn}/${fd}`) : `${whole}`;
+      // The zero stays: 7'-5/16" is too easily read as 7'-5", and drawings write 7'-0 5/16".
+      const inch = fn ? `${whole} ${fn}/${fd}` : `${whole}`;
       return n === 0 ? `0'-0"` : `${sign}${feet}'-${inch}"`;
     }
     case "engineering":
@@ -250,6 +251,12 @@ function formatLengthRaw(mm: number, system: UnitSystem, opts: FormatOptions): s
       return `${sign}${(a / MM_PER.m).toFixed(opts.precision ?? 4)}${unit(" m")}`;
   }
 }
+
+/** Without empty feet, and empty inches after them: 6" for 0'-6", 1/2" for 0'-0 1/2". */
+export const withoutZeroFeet = (text: string) => text.replace(/^0'-(0 )?/, "");
+
+/** A length as a dimension on a drawing gives it: under a foot in inches alone. */
+export const formatDimension = (mm: number, system: UnitSystem, opts?: FormatOptions) => (system === "architectural" ? withoutZeroFeet(formatLength(mm, system, opts)) : formatLength(mm, system, opts));
 
 export function formatAngle(rad: number, precision = 2): string {
   let deg = (rad * 180) / Math.PI;

@@ -156,6 +156,9 @@ test("notes and title blocks say only what is so", () => {
   expect(scale()).toBe(`1/4" = 1'-0"`);
   run("doc.set", { units: "mm" });
   expect(scale()).toBe("1:48");
+  const said = run("draw.panels", METRIC).sheet;
+  expect(said).toContain("1:48");
+  expect(said).not.toContain("1'-0");
   expect(say("draw.panels", { ...METRIC, levels: [{ name: "Level 1", y: 90000 }] })).toStartWith("Level 1 is too far");
   expect(say("draw.panels", { ...METRIC, levels: [{ name: "Roof", y: 90000 }] })).toStartWith("Level Roof is too far");
 });

@@ -99,3 +99,35 @@ test("the ends of the wall as corners, and its flat patterns from the menu", asy
   expect(made().corners).toEqual({ right: { kind: "inside" } });
   expect((flats()[0] as any).panelFlats.of.corners).toEqual({ right: { kind: "inside" } });
 });
+
+test("a typed value is never dropped without a word", async () => {
+  const m = await mount();
+  const ok = () => [...m.el.querySelectorAll("button")].find((x) => x.textContent === "OK") as HTMLButtonElement;
+  const alert = () => m.el.querySelector('[role="alert"]')!.textContent;
+  // A good value in one field leaves the complaint about another standing.
+  await m.type("Gridlines", "1 at 2'");
+  await m.type("Floors", "Level 1: 0");
+  expect(alert()).toContain("Gridlines");
+  expect(ok().disabled).toBe(true);
+  await m.type("Gridlines", "1: 2'");
+  expect(ok().disabled).toBe(false);
+  // So does a size that can't be read: OK would go on with the one before it.
+  await m.type("Panel width", "4x'");
+  expect(alert()).toContain("Panel width");
+  expect(ok().disabled).toBe(true);
+  // Enter while the window isn't in front brings no blur; the next value still counts.
+  await act(async () => void m.get("Panel height").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await m.type("Panel height", "6'");
+  await m.type("Panel width", "3'");
+  expect(ok().disabled).toBe(false);
+  // Two changes before the window is drawn again both count.
+  await m.press("Add");
+  await m.type("Left end", "inside");
+  await m.type("Right end", "inside");
+  await m.type("Second fold", `3/4"`);
+  await m.type("Folded edge", `1 1/4"`);
+  await m.press("OK");
+  await m.done();
+  const mm = (v: any): any => JSON.parse(JSON.stringify(v), (_, x) => (typeof x === "number" ? +x.toFixed(6) : x));
+  expect(mm(made())).toMatchObject({ panelWidth: 914.4, panelHeight: 1828.8, grids: [{ name: "1", x: 609.6 }], levels: [{ name: "Level 1", y: 0 }], corners: { left: { kind: "inside" }, right: { kind: "inside" } }, returns: [31.75, 19.05] });
+});

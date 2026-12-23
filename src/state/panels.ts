@@ -8,7 +8,7 @@ import { type PrimContext, entityBBox } from "../kernel/prims";
 import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimLook, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
-import { formatLength } from "../kernel/units";
+import { formatDimension, formatLength } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
 import { type Arrangement, type SheetFit, around, fitOnSheet, larger, onSheet, sheetOps, sheetWords, takenBy } from "./fitSheet";
 import { detailsAgain, detailsFor, detailsOfLayout } from "./panelDetails";
@@ -37,14 +37,14 @@ const NOTES_AWAY = 9;
 const NOTES_WIDE = 150;
 
 /** A size in finer fractions than the drawing's own, where it needs them. */
-const fine = (doc: Doc, mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatLength(mm, doc.units, { denominator: 64 }) : undefined);
+const fine = (doc: Doc, mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatDimension(mm, doc.units, { denominator: 64 }) : undefined);
 
 /** Dimensions of a row of sizes: joint to joint, or runs of equal ones together when they are too close for their words. */
 function chain(spans: [number, number][], total: number, doc: Doc, k: number): { a: number; b: number; text?: string }[] {
   if (spans.length < 2) return [];
   const h = dimStyleOf(doc).textHeight;
   const words = (mm: number) => fine(doc, mm);
-  const plain = (mm: number) => words(mm) ?? formatLength(mm, doc.units, dimStyleOf(doc).format);
+  const plain = (mm: number) => words(mm) ?? formatDimension(mm, doc.units, dimStyleOf(doc).format);
   const at = [0, ...spans.slice(1).map((s, i) => (spans[i][1] + s[0]) / 2), total];
   const parts = at.slice(1).map((b, i) => ({ a: at[i], b, n: 1 }));
   const tight = (p: { a: number; b: number; n: number }) => textWidth(p.n > 1 ? `${p.n} @ ${plain((p.b - p.a) / p.n)} = ${plain(p.b - p.a)}` : plain(p.b - p.a), h) > (p.b - p.a) / k - 1;
@@ -73,7 +73,7 @@ export function readable(run: DimensionEntity[], doc: Doc, k: number, out: Vec2,
   const parts = run.map((d) => {
     const [a, b] = d.points;
     const long = dist(a, b);
-    const words = d.textOverride ?? formatLength(d.real ?? long, doc.units, st.format);
+    const words = d.textOverride ?? formatDimension(d.real ?? long, doc.units, st.format);
     return { d, words, long: long / k, wide: textWidth(words, st.textHeight), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, along: long ? { x: (b.x - a.x) / long, y: (b.y - a.y) / long } : { x: 1, y: 0 } };
   });
   if (!parts.some((q) => q.long < 2.5 * st.arrowSize || q.wide > q.long - 1.5)) return run;

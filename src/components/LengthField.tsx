@@ -12,9 +12,11 @@ interface Props {
   min?: number;
   max?: number;
   label?: string;
+  /** Told when what is typed can't be read, and when that is over. */
+  onBad?(bad: boolean): void;
 }
 
-export function LengthField({ value, onChange, kind = "length", width = 80, min, max, label }: Props) {
+export function LengthField({ value, onChange, kind = "length", width = 80, min, max, label, onBad }: Props) {
   const units = useDocumentStore((s) => s.doc.units);
   const show = (v: number) => (kind === "length" ? formatLength(v, units) : kind === "angle" ? `${+v.toFixed(4)}°` : kind === "number" ? String(+v.toFixed(4)) : String(v));
   const [text, setText] = useState(show(value));
@@ -24,12 +26,17 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
     setBad(false);
   }, [value, units, kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const tell = useRef(onBad);
+  tell.current = onBad;
+  useEffect(() => {
+    if (!bad) return;
+    tell.current?.(true);
+    return () => tell.current?.(false);
+  }, [bad]);
+
   const skipCommit = useRef(false);
   const commit = () => {
-    if (skipCommit.current) {
-      skipCommit.current = false;
-      return;
-    }
+    if (skipCommit.current) return;
     try {
       let v = kind === "length" ? parseLength(text, units) : kind === "angle" ? (parseAngle(text) * 180) / Math.PI : kind === "number" ? parseNumber(text) : Math.round(parseNumber(text));
       // A huge angle passes the parser and overflows when it is converted.
@@ -42,6 +49,13 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
     } catch {
       setBad(true);
     }
+  };
+
+  /** Only for the blur of this moment: it doesn't come when the window isn't the front one, and the next typed value must still count. */
+  const leave = (field: HTMLInputElement) => {
+    skipCommit.current = true;
+    field.blur();
+    skipCommit.current = false;
   };
 
   return (
@@ -57,14 +71,12 @@ export function LengthField({ value, onChange, kind = "length", width = 80, min,
           if (e.key === "Enter") {
             commit();
             // Already committed: the blur that follows must not call onChange a second time.
-            skipCommit.current = true;
-            (e.target as HTMLInputElement).blur();
+            leave(e.target as HTMLInputElement);
           }
           if (e.key === "Escape") {
-            skipCommit.current = true;
             setText(show(value));
             setBad(false);
-            (e.target as HTMLInputElement).blur();
+            leave(e.target as HTMLInputElement);
           }
         }}
       />

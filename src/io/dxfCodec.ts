@@ -395,7 +395,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       [73, level],
       [74, level],
       [77, st.textPlacement === "above" ? "1" : "0"],
-      [78, num ? String(bits(num)) : feet ? "1" : "0"],
+      [78, num ? String(bits(num)) : doc.units === "architectural" ? "3" : feet ? "1" : "0"],
       [271, String(num ? num.decimals : doc.units === "architectural" ? Math.round(Math.log2(st.format?.denominator ?? 16)) : (st.format?.precision ?? UNIT_DECIMALS[doc.units] ?? 4))],
       [277, num ? String({ decimal: 2, engineering: 3, architectural: 4, fractional: 5 }[num.form]) : doc.units === "architectural" ? "4" : doc.units === "engineering" ? "3" : "2"],
       [278, num?.mark ? "44" : "46"],

@@ -6,7 +6,7 @@ import type { ArrowKind, DimLook, DimSettings, DimensionEntity, DraftingStandard
 import type { Prim } from "./prims";
 import { lineLine } from "./intersections";
 import { formatDimNumber, readDimNumber } from "./dimNumber";
-import { type FormatOptions, formatLength } from "./units";
+import { type FormatOptions, formatDimension, withoutZeroFeet } from "./units";
 import { LINE_HEIGHT, textLines, textWidth } from "./textMetrics";
 import { type Vec2, TAU, add, angleInSweep, angleOf, dist, dot, fromAngle, mid, normAngle, normalize, perp, rotate, scale, sub } from "./vec";
 
@@ -161,7 +161,7 @@ export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, u
   const st: DimStyle = look ? { ...docStyle, ...look } : docStyle;
   // The short sizes along the depth of a 3D view would run into each other if their text followed the slant.
   const level = !!look?.textLevel || d.solid?.along === "y";
-  const length = (v: number, symbol = "") => (look ? formatDimNumber(v, look.number, symbol) : symbol + formatLength(v, units, st.format));
+  const length = (v: number, symbol = "") => (look ? formatDimNumber(v, look.number, symbol) : symbol + formatDimension(v, units, st.format));
   const h = st.textHeight * k;
   const g: DimGeometry = { lines: [], arcs: [], arrows: [], filledArrows: st.arrow === "filled" || st.arrow === "dot", text: null, value: 0 };
   const arrow = (tip: Vec2, dir: Vec2) => {
@@ -202,8 +202,7 @@ export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, u
     }
     const value = dist(d1, d2);
     g.value = d.real ?? value;
-    // In a 3D view 0'-6" is just 6".
-    const str = label(d, d.slant ? length(g.value).replace(/^0'-/, "") : length(value));
+    const str = label(d, d.slant ? withoutZeroFeet(length(g.value)) : length(value));
     const dir = value > 0 ? normalize(sub(d2, d1)) : { x: 1, y: 0 };
     const ang = level ? 0 : upright(angleOf(dir));
     const m = mid(d1, d2);

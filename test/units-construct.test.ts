@@ -6,7 +6,7 @@ import {
   arcStartEndRadius,
   circle3P,
   dist,
-  formatLength,
+  formatLength, formatDimension, withoutZeroFeet,
   invert,
   multiply,
   parseAngle,
@@ -58,7 +58,13 @@ describe("parseLength", () => {
 describe("formatLength", () => {
   test("architectural with reduced fractions", () => {
     expect(formatLength(12 * FT + 4.375 * IN, "architectural")).toBe(`12'-4 3/8"`);
-    expect(formatLength(0.5 * IN, "architectural")).toBe(`0'-1/2"`);
+    expect(formatLength(0.5 * IN, "architectural")).toBe(`0'-0 1/2"`);
+    // Said in full, and read back as the same length.
+    expect(formatLength(84.3125 * IN, "architectural")).toBe(`7'-0 5/16"`);
+    expect(formatLength(-84.5 * IN, "architectural")).toBe(`-7'-0 1/2"`);
+    expect(parseLength(`7'-0 5/16"`, "architectural")).toBeCloseTo(84.3125 * IN, 9);
+    expect(parseLength(`7'-5/16"`, "architectural")).toBeCloseTo(84.3125 * IN, 9);
+    expect([`0'-0 1/2"`, `0'-6"`, `0'-0"`, `10'-0 1/2"`].map(withoutZeroFeet)).toEqual([`1/2"`, `6"`, `0"`, `10'-0 1/2"`]);
     expect(formatLength(12 * FT, "architectural")).toBe(`12'-0"`);
     // 11.99999" rounds up into the next foot
     expect(formatLength(11.99999 * IN, "architectural")).toBe(`1'-0"`);
@@ -161,4 +167,9 @@ describe("transforms and decimation", () => {
     ];
     expect(simplifyPolyline(pts, 0.01)).toEqual([pts[0], pts[2], pts[5]]);
   });
+});
+
+test("a dimension under a foot is in inches alone", () => {
+  expect([0.5, 6, 11.75, 12, 12.5].map((v) => formatDimension(v * IN, "architectural"))).toEqual([`1/2"`, `6"`, `11 3/4"`, `1'-0"`, `1'-0 1/2"`]);
+  expect(formatDimension(100, "mm")).toBe(formatLength(100, "mm"));
 });
