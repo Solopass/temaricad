@@ -95,6 +95,8 @@ for (const system of ["composite", "phenolic"] as const) {
     expect(made.sections.map((c: any) => c.name)).toEqual(["1", "2", "3"]);
     run("draw.fixings", { layout: "p", group: "f", layer: "d" });
     expect(() => run("draw.sections", { layout: "p", layer: "d" })).toThrow("already");
+    // Nothing in them looks like a mistake to the check.
+    expect(run("check", {}).problems).toEqual([]);
     const carrier = (g: string) => session.doc.entities.find((e): e is PolylineEntity => e.kind === "polyline" && !!e.panelView && e.groups?.at(-1) === g)!;
     // The elevation shows where the sections are.
     expect(words()).toBeGreaterThanOrEqual(plain + 3);
