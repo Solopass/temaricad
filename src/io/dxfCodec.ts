@@ -661,7 +661,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
 
   /** A placed picture. The object that names its file is written with the rest of the file's structure (dxfFile). */
   const image = (e: PictureEntity, layer: string) => {
-    const { file, w, h, clip, outside, fade } = e.picture;
+    const { file, w, h, clip, outside, fade, off } = e.picture;
     const [o, u, , v] = e.points;
     g(0, "IMAGE");
     g(100, "AcDbEntity");
@@ -676,8 +676,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     g(13, w);
     g(23, h);
     g(340, file.replace(/[\r\n]/g, ""));
-    // Show it, also when it is turned, cut, and with what is see-through in it.
-    g(70, clip ? 15 : 11);
+    // Show it unless it is off, also when it is turned, cut, and with what is see-through in it.
+    g(70, (clip ? 15 : 11) - (off ? 1 : 0));
     g(280, clip ? 1 : 0);
     g(281, 50);
     g(282, 50);
@@ -2224,7 +2224,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const ring = rec.num(280) === 1 && rec.num(70, 7) & 4 ? imageClip(rec, w, h).map((p) => ({ x: p.x / w, y: p.y / h })) : [];
         const whole = ring.length === 4 && ring.every((p) => near(p.x * (1 - p.x), 0) && near(p.y * (1 - p.y), 0)) && rec.num(290) !== 1;
         const fade = Math.min(100, Math.max(0, rec.num(283))) / 100;
-        const picture: Picture = { file: def.file, w, h, ...(ring.length >= 3 && !whole ? { clip: ring, ...(rec.num(290) === 1 ? { outside: true as const } : {}) } : {}), ...(fade ? { fade } : {}), ...(pictureFrames ? { frame: true } : {}) };
+        const picture: Picture = { file: def.file, w, h, ...(ring.length >= 3 && !whole ? { clip: ring, ...(rec.num(290) === 1 ? { outside: true as const } : {}) } : {}), ...(fade ? { fade } : {}), ...(pictureFrames ? { frame: true } : {}), ...(rec.num(70, 7) & 1 ? {} : { off: true as const }) };
         out.push({ ...base, kind: "polygon", points, picture });
         return;
       }

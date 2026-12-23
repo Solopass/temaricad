@@ -7,7 +7,7 @@ export const PICTURE_TYPES = ["png", "jpg", "jpeg", "bmp", "gif", "webp"];
 /** The files of the drawing's pictures, each once, on sheets and in blocks too. */
 export function pictureFiles(doc: CadDocument): string[] {
   const all = [...doc.entities, ...doc.symbols.flatMap((s) => s.entities), ...(doc.layouts ?? []).flatMap((l) => l.entities ?? [])];
-  return [...new Set(all.flatMap((e) => (e.kind === "polygon" && e.picture && !e.picture.note && e.picture.file ? [(e as PictureEntity).picture.file] : [])))];
+  return [...new Set(all.flatMap((e) => (e.kind === "polygon" && e.picture && !e.picture.note && !e.picture.off && e.picture.file ? [(e as PictureEntity).picture.file] : [])))];
 }
 export const missingPictures = (doc: CadDocument): string[] => pictureFiles(doc).filter((f) => !doc.pictures?.[f]);
 

@@ -3,6 +3,7 @@
 // it says whether the target exists (`_overwrite`) and writes the `__file` we
 // return. Paths never reach the browser's own file APIs.
 import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
+import { missingPictures } from "../io/pictureFiles";
 import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
 import { layoutTitle } from "../state/titleBlock";
 import { exportSvg } from "../io/svgExporter";
@@ -163,7 +164,8 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       const r = importDxf(decodeDxf(bytes), { keep: true });
       store().load(r.doc, { name: `${stem(name)}.${FILE_EXT}`, path: null, dirty: true });
       forgetFileHandle();
-      return { opened: name, imported: true, entities: r.doc.entities.length, warnings: r.warnings.slice(0, 20) };
+      const missing = missingPictures(r.doc);
+      return { opened: name, imported: true, entities: r.doc.entities.length, warnings: r.warnings.slice(0, 20), ...(missing.length ? { missingPictures: missing.slice(0, 20) } : {}) };
     }
     let r;
     try {

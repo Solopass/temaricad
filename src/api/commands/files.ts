@@ -1,6 +1,8 @@
 // Whole-drawing commands: undo history and file formats. Export commands return
 // their file as `content` (text) so any front end can write it where it likes.
-import { underlayBox } from "../../kernel/underlay";
+import { baseName } from "../../kernel/picture";
+import { isImage, underlayBox } from "../../kernel/underlay";
+import { missingPictures, wantedBy } from "../../io/pictureFiles";
 import { DxfFormatError, exportDxf, importDxf } from "../../io/dxfCodec";
 import { mergeDxfPatch } from "../../state/dxfMerge";
 import { editingSymbol } from "../../state/symbolEditOps";
@@ -204,11 +206,11 @@ register({
 register({
   name: "import.dxf",
   summary:
-    "Import a DXF (text in `text`). By default it replaces the drawing (not undoable). With merge: true it adds the DXF's layers (named `<prefix> / <layer>`), blocks and objects to the drawing as one undoable step. `units` and `scale` (model mm per paper mm) apply when the file doesn't state its units.",
+    "Import a DXF (text in `text`). By default it replaces the drawing (not undoable). With merge: true it adds the DXF's layers (named `<prefix> / <layer>`), blocks and objects to the drawing as one undoable step. `units` and `scale` (model mm per paper mm) apply when the file doesn't state its units. A DXF only names its picture files: the result lists them in `missingPictures`, and `pictures` gives them, as {file name: PNG or JPEG data URL} (on the command line also a file to read).",
   mutates: true,
   args: {
     type: "object",
-    properties: { text: { type: "string" }, units: { type: "string" }, scale: { type: "number", exclusiveMinimum: 0 }, merge: { type: "boolean" }, prefix: { type: "string", description: "Layer-name prefix when merging. Default \"DXF\"." } },
+    properties: { text: { type: "string" }, units: { type: "string" }, scale: { type: "number", exclusiveMinimum: 0 }, merge: { type: "boolean" }, pictures: { type: "object" }, prefix: { type: "string", description: "Layer-name prefix when merging. Default \"DXF\"." } },
     required: ["text"],
     additionalProperties: false,
   },
@@ -219,6 +221,8 @@ register({
     if (a.prefix !== undefined && typeof a.prefix !== "string") throw new CommandError("bad_args", '"prefix" must be text.', { argument: "prefix" });
     // Anything added during an in-place symbol edit goes into the definition: never pull a whole DXF in there.
     if (a.merge && editingSymbol(s.doc)) throw new CommandError("bad_args", "Finish the in-place symbol edit before merging a DXF into the drawing.", { argument: "merge" });
+    const pictures = Object.entries((a.pictures as Record<string, unknown> | undefined) ?? {});
+    for (const [name, image] of pictures) if (!isImage(image)) throw new CommandError("bad_args", `The picture "${name}" is not a PNG or JPEG data URL.`, { argument: "pictures" });
     let r: ReturnType<typeof importDxf>;
     try {
       r = importDxf(String(a.text), { keep: !a.merge, ...(a.units ? { units: a.units as CadDocument["units"] } : {}), ...(a.scale !== undefined ? { scale: a.scale as number } : {}) });
@@ -226,7 +230,10 @@ register({
       if (e instanceof DxfFormatError) throw new CommandError("bad_args", e.message);
       throw e;
     }
-    const extra = { unitsDetected: r.unitsDetected, ...(r.measurement !== undefined ? { measurement: r.measurement } : {}) };
+    const used = pictures.flatMap(([name, image]) => wantedBy(baseName(name), missingPictures(r.doc)).map((f) => [f, image as string]));
+    if (used.length) r.doc.pictures = Object.fromEntries(used);
+    const missing = missingPictures(r.doc);
+    const extra = { ...(missing.length ? { missingPictures: missing } : {}), unitsDetected: r.unitsDetected, ...(r.measurement !== undefined ? { measurement: r.measurement } : {}) };
     if (a.merge) {
       const m = mergeDxfPatch(s.doc, r.doc, a.prefix === undefined ? "DXF" : a.prefix);
       if (m.patch.ops.length) s.commit(m.patch);

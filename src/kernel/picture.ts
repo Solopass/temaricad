@@ -18,6 +18,8 @@ export interface Picture {
   /** How much of it is faded away: 0 as it is, 1 gone. */
   fade?: number;
   frame?: true;
+  /** Switched off in the program that made it: only its frame shows. */
+  off?: true;
   /** Set for something that can't be shown at all, such as a PDF laid under the drawing: what it is. */
   note?: string;
 }
@@ -70,6 +72,7 @@ export function readPlaced(raw: unknown): Picture | null {
     ...(clip && p.outside ? { outside: true } : {}),
     ...(typeof p.fade === "number" && p.fade > 0 ? { fade: Math.min(1, p.fade) } : {}),
     ...(p.frame ? { frame: true } : {}),
+    ...(p.off ? { off: true } : {}),
     ...(typeof p.note === "string" && p.note ? { note: p.note } : {}),
   };
 }

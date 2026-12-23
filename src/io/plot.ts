@@ -110,8 +110,8 @@ function coverMarks(e: Cover, marks: Mark[], files: Record<string, string> | und
   if (!isPicture(e)) return void marks.push({ t: "fill", rings: [e.points], color: "#ffffff", blank: true });
   const href = e.picture.note ? undefined : files?.[e.picture.file];
   const rings = pictureRings(e);
-  if (href) {
-    marks.push({ t: "image", href, at: [e.points[0], e.points[1], e.points[3]], rings, opacity: 1 - (e.picture.fade ?? 0) });
+  if (href || e.picture.off) {
+    if (href && !e.picture.off) marks.push({ t: "image", href, at: [e.points[0], e.points[1], e.points[3]], rings, opacity: 1 - (e.picture.fade ?? 0) });
     // The frame of a whole picture is drawn as its outline.
     if (e.picture.frame && e.picture.clip) marks.push({ t: "stroke", pts: rings[rings.length - 1], closed: true, pen: DEFAULT_PEN, color: ink });
     return;

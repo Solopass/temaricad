@@ -69,12 +69,13 @@ function png(b: Uint8Array): PdfImage | null {
   const raw = unzlibSync(packed);
 
   const gray = type === 0 || type === 4;
-  const colors = new Uint8Array(w * h * (gray ? 1 : 3));
+  // What a file that was cut short doesn't have stays white.
+  const colors = new Uint8Array(w * h * (gray ? 1 : 3)).fill(255);
   const alpha = type >= 4 || clear ? new Uint8Array(w * h).fill(255) : undefined;
   const step = Math.max(1, (channels * depth) >> 3);
   const top = (1 << Math.min(depth, 8)) - 1;
   let at = 0;
-  for (const [x0, y0, dx, dy] of interlaced ? PASSES : [[0, 0, 1, 1]]) {
+  read: for (const [x0, y0, dx, dy] of interlaced ? PASSES : [[0, 0, 1, 1]]) {
     const cols = Math.ceil((w - x0) / dx);
     const rows = Math.ceil((h - y0) / dy);
     if (cols <= 0 || rows <= 0) continue;
@@ -84,7 +85,7 @@ function png(b: Uint8Array): PdfImage | null {
       const filter = raw[at++];
       const line = raw.slice(at, at + size);
       at += size;
-      if (line.length < size) return null;
+      if (line.length < size) break read;
       for (let i = 0; i < size; i++) {
         const [left, up, corner] = [i >= step ? line[i - step] : 0, above[i], i >= step ? above[i - step] : 0];
         if (filter === 1) line[i] += left;

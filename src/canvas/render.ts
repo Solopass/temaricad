@@ -410,6 +410,16 @@ function drawPicture(ctx: CanvasRenderingContext2D, e: PictureEntity, dc: DrawCo
       else ctx.lineTo(s.x, s.y);
     });
   };
+  const rings = pictureRings(e);
+  const frame = () => {
+    if (!e.picture.frame || !e.picture.clip) return; // the frame of a whole picture is drawn as its outline
+    const ring = rings[rings.length - 1];
+    trace([[...ring, ring[0]]]);
+    ctx.strokeStyle = e.style?.color || dc.layers.get(e.layerId)?.color || dc.theme.ink;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  };
+  if (e.picture.off) return frame();
   const img = e.picture.note ? undefined : dc.picture?.(e.picture.file);
   if (img === "loading") return;
   if (!img) {
@@ -434,7 +444,6 @@ function drawPicture(ctx: CanvasRenderingContext2D, e: PictureEntity, dc: DrawCo
     ctx.restore();
     return;
   }
-  const rings = pictureRings(e);
   const [o, u, v] = [e.points[0], e.points[1], e.points[3]].map((p) => worldToScreen(dc.cam, p));
   ctx.save();
   trace(rings);
@@ -444,13 +453,7 @@ function drawPicture(ctx: CanvasRenderingContext2D, e: PictureEntity, dc: DrawCo
   ctx.transform(u.x - o.x, u.y - o.y, o.x - v.x, o.y - v.y, v.x, v.y);
   ctx.drawImage(img, 0, 0, 1, 1);
   ctx.restore();
-  if (e.picture.frame && e.picture.clip) {
-    const ring = rings[rings.length - 1];
-    trace([[...ring, ring[0]]]);
-    ctx.strokeStyle = e.style?.color || dc.layers.get(e.layerId)?.color || dc.theme.ink;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
+  frame();
 }
 
 /** A blank patch over what was drawn before it. */

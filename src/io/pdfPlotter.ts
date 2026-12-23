@@ -265,9 +265,9 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
     }
     case "image": {
       const name = paints.image(m.href);
-      if (!name) return [];
       const [q, u, v] = m.at.map((p) => ({ x: X(p.x), y: Y(p.y) }));
       const path = m.rings.map((ring) => ring.map((p, i) => `${n(X(p.x))} ${n(Y(p.y))} ${i ? "l" : "m"}`).join(" ") + " h").join(" ");
+      if (!name) return ["0.5 G", `${path} S`]; // damaged: where it belongs
       return ["q", `${path} W* n`, ...(m.opacity < 1 ? [`/${paints.opacity(m.opacity)} gs`] : []), `${[u.x - q.x, u.y - q.y, v.x - q.x, v.y - q.y, q.x, q.y].map(n).join(" ")} cm /${name} Do`, "Q"];
     }
     case "dot": {
