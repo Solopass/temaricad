@@ -26,6 +26,7 @@ import {
   STYLE_KEYS,
   bboxOf,
   drawable,
+  drawingWarnings,
   editable,
   fail,
   findLayer,
@@ -395,7 +396,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       return withStyle(e, styleArgs(w), []) as WallEntity;
     });
     store().commit(addPatch(doc, label(walls.length === 1 ? "wall" : `${walls.length} walls`), walls));
-    return { added: walls.map((w) => ({ id: w.id, a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness) };
+    return { added: walls.map((w) => ({ id: w.id, a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness), ...drawingWarnings(false) };
   },
 
   insert_symbols(a) {
@@ -453,7 +454,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     }).filter((p) => p !== null);
     if (!placed.length) fail(`Nothing was placed. ${failed.map((f) => `symbols[${f.item}]: ${f.error}`).join("; ")}`);
     store().commit({ label: label(placed.length === 1 ? `place ${placed[0].symbol}` : `place ${placed.length} symbols`), ops });
-    return { placed, ...(failed.length ? { failed } : {}) };
+    return { placed, ...(failed.length ? { failed } : {}), ...drawingWarnings() };
   },
 
   measure(a) {

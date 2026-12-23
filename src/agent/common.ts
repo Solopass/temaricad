@@ -5,6 +5,7 @@ import { entityBBox, unionBox } from "../kernel/prims";
 import { canSelect } from "../state/selection";
 import { PAPER_SIZES } from "../io/plot";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
+import { roomProblems } from "../state/roomCheck";
 import { editingSymbol } from "../state/symbolEditOps";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -242,6 +243,28 @@ export function sizeWarnings(): { warnings?: string[] } {
     if (bad.length) out.push(`Text too ${word} for a drawing ${round(size)} mm across: ${bad.slice(0, 10).map((e) => e.id).join(", ")}${bad.length > 10 ? " ..." : ""}. Resize it with move_rotate_scale {"ids", "scale"}.`);
   }
   return out.length ? { warnings: [...new Set(out)] } : {};
+}
+
+/** Rooms without a door and spaces with two names, in words that say how to fix them. `doors: false` leaves doors out, for before they are placed. */
+export function roomWarnings(doors = true): string[] {
+  const { doc, index } = store();
+  return roomProblems(doc, index.ctx).flatMap((p) => {
+    const names = p.names.map((n) => `"${n}"`).join(" and ");
+    if (p.problem === "shared_space")
+      return [`${names} are in one space: there is no wall between them. Add the missing wall with add_walls. If it is meant to be one open space, keep one label: rename ${p.ids[0]} with tag_rooms, e.g. "${p.names.join(" / ")}", and delete ${p.ids.slice(1).join(", ")}.`];
+    if (!doors) return [];
+    const s = p.doorSpot;
+    const how = s
+      ? `For a door to "${s.to}": insert_symbols {"symbols": [{"symbol": "door-single", "position": ${JSON.stringify(rp(s.position))}, "wallId": "${s.wall}"}]}.`
+      : "Put one in a wall of the room with insert_symbols, with the wallId of that wall.";
+    return [`${names} ${p.names.length > 1 ? "have" : "has"} no door yet. ${how}`];
+  });
+}
+
+/** Everything worth telling the model about the drawing: wrong text sizes and room problems. */
+export function drawingWarnings(doors = true): { warnings?: string[] } {
+  const all = [...(sizeWarnings().warnings ?? []), ...roomWarnings(doors)];
+  return all.length ? { warnings: all } : {};
 }
 
 /** Short, model-friendly description of an entity. */

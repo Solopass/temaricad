@@ -39,6 +39,7 @@ bun run tcad schema            # every command with its JSON Schema
   **Installed builds** have a Rust listener (`src-tauri/src/bridge.rs`) with the same security (loopback only, random port, per-launch token, Host check, no browser `Origin`). It is off by default: start the app with `TCAD_BRIDGE=1` (on macOS: `open -a TemariCad --env TCAD_BRIDGE=1`), or create an empty `bridge-enabled` file in the app's data folder (`~/Library/Application Support/com.solopass.temaricad/` on macOS). The app then writes `tcad-bridge.json` there (user-readable only) and `--live` finds it when no dev server is running; `--bridge <file>` picks one explicitly.
 - **MCP:** `bun run tcad mcp --file plan.tcad` or `bun run tcad mcp --live` serves every command as an MCP tool over stdio (draw.line becomes `draw_line`, plus `batch`).
 - `export.svg` and `export.png` (or `render --as png`) write pictures an agent can look at. PNG is rasterised with resvg and is available from the CLI, MCP, and `--live` (the CLI fetches the window's SVG and rasterises it locally).
+- `room.add` builds rooms from their inside size and places the walls; `room.check` finds rooms without a door and two names in one space.
 
 ## Agent panel (desktop app)
 

@@ -85,16 +85,40 @@ describe("test drawings for the agent", () => {
     expect(failed("room")).toEqual([]);
   });
 
+  test("room and floor plan from inside sizes", async () => {
+    await run("new_drawing", { type: "building", units: "mm" });
+    const one = await run("add_rooms", { thickness: 200, rooms: [{ name: "Bedroom", x: 0, y: 0, width: 4000, height: 3000 }] });
+    const { bottom, top } = one.rooms[0].walls;
+    await run("insert_symbols", { symbols: [{ symbol: "door-single", position: { x: 2000, y: 0 }, wallId: bottom }, { symbol: "window", position: { x: 2000, y: 3000 }, wallId: top }] });
+    expect(failed("room")).toEqual([]);
+
+    useDocumentStore.getState().load(newDocument());
+    await run("new_drawing", { type: "building", units: "mm" });
+    const plan = await run("add_rooms", { style: "insulated", rooms: [{ name: "Living", x: 0, y: 0, width: 5000, height: 4000 }, { name: "Bedroom", x: 5100, y: 0, width: 3500, height: 4000 }] });
+    await run("insert_symbols", { symbols: [{ symbol: "door-single", position: { x: 2000, y: 0 }, wallId: plan.rooms[0].walls.bottom }, { symbol: "door-single", position: { x: 5050, y: 2000 }, wallId: plan.rooms[0].walls.right }] });
+    await run("set_sheet", { paper: "a3", landscape: true });
+    await run("add_layout", { name: "Plan", scale: 50 });
+    expect(failed("floor-plan")).toEqual([]);
+  });
+
   test("floor plan", async () => {
     const outside = await house(9000, 6000);
     await run("add_walls", { walls: [wall(4500, 0, 4500, 6000)] });
     await run("insert_symbols", { symbols: [{ symbol: "door-single", position: { x: 2000, y: 0 }, wallId: outside[0] }] });
     await run("tag_rooms", { rooms: [{ name: "Kitchen", at: { x: 2000, y: 3000 } }, { name: "Bedroom", at: { x: 7000, y: 3000 } }] });
-    expect(failed("floor-plan")).toEqual(["outside walls insulated", "A3 paper", "layout at 1:50", "whole plan on the sheet"]);
+    expect(failed("floor-plan")).toEqual(["a door in every room", "outside walls insulated", "A3 paper", "layout at 1:50", "whole plan on the sheet"]);
     await run("set_wall_style", { walls: [{ ids: outside, style: "insulated" }] });
     await run("set_sheet", { paper: "a3", landscape: true });
     await run("add_layout", { name: "Plan", scale: 50 });
+    // Two rooms, but only the kitchen has a door.
+    expect(failed("floor-plan")).toEqual(["a door in every room"]);
+    const inner = doc().entities.filter((e) => e.kind === "wall").at(-1)!.id;
+    await run("insert_symbols", { symbols: [{ symbol: "door-single", position: { x: 4500, y: 3000 }, wallId: inner }] });
     expect(failed("floor-plan")).toEqual([]);
+    // A second name in the kitchen: the wall between the two is missing.
+    await run("tag_rooms", { rooms: [{ name: "Study", at: { x: 1000, y: 1500 } }] });
+    expect(failed("floor-plan")).toEqual(["a wall between all named rooms"]);
+    await run("undo", {});
     // Pictures come from the same code as the PNG export.
     expect(picture()!.length).toBeGreaterThan(1000);
     expect(picture(doc().layouts![0].id)!.length).toBeGreaterThan(1000);
