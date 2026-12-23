@@ -64,6 +64,7 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
   const catalog = add(""); // placeholder, filled below
   const pagesObj = add("");
   const font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  const bold = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
   const infoObj = add(`<< /Producer ${pdfString(info.producer ?? "TemariCad")} /Title ${pdfString(info.title ?? "Drawing")} >>`);
   const tiles = new Map(
     (info.tiles ?? []).map((t) => {
@@ -80,7 +81,7 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
   for (const p of pages) {
     const stream = p.ops.join("\n");
     const content = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R >>${patternRes} >> /Contents ${content} 0 R >>`));
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R /F2 ${bold} 0 R >>${patternRes} >> /Contents ${content} 0 R >>`));
   }
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
   objects[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;

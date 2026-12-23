@@ -363,6 +363,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     const tags: string[] = [];
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
+    if (e.style?.endingSize && (e.style.startEnding || e.style.endEnding)) tags.push(`endSize=${fmt(e.style.endingSize)}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
     if (e.style?.fill && e.style.fillScale !== undefined && Number.isFinite(e.style.fillScale) && e.style.fillScale > 0 && e.style.fillScale !== 1) tags.push(`fillScale=${fmt(e.style.fillScale)}`);
     if (e.style?.fill) for (const k of FILL_FIELDS) if (e.style[k] !== undefined) tags.push(`${k}=${Array.isArray(e.style[k]) ? (e.style[k] as number[]).map((v) => Number(v.toPrecision(12))).join(",") : e.style[k]}`);
@@ -484,6 +485,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       g(40, X(em * 0.72)); // DXF height is the cap height
       g(1, line.replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%")); // typed percent signs, not an underline code
       if (widthFactor !== 1) g(41, widthFactor);
+      if (e.kind === "text" && e.style?.bold) g(7, "BOLD");
       if (angle) g(50, (normAngle(angle) * 180) / Math.PI);
       if (align !== "left") {
         g(72, align === "center" ? 1 : 2);
@@ -1473,6 +1475,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const end = t.slice(4);
       if (t.startsWith("start=") && ending(start)) st.startEnding = start;
       if (t.startsWith("end=") && ending(end)) st.endEnding = end;
+      if (t.startsWith("endSize=") && Number(t.slice(8)) > 0) st.endingSize = Number(t.slice(8));
       if (t.startsWith("fill=") && patternById(t.slice(5))) st.fill = t.slice(5);
       if (t.startsWith("fillScale=")) {
         const v = Number(t.slice(10));
@@ -1504,6 +1507,11 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   /** Width factors of the text styles that are not 1, by upper-case name (MTEXT takes its style's). */
   const styleWidth = new Map<string, number>();
   for (const r of records(tables)) if (r.type === "STYLE" && r.str(2) && r.num(41, 1) > 0) styleWidth.set(r.str(2).toUpperCase(), r.num(41, 1));
+
+  /** Text styles with a bold font. */
+  const boldStyles = new Set<string>();
+  for (const r of records(tables)) if (r.type === "STYLE" && r.str(2) && (/bold|bd[a-z]?\.tt[fc]$/i.test(r.str(3)) || r.str(2).toUpperCase() === "BOLD")) boldStyles.add(r.str(2).toUpperCase());
+  const bolder = (rec: Rec, e: { style?: Entity["style"] }) => (boldStyles.has(rec.str(7, "STANDARD").toUpperCase()) ? { style: { ...e.style, bold: true as const } } : {});
 
   const textHeight = (rec: Rec) => {
     const h = rec.num(40, 2.5);
@@ -1738,7 +1746,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const h72 = rec.num(72);
         const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
-        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align, ...stretch(rec.num(41, 1)) });
+        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align, ...stretch(rec.num(41, 1)), ...bolder(rec, base) });
         return;
       }
       case "MTEXT": {
@@ -1767,7 +1775,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         // First baseline sits about one cap height below a top-attached insertion point.
         const step = LINE_HEIGHT * h;
         const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - (lines.length - 1) * step) / 2 : -(lines.length - 1) * step;
-        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align, ...wide });
+        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align, ...wide, ...bolder(rec, base) });
         return;
       }
       case "POINT":

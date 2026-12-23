@@ -1,5 +1,6 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
+import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
 import { patternById } from "../kernel/hatch";
 import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
@@ -143,6 +144,7 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
     const st = e.style as Record<string, unknown>;
     for (const k of ["color", "dash"]) if (st[k] !== undefined && typeof st[k] !== "string") delete st[k];
     if (st.fill !== undefined && (typeof st.fill !== "string" || !patternById(st.fill))) delete st.fill;
+    if (st.bold !== true) delete st.bold;
     cleanFill(st);
     for (const k of ["penWeight", "fillScale", "endingSize"]) if (st[k] !== undefined && !isPos(st[k])) delete st[k];
   }
@@ -251,6 +253,16 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         else {
           if (typeof r.showArea !== "boolean") delete r.showArea;
           if (typeof r.area !== "number" || !Number.isFinite(r.area)) delete r.area;
+        }
+      }
+      if (any.table !== undefined) {
+        const t = any.table as Record<string, unknown> | null;
+        // A damaged table leaves its words and lines.
+        try {
+          if (!isPt(t?.corner) || !Number.isInteger(t?.shapes)) throw new Error();
+          any.table = { ...readTable(t), corner: t!.corner, shapes: t!.shapes };
+        } catch {
+          delete any.table;
         }
       }
       if (any.callout !== undefined) {

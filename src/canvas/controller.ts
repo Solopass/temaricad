@@ -1,6 +1,7 @@
 // Owns the three viewport canvases, the camera, pointer/keyboard input and
 // the requestAnimationFrame loop. Lives outside React: stores are read
 // directly and redraws are driven by dirty flags.
+import { openTable, tableOf } from "../state/tables";
 import type { Entity, Id, PaperViewport } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
 import { entityBBox, unionBox } from "../kernel/prims";
@@ -659,6 +660,10 @@ export class ViewportController {
     if (this.tool instanceof SelectTool && !this.tool.busy()) {
       const ds = useDocumentStore.getState();
       const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom(), this.pickable())[0]?.entity;
+      if (hit && ds.selection.has(hit.id) && tableOf(ds.doc, hit)) {
+        openTable();
+        return;
+      }
       if (hit?.kind === "text") {
         // A room tag's text is generated (name + area): edit the name and let the label follow.
         const seq = ds.loadSeq;

@@ -103,7 +103,7 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
           const at = wf === 1 ? `x="${f(X(px))}" y="${f(Y(py))}"` : `x="0" y="0"`;
           const turn = wf === 1 ? `rotate(${f(deg)} ${f(X(px))} ${f(Y(py))})` : `translate(${f(X(px))} ${f(Y(py))}) rotate(${f(deg)}) scale(${f(wf)} 1)`;
           body.push(
-            `<text ${at} font-family="Helvetica, Arial, sans-serif" font-size="${f(m.height / s)}" text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="${turn}">${esc(line)}</text>`,
+            `<text ${at} font-family="Helvetica, Arial, sans-serif"${m.bold ? ' font-weight="bold"' : ""} font-size="${f(m.height / s)}"${/^ |  | $/.test(line) ? ' xml:space="preserve"' : ""} text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="${turn}">${esc(line)}</text>`,
           );
         });
         if (m.clip) body.splice(start, body.length - start, `<g clip-path="url(#${clipId(m.clip)})">`, ...body.slice(start), "</g>");

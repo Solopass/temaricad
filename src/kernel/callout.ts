@@ -3,7 +3,7 @@ import type { PolylineEntity, TextEntity } from "./types";
 import { LINE_HEIGHT, textLines, textWidth } from "./textMetrics";
 import { type Vec2, add, rotate, sub } from "./vec";
 
-type CalloutText = Pick<TextEntity, "position" | "text" | "height" | "rotation" | "align" | "widthFactor" | "callout">;
+type CalloutText = Pick<TextEntity, "position" | "text" | "height" | "rotation" | "align" | "widthFactor" | "callout" | "style">;
 
 /** From the arrow tip to beside the text. `k` is the layer's scale. Empty for text without an arrow. */
 export function calloutPath(e: CalloutText, k: number): Vec2[] {
@@ -14,12 +14,12 @@ export function calloutPath(e: CalloutText, k: number): Vec2[] {
   const lines = textLines(e.text);
   /** Left and right end of a line of the text, along its baseline. */
   const span = (w: number): [number, number] => (e.align === "left" ? [0, w] : e.align === "center" ? [-w / 2, w / 2] : [-w, 0]);
-  const block = span(textWidth(e.text, h) * wf);
+  const block = span(textWidth(e.text, h, e.style?.bold) * wf);
   const from = rotate(sub(points[points.length - 1], e.position), -e.rotation).x;
   const left = from < (block[0] + block[1]) / 2;
   // The line meets the first line of the text on the left and the last one on the right, at half the height of a capital.
   const row = left ? 0 : lines.length - 1;
-  const own = span(textWidth(lines[row], h) * wf);
+  const own = span(textWidth(lines[row], h, e.style?.bold) * wf);
   const end = { x: left ? own[0] - 0.5 * h : own[1] + 0.5 * h, y: 0.36 * h - row * LINE_HEIGHT * h };
   const place = (p: Vec2) => add(e.position, rotate(p, e.rotation));
   // Without a corner of its own the line gets a short level piece next to the text.

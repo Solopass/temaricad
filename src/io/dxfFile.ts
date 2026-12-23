@@ -284,9 +284,11 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
       tagged(["role=sheet"]);
     }
   });
-  table("STYLE", 1, (own) => {
+  table("STYLE", 2, (own) => {
     row("STYLE", own, "AcDbTextStyleTableRecord");
     p(2, "Standard", 70, 0, 40, "0.0", 41, "1.0", 50, "0.0", 71, 0, 42, "2.5", 3, "arial.ttf", 4, "");
+    row("STYLE", own, "AcDbTextStyleTableRecord");
+    p(2, "BOLD", 70, 0, 40, "0.0", 41, "1.0", 50, "0.0", 71, 0, 42, "2.5", 3, "arialbd.ttf", 4, "");
   });
   table("VIEW", 0, () => {});
   table("UCS", 0, () => {});
