@@ -3,6 +3,7 @@
 // the .tcad file. Model units are millimetres; angles are radians, CCW.
 import type { PanelLayout } from "./panels";
 import type { SolidsRecipe } from "./solidItems";
+import type { Picture } from "./picture";
 import type { Underlay } from "./underlay";
 import type { Vec2 } from "./vec";
 
@@ -190,6 +191,8 @@ export interface PolygonEntity extends EntityBase {
   regular?: boolean;
   /** Hides what lies under it, as blank paper does (a wipeout). `frame`: its outline shows. */
   mask?: { frame?: true };
+  /** A placed picture (kernel/picture). Its four corners say where it goes. */
+  picture?: Picture;
 }
 
 export interface SplineEntity extends EntityBase {
@@ -567,6 +570,8 @@ export interface CadDocument {
   /** A picture behind the drawing, to trace over (kernel/underlay): its place, and the PNG or JPEG as a data URL. */
   underlay?: Underlay;
   underlayImage?: string;
+  /** The files of placed pictures, as PNG or JPEG data URLs, by the name the picture has for its file. One that isn't here is missing. */
+  pictures?: Record<string, string>;
   /** The DXF this drawing was opened from. Exporting puts the changes into it (io/dxfKeep). */
   dxfSource?: DxfSource;
 }

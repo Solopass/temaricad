@@ -7,13 +7,16 @@
 //               as a small file of its own, whose records are then fitted in here with new handles and names.
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
 import { translateEntity } from "../kernel/edit";
+import { isPicture } from "../kernel/cover";
 import { FADE } from "../kernel/materials";
+import type { PictureEntity } from "../kernel/picture";
 import type { PrimContext } from "../kernel/prims";
 import type { CadDocument, DxfSource, Entity, Id, Layer, PaperViewport, SymbolDef, TextEntity } from "../kernel/types";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
 import { normalizeSheet } from "../state/sheetModel";
 import { type DxfExportOptions, type DxfImportOptions, type DxfOrigins, type SheetPlace, LTYPES, PART_GROUP, type Pair, decodeXText, dxfWeight, encodeText, escMtext, exactColor, exportDxf, hexToAci, importDxf, pairs, stableJson, xChunks } from "./dxfCodec";
+import { IMAGE_CLASSES } from "./dxfFile";
 import { pageTag } from "./dxfPage";
 
 // ---------------------------------------------------------------- on import
@@ -243,6 +246,12 @@ function set(r: Raw, code: number, value: string | null) {
   r.items.splice(OWN_CODES.has(code) && layer >= 0 ? layer + 1 : data < 0 ? r.items.length : data, 0, [code, value]);
 }
 
+/** What a dictionary has under a name. */
+const entryOf = (r: Raw, name: string) => {
+  const i = r.items.findIndex(([c, v]) => c === 3 && up(v.trim()) === name);
+  return i < 0 ? "" : r.items[i + 1]?.[1].trim();
+};
+
 /** Add values at the end, ahead of any extended data. */
 function append(r: Raw, ...values: Pair[]) {
   const data = r.items.findIndex(([c]) => c === 1001);
@@ -298,6 +307,7 @@ const POINTS: Record<string, number[]> = {
   TRACE: [10, 11, 12, 13],
   "3DFACE": [10, 11, 12, 13],
   LEADER: [10],
+  OLE2FRAME: [10, 11],
   DIMENSION: [10, 11, 12, 13, 14, 15, 16],
 };
 /** These keep their points in a system that an extrusion direction turns round. */
@@ -314,7 +324,7 @@ function shift(r: Raw, d: Vec2): boolean {
     r.items[i + 1] = [code + 10, fmt(parseFloat(r.items[i + 1][1]) + by.y)];
   };
   if (r.type === "SEQEND" || r.type === "POLYLINE") return true;
-  if (r.type === "WIPEOUT" || r.type === "ACAD_TABLE") {
+  if (r.type === "WIPEOUT" || r.type === "ACAD_TABLE" || r.type === "IMAGE" || r.type.endsWith("UNDERLAY")) {
     // Only the first point is a place. The others are directions, pixels, or what a cell holds.
     move(r.items.findIndex(([c]) => c === 10), 10);
     return true;
@@ -397,6 +407,12 @@ function anchor(e: Entity): Vec2 {
       return e.center;
   }
 }
+
+/** A picture's corners as a DXF can have them: opposite sides alike. */
+const isStraight = ([a, b, c, d]: Vec2[]) => {
+  const slack = 1e-6 * Math.max(Math.abs(c.x - a.x), Math.abs(c.y - a.y), 1);
+  return Math.abs(b.x - a.x - (c.x - d.x)) < slack && Math.abs(b.y - a.y - (c.y - d.y)) < slack;
+};
 
 /** Sizes on this object follow its layer's scale: words, dimensions, patterns, arrows. */
 const followsScale = (e: Entity) => e.kind === "text" || e.kind === "dimension" || e.kind === "symbol" || !!e.style?.startEnding || !!e.style?.endEnding || (!!e.style?.fill && e.style.fill !== "solid" && e.style.fill !== FADE);
@@ -522,6 +538,7 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
       if (callout && old.some((e, i) => !same(e.style ?? {}, cur[i]!.style ?? {}))) return false;
       const reworded = callout ? old.findIndex((e, i) => e.kind === "text" && e.text !== (cur[i] as TextEntity).text) : -1;
       const free = a.kind === "symbol" && b.kind === "symbol" && old.length === 1 && !flipped && unit.length === 1 && r.type === "INSERT";
+      const turned = r.type === "IMAGE" && isPicture(a) && isPicture(b) && old.length === 1 && !b.picture.note && isStraight(b.points);
       const scales = inBlock ? { was: 1, is: 1 } : { was: scaleWas(a.layerId), is: scaleNow(b.layerId) };
       if (!words && scales.was !== scales.is && old.some(followsScale) && !(a.kind === "symbol" && scaleNow(a.layerId) === scaleWas(a.layerId))) return false;
       const d = { x: anchor(b).x - anchor(a).x, y: anchor(b).y - anchor(a).y };
@@ -536,6 +553,7 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
         let t = look(translateEntity(e, d), to);
         if (words && t.kind === "text" && to.kind === "text") t = { ...t, text: to.text, height: to.height, rotation: to.rotation };
         if (i === reworded && t.kind === "text") t = { ...t, text: (to as TextEntity).text };
+        if (turned) t = { ...t, points: (to as PictureEntity).points } as Entity;
         if (free && t.kind === "symbol" && to.kind === "symbol") t = { ...t, rotation: to.rotation, scaleX: to.scaleX, scaleY: to.scaleY };
         return same(bare(t), bare(to));
       });
@@ -627,6 +645,16 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
         if (!near(a.scaleX, b.scaleX)) set(r, 41, fmt(b.scaleX));
         if (!near(a.scaleY, b.scaleY)) set(r, 42, fmt(b.scaleY));
         if (!near(Math.abs(a.scaleX), Math.abs(b.scaleX))) set(r, 43, fmt(Math.abs(b.scaleX)));
+      }
+      if (turned && isPicture(b)) {
+        // The size of one pixel across and up.
+        const [o, u, , v] = b.points;
+        const { w, h } = b.picture;
+        for (const [c, x, y] of [[11, (u.x - o.x) / w, (u.y - o.y) / w], [12, (v.x - o.x) / h, (v.y - o.y) / h]]) {
+          if (near(num(r, c), x / k) && near(num(r, c + 10), y / k)) continue;
+          set(r, c, fmt(x / k));
+          set(r, c + 10, fmt(y / k));
+        }
       }
       const step = { x: by.x / k, y: by.y / k };
       if (r.type === "POLYLINE") for (const v of unit) shift(v, num(r, 230, 1) < 0 ? { x: -step.x, y: step.y } : step);
@@ -732,6 +760,18 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     }
   }
 
+  // The files of our pictures: the file's own object for one it has already, else ours.
+  const newDefs: Raw[] = [];
+  const objects0 = f.part("OBJECTS").recs;
+  if (ours) {
+    for (const g of ours.part("OBJECTS").recs) {
+      if (g.type !== "IMAGEDEF") continue;
+      const there = objects0.find((r) => r.type === "IMAGEDEF" && up(decodeXText(get(r, 1) ?? "")) === up(decodeXText(get(g, 1) ?? "")));
+      if (there) handles.set(handleOf(g), handleOf(there));
+      else newDefs.push(g);
+    }
+  }
+
   /** Names our records use, as this file has them; a row that is missing is added. */
   const names = new Map<string, string>();
   const named = (type: "LTYPE" | "STYLE" | "DIMSTYLE", name: string): string => {
@@ -799,6 +839,27 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     }
     if ((r.type === "TEXT" || r.type === "MTEXT") && !items.some(([c]) => c === 7)) items.splice(items.findIndex(([c]) => c === 40) + 1, 0, [7, named("STYLE", "Standard")]);
     return { type: r.type, items, at: -1 };
+  }
+
+  if (ours?.part("OBJECTS").recs.some((g) => g.type === "IMAGEDEF")) {
+    const root = objects0[0];
+    let dict = objects0.find((r) => r.type === "DICTIONARY" && handleOf(r) === up(entryOf(root, "ACAD_IMAGE_DICT")));
+    if (!dict && newDefs.length) {
+      const h = newHandle();
+      append(root, [3, "ACAD_IMAGE_DICT"], [350, h]);
+      dict = { type: "DICTIONARY", items: [[5, h], [330, handleOf(root)], [100, "AcDbDictionary"], [281, "1"]], at: -1 };
+      objects0.push(dict);
+    }
+    const taken = new Set(dict?.items.filter(([c]) => c === 3).map(([, v]) => up(v)));
+    for (const g of newDefs) {
+      const r = adopt(g, handleOf(dict!));
+      append(dict!, [3, unique("Picture", taken, "Picture")], [350, handleOf(r)]);
+      objects0.push(r);
+    }
+    for (const g of ours.part("OBJECTS").recs) if (g.type === "IMAGEDEF_REACTOR") objects0.push(adopt(g, mapped(get(g, 330)!)));
+    let classes = f.part("CLASSES");
+    if (!classes) f.parts.splice(1, 0, (classes = { name: "CLASSES", head: { type: "SECTION", items: [[2, "CLASSES"]], at: -1 }, recs: [] }));
+    for (const items of IMAGE_CLASSES) if (!classes.recs.some((r) => up(get(r, 1)) === items[0][1])) classes.recs.push({ type: "CLASS", items: items.filter(([c]) => c !== 91 || f.version > 1015), at: -1 });
   }
 
   /** Our records for each object in one of our spaces or blocks. */

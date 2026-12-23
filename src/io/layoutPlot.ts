@@ -130,6 +130,9 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
     } else if (m.t === "fill") {
       const rings = m.rings.map((ring) => clipPolygon(ring.map((p) => toPaper(vp, p)), r)).filter((ring) => ring.length >= 3);
       if (rings.length) out.push({ ...m, rings, ...(m.paint ? { paint: movePaint(m.paint, { a: 1 / vp.scale, b: 0, c: 0, d: 1 / vp.scale, ...shift(vp) }) } : {}) });
+    } else if (m.t === "image") {
+      const rings = m.rings.map((ring) => clipPolygon(ring.map((p) => toPaper(vp, p)), r)).filter((ring) => ring.length >= 3);
+      if (rings.length) out.push({ ...m, rings, at: [toPaper(vp, m.at[0]), toPaper(vp, m.at[1]), toPaper(vp, m.at[2])] });
     } else if (m.t === "dot") {
       const p = toPaper(vp, m.p);
       if (inside(p)) out.push({ ...m, p });

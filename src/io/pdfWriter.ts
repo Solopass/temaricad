@@ -2,6 +2,7 @@
 // Everything written is one byte per character (text uses WinAnsi octal escapes), so
 // string length == byte length and the xref offsets are exact.
 import { zlibSync } from "fflate";
+import type { PdfImage } from "./pdfImage";
 
 export interface PdfPage {
   /** Page size in points (1/72 in). */
@@ -55,19 +56,25 @@ export interface PdfTile {
   ops: string[];
 }
 
+/** Bytes as a string with one character for each. */
+function binary(data: Uint8Array): string {
+  let raw = "";
+  for (let i = 0; i < data.length; i += 8192) raw += String.fromCharCode(...data.subarray(i, i + 8192));
+  return raw;
+}
+
 /** A stream object, packed when that is asked for and makes it smaller. */
 function streamObject(dict: string, body: string, compress?: boolean): string {
   if (compress && body.length > 200) {
     const packed = zlibSync(pdfBytes(body), { level: 6 });
-    let raw = "";
-    for (let i = 0; i < packed.length; i += 8192) raw += String.fromCharCode(...packed.subarray(i, i + 8192));
+    const raw = binary(packed);
     return `<< ${dict}/Filter /FlateDecode /Length ${raw.length} >>\nstream\n${raw}\nendstream`;
   }
   return `<< ${dict}/Length ${body.length} >>\nstream\n${body}\nendstream`;
 }
 
 /** Serialise pages to a PDF file as a string with one character per byte. `compress` packs the drawing, to about a tenth. */
-export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string; patterns?: PdfPattern[]; tiles?: PdfTile[]; compress?: boolean } = {}): string {
+export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string; patterns?: PdfPattern[]; tiles?: PdfTile[]; images?: { name: string; image: PdfImage }[]; /** see-through levels, by name */ clear?: Map<string, number>; compress?: boolean } = {}): string {
   const objects: string[] = []; // 1-based object bodies
   const add = (body: string) => {
     objects.push(body);
@@ -87,11 +94,18 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
     const id = p.tile === undefined ? add(`<< /Type /Pattern ${p.dict} >>`) : add(`<< /Type /Pattern ${p.dict} /Resources << /XObject << /T ${tiles.get(p.tile)} 0 R >> >> /Length 5 >>\nstream\n/T Do\nendstream`);
     return `/${p.name} ${id} 0 R`;
   });
+  const stream = (dict: string, data: Uint8Array) => add(`<< ${dict} /Length ${data.length} >>\nstream\n${binary(data)}\nendstream`);
+  const images = (info.images ?? []).map(({ name, image }) => {
+    const mask = image.mask && stream(image.mask.dict, image.mask.data);
+    return `/${name} ${stream(`${image.dict}${mask ? ` /SMask ${mask} 0 R` : ""}`, image.data)} 0 R`;
+  });
+  const imageRes = images.length ? ` /XObject << ${images.join(" ")} >>` : "";
+  const clearRes = info.clear?.size ? ` /ExtGState << ${[...info.clear].map(([name, v]) => `/${name} << /ca ${n(v)} >>`).join(" ")} >>` : "";
   const patternRes = patterns.length ? ` /Pattern << ${patterns.join(" ")} >>` : "";
   const kids: number[] = [];
   for (const p of pages) {
     const content = add(streamObject("", p.ops.join("\n"), info.compress));
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R /F2 ${bold} 0 R >>${patternRes} >> /Contents ${content} 0 R >>`));
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R /F2 ${bold} 0 R >>${patternRes}${imageRes}${clearRes} >> /Contents ${content} 0 R >>`));
   }
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
   objects[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;

@@ -12,8 +12,10 @@ import { layoutDisplayList } from "../io/layoutPlot";
 import { plotPaper, plotPdf, sheetLayout, type PdfOptions } from "../io/pdfPlotter";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { dimStyleOf } from "../kernel/dimensions";
-import { CLASSIC, drawEntities, drawPaperSpace } from "../canvas/render";
+import { picturesRead, CLASSIC, drawEntities, drawPaperSpace } from "../canvas/render";
 import { activeLayout } from "./layouts";
+import { missingPictures } from "../io/pictureFiles";
+import { missingNote, withPictures } from "./pictureLoad";
 import { layoutPaper, sheetBounds } from "./sheetModel";
 import { layoutTitle, titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
@@ -123,6 +125,7 @@ export async function importDxfIntoDrawing() {
     if (!f) return;
     const r = await readDxf(f.name, decodeDxf(f.bytes), false);
     if (!r) return;
+    r.doc = await withPictures(r.doc, f.path);
     // Another drawing was opened while the file picker or unit prompt was up: do not merge into it.
     if (store().loadSeq !== seq) return;
     if (editingSymbol(store().doc)) {
@@ -137,6 +140,8 @@ export async function importDxfIntoDrawing() {
     store().commit(m.patch);
     store().setSelection(m.patch.ops.flatMap((o) => (o.op === "add" ? [o.entity.id] : [])));
     host().emit("fit");
+    const note = missingNote(missingPictures(r.doc));
+    if (note) r.warnings.push(note);
     const warn = r.warnings.length ? ` ${r.warnings.join(" ")}` : "";
     postNotice(`Imported ${m.entities} object(s), ${m.layers} layer(s) and ${m.symbols} block(s) from ${f.name}.${warn}`, r.warnings.length ? "error" : "info");
   } catch (e) {
@@ -177,11 +182,14 @@ export async function openDrawing() {
     if (/\.dxf$/i.test(f.name)) {
       const r = await readDxf(f.name, decodeDxf(f.bytes), true);
       if (!r) return;
+      r.doc = await withPictures(r.doc, f.path);
       if (!(await stillOk())) return;
       // An imported DXF is a new, unsaved drawing.
       store().load(r.doc, { name: `${stem(f.name)}.${FILE_EXT}`, path: null, dirty: true });
       docHandle = null;
       const n = r.doc.entities.length;
+      const note = missingNote(missingPictures(r.doc));
+      if (note) r.warnings.push(note);
       const warn = r.warnings.length ? ` ${r.warnings.join(" ")}` : "";
       postNotice(`Imported ${n} object(s) and ${r.doc.symbols.length} block(s) from ${f.name}.${warn}`, r.warnings.length ? "error" : "info");
     } else {
@@ -266,6 +274,7 @@ export async function renderDrawingPng(maxPx = 3200): Promise<{ png: Uint8Array;
   if (!ctx) return null;
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
+  const picture = await picturesRead(s.doc);
   drawEntities(
     ctx,
     s.doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf && !off.has(e.layerId)),
@@ -278,6 +287,7 @@ export async function renderDrawingPng(maxPx = 3200): Promise<{ png: Uint8Array;
       dimStyle: dimStyleOf(s.doc),
       units: s.doc.units,
       hideLocks: true,
+      picture,
     },
   );
   const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
@@ -300,6 +310,7 @@ export async function renderLayoutPng(layout: Layout, maxPx = 3200): Promise<Uin
   if (!lctx) return null;
   lctx.fillStyle = "#ffffff";
   lctx.fillRect(0, 0, lw, lh);
+  const picture = await picturesRead(s.doc);
   drawPaperSpace(
     lctx,
     { cx: paper.w / 2, cy: paper.h / 2, zoom: lz, width: lw, height: lh },
@@ -314,6 +325,7 @@ export async function renderLayoutPng(layout: Layout, maxPx = 3200): Promise<Uin
       dimStyle: dimStyleOf(s.doc),
       units: s.doc.units,
       hideLocks: true,
+      picture,
     },
   );
   const lblob = await new Promise<Blob | null>((res) => lcanvas.toBlob(res, "image/png"));

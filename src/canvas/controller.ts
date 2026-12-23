@@ -37,6 +37,7 @@ import {
   drawPaperSpace,
   drawTitleBlock,
   drawUnderlay,
+  pictureReader,
   drawGuides,
   drawHandles,
   drawSnapBadge,
@@ -865,6 +866,7 @@ export class ViewportController {
       showWeights: useToolStore.getState().settings.showWeights,
       dimStyle: dimStyleOf(ds.doc),
       units: ds.doc.units,
+      picture: pictureReader(ds.doc, () => this.mark("static")),
     };
   }
 

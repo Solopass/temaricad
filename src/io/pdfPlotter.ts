@@ -6,6 +6,7 @@ import type { Vec2 } from "../kernel/vec";
 import { MIN_TILE, digits, tileSize } from "./svgPaint";
 import type { BBox } from "../kernel/types";
 import type { DisplayList, Mark, PaperSize } from "./plot";
+import { type PdfImage, pdfImage } from "./pdfImage";
 import { type PdfPage, type PdfPattern, type PdfTile, buildPdf, n, pdfString } from "./pdfWriter";
 import { type PlotStyle, colorFor, penFor } from "./svgExporter";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
@@ -82,8 +83,26 @@ class PdfPaints {
     return this.gray ? grayOf(color) : color;
   }
 
-  resources(): { patterns: PdfPattern[]; tiles: PdfTile[] } {
-    return { patterns: [...this.patterns.values()], tiles: [...this.tiles.values()] };
+  resources() {
+    return { patterns: [...this.patterns.values()], tiles: [...this.tiles.values()], images: [...this.images.values()].flatMap((i) => i ?? []), clear: this.clear };
+  }
+
+  private readonly images = new Map<string, { name: string; image: PdfImage } | null>();
+  private readonly clear = new Map<string, number>();
+  /** The name of a picture, stored once however often it is placed. Null when it can't be read. */
+  image(href: string): string | null {
+    let have = this.images.get(href);
+    if (have === undefined) {
+      const image = pdfImage(href);
+      this.images.set(href, (have = image && { name: `I${this.images.size}`, image }));
+    }
+    return have?.name ?? null;
+  }
+  /** The name of a see-through level. */
+  opacity(v: number): string {
+    const name = `G${Math.round(v * 100)}`;
+    this.clear.set(name, v);
+    return name;
   }
 
   private add(dict: string, tile?: string): string {
@@ -127,7 +146,7 @@ function markBox(m: Mark): BBox {
     if (y > b.maxY) b.maxY = y;
   };
   if (m.t === "stroke") for (const p of m.pts) grow(p.x, p.y);
-  else if (m.t === "fill") for (const r of m.rings) for (const p of r) grow(p.x, p.y);
+  else if (m.t === "fill" || m.t === "image") for (const r of m.rings) for (const p of r) grow(p.x, p.y);
   else if (m.t === "dot") grow(m.p.x, m.p.y);
   else {
     const w = Math.max(textWidth(m.str, m.height, m.bold) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * m.height) + m.height;
@@ -243,6 +262,13 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
       const look = m.paint && paints.name(m.paint, (p) => ({ x: X(p.x), y: Y(p.y) }));
       // A material goes over its plain colour, so nothing shows through where tiles meet.
       return [...(look && m.paint?.t === "fade" ? [] : [`${n(r)} ${n(g)} ${n(bl)} rg`, `${path} f*`]), ...(look ? [`/Pattern cs /${look} scn`, `${path} f*`] : [])];
+    }
+    case "image": {
+      const name = paints.image(m.href);
+      const [q, u, v] = m.at.map((p) => ({ x: X(p.x), y: Y(p.y) }));
+      const path = m.rings.map((ring) => ring.map((p, i) => `${n(X(p.x))} ${n(Y(p.y))} ${i ? "l" : "m"}`).join(" ") + " h").join(" ");
+      if (!name) return ["0.5 G", `${path} S`]; // damaged: where it belongs
+      return ["q", `${path} W* n`, ...(m.opacity < 1 ? [`/${paints.opacity(m.opacity)} gs`] : []), `${[u.x - q.x, u.y - q.y, v.x - q.x, v.y - q.y, q.x, q.y].map(n).join(" ")} cm /${name} Do`, "Q"];
     }
     case "dot": {
       const [r, g, bl] = rgb(colorFor(m.color, o));

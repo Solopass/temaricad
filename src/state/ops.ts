@@ -40,6 +40,7 @@ export interface DocProps {
   views?: SavedView[];
   underlay?: Underlay;
   underlayImage?: string;
+  pictures?: Record<string, string>;
   layouts?: Layout[];
 }
 
@@ -85,7 +86,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
   let layers = doc.layers;
   let symbols = doc.symbols;
   let activeLayerId = doc.activeLayerId;
-  let props: DocProps = { units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle, sheet: doc.sheet, titleBlock: doc.titleBlock, layouts: doc.layouts, views: doc.views, underlay: doc.underlay, underlayImage: doc.underlayImage };
+  let props: DocProps = { units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle, sheet: doc.sheet, titleBlock: doc.titleBlock, layouts: doc.layouts, views: doc.views, underlay: doc.underlay, underlayImage: doc.underlayImage, pictures: doc.pictures };
   const touchedSymbols: Id[] = [];
   let wallsTouched = false;
   let layersTouched = false;
@@ -186,6 +187,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
     views: props.views,
     underlay: props.underlay,
     underlayImage: props.underlayImage,
+    pictures: props.pictures,
   };
   syncContext(next, index, { symbols: touchedSymbols, walls: wallsTouched, dims: layersTouched });
   return next;
