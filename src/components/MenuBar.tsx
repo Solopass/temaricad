@@ -19,6 +19,7 @@ import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
 import { describeSelection } from "../state/inspect";
+import { openSolidView, selectedView } from "../state/solidViewEdit";
 import { SheetDialog } from "./SheetDialog";
 import { DimStyleDialog } from "./DimStyleDialog";
 import { TitleBlockDialog } from "./TitleBlockDialog";
@@ -356,6 +357,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Bring to Front", shortcut: sc("arrange.front"), disabled: noEdit, run: () => reorder("front") },
           { label: "Send to Back", shortcut: sc("arrange.back"), disabled: noEdit, run: () => reorder("back") },
           "-",
+          { label: grouped && typeof selectedView() === "object" && selectedView() ? "Change 3D View…" : "New 3D View…", run: openSolidView },
           {
             label: "Make Symbol…",
             shortcut: sc("arrange.symbol"),

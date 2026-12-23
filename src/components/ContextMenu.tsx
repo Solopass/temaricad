@@ -1,4 +1,5 @@
 // Right-click canvas context menu (shown when no multi-point command is finishing).
+import { openSolidView } from "../state/solidViewEdit";
 import { useEffect, useState } from "react";
 import { viewportRef } from "../canvas/controller";
 import { booleanSelection, deleteSelection, duplicate, flipSelection, reorder, selectionCenter } from "../state/arrange";
@@ -62,6 +63,7 @@ export function ContextMenu() {
               "-",
             ] as (MenuItem | "-")[]
           : []),
+        ...(sel.some((e) => e.kind === "polyline" && e.view3d) ? [{ label: "Change 3D View…", run: openSolidView }] : []),
         ...(sel.some((e) => e.groups?.length) ? [{ label: "Ungroup", run: ungroupSelection }] : []),
         { label: "Bring to Front", run: () => reorder("front") },
         { label: "Send to Back", run: () => reorder("back") },

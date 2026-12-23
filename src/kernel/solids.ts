@@ -225,19 +225,33 @@ export function drawSolids(solids: Sweep[], view: ViewSpec): SolidPicture {
   const cam = cameraFor(view, solidsBox(solids));
   const faces = solids.flatMap((s, i) => facesOf(s, i, cam));
   const seen = faces.map((f, i) => {
-    let left: Rings = f.rings;
-    for (let j = 0; j < faces.length && left.length; j++) {
+    const covers: { rings: Rings; area: number }[] = [];
+    const whole = areaOf(f.rings);
+    for (let j = 0; j < faces.length; j++) {
       const g = faces[j];
       if (i === j || g.box[0] >= f.box[2] || g.box[2] <= f.box[0] || g.box[1] >= f.box[3] || g.box[3] <= f.box[1]) continue;
       const both = overlap(f, g);
-      if (areaOf(both) < SPECK) continue;
+      const area = areaOf(both);
+      if (area < SPECK) continue;
       const gaps = both.flat().map((p) => depthAt(g, p) - depthAt(f, p));
       const min = Math.min(...gaps);
       const max = Math.max(...gaps);
       // In the same plane the later solid wins, as with shapes on paper.
       if (max < TOUCH && (min < -TOUCH || j < i)) continue;
-      const hidden = min > -TOUCH ? both : nearerPart(both, f, g);
-      if (hidden.length) left = booleanPolygons(left, hidden, "subtract");
+      if (min > -TOUCH) {
+        if (area > whole - SPECK / 2) return []; // all of it is behind this one
+        covers.push({ rings: both, area });
+      } else {
+        const rings = nearerPart(both, f, g);
+        if (rings.length) covers.push({ rings, area: areaOf(rings) });
+      }
+    }
+    // The biggest first: what they leave is often nothing, and then the rest needn't be cut away.
+    covers.sort((a, b) => b.area - a.area);
+    let left: Rings = f.rings;
+    for (const { rings } of covers) {
+      left = booleanPolygons(left, rings, "subtract");
+      if (areaOf(left) < SPECK) return [];
     }
     return left;
   });
