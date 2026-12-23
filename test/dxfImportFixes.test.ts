@@ -65,20 +65,21 @@ describe("units", () => {
 
 describe("paper space", () => {
   const vp = (id: number, extra: (string | number)[] = []) => [0, "VIEWPORT", 8, "0", 67, 1, 410, "Sheet A", 10, 100, 20, 80, 40, 200, 41, 120, 69, id, 12, 5000, 22, 3000, 45, 6000, ...extra];
-  test("paper-space entities stay off the model and viewports become a layout", () => {
+  test("paper-space entities stay off the model and make up a layout with its viewports", () => {
     const text = file({
       header: units(4),
       tables: [0, "TABLE", 2, "LAYER", 0, "LAYER", 2, "HIDE", 5, "2A", 70, 0, 62, 3, 0, "ENDTAB"],
-      entities: [...rect(5000, 3000, "WALLS"), 0, "LINE", 8, "TB", 67, 1, 10, 0, 20, 0, 11, 297, 21, 210, ...vp(1), ...vp(2, [331, "2A"])],
+      entities: [...rect(5000, 3000, "WALLS"), 0, "LINE", 8, "TB", 67, 1, 410, "Sheet A", 10, 0, 20, 0, 11, 297, 21, 210, ...vp(1), ...vp(2, [331, "2A"])],
     });
     const r = importDxf(text);
     expect(ents(r)).toHaveLength(1);
     expect(bbox(ents(r))).toEqual({ w: 5000, h: 3000 });
-    expect(r.warnings.join(" ")).toContain("Skipped 1 paper-space entity");
+    expect(r.warnings).toEqual([]);
     const lay = r.doc.layouts!;
     expect(lay).toHaveLength(1);
     expect(lay[0].name).toBe("Sheet A");
     expect(lay[0].viewports).toHaveLength(1);
+    expect(lay[0].entities).toMatchObject([{ kind: "line", a: { x: 0, y: 0 }, b: { x: 297, y: 210 } }]);
     const v = lay[0].viewports[0];
     expect([v.x, v.y, v.w, v.h]).toEqual([0, 20, 200, 120]);
     expect([v.cx, v.cy]).toEqual([5000, 3000]);
@@ -195,13 +196,13 @@ describe("annotations", () => {
     expect(r.warnings).toEqual([]);
     const [lead, tri, quad, trace] = ents(r) as Extract<Entity, { kind: "polyline" }>[];
     expect(ents(r)).toHaveLength(4);
+    expect(trace).toMatchObject({ kind: "polygon", style: { fill: "solid" } }); // filled, as SOLID is
     expect(lead.closed).toBe(false);
     expect(lead.style?.startEnding).toBe("arrow");
     expect(lead.points).toHaveLength(3);
     expect(tri.points).toHaveLength(3);
     expect(quad.points).toHaveLength(4);
     expect(quad.points[3]).toEqual({ x: 0, y: 3 });
-    expect(trace.closed).toBe(true);
     expect(trace.points.map((p) => [p.x, p.y])).toEqual([[0, 0], [2, 0], [2, 1], [0, 1]]);
   });
   test("a basic MLEADER gives an arrowed polyline and its text", () => {

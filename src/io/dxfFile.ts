@@ -176,7 +176,8 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
       p(330, owner);
       const markers = SUBCLASS[r.type];
       if (!markers) {
-        put(r.items); // HATCH and DIMENSION come with their markers
+        // HATCH and DIMENSION come with their markers.
+        put(paper ? r.items.flatMap((q): Pair[] => (q[0] === 100 && q[1] === "AcDbEntity" ? [q, [67, "1"]] : [q])) : r.items);
         continue;
       }
       p(100, "AcDbEntity");

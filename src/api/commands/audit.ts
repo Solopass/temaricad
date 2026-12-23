@@ -5,6 +5,7 @@ import type { Entity, Id } from "../../kernel/types";
 import { dist } from "../../kernel/vec";
 import { dropLayerOverridesOp } from "../../state/layerDelete";
 import { removePatch, type Op } from "../../state/ops";
+import { sheetEntities } from "../../state/sheetModel";
 import { CommandError, register } from "../registry";
 import type { SessionLike } from "../session";
 
@@ -23,7 +24,7 @@ function unusedSymbolIds(s: SessionLike, exclude?: ReadonlySet<Id>): Id[] {
   const defs = new Map(s.doc.symbols.map((d) => [d.id, d]));
   const live = new Set<Id>();
   // In-place edit buffers mirror their definition, which the edited instance already reaches.
-  const queue = symbolRefs(s.doc.entities.filter((e) => !e.bufferOf && !exclude?.has(e.id)));
+  const queue = symbolRefs([...s.doc.entities.filter((e) => !e.bufferOf && !exclude?.has(e.id)), ...sheetEntities(s.doc)]);
   while (queue.length) {
     const id = queue.pop() as Id;
     if (live.has(id)) continue;
@@ -64,7 +65,7 @@ register({
     const invalidBBox = ents.filter((e) => (e.kind === "guide" ? !allFinite(e) || (!!e.dir && e.dir.x === 0 && e.dir.y === 0) : !finiteBox(s, e))).map((e) => e.id);
     const orphanedDimRefs = ents.filter((e) => e.kind === "dimension" && e.refs.some((r) => r && !ids.has(r.entityId))).map((e) => e.id);
     const missingSymbolDefs = ents.filter((e) => symbolRefs([e]).some((id) => !known.has(id))).map((e) => e.id);
-    const used = new Set(d.entities.map((e) => e.layerId));
+    const used = new Set([...d.entities, ...sheetEntities(d)].map((e) => e.layerId));
     const emptyLayers = d.layers.filter((l) => l.id !== d.activeLayerId && !used.has(l.id)).map((l) => l.id);
     return {
       zeroLengthLines,
@@ -111,7 +112,7 @@ register({
 
     const removedLayers: Id[] = [];
     if (wantLayers) {
-      const used = new Set(d.entities.filter((e) => !gone.has(e.id)).map((e) => e.layerId));
+      const used = new Set([...d.entities.filter((e) => !gone.has(e.id)), ...sheetEntities(d)].map((e) => e.layerId));
       for (let i = d.layers.length - 1; i >= 0; i--) {
         const l = d.layers[i];
         if (l.id === d.activeLayerId || l.locked || l.frozen || used.has(l.id) || d.layers.length - removedLayers.length <= 1) continue;

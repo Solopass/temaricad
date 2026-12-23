@@ -4,8 +4,9 @@
 // construction lines and are not plotted.
 import { type Paint, paintOf } from "../kernel/materials";
 import type { CadDocument, Entity, Layer, Id } from "../kernel/types";
-import { type PrimContext, flattenPrim, paintSymbol, primsOf, symbolTexts, entityBBox, unionBox } from "../kernel/prims";
+import { drawnWith, type PrimContext, flattenPrim, paintSymbol, primsOf, symbolTexts, entityBBox, unionBox } from "../kernel/prims";
 import { calloutLine } from "../kernel/callout";
+import { type Cover, hasOutline, isCover, placedCover } from "../kernel/cover";
 import { endingKind, endingOutline, endingSize, pathEnds } from "../kernel/endings";
 import { dimStyleOf, dimGeometry } from "../kernel/dimensions";
 import { entityHatch, outlineOf, patternById, symbolFill } from "../kernel/hatch";
@@ -17,7 +18,7 @@ import { effectiveDash, effectivePen } from "../kernel/linetype";
 
 export type Mark =
   | { t: "stroke"; pts: Vec2[]; closed: boolean; /** paper mm */ pen: number; color: string; /** paper mm */ dash?: number[] }
-  | { t: "fill"; rings: Vec2[][]; color: string; /** a material or fade; `color` is what stands in for it */ paint?: Paint }
+  | { t: "fill"; rings: Vec2[][]; color: string; /** a material or fade; `color` is what stands in for it */ paint?: Paint; /** blank paper: this colour even when all plots black */ blank?: true }
   | { t: "dot"; p: Vec2; /** paper mm */ r: number; color: string }
   | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; /** letter stretch along the baseline, default 1 */ widthFactor?: number; bold?: true; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
 
@@ -48,6 +49,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
   const style = dimStyleOf(doc);
   const marks: Mark[] = [];
   let bbox: BBox | null = null;
+  const inBlocks = drawnWith(ctx, doc.layers, (l) => !l.visible || l.frozen === true || l.plot === false);
 
   for (const e of doc.entities) {
     const layer = layers.get(e.layerId);
@@ -63,16 +65,17 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (e.kind === "symbol") {
       paintSymbol(
         e,
-        ctx,
+        inBlocks,
         (part) => {
+          if (isCover(part.e)) return coverMarks(placedCover(e, { ...part, e: part.e }), marks);
           const color = part.color || ink;
           const shape = symbolFill(e, part, color, ctx);
           if (shape) fillMarks(shape, ctx, k, color, marks);
         },
-        (prims) => lineMarks(e, ctx, layer, tol, ink, marks, prims),
+        (prims, as) => lineMarks(as, ctx, layer, tol, as.style?.color || ink, marks, prims),
       );
-      for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), ...(t.style?.bold ? { bold: true as const } : {}), color: t.style?.color || ink });
-      for (const t of symbolTexts(e, ctx)) {
+      for (const t of symbolTexts(e, inBlocks)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), ...(t.style?.bold ? { bold: true as const } : {}), color: t.style?.color || ink });
+      for (const t of symbolTexts(e, inBlocks)) {
         const line = calloutLine(t, k);
         if (line) lineMarks(line, ctx, layer, tol, t.style?.color || ink, marks);
       }
@@ -92,10 +95,13 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
       marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), ...(e.style?.bold ? { bold: true as const } : {}), color: ink });
       continue;
     }
-    if (e.kind !== "symbol") lineMarks(e, ctx, layer, tol, ink, marks);
+    if (isCover(e)) coverMarks(e, marks);
+    if (e.kind !== "symbol" && hasOutline(e)) lineMarks(e, ctx, layer, tol, ink, marks);
   }
   return { marks, bbox };
 }
+
+const coverMarks = (e: Cover, marks: Mark[]) => void marks.push({ t: "fill", rings: [e.points], color: "#ffffff", blank: true });
 
 /** The lines of a shape and the caps on their ends. */
 function lineMarks(e: Entity, ctx: PrimContext, layer: Layer | undefined, tol: number, ink: string, marks: Mark[], prims = primsOf(e, ctx)) {

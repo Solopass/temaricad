@@ -1,6 +1,6 @@
 // Pure sheet geometry. Kept out of the store module so documents can be
 // normalised while the store is still loading.
-import type { BBox, CadDocument, Sheet } from "../kernel/types";
+import type { BBox, CadDocument, Entity, Layer, Layout, Sheet } from "../kernel/types";
 import { DEFAULT_SHEET } from "../kernel/types";
 import { PAPER_SIZES } from "../io/plot";
 
@@ -26,6 +26,15 @@ export function paperMm(sheet: Sheet): { w: number; h: number } {
   const p = PAPER_SIZES.find((x) => x.id === sheet.paperId) ?? PAPER_SIZES[0];
   return sheet.landscape ? { w: Math.max(p.w, p.h), h: Math.min(p.w, p.h) } : { w: Math.min(p.w, p.h), h: Math.max(p.w, p.h) };
 }
+
+/** The paper of one layout, in millimetres. */
+export const layoutPaper = (doc: CadDocument, layout: Layout): { w: number; h: number } => layout.paper ?? paperMm(normalizeSheet(doc.sheet));
+
+/** Everything that lies on sheets rather than in the model. */
+export const sheetEntities = (doc: CadDocument): Entity[] => (doc.layouts ?? []).flatMap((l) => l.entities ?? []);
+
+/** The layers as they are on paper: at full size, whatever their scale in the model. */
+export const paperLayers = (layers: Iterable<Layer>): Layer[] => [...layers].map((l) => (l.scale === 1 ? l : { ...l, scale: 1 }));
 
 /** Model millimetres per paper millimetre for the layer new objects land on. */
 export function activeScale(doc: CadDocument): number {

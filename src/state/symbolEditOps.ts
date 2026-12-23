@@ -127,5 +127,5 @@ export function symbolEditOp(before: CadDocument, after: CadDocument, label: str
   }
   const local = toLocal(inst, def, bufs, after);
   if (JSON.stringify(roundVal(def.entities)) === JSON.stringify(roundVal(local))) return null;
-  return { op: "symbolDef", before: def, after: { ...def, entities: local }, index };
+  return { op: "symbolDef", before: def, after: { ...def, entities: local, layered: undefined }, index };
 }

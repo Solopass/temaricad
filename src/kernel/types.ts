@@ -20,6 +20,8 @@ export interface StyleRef {
   color?: string;
   /** Hatch/fill pattern id for closed shapes. */
   fill?: string;
+  /** The fill alone, without a line around it, as a hatch from another program. Only a filled shape can do without. */
+  noOutline?: true;
   /** Pattern size multiplier (1 = the pattern's paper size at the layer scale). */
   fillScale?: number;
   /** Colour of a solid fill, a material or the start of a fade, when it isn't the line colour (or the material's own). */
@@ -183,6 +185,8 @@ export interface PolygonEntity extends EntityBase {
   points: Vec2[];
   /** True when drawn by the Regular Polygon tool (keeps reshape handles regular). */
   regular?: boolean;
+  /** Hides what lies under it, as blank paper does (a wipeout). `frame`: its outline shows. */
+  mask?: { frame?: true };
 }
 
 export interface SplineEntity extends EntityBase {
@@ -436,6 +440,8 @@ export interface SymbolDef {
    * on y = 0 and the swing on +y; it is scaled to the opening's width.
    */
   opening?: { width: number };
+  /** A block from a DXF: its shapes keep the layers they were on, and hide with them. Otherwise a symbol has no layers inside. */
+  layered?: true;
 }
 
 export type UnitSystem = "architectural" | "engineering" | "inches" | "feet" | "mm" | "cm" | "m";
@@ -509,11 +515,19 @@ export interface LayerOverride {
   color?: string;
 }
 
-/** One paper sheet with one or more viewports. The sheet size comes from the drawing's paper. */
+/** One paper sheet with its viewports. The sheet size comes from the drawing's paper, unless it has its own. */
 export interface Layout {
   id: Id;
   name: string;
   viewports: PaperViewport[];
+  /**
+   * On a sheet from another program's DXF: what lies on the sheet itself (border, title block, notes), in paper
+   * millimetres from the lower left corner. Sizes are as drawn, whatever the layer's scale. Shown and plotted, not
+   * edited here. An empty list still means that the sheet is another program's.
+   */
+  entities?: Entity[];
+  /** Its own paper, mm, when that isn't the drawing's. */
+  paper?: { w: number; h: number };
 }
 
 /** A whole drawing, as saved in .tcad. */
@@ -572,6 +586,8 @@ export interface DxfSource {
   whole: string;
   /** The page it was opened on. Missing in drawings saved before pages were read. */
   page?: string;
+  /** Windows are placed in the paper's own units, from its corner. Missing in drawings saved before that was read: theirs are in drawing units. */
+  sheets?: true;
 }
 
 export const DOCUMENT_VERSION = 1;

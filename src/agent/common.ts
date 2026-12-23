@@ -108,8 +108,9 @@ export function layoutArg(doc: CadDocument, ref: unknown): Layout {
   return l ?? fail(`No layout ${JSON.stringify(ref)}. ${all.length ? `The layouts are: ${all.map((x) => x.name).join(", ")}.` : "There are no layouts; make one with add_layout."}`);
 }
 
-export function sheetInfo(doc: CadDocument) {
+export function sheetInfo(doc: CadDocument, layout?: Layout) {
   const sheet = normalizeSheet(doc.sheet);
+  if (layout?.paper) return { paper: "custom", landscape: layout.paper.w >= layout.paper.h, width: round(layout.paper.w), height: round(layout.paper.h) };
   const { w, h } = paperMm(sheet);
   return { paper: PAPER_SIZES.find((p) => p.id === sheet.paperId)!.id, landscape: sheet.landscape, width: round(w), height: round(h) };
 }

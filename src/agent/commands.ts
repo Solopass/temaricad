@@ -74,8 +74,8 @@ const offSheet = (v: PaperViewport, paper: { width: number; height: number }) =>
 
 /** Viewports the current paper no longer holds, one warning per layout. */
 function offSheetWarnings(doc: CadDocument): string[] {
-  const paper = sheetInfo(doc);
   return (doc.layouts ?? []).flatMap((l) => {
+    const paper = sheetInfo(doc, l);
     const out = l.viewports.filter((v) => offSheet(v, paper));
     if (!out.length) return [];
     const ids = out.map((v) => (v.locked ? `${v.id} (locked: only the user can move it)` : v.id)).join(", ");

@@ -9,14 +9,15 @@ import { type GripCtx, gripsOf } from "../kernel/handles";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
 import { entityHatch, outlineOf, patternById, symbolFill } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
-import { type Prim, type PrimContext, type SymbolPart, entityBBox, flattenPrim, paintSymbol, primsOf, symbolTexts } from "../kernel/prims";
+import { drawnWith, type Prim, type PrimContext, type SymbolPart, entityBBox, flattenPrim, paintSymbol, primsOf, symbolTexts } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
 import { calloutLine } from "../kernel/callout";
+import { type Cover, hasOutline, isCover, placedCover } from "../kernel/cover";
 import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { effectiveDash, effectivePen } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
-import { titleBlockLocal } from "../state/titleBlock";
-import { activeScale, normalizeSheet, paperMm, sheetPages } from "../state/sheetModel";
+import { layoutTitle, titleBlockLocal } from "../state/titleBlock";
+import { activeScale, layoutPaper, paperLayers, sheetPages } from "../state/sheetModel";
 
 export const DASH_PATTERNS: Record<string, number[]> = {
   solid: [],
@@ -322,13 +323,15 @@ function drawEndings(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext) 
 export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<Entity>, dc: DrawContext) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
+  const inBlocks = drawnWith(dc.symbols, dc.layers.values(), (l) => !l.visible || l.frozen === true || (dc.hideLocks === true && l.plot === false));
   for (const e of entities) {
     const layer = dc.layers.get(e.layerId);
     if (layer && (!layer.visible || layer.frozen)) continue;
     if (e.style?.fill) fillEntity(ctx, e, dc);
+    if (isCover(e)) drawCover(ctx, e, dc);
     if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, dc.symbols))) fillEntity(ctx, v, dc);
-    if (e.kind === "symbol") paintSymbol(e, dc.symbols, (part) => fillSymbolPart(ctx, e, part, dc), (prims) => strokeEntity(ctx, e, dc, undefined, prims));
-    else strokeEntity(ctx, e, dc);
+    if (e.kind === "symbol") paintSymbol(e, inBlocks, (part) => fillSymbolPart(ctx, e, part, dc), (prims, as) => strokeEntity(ctx, as, dc, undefined, prims));
+    else if (hasOutline(e)) strokeEntity(ctx, e, dc);
     drawEndings(ctx, e, dc);
     if (e.locked && !dc.hideLocks) {
       const b = entityBBox(e, dc.symbols);
@@ -343,7 +346,7 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
       }
     }
     if (e.kind === "symbol")
-      for (const t of symbolTexts(e, dc.symbols)) {
+      for (const t of symbolTexts(e, inBlocks)) {
         strokeEntity(ctx, t, dc, { color: t.style?.color || e.style?.color });
         drawEndings(ctx, t, dc);
       }
@@ -352,8 +355,22 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
 
 /** Fill of one shape in a symbol (patterns at the instance's layer scale). */
 function fillSymbolPart(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind: "symbol" }>, part: SymbolPart, dc: DrawContext) {
+  if (isCover(part.e)) return drawCover(ctx, placedCover(inst, { ...part, e: part.e }), dc);
   const shape = symbolFill(inst, part, part.color || dc.layers.get(inst.layerId)?.color || dc.theme.ink, dc.symbols);
   if (shape) fillEntity(ctx, shape, dc);
+}
+
+/** A blank patch over what was drawn before it. */
+function drawCover(ctx: CanvasRenderingContext2D, e: Cover, dc: DrawContext) {
+  ctx.beginPath();
+  e.points.forEach((p, i) => {
+    const s = worldToScreen(dc.cam, p);
+    if (i === 0) ctx.moveTo(s.x, s.y);
+    else ctx.lineTo(s.x, s.y);
+  });
+  ctx.closePath();
+  ctx.fillStyle = dc.theme.paper;
+  ctx.fill();
 }
 
 /** Fill pattern or solid fill inside a closed entity, under its outline. */
@@ -578,10 +595,11 @@ export function drawUnderlay(ctx: CanvasRenderingContext2D, cam: Camera, doc: Ca
 }
 
 export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, layout?: Layout) {
-  const local = titleBlockLocal(doc, layout);
+  const local = layout ? layoutTitle(doc, layout) : titleBlockLocal(doc);
+  if (!local) return;
   const paperSpace = !!layout;
   const k = paperSpace ? 1 : activeScale(doc);
-  const pages = paperSpace ? [{ x: 0, y: 0, ...paperMm(normalizeSheet(doc.sheet)) }] : sheetPages(doc);
+  const pages = paperSpace ? [{ x: 0, y: 0, ...layoutPaper(doc, layout) }] : sheetPages(doc);
   ctx.save();
   ctx.strokeStyle = "#000";
   ctx.fillStyle = "#000";
@@ -613,7 +631,7 @@ export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: 
   ctx.restore();
 }
 
-/** Model geometry through each viewport, clipped, then the viewport frames and the title block. */
+/** Model geometry through each viewport, clipped, then the viewport frames, what lies on the sheet itself and the title block. */
 export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, doc: CadDocument, layout: Layout, entities: Entity[], base: Omit<DrawContext, "cam" | "paperZoom">) {
   for (const vp of layout.viewports) {
     const origin = worldToScreen(paperCam, { x: vp.x, y: vp.y + vp.h });
@@ -638,6 +656,15 @@ export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, 
     ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, r.w, r.h);
   }
   ctx.restore();
+  if (layout.entities?.length)
+    drawEntities(ctx, base.hideLocks ? layout.entities.filter((e) => base.layers.get(e.layerId)?.plot !== false) : layout.entities, {
+      ...base,
+      cam: paperCam,
+      paperZoom: paperCam.zoom,
+      hideLocks: true,
+      layers: new Map(paperLayers(base.layers.values()).map((l) => [l.id, l])),
+      symbols: { symbols: base.symbols.symbols },
+    });
   drawTitleBlock(ctx, paperCam, doc, layout);
 }
 

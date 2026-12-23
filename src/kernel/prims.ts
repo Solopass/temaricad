@@ -1,8 +1,9 @@
 // Every entity is broken into a few geometric primitives. Intersections,
 // snapping, hit-testing and bounding boxes all work on primitives, so new
 // entity kinds only need a toPrims() case.
+import { hasOutline, isCover } from "./cover";
 import { calloutPath, mapCallout } from "./callout";
-import type { BBox, Entity, Id, SymbolDef, WallOpening } from "./types";
+import type { BBox, Entity, Id, Layer, StyleRef, SymbolDef, WallOpening } from "./types";
 import { type Transform2D, apply, applyDir, multiply, rotation, scaling, translation } from "./transform";
 import { textBoxCorners } from "./textMetrics";
 import {
@@ -88,7 +89,18 @@ export interface PrimContext {
   dimPrims?: (e: Extract<Entity, { kind: "dimension" }>) => Prim[];
   /** Model mm per paper mm for a layer (text and annotation size). */
   layerScale?: (layerId: Id) => number;
+  /** Set while drawing: layers whose shapes don't show, inside a block too. */
+  hidden?: Set<Id>;
 }
+
+/** The inputs for drawing with these layers. In a block, what is on layer 0 goes with the block's own layer, so 0 never hides it. */
+export function drawnWith(ctx: PrimContext, layers: Iterable<Layer>, hides: (l: Layer) => boolean): PrimContext {
+  const hidden = new Set<Id>();
+  for (const l of layers) if (l.name !== "0" && hides(l)) hidden.add(l.id);
+  return hidden.size ? { ...ctx, hidden } : ctx;
+}
+
+const shownParts = (def: SymbolDef, ctx?: PrimContext): Entity[] => (def.layered && ctx?.hidden ? def.entities.filter((e) => !ctx.hidden!.has(e.layerId)) : def.entities);
 
 /**
  * The text children of a symbol instance (nested symbols included), placed in the
@@ -108,7 +120,7 @@ export function symbolTexts(
   const T = parent ? multiply(parent, own) : own;
   const det = T.a * T.d - T.b * T.c;
   const out: Extract<Entity, { kind: "text" }>[] = [];
-  for (const c of def.entities) {
+  for (const c of shownParts(def, ctx)) {
     if (c.kind === "symbol") out.push(...symbolTexts(c, ctx, T, depth + 1, c.style?.color || inheritedColor).map((t) => ({ ...t, layerId: inst.layerId })));
     if (c.kind !== "text") continue;
     const dir = applyDir(T, { x: Math.cos(c.rotation), y: Math.sin(c.rotation) });
@@ -483,34 +495,42 @@ export interface SymbolPart {
   T: Transform2D;
   prims: Prim[];
   color: string | undefined;
+  /** The colour, pen and dashes of its lines: its own, else those of what it is in. */
+  look: StyleRef;
 }
 
+const lookIn = (e: Entity, outer: StyleRef): StyleRef => ({ color: e.style?.color || outer.color, penWeight: e.style?.penWeight ?? outer.penWeight, dash: e.style?.dash ?? outer.dash });
+
 /** Every shape of a placed symbol, those of nested symbols too, in drawing order. */
-export function symbolParts(inst: Extract<Entity, { kind: "symbol" }>, ctx?: PrimContext, parent?: Transform2D, depth = 0, color = inst.style?.color): SymbolPart[] {
+export function symbolParts(inst: Extract<Entity, { kind: "symbol" }>, ctx?: PrimContext, parent?: Transform2D, depth = 0, look: StyleRef = lookIn(inst, {})): SymbolPart[] {
   const def = symbolLookup(ctx, inst.symbolId);
   if (!def || depth > 16) return [];
   const own = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
   const T = parent ? multiply(parent, own) : own;
-  return def.entities.flatMap((c) =>
-    c.kind === "symbol" ? symbolParts(c, ctx, T, depth + 1, c.style?.color || color) : [{ e: c, T, prims: toPrims(c, ctx, depth + 1).map((p) => transformPrim(p, T)), color: c.style?.color || color }],
+  return shownParts(def, ctx).flatMap((c) =>
+    c.kind === "symbol" ? symbolParts(c, ctx, T, depth + 1, lookIn(c, look)) : [{ e: c, T, prims: toPrims(c, ctx, depth + 1).map((p) => transformPrim(p, T)), color: c.style?.color || look.color, look: lookIn(c, look) }],
   );
 }
 
 /**
- * A placed symbol the way it is painted: each fill, then the lines up to the next fill,
+ * A placed symbol the way it is painted: each fill or cover, then the lines up to the next one or to another colour, pen or dash,
  * so that a filled shape hides what was drawn before it, as it does outside a symbol.
  */
-export function paintSymbol(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext | undefined, fill: (part: SymbolPart) => void, stroke: (prims: Prim[]) => void) {
+export function paintSymbol(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext | undefined, fill: (part: SymbolPart) => void, stroke: (prims: Prim[], as: Entity) => void) {
   let lines: Prim[] = [];
+  let look: StyleRef = {};
   const flush = () => {
-    if (lines.length) stroke(lines);
+    if (lines.length) stroke(lines, { ...inst, style: { ...inst.style, ...look } });
     lines = [];
   };
   for (const part of symbolParts(inst, ctx)) {
-    if (part.e.style?.fill) {
+    if (part.e.style?.fill || isCover(part.e)) {
       flush();
       fill(part);
     }
+    if (!part.prims.length || !hasOutline(part.e)) continue;
+    if (part.look.color !== look.color || part.look.penWeight !== look.penWeight || part.look.dash !== look.dash) flush();
+    look = part.look;
     for (const p of part.prims) lines.push(p);
   }
   flush();

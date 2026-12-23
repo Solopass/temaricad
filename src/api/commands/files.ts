@@ -10,10 +10,10 @@ import { plotPaper, plotPdf } from "../../io/pdfPlotter";
 import { exportSvg } from "../../io/svgExporter";
 import { entityBBox, unionBox } from "../../kernel/prims";
 import type { BBox, CadDocument } from "../../kernel/types";
-import { activeScale, normalizeSheet, paperMm } from "../../state/sheetModel";
+import { layoutPaper, activeScale, normalizeSheet, paperMm } from "../../state/sheetModel";
 import { newId } from "../session";
 import { pointArg } from "../registry";
-import { titleBlockLocal } from "../../state/titleBlock";
+import { layoutTitle, titleBlockLocal } from "../../state/titleBlock";
 import { CommandError, getCommand, register } from "../registry";
 import type { SessionLike } from "../session";
 
@@ -77,7 +77,7 @@ register({
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
   run(s) {
-    const content = exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => titleBlockLocal(s.doc, l) });
+    const content = exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => layoutTitle(s.doc, l) });
     return { format: "dxf", bytes: bytesOf(content), content };
   },
 });
@@ -111,8 +111,7 @@ register({
       const layout = s.doc.layouts?.find((l) => l.id === a.layout || l.name === a.layout);
       if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
       const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
-      const sheet = paperMm(normalizeSheet(s.doc.sheet));
-      content = exportSvg(dl, { scale: 1, monochrome, margin, sheet, ...bgOpt, ...(a.titleBlock !== false ? { titleBlock: titleBlockLocal(s.doc, layout) } : {}) });
+      content = exportSvg(dl, { scale: 1, monochrome, margin, sheet: layoutPaper(s.doc, layout), ...bgOpt, ...(a.titleBlock !== false ? { titleBlock: layoutTitle(s.doc, layout) } : {}) });
     } else {
       const { underlay: u, underlayImage: href } = s.doc;
       const under = a.underlay === true && u && href ? { href, box: underlayBox(u), opacity: 1 - u.fade } : undefined;
@@ -176,8 +175,8 @@ register({
       const layout = s.doc.layouts?.find((l) => l.id === a.layout || l.name === a.layout);
       if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
       const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
-      const landscape = sheet.w >= sheet.h;
-      const r = plotPaper(dl, sheet, { paper, landscape, scale: 1, monochrome: a.monochrome === true, title: layout.name, compress, ...(titleBlock ? { titleBlock: titleBlockLocal(s.doc, layout) } : {}) });
+      const own = layoutPaper(s.doc, layout);
+      const r = plotPaper(dl, own, { paper, landscape: own.w >= own.h, scale: 1, monochrome: a.monochrome === true, title: layout.name, compress, ...(titleBlock ? { titleBlock: layoutTitle(s.doc, layout) } : {}) });
       return { format: "pdf", pages: r.pages, scale: r.scale, bytes: r.pdf.length, base64: btoa(r.pdf) };
     }
     const ext = plotExtent(s);

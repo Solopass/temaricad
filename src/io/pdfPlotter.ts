@@ -238,7 +238,7 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
       return [`${n(r)} ${n(g)} ${n(bl)} RG ${n(penFor(m, o) * PT)} w ${dash}`, `${path}${m.closed ? " h" : ""} S`];
     }
     case "fill": {
-      const [r, g, bl] = rgb(m.paint ? paints.plain(m.color) : colorFor(m.color, o));
+      const [r, g, bl] = rgb(m.paint ? paints.plain(m.color) : m.blank ? m.color : colorFor(m.color, o));
       const path = m.rings.map((ring) => ring.map((p, i) => `${n(X(p.x))} ${n(Y(p.y))} ${i ? "l" : "m"}`).join(" ") + " h").join(" ");
       const look = m.paint && paints.name(m.paint, (p) => ({ x: X(p.x), y: Y(p.y) }));
       // A material goes over its plain colour, so nothing shows through where tiles meet.

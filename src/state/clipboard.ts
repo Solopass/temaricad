@@ -175,7 +175,7 @@ export function pasteSelection(): boolean {
     const fixed: SymbolDef = { ...d, entities: d.entities.map(fixRef) };
     // A built-in id counts as taken too: a modified copy must not shadow the built-in under its own id.
     const prev = have.get(d.id) ?? BUILTIN_SYMBOLS.find((b) => b.id === d.id);
-    const same = (x: SymbolDef) => JSON.stringify({ ...x, id: "" }) === JSON.stringify({ ...fixed, id: "" });
+    const same = (x: SymbolDef) => JSON.stringify({ ...x, id: "", layered: undefined }) === JSON.stringify({ ...fixed, id: "", layered: undefined });
     if (prev && same(prev)) return;
     // The drawing may already hold this exact symbol under another id (pasted before, or imported): reuse it.
     const twin = doc.symbols.find((x) => x.id !== d.id && same(x));
@@ -191,7 +191,9 @@ export function pasteSelection(): boolean {
     let name = fixed.name;
     for (let n = 2; takenNames.has(name.toLowerCase()); n++) name = `${fixed.name} (${n})`;
     takenNames.add(name.toLowerCase());
-    const added = { ...fixed, id, name };
+    // Another drawing's layers mean nothing here.
+    const { layered: _layered, ...bare } = fixed;
+    const added = { ...bare, id, name };
     have.set(id, added);
     symOps.push({ op: "symbolDef", before: null, after: added, index: doc.symbols.length + symOps.length });
   };

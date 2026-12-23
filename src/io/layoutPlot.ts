@@ -8,7 +8,7 @@ import type { PrimContext } from "../kernel/prims";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
 import { buildDisplayList, type DisplayList, type Mark } from "./plot";
-import { normalizeSheet, paperMm } from "../state/sheetModel";
+import { layoutPaper, paperLayers } from "../state/sheetModel";
 
 interface Rect {
   minX: number;
@@ -145,8 +145,11 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
   return out;
 }
 
+/** What the shapes on a sheet are built from: the symbols. Walls and scales are the model's. */
+export const sheetContext = (ctx: PrimContext): PrimContext => ({ symbols: ctx.symbols });
+
 /**
- * Model geometry mapped into one sheet of paper, clipped to each viewport. `tol` is the curve
+ * Model geometry mapped into one sheet of paper, clipped to each viewport, and what lies on the sheet itself. `tol` is the curve
  * flattening tolerance in paper mm; each viewport flattens at `tol` × its scale in model mm.
  */
 export function layoutDisplayList(doc: CadDocument, ctx: PrimContext, layout: Layout, tol = 0.05): DisplayList {
@@ -163,6 +166,7 @@ export function layoutDisplayList(doc: CadDocument, ctx: PrimContext, layout: La
     }
     return viewportMarks(own.marks, vp);
   });
-  const paper = paperMm(normalizeSheet(doc.sheet));
+  if (layout.entities?.length) marks.push(...buildDisplayList({ ...doc, entities: layout.entities, layers: paperLayers(doc.layers) }, sheetContext(ctx), tol).marks);
+  const paper = layoutPaper(doc, layout);
   return { marks, bbox: { minX: 0, minY: 0, maxX: paper.w, maxY: paper.h } };
 }
