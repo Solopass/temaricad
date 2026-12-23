@@ -108,7 +108,7 @@ Tools are *what* is drawn, Methods are *how* the clicks build it, Modifiers are 
 ### Files
 
 - `.tcad` native JSON (layers with scales, associative dimension links, symbols), Save / Save As / Open, crash-recovery backup.
-- DXF R12/2000 import/export (layers, linetypes, arcs, circles, polylines, blocks, dimensions).
+- DXF import (R12 and later) and export (AutoCAD 2004; compare two files with tools/dxf-compare) (layers, linetypes, arcs, circles, polylines, blocks, dimensions).
 - SVG at true scale; vector PDF with pen-color-to-weight mapping and multi-page tiling.
 - Native menus: File, Edit, Arrange, Layout, Standards, Window.
 

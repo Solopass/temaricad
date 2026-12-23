@@ -317,7 +317,7 @@ describe("DXF wall round trip", () => {
     const w = walls(back)[0];
     const custom = w.openings!.find((o) => o.at === 1000)!;
     expect(custom.symbolId).toBeTruthy();
-    expect(back.doc.symbols.some((s) => s.id === custom.symbolId && s.name === "MY_DOOR")).toBe(true);
+    expect(back.doc.symbols.some((s) => s.id === custom.symbolId && s.name.toUpperCase().replace(" ", "_") === "MY_DOOR")).toBe(true);
     expect(w.openings!.find((o) => o.at === 3000)!.symbolId).toBe("builtin:door-single");
   });
 

@@ -155,7 +155,7 @@ describe("DXF keeps exact layer names and colours", () => {
     ok(execute(s, "layer.add", { id: "dw", name: "Doors & Windows", color: "#0050a0" }));
     ok(execute(s, "draw.line", { id: "l", from: [0, 0], to: [100, 0], style: { color: "#123456" } }));
     const dxf = exportDxf(s.doc, s.index.ctx ?? {});
-    expect(dxf).toContain("DOORS_WINDOWS");
+    expect(dxf).toContain("\r\nDoors & Windows\r\n");
     const back = importDxf(dxf, { units: "mm" }).doc;
     const layer = back.layers.find((l) => l.name === "Doors & Windows")!;
     expect(layer).toBeTruthy();

@@ -56,12 +56,12 @@ describe("rawArgs", () => {
 
 describe("DXF", () => {
   const roundTrip = (d: CadDocument) => importDxf(exportDxf(d, {}), {}).doc;
-  test("a hatch's pattern scale survives a round trip and is written to group 41", () => {
+  test("a hatch's pattern scale survives a round trip and is written to group 41, times the layer's scale of 48", () => {
     const d = newDocument();
     d.units = "mm";
     d.entities.push({ id: "p", layerId: d.layers[0].id, kind: "polyline", points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], closed: true, style: { fill: "brick", fillScale: 2.5 } } as Entity);
     const text = exportDxf(d, {});
-    expect(text).toMatch(/\r?\n 41\r?\n2\.5\r?\n|\r?\n41\r?\n2\.5\r?\n/);
+    expect(text).toMatch(/\r?\n41\r?\n120\.0\r?\n/);
     const back = roundTrip(d).entities.find((e) => e.kind === "polyline")!;
     expect(back.style?.fill).toBe("brick");
     expect(back.style?.fillScale).toBe(2.5);

@@ -140,6 +140,6 @@ describe("regionOps: area, booleans, enclosed hatch", () => {
     const dxf = exportDxf(doc, {});
     const imp = importDxf(dxf);
     const texts = imp.doc.entities.filter((e) => e.kind === "text");
-    expect(texts.map((t) => (t.kind === "text" ? t.text : ""))).toEqual(["Line 1", "Line 2"]);
+    expect(texts.map((t) => (t.kind === "text" ? t.text : ""))).toEqual(["Line 1\nLine 2"]);
   });
 });
