@@ -7,8 +7,10 @@ import { Session } from "../src/api/session";
 import { exportDxf, importDxf } from "../src/io/dxfCodec";
 import { parseDocument, serializeDocument } from "../src/io/nativeJson";
 import { type Panel, type PanelLayout, flatText, layoutPanels, panelNotes, panelRows, readPanels, sizeText } from "../src/kernel/panels";
+import { entityBBox } from "../src/kernel/prims";
 import { pointInRings } from "../src/kernel/regionOps";
 import type { DimensionEntity, PolylineEntity, TextEntity } from "../src/kernel/types";
+import { activeScale, sheetPages } from "../src/state/sheetModel";
 import { newDocument } from "../src/state/useDocumentStore";
 
 const IN = 25.4;
@@ -345,4 +347,53 @@ test("own columns start with panels cut around the openings, since their joints 
   const { run } = start();
   run("draw.panels", { ...NEW, at: [0, 0], group: "p", columns: ["2'", "3'"] });
   expect(run("panels.info", { id: "p" }).layout).toMatchObject({ around: "notch", across: "left", up: "even" });
+});
+
+// ------------------------------------------------------------- on the sheet
+
+test("a new layout lands on the sheet with its table and notes, clear of the title block", () => {
+  const walls: [string, string, object[]][] = [["40'", "14'", []], ["40'", "14'", NEW.openings], ["20'", "10'", []], ["80'", "24'", NEW.openings], ["12'", "30'", []]];
+  for (const paperId of ["letter", "legal", "tabloid", "ansiC", "ansiD", "archB", "archC", "archD", "archE", "a4", "a3", "a2", "a1"])
+    for (const portrait of [false, true])
+      for (const [width, height, openings] of walls) {
+        const metric = /^a\d$/.test(paperId);
+        const s = new Session({ ...newDocument(), units: metric ? "mm" : "architectural", sheet: { paperId, landscape: !portrait, pagesX: 1, pagesY: 1 } });
+        const r = execute(s, "draw.panels", { width, height, panelWidth: "4'", panelHeight: "8'", openings });
+        if (!r.ok) throw new Error(r.error.message);
+        const where = `${paperId} ${portrait} ${width}`;
+        const [page] = sheetPages(s.doc);
+        const k = activeScale(s.doc);
+        const block = { x0: page.w - (168 + 8) * k, x1: page.w - 8 * k, y0: 8 * k, y1: 30 * k };
+        for (const e of s.doc.entities) {
+          const b = entityBBox(e, s.index.ctx)!;
+          expect([where, b.minX > 0 && b.minY > 0 && b.maxX < page.w && b.maxY < page.h]).toEqual([where, true]);
+          expect([where, b.minX < block.x1 && b.maxX > block.x0 && b.minY < block.y1 && b.maxY > block.y0]).toEqual([where, false]);
+        }
+        // One step takes the paper back too.
+        const { sheet } = s.doc;
+        execute(s, "undo", {});
+        expect(s.doc.entities.length).toBe(0);
+        expect(s.doc.sheet!.paperId).toBe(paperId);
+        expect(sheet!.paperId === paperId || !!(r.data as any).sheet).toBe(true);
+      }
+});
+
+test("the starting wall grows a letter sheet; chosen paper stays; a second layout keeps clear of the first and changes nothing", () => {
+  const make = (paperId: string) => new Session({ ...newDocument(), sheet: { paperId, landscape: true, pagesX: 1, pagesY: 1 } });
+  const WIDE = { width: "40'", height: "14'", panelWidth: "4'", panelHeight: "8'" };
+  const a = make("letter");
+  expect(execute(a, "draw.panels", WIDE)).toMatchObject({ ok: true, data: { sheet: expect.stringContaining("ARCH B") } });
+  expect(activeScale(a.doc)).toBe(48);
+  const d = make("archD");
+  expect(execute(d, "draw.panels", { ...WIDE, group: "a" })).toMatchObject({ ok: true });
+  const sheet = d.doc.sheet;
+  const box = (g: string) => d.doc.entities.filter((e) => e.groups![0] === g).map((e) => entityBBox(e, d.index.ctx)!);
+  const r = execute(d, "draw.panels", { ...WIDE, group: "b" });
+  expect(r.ok && (r.data as any).sheet).toBeFalsy();
+  expect(d.doc.sheet).toEqual(sheet);
+  const over = box("a").some((m) => box("b").some((n) => m.minX < n.maxX && n.minX < m.maxX && m.minY < n.maxY && n.minY < m.maxY));
+  expect(over).toBe(false);
+  // Put somewhere by hand it stays there, and says when it is off the sheet.
+  const e = make("letter");
+  expect(execute(e, "draw.panels", { ...WIDE, at: [0, 0] })).toMatchObject({ ok: true, data: { at: [0, 0], warnings: [expect.stringContaining("off the sheet")] } });
 });

@@ -3,7 +3,7 @@
 import type { CadDocument, Layout, TitleBlock } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { activeScale } from "./sheetModel";
-import { scaleLabel } from "./layers";
+import { scaleLabel } from "./scales";
 import { useDocumentStore } from "./useDocumentStore";
 
 export interface TitleMark {
