@@ -1,9 +1,13 @@
 // draw.panels: a wall face divided into panels, numbered, with a table of their sizes.
 // panels.info and panels.edit read and change it.
 import { MATERIAL_IDS } from "../../kernel/materials";
-import { ACROSS, PANEL_FIELDS, type PanelLayout, type PanelPicture, type PanelSystem, SYSTEM_IDS, UP, newLayoutSettings, readPanels, sizeText, systemSettings } from "../../kernel/panels";
+import { ACROSS, PANEL_FIELDS, type PanelLayout, type PanelPicture, type PanelSystem, SYSTEM_IDS, UP, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../../kernel/panels";
+import { panelWorkbook } from "../../kernel/panelList";
+import { sheetOrder } from "../../kernel/panelOrder";
 import type { PolylineEntity } from "../../kernel/types";
 import { CHANGED, type FoundPanels, OFF_SHEET, newPanels, panelTables, panelsOf, placePanels, redrawPanels, wallFromShapes } from "../../state/panels";
+import { toBase64 } from "../../io/base64";
+import { writeXlsx } from "../../io/xlsx";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { type SessionLike, newId } from "../session";
 import { reading } from "./solids";
@@ -43,6 +47,9 @@ const FIELDS = {
   weight: { type: "number", exclusiveMinimum: 0, description: "Weight of the sheet, kg per m², for the weights in the table." },
   notes: { type: "boolean", description: "false leaves out the title and notes under the drawing." },
   marks: { type: "string", description: "Letters of the close-up details to show in circles, e.g. \"ABCD\". draw.details sets them." },
+  grids: { type: "array", items: { type: "object" }, description: "Gridlines of the building that cross the wall, so installers can find each panel: [{name, x}], x from the left end of the wall." },
+  levels: { type: "array", items: { type: "object" }, description: "Floors: [{name, y}], y from the bottom of the wall, e.g. {name: \"Level 2\", y: \"14'\"}." },
+  elevation: { description: "Height of the bottom of the wall in the building's levels, e.g. 100'. The levels are then written with it. mm or unit text." },
   verified: { type: "boolean", description: "true once the wall and openings were measured on site. Until then a note says not to fabricate. Only set it when the user says so." },
 };
 
@@ -50,11 +57,15 @@ const pick = (a: Record<string, unknown>) => Object.fromEntries(PANEL_FIELDS.fil
 const read = (s: SessionLike, raw: unknown) => reading("panels", () => readPanels(raw, (v, name) => lengthArg(v, s.doc.units, name)));
 
 /** The list of panels, in mm and as the table writes them. */
-const told = (s: SessionLike, pic: PanelPicture) => ({
+const told = (s: SessionLike, pic: PanelPicture, p: PanelLayout) => {
+  const order = sheetOrder(p, pic);
+  return {
+  ...(order?.sheets.length ? { order: { sheets: order.sheets.length, sheet: order.sheet, used: +order.used.toFixed(3), ...(order.tooLarge.length ? { tooLarge: order.tooLarge } : {}) } } : {}),
   count: pic.panels.length,
   panels: pic.types.map((t) => ({ number: t.mark, count: t.count, width: t.width, height: t.height, flat: t.flat, ...(t.weight ? { weight: t.weight } : {}), size: `${sizeText(t.width, s.doc.units)} x ${sizeText(t.height, s.doc.units)}`, area: t.area, ...(t.cuts?.length ? { cutOuts: t.cuts } : {}), ...(t.cuts ? {} : { seeDrawing: true }) })),
   ...(pic.warnings.length ? { warnings: pic.warnings } : {}),
-});
+  };
+};
 
 register({
   name: "draw.panels",
@@ -91,7 +102,7 @@ register({
     const made = reading("panels", () => placePanels(s.doc, s.index.ctx, p, at, look, a.table !== false, new Set((a.from as string[] | undefined) ?? [])));
     s.commit(made.patch);
     const [corner] = (made.shapes[0] as PolylineEntity).points;
-    const list = told(s, made.pic);
+    const list = told(s, made.pic, p);
     const warnings = [...(list.warnings ?? []), ...(made.off ? [OFF_SHEET] : [])];
     return { group, at: [corner.x, corner.y], ...(made.sheet ? { sheet: made.sheet } : {}), ...(made.table.length ? { table: made.table[0].groups![0] } : {}), created: [...made.shapes, ...made.table].map((e) => e.id), ...list, ...(warnings.length ? { warnings } : {}) };
   },
@@ -119,7 +130,7 @@ register({
     const v = panelsArg(s, a.id);
     // Drawn as a new one would be: nothing is put in the drawing.
     const { pic } = newPanels(s.doc, v.layout, { x: 0, y: 0 }, { newId, layerId: v.carrier.layerId, k: 1, groups: ["g"] }, false);
-    const { panels, ...rest } = told(s, pic);
+    const { panels, ...rest } = told(s, pic, v.layout);
     return { group: groupOf(v), at: [v.place.e, v.place.f], layout: v.layout, tables: panelTables(s.doc, groupOf(v)).map((t) => t.carrier.groups!.at(-1)), ...rest, panels };
   },
 });
@@ -149,6 +160,19 @@ register({
     editableEntities(s, [...v.members, ...panelTables(s.doc, groupOf(v)).flatMap((t) => t.members)].map((e) => e.id));
     const r = reading("panels", () => redrawPanels(s.doc, v, p, newId, a.table as boolean | undefined));
     s.commit(r.patch);
-    return { group: groupOf(v), created: r.shapes.map((e) => e.id), tables: r.tables, ...told(s, r.pic) };
+    return { group: groupOf(v), created: r.shapes.map((e) => e.id), tables: r.tables, ...told(s, r.pic, p) };
+  },
+});
+
+register({
+  name: "panels.export",
+  summary: "The panel list as an Excel workbook (.xlsx): a row for every panel with its sizes, weight and place on the building, the sheets to order, and which panels are cut from which sheet. Returns base64 in `base64`; on the command line use --out list.xlsx.",
+  mutates: false,
+  args: { type: "object", properties: { id: ID }, required: ["id"], additionalProperties: false },
+  run(s, a) {
+    const v = panelsArg(s, a.id);
+    const sheets = panelWorkbook(v.layout, layoutPanels(v.layout, s.doc.units), s.doc.units);
+    const data = writeXlsx(sheets);
+    return { format: "xlsx", sheets: sheets.map((x) => x.name), bytes: data.length, base64: toBase64(data) };
   },
 });

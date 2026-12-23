@@ -486,12 +486,14 @@ interface PanelsResult {
   count: number;
   panels: { number: string; count: number; width: number; height: number; flat: [number, number]; cutOuts?: { x: number; y: number; width: number; height: number }[] }[];
   warnings?: string[];
+  order?: { sheets: number; sheet: [number, number] };
 }
 /** The list of panels for a model: short, in rounded mm. */
 function panelsTold(r: PanelsResult) {
   const some = r.panels.slice(0, 60);
   return {
     count: r.count,
+    ...(r.order ? { sheetsToOrder: r.order.sheets, sheet: r.order.sheet.map(round) } : {}),
     panels: some.map((p) => ({ number: p.number, count: p.count, width: round(p.width), height: round(p.height), ...(p.flat[0] === p.width ? {} : { flat: p.flat.map(round) }), ...(p.cutOuts ? { cutOuts: p.cutOuts.length } : {}) })),
     ...(r.panels.length > some.length ? { more: r.panels.length - some.length } : {}),
     ...(r.warnings ? { warnings: r.warnings } : {}),

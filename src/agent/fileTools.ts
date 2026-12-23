@@ -6,6 +6,7 @@ import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { missingPictures } from "../io/pictureFiles";
 import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
 import { layoutTitle } from "../state/titleBlock";
+import { toBase64 } from "../io/base64";
 import { exportSvg } from "../io/svgExporter";
 import { PAPER_SIZES } from "../io/plot";
 import { clearRecovery } from "../io/recovery";
@@ -28,11 +29,7 @@ function exportLayout(format: "pdf" | "svg", layout: string) {
   return r.ok ? (r.data as { base64?: string; content?: string; pages?: number }) : fail(r.error.message);
 }
 
-export function toBase64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
+export { toBase64 };
 export function fromBase64(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
