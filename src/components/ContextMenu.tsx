@@ -63,7 +63,7 @@ export function ContextMenu() {
               "-",
             ] as (MenuItem | "-")[]
           : []),
-        ...(sel.some((e) => e.kind === "polyline" && e.view3d) ? [{ label: "Change 3D View…", run: openSolidView }] : []),
+        ...(sel.some((e) => e.kind === "polyline" && e.view3d) ? [{ label: sel.some((e) => e.kind === "polyline" && e.view3d?.wall) ? "Change 3D Wall…" : "Change 3D View…", run: openSolidView }] : []),
         ...(sel.some((e) => e.groups?.length) ? [{ label: "Ungroup", run: ungroupSelection }] : []),
         { label: "Bring to Front", run: () => reorder("front") },
         { label: "Send to Back", run: () => reorder("back") },

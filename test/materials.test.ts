@@ -111,7 +111,7 @@ describe("materials", () => {
     for (let i = 0; i < 20; i++) execute(s, "draw.rect", { from: [i * 1100, 0], to: [i * 1100 + 1000, 500], style: { fill: "rockwool", fillAngle: i * 7 } });
     const svg = exportSvg(listOf(s), { scale: 10 });
     expect(svg.match(/<pattern [^>]*patternUnits/g)!.length).toBe(1);
-    expect(svg.match(/xlink:href="#fill0"/g)!.length).toBe(20);
+    expect(svg.match(/xlink:href="#fill-rockwool-a2916a"/g)!.length).toBe(20);
     const pdf = plotPdf(listOf(s), { scale: 50, paper: PAPER_SIZES.find((p) => p.id === "a1")!, landscape: true }).pdf;
     expect(pdf.match(/\/Subtype \/Form/g)!.length).toBe(1);
     expect(pdf.match(/\/PatternType 1/g)!.length).toBe(20);

@@ -23,6 +23,8 @@ const PHRASES: Record<string, (a: A) => string> = {
   copy_entities: (a) => `copying ${many(a.ids, "object")}`,
   arrange: (a) => `lining up ${many(a.items, "object")}`,
   edit_solids: () => "changing a 3D view",
+  draw_wall_view: () => "drawing a 3D wall",
+  edit_wall_view: () => "changing a 3D wall",
   draw_solids: (a) => `drawing a 3D view of ${many(a.solids, "piece")}`,
   set_style: (a) => `styling ${many(idsIn(a.changes), "object")}`,
   offset: () => "making a parallel copy",

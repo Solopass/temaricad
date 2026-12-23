@@ -2,6 +2,7 @@
 // Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
 import { FADE, MATERIAL_IDS } from "../kernel/materials";
+import { BAR_SHAPES, PART_KINDS, WALL_PRESETS } from "../kernel/wallBuild";
 import { WRITING_RULES } from "./instructions";
 import { VIEW_NAMES } from "../kernel/solidViews";
 
@@ -116,6 +117,19 @@ const SOLIDS_VIEW = {
     obj({ turn: { type: "number", minimum: -180, maximum: 180 }, tilt: { type: "number", minimum: -90, maximum: 90 }, perspective: { type: "number", minimum: 0, maximum: 100 } }, []),
   ],
 };
+
+const CUT = obj({ top: num, bottom: num, left: num, right: num }, []);
+const PART: [string, unknown][] = [NAME, ["material", { type: "string", enum: MATERIAL_IDS }], COLOR, ["within", { type: "boolean", description: "inside the depth of the layer before it" }], ["cut", CUT]];
+const THICK: [string, unknown] = ["thickness", positive];
+const RUNS: [string, unknown] = ["runs", { type: "string", enum: ["up", "across"] }];
+const WALL_LAYERS = [
+  shape("sheet", [THICK], [["edge", { type: "string", enum: ["straight", "wavy"] }], ...PART]),
+  shape("panels", [THICK], [["w", positive], ["h", positive], ["joint", positive], ["face", positive], ["lip", positive], ["screws", positive], ...PART]),
+  shape("ribs", [THICK], [["pitch", positive], RUNS, ...PART]),
+  shape("bars", [], [THICK, ["shape", { type: "string", enum: [...BAR_SHAPES] }], RUNS, ["spacing", positive], ["size", positive], ["gauge", positive], ["offset", num], ...PART]),
+  shape("clips", [], [THICK, ["w", positive], ["h", positive], ["spacing", positive], ["rows", positive], ...PART]),
+  shape("gap", [THICK], [NAME]),
+];
 
 const UNITS = "All coordinates and lengths are millimetres; x grows right, y grows up; angles are degrees, counter-clockwise.";
 
@@ -263,6 +277,44 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         change: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", properties: { solid: { type: ["string", "integer"] } }, required: ["solid"] } },
         remove: { type: "array", minItems: 1, items: { type: ["string", "integer"] } },
         add: { type: "array", minItems: 1, maxItems: 100, items: { anyOf: SOLID_SCHEMAS } },
+        view: SOLIDS_VIEW,
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "draw_wall_view",
+    description:
+      "Draw a building wall in 3D with its layers cut back one behind the other, as on shop drawings. List the layers from outside to inside with their thickness in mm; the app does the rest. Or start from a ready wall: from. " +
+      "Kinds: sheet (boards, insulation, membranes), panels (with joints; face and lip fold their edges back; screws: distance between them), ribs (corrugated metal), bars (studs, girts, channels: shape c, z, hat, angle, channel, tube or flat; runs up or across; spacing), clips, gap (air). " +
+      "within: true puts bars or clips inside the layer before them, such as girts in insulation. cut is only for a layer that should not step back by itself. For a floor plan use add_walls instead. Change it later with edit_wall_view.",
+    inputSchema: obj(
+      {
+        at: point,
+        name: nameArg,
+        from: { type: "string", enum: WALL_PRESETS.map((w) => w.id) },
+        layers: { type: "array", minItems: 1, maxItems: 30, items: { anyOf: WALL_LAYERS } },
+        width: positive,
+        height: positive,
+        view: SOLIDS_VIEW,
+        scale: { ...positive, description: "Size of the picture, 0.5 = half. Default 1." },
+      },
+      ["at"],
+    ),
+  },
+  {
+    name: "edit_wall_view",
+    description:
+      "Change a wall made by draw_wall_view; it is redrawn in its place. name: the wall's name. With only the name it returns its layers. " +
+      "change: for each layer, layer (its own name, or its place in the list from 0) and the fields to change. remove: layers by name or place. add: new layers, each with before (the layer it goes in front of) or without it for the inside.",
+    inputSchema: obj(
+      {
+        name: nameArg,
+        change: { type: "array", minItems: 1, items: { type: "object", properties: { layer: { type: ["string", "integer"] } }, required: ["layer"] } },
+        remove: { type: "array", minItems: 1, items: { type: ["string", "integer"] } },
+        add: { type: "array", minItems: 1, items: { type: "object", properties: { kind: { type: "string", enum: PART_KINDS }, before: { type: ["string", "integer"] } }, required: ["kind"] } },
+        width: positive,
+        height: positive,
         view: SOLIDS_VIEW,
       },
       ["name"],

@@ -13,6 +13,11 @@ export function openSolidView() {
   window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "view3d.open" }));
 }
 
+/** Shows the 3D Wall window for a new wall, or the selected view in its own window. */
+export function openWallView() {
+  window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "wall3d.open" }));
+}
+
 /** The one view in the selection. null = none; a text says why it can't be opened. */
 export function selectedView(): FoundView | string | null {
   const { doc, selection } = store();
@@ -60,7 +65,7 @@ export function applySolidView(view: FoundView | null, recipe: SolidsRecipe, at:
     const box = pictureBox(pic);
     const m = { a: 1, b: 0, c: 0, d: 1, e: at.x - (box.minX + box.maxX) / 2, f: at.y - (box.minY + box.maxY) / 2 };
     const ents = viewShapes(doc, recipe, pic, m, { newId, layerId: doc.activeLayerId, groups: [newId("g")], tags: [] });
-    commit(addPatch(doc, "3D View", ents));
+    commit(addPatch(doc, recipe.wall ? "3D Wall" : "3D View", ents));
     setSelection(ents.map((e) => e.id));
     return true;
   } catch (e) {

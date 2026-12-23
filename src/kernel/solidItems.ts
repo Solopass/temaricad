@@ -7,6 +7,7 @@ import { type PathPoint, flattenOutline, pathOutline } from "./outline";
 import { ringArea } from "./regionOps";
 import { type SolidPicture, type Sweep, drawSolids, insetOutline, solidsBox } from "./solids";
 import type { Vec2 } from "./vec";
+import type { WallBuild } from "./wallBuild";
 
 export const MAX_SOLIDS = 200;
 export const DEFAULT_SOLID_COLOR = "#e6c596";
@@ -17,8 +18,8 @@ export const SOLID_FIELDS = {
   box: { need: ["x", "y", "z", "w", "d", "h"], may: ["board", "back"] },
   cylinder: { need: ["x", "y", "z", "r", "length"], may: ["axis"] },
   profile: { need: ["points", "y", "d"], may: ["board", "back"] },
-  slab: { need: ["points", "z", "h"], may: [] },
-  rail: { need: ["points", "x", "w"], may: [] },
+  slab: { need: ["points", "z", "h"], may: ["board"] },
+  rail: { need: ["points", "x", "w"], may: ["board"] },
 } as const satisfies Record<string, { need: readonly string[]; may: readonly string[] }>;
 export type SolidKind = keyof typeof SOLID_FIELDS;
 export const SOLID_KINDS = Object.keys(SOLID_FIELDS) as SolidKind[];
@@ -60,6 +61,8 @@ export interface SolidsRecipe {
   solids: SolidItem[];
   view: ViewSpec;
   edgeColor?: string;
+  /** The wall the solids were made from (wallBuild.ts). They follow from it. */
+  wall?: WallBuild;
 }
 
 type Obj = Record<string, unknown>;
@@ -168,7 +171,9 @@ function sweepsOf(s: SolidItem): Sweep[] {
     const axis = s.axis ?? "z";
     const c = { x: s.x!, y: s.y!, z: s.z! };
     const o: Vec2 = axis === "x" ? { x: c.y, y: c.z } : axis === "y" ? { x: c.x, y: c.z } : { x: c.x, y: c.y };
-    base = { axis, outline: Array.from({ length: 48 }, (_, i) => ({ x: o.x + s.r! * Math.cos((i * Math.PI) / 24), y: o.y + s.r! * Math.sin((i * Math.PI) / 24) })), from: c[axis], length: s.length!, color };
+    // Small ones, such as screws, need fewer sides to look as round.
+    const n = Math.min(48, Math.max(12, Math.ceil(s.r! * 0.3) * 4));
+    base = { axis, outline: Array.from({ length: n }, (_, i) => ({ x: o.x + s.r! * Math.cos((i * 2 * Math.PI) / n), y: o.y + s.r! * Math.sin((i * 2 * Math.PI) / n) })), from: c[axis], length: s.length!, color };
   } else if (s.kind === "box") {
     const [x, z] = [s.x!, s.z!];
     base = { axis: "y", outline: [{ x, y: z }, { x: x + s.w!, y: z }, { x: x + s.w!, y: z + s.h! }, { x, y: z + s.h! }], from: s.y!, length: s.d!, color };

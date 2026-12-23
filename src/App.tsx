@@ -16,6 +16,8 @@ import { LayoutTabs } from "./components/LayoutTabs";
 import { ShortcutBar } from "./components/ShortcutBar";
 import { ContextMenu } from "./components/ContextMenu";
 import { SolidViewDialog } from "./components/SolidViewDialog";
+import { WallViewDialog } from "./components/WallViewDialog";
+import type { SolidsRecipe } from "./kernel/solidItems";
 import { postNotice } from "./state/notices";
 import { selectedView } from "./state/solidViewEdit";
 import type { FoundView } from "./state/solidViews";
@@ -65,7 +67,7 @@ export default function App() {
   const [open, setOpenState] = useState<PaletteState>(loadOpen);
   const [keysOpen, setKeysOpen] = useState(() => loadFlag(KEYS_OPEN));
   const [agentOpen, setAgentOpen] = useState(() => loadFlag(AGENT_OPEN));
-  const [solidView, setSolidView] = useState<{ view: FoundView | null } | null>(null);
+  const [solidView, setSolidView] = useState<{ view: FoundView | null; wall: boolean; pieces?: SolidsRecipe } | null>(null);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
@@ -111,10 +113,11 @@ export default function App() {
       if (id === "window.shortcuts") updateKeys((v) => !v);
       if (id === "window.agent") updateAgent((v) => !v);
       if (id === "agent.settings") setAgentSettings(true);
-      if (id === "view3d.open") {
+      if (id === "view3d.open" || id === "wall3d.open") {
         const view = selectedView();
         if (typeof view === "string") postNotice(view);
-        else setSolidView({ view });
+        // A selected view opens in the window it was made in.
+        else setSolidView({ view, wall: view ? !!view.recipe.wall : id === "wall3d.open" });
       }
       const palettes: Record<string, PaletteId> = {
         "window.modifiers": "modifiers",
@@ -151,7 +154,8 @@ export default function App() {
       <ContextMenu />
       <AppDialogs />
       <AgentBridgePanel panelOpen={agentOpen} />
-      {solidView && <SolidViewDialog view={solidView.view} onClose={() => setSolidView(null)} />}
+      {solidView?.wall && <WallViewDialog view={solidView.view} onClose={() => setSolidView(null)} onPieces={(pieces) => setSolidView({ view: solidView.view, wall: false, pieces })} />}
+      {solidView && !solidView.wall && <SolidViewDialog view={solidView.view} start={solidView.pieces} onClose={() => setSolidView(null)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>
   );

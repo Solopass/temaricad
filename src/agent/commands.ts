@@ -232,37 +232,23 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   draw_solids(a) {
     onlyKeys(a, ["solids", "at", "name", "view", "scale"], "draw_solids");
-    const { doc } = store();
-    const at = pointArg(a, "at")!;
-    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
-    drawable(layer);
-    let n = 1;
-    while (idsFor(`3d-view-${n}`)[0] !== `3d-view-${n}`) n++;
-    const name = nameTag(a).tags?.[0] ?? `3d-view-${n}`;
-    const scale = a.scale === undefined ? {} : { scale: numArg(a, "scale", { pos: true }) };
-    const r = oneStep("3D view", (run) => run("draw.solids", { solids: a.solids, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin: number[] };
-    const [minX, minY, maxX, maxY] = r.bbox.map(round);
-    return { name, shapes: r.created.length, bbox: { minX, minY, maxX, maxY }, frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) }, note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.` };
+    return drawnView("draw.solids", "3D view", a, { solids: a.solids });
   },
 
   edit_solids(a) {
     onlyKeys(a, ["name", "change", "remove", "add", "view"], "edit_solids");
-    if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a 3D view");
-    const hits = idsFor(a.name);
-    const { doc } = store();
-    const views = new Map(doc.entities.filter((e) => hits.includes(e.id) && viewOf(doc, e)).map((e) => [e.groups!.at(-1), e.id]));
-    if (views.size > 1) fail(`${views.size} 3D views are called '${a.name}'. Give one of these ids instead: ${[...views.values()].join(", ")}`);
-    const id = [...views.values()][0] ?? hits[0];
-    const { name: _n, ...change } = a;
-    if (Object.keys(change).length) {
-      const r = oneStep("3D view", (run) => run("solids.edit", { id, ...change })) as { created: string[]; bbox: number[]; solids: number };
-      const [minX, minY, maxX, maxY] = r.bbox.map(round);
-      return { name: a.name, solids: r.solids, shapes: r.created.length, bbox: { minX, minY, maxX, maxY } };
-    }
-    const r = execute(agentSession, "solids.info", { id });
-    if (!r.ok) return fail(r.error.message);
-    const { solids, view } = r.data as { solids: unknown[]; view: unknown };
-    return { name: a.name, view, solids };
+    return editedView(a, "solids", (d) => ({ view: d.view, solids: d.solids }));
+  },
+
+  draw_wall_view(a) {
+    onlyKeys(a, ["at", "name", "from", "layers", "width", "height", "view", "scale"], "draw_wall_view");
+    const { at: _a, name: _n, scale: _s, view: _v, ...wall } = a;
+    return drawnView("draw.wall3d", "3D wall", a, wall);
+  },
+
+  edit_wall_view(a) {
+    onlyKeys(a, ["name", "change", "remove", "add", "width", "height", "view"], "edit_wall_view");
+    return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
   },
 
   set_sheet(a) {
@@ -341,3 +327,44 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)) };
   },
 };
+
+/** Draws a view and names all of it. */
+function drawnView(command: string, label: string, a: Args, what: Record<string, unknown>) {
+  const { doc } = store();
+  const at = pointArg(a, "at")!;
+  const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+  drawable(layer);
+  let n = 1;
+  while (idsFor(`3d-view-${n}`)[0] !== `3d-view-${n}`) n++;
+  const name = nameTag(a).tags?.[0] ?? `3d-view-${n}`;
+  const scale = a.scale === undefined ? {} : { scale: numArg(a, "scale", { pos: true }) };
+  const r = oneStep(label, (run) => run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin?: number[]; wall?: object };
+  const [minX, minY, maxX, maxY] = r.bbox.map(round);
+  return {
+    name,
+    shapes: r.created.length,
+    ...(r.wall ? { wall: r.wall } : {}),
+    bbox: { minX, minY, maxX, maxY },
+    ...(r.origin ? { frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) } } : {}),
+    note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.`,
+  };
+}
+
+/** Changes a view that goes by a name; with only the name, tells what it is made from. */
+function editedView(a: Args, commands: "solids" | "wall3d", tell: (info: Record<string, unknown>) => Record<string, unknown>) {
+  if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a 3D view");
+  const hits = idsFor(a.name);
+  const { doc } = store();
+  const views = new Map(doc.entities.filter((e) => hits.includes(e.id) && viewOf(doc, e)).map((e) => [e.groups!.at(-1), e.id]));
+  if (views.size > 1) fail(`${views.size} 3D views are called '${a.name}'. Give one of these ids instead: ${[...views.values()].join(", ")}`);
+  const id = [...views.values()][0] ?? hits[0];
+  const { name: _n, ...change } = a;
+  if (Object.keys(change).length) {
+    const r = oneStep("3D view", (run) => run(`${commands}.edit`, { id, ...change })) as { created: string[]; bbox: number[]; solids: number; wall?: object };
+    const [minX, minY, maxX, maxY] = r.bbox.map(round);
+    return { name: a.name, ...(r.wall ? { wall: r.wall } : { solids: r.solids }), shapes: r.created.length, bbox: { minX, minY, maxX, maxY } };
+  }
+  const r = execute(agentSession, `${commands}.info`, { id });
+  if (!r.ok) return fail(r.error.message);
+  return { name: a.name, ...tell(r.data as Record<string, unknown>) };
+}

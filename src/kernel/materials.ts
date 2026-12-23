@@ -156,7 +156,7 @@ export const MATERIALS: readonly Material[] = [
   material("wood-dark", "Dark Wood", "#6d5347", 600, 160, (w, h) => grain(w, h, 11, 1.15)),
   material("brushed-metal", "Brushed Metal", "#aeb2b5", 500, 120, brushed),
   material("painted-metal", "Painted Metal", "#7f9a8c", 900, 300, (w, h) => bands(w, h, 60, [[1, 0.1, 0.1], [2, 0.05, 0.4]])),
-  material("sheathing", "Sheathing", "#d9cf9f", 150, 150, (w, h) => speckle(w, h, 5, 260, 1.1, 0.2)),
+  material("sheathing", "Sheathing", "#dcd6b8", 150, 150, (w, h) => speckle(w, h, 5, 260, 1.1, 0.2)),
   material("membrane", "Membrane", "#3f6fa8", 60, 60, weave),
 ];
 export const MATERIAL_IDS = MATERIALS.map((m) => m.id);
