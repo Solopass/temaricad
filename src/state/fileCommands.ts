@@ -14,8 +14,8 @@ import { entityBBox, unionBox } from "../kernel/prims";
 import { dimStyleOf } from "../kernel/dimensions";
 import { CLASSIC, drawEntities, drawPaperSpace } from "../canvas/render";
 import { activeLayout } from "./layouts";
-import { normalizeSheet, paperMm, sheetBounds } from "./sheetModel";
-import { titleBlockLocal } from "./titleBlock";
+import { layoutPaper, sheetBounds } from "./sheetModel";
+import { layoutTitle, titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, saveFile, type OpenedFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
@@ -239,7 +239,7 @@ export const saveDrawingAs = async (): Promise<boolean> => (await reported("Save
 export const exportDxfFile = () => reported("Export DXF", exportDxfFileRaw);
 async function exportDxfFileRaw() {
   const s = store();
-  await saveFile({ suggestedName: `${stem(s.fileName)}.dxf`, filters: [DXF], data: exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => titleBlockLocal(s.doc, l) }) });
+  await saveFile({ suggestedName: `${stem(s.fileName)}.dxf`, filters: [DXF], data: exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => layoutTitle(s.doc, l) }) });
 }
 
 /**
@@ -289,7 +289,7 @@ export async function renderDrawingPng(maxPx = 3200): Promise<{ png: Uint8Array;
 export async function renderLayoutPng(layout: Layout, maxPx = 3200): Promise<Uint8Array | null> {
   const s = store();
   const noPlot = new Set(s.doc.layers.filter((l) => l.plot === false).map((l) => l.id));
-  const paper = paperMm(normalizeSheet(s.doc.sheet));
+  const paper = layoutPaper(s.doc, layout);
   const lz = Math.min(maxPx / paper.w, maxPx / paper.h);
   const lw = Math.max(2, Math.round(paper.w * lz));
   const lh = Math.max(2, Math.round(paper.h * lz));
@@ -367,8 +367,7 @@ export const plotLayout = (o: PdfOptions) => sheetLayout(plotExtent(), o);
 function layoutSheet(layout: Layout | null = activeLayout(store().doc)) {
   const s = store();
   if (!layout) return null;
-  const paper = paperMm(normalizeSheet(s.doc.sheet));
-  return { paper, dl: layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05), title: titleBlockLocal(s.doc, layout) };
+  return { paper: layoutPaper(s.doc, layout), dl: layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05), title: layoutTitle(s.doc, layout) };
 }
 
 /** `layout` null plots model space; left out, it is whatever tab is open. */

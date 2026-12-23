@@ -26,6 +26,21 @@ function layerName(taken: Set<string>, prefix: string, name: string) {
 export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: string): DxfMergeResult {
   const layerIds = new Map<Id, Id>();
   const symbolIds = new Map<Id, Id>();
+  const refsOf = (e: Entity): Id[] => (e.kind === "symbol" ? [e.symbolId] : e.kind === "wall" ? (e.openings ?? []).flatMap((o) => (o.symbolId ? [o.symbolId] : [])) : []);
+  // Sheets stay behind, and so do the blocks that only they use.
+  const wanted = new Set<Id>();
+  const reach = (list: Entity[]): void => {
+    for (const id of list.flatMap(refsOf)) {
+      if (wanted.has(id)) continue;
+      wanted.add(id);
+      reach(imported.symbols.find((s) => s.id === id)?.entities ?? []);
+    }
+  };
+  reach((imported.layouts ?? []).flatMap((l) => l.entities ?? []));
+  const onSheets = new Set(wanted);
+  wanted.clear();
+  reach(imported.entities);
+  const incoming = imported.symbols.filter((s) => wanted.has(s.id) || !onSheets.has(s.id));
   const taken = new Set(doc.layers.map((l) => l.name.toLowerCase()));
   const ops: Op[] = [];
 
@@ -37,7 +52,7 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
   layers.forEach((after, i) => ops.push({ op: "layer", before: null, after, index: doc.layers.length + i }));
   const layerOf = (id: Id) => layerIds.get(id) ?? layers[0]?.id ?? doc.activeLayerId;
 
-  for (const s of imported.symbols) symbolIds.set(s.id, newId("s"));
+  for (const s of incoming) symbolIds.set(s.id, newId("s"));
   // Entity ids (dimension refs point at these) and group ids are remapped consistently across the whole import.
   const entityIds = new Map<Id, Id>();
   for (const e of imported.entities) entityIds.set(e.id, newId());
@@ -70,14 +85,13 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
     takenSymbols.add(out.toLowerCase());
     return out;
   };
-  const symbols: SymbolDef[] = imported.symbols.map((s) => ({ ...s, id: symbolIds.get(s.id)!, name: symbolName(s.name), entities: s.entities.map((e) => entity(e)) }));
+  const symbols: SymbolDef[] = incoming.map((s) => ({ ...s, id: symbolIds.get(s.id)!, name: symbolName(s.name), entities: s.entities.map((e) => entity(e)) }));
   symbols.forEach((after, i) => ops.push({ op: "symbolDef", before: null, after, index: doc.symbols.length + i }));
 
   const entities = imported.entities.map((e) => entity(e, true));
   // Doors and windows written by name as built-ins ("builtin:...") become the drawing's own definitions,
   // as placing one in the app, pasting or draw.add does (DXF export and plotting read doc.symbols).
   const working = { ...doc, symbols: [...doc.symbols, ...symbols] };
-  const refsOf = (e: Entity): Id[] => (e.kind === "symbol" ? [e.symbolId] : e.kind === "wall" ? (e.openings ?? []).flatMap((o) => (o.symbolId ? [o.symbolId] : [])) : []);
   for (const id of [...entities, ...symbols.flatMap((x) => x.entities)].flatMap(refsOf))
     for (const o of ensureSymbolOps(working, id)) {
       const sd = o as Extract<Op, { op: "symbolDef" }>;

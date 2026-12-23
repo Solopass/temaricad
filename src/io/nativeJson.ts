@@ -98,7 +98,10 @@ function readLayouts(raw: unknown): Layout[] | undefined {
         viewports.push({ id: p.id, x, y, w, h, cx, cy, scale, ...(p.locked === true ? { locked: true } : {}), ...(ov ? { layerOverrides: ov } : {}) });
       }
     }
-    if (viewports.length) out.push({ id: o.id, name: o.name, viewports });
+    const entities = Array.isArray(o.entities) ? (o.entities as Entity[]).filter((e) => entityOk(e) && e.kind !== "guide") : undefined;
+    const p = o.paper as { w?: unknown; h?: unknown } | undefined;
+    const paper = p && isPos(p.w) && isPos(p.h) ? { w: p.w as number, h: p.h as number } : undefined;
+    if (viewports.length || entities) out.push({ id: o.id, name: o.name, viewports, ...(entities ? { entities } : {}), ...(paper ? { paper } : {}) });
   }
   return out.length ? out : undefined;
 }
@@ -207,6 +210,10 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
       }
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":
+      if (any.mask !== undefined) {
+        if (any.mask && typeof any.mask === "object") any.mask = (any.mask as { frame?: unknown }).frame ? { frame: true } : {};
+        else delete any.mask;
+      }
       return isPts(e.points, 3);
     case "spline":
       def("closed", false);

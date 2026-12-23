@@ -60,6 +60,12 @@ export function titleBlockLocal(doc: CadDocument, layout?: Layout | null): Title
   };
 }
 
+/** The title block to draw on a sheet. One from another program's file brings its own, or has none unless this drawing's was filled in. */
+export function layoutTitle(doc: CadDocument, layout: Layout): TitleMark | undefined {
+  if (layout.entities && (layout.entities.length || !doc.titleBlock)) return undefined;
+  return titleBlockLocal(doc, layout);
+}
+
 export function setTitleBlock(next: TitleBlock) {
   const { doc, commit } = useDocumentStore.getState();
   const normalized = { ...next, sheetNo: next.sheetNo || "1" };

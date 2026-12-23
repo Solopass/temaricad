@@ -84,7 +84,7 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
         if (!m.rings.length) return;
         const d = m.rings.map((r) => r.map((p, i) => `${i ? "L" : "M"}${f(X(p.x))} ${f(Y(p.y))}`).join("") + "Z").join("");
         // A material over its plain colour, so no light can show through where tiles meet.
-        if (m.paint?.t !== "fade") body.push(`<path d="${d}" fill="${m.paint ? paints.plain(m.paint.color) : colorFor(m.color, st)}" fill-rule="evenodd"/>`);
+        if (m.paint?.t !== "fade") body.push(`<path d="${d}" fill="${m.paint ? paints.plain(m.paint.color) : m.blank ? m.color : colorFor(m.color, st)}" fill-rule="evenodd"/>`);
         const look = m.paint && paints.fill(m.paint, (p) => ({ x: X(p.x), y: Y(p.y) }));
         if (look) body.push(`<path d="${d}" fill="${look}" fill-rule="evenodd"/>`);
         return;

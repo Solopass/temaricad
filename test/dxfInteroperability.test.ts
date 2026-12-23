@@ -99,7 +99,7 @@ describe("paper space", () => {
     expect(s.doc.entities).toHaveLength(2);
     const bb = ok<{ bbox: number[] }>(execute(s, "bbox"));
     expect(bb.bbox).toEqual([0, 0, 10000, 5000]);
-    expect(importDxf(text).warnings.join(" ")).toContain("Skipped 3 paper-space entities");
+    expect(importDxf(text).warnings).toEqual([]);
   });
   test("the viewport becomes a layout window with the right scale and centre", () => {
     const r = importDxf(text);
@@ -194,7 +194,8 @@ describe("curved hatches and annotations", () => {
     const [lead, face, trace] = r.doc.entities as Extract<Entity, { kind: "polyline" }>[];
     expect(lead.style?.startEnding).toBe("arrow");
     expect(face.points).toHaveLength(3);
-    expect(trace.closed && trace.points.length === 4).toBe(true);
+    expect(trace).toMatchObject({ kind: "polygon", style: { fill: "solid" } });
+    expect(trace.points).toHaveLength(4);
   });
 });
 

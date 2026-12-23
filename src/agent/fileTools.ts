@@ -4,7 +4,7 @@
 // return. Paths never reach the browser's own file APIs.
 import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
-import { titleBlockLocal } from "../state/titleBlock";
+import { layoutTitle } from "../state/titleBlock";
 import { exportSvg } from "../io/svgExporter";
 import { PAPER_SIZES } from "../io/plot";
 import { clearRecovery } from "../io/recovery";
@@ -236,7 +236,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (format !== "pdf") for (const k of ["paper", "landscape", "fit"]) if (a[k] !== undefined) fail(`'${k}' is only for pdf`);
     let data: Uint8Array;
     let extra: Record<string, unknown> = {};
-    if (format === "dxf") data = utf8(exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => titleBlockLocal(s.doc, l) }));
+    if (format === "dxf") data = utf8(exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => layoutTitle(s.doc, l) }));
     else if (format === "png") {
       if (a.scale !== undefined) fail("'scale' is not used for png");
       if (!host.renderPng) return fail("This app window can't render pictures");
@@ -272,7 +272,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (layout) {
       const { png } = await host.renderPng(max, layout);
       const { doc } = store();
-      return { layout: layout.name, sheet: sheetInfo(doc), viewports: layout.viewports.map((v) => viewportInfo(doc, v)), ...drawingWarnings(), __image: { base64: toBase64(png), mimeType: "image/png" } };
+      return { layout: layout.name, sheet: sheetInfo(doc, layout), viewports: layout.viewports.map((v) => viewportInfo(doc, v)), ...drawingWarnings(), __image: { base64: toBase64(png), mimeType: "image/png" } };
     }
     const r = await host.renderPng(max);
     const b = r.bbox;

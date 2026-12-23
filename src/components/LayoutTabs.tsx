@@ -4,7 +4,7 @@ import type { Id, Layout } from "../kernel/types";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { addLayout, removeLayout, updateLayout, useLayoutStore } from "../state/layouts";
 import { addViewport, deleteViewport } from "../state/viewportEdit";
-import { normalizeSheet, paperMm } from "../state/sheetModel";
+import { layoutPaper } from "../state/sheetModel";
 import { askText } from "../state/dialogs";
 import { postNotice } from "../state/notices";
 import { useEscape } from "./useEscape";
@@ -67,7 +67,7 @@ export function LayoutTabs() {
             className="mac-btn px-1.5 py-0 text-[11px] leading-[16px]"
             title="Add a viewport"
             onClick={() => {
-              const next = addViewport(active, paperMm(normalizeSheet(doc.sheet)));
+              const next = addViewport(active, layoutPaper(doc, active));
               updateLayout(next);
               setSelected(next.viewports[next.viewports.length - 1].id);
             }}

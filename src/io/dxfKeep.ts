@@ -13,7 +13,7 @@ import type { CadDocument, DxfSource, Entity, Id, Layer, PaperViewport, SymbolDe
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
 import { normalizeSheet } from "../state/sheetModel";
-import { type DxfExportOptions, type DxfImportOptions, type DxfOrigins, LTYPES, PART_GROUP, type Pair, decodeXText, dxfWeight, encodeText, escMtext, exactColor, exportDxf, hexToAci, importDxf, pairs, stableJson, xChunks } from "./dxfCodec";
+import { type DxfExportOptions, type DxfImportOptions, type DxfOrigins, type SheetPlace, LTYPES, PART_GROUP, type Pair, decodeXText, dxfWeight, encodeText, escMtext, exactColor, exportDxf, hexToAci, importDxf, pairs, stableJson, xChunks } from "./dxfCodec";
 import { pageTag } from "./dxfPage";
 
 // ---------------------------------------------------------------- on import
@@ -62,6 +62,7 @@ export function keepSource(text: string, doc: CadDocument, from: DxfOrigins, opt
     layouts: [...from.layouts],
     groups: [...from.groups],
     whole: wholeMark(doc),
+    sheets: true,
     page: pageMark(doc),
   };
 }
@@ -72,6 +73,7 @@ export function readDxfSource(raw: unknown): DxfSource | undefined {
   if (!o || typeof o !== "object" || typeof o.file !== "string") return undefined;
   const rows = (v: unknown, second: "string" | "number", third: boolean) => Array.isArray(v) && v.every((r) => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === second && (!third || typeof r[2] === "string"));
   if (!rows(o.objects, "number", true) || !rows(o.layers, "string", true) || !rows(o.symbols, "string", true) || !rows(o.windows, "number", true) || !rows(o.layouts, "string", false) || !rows(o.groups, "number", false)) return undefined;
+  if (o.sheets !== undefined && o.sheets !== true) return undefined;
   if (typeof o.whole !== "string" || (o.page !== undefined && typeof o.page !== "string")) return undefined;
   if (o.scale !== undefined && !(Number.isFinite(o.scale) && o.scale > 0)) return undefined;
   return o;
@@ -312,6 +314,11 @@ function shift(r: Raw, d: Vec2): boolean {
     r.items[i + 1] = [code + 10, fmt(parseFloat(r.items[i + 1][1]) + by.y)];
   };
   if (r.type === "SEQEND" || r.type === "POLYLINE") return true;
+  if (r.type === "WIPEOUT" || r.type === "ACAD_TABLE") {
+    // Only the first point is a place. The others are directions, pixels, or what a cell holds.
+    move(r.items.findIndex(([c]) => c === 10), 10);
+    return true;
+  }
   if (r.type === "HATCH") {
     // The outline (each path says what kind of edges it has), then the pattern's lines, then the seed points.
     let where: "head" | "path" | "pattern" | "seeds" = "head";
@@ -514,7 +521,7 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
       const callout = r.type === "MULTILEADER";
       if (callout && old.some((e, i) => !same(e.style ?? {}, cur[i]!.style ?? {}))) return false;
       const reworded = callout ? old.findIndex((e, i) => e.kind === "text" && e.text !== (cur[i] as TextEntity).text) : -1;
-      const free = a.kind === "symbol" && b.kind === "symbol" && old.length === 1 && !flipped && unit.length === 1;
+      const free = a.kind === "symbol" && b.kind === "symbol" && old.length === 1 && !flipped && unit.length === 1 && r.type === "INSERT";
       const scales = inBlock ? { was: 1, is: 1 } : { was: scaleWas(a.layerId), is: scaleNow(b.layerId) };
       if (!words && scales.was !== scales.is && old.some(followsScale) && !(a.kind === "symbol" && scaleNow(a.layerId) === scaleWas(a.layerId))) return false;
       const d = { x: anchor(b).x - anchor(a).x, y: anchor(b).y - anchor(a).y };
@@ -693,7 +700,7 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
   const sheetSource = new Map(src.layouts);
   const layouts = doc.layouts ?? [];
   const newSheets = layouts.filter((l) => !sheetSource.has(l.id));
-  const grownSheets = layouts.filter((l) => sheetSource.has(l.id)).map((l) => ({ ...l, viewports: l.viewports.filter((v) => !windowSource.has(v.id)) })).filter((l) => l.viewports.length);
+  const grownSheets = layouts.filter((l) => sheetSource.has(l.id)).map((l) => ({ ...l, viewports: l.viewports.filter((v) => !windowSource.has(v.id)), entities: undefined })).filter((l) => l.viewports.length);
   const lostSheets = src.layouts.filter(([id]) => !layouts.some((l) => l.id === id));
   const windowsNow = new Map(layouts.flatMap((l) => l.viewports).map((v) => [v.id, v]));
 
@@ -864,10 +871,26 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     return out.flat();
   };
 
+  /** The file's own drawing order for a space or block holds until something is moved in front of or behind something else here. */
+  const keepOrder = (list: Entity[], space: string) => {
+    for (const r of f.part("OBJECTS").recs) {
+      if (r.type !== "SORTENTSTABLE") continue;
+      const from = r.items.findIndex(([c, v]) => c === 100 && v === "AcDbSortentsTable");
+      if (from < 0 || up(r.items.slice(from).find(([c]) => c === 330)?.[1] ?? "") !== up(space)) continue;
+      const sortBy = new Map(r.items.flatMap(([c, v], i): [string, string][] => (c === 331 && r.items[i + 1]?.[0] === 5 ? [[up(v), r.items[i + 1][1]]] : [])));
+      const keys = list.flatMap((e) => {
+        const h = mainHandle.get(e.id);
+        return h ? [parseInt(sortBy.get(up(h)) ?? h, 16)] : [];
+      });
+      if (keys.some((v, i) => i > 0 && v < keys[i - 1])) r.items = r.items.filter(([c], i) => i < from || (c !== 331 && c !== 5));
+    }
+  };
   f.part("ENTITIES").recs = assemble(model, entities, drawnIn(ours?.part("ENTITIES").recs ?? []), f.block("*MODEL_SPACE")!.handle);
+  keepOrder(entities, f.block("*MODEL_SPACE")!.handle);
   for (const p of symbolPlans) {
     const name = blockNames.get(p.s.id)!;
     f.setBody(name, assemble(p, p.s.entities, drawnIn(ours!.body(name)), f.block(name)!.handle));
+    keepOrder(p.s.entities, f.block(name)!.handle);
     const old = base.doc.symbols.find((s) => s.id === p.s.id);
     const head = f.part("BLOCKS").recs[f.span(name)!.from];
     if (old && !same(old.origin, p.s.origin)) {
@@ -979,14 +1002,14 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     if (!v) {
       gone.add(handleOf(r));
       place.recs = place.recs.filter((x) => x !== r);
-    } else if (mark(v) !== m) changeWindow(r, v, baseWindows.get(id));
+    } else if (mark(v) !== m) changeWindow(r, v, baseWindows.get(id), (src.sheets && base.from.papers.get(id)) || { mm: k, x: 0, y: 0 });
   }
-  function changeWindow(r: Raw, v: PaperViewport, old: PaperViewport | undefined) {
+  function changeWindow(r: Raw, v: PaperViewport, old: PaperViewport | undefined, on: SheetPlace) {
     if (!old || !same([old.x, old.y, old.w, old.h], [v.x, v.y, v.w, v.h])) {
-      set(r, 10, fmt((v.x + v.w / 2) / k));
-      set(r, 20, fmt((v.y + v.h / 2) / k));
-      set(r, 40, fmt(v.w / k));
-      set(r, 41, fmt(v.h / k));
+      set(r, 10, fmt((v.x + v.w / 2) / on.mm + on.x));
+      set(r, 20, fmt((v.y + v.h / 2) / on.mm + on.y));
+      set(r, 40, fmt(v.w / on.mm));
+      set(r, 41, fmt(v.h / on.mm));
     }
     if (!old || !same([old.cx, old.cy], [v.cx, v.cy])) {
       set(r, 12, fmt(v.cx / k - num(r, 17)));

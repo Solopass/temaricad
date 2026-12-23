@@ -8,7 +8,7 @@ import { snap, type SnapResult } from "../kernel/snapEngine";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { dimStyleOf } from "../kernel/dimensions";
 import { layersForViewport } from "../kernel/viewportLayers";
-import { normalizeSheet, paperMm, sheetBounds, sheetPages } from "../state/sheetModel";
+import { layoutPaper, sheetBounds, sheetPages } from "../state/sheetModel";
 import { highlightFrame, highlighted } from "../agent/highlight";
 import { activeLayout, paperToModel, updateLayout, useLayoutStore, viewportAt } from "../state/layouts";
 import { dragViewport, hitViewportFrame, type ViewportGrip } from "../state/viewportEdit";
@@ -369,7 +369,8 @@ export class ViewportController {
   /** Frame the sheet (every page), or the paper when a layout tab is open. */
   fitSheet() {
     const doc = useDocumentStore.getState().doc;
-    const paper = this.currentLayout() ? paperMm(normalizeSheet(doc.sheet)) : null;
+    const layout = this.currentLayout();
+    const paper = layout ? layoutPaper(doc, layout) : null;
     const b = paper ? { minX: 0, minY: 0, maxX: paper.w, maxY: paper.h } : sheetBounds(doc);
     this.cam = fitBox(this.cam, b, 28);
     this.publishView();
@@ -880,7 +881,7 @@ export class ViewportController {
       const ctx = setupCanvas(this.grid, width, height);
       const s = useToolStore.getState().settings;
       const doc = useDocumentStore.getState().doc;
-      const pages = layout ? [{ x: 0, y: 0, ...paperMm(normalizeSheet(doc.sheet)) }] : sheetPages(doc);
+      const pages = layout ? [{ x: 0, y: 0, ...layoutPaper(doc, layout) }] : sheetPages(doc);
       drawGrid(ctx, this.cam, CLASSIC, s.gridSpacing, layout ? false : s.gridVisible, pages);
       this.dirty.grid = false;
     }

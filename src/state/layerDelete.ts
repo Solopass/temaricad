@@ -27,6 +27,8 @@ export function layerDeleteOps(doc: CadDocument, id: Id): { ops: Op[] } | { erro
   const onLayer = doc.entities.filter((e) => e.layerId === id);
   if (layer.locked || layer.frozen) return { error: `Layer "${layer.name}" is locked or frozen. Unlock it before deleting.` };
   if (onLayer.some((e) => e.locked)) return { error: `Layer "${layer.name}" holds locked objects. Unlock them before deleting the layer.` };
+  const sheet = doc.layouts?.find((l) => l.entities?.some((e) => e.layerId === id));
+  if (sheet) return { error: `Layer "${layer.name}" is used on the sheet "${sheet.name}". Hide it instead.` };
   const doomed = new Set(onLayer.map((e) => e.id));
   // Deleting part of an in-place symbol edit must not rewrite the shared definition from what is left:
   // leave the edit session whole (the definition keeps what it already had).
