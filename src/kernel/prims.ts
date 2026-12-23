@@ -477,6 +477,45 @@ export function primsOf(e: Entity, ctx?: PrimContext): Prim[] {
   return p;
 }
 
+/** One shape inside a placed symbol: where it goes, its lines there, and the colour it inherits. */
+export interface SymbolPart {
+  e: Entity;
+  T: Transform2D;
+  prims: Prim[];
+  color: string | undefined;
+}
+
+/** Every shape of a placed symbol, those of nested symbols too, in drawing order. */
+export function symbolParts(inst: Extract<Entity, { kind: "symbol" }>, ctx?: PrimContext, parent?: Transform2D, depth = 0, color = inst.style?.color): SymbolPart[] {
+  const def = symbolLookup(ctx, inst.symbolId);
+  if (!def || depth > 16) return [];
+  const own = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
+  const T = parent ? multiply(parent, own) : own;
+  return def.entities.flatMap((c) =>
+    c.kind === "symbol" ? symbolParts(c, ctx, T, depth + 1, c.style?.color || color) : [{ e: c, T, prims: toPrims(c, ctx, depth + 1).map((p) => transformPrim(p, T)), color: c.style?.color || color }],
+  );
+}
+
+/**
+ * A placed symbol the way it is painted: each fill, then the lines up to the next fill,
+ * so that a filled shape hides what was drawn before it, as it does outside a symbol.
+ */
+export function paintSymbol(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext | undefined, fill: (part: SymbolPart) => void, stroke: (prims: Prim[]) => void) {
+  let lines: Prim[] = [];
+  const flush = () => {
+    if (lines.length) stroke(lines);
+    lines = [];
+  };
+  for (const part of symbolParts(inst, ctx)) {
+    if (part.e.style?.fill) {
+      flush();
+      fill(part);
+    }
+    for (const p of part.prims) lines.push(p);
+  }
+  flush();
+}
+
 // ---------------------------------------------------------------- splines
 
 const catmullSeg = (p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: number): Vec2 => {

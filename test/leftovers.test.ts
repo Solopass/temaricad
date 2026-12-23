@@ -1,4 +1,5 @@
 // Leftover fixes: region tracing speed and robustness, CLI boolean holes, desktop CSP, title block in SVG/PDF exports.
+import { pdfText } from "./pdf";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Session, newDocument } from "../src/api/session";
@@ -204,7 +205,7 @@ describe("title block in SVG and PDF exports", () => {
 
   test("export.pdf draws the title block, and plots a layout as one sheet", () => {
     const s = withLayout();
-    const text = (r: ReturnType<typeof execute>) => atob((r as { data: { base64: string } }).data.base64);
+    const text = (r: ReturnType<typeof execute>) => pdfText(atob((r as { data: { base64: string } }).data.base64));
     expect(text(execute(s, "export.pdf", {}))).toContain("FLOOR PLAN");
     expect(text(execute(s, "export.pdf", { titleBlock: false }))).not.toContain("FLOOR PLAN");
     const lay = execute(s, "export.pdf", { layout: "Sheet 1" });

@@ -48,7 +48,7 @@ const FILL: [string, unknown][] = [
   ["fillAngle", { type: "number", description: "direction of the grain or the fade (degrees)" }],
 ];
 
-const PAPERS = ["letter", "legal", "tabloid", "ansiC", "ansiD", "a4", "a3", "a2", "a1"];
+const PAPERS = ["letter", "legal", "tabloid", "ansiC", "ansiD", "archA", "archB", "archC", "archD", "archE1", "archE", "a4", "a3", "a2", "a1"];
 const layoutRef = { type: "string", description: "Layout name or id (see get_drawing_info)." };
 const VIEW = {
   x: { type: "number", description: "Left edge on the sheet, paper mm." },
@@ -589,7 +589,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export",
     description:
-      "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, a4, a3, a2, a1; default letter), landscape (default true), " +
+      "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, archA to archE, archE1, a4, a3, a2, a1; default letter), landscape (default true), " +
       "and either fit (default true: fit one sheet) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). Without layout these show model space. layout (pdf, svg or png) exports that paper sheet instead; the sheet decides size and scale, so give no paper, landscape, fit or scale. Overwriting may ask the user first.",
     inputSchema: obj(
       {

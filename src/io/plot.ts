@@ -2,15 +2,14 @@
 // Units: geometry and text height in MODEL mm; pen widths, dash lengths and
 // dot radii in PAPER mm (they never scale with the plot scale). Guides are
 // construction lines and are not plotted.
-import { type Paint, moveFill, paintOf } from "../kernel/materials";
+import { type Paint, paintOf } from "../kernel/materials";
 import type { CadDocument, Entity, Layer, Id } from "../kernel/types";
-import { type PrimContext, flattenPrim, primsOf, symbolTexts, symbolTransform, entityBBox, unionBox } from "../kernel/prims";
+import { type PrimContext, flattenPrim, paintSymbol, primsOf, symbolTexts, entityBBox, unionBox } from "../kernel/prims";
 import { calloutLine } from "../kernel/callout";
 import { endingKind, endingOutline, endingSize, pathEnds } from "../kernel/endings";
 import { dimStyleOf, dimGeometry } from "../kernel/dimensions";
-import { entityHatch, fillRings, outlineOf, patternById } from "../kernel/hatch";
+import { entityHatch, outlineOf, patternById, symbolFill } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
-import { type Transform2D, apply, multiply } from "../kernel/transform";
 import { LINE_HEIGHT, type TextAlign, textLines } from "../kernel/textMetrics";
 import type { BBox } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
@@ -62,7 +61,16 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (e.style?.fill) fillMarks(e, ctx, k, ink, marks);
     if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, ctx))) fillMarks(v, ctx, k, ink, marks);
     if (e.kind === "symbol") {
-      symbolFills(e, ctx, k, ink, marks);
+      paintSymbol(
+        e,
+        ctx,
+        (part) => {
+          const color = part.color || ink;
+          const shape = symbolFill(e, part, color, ctx);
+          if (shape) fillMarks(shape, ctx, k, color, marks);
+        },
+        (prims) => lineMarks(e, ctx, layer, tol, ink, marks, prims),
+      );
       for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), ...(t.style?.bold ? { bold: true as const } : {}), color: t.style?.color || ink });
       for (const t of symbolTexts(e, ctx)) {
         const line = calloutLine(t, k);
@@ -84,18 +92,18 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
       marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), ...(e.style?.bold ? { bold: true as const } : {}), color: ink });
       continue;
     }
-    lineMarks(e, ctx, layer, tol, ink, marks);
+    if (e.kind !== "symbol") lineMarks(e, ctx, layer, tol, ink, marks);
   }
   return { marks, bbox };
 }
 
 /** The lines of a shape and the caps on their ends. */
-function lineMarks(e: Entity, ctx: PrimContext, layer: Layer | undefined, tol: number, ink: string, marks: Mark[]) {
+function lineMarks(e: Entity, ctx: PrimContext, layer: Layer | undefined, tol: number, ink: string, marks: Mark[], prims = primsOf(e, ctx)) {
   const k = layer?.scale ?? 1;
   const pen = effectivePen(e.style?.penWeight, layer?.lineWeight, DEFAULT_PEN);
   const dashName = effectiveDash(e.style?.dash, layer?.dash);
   const dash = dashName !== "solid" ? PLOT_DASHES[dashName] : undefined;
-  for (const p of primsOf(e, ctx)) {
+  for (const p of prims) {
     if (p.t === "xline") continue;
     const { pts } = flattenPrim(p, tol);
     marks.push({ t: "stroke", pts, closed: false, pen, color: ink, ...(dash ? { dash } : {}) });
@@ -138,36 +146,6 @@ function fillMarks(e: Entity, ctx: PrimContext, k: number, ink: string, out: Mar
   for (const d of result.dots) out.push({ t: "dot", p: d, r: 0.15, color: ink });
 }
 
-function symbolFills(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext, k: number, ink: string, out: Mark[], parent?: Transform2D, depth = 0) {
-  const defs = ctx.symbols;
-  const def = defs instanceof Map ? defs.get(inst.symbolId) : defs?.[inst.symbolId];
-  if (!def || depth > 8) return;
-  const own = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
-  const T = parent ? multiply(parent, own) : own;
-  for (const child of def.entities) {
-    if (child.kind === "symbol") {
-      symbolFills(child, ctx, k, child.style?.color || ink, out, T, depth + 1);
-      continue;
-    }
-    const pat = patternById(child.style?.fill);
-    const rings = pat ? fillRings(child, ctx) : null;
-    if (!pat || !rings || !rings[0] || rings[0].length < 3) continue;
-    const mapped = rings.map((r) => r.map((p) => apply(T, p)));
-    const childInk = child.style?.color || ink;
-    // Same path as model entities, so patterned hatches plot as hatch strokes (as fillSymbol does on the canvas).
-    const synthetic = {
-      id: `${inst.id}:fill`,
-      kind: "polyline",
-      layerId: inst.layerId,
-      points: mapped[0],
-      closed: true,
-      ...(mapped.length > 1 ? { holes: mapped.slice(1) } : {}),
-      style: { ...moveFill(child.style ?? {}, T), color: childInk },
-    } as Entity;
-    fillMarks(synthetic, ctx, k, childInk, out);
-  }
-}
-
 // ---------------------------------------------------------------- paper
 
 export interface PaperSize {
@@ -184,6 +162,12 @@ export const PAPER_SIZES: PaperSize[] = [
   { id: "tabloid", label: "Tabloid / ANSI B (11 × 17 in)", w: 279.4, h: 431.8 },
   { id: "ansiC", label: "ANSI C (17 × 22 in)", w: 431.8, h: 558.8 },
   { id: "ansiD", label: "ANSI D (22 × 34 in)", w: 558.8, h: 863.6 },
+  { id: "archA", label: "ARCH A (9 × 12 in)", w: 228.6, h: 304.8 },
+  { id: "archB", label: "ARCH B (12 × 18 in)", w: 304.8, h: 457.2 },
+  { id: "archC", label: "ARCH C (18 × 24 in)", w: 457.2, h: 609.6 },
+  { id: "archD", label: "ARCH D (24 × 36 in)", w: 609.6, h: 914.4 },
+  { id: "archE1", label: "ARCH E1 (30 × 42 in)", w: 762, h: 1066.8 },
+  { id: "archE", label: "ARCH E (36 × 48 in)", w: 914.4, h: 1219.2 },
   { id: "a4", label: "A4", w: 210, h: 297 },
   { id: "a3", label: "A3", w: 297, h: 420 },
   { id: "a2", label: "A2", w: 420, h: 594 },

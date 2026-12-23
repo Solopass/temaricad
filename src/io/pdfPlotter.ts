@@ -16,6 +16,8 @@ const PT = 72 / 25.4; // points per mm
 export const MAX_SHEETS = 100;
 
 export interface PdfOptions extends PlotStyle {
+  /** Pack the drawing (what every saved PDF gets); left out, the file stays readable text. */
+  compress?: boolean;
   paper: PaperSize;
   landscape: boolean;
   /** Fit the drawing on one sheet (overrides `scale`). */
@@ -172,9 +174,9 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
         ops.push("0 g", `BT /F1 7 Tf ${n(margin * PT)} ${n(margin * PT)} Td ${pdfString(label)} Tj ET`);
       }
       if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, sheetW));
-      pages.push({ width: sheetW * PT, height: sheetH * PT, ops });
+      pages.push({ width: sheetW * PT, height: sheetH * PT, ops: withoutRepeats(ops) });
     }
-  return { pdf: buildPdf(pages, { title: o.title, ...paints.resources() }), pages: total, scale };
+  return { pdf: buildPdf(pages, { title: o.title, compress: o.compress, ...paints.resources() }), pages: total, scale };
 }
 
 /**
@@ -190,7 +192,7 @@ export function plotPaper(dl: DisplayList, paper: { w: number; h: number }, o: P
   ops.push("Q");
   ops.push(`${n(0.4 * PT)} w 0 G 0 0 ${n(paper.w * PT)} ${n(paper.h * PT)} re S`);
   if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, paper.w));
-  return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops }], { title: o.title, ...paints.resources() }), pages: 1, scale: 1 };
+  return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops: withoutRepeats(ops) }], { title: o.title, compress: o.compress, ...paints.resources() }), pages: 1, scale: 1 };
 }
 
 /** Title block in the lower-right of the paper, in the same arrangement as the sheet. */
@@ -209,6 +211,21 @@ function titleBlockOps(block: TitleMark, sheetW: number): string[] {
     ops.push(`BT /F1 ${n(size)} Tf 1 0 0 1 ${n(X(t.pos.x))} ${n(Y(t.pos.y))} Tm ${n(shift)} 0 Td ${pdfString(t.str)} Tj ET`);
   }
   return ops;
+}
+
+/** Places of dots, to 0.004 mm. */
+const dot = (v: number) => n(Math.round(v * 100) / 100);
+
+/** Leaves out colours and pens that are already set: a dotted area has thousands in one colour. */
+function withoutRepeats(ops: string[]): string[] {
+  let fill = "";
+  let pen = "";
+  return ops.filter((op) => {
+    if (op === "q" || op === "Q" || op.endsWith(" scn") || / [gGw]$/.test(op)) fill = pen = "";
+    else if (op.endsWith(" rg")) return op !== fill && !!(fill = op);
+    else if (op.endsWith(" d")) return op !== pen && !!(pen = op);
+    return true;
+  });
 }
 
 function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, scale: number, o: PdfOptions, paints: PdfPaints): string[] {
@@ -230,7 +247,7 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
     case "dot": {
       const [r, g, bl] = rgb(colorFor(m.color, o));
       const d = m.r * 2 * PT;
-      return [`${n(r)} ${n(g)} ${n(bl)} rg`, `${n(X(m.p.x) - d / 2)} ${n(Y(m.p.y) - d / 2)} ${n(d)} ${n(d)} re f`];
+      return [`${n(r)} ${n(g)} ${n(bl)} rg`, `${dot(X(m.p.x) - d / 2)} ${dot(Y(m.p.y) - d / 2)} ${dot(d)} ${dot(d)} re f`];
     }
     case "text": {
       const size = (m.height / scale) * PT;

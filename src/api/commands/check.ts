@@ -1,6 +1,7 @@
 // check: what looks wrong in the drawing, in words. Written for a model that can't see the picture:
 // each finding names the objects, the numbers and what would fix it. They are hints, so they can be
 // wrong; nothing here is an error. `audit` is the one for broken data.
+import RBush from "rbush";
 import { dimGeometry, dimStyleOf, textBox } from "../../kernel/dimensions";
 import { entityBBox, primEnds, primsOf, textCorners, unionBox } from "../../kernel/prims";
 import { entityToRings, pointInRings, ringArea } from "../../kernel/regionOps";
@@ -16,7 +17,18 @@ export interface Problem {
 }
 
 /** Comparing everything with everything takes too long past this many objects. */
-const MAX_OBJECTS = 2000;
+const MAX_OBJECTS = 20000;
+/** Where things are, for asking only the neighbours. */
+const locate = <T extends { box: BBox }>(list: T[]) => {
+  type Row = BBox & { x: T; i: number };
+  const tree = new RBush<Row>().load(list.map((x, i) => ({ ...x.box, x, i })));
+  return (b: BBox, pad = 0): T[] =>
+    tree
+      .search({ minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad })
+      .sort((p, q) => p.i - q.i)
+      .map((row) => row.x);
+};
+const spot = (p: Vec2): BBox => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y });
 const r = (v: number) => Math.round(v * 100) / 100;
 const pt = (p: Vec2) => `(${r(p.x)}, ${r(p.y)})`;
 const meets = (a: BBox, b: BBox) => a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
@@ -82,9 +94,11 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
     return corners ? [{ ...x, corners, tbox: boxOfPoints(corners), area: Math.abs(ringArea(corners)) }] : [];
   });
   const wordName = (x: { e: Entity }) => (x.e.kind === "dimension" ? `the number of dimension ${x.e.id}` : name(x.e));
+  const place = new Map(words.map((w, i) => [w, i]));
+  const wordsAt = locate(words.map((w) => ({ w, box: w.tbox })));
   words.forEach((a, i) => {
-    for (const b of words.slice(i + 1)) {
-      if (!meets(a.tbox, b.tbox) || sharedArea(a.corners, b.corners) < Math.min(a.area, b.area) * 0.05) continue;
+    for (const { w: b } of wordsAt(a.tbox)) {
+      if (place.get(b)! <= i || !meets(a.tbox, b.tbox) || sharedArea(a.corners, b.corners) < Math.min(a.area, b.area) * 0.05) continue;
       out.push({ type: "text-overlap", ids: [a.e.id, b.e.id], message: `${wordName(a)} and ${wordName(b)} overlap. Move one of them.` });
     }
   });
@@ -95,10 +109,11 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   }
 
   // Text that sticks out of the shape it labels.
+  const closedAt = locate(closed);
   for (const w of words) {
     if (w.e.kind !== "text" || w.e.room) continue;
     const mid = centre(w.tbox);
-    const holder = closed.filter((c) => c.area > w.area * 0.5 && pointInRings(mid, c.rings)).sort((a, b) => a.area - b.area)[0];
+    const holder = closedAt(spot(mid)).filter((c) => c.area > w.area * 0.5 && pointInRings(mid, c.rings)).sort((a, b) => a.area - b.area)[0];
     if (!holder || w.corners.every((p) => pointInRings(p, holder.rings) || onEdge(p, holder.box))) continue;
     const [tw, th] = [w.tbox.maxX - w.tbox.minX, w.tbox.maxY - w.tbox.minY];
     const [hw, hh] = [holder.box.maxX - holder.box.minX, holder.box.maxY - holder.box.minY];
@@ -109,14 +124,16 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   }
 
   // Things that can't be seen because a filled shape drawn later covers them.
-  const covers = closed.filter((c) => c.e.style?.fill === "solid");
+  const coversAt = locate(closed.filter((c) => c.e.style?.fill === "solid"));
+  const wordOf = new Map<Entity, (typeof words)[number]>(words.map((w) => [w.e, w]));
+  const closedOf = new Map<Entity, (typeof closed)[number]>(closed.map((c) => [c.e, c]));
   for (const x of items) {
     if (x.e.kind === "dimension") continue;
-    const word = words.find((w) => w.e === x.e);
-    const pts = word ? word.corners : closed.find((c) => c.e === x.e)?.rings[0] ?? (x.e.kind === "line" ? [x.e.a, x.e.b] : null);
+    const word = wordOf.get(x.e);
+    const pts = word ? word.corners : closedOf.get(x.e)?.rings[0] ?? (x.e.kind === "line" ? [x.e.a, x.e.b] : null);
     if (!pts) continue;
     const mid = centre(x.box);
-    const over = covers.find((c) => c.order > x.order && !together(c.e, x.e) && c.box.minX <= x.box.minX && c.box.maxX >= x.box.maxX && c.box.minY <= x.box.minY && c.box.maxY >= x.box.maxY && [...pts.map((p) => ({ x: p.x + (mid.x - p.x) * 1e-4, y: p.y + (mid.y - p.y) * 1e-4 })), mid].every((p) => pointInRings(p, c.rings)));
+    const over = coversAt(spot(mid)).find((c) => c.order > x.order && !together(c.e, x.e) && c.box.minX <= x.box.minX && c.box.maxX >= x.box.maxX && c.box.minY <= x.box.minY && c.box.maxY >= x.box.maxY && [...pts.map((p) => ({ x: p.x + (mid.x - p.x) * 1e-4, y: p.y + (mid.y - p.y) * 1e-4 })), mid].every((p) => pointInRings(p, c.rings)));
     if (over && !same(over.e, x.e)) out.push({ type: "hidden", ids: [x.e.id, over.e.id], message: `${name(x.e)} can't be seen: the filled ${name(over.e)} was drawn later and covers it. Draw what lies on top last.` });
   }
 
@@ -137,10 +154,12 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
     if (x.e.kind === "polyline") return [x.e.points[0], x.e.points[x.e.points.length - 1]].map((p) => ({ e: x.e, p }));
     return primEnds(prims[0]).map((p) => ({ e: x.e, p }));
   });
-  const loose = ends.filter((a) => !ends.some((b) => b !== a && b.e !== a.e && dist(a.p, b.p) <= 1e-3));
+  const endsAt = locate(ends.map((a) => ({ a, box: spot(a.p) })));
+  const loose = ends.filter((a) => !endsAt(spot(a.p), 1e-3).some(({ a: b }) => b.e !== a.e && dist(a.p, b.p) <= 1e-3));
   const near = size / 500;
+  const looseAt = locate(loose.map((a, i) => ({ a, i, box: spot(a.p) })));
   loose.forEach((a, i) => {
-    const b = loose.slice(i + 1).find((o) => o.e !== a.e && dist(a.p, o.p) <= near);
+    const b = looseAt(spot(a.p), near).find((o) => o.i > i && o.a.e !== a.e && dist(a.p, o.a.p) <= near)?.a;
     if (b) out.push({ type: "gap", ids: [a.e.id, b.e.id], message: `${name(a.e)} ends at ${pt(a.p)} and ${name(b.e)} at ${pt(b.p)}, ${r(dist(a.p, b.p))} mm apart. They probably should meet.` });
   });
 

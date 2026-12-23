@@ -255,7 +255,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       if (a.landscape !== undefined && typeof a.landscape !== "boolean") fail("'landscape' must be true or false");
       if (a.fit !== undefined && typeof a.fit !== "boolean") fail("'fit' must be true or false");
       const fit = a.scale === undefined ? a.fit !== false : a.fit === true;
-      const r = previewPdf({ paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) }, null);
+      const r = previewPdf({ compress: true, paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) }, null);
       data = pdfBytes(r.pdf);
       extra = { pages: r.pages, scale: `1:${round(r.scale)}` };
     }

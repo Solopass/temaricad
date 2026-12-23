@@ -155,11 +155,13 @@ register({
       monochrome: { type: "boolean" },
       layout: { type: "string", description: "Layout id or name (paper space): one page the size of the sheet." },
       titleBlock: { type: "boolean", description: "Draw the title block in the corner (default true, like the app)." },
+      compress: { type: "boolean", description: "Default true. false leaves the page contents as readable text, about ten times as large." },
     },
     additionalProperties: false,
   },
   run(s, a) {
     checkPlotArgs(a);
+    const compress = a.compress !== false;
     const titleBlock = a.titleBlock === false ? undefined : titleBlockLocal(s.doc);
     const sheet = paperMm(normalizeSheet(s.doc.sheet));
     const paper = a.paper === undefined ? (PAPER_SIZES.find((p) => Math.min(p.w, p.h) === Math.min(sheet.w, sheet.h) && Math.max(p.w, p.h) === Math.max(sheet.w, sheet.h)) ?? PAPER_SIZES[0]) : PAPER_SIZES.find((p) => p.id === a.paper);
@@ -169,7 +171,7 @@ register({
       if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
       const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
       const landscape = sheet.w >= sheet.h;
-      const r = plotPaper(dl, sheet, { paper, landscape, scale: 1, monochrome: a.monochrome === true, title: layout.name, ...(titleBlock ? { titleBlock: titleBlockLocal(s.doc, layout) } : {}) });
+      const r = plotPaper(dl, sheet, { paper, landscape, scale: 1, monochrome: a.monochrome === true, title: layout.name, compress, ...(titleBlock ? { titleBlock: titleBlockLocal(s.doc, layout) } : {}) });
       return { format: "pdf", pages: r.pages, scale: r.scale, bytes: r.pdf.length, base64: btoa(r.pdf) };
     }
     const ext = plotExtent(s);
@@ -185,13 +187,12 @@ register({
     const dl = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? fitScale : scale)));
     let r: ReturnType<typeof plotPdf>;
     try {
-      r = plotPdf(dl, { paper, landscape, fit, scale, monochrome: a.monochrome === true, title: "drawing", ...(titleBlock ? { titleBlock } : {}) });
+      r = plotPdf(dl, { paper, landscape, fit, scale, monochrome: a.monochrome === true, title: "drawing", compress, ...(titleBlock ? { titleBlock } : {}) });
     } catch (e) {
       throw new CommandError("bad_args", (e as Error).message);
     }
-    // pdfWriter emits 7-bit ASCII, so the string is already a binary string for btoa.
-    const bytes = Uint8Array.from(r.pdf, (c) => c.charCodeAt(0));
-    return { format: "pdf", pages: r.pages, scale: r.scale, bytes: bytes.length, base64: btoa(r.pdf) };
+    // pdfWriter gives one character per byte, so the string is already a binary string for btoa.
+    return { format: "pdf", pages: r.pages, scale: r.scale, bytes: r.pdf.length, base64: btoa(r.pdf) };
   },
 });
 
