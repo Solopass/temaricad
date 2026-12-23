@@ -207,30 +207,38 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
         const label = `${o.title ?? "Drawing"}${total > 1 ? `  —  sheet ${r * cols + c + 1} of ${total} (row ${r + 1}, column ${c + 1})` : ""}`;
         ops.push("0 g", `BT /F1 7 Tf ${n(margin * PT)} ${n(margin * PT)} Td ${pdfString(label)} Tj ET`);
       }
-      if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, sheetW));
+      if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, sheetW, o.monochrome));
       pages.push({ width: sheetW * PT, height: sheetH * PT, ops: withoutRepeats(ops) });
     }
   return { pdf: buildPdf(pages, { title: o.title, compress: o.compress, ...paints.resources() }), pages: total, scale };
 }
 
-/**
- * One PDF page the size of the paper. `dl` is already in paper millimetres
- * (a layout, with each viewport clipped). The title block sits in the corner.
- */
-export function plotPaper(dl: DisplayList, paper: { w: number; h: number }, o: PdfOptions): PdfResult {
-  const X = (x: number) => x * PT;
-  const Y = (y: number) => y * PT;
-  const ops = ["q", "1 J 1 j"];
-  const paints = new PdfPaints(o.monochrome);
-  for (const m of dl.marks) ops.push(...markOps(m, X, Y, 1, o, paints));
-  ops.push("Q");
-  ops.push(`${n(0.4 * PT)} w 0 G 0 0 ${n(paper.w * PT)} ${n(paper.h * PT)} re S`);
-  if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, paper.w));
-  return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops: withoutRepeats(ops) }], { title: o.title, compress: o.compress, ...paints.resources() }), pages: 1, scale: 1 };
+/** A sheet to plot: `dl` is already in paper millimetres (a layout, with each viewport clipped). */
+export interface PaperSheet {
+  dl: DisplayList;
+  paper: { w: number; h: number };
+  titleBlock?: TitleMark;
 }
 
+/** One PDF page for each sheet, the size of its paper. The title block sits in the corner. */
+export function plotSheets(sheets: PaperSheet[], o: Omit<PdfOptions, "titleBlock">): PdfResult {
+  const X = (x: number) => x * PT;
+  const Y = (y: number) => y * PT;
+  const paints = new PdfPaints(o.monochrome);
+  const pages = sheets.map(({ dl, paper, titleBlock }): PdfPage => {
+    const ops = ["q", "1 J 1 j"];
+    for (const m of dl.marks) ops.push(...markOps(m, X, Y, 1, o, paints));
+    ops.push("Q");
+    ops.push(`${n(0.4 * PT)} w 0 G 0 0 ${n(paper.w * PT)} ${n(paper.h * PT)} re S`);
+    if (titleBlock) ops.push(...titleBlockOps(titleBlock, paper.w, o.monochrome));
+    return { width: paper.w * PT, height: paper.h * PT, ops: withoutRepeats(ops) };
+  });
+  return { pdf: buildPdf(pages, { title: o.title, compress: o.compress, ...paints.resources() }), pages: pages.length, scale: 1 };
+}
+export const plotPaper = (dl: DisplayList, paper: { w: number; h: number }, { titleBlock, ...o }: PdfOptions): PdfResult => plotSheets([{ dl, paper, ...(titleBlock ? { titleBlock } : {}) }], o);
+
 /** Title block in the lower-right of the paper, in the same arrangement as the sheet. */
-function titleBlockOps(block: TitleMark, sheetW: number): string[] {
+function titleBlockOps(block: TitleMark, sheetW: number, gray = false): string[] {
   const ox = (sheetW - block.w - 8) * PT;
   const oy = 8 * PT;
   const X = (x: number) => ox + x * PT;
@@ -240,9 +248,9 @@ function titleBlockOps(block: TitleMark, sheetW: number): string[] {
   for (const [a, b] of block.lines) ops.push(`${n(X(a.x))} ${n(Y(a.y))} m ${n(X(b.x))} ${n(Y(b.y))} l S`);
   for (const t of block.texts) {
     const size = t.h * PT;
-    const w = textWidth(t.str, size);
+    const w = textWidth(t.str, size, !!t.bold);
     const shift = t.align === "center" ? -w / 2 : 0;
-    ops.push(`BT /F1 ${n(size)} Tf 1 0 0 1 ${n(X(t.pos.x))} ${n(Y(t.pos.y))} Tm ${n(shift)} 0 Td ${pdfString(t.str)} Tj ET`);
+    ops.push(`${rgb(gray ? "#000000" : (t.color ?? "#000000")).map(n).join(" ")} rg BT /${t.bold ? "F2" : "F1"} ${n(size)} Tf 1 0 0 1 ${n(X(t.pos.x))} ${n(Y(t.pos.y))} Tm ${n(shift)} 0 Td ${pdfString(t.str)} Tj ET`);
   }
   return ops;
 }

@@ -7,6 +7,7 @@ import { withLayerOverride } from "../kernel/viewportLayers";
 import type { Vec2 } from "../kernel/vec";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { newId, useDocumentStore } from "./useDocumentStore";
+import { sheetRoom } from "./titleBlock";
 import { activeScale, besidePage, normalizeSheet, paperMm } from "./sheetModel";
 
 interface LayoutState {
@@ -76,23 +77,20 @@ export function makeLayout(doc: CadDocument, name: string): Layout {
   const paper = paperMm(normalizeSheet(doc.sheet));
   const k = activeScale(doc);
   const c = contentCenter(doc);
-  const margin = 10;
-  const bottom = 36;
+  const room = sheetRoom(doc, paper);
   const detailW = 70;
-  const gap = 6;
-  const mainW = Math.max(40, paper.w - margin * 2 - detailW - gap);
-  const mainH = Math.max(40, paper.h - bottom - margin);
+  const mainW = Math.max(40, room.w - detailW - 6);
   return {
     id: newId(),
     name,
     viewports: [
-      { id: newId(), x: margin, y: bottom, w: mainW, h: mainH, cx: c.x, cy: c.y, scale: k },
+      { id: newId(), x: room.x, y: room.y, w: mainW, h: room.h, cx: c.x, cy: c.y, scale: k },
       {
         id: newId(),
-        x: paper.w - margin - detailW,
-        y: bottom + Math.max(0, mainH - 55),
+        x: room.x + room.w - detailW,
+        y: room.y + Math.max(0, room.h - 55),
         w: detailW,
-        h: Math.min(55, mainH),
+        h: Math.min(55, room.h),
         cx: c.x,
         cy: c.y,
         scale: Math.max(k / 4, 0.01),
@@ -115,16 +113,16 @@ export function addLayout(): Layout {
   return layout;
 }
 
-export function updateLayout(next: Layout) {
+/** `place`: where it goes among the sheets, from 1. */
+export function updateLayout(next: Layout, place?: number) {
   const prev = useDocumentStore.getState().doc.layouts ?? [];
   const cur = prev.find((l) => l.id === next.id);
   // Nothing changed (e.g. OK in the Scales dialog untouched): no undo step, drawing stays clean.
-  if (!cur || JSON.stringify(cur) === JSON.stringify(next)) return;
-  commitLayouts(
-    "Change Layout",
-    prev,
-    prev.map((l) => (l.id === next.id ? next : l)),
-  );
+  if (!cur) return;
+  const rest = prev.filter((l) => l !== cur);
+  const at = place === undefined ? prev.indexOf(cur) : Math.max(0, Math.min(place - 1, rest.length));
+  const after = [...rest.slice(0, at), next, ...rest.slice(at)];
+  if (JSON.stringify(prev) !== JSON.stringify(after)) commitLayouts("Change Layout", prev, after);
 }
 
 /** Freeze or recolour one layer in one viewport only (undefined clears it). One undo step. */

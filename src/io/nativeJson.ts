@@ -1,5 +1,6 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
+import { readTitleBlock } from "../kernel/titleBlock";
 import { readPictures, readPlaced } from "../kernel/picture";
 import { isImage, readUnderlay } from "../kernel/underlay";
 import { readDxfSource } from "./dxfKeep";
@@ -8,7 +9,7 @@ import { readPanels } from "../kernel/panels";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
 import { patternById } from "../kernel/hatch";
-import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
+import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView } from "../kernel/types";
 import { STANDARDS, readDimLook, readDimSettings } from "../kernel/dimensions";
 import { readSavedRecipe } from "../kernel/wallBuild";
 import { normalizeSheet } from "../state/sheetModel";
@@ -103,16 +104,9 @@ function readLayouts(raw: unknown): Layout[] | undefined {
     const entities = Array.isArray(o.entities) ? (o.entities as Entity[]).filter((e) => entityOk(e) && e.kind !== "guide") : undefined;
     const p = o.paper as { w?: unknown; h?: unknown } | undefined;
     const paper = p && isPos(p.w) && isPos(p.h) ? { w: p.w as number, h: p.h as number } : undefined;
-    if (viewports.length || entities) out.push({ id: o.id, name: o.name, viewports, ...(entities ? { entities } : {}), ...(paper ? { paper } : {}) });
+    if (viewports.length || entities) out.push({ id: o.id, name: o.name, ...(typeof o.title === "string" && o.title ? { title: o.title } : {}), ...(typeof o.number === "string" && o.number ? { number: o.number } : {}), viewports, ...(entities ? { entities } : {}), ...(paper ? { paper } : {}) });
   }
   return out.length ? out : undefined;
-}
-
-function readTitle(t: unknown): TitleBlock | undefined {
-  if (!t || typeof t !== "object") return undefined;
-  const o = t as Record<string, unknown>;
-  const s = (k: string) => (typeof o[k] === "string" ? (o[k] as string) : "");
-  return { title: s("title"), drawnBy: s("drawnBy"), date: s("date"), scale: s("scale"), sheetNo: s("sheetNo") || "1" };
 }
 
 /**
@@ -448,7 +442,7 @@ export function parseDocument(text: string): LoadResult {
     entities,
     symbols: symbols(d, warnings),
     sheet: normalizeSheet(d.sheet),
-    ...(readTitle(d.titleBlock) ? { titleBlock: readTitle(d.titleBlock) } : {}),
+    ...(readTitleBlock(d.titleBlock) ? { titleBlock: readTitleBlock(d.titleBlock) } : {}),
     ...(readViews(d.views) ? { views: readViews(d.views) } : {}),
     ...(readLayouts(d.layouts) ? { layouts: readLayouts(d.layouts) } : {}),
   };

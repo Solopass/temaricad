@@ -10,6 +10,7 @@
 //  otherwise its block), layers, ACI/true colours, lineweights, linetypes and line-ending extended data.
 //  POINT and ATTDEF carry no drawing geometry and are left out without a warning. Paper space (group 67)
 //  stays off the model; its VIEWPORTs become layout windows, one sheet per LAYOUT.
+import { readTitleBlock } from "../kernel/titleBlock";
 import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, LayerOverride, Layout, SymbolDef, TitleBlock, UnitSystem } from "../kernel/types";
 import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, bsplineOf, flattenPrim, primsOf } from "../kernel/prims";
@@ -1061,6 +1062,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     // Without the tag it is read as another program's sheet, which it is.
     const tags = layout.entities ? [] : ["role=sheet"];
     if (name !== layout.name) tags.push(...xChunks("name", escText(layout.name)));
+    if (layout.title) tags.push(...xChunks("sheetTitle", escText(layout.title)));
+    if (layout.number) tags.push(...xChunks("sheetNumber", escText(layout.number)));
     if (i === 0 && doc.titleBlock) tags.push(...xChunks("titleBlock", JSON.stringify(doc.titleBlock)));
     const body: string[] = [];
     if (layout.entities && !part) {
@@ -1100,6 +1103,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
         g(30, 0);
         g(40, X(t.h * 0.72));
         g(1, t.str.replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%"));
+        if (t.bold) g(7, "BOLD");
+        if (t.color) g(420, parseInt(t.color.slice(1), 16));
         if (t.align === "center") {
           g(72, 1);
           g(11, at(t.pos).x);
@@ -2917,6 +2922,12 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     const own = xJoined(tabs.find((t) => t.name === name)?.tags ?? [], "name");
     return own ? unescText(own) : name;
   };
+  /** What a sheet of ours is called in its title block. */
+  const sheetWords = (name: string) => {
+    const tags = tabs.find((t) => t.name === name)?.tags ?? [];
+    const [title, number] = ["sheetTitle", "sheetNumber"].map((k) => xJoined(tags, k));
+    return { ...(title ? { title: unescText(title) } : {}), ...(number ? { number: unescText(number) } : {}) };
+  };
   wallSkip = 0;
 
   // Symbols for every block that an INSERT used (directly or nested).
@@ -2970,7 +2981,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     entities: modelOrder,
     symbols,
     ...(titleBlock ? { titleBlock } : {}),
-    ...(layoutOrder.length ? { layouts: layoutOrder.map((name, i) => ({ id: `dxf-layout-${i + 1}`, name: shownName(name), viewports: layoutViewports.get(name)! })) } : {}),
+    ...(layoutOrder.length ? { layouts: layoutOrder.map((name, i) => ({ id: `dxf-layout-${i + 1}`, name: shownName(name), ...sheetWords(name), viewports: layoutViewports.get(name)! })) } : {}),
   };
   const sheet = page?.sheet ?? (firstTab ? pageOfTab(firstTab.paper, layoutViewports.get(firstTab.name)!, metric) : pageOfModel(doc, modelTab?.paper, metric));
   if (sheet) doc.sheet = sheet;
@@ -3058,10 +3069,7 @@ function sheetPlace(plot: Rec, layout: Rec, paper: { w: number; h: number }, k: 
 function titleBlockFrom(tag: string | undefined): TitleBlock | undefined {
   if (!tag) return undefined;
   try {
-    const v = JSON.parse(tag) as Record<string, unknown> | null;
-    if (!v || typeof v !== "object") return undefined;
-    const s = (key: string) => (typeof v[key] === "string" ? (v[key] as string) : "");
-    return { title: s("title"), drawnBy: s("drawnBy"), date: s("date"), scale: s("scale"), sheetNo: s("sheetNo") || "1" };
+    return readTitleBlock(JSON.parse(tag));
   } catch {
     return undefined;
   }

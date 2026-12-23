@@ -719,7 +719,8 @@ export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: 
       const px = t.h * k * cam.zoom;
       if (px < 2) continue;
       const p = W(t.pos);
-      ctx.font = `${px}px ${TEXT_FONT}`;
+      ctx.font = `${t.bold ? "bold " : ""}${px}px ${TEXT_FONT}`;
+      ctx.fillStyle = t.color ?? "#000";
       ctx.textAlign = t.align;
       ctx.textBaseline = "alphabetic";
       ctx.fillText(t.str, p.x, p.y);

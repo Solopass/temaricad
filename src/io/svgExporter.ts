@@ -146,7 +146,7 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
     const ink = colorFor("#000000", st);
     for (const [p, q] of tb.lines) body.push(`<path d="M${f(bx(p.x))} ${f(by(p.y))}L${f(bx(q.x))} ${f(by(q.y))}" fill="none" stroke="${ink}" stroke-width="0.4"/>`);
     for (const t of tb.texts) {
-      body.push(`<text x="${f(bx(t.pos.x))}" y="${f(by(t.pos.y))}" font-family="Helvetica, Arial, sans-serif" font-size="${f(t.h)}" text-anchor="${t.align === "center" ? "middle" : "start"}" fill="${ink}">${esc(t.str)}</text>`);
+      body.push(`<text x="${f(bx(t.pos.x))}" y="${f(by(t.pos.y))}" font-family="Helvetica, Arial, sans-serif" font-size="${f(t.h)}" text-anchor="${t.align === "center" ? "middle" : "start"}" ${t.bold ? ' font-weight="bold"' : ""} fill="${t.color ? colorFor(t.color, st) : ink}">${esc(t.str)}</text>`);
     }
   }
   const defs = clips.size || cuts.length || paints.defs.length

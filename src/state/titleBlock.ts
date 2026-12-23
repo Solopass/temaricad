@@ -2,8 +2,10 @@
 // on-screen page, the Plot dialog's preview, and the PDF.
 import type { CadDocument, Layout, TitleBlock } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
-import { isImperial } from "../kernel/panels";
-import { activeScale, setOnSheet } from "./sheetModel";
+import { isImperial, sizeText } from "../kernel/panels";
+import { textWidth, wrapText } from "../kernel/textMetrics";
+import { STRIP_TEXTS } from "../kernel/titleBlock";
+import { activeScale, layoutPaper, normalizeSheet, paperMm, setOnSheet } from "./sheetModel";
 import { scaleLabel } from "./scales";
 import { useDocumentStore } from "./useDocumentStore";
 
@@ -12,7 +14,7 @@ export interface TitleMark {
   w: number;
   h: number;
   lines: [Vec2, Vec2][];
-  texts: { pos: Vec2; str: string; h: number; align: "left" | "center" }[];
+  texts: { pos: Vec2; str: string; h: number; align: "left" | "center"; bold?: boolean; color?: string }[];
 }
 
 export function titleBlockOf(doc: CadDocument): TitleBlock {
@@ -23,6 +25,7 @@ export function titleBlockOf(doc: CadDocument): TitleBlock {
     date: t?.date ?? "",
     scale: t?.scale ?? "",
     sheetNo: t?.sheetNo || "1",
+    ...Object.fromEntries((["form", ...STRIP_TEXTS, "parties", "revisions"] as const).flatMap((k) => (t?.[k] ? [[k, t[k]]] : []))),
   };
 }
 
@@ -35,13 +38,20 @@ function layoutScale(doc: CadDocument, layout: Layout): string | undefined {
 }
 
 /** A scale as the drawing's units have it: 1/4" = 1'-0" says little in a drawing in millimeters. */
-export const scaleWords = (doc: CadDocument, k: number) => (isImperial(doc.units) || k === 1 ? scaleLabel(k) : `1:${+k.toFixed(4)}`);
+export const scaleWords = (doc: CadDocument, k: number) => {
+  if (k === 1) return scaleLabel(k);
+  // Inches on paper for a foot, where that is a size on a scale ruler.
+  const inch = 12 / k;
+  if (isImperial(doc.units) && Math.abs(inch * 32 - Math.round(inch * 32)) < 1e-6) return `${sizeText(inch * 25.4, doc.units)} = 1'-0"`;
+  return `1:${+k.toFixed(4)}`;
+};
 
 /**
  * The number of a sheet. The one filled in is that of the first sheet, and the next ones count on from it: 1, 2, 3 or
  * A-101, A-102. The model is the first sheet when the others were made for its details and flat patterns.
  */
 export function sheetNumber(doc: CadDocument, layout?: Layout | null): string {
+  if (layout?.number) return layout.number;
   const first = titleBlockOf(doc).sheetNo;
   const layouts = doc.layouts ?? [];
   const at = layout ? layouts.findIndex((l) => l.id === layout.id) : -1;
@@ -53,12 +63,40 @@ export function sheetNumber(doc: CadDocument, layout?: Layout | null): string {
   return first.slice(0, -digits.length) + String(+digits + n).padStart(digits.length, "0");
 }
 
-/** The block's lines and words, independent of where on the page it sits. `layout` is the sheet it is drawn on, if any. */
-export function titleBlockLocal(doc: CadDocument, layout?: Layout | null): TitleMark {
+/** What the sheet shows: its own title, or the name of its tab. The model has the drawing's title. */
+export const sheetTitle = (doc: CadDocument, layout?: Layout | null): string => (layout ? layout.title || layout.name : titleBlockOf(doc).title || "Untitled");
+
+/** Every sheet of the set with its number and title, in order: the model too when the other sheets were made for its details. */
+export function sheetList(doc: CadDocument): { number: string; title: string; layout?: string }[] {
+  const layouts = doc.layouts ?? [];
+  const model = layouts.every((l) => setOnSheet(doc, l)) ? [{ number: sheetNumber(doc), title: sheetTitle(doc) }] : [];
+  return [...model, ...layouts.map((l) => ({ number: sheetNumber(doc, l), title: sheetTitle(doc, l), layout: l.name }))];
+}
+
+/** Paper mm: the title block stands this far from the edges of the sheet. */
+export const TITLE_AT = 8;
+const STRIP_WIDE = 84;
+/** On lower paper the strip has no room for its words. */
+const STRIP_LEAST = 270;
+const CORNER = { w: 168, h: 22 };
+const stripOn = (doc: CadDocument, paper: { w: number; h: number }) => doc.titleBlock?.form === "strip" && paper.h >= STRIP_LEAST && paper.w >= STRIP_LEAST;
+
+/** What the title block leaves free on a sheet, paper mm from its lower left corner. */
+export function sheetRoom(doc: CadDocument, paper: { w: number; h: number }): { x: number; y: number; w: number; h: number } {
+  if (stripOn(doc, paper)) return { x: TITLE_AT + 4, y: TITLE_AT + 4, w: paper.w - 2 * TITLE_AT - STRIP_WIDE - 8, h: paper.h - 2 * TITLE_AT - 8 };
+  return { x: 10, y: 36, w: Math.max(40, paper.w - 20), h: Math.max(40, paper.h - 46) };
+}
+
+/**
+ * The block's lines and words, independent of where on the page it sits. `layout` is the sheet it is drawn on, if any.
+ * `corner`: the small block, for a drawing without a page around it.
+ */
+export function titleBlockLocal(doc: CadDocument, layout?: Layout | null, corner = false): TitleMark {
   const tb = titleBlockOf(doc);
   const scale = tb.scale || (layout && layoutScale(doc, layout)) || scaleWords(doc, activeScale(doc));
-  const w = 168;
-  const h = 22;
+  const paper = layout ? layoutPaper(doc, layout) : paperMm(normalizeSheet(doc.sheet));
+  if (!corner && stripOn(doc, paper)) return strip(doc, tb, layout, scale, paper);
+  const { w, h } = CORNER;
   const lines: [Vec2, Vec2][] = [
     [{ x: 0, y: 0 }, { x: w, y: 0 }],
     [{ x: w, y: 0 }, { x: w, y: h }],
@@ -69,18 +107,109 @@ export function titleBlockLocal(doc: CadDocument, layout?: Layout | null): Title
     [{ x: 56, y: 0 }, { x: 56, y: 11 }],
     [{ x: 112, y: 0 }, { x: 112, y: 11 }],
   ];
+  const title = [tb.title, layout?.title].filter(Boolean).join(": ") || "Untitled";
   return {
     w,
     h,
     lines,
     texts: [
-      { pos: { x: 3, y: 14.2 }, str: tb.title || "Untitled", h: 4.2, align: "left" },
+      { pos: { x: 3, y: 14.2 }, str: title, h: Math.min(4.2, (4.2 * (w - 34)) / textWidth(title, 4.2)), align: "left" },
       { pos: { x: 2, y: 3.4 }, str: tb.drawnBy || "Drawn by", h: 2.6, align: "left" },
       { pos: { x: 58, y: 3.4 }, str: tb.date || "Date", h: 2.6, align: "left" },
       { pos: { x: 114, y: 3.4 }, str: scale, h: 2.6, align: "left" },
       { pos: { x: w - 14, y: 8 }, str: sheetNumber(doc, layout), h: 4, align: "center" },
     ],
   };
+}
+
+/**
+ * The block down the right side, as shop drawings have it: whose job it is at the top, then room for the reviewer's
+ * stamp, the revisions, and what sheet this is in the lower right corner, where a folded set still shows it.
+ */
+function strip(doc: CadDocument, tb: TitleBlock, layout: Layout | null | undefined, scale: string, paper: { w: number; h: number }): TitleMark {
+  const [w, h] = [STRIP_WIDE, paper.h - 2 * TITLE_AT];
+  const lines: TitleMark["lines"] = [];
+  const texts: TitleMark["texts"] = [];
+  const line = (x0: number, y0: number, x1: number, y1: number) => lines.push([{ x: x0, y: y0 }, { x: x1, y: y1 }]);
+  const across = (y: number) => line(0, y, w, y);
+  const text = (x: number, y: number, str: string, size: number, o: Partial<TitleMark["texts"][number]> = {}) => str && texts.push({ pos: { x, y }, str, h: size, align: "left", ...o });
+  const label = (y: number, str: string) => text(2, y, str, 1.9);
+  /** Words in as many lines as there is room for, smaller when they need it. Returns where the next line goes. */
+  const block = (y: number, str: string, size: number, most: number, bold = false) => {
+    let s = size;
+    let rows = wrapText(str, s, w - 6, bold);
+    while (s > 0.5 * size && (rows.length > most || rows.some((r) => textWidth(r, s, bold) > w - 5))) rows = wrapText(str, (s *= 0.92), w - 6, bold);
+    rows.slice(0, most).forEach((r, i) => text(3, y - i * 1.35 * s, r, s, bold ? { bold } : {}));
+    return y - Math.min(rows.length, most) * 1.35 * s;
+  };
+  // The frame of the whole sheet, and the strip.
+  const left = -(paper.w - 2 * TITLE_AT - w);
+  line(left, 0, w, 0);
+  line(left, h, w, h);
+  line(left, 0, left, h);
+  line(w, 0, w, h);
+  line(0, 0, 0, h);
+
+  // From the bottom up.
+  const number = sheetNumber(doc, layout);
+  label(20, "SHEET NUMBER");
+  text(w / 2, 7.5, number, Math.min(11, (11 * (w - 8)) / textWidth(number, 11, true)), { align: "center", bold: true });
+  const all = sheetList(doc);
+  const at = all.findIndex((s) => s.layout === layout?.name);
+  if (at >= 0 && all.length > 1) text(w / 2, 2.4, `SHEET ${at + 1} OF ${all.length}`, 2.2, { align: "center" });
+  across(23);
+  label(41.5, "SHEET TITLE");
+  block(36, sheetTitle(doc, layout).toUpperCase(), 4.4, 3, true);
+  across(44.5);
+  let y = 44.5;
+  for (const [name, value] of [["DATE", tb.date], ["CHECKED BY", tb.checkedBy], ["DRAWN BY", tb.drawnBy], ["JOB NO.", tb.jobNo], ["SCALE", scale]] as const) {
+    text(2, y + 2.2, name, 1.9);
+    text(26, y + 2, value ?? "", Math.min(2.8, (2.8 * (w - 29)) / Math.max(1, textWidth(value ?? "", 2.8))));
+    y += 6.5;
+    across(y);
+  }
+  line(24, 44.5, 24, y);
+  if (tb.status) {
+    const size = Math.min(4.6, (4.6 * (w - 6)) / textWidth(tb.status, 4.6, true));
+    text(w / 2, y + 7 - 0.36 * size, tb.status, size, { align: "center", bold: true, color: "#b00018" });
+    y += 14;
+    across(y);
+  }
+
+  // From the top down.
+  let top = h - 5;
+  label(top, "PROJECT");
+  top = block(top - 7, (tb.project || tb.title || "Untitled").toUpperCase(), 5.4, 3, true);
+  if (tb.address) top = block(top, tb.address, 2.8, 3);
+  top -= 1;
+  across(top);
+  // A line for each revision, the last one at the top; the oldest go when there is no more room.
+  const rows = tb.revisions ?? [];
+  const parties = tb.parties ?? [];
+  for (const p of parties) {
+    if (top - 12 < y + 24) break;
+    label(top - 4, p.role.toUpperCase());
+    top = block(top - 8.5, p.name, 3, 2) - 0.5;
+    across(top);
+  }
+  const shown = rows.slice(-Math.max(1, Math.min(rows.length, Math.floor((top - y - 12) / 6)))).reverse();
+  const cells = Math.min(Math.max(shown.length, 4), Math.max(1, Math.floor((top - y - 12) / 6)));
+  const from = y;
+  for (let i = 0; i < cells; i++) {
+    const r = shown[cells - 1 - i];
+    if (r) {
+      text(2, y + 2, r.no, 2.4);
+      text(10, y + 2, r.date, 2.4);
+      text(31, y + 2, r.text, Math.min(2.4, (2.4 * (w - 33)) / Math.max(1, textWidth(r.text, 2.4))));
+    }
+    across((y += 6));
+  }
+  for (const [x, name] of [[2, "NO."], [10, "DATE"], [31, "REVISION"]] as const) text(x, y + 1.6, name, 1.9);
+  across((y += 5));
+  for (const x of [8.5, 29.5]) line(x, from, x, y);
+  // What is left is for the stamp of whoever reviews the set.
+  if (top - y > 12) label(top - 4, "REVIEW STAMP");
+  return { w, h, lines, texts };
 }
 
 /** The title block to draw on a sheet. One from another program's file brings its own, or has none unless this drawing's was filled in. */

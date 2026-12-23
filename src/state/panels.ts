@@ -109,10 +109,14 @@ const levelStart = (p: PanelLayout) => (p.dims !== false && p.openings.length ? 
 const levelText = (doc: Doc, p: PanelLayout, l: { name: string; y: number }) => `${l.name.toUpperCase()}   EL. ${formatLength((p.elevation ?? 0) + l.y, doc.units, dimStyleOf(doc).format)}`;
 const levelWide = (doc: Doc, p: PanelLayout) => Math.max(0, ...(p.levels ?? []).map((l) => textWidth(levelText(doc, p, l), 2.5, true)));
 
+/** Radius of the circles with letters: with the number of the sheet under them they are larger. */
+const markSize = (p: PanelLayout) => (p.detailSheet ? 4.2 : 3);
+
 /** Where the letters of the details go: on the joint or edge that each one shows, off openings, and off the words where it can. */
 function markPlaces(p: PanelLayout, pic: PanelPicture, k: number, words: BBox[], arrows: BBox[]): [string, Vec2][] {
   const between = (spans: [number, number][]) => spans.slice(1).map((s, i) => (spans[i][1] + s[0]) / 2);
-  const [r, clear] = [3 * k, 5 * k];
+  const r = markSize(p) * k;
+  const clear = r + 2 * k;
   const meets = (b: BBox, q: Vec2, by = r) => q.x > b.minX - by && q.x < b.maxX + by && q.y > b.minY - by && q.y < b.maxY + by;
   const taken: Vec2[] = [];
   const holes = p.openings.map((o) => ({ minX: o.x, maxX: o.x + o.width, minY: o.y, maxY: o.y + o.height }));
@@ -164,7 +168,7 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
   const { k } = look;
   const base = () => ({ id: look.newId(), layerId: look.layerId, groups: look.groups, ...(look.tags?.length ? { tags: look.tags } : {}) });
   const box = (x: number, y: number, w: number, h: number): Vec2[] => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
-  const fill: StyleRef = p.material ? { fill: p.material, ...(p.color ? { fillColor: p.color } : {}) } : p.color ? { fill: "solid", fillColor: p.color } : {};
+  const fill: StyleRef = p.material ? { fill: p.material, ...(p.direction === "up" ? { fillAngle: 90 } : {}), ...(p.color ? { fillColor: p.color } : {}) } : p.color ? { fill: "solid", fillColor: p.color } : {};
   const out: Entity[] = [{ ...base(), kind: "polyline", closed: true, points: box(0, 0, p.width, p.height), style: { penWeight: 0.35 } }];
   for (const q of pic.panels) out.push({ ...base(), kind: "polyline", closed: true, points: q.outer, ...(q.holes.length ? { holes: q.holes } : {}), style: { ...fill, penWeight: 0.25 } });
 
@@ -298,8 +302,15 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
   }
 
   for (const [letter, at] of markPlaces(p, pic, k, written, arrows)) {
-    out.push({ ...base(), kind: "circle", center: at, r: 3 * k, style: { penWeight: 0.35, fill: "solid", fillColor: "#ffffff" } });
-    out.push({ ...base(), kind: "text", text: letter, height: 3, align: "center", rotation: 0, position: { x: at.x, y: at.y - 1.08 * k }, style: { bold: true } });
+    const r = markSize(p);
+    const word = (text: string, height: number, y: number): TextEntity => ({ ...base(), kind: "text", text, height, align: "center", rotation: 0, position: { x: at.x, y: at.y + y * k }, style: { bold: true } });
+    out.push({ ...base(), kind: "circle", center: at, r: r * k, style: { penWeight: 0.35, fill: "solid", fillColor: "#ffffff" } });
+    if (!p.detailSheet) out.push(word(letter, 3, -1.08));
+    else {
+      const size = Math.min(2.2, (2.2 * 1.6 * r) / textWidth(p.detailSheet, 2.2, true));
+      out.push(word(letter, 3, 0.7), word(p.detailSheet, size, -0.6 - 0.8 * size));
+      out.push({ ...base(), kind: "line", a: { x: at.x - r * k, y: at.y }, b: { x: at.x + r * k, y: at.y }, style: { penWeight: 0.18 } });
+    }
   }
 
   if (p.dims !== false) {

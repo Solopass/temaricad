@@ -7,6 +7,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { activeLayout } from "../state/layouts";
 import { exportPdfFile, exportSvgFile, plotExtent, plotLayout } from "../state/fileCommands";
 import { normalizeSheet, ownPage } from "../state/sheetModel";
+import { sheetList } from "../state/titleBlock";
 import { MAX_SHEETS } from "../io/pdfPlotter";
 import { PagePreview } from "./PagePreview";
 import { TitleFields } from "./TitleBlockDialog";
@@ -60,6 +61,9 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
       /* ignore */
     }
   };
+  const sheets = useDocumentStore((s) => (s.doc.layouts?.length ? sheetList(s.doc).length : 0));
+  // From a layout the rest of its set usually goes along.
+  const [all, setAll] = useState(!!layoutName && sheets > 1);
   const paper = PAPER_SIZES.find((p) => p.id === o.paper) ?? PAPER_SIZES[0];
   const opts = { ...o, paper };
   const info = useMemo(() => {
@@ -126,10 +130,18 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
             <input type="checkbox" checked={o.penByColor} onChange={(e) => set({ penByColor: e.target.checked })} />
             Pen widths by colour (black 0.35, blue 0.50, red 0.18 mm …)
           </label>
+          {sheets > 1 && (
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
+              All {sheets} sheets in one PDF
+            </label>
+          )}
           <b className="mt-1">Title block</b>
           <TitleFields compact flushRef={flushTitle} flushOnUnmount={false} />
           <p className="text-[11px] text-[#444]">
-            {layoutName
+            {all
+              ? `${sheets} sheets, each on its own paper`
+              : layoutName
               ? "1 sheet"
               : info.error
                 ? info.error
@@ -157,12 +169,12 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
             <button
               className="mac-btn"
               style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }}
-              disabled={!layoutName && !!info.error}
+              disabled={!all && !layoutName && !!info.error}
               onClick={async () => {
                 flushTitle.current?.();
                 onClose();
                 try {
-                  await exportPdfFile(opts);
+                  await exportPdfFile(opts, all);
                 } catch (e) {
                   void showMessage((e as Error).message);
                 }

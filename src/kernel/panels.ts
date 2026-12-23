@@ -147,6 +147,8 @@ export interface PanelLayout {
   verified?: true;
   /** Letters of the close-up details, A to L without I, shown in circles where they are cut. See kernel/panelDetails. */
   marks?: string;
+  /** Number of the sheet with those details, written under the letters. */
+  detailSheet?: string;
   /** From left to right. They may lie a little beside the wall. */
   grids?: PanelGrid[];
   /** From the bottom up. */
@@ -156,7 +158,7 @@ export interface PanelLayout {
   corners?: { left?: PanelCorner; right?: PanelCorner };
 }
 
-export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks", "grids", "levels", "elevation", "corners"] as const;
+export const PANEL_FIELDS = ["detailSheet", "width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks", "grids", "levels", "elevation", "corners"] as const;
 
 const EPS = 1e-6;
 const fail = (message: string): never => {
@@ -262,6 +264,7 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
   if (raw.notes === false) p.notes = false;
   if (raw.verified === true) p.verified = true;
   if (raw.marks !== undefined && raw.marks !== "") p.marks = typeof raw.marks === "string" && /^[A-HJ-L]{1,11}$/.test(raw.marks) ? raw.marks : fail('"marks" must be letters from A to L, without I.');
+  if (raw.detailSheet !== undefined && raw.detailSheet !== "") p.detailSheet = typeof raw.detailSheet === "string" && raw.detailSheet.length <= 12 ? raw.detailSheet : fail('"detailSheet" must be a sheet number.');
   const lines = (k: "grids" | "levels", at: "x" | "y", total: number, longest: number) => {
     const v = raw[k];
     if (v === undefined || (Array.isArray(v) && !v.length)) return [];
@@ -819,7 +822,7 @@ export function panelNotes(p: PanelLayout, units: UnitSystem, pic?: PanelPicture
     `${jointText(p, units, pic)}${gap === p.joint && !widened(p, pic) ? (p.openings.length ? ", ALSO AROUND OPENINGS" : "") : p.openings.length ? `. ${t(gap)} AROUND OPENINGS` : ""}${p.edge ? `, ${t(p.edge)} AT THE EDGES OF THE WALL` : ""}. DIMENSIONS RUN TO THE MIDDLE OF JOINTS.`,
     ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH. KEEP IT THE SAME ON EVERY PANEL."] : []),
     ...(p.levels ? [p.elevation === undefined ? "HEIGHTS OF THE FLOORS COUNT FROM THE BOTTOM OF THE WALL." : `BOTTOM OF THE WALL: EL. ${formatLength(p.elevation, units)}.`] : []),
-    ...(p.marks ? ["LETTERS IN CIRCLES: SEE THE PANEL DETAILS."] : []),
+    ...(p.marks ? [p.detailSheet ? `CIRCLES: THE LETTER OF A DETAIL OVER THE NUMBER OF ITS SHEET, ${p.detailSheet}.` : "LETTERS IN CIRCLES: SEE THE PANEL DETAILS."] : []),
     ...(p.weight ? ["WEIGHTS ARE OF THE SHEET ONLY, WITHOUT FRAMES AND CLIPS."] : []),
     ...(order?.sheets.length ? [`ORDER ${order.sheets.length} ${order.sheets.length === 1 ? "SHEET" : "SHEETS"} OF ${t(order.sheet[0])} x ${t(order.sheet[1])}, ${Math.round(order.used * 100)}% USED${order.tooLarge.length ? `, WITHOUT PANELS ${order.tooLarge.slice(0, 6).join(", ")}${order.tooLarge.length > 6 ? " AND MORE" : ""}, WHICH ARE TOO LARGE` : ""}, PLUS SPARES.`] : []),
     "FASTENERS, CLIPS, STIFFENERS AND WIND LOADS: BY THE PROJECT ENGINEER.",

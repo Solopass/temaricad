@@ -5,6 +5,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { addLayout, removeLayout, updateLayout, useLayoutStore } from "../state/layouts";
 import { addViewport, deleteViewport } from "../state/viewportEdit";
 import { layoutPaper } from "../state/sheetModel";
+import { sheetNumber } from "../state/titleBlock";
 import { askText } from "../state/dialogs";
 import { postNotice } from "../state/notices";
 import { useEscape } from "./useEscape";
@@ -22,6 +23,7 @@ export function LayoutTabs() {
   const selectedVpId = useLayoutStore((s) => s.selectedVpId);
   const setActive = useLayoutStore((s) => s.setActive);
   const setSelected = useLayoutStore((s) => s.setSelected);
+  const [sheetFor, setSheetFor] = useState<string | null>(null);
   const [scalesFor, setScalesFor] = useState<string | null>(null);
   useEffect(() => {
     if (activeId && !layouts?.some((l) => l.id === activeId)) setActive(null);
@@ -88,6 +90,9 @@ export function LayoutTabs() {
           >
             Delete view
           </button>
+          <button className="mac-btn px-1.5 py-0 text-[11px] leading-[16px]" title="Title, number and place of this sheet" onClick={() => setSheetFor(active.id)}>
+            Sheet
+          </button>
           <button className="mac-btn px-1.5 py-0 text-[11px] leading-[16px]" onClick={() => setScalesFor(active.id)}>
             Scales
           </button>
@@ -96,6 +101,7 @@ export function LayoutTabs() {
           </button>
         </>
       )}
+      {sheetFor && active && active.id === sheetFor && <SheetWords layout={active} place={list.indexOf(active) + 1} count={list.length} counted={sheetNumber(doc, { ...active, number: undefined })} onClose={() => setSheetFor(null)} />}
       {scalesFor && active && active.id === scalesFor && <ViewportScales layout={active} onClose={() => setScalesFor(null)} />}
     </div>
   );
@@ -111,6 +117,53 @@ function Tab({ on, children, onClick, onDoubleClick }: { on: boolean; children: 
     >
       {children}
     </button>
+  );
+}
+
+/** What a sheet is called in its title block, and its place in the set. */
+function SheetWords({ layout, place, count, counted, onClose }: { layout: Layout; place: number; count: number; counted: string; onClose(): void }) {
+  useEscape(onClose);
+  const [title, setTitle] = useState(layout.title ?? "");
+  const [number, setNumber] = useState(layout.number ?? "");
+  const [at, setAt] = useState(place);
+  const ok = () => {
+    const { title: _t, number: _n, ...rest } = layout;
+    updateLayout({ ...rest, ...(title.trim() ? { title: title.trim() } : {}), ...(number.trim() ? { number: number.trim() } : {}) }, at);
+    onClose();
+  };
+  const row = "flex items-center justify-between gap-2 text-[12px]";
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-24" onPointerDown={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Sheet" className="mac-frame flex w-[340px] flex-col gap-2 p-3" onPointerDown={(e) => e.stopPropagation()}>
+        <b>Sheet</b>
+        <label className={row}>
+          Title
+          <input className="mac-field w-[220px]" value={title} placeholder={layout.name} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label className={row}>
+          Number
+          <input className="mac-field w-[220px]" value={number} placeholder={counted} onChange={(e) => setNumber(e.target.value)} />
+        </label>
+        <label className={row}>
+          Place in the set
+          <select className="mac-field w-[220px]" value={at} onChange={(e) => setAt(+e.target.value)}>
+            {Array.from({ length: count }, (_, i) => (
+              <option key={i} value={i + 1}>
+                {i + 1} of {count}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="flex justify-end gap-2">
+          <button className="mac-btn px-3" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="mac-btn px-3" onClick={ok}>
+            OK
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
