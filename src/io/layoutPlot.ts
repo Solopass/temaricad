@@ -140,8 +140,14 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
       const pos = toPaper(vp, m.pos);
       const height = m.height / vp.scale;
       // Keep text whose body reaches into the viewport even when its anchor is outside; the exporters cut it to `clip`.
-      const reach = Math.max(textWidth(m.str, height, m.look) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * height) + height;
-      if (pos.x + reach < r.minX || pos.x - reach > r.maxX || pos.y + reach < r.minY || pos.y - reach > r.maxY) continue;
+      // By its own box, not by a circle: long words far away would crash the picture export, which can't cut them to nothing.
+      const long = 1.1 * textWidth(m.str, height, m.look) * (m.widthFactor ?? 1) + height;
+      const from = m.align === "left" ? -height : m.align === "right" ? height - long : -long / 2;
+      const [low, high] = [-textLines(m.str).length * LINE_HEIGHT * height, textLines(m.str).length * LINE_HEIGHT * height + height];
+      const [c, s] = [Math.cos(m.angle), Math.sin(m.angle)];
+      const box = [[from, low], [from + long, low], [from + long, high], [from, high]].map(([x, y]) => ({ x: pos.x + x * c - y * s, y: pos.y + x * s + y * c }));
+      const [xs, ys] = [box.map((q) => q.x), box.map((q) => q.y)];
+      if (Math.max(...xs) < r.minX || Math.min(...xs) > r.maxX || Math.max(...ys) < r.minY || Math.min(...ys) > r.maxY) continue;
       out.push({ ...m, pos, height, clip: [vp.x, vp.y, vp.w, vp.h] });
     }
   }

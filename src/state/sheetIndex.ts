@@ -1,6 +1,7 @@
 // What ties the sheets of a set together: the sheet index, and the sheet number in the circles that point to details.
 import { type PrimContext, entityBBox } from "../kernel/prims";
-import type { BBox, CadDocument, Id, TableSpec } from "../kernel/types";
+import type { BBox, CadDocument, Id, PolylineEntity, TableSpec } from "../kernel/types";
+import { detailLetter } from "../kernel/panelDetails";
 import { around } from "./fitSheet";
 import type { Op, Patch } from "./ops";
 import { panelsOf, redrawPanels } from "./panels";
@@ -53,15 +54,23 @@ export function sheetRefs(doc: CadDocument, ctx: PrimContext | undefined, newId:
       step(redrawTable(now, t, { ...t.spec, rows } as TableSpec, newId).patch);
       indexes++;
     }
-    if (e.kind === "polyline" && e.panels?.marks) {
+    if (e.kind === "polyline" && (e.panels?.marks || e.panels?.cuts)) {
       const group = e.groups?.at(-1);
-      const set = doc.entities.find((x) => x.kind === "polyline" && !!group && x.panelDetails?.layout === group);
-      const box = set && entityBBox(set, ctx);
-      const sheet = box ? sheetShowing(doc, set.layerId, box) : undefined;
+      const sheetOf = (is: (x: PolylineEntity) => boolean) => {
+        const set = doc.entities.find((x): x is PolylineEntity => x.kind === "polyline" && !!group && is(x));
+        const box = set && entityBBox(set, ctx);
+        return box ? sheetShowing(doc, set.layerId, box) : undefined;
+      };
       const v = panelsOf(now, now.entities.find((x) => x.id === e.id));
-      if (!v || v === "changed" || v.layout.detailSheet === sheet) continue;
-      const { detailSheet: _old, ...rest } = v.layout;
-      step(redrawPanels(now, v, { ...rest, ...(sheet ? { detailSheet: sheet } : {}) }, newId).patch);
+      if (!v || v === "changed") continue;
+      const { detailSheet: _old, cuts: old, ...rest } = v.layout;
+      // Walls of the same kind of panel may share one set of details.
+      const { marks, system } = v.layout;
+      const sheet = marks ? (sheetOf((x) => x.panelDetails?.layout === group) ?? sheetOf((x) => x.panelDetails?.system === system && [...marks].every((l) => x.panelDetails!.details.some((d) => detailLetter(d) === l))) ?? v.layout.detailSheet) : undefined;
+      const at = sheetOf((x) => x.panelView?.kind === "sections" && x.panelView.layout === group);
+      const cuts = old?.map(({ name, x }) => ({ name, x, ...(at ? { sheet: at } : {}) }));
+      if (v.layout.detailSheet === sheet && JSON.stringify(cuts) === JSON.stringify(old)) continue;
+      step(redrawPanels(now, v, { ...rest, ...(sheet ? { detailSheet: sheet } : {}), ...(cuts ? { cuts } : {}) }, newId).patch);
       layouts++;
     }
   }

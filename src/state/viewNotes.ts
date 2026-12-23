@@ -26,6 +26,7 @@ export function relink(e: Entity, copyOf: (view: Id) => Id | undefined) {
   if (e.kind === "text" && e.table?.panels) e.table = { ...e.table, panels: copyOf(e.table.panels) ?? e.table.panels };
   if (e.kind === "polyline" && e.panelDetails?.layout) e.panelDetails = { ...e.panelDetails, layout: copyOf(e.panelDetails.layout) ?? e.panelDetails.layout };
   if (e.kind === "polyline" && e.panelFlats?.layout) e.panelFlats = { ...e.panelFlats, layout: copyOf(e.panelFlats.layout) ?? e.panelFlats.layout };
+  if (e.kind === "polyline" && e.panelView?.layout) e.panelView = { ...e.panelView, layout: copyOf(e.panelView.layout) ?? e.panelView.layout };
   if (e.kind === "dimension" && e.solid) e.solid = { ...e.solid, view: copyOf(e.solid.view) ?? e.solid.view };
 }
 

@@ -8,9 +8,9 @@ import { MM_PER } from "./units";
 import type { Vec2 } from "./vec";
 
 /** In the order of their letters. A letter always means the same place. */
-export const DETAIL_KINDS = ["joint-across", "joint-up", "base", "top", "corner", "head", "sill", "jamb", "inside-corner", "door-head", "door-jamb"] as const;
+export const DETAIL_KINDS = ["joint-across", "joint-up", "base", "top", "corner", "head", "sill", "jamb", "inside-corner", "door-head", "door-jamb", "transition"] as const;
 /** Without I, which looks like a 1 on a drawing. */
-const LETTERS = "ABCDEFGHJKL";
+const LETTERS = "ABCDEFGHJKLM";
 export type DetailKind = (typeof DETAIL_KINDS)[number];
 export const DETAIL_TITLES: Record<DetailKind, string> = {
   "joint-across": "HORIZONTAL JOINT",
@@ -24,10 +24,11 @@ export const DETAIL_TITLES: Record<DetailKind, string> = {
   "inside-corner": "INSIDE CORNER",
   "door-head": "TOP OF DOOR",
   "door-jamb": "SIDE OF DOOR",
+  transition: "COMPOSITE TO PHENOLIC",
 };
 export const detailLetter = (kind: DetailKind) => LETTERS[DETAIL_KINDS.indexOf(kind)];
 /** Cut level, seen from above. The others are cut upright, seen from the side. */
-const PLAN: readonly DetailKind[] = ["joint-up", "corner", "jamb", "inside-corner", "door-jamb"];
+const PLAN: readonly DetailKind[] = ["joint-up", "corner", "jamb", "inside-corner", "door-jamb", "transition"];
 
 export const DETAIL_SYSTEMS = ["composite", "phenolic"] as const;
 export const JOINT_FILLS = ["strip", "sealant"] as const;
@@ -74,7 +75,7 @@ export function detailDefaults(system: PanelDetails["system"], units: UnitSystem
   const imperial = isImperial(units);
   return {
     system,
-    details: [...DETAIL_KINDS],
+    details: DETAIL_KINDS.filter((k) => system === "composite" || k !== "transition"),
     joint: system === "phenolic" ? SYSTEMS.phenolic.joint : imperial ? SYSTEMS.composite.joint : 16,
     returns: system === "phenolic" ? [] : [imperial ? IN : 25],
     panel: system === "phenolic" ? 10 : 4,
@@ -121,6 +122,9 @@ export function readDetails(raw: unknown, base: PanelDetails, len: (v: unknown, 
     if (!Array.isArray(list) || !list.length || list.some((k) => !DETAIL_KINDS.includes(k))) return fail(`"details" must be a list of ${DETAIL_KINDS.join(", ")}.`);
     p.details = DETAIL_KINDS.filter((k) => list.includes(k));
   }
+  // It is drawn with the composite panels, which stop short of the boards.
+  if (p.system === "phenolic" && p.details.length > 1) p.details = p.details.filter((k) => k !== "transition");
+  else if (p.system === "phenolic" && p.details[0] === "transition") return fail("The change to phenolic boards is drawn with the details of the composite panels.");
   if (p.system === "phenolic") p.returns = [];
   else {
     if (r.returns !== undefined) p.returns = Array.isArray(r.returns) && r.returns.length <= 2 ? r.returns.map((v, i) => len(v, `returns[${i}]`)) : fail('"returns" must be a list of one or two depths.');
@@ -157,7 +161,7 @@ export function readDetails(raw: unknown, base: PanelDetails, len: (v: unknown, 
 
 // ------------------------------------------------------------- one detail
 
-export type Look = "panel" | "metal" | "seen" | "insulation" | "sheathing" | "wood" | "concrete" | "sealant" | "rod" | "strip" | "frame" | "glass" | "fastener" | "membrane" | "flashing" | "hidden" | "thin" | "perforated";
+export type Look = "panel" | "metal" | "seen" | "insulation" | "sheathing" | "wood" | "concrete" | "sealant" | "rod" | "strip" | "frame" | "glass" | "fastener" | "membrane" | "flashing" | "hidden" | "thin" | "perforated" | "earth" | "board";
 export interface Piece {
   look: Look;
   pts: Vec2[];
@@ -203,7 +207,7 @@ const SPACE = 10;
 const FRAME = 100;
 
 /** The planes of the wall, by their distance behind the face of the panels. */
-export function detailPlanes(p: PanelDetails) {
+export function detailPlanes(p: Pick<PanelDetails, "system" | "returns" | "panel" | "cavity" | "insulation" | "sheathing">) {
   const back = p.system === "composite" ? p.returns[0] : p.panel;
   const front = p.system === "composite" ? back + CLIP + SHIM : p.panel + p.cavity;
   // Without insulation the panels still stand on furring of 7/8".
@@ -708,6 +712,41 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     note(t / 2, 74, W.panel);
     wallNotes(88, { framing: 30 });
     ends([H]);
+  }
+
+  if (kind === "transition") {
+    // Composite panels at the left, phenolic boards at the right, with their faces in one plane.
+    const thickness = 10;
+    behind(-H, H);
+    stud(-21);
+    girtAlong(-H, j / 2 + 2);
+    edge(-j / 2, -1);
+    clip(-j / 2, -1);
+    screw(back, front + GIRT + 12, -2, 2.5, Math.min(9, j - 3));
+    bar("thin", back + CLIP, front, -j / 2 + 2, j / 2 - 4);
+    bar("panel", 0, thickness, j / 2, H);
+    // The rail reaches back to its bracket; its flange stands behind the board.
+    const web = Math.min(front + Math.max(12, 0.3 * (wall - front)), wall - 4);
+    const [s, b] = [j / 2 + 30, j / 2 + 30 + GIRT];
+    bar("metal", thickness, thickness + GIRT, j / 2 + 8, j / 2 + 68);
+    bar("metal", thickness + GIRT, web, s, b);
+    poly("metal", [[(thickness + web) / 2, b], [(thickness + web) / 2, b + 3], [wall - 3, b + 3], [wall - 3, b + 50], [wall, b + 50], [wall, b]]);
+    screw(wall - 3, frame + 25, b + 32);
+    poly("fastener", [[0, j / 2 + RIVET_IN - 8], [-2, j / 2 + RIVET_IN - 5], [-2, j / 2 + RIVET_IN + 5], [0, j / 2 + RIVET_IN + 8]]);
+    bar("fastener", 0, thickness + GIRT + 5, j / 2 + RIVET_IN - 2.4, j / 2 + RIVET_IN + 2.4);
+    // A bent strip keeps the air behind the boards out of the composite wall.
+    poly("flashing", [[thickness + GIRT + 1, j / 2 + 26], [thickness + GIRT + 1, j / 2 + 4], [wall, j / 2 + 4], [wall, j / 2 + 5.5], [thickness + GIRT + 2.5, j / 2 + 5.5], [thickness + GIRT + 2.5, j / 2 + 26]]);
+    note(t / 2, -72, W.panel);
+    note(back + CLIP / 2, -j / 2 - (p.returns[1] ? 8 : 0), W.clip, true);
+    note(front + 1, -52, "GIRT ACROSS THE STUDS, STOPS AT THE CHANGE OF PANELS", true);
+    note(t / 2, 0, `OPEN JOINT, ${text(j)}. THE FACES OF BOTH PANELS LINE UP`);
+    note(-1, j / 2 + RIVET_IN, `RIVET IN PANEL COLOR, ${text(RIVET_IN)} FROM THE EDGE`, true);
+    note((front + wall) / 2, j / 2 + 4.8, "BENT METAL STRIP, DARK, CLOSES THE AIR SPACE BESIDE THE COMPOSITE PANELS");
+    note(thickness / 2, 84, `PHENOLIC BOARD, ${thickness} MM, AIR SPACE BEHIND IT`);
+    note(thickness + 1, j / 2 + 62, "UPRIGHT ALUMINUM RAIL, SET SO THAT THE FACES LINE UP", true);
+    note(wall - 1.5, b + 46, W.bracket, true);
+    wallNotes(92, { framing: -8 });
+    ends([-H, H]);
   }
 
   const all = pieces.flatMap((q) => (q.r ? [{ x: q.pts[0].x - q.r, y: q.pts[0].y - q.r }, { x: q.pts[0].x + q.r, y: q.pts[0].y + q.r }] : q.pts));

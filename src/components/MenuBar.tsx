@@ -8,7 +8,7 @@ import { viewportRef } from "../canvas/controller";
 import { Dialog, type DialogField } from "./Dialog";
 import { PlotDialog } from "./PlotDialog";
 import { FIND_PICTURES, findPictures } from "../state/pictureLoad";
-import { drawFlatPatterns } from "../state/flatCommands";
+import { drawFlatPatterns, drawPanelView } from "../state/flatCommands";
 import { exportDxfFile, exportPanelList, exportPngFile, importDxfIntoDrawing, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
 import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
@@ -378,6 +378,8 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: editable.some((e) => e.kind === "polyline" && e.panels) ? "Change Panel Layout…" : "Panel Layout…", run: openPanels },
           { label: editable.some((e) => e.kind === "polyline" && e.panelDetails) ? "Change Panel Details…" : "Panel Details…", run: openPanelDetails },
           { label: "Panel Flat Patterns", run: drawFlatPatterns },
+          { label: "Wall Sections", run: () => drawPanelView("sections") },
+          { label: "Fastening Layout", run: () => drawPanelView("fixings") },
           { label: "Table…", run: openTable },
           {
             label: "Make Symbol…",

@@ -70,10 +70,11 @@ export const isDoor = (o: PanelOpening) => (o.kind ? o.kind === "door" : o.y <= 
  * What happens at an end of the wall. Missing: the wall just ends there. The width of the wall runs to the outside
  * face of the panels around an outside corner, and to the face of the other wall's panels at an inside one.
  * wraps: the last panels go on around an outside corner for `size`, in one piece. covered: the next wall's panels do,
- * and take the first `size` of this wall. inside: an inside corner; both walls stop a joint short of it.
+ * and take the first `size` of this wall. inside: an inside corner; both walls stop a joint short of it. meets: no
+ * corner: panels of another kind go on in the same plane, and these stop a joint short of them.
  */
-export type PanelCorner = { kind: "wraps" | "covered"; size: number } | { kind: "inside" };
-export const CORNER_KINDS = ["wraps", "covered", "inside"] as const;
+export type PanelCorner = { kind: "wraps" | "covered"; size: number } | { kind: "inside" } | { kind: "meets" };
+export const CORNER_KINDS = ["wraps", "covered", "inside", "meets"] as const;
 export type End = "left" | "right";
 export const ENDS: readonly End[] = ["left", "right"];
 
@@ -88,6 +89,15 @@ export interface PanelLevel {
   name: string;
   /** From the bottom of the wall. */
   y: number;
+}
+
+/** Where the wall is cut from top to bottom for a section. */
+export interface PanelCut {
+  name: string;
+  /** From the left end of the wall. */
+  x: number;
+  /** Number of the sheet with the section. */
+  sheet?: string;
 }
 
 export interface PanelLayout {
@@ -145,7 +155,7 @@ export interface PanelLayout {
   notes?: false;
   /** The sizes were measured on the building. Until then the drawing says not to make anything. */
   verified?: true;
-  /** Letters of the close-up details, A to L without I, shown in circles where they are cut. See kernel/panelDetails. */
+  /** Letters of the close-up details, A to M without I, shown in circles where they are cut. See kernel/panelDetails. */
   marks?: string;
   /** Number of the sheet with those details, written under the letters. */
   detailSheet?: string;
@@ -156,9 +166,11 @@ export interface PanelLayout {
   /** Height of the bottom of the wall in the building's own levels. Missing: levels count from the bottom of the wall. */
   elevation?: number;
   corners?: { left?: PanelCorner; right?: PanelCorner };
+  /** Sections through the wall, shown as cut lines. See kernel/wallSection. */
+  cuts?: PanelCut[];
 }
 
-export const PANEL_FIELDS = ["detailSheet", "width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks", "grids", "levels", "elevation", "corners"] as const;
+export const PANEL_FIELDS = ["detailSheet", "width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks", "grids", "levels", "elevation", "corners", "cuts"] as const;
 
 const EPS = 1e-6;
 const fail = (message: string): never => {
@@ -263,7 +275,7 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
   for (const k of ["notes", "verified"]) if (raw[k] !== undefined && typeof raw[k] !== "boolean") fail(`"${k}" must be true or false.`);
   if (raw.notes === false) p.notes = false;
   if (raw.verified === true) p.verified = true;
-  if (raw.marks !== undefined && raw.marks !== "") p.marks = typeof raw.marks === "string" && /^[A-HJ-L]{1,11}$/.test(raw.marks) ? raw.marks : fail('"marks" must be letters from A to L, without I.');
+  if (raw.marks !== undefined && raw.marks !== "") p.marks = typeof raw.marks === "string" && /^[A-HJ-M]{1,12}$/.test(raw.marks) ? raw.marks : fail('"marks" must be letters from A to M, without I.');
   if (raw.detailSheet !== undefined && raw.detailSheet !== "") p.detailSheet = typeof raw.detailSheet === "string" && raw.detailSheet.length <= 12 ? raw.detailSheet : fail('"detailSheet" must be a sheet number.');
   const lines = (k: "grids" | "levels", at: "x" | "y", total: number, longest: number) => {
     const v = raw[k];
@@ -292,6 +304,21 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
     const n = len(raw.elevation, "elevation");
     p.elevation = Number.isFinite(n) && Math.abs(n) <= 1e7 ? n : fail('"elevation" must be a height.');
   }
+  if (raw.cuts !== undefined && raw.cuts !== null) {
+    if (!Array.isArray(raw.cuts) || raw.cuts.length > 12) return fail('"cuts" must be a list of at most 12 {name, x}.');
+    const cuts = raw.cuts.map((c, i): PanelCut => {
+      if (!isObj(c) || Object.keys(c).some((k) => !["name", "x", "sheet"].includes(k))) return fail(`cuts[${i}] must be {name, x}.`);
+      const name = typeof c.name === "number" ? String(c.name) : c.name;
+      if (typeof name !== "string" || !name.trim() || name.trim().length > 4) return fail(`cuts[${i}].name must be a text of at most 4 letters.`);
+      if (c.sheet !== undefined && (typeof c.sheet !== "string" || c.sheet.length > 12)) return fail(`cuts[${i}].sheet must be a sheet number.`);
+      const x = size(`cuts[${i}].x`, c.x);
+      if (x >= p.width) return fail(`Section ${name.trim()} lies beyond the end of the wall.`);
+      return { name: name.trim(), x, ...(c.sheet ? { sheet: c.sheet as string } : {}) };
+    });
+    const twice = cuts.find((c, i) => cuts.slice(0, i).some((o) => o.name === c.name));
+    if (twice) return fail(`"cuts" has ${twice.name} twice.`);
+    if (cuts.length) p.cuts = cuts;
+  }
   if (raw.corners !== undefined && raw.corners !== null) {
     const v = raw.corners;
     if (!isObj(v) || Object.keys(v).some((k) => k !== "left" && k !== "right")) return fail('"corners" must be {left, right}, each {kind, size}.');
@@ -300,7 +327,7 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
       const c = v[end];
       if (c === undefined || c === null) continue;
       if (!isObj(c) || Object.keys(c).some((k) => k !== "kind" && k !== "size")) return fail(`corners.${end} must be {kind, size}.`);
-      if (c.kind === "inside") corners[end] = { kind: "inside" };
+      if (c.kind === "inside" || c.kind === "meets") corners[end] = { kind: c.kind };
       else if (c.kind === "wraps" || c.kind === "covered") corners[end] = { kind: c.kind, size: size(`corners.${end}.size`, c.size) };
       else return fail(`corners.${end}.kind must be ${CORNER_KINDS.join(", ")}.`);
       const now = corners[end]!;
@@ -816,6 +843,7 @@ export function panelNotes(p: PanelLayout, units: UnitSystem, pic?: PanelPicture
       const c = p.corners?.[e];
       if (!c) return [];
       const end = e.toUpperCase();
+      if (c.kind === "meets") return [`AT THE ${end} ANOTHER KIND OF PANEL GOES ON IN THE SAME PLANE. THESE PANELS STOP ${t(p.joint)} BEFORE IT.`];
       if (c.kind === "inside") return [`INSIDE CORNER AT THE ${end}. THE PANELS STOP ${t(p.joint)} FROM THE FACE OF THE OTHER WALL.`];
       return [c.kind === "wraps" ? `AT THE ${end} THE PANELS GO ON ${t(c.size)} AROUND THE CORNER, IN ONE PIECE. THEIR WIDTH IS THE FACE ON THIS WALL.` : `THE FIRST ${t(c.size)} AT THE ${end} ARE COVERED BY THE PANELS OF THE NEXT WALL.`];
     }),
@@ -823,6 +851,7 @@ export function panelNotes(p: PanelLayout, units: UnitSystem, pic?: PanelPicture
     ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH. KEEP IT THE SAME ON EVERY PANEL."] : []),
     ...(p.levels ? [p.elevation === undefined ? "HEIGHTS OF THE FLOORS COUNT FROM THE BOTTOM OF THE WALL." : `BOTTOM OF THE WALL: EL. ${formatLength(p.elevation, units)}.`] : []),
     ...(p.marks ? [p.detailSheet ? `CIRCLES: THE LETTER OF A DETAIL OVER THE NUMBER OF ITS SHEET, ${p.detailSheet}.` : "LETTERS IN CIRCLES: SEE THE PANEL DETAILS."] : []),
+    ...(p.cuts ? ["TRIANGLES WITH A LINE: WHERE THE WALL IS CUT FOR A SECTION, WITH THE NUMBER OF THE SECTION" + (p.cuts.some((c) => c.sheet) ? " OVER THE NUMBER OF ITS SHEET." : ".")] : []),
     ...(p.weight ? ["WEIGHTS ARE OF THE SHEET ONLY, WITHOUT FRAMES AND CLIPS."] : []),
     ...(order?.sheets.length ? [`ORDER ${order.sheets.length} ${order.sheets.length === 1 ? "SHEET" : "SHEETS"} OF ${t(order.sheet[0])} x ${t(order.sheet[1])}, ${Math.round(order.used * 100)}% USED${order.tooLarge.length ? `, WITHOUT PANELS ${order.tooLarge.slice(0, 6).join(", ")}${order.tooLarge.length > 6 ? " AND MORE" : ""}, WHICH ARE TOO LARGE` : ""}, PLUS SPARES.`] : []),
     "FASTENERS, CLIPS, STIFFENERS AND WIND LOADS: BY THE PROJECT ENGINEER.",

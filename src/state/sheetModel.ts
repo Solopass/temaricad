@@ -30,12 +30,12 @@ export function paperMm(sheet: Sheet): { w: number; h: number } {
 /** The paper of one layout, in millimetres. */
 export const layoutPaper = (doc: CadDocument, layout: Layout): { w: number; h: number } => layout.paper ?? paperMm(normalizeSheet(doc.sheet));
 
-/** The set of panel details or flat patterns that this sheet was made for: its largest window is centred on it. */
+/** The set of panel details, flat patterns or sections that this sheet was made for: its largest window is centred on it. */
 export function setOnSheet(doc: CadDocument, layout: Layout): PolylineEntity | undefined {
   const main = [...layout.viewports].sort((a, b) => b.w * b.h - a.w * a.h)[0];
   if (!main?.scale) return undefined;
   return doc.entities.find((e): e is PolylineEntity => {
-    if (e.kind !== "polyline" || !(e.panelDetails || e.panelFlats)) return false;
+    if (e.kind !== "polyline" || !(e.panelDetails || e.panelFlats || e.panelView)) return false;
     const [a, , c] = e.points;
     return Math.hypot((a.x + c.x) / 2 - main.cx, (a.y + c.y) / 2 - main.cy) < 1e-3 * main.scale;
   });

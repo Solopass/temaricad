@@ -13,6 +13,7 @@ import { type Vec2, dist } from "../kernel/vec";
 import { type Arrangement, type SheetFit, around, fitOnSheet, larger, onSheet, sheetOps, sheetWords, takenBy } from "./fitSheet";
 import { detailsAgain, detailsFor, detailsOfLayout } from "./panelDetails";
 import { flatsAgain, flatsFor } from "./panelFlats";
+import { viewAgain, viewsFor } from "./panelViews";
 import { type Op, type Patch, addPatch } from "./ops";
 import { canSelect } from "./selection";
 import { normalizeSheet, sheetBounds } from "./sheetModel";
@@ -37,7 +38,7 @@ const NOTES_AWAY = 9;
 const NOTES_WIDE = 150;
 
 /** A size in finer fractions than the drawing's own, where it needs them. */
-const fine = (doc: Doc, mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatDimension(mm, doc.units, { denominator: 64 }) : undefined);
+export const fine = (doc: Doc, mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatDimension(mm, doc.units, { denominator: 64 }) : undefined);
 
 /** Dimensions of a row of sizes: joint to joint, or runs of equal ones together when they are too close for their words. */
 function chain(spans: [number, number][], total: number, doc: Doc, k: number): { a: number; b: number; text?: string }[] {
@@ -104,6 +105,9 @@ export function readable(run: DimensionEntity[], doc: Doc, k: number, out: Vec2,
 const GRID_R = 4.5;
 const gridDims = (p: PanelLayout) => (p.dims !== false && p.openings.length ? DIM_FIRST : 0) + DIM_NEXT;
 const gridTop = (p: PanelLayout) => (p.dims === false ? 4 : gridDims(p) + 5) + GRID_R;
+/** The circles of sections, above those of the gridlines. */
+const CUT_R = 4.5;
+const cutHeight = (p: PanelLayout, grids: number) => (p.grids ? grids + GRID_R + 2 : p.dims !== false && p.openings.length ? DIM_FIRST + 6 : 5) + 1.42 * CUT_R;
 /** Paper mm from the wall to the words of a floor level. */
 const levelStart = (p: PanelLayout) => (p.dims !== false && p.openings.length ? DIM_FIRST + 4 : 5);
 const levelText = (doc: Doc, p: PanelLayout, l: { name: string; y: number }) => `${l.name.toUpperCase()}   EL. ${formatLength((p.elevation ?? 0) + l.y, doc.units, dimStyleOf(doc).format)}`;
@@ -141,6 +145,7 @@ function markPlaces(p: PanelLayout, pic: PanelPicture, k: number, words: BBox[],
   const over = (o: PanelOpening | undefined, y: number) => (o ? best(steps(0.25).map((t) => ({ x: o.x + t * o.width, y: o.y + y * o.height })), o) : undefined);
   const beside = (o: PanelOpening | undefined) => (o ? best([o.x, o.x + o.width].flatMap((x) => steps(0.35).map((t) => ({ x, y: o.y + t * o.height }))), o) : undefined);
   const outside = ENDS.find((e) => ["wraps", "covered"].includes(p.corners?.[e]?.kind ?? "")) ?? (p.corners?.right ? (p.corners.left ? undefined : "left") : "right");
+  const other = ENDS.find((e) => p.corners?.[e]?.kind === "meets");
   const inside = ENDS.find((e) => p.corners?.[e]?.kind === "inside");
   const end = (e: "left" | "right" | undefined) => (e ? best(cross([e === "left" ? 0 : p.width], alongY, false)) : undefined);
   const at: Record<string, () => Vec2 | undefined> = {
@@ -155,6 +160,7 @@ function markPlaces(p: PanelLayout, pic: PanelPicture, k: number, words: BBox[],
     J: () => end(inside),
     K: () => over(door, 1),
     L: () => beside(door),
+    M: () => end(other),
   };
   return [...(p.marks ?? "")].flatMap((l): [string, Vec2][] => {
     const q = at[l]?.();
@@ -279,21 +285,40 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
   }
 
   // Gridlines and floors cross the wall, so an installer can find the place of every panel on the building.
-  const through = (at: number, from: number, to: number, up: boolean) => {
+  const dashed: StyleRef = { dash: "center", penWeight: 0.18 };
+  const through = (at: number, from: number, to: number, up: boolean, style = dashed) => {
     const gaps = written.filter((b) => (up ? at > b.minX && at < b.maxX : at > b.minY && at < b.maxY)).map((b) => (up ? [b.minY, b.maxY] : [b.minX, b.maxX])).sort((a, b) => a[0] - b[0]);
     let start = from;
     for (const [a, b] of [...gaps, [to, to]]) {
-      if (a > start) out.push({ ...base(), kind: "line", a: up ? { x: at, y: start } : { x: start, y: at }, b: up ? { x: at, y: a } : { x: a, y: at }, style: dashed });
+      if (a > start) out.push({ ...base(), kind: "line", a: up ? { x: at, y: start } : { x: start, y: at }, b: up ? { x: at, y: a } : { x: a, y: at }, style });
       start = Math.max(start, b);
     }
   };
-  const dashed: StyleRef = { dash: "center", penWeight: 0.18 };
   for (const g of p.grids ?? []) {
     const mid = { x: g.x, y: circles };
     through(g.x, -3 * k, mid.y - GRID_R * k, true);
     out.push({ ...base(), kind: "circle", center: mid, r: GRID_R * k, style: { penWeight: 0.35 } });
     const size = Math.min(4, (4 * 1.6 * GRID_R) / textWidth(g.name, 4, true));
     out.push({ ...base(), kind: "text", text: g.name, height: size, align: "center", rotation: 0, position: { x: mid.x, y: mid.y - 0.36 * size * k }, style: { bold: true } });
+  }
+  // Where the wall is cut for a section: a heavy line past both ends, and a circle above with a triangle that looks the way the section is seen.
+  const cutRow = cutHeight(p, circles / k - p.height / k);
+  for (const c of p.cuts ?? []) {
+    const r = CUT_R;
+    const y = p.height + cutRow * k;
+    const heavy: StyleRef = { penWeight: 0.6 };
+    through(c.x, p.height + 1 * k, y - r * k, true, heavy);
+    out.push({ ...base(), kind: "line", a: { x: c.x, y: -1 * k }, b: { x: c.x, y: -6 * k }, style: heavy });
+    through(c.x, 0, p.height, true);
+    // Seen to the left: outside is then at the left of the section.
+    out.push({ ...base(), kind: "polyline", closed: true, points: [{ x: c.x - 1.42 * r * k, y }, { x: c.x, y: y + 1.42 * r * k }, { x: c.x, y: y - 1.42 * r * k }], style: { fill: "solid", fillColor: "#20262b", penWeight: 0.18 } });
+    out.push({ ...base(), kind: "circle", center: { x: c.x, y }, r: r * k, style: { penWeight: 0.35, fill: "solid", fillColor: "#ffffff" } });
+    const word = (text: string, height: number, up: number): TextEntity => ({ ...base(), kind: "text", text, height, align: "center", rotation: 0, position: { x: c.x, y: y + up * k }, style: { bold: true } });
+    if (!c.sheet) out.push(word(c.name, 3, -1.08));
+    else {
+      const size = Math.min(2.2, (2.2 * 1.6 * r) / textWidth(c.sheet, 2.2, true));
+      out.push(word(c.name, 3, 0.7), word(c.sheet, size, -0.6 - 0.8 * size), { ...base(), kind: "line", a: { x: c.x - r * k, y }, b: { x: c.x + r * k, y }, style: { penWeight: 0.18 } });
+    }
   }
   for (const l of p.levels ?? []) {
     const x = p.width + levelStart(p) * k;
@@ -431,7 +456,7 @@ function boxesOf(doc: Doc, p: PanelLayout, shapes: Entity[], table: Entity[], k:
     minX: Math.min(-out, -3 * k, ...xs.map((x) => x - r)),
     minY: Math.min(-out, ...ys.map((y) => y - 1 * k)),
     maxX: Math.max(p.width + near, p.width + side, ...xs.map((x) => x + r)),
-    maxY: Math.max(p.height + near, xs.length ? p.height + (gridTop(p) + GRID_R + 1) * k : 0, ...ys.map((y) => y + 5 * k)),
+    maxY: Math.max(p.height + near, p.cuts ? p.height + (cutHeight(p, gridTop(p)) + 1.42 * CUT_R + 1) * k : 0, xs.length ? p.height + (gridTop(p) + GRID_R + 1) * k : 0, ...ys.map((y) => y + 5 * k)),
   };
   return [wall, ...(words.length ? [around(words)] : []), ...(list.length ? [around(list)] : [])];
 }
@@ -545,6 +570,12 @@ export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, n
     const again = flatsAgain({ ...now, layouts }, f, { ...f.set, of: p }, newId);
     swap(f.members, again.shapes);
     layouts = again.layouts ?? layouts;
+  }
+  for (const w of viewsFor(doc, group)) {
+    // Without a cut there is nothing left to show.
+    const again = w.set.kind === "sections" && !p.cuts?.length ? { shapes: [] } : viewAgain({ ...now, layouts }, w, { ...w.set, of: p }, newId);
+    swap(w.members, again.shapes);
+    layouts = ("layouts" in again && again.layouts) || layouts;
   }
   if (layouts !== doc.layouts) ops.push({ op: "docProps", before: { layouts: doc.layouts }, after: { layouts } });
   return { patch: { label: "Change Panels", ops }, pic, shapes, tables: table === false ? 0 : tables.length || (table ? 1 : 0) };

@@ -77,6 +77,14 @@ interface Cell {
   box: FlatPattern["box"];
 }
 
+/** As many numbers of a list as fit under a pattern. */
+function few(mark: string): string {
+  const all = mark.split(", ");
+  const words = (n: number) => (n === all.length ? mark : `${all.slice(0, n).join(", ")}, ...`);
+  let n = all.length;
+  while (n > 1 && textWidth(words(n), 4, true) > 60) n--;
+  return words(n);
+}
 /** The first number of several: 2 of "2 to 10". */
 const firstOf = (mark: string) => mark.split(/,| to /)[0];
 const near = (list: number[]) => list.sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.05);
@@ -116,7 +124,7 @@ export function flatShapes(doc: Doc, set: PanelFlats, T: Transform2D, look: Deta
     ...f.folds.map((c) => line([c.a, c.b].map(at), c.corner ? { ...FOLD, penWeight: 0.35 } : FOLD)),
   ];
   const cells: Cell[] = made.map(({ t, f }) => ({
-    title: `${t.count > 1 && p.numbers === "each" ? "PANELS" : "PANEL"} ${t.mark}`,
+    title: `${t.count > 1 && p.numbers === "each" ? "PANELS" : "PANEL"} ${set.short ? few(t.mark) : t.mark}`,
     under: `QTY ${t.count}   FACE ${sizeText(t.width, doc.units)} x ${sizeText(t.height, doc.units)}${t.wrap ? ` AND ${ENDS.flatMap((e) => (t.wrap![e] ? [sizeText(t.wrap![e]!, doc.units)] : [])).join(", ")} AROUND THE CORNER` : ""}`,
     scale,
     box: f.box,
@@ -316,5 +324,5 @@ export const flatsAgain = (doc: CadDocument, v: FoundFlats, set: PanelFlats, new
 /** A new set of flat patterns, as one step after `before`, on the sheet or on one of its own. */
 export function placeFlats(doc: CadDocument, ctx: PrimContext | undefined, layout: PanelLayout, id: Id, at: Vec2 | null, look: DetailsLook, columns: number | undefined, before: Op[] = []): PlacedDetails {
   const counts = columns ? [columns] : [8, 6, 5, 4, 3, 2, 1];
-  return placeSet(doc, ctx, { label: "Flat Patterns", tab: "Flat Patterns", counts, draw: (n, k, to) => flatShapes(doc, { of: layout, layout: id, columns: n }, { ...ZERO, e: to.x, f: to.y }, { ...look, k }) }, at, look, before);
+  return placeSet(doc, ctx, { label: "Flat Patterns", tab: "Flat Patterns", counts, draw: (n, k, to) => flatShapes(doc, { of: layout, layout: id, columns: n, short: true }, { ...ZERO, e: to.x, f: to.y }, { ...look, k }) }, at, look, before);
 }
