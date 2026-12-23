@@ -5,7 +5,9 @@
 // Sizes are paper millimetres; they are multiplied by the layer scale and the
 // entity's fill scale. Lines are clipped to closed outlines (even-odd rule).
 import type { Entity } from "./types";
-import { type PrimContext, bandPrims, flattenWalk, isFullEllipse, primBBox, primsOf } from "./prims";
+import { type PrimContext, type SymbolPart, bandPrims, flattenWalk, isFullEllipse, primBBox, primsOf } from "./prims";
+import { apply } from "./transform";
+import { FADE, MATERIALS, moveFill } from "./materials";
 import { type Vec2, add, dist, dot, scale } from "./vec";
 
 export interface LineFamily {
@@ -22,6 +24,8 @@ export interface HatchPattern {
   /** Solid fill colour (instead of lines). */
   solid?: string;
   families?: LineFamily[];
+  /** Drawn by materials.ts: a real-looking material or a colour fade. `solid` is its plain colour. */
+  painted?: boolean;
 }
 
 const IN = 25.4;
@@ -61,6 +65,8 @@ export const PATTERNS: HatchPattern[] = [
     ],
   },
   { id: "sand", label: "Sand", families: [fam(37.5, 0, 0, 1.5, 2.2, [0, -2.5]), fam(7.5, 0, 0, 2.1, 2.9, [0, -3.1])] },
+  { id: FADE, label: "Colour Fade", solid: "#c0c0c0", painted: true },
+  ...MATERIALS.map((m) => ({ id: m.id, label: m.label, solid: m.color, painted: true })),
 ];
 
 export const patternById = (id: string | undefined) => PATTERNS.find((p) => p.id === id);
@@ -72,7 +78,8 @@ export interface HatchResult {
   dense: boolean;
 }
 
-const LIMIT = 20000;
+/** More lines or dots than this in one area are painted as flat gray. */
+const LIMIT = 100000;
 
 /** Clip one line family to the rings. `k` = overall scale (layer × fill). */
 function familyLines(rings: Vec2[][], f: LineFamily, k: number, out: HatchResult): boolean {
@@ -198,6 +205,14 @@ function sizeOf(prims: ReturnType<typeof primsOf>): number {
     if (b) s = Math.max(s, b.maxX - b.minX, b.maxY - b.minY);
   }
   return s || 1;
+}
+
+/** The filled area of one shape in a placed symbol, as a shape of its own on the symbol's layer. */
+export function symbolFill(inst: Extract<Entity, { kind: "symbol" }>, part: SymbolPart, color: string, ctx?: PrimContext): Entity | null {
+  const rings = patternById(part.e.style?.fill) ? fillRings(part.e, ctx) : null;
+  if (!rings?.[0] || rings[0].length < 3) return null;
+  const [points, ...holes] = rings.map((r) => r.map((p) => apply(part.T, p)));
+  return { id: `${inst.id}:fill`, kind: "polyline", layerId: inst.layerId, points, closed: true, ...(holes.length ? { holes } : {}), style: { ...moveFill(part.e.style ?? {}, part.T), color } };
 }
 
 const cache = new WeakMap<Entity, { key: string; rings: Vec2[][] | null; result: HatchResult | null }>();

@@ -1,6 +1,7 @@
 // Every entity is broken into a few geometric primitives. Intersections,
 // snapping, hit-testing and bounding boxes all work on primitives, so new
 // entity kinds only need a toPrims() case.
+import { calloutPath, mapCallout } from "./callout";
 import type { BBox, Entity, Id, SymbolDef, WallOpening } from "./types";
 import { type Transform2D, apply, applyDir, multiply, rotation, scaling, translation } from "./transform";
 import { textBoxCorners } from "./textMetrics";
@@ -122,7 +123,7 @@ export function symbolTexts(
     }
     const color = c.style?.color || inheritedColor;
     const style = color ? { ...c.style, color } : c.style;
-    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)) });
+    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)), ...mapCallout(c, (p) => apply(T, p)) });
   }
   return out;
 }
@@ -130,7 +131,7 @@ export function symbolTexts(
 /** Corners of a text entity's box in model space. */
 export function textCorners(e: Extract<Entity, { kind: "text" }>, ctx?: PrimContext): Vec2[] {
   const k = ctx?.layerScale?.(e.layerId) ?? 1;
-  return textBoxCorners(e.position, e.text, e.height * k, e.rotation, e.align, e.widthFactor);
+  return textBoxCorners(e.position, e.text, e.height * k, e.rotation, e.align, e.widthFactor, e.style?.bold);
 }
 
 /** True when an ellipse entity is a closed full ellipse (not a partial arc or an opened 360° arc). */
@@ -407,7 +408,7 @@ export function entityBBox(e: Entity, ctx?: PrimContext): BBox | null {
   let out: BBox | null = null;
   if (e.kind === "text") {
     const b = emptyBox();
-    for (const p of textCorners(e, ctx)) grow(b, p);
+    for (const p of [...textCorners(e, ctx), ...calloutPath(e, ctx?.layerScale?.(e.layerId) ?? 1)]) grow(b, p);
     return e.text ? b : null;
   }
   if (e.kind === "dimension") {
@@ -453,7 +454,7 @@ export function entityBBox(e: Entity, ctx?: PrimContext): BBox | null {
     for (const t of symbolTexts(e, ctx)) {
       if (!t.text) continue;
       const b = emptyBox();
-      for (const p of textCorners(t, ctx)) grow(b, p);
+      for (const p of [...textCorners(t, ctx), ...calloutPath(t, ctx?.layerScale?.(t.layerId) ?? 1)]) grow(b, p);
       out = out ? unionBox(out, b) : b;
     }
   }
@@ -474,6 +475,45 @@ export function primsOf(e: Entity, ctx?: PrimContext): Prim[] {
     primCache.set(e, p);
   }
   return p;
+}
+
+/** One shape inside a placed symbol: where it goes, its lines there, and the colour it inherits. */
+export interface SymbolPart {
+  e: Entity;
+  T: Transform2D;
+  prims: Prim[];
+  color: string | undefined;
+}
+
+/** Every shape of a placed symbol, those of nested symbols too, in drawing order. */
+export function symbolParts(inst: Extract<Entity, { kind: "symbol" }>, ctx?: PrimContext, parent?: Transform2D, depth = 0, color = inst.style?.color): SymbolPart[] {
+  const def = symbolLookup(ctx, inst.symbolId);
+  if (!def || depth > 16) return [];
+  const own = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
+  const T = parent ? multiply(parent, own) : own;
+  return def.entities.flatMap((c) =>
+    c.kind === "symbol" ? symbolParts(c, ctx, T, depth + 1, c.style?.color || color) : [{ e: c, T, prims: toPrims(c, ctx, depth + 1).map((p) => transformPrim(p, T)), color: c.style?.color || color }],
+  );
+}
+
+/**
+ * A placed symbol the way it is painted: each fill, then the lines up to the next fill,
+ * so that a filled shape hides what was drawn before it, as it does outside a symbol.
+ */
+export function paintSymbol(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext | undefined, fill: (part: SymbolPart) => void, stroke: (prims: Prim[]) => void) {
+  let lines: Prim[] = [];
+  const flush = () => {
+    if (lines.length) stroke(lines);
+    lines = [];
+  };
+  for (const part of symbolParts(inst, ctx)) {
+    if (part.e.style?.fill) {
+      flush();
+      fill(part);
+    }
+    for (const p of part.prims) lines.push(p);
+  }
+  flush();
 }
 
 // ---------------------------------------------------------------- splines
@@ -781,8 +821,8 @@ const boxSize = (b: BBox) => Math.max(b.maxX - b.minX, b.maxY - b.minY, 1e-9);
 export function toPrims(e: Entity, ctx?: PrimContext, depth = 0): Prim[] {
   switch (e.kind) {
     case "text":
-      // No geometry to snap to or cut; picked by its box (see EntityIndex.distanceTo).
-      return [];
+      // The letters are no geometry to snap to or cut; they are picked by their box (see EntityIndex.distanceTo).
+      return depth ? [] : polySegs(calloutPath(e, ctx?.layerScale?.(e.layerId) ?? 1), false);
     case "line":
       return [{ t: "seg", a: e.a, b: e.b }];
     case "polyline": {

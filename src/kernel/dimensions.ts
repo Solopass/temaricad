@@ -159,7 +159,8 @@ function fmtAngle(rad: number, places: number): string {
 export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, units: UnitSystem): DimGeometry {
   const look = d.look;
   const st: DimStyle = look ? { ...docStyle, ...look } : docStyle;
-  const level = !!look?.textLevel;
+  // The short sizes along the depth of a 3D view would run into each other if their text followed the slant.
+  const level = !!look?.textLevel || d.solid?.along === "y";
   const length = (v: number, symbol = "") => (look ? formatDimNumber(v, look.number, symbol) : symbol + formatLength(v, units, st.format));
   const h = st.textHeight * k;
   const g: DimGeometry = { lines: [], arcs: [], arrows: [], filledArrows: st.arrow === "filled" || st.arrow === "dot", text: null, value: 0 };
@@ -175,7 +176,8 @@ export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, u
     if (!p1 || !p2) return g;
     let d1: Vec2;
     let d2: Vec2;
-    if (d.dimType === "horizontal") {
+    if (d.slant) [d1, d2] = d.slant;
+    else if (d.dimType === "horizontal") {
       d1 = { x: p1.x, y: lp.y };
       d2 = { x: p2.x, y: lp.y };
     } else if (d.dimType === "vertical") {
@@ -199,8 +201,9 @@ export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, u
       g.lines.push([add(p, scale(e, st.extGap * k)), add(q, scale(e, st.extBeyond * k))]);
     }
     const value = dist(d1, d2);
-    g.value = value;
-    const str = label(d, length(value));
+    g.value = d.real ?? value;
+    // In a 3D view 0'-6" is just 6".
+    const str = label(d, d.slant ? length(g.value).replace(/^0'-/, "") : length(value));
     const dir = value > 0 ? normalize(sub(d2, d1)) : { x: 1, y: 0 };
     const ang = level ? 0 : upright(angleOf(dir));
     const m = mid(d1, d2);
@@ -226,7 +229,9 @@ export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, u
     } else {
       g.lines.push([d1, d2]);
       // Beside the line: far enough off it that the text box clears it.
-      const up = perp(fromAngle(level ? upright(angleOf(dir)) : ang));
+      const over = perp(fromAngle(level ? upright(angleOf(dir)) : ang));
+      // At a slant it goes on the side away from what is measured.
+      const up = d.slant && dot(over, sub(m, mid(p1, p2))) < 0 ? scale(over, -1) : over;
       const clear = level ? (Math.abs(up.x) * tw + Math.abs(up.y) * h) / 2 : h / 2;
       setText(g, d, add(m, scale(up, st.textGap * k + clear)), ang, str, h);
     }
@@ -318,6 +323,8 @@ export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, u
  * and the measured references stay, so the dimension does not have to be redrawn.
  */
 export function flipDimension(d: DimensionEntity): DimensionEntity {
+  if (d.solid) return { ...d, solid: { ...d.solid, side: ({ left: "right", right: "left", top: "bottom", bottom: "top" } as const)[d.solid.side] } };
+  if (d.slant) return slideSlant(d, sub(scale(mid(d.points[0], d.points[1]), 2), mid(...d.slant)));
   const lp = d.linePoint;
   const [p1, p2] = d.points;
   if ((d.dimType === "horizontal" || d.dimType === "vertical") && p1 && p2) {
@@ -345,6 +352,18 @@ export function flipDimension(d: DimensionEntity): DimensionEntity {
     return { ...d, linePoint: { x: 2 * c.x - lp.x, y: 2 * c.y - lp.y } };
   }
   return d;
+}
+
+/** Slides the line of a slanted dimension along its extension lines until it passes `to`. */
+export function slideSlant(d: DimensionEntity, to: Vec2): DimensionEntity {
+  if (!d.slant) return d;
+  const foot = mid(d.points[0], d.points[1]);
+  const out = sub(mid(...d.slant), foot);
+  const size = dot(out, out);
+  if (size < 1e-12) return d;
+  const t = dot(sub(to, foot), out) / size;
+  const slant = d.slant.map((p, i) => add(d.points[i], scale(sub(p, d.points[i]), t))) as [Vec2, Vec2];
+  return { ...d, slant, linePoint: mid(...slant) };
 }
 
 /** Shift that puts the text at `dropped`, relative to the unshifted default. Absent when it lands on the default. */

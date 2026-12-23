@@ -1,5 +1,6 @@
 // Merge a parsed DXF into an existing drawing as one undoable patch.
 // Imported layers get a prefix, and every imported id is remapped so nothing collides with the drawing.
+import { relink } from "./viewNotes";
 import { newId } from "../api/session";
 import type { CadDocument, Entity, Id, Layer, SymbolDef } from "../kernel/types";
 import type { Op, Patch } from "./ops";
@@ -49,6 +50,7 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
   const entity = (e: Entity, top = false): Entity => {
     const out = { ...e, id: (top && entityIds.get(e.id)) || newId(), layerId: layerOf(e.layerId) } as Entity;
     if (e.groups) out.groups = e.groups.map(groupOf);
+    relink(out, groupOf);
     if (out.kind === "dimension") {
       out.refs = out.refs.map((r) => (r && entityIds.has(r.entityId) ? { ...r, entityId: entityIds.get(r.entityId)! } : null)) as typeof out.refs;
     }

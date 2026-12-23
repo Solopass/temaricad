@@ -1,11 +1,15 @@
 // Associative room tags: a name plus the net floor area of the region around a point.
 // The label is recomputed by the session after every change, so it follows the walls.
-import type { RoomTag, TextEntity } from "../../kernel/types";
+import type { RoomTag, TextEntity, WallEntity } from "../../kernel/types";
 import { formatRoomArea } from "../../kernel/units";
+import { wallStyleRef } from "../../kernel/wallStyles";
 import { addPatch, replacePatch } from "../../state/ops";
-import { isRoomTag, roomArea, roomLabel } from "../../state/roomTags";
-import { CommandError, assertLayerWritable, editableEntities, pointArg, register } from "../registry";
+import { roomProblems } from "../../state/roomCheck";
+import { isRoomTag, roomArea, roomBoundaries, roomLabel, roomSize } from "../../state/roomTags";
+import { type RoomBox, RoomPlanError, SIDES, planRoomWalls } from "../../state/roomWalls";
+import { CommandError, assertLayerWritable, editableEntities, lengthArg, pointArg, register } from "../registry";
 import { type SessionLike } from "../session";
+import { newId } from "../session";
 import { idArg } from "./draw";
 import { tagsArg } from "./tags";
 
@@ -62,7 +66,8 @@ register({
 function describe(s: SessionLike, id: string) {
   const e = s.doc.entities.find((x) => x.id === id);
   if (!e || !isRoomTag(e)) throw new CommandError("not_found", `No room tag "${id}".`, { id });
-  return { id, name: e.room.name, area: e.room.area ?? null, areaText: e.room.area === undefined ? null : formatRoomArea(e.room.area, s.doc.units), text: e.text, seed: [e.room.seed.x, e.room.seed.y] };
+  const size = roomSize(e.room.seed, s.doc, s.index.ctx);
+  return { id, name: e.room.name, ...(size ? { [size.rectangle ? "inside" : "overall"]: [size.width, size.height] } : {}), area: e.room.area ?? null, areaText: e.room.area === undefined ? null : formatRoomArea(e.room.area, s.doc.units), text: e.text, seed: [e.room.seed.x, e.room.seed.y] };
 }
 
 register({
@@ -88,9 +93,101 @@ register({
 
 register({
   name: "room.list",
-  summary: "List the room tags with their names and current net areas (mm² and in the drawing's units).",
+  summary: "List the room tags with their names, size between the walls (`inside` [width, height], or `overall` when the room is not a rectangle) and current net areas (mm² and in the drawing's units).",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
   run: (s) => ({ rooms: s.doc.entities.filter(isRoomTag).map((e) => describe(s, e.id)) }),
 });
 
+
+const LENGTH = { description: "mm number or unit text." };
+
+register({
+  name: "room.add",
+  summary:
+    "Build rooms from their inside size: the walls are placed around them. x and y are the inside lower left corner. The space left between two rooms (up to 600 mm) becomes one wall between them, so leave the thickness you want there; sides that face no other room get an outside wall of `thickness`, or of the wall style given. Walls already drawn along a side are used, not doubled. A room with a name gets a room tag. One undo step.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      rooms: { type: "array", items: { type: "object" }, description: "[{x, y, width, height, name?}], the space between the wall faces." },
+      thickness: { ...LENGTH, description: "Outside wall thickness. Needed unless style is given, which sets it." },
+      style: { type: "string", description: "Built-in wall style for the outside walls (see wall.styles)." },
+      height: { type: "number", exclusiveMinimum: 0, description: "Text height of the names in paper mm. Default 3." },
+      layer: { type: "string", description: "Layer id or name (the active layer when omitted)." },
+    },
+    required: ["rooms"],
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const u = s.doc.units;
+    const raw = a.rooms as unknown[];
+    if (!raw.length || raw.length > 100) throw new CommandError("bad_args", '"rooms" must have 1 to 100 rooms.', { argument: "rooms" });
+    const names: (string | undefined)[] = [];
+    const rooms = raw.map((v, i): RoomBox => {
+      const at = `rooms[${i}]`;
+      if (!v || typeof v !== "object" || Array.isArray(v)) throw new CommandError("bad_args", `${at} must be an object.`, { argument: "rooms" });
+      const o = v as Record<string, unknown>;
+      for (const k of Object.keys(o)) if (!["x", "y", "width", "height", "name"].includes(k)) throw new CommandError("bad_args", `${at}: unknown field "${k}".`, { argument: "rooms" });
+      const [x, y, width, height] = ["x", "y", "width", "height"].map((k) => lengthArg(o[k], u, `${at}.${k}`));
+      if (!(width >= 100 && height >= 100)) throw new CommandError("bad_args", `${at}: width and height must be at least 100 mm.`, { argument: "rooms" });
+      names.push(o.name === undefined ? undefined : nameArg(o.name));
+      return { name: names[i] ? `"${names[i]}"` : `room ${i + 1}`, x, y, width, height };
+    });
+    const style = a.style === undefined ? undefined : wallStyleRef(String(a.style));
+    if (a.style !== undefined && !style) throw new CommandError("not_found", `No wall style "${String(a.style)}". See wall.styles.`, { style: a.style });
+    if (!style && a.thickness === undefined) throw new CommandError("bad_args", 'Give "thickness" or "style" for the outside walls.', { argument: "thickness" });
+    const thickness = style ? style.layers.reduce((t, l) => t + l.thickness, 0) : lengthArg(a.thickness, u, "thickness");
+    if (!(thickness > 0)) throw new CommandError("bad_args", '"thickness" must be greater than zero.', { argument: "thickness" });
+    const layer = a.layer === undefined ? s.doc.layers.find((l) => l.id === s.doc.activeLayerId) : s.doc.layers.find((l) => l.id === a.layer || l.name === a.layer);
+    if (!layer) throw new CommandError("not_found", `No layer "${String(a.layer)}".`, { layer: a.layer });
+    assertLayerWritable(layer);
+
+    const there = roomBoundaries(s.doc).filter((e): e is WallEntity => e.kind === "wall");
+    let plan;
+    try {
+      plan = planRoomWalls(rooms, thickness, there);
+    } catch (e) {
+      if (e instanceof RoomPlanError) throw new CommandError("bad_args", e.message, { argument: "rooms" });
+      throw e;
+    }
+    const walls = plan.walls.map((w): WallEntity => ({
+      id: newId(), layerId: layer.id, kind: "wall", a: w.a, b: w.b, thickness: w.thickness, justify: w.justify,
+      ...(w.outside && style ? { assembly: { name: style.name, layers: style.layers.map((l) => ({ ...l })) } } : {}),
+    }));
+    // The rooms must come out as asked. This catches layouts the rules above don't foresee, before anything is drawn.
+    const trial = { layers: s.doc.layers, entities: [...there, ...walls] };
+    const middle = (r: RoomBox) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+    for (const r of rooms) {
+      const size = roomSize(middle(r), trial);
+      if (!size?.rectangle || Math.abs(size.width - r.width) > 1 || Math.abs(size.height - r.height) > 1)
+        throw new CommandError("no_result", `The walls round ${r.name} would not close to its inside size: another room or wall is too close to one of its corners. Line the rooms up, or draw this part with single walls.`, { argument: "rooms" });
+    }
+    const tags = rooms.flatMap((r, i): TextEntity[] => {
+      const name = names[i];
+      return name ? [{ id: newId(), layerId: layer.id, kind: "text", position: middle(r), text: name, height: (a.height as number | undefined) ?? 3, rotation: 0, align: "center", room: { name, seed: middle(r), showArea: true } }] : [];
+    });
+    if (walls.length || tags.length) s.commit(addPatch(s.doc, rooms.length === 1 ? "Room" : `${rooms.length} Rooms`, [...walls, ...tags]));
+    let t = 0;
+    return {
+      rooms: rooms.map((r, i) => ({
+        ...(names[i] ? { id: tags[t++].id, name: names[i] } : {}),
+        inside: { x: r.x, y: r.y, width: r.width, height: r.height },
+        walls: Object.fromEntries(SIDES.map((side) => [side, [...new Set(plan.sides[i][side].map((w) => ("id" in w ? w.id : walls[w.index].id)))]])),
+      })),
+      walls: walls.map((w, i) => ({ id: w.id, a: [w.a.x, w.a.y], b: [w.b.x, w.b.y], thickness: w.thickness, outside: plan.walls[i].outside })),
+    };
+  },
+});
+
+register({
+  name: "room.check",
+  summary:
+    "Check the named rooms: two names in one space (`shared_space`: a wall is missing, or an open space has two tags) and closed rooms with no door or other way in (`no_door`, with a spot for one when the room is next to another named room). Only openings cut into a wall count; a door symbol lying on top of a wall doesn't.",
+  mutates: false,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run(s) {
+    const problems = roomProblems(s.doc, s.index.ctx);
+    return { problems, ok: !problems.length };
+  },
+});

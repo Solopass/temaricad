@@ -12,8 +12,9 @@ import { pdfBytes } from "../io/pdfWriter";
 import { displayList, forgetFileHandle, previewPdf } from "../state/fileCommands";
 import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocumentStore";
 import type { Patch } from "../state/ops";
-import { type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, sizeWarnings, store, viewportInfo } from "./common";
+import { type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, drawingWarnings, store, viewportInfo } from "./common";
 import { execute } from "../api/commands";
+import { checkDrawing } from "../api/commands/check";
 import { storeSession } from "../state/storeSession";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
@@ -124,6 +125,16 @@ function handOver(what: PendingFile["what"], path: string, a: Args): string {
   return token;
 }
 
+/** The warnings of every tool, plus the check of the drawing: a local model often can't see the picture. */
+function allWarnings(): { warnings?: string[] } {
+  const { problems, skipped } = checkDrawing(storeSession);
+  const found = problems.slice(0, 12).map((p) => p.message);
+  if (problems.length > found.length) found.push(`... and ${problems.length - found.length} more`);
+  if (skipped) found.push(skipped);
+  const all = [...(drawingWarnings().warnings ?? []), ...found];
+  return all.length ? { warnings: all } : {};
+}
+
 export const FILE_HANDLERS: Record<string, Handler> = {
   async new_drawing(a, host) {
     onlyKeys(a, ["type", "units"], "new_drawing");
@@ -173,7 +184,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     const data = utf8(serializeDocument(store().doc));
     // Marked saved only when the bridge confirms the file is on disk, and only up to
     // this undo step: edits made meanwhile stay unsaved.
-    return { saved: path, bytes: data.length, ...sizeWarnings(), __file: { base64: toBase64(data) }, __token: handOver("save", path, a) };
+    return { saved: path, bytes: data.length, ...drawingWarnings(), __file: { base64: toBase64(data) }, __token: handOver("save", path, a) };
   },
 
   /** Internal (not offered to the model): the bridge wrote, or moved away, the file. */
@@ -244,12 +255,12 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       if (a.landscape !== undefined && typeof a.landscape !== "boolean") fail("'landscape' must be true or false");
       if (a.fit !== undefined && typeof a.fit !== "boolean") fail("'fit' must be true or false");
       const fit = a.scale === undefined ? a.fit !== false : a.fit === true;
-      const r = previewPdf({ paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) }, null);
+      const r = previewPdf({ compress: true, paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) }, null);
       data = pdfBytes(r.pdf);
       extra = { pages: r.pages, scale: `1:${round(r.scale)}` };
     }
     await okToOverwrite(a, host, path);
-    return { exported: path, format, ...(layout ? { layout: layout.name } : {}), bytes: data.length, ...extra, ...sizeWarnings(), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
+    return { exported: path, format, ...(layout ? { layout: layout.name } : {}), bytes: data.length, ...extra, ...drawingWarnings(), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
   },
 
   async view_drawing(a, host) {
@@ -261,14 +272,14 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (layout) {
       const { png } = await host.renderPng(max, layout);
       const { doc } = store();
-      return { layout: layout.name, sheet: sheetInfo(doc), viewports: layout.viewports.map((v) => viewportInfo(doc, v)), __image: { base64: toBase64(png), mimeType: "image/png" } };
+      return { layout: layout.name, sheet: sheetInfo(doc), viewports: layout.viewports.map((v) => viewportInfo(doc, v)), ...drawingWarnings(), __image: { base64: toBase64(png), mimeType: "image/png" } };
     }
     const r = await host.renderPng(max);
     const b = r.bbox;
     return {
       shows: b ? { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } : "empty drawing (the sheet)",
       entities: store().doc.entities.length,
-      ...sizeWarnings(),
+      ...allWarnings(),
       __image: { base64: toBase64(r.png), mimeType: "image/png" },
     };
   },

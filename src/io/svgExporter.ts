@@ -1,4 +1,6 @@
 // True-size SVG: one paper millimetre per SVG unit, with width/height in mm.
+import type { BBox } from "../kernel/types";
+import { SvgPaints } from "./svgPaint";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import type { DisplayList, Mark } from "./plot";
 import { PEN_BY_COLOR } from "./plot";
@@ -22,6 +24,8 @@ export interface PlotStyle {
   sheet?: { w: number; h: number };
   /** CSS colour behind the drawing, or "none" for transparent. Default "#ffffff". */
   background?: string;
+  /** The picture behind the drawing, in model mm. */
+  underlay?: { href: string; box: BBox; opacity: number };
 }
 
 const esc = (s: string) => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -55,6 +59,7 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
   const Y = (y: number) => (b.maxY - y) / s + (sheet ? 0 : margin);
 
   const body: string[] = [];
+  const paints = new SvgPaints(st.monochrome);
   const clips = new Map<string, string>();
   /** A <clipPath> id for a paper-mm rectangle (y up, as the display list has it). */
   const clipId = (c: [number, number, number, number]) => {
@@ -78,7 +83,10 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
       case "fill": {
         if (!m.rings.length) return;
         const d = m.rings.map((r) => r.map((p, i) => `${i ? "L" : "M"}${f(X(p.x))} ${f(Y(p.y))}`).join("") + "Z").join("");
-        body.push(`<path d="${d}" fill="${colorFor(m.color, st)}" fill-rule="evenodd"/>`);
+        // A material over its plain colour, so no light can show through where tiles meet.
+        if (m.paint?.t !== "fade") body.push(`<path d="${d}" fill="${m.paint ? paints.plain(m.paint.color) : colorFor(m.color, st)}" fill-rule="evenodd"/>`);
+        const look = m.paint && paints.fill(m.paint, (p) => ({ x: X(p.x), y: Y(p.y) }));
+        if (look) body.push(`<path d="${d}" fill="${look}" fill-rule="evenodd"/>`);
         return;
       }
       case "dot":
@@ -98,7 +106,7 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
           const at = wf === 1 ? `x="${f(X(px))}" y="${f(Y(py))}"` : `x="0" y="0"`;
           const turn = wf === 1 ? `rotate(${f(deg)} ${f(X(px))} ${f(Y(py))})` : `translate(${f(X(px))} ${f(Y(py))}) rotate(${f(deg)}) scale(${f(wf)} 1)`;
           body.push(
-            `<text ${at} font-family="Helvetica, Arial, sans-serif" font-size="${f(m.height / s)}" text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="${turn}">${esc(line)}</text>`,
+            `<text ${at} font-family="Helvetica, Arial, sans-serif"${m.bold ? ' font-weight="bold"' : ""} font-size="${f(m.height / s)}"${/^ |  | $/.test(line) ? ' xml:space="preserve"' : ""} text-anchor="${anchor}" fill="${colorFor(m.color, st)}" transform="${turn}">${esc(line)}</text>`,
           );
         });
         if (m.clip) body.splice(start, body.length - start, `<g clip-path="url(#${clipId(m.clip)})">`, ...body.slice(start), "</g>");
@@ -106,6 +114,11 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
       }
     }
   };
+  const under = st.underlay;
+  if (under) {
+    const { minX, minY, maxX, maxY } = under.box;
+    body.push(`<image href="${esc(under.href)}" x="${f(X(minX))}" y="${f(Y(maxY))}" width="${f((maxX - minX) / s)}" height="${f((maxY - minY) / s)}" preserveAspectRatio="none" opacity="${f(under.opacity)}"/>`);
+  }
   for (const m of dl.marks) mark(m);
   if (sheet) body.push(`<rect x="0" y="0" width="${f(W)}" height="${f(H)}" fill="none" stroke="${colorFor("#000000", st)}" stroke-width="0.4"/>`);
   if (tb) {
@@ -120,8 +133,8 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
       body.push(`<text x="${f(bx(t.pos.x))}" y="${f(by(t.pos.y))}" font-family="Helvetica, Arial, sans-serif" font-size="${f(t.h)}" text-anchor="${t.align === "center" ? "middle" : "start"}" fill="${ink}">${esc(t.str)}</text>`);
     }
   }
-  const defs = clips.size
-    ? `<defs>${[...clips].map(([key, id]) => {
+  const defs = clips.size || paints.defs.length
+    ? `<defs>${paints.defs.join("")}${[...clips].map(([key, id]) => {
         const [cx, cy, cw, ch] = key.split(",").map(Number);
         return `<clipPath id="${id}"><rect x="${f(X(cx))}" y="${f(Y(cy + ch))}" width="${f(cw / s)}" height="${f(ch / s)}"/></clipPath>`;
       }).join("")}</defs>\n`
@@ -129,7 +142,7 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
   const bg = st.background === undefined ? "#ffffff" : st.background;
   const bgRect = bg !== "none" ? `<rect width="100%" height="100%" fill="${esc(bg)}"/>\n` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${f(W)}mm" height="${f(H)}mm" viewBox="0 0 ${f(W)} ${f(H)}">
+<svg xmlns="http://www.w3.org/2000/svg"${paints.defs.length ? ` xmlns:xlink="http://www.w3.org/1999/xlink"` : ""} width="${f(W)}mm" height="${f(H)}mm" viewBox="0 0 ${f(W)} ${f(H)}">
 ${defs}${bgRect}${body.join("\n")}
 </svg>
 `;

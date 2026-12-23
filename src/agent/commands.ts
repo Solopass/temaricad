@@ -1,15 +1,18 @@
 // Agent tools that run the `tcad` commands (src/api/commands) on the open drawing.
 // The adapter adds what those commands leave out: the agent's undo label, its stricter
 // limits (checked by each tool first), and one undo step for a whole call, or no change.
+import { tableOf } from "../state/tables";
 import { execute } from "../api/commands";
 import { plotExtent } from "../api/commands/files";
 import { NEVER_SAVED, UNDO_LIMIT, type SessionLike } from "../api/session";
 import { snapshotStore, storeSession } from "../state/storeSession";
+import { useToolStore } from "../state/useToolStore";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { titleBlockOf } from "../state/titleBlock";
+import { viewOf } from "../state/solidViews";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
-import { type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, sizeWarnings, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
+import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
 import { AGENT_LABEL, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
@@ -111,9 +114,59 @@ interface RoomResult {
   name: string;
   area: number | null;
   areaText: string | null;
+  inside?: [number, number];
+  overall?: [number, number];
+}
+
+/** A room as the model sees it: its size between the walls and its area. */
+const roomInfo = (r: RoomResult) => {
+  const size = r.inside ?? r.overall;
+  return {
+    id: r.id,
+    name: r.name,
+    ...(size ? { [r.inside ? "insideMm" : "overallMm"]: { width: round(size[0]), height: round(size[1]) } } : {}),
+    ...(r.area === null ? {} : { areaMm2: round(r.area), area: r.areaText }),
+  };
+};
+
+function listRooms(): RoomResult[] {
+  const r = execute(agentSession, "room.list");
+  return r.ok ? (r.data as { rooms: RoomResult[] }).rooms : [];
+}
+
+interface AddedRooms {
+  rooms: { id?: string; walls: Record<string, string[]> }[];
+  walls: { id: string; a: [number, number]; b: [number, number]; thickness: number; outside: boolean }[];
 }
 
 export const COMMAND_HANDLERS: Record<string, Handler> = {
+  add_rooms(a) {
+    onlyKeys(a, ["rooms", "thickness", "style"], "add_rooms");
+    if (!Array.isArray(a.rooms) || !a.rooms.length || a.rooms.length > 50) return fail("'rooms' must be an array of 1 to 50 rooms");
+    if (a.style !== undefined && !WALL_STYLE_IDS.includes(a.style as string)) fail(`'style' must be one of ${WALL_STYLE_IDS.join(", ")}`);
+    drawable(findLayer(store().doc, store().doc.activeLayerId) ?? fail("There is no layer to draw on."));
+    const rooms = a.rooms.map((raw, i) => {
+      const r = obj(raw, `rooms[${i}]`);
+      onlyKeys(r, ["name", "x", "y", "width", "height"], `rooms[${i}]`);
+      if (r.name !== undefined && typeof r.name !== "string") fail(`rooms[${i}]: 'name' must be text`);
+      const box = { x: numArg(r, "x", { req: true }), y: numArg(r, "y", { req: true }), width: numArg(r, "width", { req: true, pos: true }), height: numArg(r, "height", { req: true, pos: true }) };
+      const name = ((r.name as string | undefined) ?? "").trim();
+      return { ...box, ...(name ? { name } : {}) };
+    });
+    const thickness = a.thickness === undefined ? useToolStore.getState().settings.wallThickness : numArg(a, "thickness", { pos: true });
+    const made = oneStep(rooms.length === 1 ? "room" : `${rooms.length} rooms`, (run) => run("room.add", { rooms, thickness, ...(a.style === undefined ? {} : { style: a.style }) }) as AddedRooms);
+    const info = new Map(listRooms().map((r) => [r.id, roomInfo(r)]));
+    return {
+      rooms: made.rooms.map((r, i) => ({
+        ...(r.id ? info.get(r.id) : { insideMm: { width: rooms[i].width, height: rooms[i].height } }),
+        // One wall on a side is the usual case, and can go straight into wallId.
+        walls: Object.fromEntries(Object.entries(r.walls).map(([side, ids]) => [side, ids.length === 1 ? ids[0] : ids])),
+      })),
+      walls: made.walls.map((w) => ({ id: w.id, a: rp({ x: w.a[0], y: w.a[1] }), b: rp({ x: w.b[0], y: w.b[1] }), thickness: round(w.thickness), outside: w.outside })),
+      ...drawingWarnings(false),
+    };
+  },
+
   tag_rooms(a) {
     onlyKeys(a, ["rooms"], "tag_rooms");
     const rooms = asOneStep(a, "rooms", 100, "room tags", (r, run) => {
@@ -140,10 +193,8 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       return done.id;
     });
     // Read at the end: a later item may have changed an earlier one.
-    const data = execute(agentSession, "room.list");
-    const all = data.ok ? (data.data as { rooms: RoomResult[] }).rooms : [];
     const ids = new Set(rooms);
-    return { rooms: all.filter((r) => ids.has(r.id)).map((r) => ({ id: r.id, name: r.name, ...(r.area === null ? {} : { areaMm2: round(r.area), area: r.areaText }) })), ...sizeWarnings() };
+    return { rooms: listRooms().filter((r) => ids.has(r.id)).map(roomInfo), ...drawingWarnings() };
   },
 
   set_wall_style(a) {
@@ -158,6 +209,102 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     });
     const ids = new Set(changed.flat());
     return { changed: store().doc.entities.flatMap((e) => (e.kind === "wall" && ids.has(e.id) ? [{ id: e.id, thickness: round(e.thickness) }] : [])) };
+  },
+
+  arrange(a) {
+    onlyKeys(a, ["items", "direction", "gap", "inside", "margin", "alignX", "alignY"], "arrange");
+    const raw = a.items;
+    if (!Array.isArray(raw) || !raw.length || raw.length > 200) return fail("'items' must be an array of 1 to 200 ids or names");
+    const pieces = raw.map((it, i) => {
+      const refs = Array.isArray(it) ? it : [it];
+      if (!refs.length || refs.some((x) => typeof x !== "string")) fail(`items[${i}] must be an id or name, or a list of them`);
+      return { label: refs.join(" + "), ids: refs.flatMap((x) => idsFor(x as string)) };
+    });
+    // One name for several things ("slats") means those things, side by side. A 3D view is one thing.
+    const only = raw.length === 1 && typeof raw[0] === "string" ? editable(store().doc, pieces[0].ids) : [];
+    const group = only[0]?.groups?.[0];
+    const apart = only.length > 1 && !(group && only.every((e) => e.groups?.[0] === group));
+    const items = apart ? pieces[0].ids.map((id, i) => ({ label: `${pieces[0].label} ${i + 1}`, ids: [id] })) : pieces;
+    for (const it of items) editable(store().doc, it.ids);
+    for (const k of ["gap", "margin"]) if (a[k] !== undefined) numArg(a, k, { ...(k === "margin" ? { min: 0 } : {}) });
+    const done = oneStep("arrange", (run) => run("arrange", { ...a, items: items.map((it) => it.ids) })) as { changed: number; gap?: number; items: [number, number, number, number][] };
+    return { moved: done.changed, ...(done.gap === undefined ? {} : { gap: round(done.gap) }), items: done.items.map(([minX, minY, maxX, maxY], i) => ({ item: items[i].label, minX: round(minX), minY: round(minY), maxX: round(maxX), maxY: round(maxY) })) };
+  },
+
+  draw_solids(a) {
+    onlyKeys(a, ["solids", "at", "name", "view", "scale"], "draw_solids");
+    return drawnView("draw.solids", "3D view", a, { solids: a.solids });
+  },
+
+  edit_solids(a) {
+    onlyKeys(a, ["name", "change", "remove", "add", "view"], "edit_solids");
+    return editedView(a, "solids", (d) => ({ view: d.view, solids: d.solids }));
+  },
+
+  draw_wall_view(a) {
+    onlyKeys(a, ["at", "name", "from", "layers", "width", "height", "view", "scale", "notes"], "draw_wall_view");
+    const { at: _a, name: _n, scale: _s, view: _v, ...wall } = a;
+    return drawnView("draw.wall3d", "3D wall", a, wall);
+  },
+
+  edit_wall_view(a) {
+    onlyKeys(a, ["name", "change", "remove", "add", "width", "height", "view"], "edit_wall_view");
+    return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
+  },
+
+  add_table(a) {
+    onlyKeys(a, ["rows", "at", "name", "widths", "size", "lines", "title", "header"], "add_table");
+    const { doc } = store();
+    const at = pointArg(a, "at")!;
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    const k = layer.scale || 1;
+    let n = 1;
+    while (idsFor(`table-${n}`)[0] !== `table-${n}`) n++;
+    const name = nameTag(a).tags?.[0] ?? `table-${n}`;
+    const { name: _n, at: _at, size, widths, ...rest } = a;
+    // The model works in the drawing's own mm; tables are kept in paper mm.
+    const r = oneStep("table", (run) => run("draw.table", { ...rest, at, layer: layer.id, tags: [name], ...paperSizes(size, widths, k) })) as { width: number; height: number };
+    return { name, width: round(r.width), height: round(r.height), bbox: { minX: round(at.x), minY: round(at.y - r.height), maxX: round(at.x + r.width), maxY: round(at.y) } };
+  },
+
+  edit_table(a) {
+    onlyKeys(a, ["name", "set", "add", "remove", "rows", "widths", "size", "lines", "title", "header"], "edit_table");
+    if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a table");
+    const { doc } = store();
+    const hit = doc.entities.find((e) => idsFor(a.name as string).includes(e.id) && tableOf(doc, e));
+    if (!hit) return fail(`There is no table called '${a.name}'.`);
+    const k = doc.layers.find((l) => l.id === hit.layerId)?.scale || 1;
+    const { name, size, widths, ...rest } = a;
+    if (Object.keys(a).length > 1) {
+      const r = oneStep("table", (run) => run("table.edit", { ...rest, id: hit.id, ...paperSizes(size, widths, k) })) as { rows: number; width: number; height: number };
+      return { name, rows: r.rows, width: round(r.width), height: round(r.height) };
+    }
+    const r = execute(agentSession, "table.info", { id: hit.id });
+    if (!r.ok) return fail(r.error.message);
+    const { group: _g, at: _at, height, widths: w, ...info } = r.data as { group: string; at: number[]; height: number; widths?: number[] };
+    return { name, ...info, size: round(height * k), ...(w ? { widths: w.map((v) => round(v * k)) } : {}) };
+  },
+
+  add_callouts(a) {
+    onlyKeys(a, ["callouts"], "add_callouts");
+    const made = asOneStep(a, "callouts", 30, "callouts", (c, run) => {
+      onlyKeys(c, ["text", "view", "part", "tip", "at"], "callout");
+      const r = run("draw.callout", { ...c, ...(c.view === undefined ? {} : { view: viewId(c.view) }) }) as { id: string; pointsAt?: string; at: number[] };
+      return { id: r.id, ...(r.pointsAt ? { pointsAt: r.pointsAt } : {}), textAt: { x: round(r.at[0]), y: round(r.at[1]) } };
+    });
+    return { callouts: made };
+  },
+
+  add_view_dimensions(a) {
+    onlyKeys(a, ["view", "dimensions"], "add_view_dimensions");
+    const view = viewId(a.view);
+    const made = asOneStep({ dimensions: a.dimensions }, "dimensions", 30, "3D dimensions", (d, run) => {
+      onlyKeys(d, ["measure", "part", "to", "side"], "dimension");
+      const r = run("draw.dim3d", { ...d, view }) as { id: string; size: number };
+      return { id: r.id, size: round(r.size) };
+    });
+    return { dimensions: made };
   },
 
   set_sheet(a) {
@@ -236,3 +383,55 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)) };
   },
 };
+
+/** Draws a view and names all of it. */
+function drawnView(command: string, label: string, a: Args, what: Record<string, unknown>) {
+  const { doc } = store();
+  const at = pointArg(a, "at")!;
+  const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+  drawable(layer);
+  let n = 1;
+  while (idsFor(`3d-view-${n}`)[0] !== `3d-view-${n}`) n++;
+  const name = nameTag(a).tags?.[0] ?? `3d-view-${n}`;
+  const scale = a.scale === undefined ? {} : { scale: numArg(a, "scale", { pos: true }) };
+  const r = oneStep(label, (run) => run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin?: number[]; wall?: object; scale?: number };
+  const [minX, minY, maxX, maxY] = r.bbox.map(round);
+  return {
+    name,
+    shapes: r.created.length,
+    ...(r.wall ? { wall: r.wall, scale: r.scale } : {}),
+    bbox: { minX, minY, maxX, maxY },
+    ...(r.origin ? { frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) } } : {}),
+    note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.`,
+  };
+}
+
+/** Sizes of a table from drawing mm to paper mm. */
+function paperSizes(size: unknown, widths: unknown, k: number) {
+  if (size !== undefined && !(typeof size === "number" && size > 0)) fail("'size' must be a letter height in mm");
+  return { ...(size === undefined ? {} : { height: (size as number) / k }), ...(widths === undefined ? {} : { widths: Array.isArray(widths) ? widths.map((w) => (typeof w === "number" ? w / k : w)) : widths }) };
+}
+
+/** A shape of the 3D view that goes by this name. */
+function viewId(name: unknown): string {
+  if (typeof name !== "string" || !name) return fail("Give the name of a 3D view");
+  const hits = idsFor(name);
+  const { doc } = store();
+  const views = new Map(doc.entities.filter((e) => hits.includes(e.id) && viewOf(doc, e)).map((e) => [e.groups!.at(-1), e.id]));
+  if (views.size > 1) fail(`${views.size} 3D views are called '${name}'. Give one of these ids instead: ${[...views.values()].join(", ")}`);
+  return [...views.values()][0] ?? hits[0];
+}
+
+/** Changes a view that goes by a name; with only the name, tells what it is made from. */
+function editedView(a: Args, commands: "solids" | "wall3d", tell: (info: Record<string, unknown>) => Record<string, unknown>) {
+  const id = viewId(a.name);
+  const { name: _n, ...change } = a;
+  if (Object.keys(change).length) {
+    const r = oneStep("3D view", (run) => run(`${commands}.edit`, { id, ...change })) as { created: string[]; bbox: number[]; solids: number; wall?: object };
+    const [minX, minY, maxX, maxY] = r.bbox.map(round);
+    return { name: a.name, ...(r.wall ? { wall: r.wall } : { solids: r.solids }), shapes: r.created.length, bbox: { minX, minY, maxX, maxY } };
+  }
+  const r = execute(agentSession, `${commands}.info`, { id });
+  if (!r.ok) return fail(r.error.message);
+  return { name: a.name, ...tell(r.data as Record<string, unknown>) };
+}

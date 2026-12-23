@@ -15,8 +15,10 @@ import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf } from "../kernel/prims";
 import { STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textShiftFor } from "../kernel/dimensions";
 import { type DimVars, dimLookFrom, headerDimVars, overrideDimVars, styleDimVars } from "./dxfDimStyle";
-import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
+import { calloutLine } from "../kernel/callout";
+import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { outlineOf, patternById } from "../kernel/hatch";
+import { FILL_FIELDS, cleanFill, paintOf } from "../kernel/materials";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
 import { interiorPoint, pointInRing, ringArea } from "../kernel/regionOps";
@@ -135,6 +137,8 @@ function wallStyle(raw: unknown): NonNullable<Entity["style"]> | undefined {
   if (typeof r.color === "string") st.color = r.color;
   if (typeof r.dash === "string") st.dash = r.dash;
   if (typeof r.fill === "string" && patternById(r.fill)) st.fill = r.fill;
+  for (const k of FILL_FIELDS) if (r[k] !== undefined) (st as Record<string, unknown>)[k] = r[k];
+  cleanFill(st as Record<string, unknown>);
   if (typeof r.startEnding === "string" && endings.includes(r.startEnding)) st.startEnding = r.startEnding as LineEnding;
   if (typeof r.endEnding === "string" && endings.includes(r.endEnding)) st.endEnding = r.endEnding as LineEnding;
   return Object.keys(st).length ? st : undefined;
@@ -359,8 +363,10 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     const tags: string[] = [];
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
+    if (e.style?.endingSize && (e.style.startEnding || e.style.endEnding)) tags.push(`endSize=${fmt(e.style.endingSize)}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
     if (e.style?.fill && e.style.fillScale !== undefined && Number.isFinite(e.style.fillScale) && e.style.fillScale > 0 && e.style.fillScale !== 1) tags.push(`fillScale=${fmt(e.style.fillScale)}`);
+    if (e.style?.fill) for (const k of FILL_FIELDS) if (e.style[k] !== undefined) tags.push(`${k}=${Array.isArray(e.style[k]) ? (e.style[k] as number[]).map((v) => Number(v.toPrecision(12))).join(",") : e.style[k]}`);
     if (e.tags?.length) tags.push(...xChunks("tags", escText(e.tags.join(","))));
     if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${escText(e.style.color)}`);
     return tags;
@@ -376,7 +382,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     for (const end of pathEnds(e)) {
       const kind = endingKind(e, end.at);
       if (!kind) continue;
-      const shape = endingOutline(end.tip, end.dir, kind, 3.2 * k);
+      const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k);
       polyline(e, layer, shape.pts, !!shape.fill, undefined, () => {
         g(1001, "TEMARICAD");
         g(1000, "role=ending");
@@ -388,10 +394,14 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     if (!fill || !patternById(fill)) return;
     const rings = outlineOf(e, ctx);
     if (!rings?.length) return;
-    const solid = fill === "solid" || fill.startsWith("gray");
+    const pat = patternById(fill)!;
+    const solid = !!pat.solid;
+    // Other programs have no such materials, so they get the plain colour. Ours reads the material from the shape.
+    const plain = pat.painted ? paintOf(e.style, rings, e.style?.color ?? "")?.color : fill === "solid" ? e.style?.fillColor : undefined;
     g(0, "HATCH");
     g(100, "AcDbEntity");
-    common(e, layer);
+    common(plain ? { ...e, style: { ...e.style, color: plain } } : e, layer);
+    if (plain) g(420, parseInt(plain.slice(1), 16));
     g(100, "AcDbHatch");
     g(10, 0);
     g(20, 0);
@@ -475,6 +485,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       g(40, X(em * 0.72)); // DXF height is the cap height
       g(1, line.replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%")); // typed percent signs, not an underline code
       if (widthFactor !== 1) g(41, widthFactor);
+      if (e.kind === "text" && e.style?.bold) g(7, "BOLD");
       if (angle) g(50, (normAngle(angle) * 180) / Math.PI);
       if (align !== "left") {
         g(72, align === "center" ? 1 : 2);
@@ -555,6 +566,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       case "text": {
         // Symbol text renders at its placement's layer scale; the block records that scale so import can undo it.
         const s = inBlock ? blockScale : layerScale(e.layerId);
+        const arrow = calloutLine(e, s);
+        if (arrow) emit(arrow, layer);
         return text(e, layer, e.position, e.text, e.height * s, e.rotation, e.align, inBlock && s !== 1 ? [`textScale=${fmt(s)}`] : [], e.widthFactor);
       }
       case "symbol": {
@@ -573,6 +586,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
         return;
       }
       case "dimension": {
+        // Other programs would work the size out again from the slanted lines, so they get the picture.
+        if (e.slant) return picture(e, layer);
         const name = ensureDim(e);
         const geo = dimGeometry(e, layerScale(e.layerId), style, doc.units);
         g(0, "DIMENSION");
@@ -1460,13 +1475,20 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const end = t.slice(4);
       if (t.startsWith("start=") && ending(start)) st.startEnding = start;
       if (t.startsWith("end=") && ending(end)) st.endEnding = end;
+      if (t.startsWith("endSize=") && Number(t.slice(8)) > 0) st.endingSize = Number(t.slice(8));
       if (t.startsWith("fill=") && patternById(t.slice(5))) st.fill = t.slice(5);
       if (t.startsWith("fillScale=")) {
         const v = Number(t.slice(10));
         if (Number.isFinite(v) && v > 0) st.fillScale = v;
       }
       if (/^color=#[0-9a-fA-F]{6}$/.test(t)) st.color = t.slice(6);
+      const field = FILL_FIELDS.find((k) => t.startsWith(`${k}=`));
+      if (field) {
+        const v = t.slice(field.length + 1);
+        (st as Record<string, unknown>)[field] = field === "fillMap" ? v.split(",").map(Number) : field === "fillAngle" ? Number(v) : v;
+      }
     }
+    cleanFill(st as Record<string, unknown>);
     return Object.keys(st).length ? st : undefined;
   };
 
@@ -1485,6 +1507,11 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   /** Width factors of the text styles that are not 1, by upper-case name (MTEXT takes its style's). */
   const styleWidth = new Map<string, number>();
   for (const r of records(tables)) if (r.type === "STYLE" && r.str(2) && r.num(41, 1) > 0) styleWidth.set(r.str(2).toUpperCase(), r.num(41, 1));
+
+  /** Text styles with a bold font. */
+  const boldStyles = new Set<string>();
+  for (const r of records(tables)) if (r.type === "STYLE" && r.str(2) && (/bold|bd[a-z]?\.tt[fc]$/i.test(r.str(3)) || r.str(2).toUpperCase() === "BOLD")) boldStyles.add(r.str(2).toUpperCase());
+  const bolder = (rec: Rec, e: { style?: Entity["style"] }) => (boldStyles.has(rec.str(7, "STANDARD").toUpperCase()) ? { style: { ...e.style, bold: true as const } } : {});
 
   const textHeight = (rec: Rec) => {
     const h = rec.num(40, 2.5);
@@ -1719,7 +1746,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const h72 = rec.num(72);
         const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
-        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align, ...stretch(rec.num(41, 1)) });
+        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align, ...stretch(rec.num(41, 1)), ...bolder(rec, base) });
         return;
       }
       case "MTEXT": {
@@ -1748,7 +1775,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         // First baseline sits about one cap height below a top-attached insertion point.
         const step = LINE_HEIGHT * h;
         const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - (lines.length - 1) * step) / 2 : -(lines.length - 1) * step;
-        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align, ...wide });
+        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align, ...wide, ...bolder(rec, base) });
         return;
       }
       case "POINT":

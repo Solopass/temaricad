@@ -1,6 +1,7 @@
 // Minimal PDF 1.4 writer: vector pages with lines, fills and Helvetica text.
-// Everything written is 7-bit ASCII (text uses WinAnsi octal escapes), so
+// Everything written is one byte per character (text uses WinAnsi octal escapes), so
 // string length == byte length and the xref offsets are exact.
+import { zlibSync } from "fflate";
 
 export interface PdfPage {
   /** Page size in points (1/72 in). */
@@ -38,8 +39,35 @@ export function pdfString(text: string): string {
   return out + ")";
 }
 
-/** Serialise pages to a PDF file (as a binary-safe string of ASCII bytes). */
-export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string } = {}): string {
+/** A pattern pages paint with (`/Pattern cs /name scn`). */
+export interface PdfPattern {
+  name: string;
+  /** What goes inside the pattern's << >>. */
+  dict: string;
+  /** Tiling patterns only: which of `tiles` it repeats. */
+  tile?: string;
+}
+/** Shapes drawn once and shared by every pattern that repeats them. */
+export interface PdfTile {
+  name: string;
+  w: number;
+  h: number;
+  ops: string[];
+}
+
+/** A stream object, packed when that is asked for and makes it smaller. */
+function streamObject(dict: string, body: string, compress?: boolean): string {
+  if (compress && body.length > 200) {
+    const packed = zlibSync(pdfBytes(body), { level: 6 });
+    let raw = "";
+    for (let i = 0; i < packed.length; i += 8192) raw += String.fromCharCode(...packed.subarray(i, i + 8192));
+    return `<< ${dict}/Filter /FlateDecode /Length ${raw.length} >>\nstream\n${raw}\nendstream`;
+  }
+  return `<< ${dict}/Length ${body.length} >>\nstream\n${body}\nendstream`;
+}
+
+/** Serialise pages to a PDF file as a string with one character per byte. `compress` packs the drawing, to about a tenth. */
+export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string; patterns?: PdfPattern[]; tiles?: PdfTile[]; compress?: boolean } = {}): string {
   const objects: string[] = []; // 1-based object bodies
   const add = (body: string) => {
     objects.push(body);
@@ -48,17 +76,28 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
   const catalog = add(""); // placeholder, filled below
   const pagesObj = add("");
   const font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  const bold = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
   const infoObj = add(`<< /Producer ${pdfString(info.producer ?? "TemariCad")} /Title ${pdfString(info.title ?? "Drawing")} >>`);
+  const tiles = new Map(
+    (info.tiles ?? []).map((t) => {
+      return [t.name, add(streamObject(`/Type /XObject /Subtype /Form /BBox [0 0 ${n(t.w)} ${n(t.h)}] /Resources << >> `, t.ops.join("\n"), info.compress))];
+    }),
+  );
+  const patterns = (info.patterns ?? []).map((p) => {
+    const id = p.tile === undefined ? add(`<< /Type /Pattern ${p.dict} >>`) : add(`<< /Type /Pattern ${p.dict} /Resources << /XObject << /T ${tiles.get(p.tile)} 0 R >> >> /Length 5 >>\nstream\n/T Do\nendstream`);
+    return `/${p.name} ${id} 0 R`;
+  });
+  const patternRes = patterns.length ? ` /Pattern << ${patterns.join(" ")} >>` : "";
   const kids: number[] = [];
   for (const p of pages) {
-    const stream = p.ops.join("\n");
-    const content = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`));
+    const content = add(streamObject("", p.ops.join("\n"), info.compress));
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R /F2 ${bold} 0 R >>${patternRes} >> /Contents ${content} 0 R >>`));
   }
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
   objects[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;
 
-  let out = "%PDF-1.4\n";
+  // The second line tells mail programs and the like that the file is not text.
+  let out = info.compress ? "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n" : "%PDF-1.4\n";
   const offsets: number[] = [];
   objects.forEach((body, i) => {
     offsets.push(out.length);
@@ -71,5 +110,5 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
   return out;
 }
 
-/** Bytes for saving (every char is < 128). */
+/** Bytes for saving (every char is one byte). */
 export const pdfBytes = (pdf: string): Uint8Array => Uint8Array.from(pdf, (c) => c.charCodeAt(0));

@@ -1,5 +1,6 @@
 // Turn a paper-space layout into a display list in paper millimetres, one sheet.
 // Each viewport shows the model at its own scale and clips to its rectangle.
+import { movePaint } from "../kernel/materials";
 import type { Layout, PaperViewport } from "../kernel/types";
 import type { CadDocument } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
@@ -20,6 +21,12 @@ const toPaper = (vp: PaperViewport, p: Vec2): Vec2 => ({
   x: vp.x + vp.w / 2 + (p.x - vp.cx) / vp.scale,
   y: vp.y + vp.h / 2 + (p.y - vp.cy) / vp.scale,
 });
+
+/** toPaper as the last two numbers of a transform. */
+const shift = (vp: PaperViewport) => {
+  const o = toPaper(vp, { x: 0, y: 0 });
+  return { e: o.x, f: o.y };
+};
 
 function clipSegment(a: Vec2, b: Vec2, r: Rect): [Vec2, Vec2] | null {
   const dx = b.x - a.x;
@@ -122,7 +129,7 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
       }
     } else if (m.t === "fill") {
       const rings = m.rings.map((ring) => clipPolygon(ring.map((p) => toPaper(vp, p)), r)).filter((ring) => ring.length >= 3);
-      if (rings.length) out.push({ ...m, rings });
+      if (rings.length) out.push({ ...m, rings, ...(m.paint ? { paint: movePaint(m.paint, { a: 1 / vp.scale, b: 0, c: 0, d: 1 / vp.scale, ...shift(vp) }) } : {}) });
     } else if (m.t === "dot") {
       const p = toPaper(vp, m.p);
       if (inside(p)) out.push({ ...m, p });
@@ -130,7 +137,7 @@ export function viewportMarks(marks: Mark[], vp: PaperViewport): Mark[] {
       const pos = toPaper(vp, m.pos);
       const height = m.height / vp.scale;
       // Keep text whose body reaches into the viewport even when its anchor is outside; the exporters cut it to `clip`.
-      const reach = Math.max(textWidth(m.str, height) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * height) + height;
+      const reach = Math.max(textWidth(m.str, height, m.bold) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * height) + height;
       if (pos.x + reach < r.minX || pos.x - reach > r.maxX || pos.y + reach < r.minY || pos.y - reach > r.maxY) continue;
       out.push({ ...m, pos, height, clip: [vp.x, vp.y, vp.w, vp.h] });
     }

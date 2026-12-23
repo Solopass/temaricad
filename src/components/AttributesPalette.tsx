@@ -1,7 +1,9 @@
 // Attributes: pen weight, dash, colour and fill. With a selection they edit it;
 // they always set the defaults for new objects.
 import type { LineEnding, StyleRef } from "../kernel/types";
-import { PATTERNS } from "../kernel/hatch";
+import { useEffect, useRef, useState } from "react";
+import { PATTERNS, patternById } from "../kernel/hatch";
+import { FADE, materialById } from "../kernel/materials";
 import { DASH_PATTERNS } from "../canvas/render";
 import { canSelect } from "../state/selection";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -9,15 +11,33 @@ import { useToolStore } from "../state/useToolStore";
 import { COLORS, PEN_WEIGHTS, styleSelection } from "../state/attributes";
 import { Palette } from "./Palette";
 
+/** A colour box that changes the drawing once, when the picker closes, not at every shade on the way. */
+function ColorField({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
+  const [draft, setDraft] = useState(value);
+  const box = useRef<HTMLInputElement>(null);
+  const done = useRef(onChange);
+  done.current = onChange;
+  useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    // React's onChange is the browser's "input" event; the real "change" comes once, at the end.
+    const el = box.current;
+    const save = () => done.current(el!.value);
+    el?.addEventListener("change", save);
+    return () => el?.removeEventListener("change", save);
+  }, []);
+  return <input ref={box} type="color" aria-label={label} value={draft} onChange={(e) => setDraft(e.target.value)} />;
+}
+
 export function AttributesPalette({ onClose }: { onClose(): void }) {
   const settings = useToolStore((s) => s.settings);
   const set = useToolStore((s) => s.setSetting);
   // Show the first selected object's attributes when there is a selection.
   const first = useDocumentStore((s) => {
-    for (const e of s.doc.entities) if (s.selection.has(e.id) && canSelect(s.doc, e)) return JSON.stringify(e.style ?? {});
+    for (const e of s.doc.entities) if (s.selection.has(e.id) && canSelect(s.doc, e)) return JSON.stringify({ style: e.style ?? {}, text: e.kind === "text", callout: e.kind === "text" && !!e.callout });
     return null;
   });
-  const sel: StyleRef | null = first ? JSON.parse(first) : null;
+  const kinds: { style: StyleRef; text: boolean; callout: boolean } | null = first ? JSON.parse(first) : null;
+  const sel = kinds?.style ?? null;
   const pen = sel?.penWeight ?? settings.penWeight;
   const dash = sel ? (sel.dash || "solid") : settings.dash;
   const color = sel ? (sel.color ?? "") : settings.color;
@@ -76,16 +96,41 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
         </label>
         <label className="flex items-center justify-between">
           Fill
-          <select className="mac-field w-[100px]" value={fill} onChange={(e) => apply({ fill: e.target.value }, () => set("fill", e.target.value))}>
+          <select className="mac-field w-[100px]" value={fill} onChange={(e) => apply({ fill: e.target.value, fillColor: undefined, fillTo: undefined }, () => set("fill", e.target.value))}>
             <option value="">None</option>
-            {PATTERNS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
+            {[false, true].map((painted) => (
+              <optgroup key={String(painted)} label={painted ? "Materials" : "Patterns"}>
+                {PATTERNS.filter((p) => !!p.painted === painted).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>
-        {sel && fill && (
+        {sel && (fill === "solid" || patternById(fill)?.painted) && (
+          <span className="flex items-center justify-between">
+            {fill === FADE ? "From, to" : "Fill colour"}
+            <span className="flex gap-1">
+              <ColorField label="Fill colour" value={sel.fillColor ?? materialById(fill)?.color ?? (sel.color || "#808080")} onChange={(fillColor) => styleSelection({ fillColor })} />
+              {fill === FADE && <ColorField label="Fade to" value={sel.fillTo ?? "#ffffff"} onChange={(fillTo) => styleSelection({ fillTo })} />}
+            </span>
+          </span>
+        )}
+        {sel && patternById(fill)?.painted && !sel.fillMap && (
+          <label className="flex items-center justify-between">
+            Direction
+            <select className="mac-field w-[100px]" value={String(sel.fillAngle ?? 0)} onChange={(e) => styleSelection({ fillAngle: +e.target.value || undefined })}>
+              {[0, 45, 90, 135, 180, 270, ...([0, 45, 90, 135, 180, 270].includes(sel.fillAngle ?? 0) ? [] : [sel.fillAngle!])].map((a) => (
+                <option key={a} value={a}>
+                  {Math.round(a * 10) / 10}°
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {sel && fill && fill !== FADE && (
           <label className="flex items-center justify-between">
             Pattern size
             <select className="mac-field w-[100px]" value={String(fillScale)} onChange={(e) => styleSelection({ fillScale: +e.target.value === 1 ? undefined : +e.target.value })}>
@@ -117,6 +162,24 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
             ))}
           </select>
         </label>
+        {sel && (startCap || endCap || kinds?.callout) && (
+          <label className="flex items-center justify-between">
+            Arrow size
+            <select className="mac-field w-[100px]" value={String(sel.endingSize ?? 3.2)} onChange={(e) => styleSelection({ endingSize: +e.target.value === 3.2 ? undefined : +e.target.value })}>
+              {[1, 1.5, 2, 2.5, 3.2, 4, 5, 8, ...([1, 1.5, 2, 2.5, 3.2, 4, 5, 8].includes(sel.endingSize ?? 3.2) ? [] : [sel.endingSize!])].map((k) => (
+                <option key={k} value={k}>
+                  {k} mm
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {kinds?.text && (
+          <label className="flex items-center gap-1">
+            <input type="checkbox" aria-label="Bold" checked={!!sel?.bold} onChange={(e) => styleSelection({ bold: e.target.checked || undefined })} />
+            Bold text
+          </label>
+        )}
         <p className="text-[10px] leading-tight text-[#666]">Arrows sit on open lines, arcs and curves. Fills apply to closed shapes and walls.</p>
       </div>
     </Palette>

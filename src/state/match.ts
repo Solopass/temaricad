@@ -1,4 +1,5 @@
 // Eyedropper: copy chosen properties from one object onto others.
+import { FILL_KEYS } from "../kernel/materials";
 import type { Entity, StyleRef } from "../kernel/types";
 
 export interface MatchFlags {
@@ -32,11 +33,12 @@ export function applyMatch(src: Entity, target: Entity, flags: MatchFlags): Enti
   if (flags.dash) take("dash");
   if (flags.endings) {
     take("startEnding");
+    take("endingSize");
+    take("bold");
     take("endEnding");
   }
   if (flags.fill) {
-    take("fill");
-    take("fillScale");
+    for (const k of FILL_KEYS) take(k);
   }
   if (!changed) return null;
   const cleaned = Object.keys(style).length ? style : undefined;

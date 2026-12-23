@@ -257,6 +257,10 @@ Design:
 - [x] 2026-12-22: Agent Settings window and instructions first (`src/agent/instructions.ts` has the wording, `agentPlan.ts` the card's
       state): a web AI, the local model or an AI on MCP writes the steps (`send_instructions` on the bridge, `agent.instructions` in
       `tcad --live`), the user checks them, the local agent draws. An outside bridge gives up the port during the panel's runs (`yield`)
+- [x] 2026-12-23: rooms from their inside size (`add_rooms`, command `room.add`, `src/state/roomWalls.ts`): the space between two rooms
+      becomes their wall, outside walls lie outside the room, walls already there are used. Room checks (`room.check`,
+      `src/state/roomCheck.ts`): two names in one space and rooms without a door come back as warnings while the agent draws, and
+      fail the floor plan test. Room areas stop at the wall face in doorways (hatches still run to the middle of the wall)
 - Gotcha: llama.cpp keeps a tool schema's property order in its grammar, so add_shapes has one schema per kind with
   required fields right after `kind` (a test guards it)
 

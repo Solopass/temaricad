@@ -1,6 +1,7 @@
 // Owns the three viewport canvases, the camera, pointer/keyboard input and
 // the requestAnimationFrame loop. Lives outside React: stores are read
 // directly and redraws are driven by dirty flags.
+import { openTable, tableOf } from "../state/tables";
 import type { Entity, Id, PaperViewport } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
 import { entityBBox, unionBox } from "../kernel/prims";
@@ -18,6 +19,8 @@ import { canSelect } from "../state/selection";
 import { isRoomTag, roomLabel } from "../state/roomTags";
 import { expandSelection } from "../state/groups";
 import { editDimensionText } from "../state/dimEdit";
+import { viewOf } from "../state/solidViews";
+import { openSolidView } from "../state/solidViewEdit";
 import { enterSymbolEdit } from "../state/symbolEdit";
 import { useToolStore } from "../state/useToolStore";
 import { useCursorStore } from "../state/useCursorStore";
@@ -32,6 +35,7 @@ import {
   drawGrid,
   drawPaperSpace,
   drawTitleBlock,
+  drawUnderlay,
   drawGuides,
   drawHandles,
   drawSnapBadge,
@@ -657,6 +661,10 @@ export class ViewportController {
     if (this.tool instanceof SelectTool && !this.tool.busy()) {
       const ds = useDocumentStore.getState();
       const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom(), this.pickable())[0]?.entity;
+      if (hit && ds.selection.has(hit.id) && tableOf(ds.doc, hit)) {
+        openTable();
+        return;
+      }
       if (hit?.kind === "text") {
         // A room tag's text is generated (name + area): edit the name and let the label follow.
         const seq = ds.loadSeq;
@@ -684,6 +692,11 @@ export class ViewportController {
       if (hit?.kind === "symbol" && !ds.doc.entities.some((e) => e.bufferInst === hit.id)) {
         ds.setSelection([hit.id]);
         enterSymbolEdit();
+        return;
+      }
+      // The first click of the two has selected the whole view.
+      if (hit && ds.selection.has(hit.id) && viewOf(ds.doc, hit)) {
+        openSolidView();
         return;
       }
     }
@@ -874,6 +887,7 @@ export class ViewportController {
       if (layout) drawPaperSpace(ctx, this.cam, ds.doc, layout, entities, this.drawContext());
       else {
         const visible = new Set(ds.index.spatial.search(viewBox(this.cam)));
+        drawUnderlay(ctx, this.cam, ds.doc, () => (this.dirty.static = true));
         drawEntities(ctx, entities.filter((e) => visible.has(e.id)), this.drawContext());
         drawTitleBlock(ctx, this.cam, ds.doc);
       }

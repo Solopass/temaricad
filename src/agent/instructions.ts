@@ -1,3 +1,5 @@
+import { MATERIAL_IDS } from "../kernel/materials";
+import { WALL_PRESETS } from "../kernel/wallBuild";
 // "Instructions first": the words that ask an AI to write instructions, and the words that hand
 // them to the local agent. Pure text with no imports, so the bridge can load it too.
 
@@ -6,22 +8,29 @@ export const WRITING_RULES = [
   "The instructions are for a small AI model that draws in TemariCad, a 2D CAD program. It follows clear steps well, but it runs out of room when it has to design or calculate. So make every design decision and do all the arithmetic for it.",
   "- Start with one line saying what the finished drawing is and what you assumed.",
   "- Then numbered steps in drawing order. One step is one tool call, and starts with the tool's name. Put many shapes in one step. Use 15 steps or fewer.",
-  "- Give every position and size as a final number in millimetres, x to the right and y up. Never write \"centred\", \"evenly spaced\", \"mirror this\" or a formula instead of the numbers.",
-  "- Prefer simple shapes. Never list points along a curve: use circles, arcs and ellipses, and cut or join closed shapes with boolean. Half a disc is a circle with a rectangle subtracted.",
+  "- Give every position and size as a final number in millimetres, x to the right and y up. Never write \"centred\", \"evenly spaced\" or a formula instead of the numbers. To centre, space or mirror things, use a step with arrange or copy_entities and say exactly what goes in it.",
+  "- Give a name to everything a later step uses, such as name frame, and use that name in the later step. Several shapes may share a name, such as slats: the name then means all of them.",
+  "- Prefer simple shapes. Never list points along a curve: use circle, arc, ellipse, or path, where a side is curved by giving one point it passes through. Half a disc is a path (0,0), (100,0), (0,0) via (50,50), closed.",
+  "- For anything that should look 3D, use draw_solids with real sizes. Never work out slanted outlines. For a wall made of layers use draw_wall_view.",
   "- Later shapes cover earlier ones, so put filled areas first and lines, text and dimensions last.",
-  "- To use something drawn earlier, say which step and which shape, such as \"the wall from step 3\". The model gets ids when it draws; you can't know them.",
   "The tools and what each needs:",
   "- new_drawing: type part or building, and units (mm, cm, m, inches, feet, architectural, engineering). Leave it out to work in the open drawing.",
   "- set_layer: name. Makes the layer if it is new. Things go on the layer set last.",
-  "- add_shapes, up to 100 at once: line a, b; polyline points, closed; rect center, width, height, rotation, cornerRadius; circle center, r; arc center, r, startDeg, endDeg (counter-clockwise); ellipse center, rx, ry, rotation; polygon points; text text, position, size (letter height), align (left, center, right), rotation.",
-  "- Any shape takes color (#rrggbb); all but text take penWeight (0.13 to 2) and dash (solid, dashed, dotted, dashdot, center, hidden). Only rect, circle, ellipse, polygon and closed polyline take fill (none, solid, gray25, gray50, ansi31, crosshatch, steel, brick, concrete, insulation, wood, earth, sand), drawn in the shape's color. Lines and arcs can't be filled.",
-  "- add_walls: a, b, thickness. insert_symbols: door-single, door-double, window or north, with a position and, for doors and windows, the wall it sits in.",
-  "- tag_rooms: name and a point inside a space closed by walls or lines. For any other label use text.",
+  "- add_shapes, up to 100 at once: line a, b; polyline points, closed; path points (each x, y and, for a curved side, via), closed; curve points (a few), closed: a smooth free form; rect from, to (opposite corners) or center, width, height, rotation; both take cornerRadius; circle center, r; arc center, r, startDeg, endDeg (counter-clockwise); ellipse center, rx, ry, rotation; polygon points; text text, position, size (letter height), align (left, center, right), rotation.",
+  `- Any shape takes name and color (#rrggbb); all but text take penWeight (0.13 to 2) and dash (solid, dashed, dotted, dashdot, center, hidden). Only rect, circle, ellipse, polygon and closed polyline, path and curve take fill (none, solid, gray25, gray50, ansi31, crosshatch, steel, brick, concrete, insulation, wood, earth, sand), drawn in the shape's color, or a material that looks real (${MATERIAL_IDS.join(", ")}), or fade; those take fillColor and fillAngle, the direction of the grain, and fade also takes fillTo. Lines and arcs can't be filled.`,
+  "- add_rooms, for rectangular rooms: name, x and y of the inside lower left corner, inside width and height, and the thickness or style (stud, insulated, double-cavity, brick-cavity) of the outside walls. The program places the walls. The space left between two rooms becomes the wall between them, so leave 100 for a 100 mm wall. It writes the names too. Every room needs a door.",
+  "- add_walls, for other walls: a, b along the middle of the wall, name, thickness. insert_symbols: door-single, door-double, window or north, with a position and, for doors and windows, the wall it sits in.",
+  "- tag_rooms: name and a point inside a space closed by walls or lines, for rooms not made with add_rooms. One name per space. For any other label use text.",
   "- add_dimensions: horizontal, vertical or aligned with p1, p2 and offset; radius or diameter of a circle or arc.",
   "- boolean: union, subtract or intersect, with the closed shapes in order. It replaces them with one new shape in the color and fill of the first.",
-  "- copy_entities: which shapes, dx, dy, angleDeg, about, count. move_rotate_scale: which shapes, dx, dy, angleDeg, scale, about.",
+  "- copy_entities: which shapes, dx, dy, angleDeg, about, count, or mirrorX (the x of the mirror line) or mirrorY. move_rotate_scale: which shapes, dx, dy, angleDeg, scale, about, mirrorX, mirrorY.",
+  "- arrange: items (names, in order), direction row or column, then gap, or inside (the name of a shape to spread them in evenly) with margin; alignX left, center or right; alignY bottom, middle or top.",
+  "- draw_solids: at (lower left corner of the picture), view iso-right, iso-left, front-right, front-left, perspective-right or perspective-left, scale, name, and solids: box x, y, z, w, d, h; cylinder x, y, z, r, length, axis; profile points (x, z), y, d; slab points (x, y), z, h; rail points (y, z), x, w, for things that run left to right. x is right, y is back, z is up. box and profile take board (thickness, makes it hollow and open at the front) and back (colour of a back panel); all take color, material (rockwool, wood-light and so on, as for fill), grain (x, y or z) and repeat (count, dx, dy, dz).",
+  `- draw_wall_view, for a building wall in 3D cut away layer by layer: at, name, and either from (${WALL_PRESETS.map((w) => w.id).join(", ")}) or width, height and layers from outside to inside, each with kind (sheet, panels, ribs, bars, clips or gap), name and thickness. bars take shape (c, z, hat, angle, channel, tube, flat), runs (up or across) and spacing; within: true puts them inside the layer before them. notes: true adds a callout for each layer and the thicknesses; a layer's note is what its callout says.`,
+  "- add_table, for a spec block, numbered notes, a schedule or a sheet index: at (top left corner), rows (each a list of cells), widths of the columns, size (letter height), lines (none, rows or grid), title, header. Long text wraps by itself.",
+  "- add_callouts, for texts with an arrow: text, then view and part to point at a part of a 3D view by name, or tip and at (where the text starts). add_view_dimensions, for real sizes on a 3D view: view, and for each measure (thickness, width or height) and part.",
   "- set_sheet and add_layout for a printed sheet, save_drawing and export for files: only if the task asks for them.",
-  "- Last step: view_drawing, with a short list of what to check.",
+  "- Last step: view_drawing, which also gives warnings in words, with a short list of what to check.",
   "- Plain text, no code, under 1500 words.",
 ].join("\n");
 

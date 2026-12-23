@@ -6,6 +6,7 @@ import { DEFAULT_SHEET, DOCUMENT_VERSION, type CadDocument, type Entity, type Id
 import { EntityIndex } from "../kernel/spatialIndex";
 import { normalizeSheet } from "../state/sheetModel";
 import { type Patch, applyOps, invert, syncContext } from "../state/ops";
+import { viewNoteOps } from "../state/viewNotes";
 import { withDependents } from "../state/dependents";
 import { roomTagOps } from "../state/roomTags";
 import { editingSymbol, emptiesEditBuffer, nestsSymbol, symbolEditOp } from "../state/symbolEditOps";
@@ -114,6 +115,12 @@ export function commitPatch(s: SessionState, p: Patch): Changes {
   if (tagOps.length) {
     next = applyOps(next, s.index, tagOps);
     recorded = [...recorded, ...tagOps];
+  }
+  // Callouts and dimensions of 3D views follow them.
+  const noteOps = viewNoteOps(next, recorded);
+  if (noteOps.length) {
+    next = applyOps(next, s.index, noteOps);
+    recorded = [...recorded, ...noteOps];
   }
   const full2 = [...s.undoStack, { label: p.label, ops: recorded }];
   const undoStack = full2.slice(-UNDO_LIMIT);

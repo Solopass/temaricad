@@ -1,6 +1,7 @@
 // Trim, split, extend, offset, fillet, chamfer. Pure: each returns an
 // EditResult describing what to replace, remove and add (or null when the
 // edit does not apply), and the tools turn that into one undoable patch.
+import { FILL_KEYS } from "./materials";
 import type { ArcEntity, Entity, Id, LineEntity } from "./types";
 import { type ArcPrim, type Prim, type PrimContext, type SegPrim, primContains, primDeriv, primPoint, isFullEllipse, primsOf, splinePrim } from "./prims";
 import { simplifyPolyline } from "./simplify";
@@ -60,7 +61,8 @@ const none = (): EditResult => ({ replace: [], remove: [], add: [] });
 const base = (e: Entity) => ({ layerId: e.layerId, style: e.style, groups: e.groups, locked: e.locked, tags: e.tags });
 /** For a new connecting piece (fillet arc, chamfer line): an open stroke, so no fill, and like an offset copy it joins no group and takes no lock. */
 const piece = (e: Entity) => {
-  const { fill: _f, fillScale: _fs, ...style } = e.style ?? {};
+  const style: Record<string, unknown> = { ...e.style };
+  for (const k of FILL_KEYS) delete style[k];
   return { layerId: e.layerId, ...(Object.keys(style).length ? { style } : {}), ...(e.tags?.length ? { tags: e.tags } : {}) };
 };
 

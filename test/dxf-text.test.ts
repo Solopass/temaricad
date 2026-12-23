@@ -1,4 +1,5 @@
 // DXF text: paragraph width, underline codes, letter stretch, and characters outside ASCII.
+import { pdfText } from "./pdf";
 import { describe, expect, test } from "bun:test";
 import { execute } from "../src/api/commands";
 import { Session, newDocument } from "../src/api/session";
@@ -90,7 +91,7 @@ describe("stretched text", () => {
       return r.data as { content?: string; svg?: string; base64?: string };
     };
     expect(JSON.stringify(data("export.svg"))).toContain("scale(2 1)");
-    const pdf = Buffer.from(data("export.pdf").base64!, "base64").toString("latin1");
+    const pdf = pdfText(atob(data("export.pdf").base64!));
     const tm = /Tf ([\d.]+) 0 0 ([\d.]+) [\d.]+ [\d.]+ Tm 0 0 Td \(WIDE\)/.exec(pdf);
     expect([tm?.[1], tm?.[2]].map(Number)).toEqual([2, 1]);
   });

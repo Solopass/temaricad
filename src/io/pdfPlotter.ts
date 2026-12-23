@@ -1,8 +1,12 @@
 // Vector PDF plot: the display list on sheets of paper at a plot scale, tiled
 // across several pages when the drawing is bigger than one sheet.
+import { type Paint, grayOf, tint } from "../kernel/materials";
+import { asTransform, multiply } from "../kernel/transform";
+import type { Vec2 } from "../kernel/vec";
+import { MIN_TILE, digits, tileSize } from "./svgPaint";
 import type { BBox } from "../kernel/types";
 import type { DisplayList, Mark, PaperSize } from "./plot";
-import { type PdfPage, buildPdf, n, pdfString } from "./pdfWriter";
+import { type PdfPage, type PdfPattern, type PdfTile, buildPdf, n, pdfString } from "./pdfWriter";
 import { type PlotStyle, colorFor, penFor } from "./svgExporter";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import type { TitleMark } from "../state/titleBlock";
@@ -12,6 +16,8 @@ const PT = 72 / 25.4; // points per mm
 export const MAX_SHEETS = 100;
 
 export interface PdfOptions extends PlotStyle {
+  /** Pack the drawing (what every saved PDF gets); left out, the file stays readable text. */
+  compress?: boolean;
   paper: PaperSize;
   landscape: boolean;
   /** Fit the drawing on one sheet (overrides `scale`). */
@@ -66,6 +72,51 @@ function rgb(hex: string): [number, number, number] {
   return v.map((x) => (Number.isFinite(x) ? x / 255 : 0)) as [number, number, number];
 }
 
+/** Materials and fades as PDF patterns. The shapes of a material are stored once per colour. */
+class PdfPaints {
+  private readonly patterns = new Map<string, PdfPattern>();
+  private readonly tiles = new Map<string, PdfTile>();
+  constructor(private readonly gray = false) {}
+
+  plain(color: string): string {
+    return this.gray ? grayOf(color) : color;
+  }
+
+  resources(): { patterns: PdfPattern[]; tiles: PdfTile[] } {
+    return { patterns: [...this.patterns.values()], tiles: [...this.tiles.values()] };
+  }
+
+  private add(dict: string, tile?: string): string {
+    const key = `${tile}|${dict}`;
+    let p = this.patterns.get(key);
+    if (!p) this.patterns.set(key, (p = { name: `P${this.patterns.size}`, dict, ...(tile ? { tile } : {}) }));
+    return p.name;
+  }
+
+  /** The pattern to paint with, or null when the plain colour is enough. `to` maps drawing points to page points. */
+  name(p: Paint, to: (p: Vec2) => Vec2): string | null {
+    const parts = (c: string) => rgb(this.plain(c)).map(n).join(" ");
+    if (p.t === "fade") {
+      const [a, b] = [to(p.from), to(p.to)];
+      const [c0, c1] = p.colors.map(parts);
+      return this.add(`/PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [${n(a.x)} ${n(a.y)} ${n(b.x)} ${n(b.y)}] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [${c0}] /C1 [${c1}] /N 1 >> >>`);
+    }
+    const T = multiply(asTransform(to), p.map);
+    if (tileSize(p, T) < MIN_TILE * PT) return null;
+    const m = p.material;
+    const tile = `${m.id}${p.color}`;
+    if (!this.tiles.has(tile)) {
+      const ops = m.shapes().map((s) => {
+        const path = s.pts.map((q, i) => `${q.x.toFixed(1)} ${q.y.toFixed(1)} ${i ? "l" : "m"}`).join(" ");
+        const c = parts(tint(p.color, s.shade));
+        return s.width ? `${c} RG ${n(s.width)} w ${path} S` : `${c} rg ${path} h f`;
+      });
+      this.tiles.set(tile, { name: tile, w: m.w, h: m.h, ops });
+    }
+    return this.add(`/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 ${m.w} ${m.h}] /XStep ${m.w} /YStep ${m.h} /Matrix [${[T.a, T.b, T.c, T.d, T.e, T.f].map(digits).join(" ")}]`, tile);
+  }
+}
+
 /** A mark's extent in model mm (text approximated by its width/height). */
 function markBox(m: Mark): BBox {
   const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -79,7 +130,7 @@ function markBox(m: Mark): BBox {
   else if (m.t === "fill") for (const r of m.rings) for (const p of r) grow(p.x, p.y);
   else if (m.t === "dot") grow(m.p.x, m.p.y);
   else {
-    const w = Math.max(textWidth(m.str, m.height) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * m.height) + m.height;
+    const w = Math.max(textWidth(m.str, m.height, m.bold) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * m.height) + m.height;
     grow(m.pos.x - w, m.pos.y - w);
     grow(m.pos.x + w, m.pos.y + w);
   }
@@ -97,6 +148,7 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
   const boxes = dl.marks.map(markBox);
 
   const pages: PdfPage[] = [];
+  const paints = new PdfPaints(o.monochrome);
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < cols; c++) {
       // Paper coordinates of this tile's lower-left corner (paper y up, from the drawing's bottom).
@@ -114,7 +166,7 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
       dl.marks.forEach((m, i) => {
         const mb = boxes[i];
         if (total > 1 && (mb.maxX < tile.minX || mb.minX > tile.maxX || mb.maxY < tile.minY || mb.minY > tile.maxY)) return;
-        ops.push(...markOps(m, X, Y, scale, o));
+        ops.push(...markOps(m, X, Y, scale, o, paints));
       });
       ops.push("Q");
       if (total > 1 || o.title) {
@@ -122,9 +174,9 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
         ops.push("0 g", `BT /F1 7 Tf ${n(margin * PT)} ${n(margin * PT)} Td ${pdfString(label)} Tj ET`);
       }
       if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, sheetW));
-      pages.push({ width: sheetW * PT, height: sheetH * PT, ops });
+      pages.push({ width: sheetW * PT, height: sheetH * PT, ops: withoutRepeats(ops) });
     }
-  return { pdf: buildPdf(pages, { title: o.title }), pages: total, scale };
+  return { pdf: buildPdf(pages, { title: o.title, compress: o.compress, ...paints.resources() }), pages: total, scale };
 }
 
 /**
@@ -135,11 +187,12 @@ export function plotPaper(dl: DisplayList, paper: { w: number; h: number }, o: P
   const X = (x: number) => x * PT;
   const Y = (y: number) => y * PT;
   const ops = ["q", "1 J 1 j"];
-  for (const m of dl.marks) ops.push(...markOps(m, X, Y, 1, o));
+  const paints = new PdfPaints(o.monochrome);
+  for (const m of dl.marks) ops.push(...markOps(m, X, Y, 1, o, paints));
   ops.push("Q");
   ops.push(`${n(0.4 * PT)} w 0 G 0 0 ${n(paper.w * PT)} ${n(paper.h * PT)} re S`);
   if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, paper.w));
-  return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops }], { title: o.title }), pages: 1, scale: 1 };
+  return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops: withoutRepeats(ops) }], { title: o.title, compress: o.compress, ...paints.resources() }), pages: 1, scale: 1 };
 }
 
 /** Title block in the lower-right of the paper, in the same arrangement as the sheet. */
@@ -160,7 +213,22 @@ function titleBlockOps(block: TitleMark, sheetW: number): string[] {
   return ops;
 }
 
-function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, scale: number, o: PdfOptions): string[] {
+/** Places of dots, to 0.004 mm. */
+const dot = (v: number) => n(Math.round(v * 100) / 100);
+
+/** Leaves out colours and pens that are already set: a dotted area has thousands in one colour. */
+function withoutRepeats(ops: string[]): string[] {
+  let fill = "";
+  let pen = "";
+  return ops.filter((op) => {
+    if (op === "q" || op === "Q" || op.endsWith(" scn") || / [gGw]$/.test(op)) fill = pen = "";
+    else if (op.endsWith(" rg")) return op !== fill && !!(fill = op);
+    else if (op.endsWith(" d")) return op !== pen && !!(pen = op);
+    return true;
+  });
+}
+
+function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, scale: number, o: PdfOptions, paints: PdfPaints): string[] {
   switch (m.t) {
     case "stroke": {
       if (m.pts.length < 2) return [];
@@ -170,14 +238,16 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
       return [`${n(r)} ${n(g)} ${n(bl)} RG ${n(penFor(m, o) * PT)} w ${dash}`, `${path}${m.closed ? " h" : ""} S`];
     }
     case "fill": {
-      const [r, g, bl] = rgb(colorFor(m.color, o));
+      const [r, g, bl] = rgb(m.paint ? paints.plain(m.color) : colorFor(m.color, o));
       const path = m.rings.map((ring) => ring.map((p, i) => `${n(X(p.x))} ${n(Y(p.y))} ${i ? "l" : "m"}`).join(" ") + " h").join(" ");
-      return [`${n(r)} ${n(g)} ${n(bl)} rg`, `${path} f*`];
+      const look = m.paint && paints.name(m.paint, (p) => ({ x: X(p.x), y: Y(p.y) }));
+      // A material goes over its plain colour, so nothing shows through where tiles meet.
+      return [...(look && m.paint?.t === "fade" ? [] : [`${n(r)} ${n(g)} ${n(bl)} rg`, `${path} f*`]), ...(look ? [`/Pattern cs /${look} scn`, `${path} f*`] : [])];
     }
     case "dot": {
       const [r, g, bl] = rgb(colorFor(m.color, o));
       const d = m.r * 2 * PT;
-      return [`${n(r)} ${n(g)} ${n(bl)} rg`, `${n(X(m.p.x) - d / 2)} ${n(Y(m.p.y) - d / 2)} ${n(d)} ${n(d)} re f`];
+      return [`${n(r)} ${n(g)} ${n(bl)} rg`, `${dot(X(m.p.x) - d / 2)} ${dot(Y(m.p.y) - d / 2)} ${dot(d)} ${dot(d)} re f`];
     }
     case "text": {
       const size = (m.height / scale) * PT;
@@ -189,11 +259,11 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
       const wf = m.widthFactor ?? 1; // stretches the text matrix's x axis, and the alignment shift with it
       const ops = m.clip ? ["q", `${n(X(m.clip[0]))} ${n(Y(m.clip[1]))} ${n(X(m.clip[0] + m.clip[2]) - X(m.clip[0]))} ${n(Y(m.clip[1] + m.clip[3]) - Y(m.clip[1]))} re W n`, `${n(r)} ${n(g)} ${n(bl)} rg`] : [`${n(r)} ${n(g)} ${n(bl)} rg`];
       textLines(m.str).forEach((line, i) => {
-        const w = textWidth(line, size);
+        const w = textWidth(line, size, m.bold);
         const shift = m.align === "left" ? 0 : m.align === "center" ? -w / 2 : -w;
         const px = m.pos.x + s * step * i;
         const py = m.pos.y - c * step * i;
-        ops.push(`BT /F1 ${n(size)} Tf ${n(c * wf)} ${n(s * wf)} ${n(-s)} ${n(c)} ${n(X(px))} ${n(Y(py))} Tm ${n(shift)} 0 Td ${pdfString(line)} Tj ET`);
+        ops.push(`BT /${m.bold ? "F2" : "F1"} ${n(size)} Tf ${n(c * wf)} ${n(s * wf)} ${n(-s)} ${n(c)} ${n(X(px))} ${n(Y(py))} Tm ${n(shift)} 0 Td ${pdfString(line)} Tj ET`);
       });
       if (m.clip) ops.push("Q");
       return ops;

@@ -1,4 +1,6 @@
 // Pure entity transforms used by editing tools and the Arrange menu.
+import { mapCallout } from "./callout";
+import { moveFill } from "./materials";
 import type { Entity } from "./types";
 import { type Transform2D, apply, applyDir, multiply, rotation, scaling, translation } from "./transform";
 import { type Vec2, add, angleOf, normAngle, normalize } from "./vec";
@@ -7,6 +9,11 @@ const mv = (p: Vec2, d: Vec2) => add(p, d);
 
 /** Copy of `e` moved by `d` (same id). */
 export function translateEntity(e: Entity, d: Vec2): Entity {
+  const out = shifted(e, d);
+  return out.style?.fillMap ? ({ ...out, style: moveFill(out.style, translation(d.x, d.y)) } as Entity) : out;
+}
+
+function shifted(e: Entity, d: Vec2): Entity {
   switch (e.kind) {
     case "line":
     case "doubleLine":
@@ -25,11 +32,11 @@ export function translateEntity(e: Entity, d: Vec2): Entity {
     case "guide":
       return { ...e, point: mv(e.point, d) };
     case "dimension":
-      return { ...e, points: e.points.map((p) => mv(p, d)), linePoint: mv(e.linePoint, d) };
+      return { ...e, points: e.points.map((p) => mv(p, d)), linePoint: mv(e.linePoint, d), ...(e.slant ? { slant: [mv(e.slant[0], d), mv(e.slant[1], d)] } : {}) };
     case "symbol":
       return { ...e, position: mv(e.position, d) };
     case "text":
-      return { ...e, position: mv(e.position, d), ...(e.room ? { room: { ...e.room, seed: mv(e.room.seed, d) } } : {}) };
+      return { ...e, position: mv(e.position, d), ...(e.room ? { room: { ...e.room, seed: mv(e.room.seed, d) } } : {}), ...mapCallout(e, (p) => mv(p, d)) };
   }
 }
 
@@ -51,6 +58,12 @@ const mapAngle = (T: Transform2D, ang: number) => angleOf(applyDir(T, { x: Math.
  * translation). Same id. Mirroring keeps arcs CCW by swapping their ends.
  */
 export function transformEntity(e: Entity, T: Transform2D): Entity {
+  const out = moved(e, T);
+  const style = out.style?.fill ? moveFill(out.style, T) : out.style;
+  return style === out.style ? out : ({ ...out, style } as Entity);
+}
+
+function moved(e: Entity, T: Transform2D): Entity {
   const { s, mirror } = similarityOf(T);
   const m = (p: Vec2) => apply(T, p);
   switch (e.kind) {
@@ -113,13 +126,13 @@ export function transformEntity(e: Entity, T: Transform2D): Entity {
     case "guide":
       return { ...e, point: m(e.point), dir: normalize(applyDir(T, e.dir)) };
     case "dimension":
-      return { ...e, points: e.points.map(m), linePoint: m(e.linePoint), ...(e.textShift ? { textShift: applyDir(T, e.textShift) } : {}) };
+      return { ...e, points: e.points.map(m), linePoint: m(e.linePoint), ...(e.slant ? { slant: [m(e.slant[0]), m(e.slant[1])] } : {}), ...(e.textShift ? { textShift: applyDir(T, e.textShift) } : {}) };
     case "text": {
       // Text stays readable under a mirror: only its anchor and baseline direction move,
       // and it is turned the right way up (swapping left/right so it covers the same span).
       const r = normAngle(mapAngle(T, e.rotation));
       const up = mirror ? uprightText(r, e.align) : { rotation: r, align: e.align };
-      return { ...e, position: m(e.position), rotation: up.rotation, align: up.align, height: e.height * s, ...(e.room ? { room: { ...e.room, seed: m(e.room.seed) } } : {}) };
+      return { ...e, position: m(e.position), rotation: up.rotation, align: up.align, height: e.height * s, ...(e.room ? { room: { ...e.room, seed: m(e.room.seed) } } : {}), ...mapCallout(e, m) };
     }
     case "symbol":
       return {

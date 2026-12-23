@@ -1,7 +1,10 @@
 // Agent Bridge tool definitions: names, descriptions and JSON schemas.
 // Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
+import { FADE, MATERIAL_IDS } from "../kernel/materials";
+import { BAR_SHAPES, PART_KINDS, WALL_PRESETS } from "../kernel/wallBuild";
 import { WRITING_RULES } from "./instructions";
+import { VIEW_NAMES } from "../kernel/solidViews";
 
 export interface AgentToolDef {
   name: string;
@@ -21,23 +24,31 @@ export interface AgentToolDef {
 
 const num = { type: "number" };
 const point = { type: "object", properties: { x: num, y: num }, required: ["x", "y"], additionalProperties: false };
-const ids = { type: "array", items: { type: "string" }, description: "Entity ids from list_entities or add_shapes." };
-const id = { type: "string", description: "Entity id." };
+const ids = { type: "array", items: { type: "string" }, description: "Ids or names." };
+const id = { type: "string", description: "Id or name." };
+const nameArg = { type: "string", minLength: 1 };
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required, additionalProperties: false });
 const trimMode = { type: "string", enum: ["both", "first", "none"], description: "Which objects get trimmed to the new corner (default both)." };
 const relPath = (ext: string) => ({ type: "string", description: `File name or sub-path inside the agent folder, e.g. "plate${ext}".` });
 
 export const DASHES = ["solid", "dashed", "dotted", "dashdot", "center", "hidden"];
-export const FILLS = ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand"];
+export const FILLS = ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand", ...MATERIAL_IDS, FADE];
 export const UNIT_NAMES = ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"];
 /** Built-in wall styles (src/kernel/wallStyles.ts; a test keeps the two in step). */
 export const WALL_STYLE_IDS = ["stud", "insulated", "double-cavity", "brick-cavity"];
+/** Entity kinds a drawing can hold (a test keeps them in step with src/kernel/types.ts). */
+export const ENTITY_KINDS = ["line", "polyline", "rect", "circle", "arc", "ellipse", "polygon", "spline", "text", "dimension", "wall", "doubleLine", "symbol", "guide"];
 const positive = { type: "number", exclusiveMinimum: 0 };
 const PEN: [string, unknown][] = [["color", { type: "string", description: "#rrggbb" }], ["penWeight", { type: "number", minimum: 0.13, maximum: 2 }], ["dash", { type: "string", enum: DASHES }]];
 // Models write fill, then its colour. A field can only follow ones listed before it (see add_shapes), so fill goes first.
-const FILL: [string, unknown][] = [["fill", { type: "string", enum: FILLS }]];
+const FILL: [string, unknown][] = [
+  ["fill", { type: "string", enum: FILLS }],
+  ["fillColor", { type: "string", description: "#rrggbb of a solid fill, a material or the start of a fade" }],
+  ["fillTo", { type: "string", description: "#rrggbb a fade ends in" }],
+  ["fillAngle", { type: "number", description: "direction of the grain or the fade (degrees)" }],
+];
 
-const PAPERS = ["letter", "legal", "tabloid", "ansiC", "ansiD", "a4", "a3", "a2", "a1"];
+const PAPERS = ["letter", "legal", "tabloid", "ansiC", "ansiD", "archA", "archB", "archC", "archD", "archE1", "archE", "a4", "a3", "a2", "a1"];
 const layoutRef = { type: "string", description: "Layout name or id (see get_drawing_info)." };
 const VIEW = {
   x: { type: "number", description: "Left edge on the sheet, paper mm." },
@@ -65,21 +76,68 @@ function shape(kind: string, required: [string, unknown][], optional: [string, u
   };
 }
 const mm = (d: string) => ({ type: "number", description: `${d} (mm)` });
+/** A corner whose side from the point before may be curved. */
+const corner = (up: "y" | "z") => obj({ x: num, [up]: num, via: obj({ x: num, [up]: num }, ["x", up]) }, ["x", up]);
+const corners = (up: "y" | "z", minItems: number) => ({ type: "array", items: corner(up), minItems, maxItems: 200 });
+const NAME: [string, unknown] = ["name", nameArg];
 const deg = (d: string) => ({ type: "number", description: `${d} (degrees, CCW)` });
 const SHAPE_SCHEMAS = [
-  shape("line", [["a", point], ["b", point]], PEN),
-  shape("polyline", [["points", { type: "array", items: point, minItems: 2 }]], [["closed", { type: "boolean" }], ...FILL, ...PEN]),
-  shape("rect", [["center", point], ["width", mm("width")], ["height", mm("height")]], [["cornerRadius", mm("corner radius")], ["rotation", deg("rotation")], ...FILL, ...PEN]),
-  shape("circle", [["center", point], ["r", mm("radius")]], [...FILL, ...PEN]),
-  shape("arc", [["center", point], ["r", mm("radius")], ["startDeg", deg("start angle")], ["endDeg", deg("end angle")]], PEN),
-  shape("ellipse", [["center", point], ["rx", mm("x radius")], ["ry", mm("y radius")]], [["rotation", deg("rotation")], ...FILL, ...PEN]),
-  shape("polygon", [["points", { type: "array", items: point, minItems: 3 }]], [...FILL, ...PEN]),
+  shape("line", [["a", point], ["b", point]], [NAME, ...PEN]),
+  shape("polyline", [["points", { type: "array", items: point, minItems: 2 }]], [NAME, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
+  shape("path", [["points", corners("y", 2)]], [NAME, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
+  shape("curve", [["points", { type: "array", items: point, minItems: 3 }]], [NAME, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
+  shape("rect", [["from", point], ["to", point]], [NAME, ["cornerRadius", mm("corner radius")], ...FILL, ...PEN]),
+  shape("rect", [["center", point], ["width", mm("width")], ["height", mm("height")]], [NAME, ["cornerRadius", mm("corner radius")], ["rotation", deg("rotation")], ...FILL, ...PEN]),
+  shape("circle", [["center", point], ["r", mm("radius")]], [NAME, ...FILL, ...PEN]),
+  shape("arc", [["center", point], ["r", mm("radius")], ["startDeg", deg("start angle")], ["endDeg", deg("end angle")]], [NAME, ...PEN]),
+  shape("ellipse", [["center", point], ["rx", mm("x radius")], ["ry", mm("y radius")]], [NAME, ["rotation", deg("rotation")], ...FILL, ...PEN]),
+  shape("polygon", [["points", { type: "array", items: point, minItems: 3 }]], [NAME, ...FILL, ...PEN]),
   shape(
     "text",
     [["text", { type: "string" }], ["position", point], ["size", mm("letter height")]],
-    [["align", { type: "string", enum: ["left", "center", "right"] }], ["rotation", deg("rotation")], PEN[0]],
+    [NAME, ["align", { type: "string", enum: ["left", "center", "right"] }], ["rotation", deg("rotation")], PEN[0]],
   ),
 ];
+
+const REPEAT: [string, unknown] = ["repeat", obj({ count: { type: "integer", minimum: 1, maximum: 100 }, dx: num, dy: num, dz: num }, ["count"])];
+const COLOR: [string, unknown] = ["color", { type: "string", description: "#rrggbb" }];
+const HOLLOW: [string, unknown][] = [["board", positive], ["back", { type: "string", description: "#rrggbb" }]];
+const PIECE: [string, unknown][] = [NAME, COLOR, ["material", { type: "string", enum: MATERIAL_IDS }], ["grain", { type: "string", enum: ["x", "y", "z"] }], ["layer", { type: "string", description: "an existing layer" }], REPEAT];
+const xyz: [string, unknown][] = [["x", num], ["y", num], ["z", num]];
+const SOLID_SCHEMAS = [
+  shape("box", [...xyz, ["w", positive], ["d", positive], ["h", positive]], [...HOLLOW, ...PIECE]),
+  shape("cylinder", [...xyz, ["r", positive], ["length", positive]], [["axis", { type: "string", enum: ["z", "x", "y"] }], ...PIECE]),
+  shape("profile", [["points", corners("z", 2)], ["y", num], ["d", positive]], [...HOLLOW, ...PIECE]),
+  shape("slab", [["points", corners("y", 2)], ["z", num], ["h", positive]], PIECE),
+  shape("rail", [["points", { type: "array", items: obj({ y: num, z: num, via: obj({ y: num, z: num }, ["y", "z"]) }, ["y", "z"]), minItems: 2, maxItems: 200 }], ["x", num], ["w", positive]], PIECE),
+];
+const SOLIDS_VIEW = {
+  anyOf: [
+    { type: "string", enum: [...VIEW_NAMES] },
+    obj({ turn: { type: "number", minimum: -180, maximum: 180 }, tilt: { type: "number", minimum: -90, maximum: 90 }, perspective: { type: "number", minimum: 0, maximum: 100 } }, []),
+  ],
+};
+
+const CUT = obj({ top: num, bottom: num, left: num, right: num }, []);
+const PART: [string, unknown][] = [["note", nameArg], NAME, ["material", { type: "string", enum: MATERIAL_IDS }], COLOR, ["within", { type: "boolean", description: "inside the depth of the layer before it" }], ["cut", CUT]];
+const THICK: [string, unknown] = ["thickness", positive];
+const RUNS: [string, unknown] = ["runs", { type: "string", enum: ["up", "across"] }];
+const WALL_LAYERS = [
+  shape("sheet", [THICK], [["edge", { type: "string", enum: ["straight", "wavy"] }], ...PART]),
+  shape("panels", [THICK], [["w", positive], ["h", positive], ["joint", positive], ["face", positive], ["lip", positive], ["screws", positive], ...PART]),
+  shape("ribs", [THICK], [["pitch", positive], RUNS, ...PART]),
+  shape("bars", [], [THICK, ["shape", { type: "string", enum: [...BAR_SHAPES] }], RUNS, ["spacing", positive], ["size", positive], ["gauge", positive], ["offset", num], ...PART]),
+  shape("clips", [], [THICK, ["w", positive], ["h", positive], ["spacing", positive], ["rows", positive], ...PART]),
+  shape("gap", [THICK], [NAME]),
+];
+
+const TABLE_LOOK = {
+  widths: { type: "array", items: positive },
+  size: positive,
+  lines: { type: "string", enum: ["none", "rows", "grid"] },
+  title: nameArg,
+  header: { type: "boolean", description: "true: the first row is a bold heading" },
+};
 
 const UNITS = "All coordinates and lengths are millimetres; x grows right, y grows up; angles are degrees, counter-clockwise.";
 
@@ -95,7 +153,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        kind: { type: "string", description: "Only this kind, e.g. line, circle, rect, text." },
+        kind: { type: "string", enum: ENTITY_KINDS, description: "Only this kind. Doors and windows are listed with the wall they are in." },
         layer: { type: "string", description: "Only this layer (name or id)." },
         bbox: {
           type: "object",
@@ -113,10 +171,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "add_shapes",
     description:
       `Add one or more shapes in a single undo step; returns their new ids. ${UNITS} ` +
-      "Shapes: line {a,b}; polyline {points, closed?}; rect {center, width, height, rotation?, cornerRadius?}; " +
+      "Shapes: line {a,b}; polyline {points, closed?}; rect {from, to} (two opposite corners) or {center, width, height, rotation?}, with cornerRadius?; " +
+      "path {points, closed?}: an outline with straight and curved sides: a point with via is reached by an arc through via, e.g. a half disc: points (0,0), (100,0), (0,0) via (50,50), closed. To close with a curve, end on the first point. " +
+      "curve {points, closed?}: one smooth line through a few points, for free forms. " +
       "circle {center, r}; arc {center, r, startDeg, endDeg} (CCW from start to end); ellipse {center, rx, ry, rotation?}; " +
       "polygon {points} (closed); text {text, position (baseline), size (letter height in mm), align? left|center|right, rotation?}. " +
-      "Any shape also takes color (#rrggbb), and all but text take penWeight (paper mm) and dash; closed shapes take fill (in their color). Set them here rather than with set_style afterwards. Later shapes cover earlier ones: add filled areas before the text on them.",
+      "Give a shape a name and use that instead of its id in every other tool; a name given to several shapes means all of them. Any shape also takes color (#rrggbb), and all but text take penWeight (paper mm) and dash; closed shapes take fill (in their color). Set them here rather than with set_style afterwards. Later shapes cover earlier ones: add filled areas before the text on them.",
     inputSchema: {
       type: "object",
       properties: {
@@ -137,10 +197,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "move_rotate_scale",
-    description: `Transform entities in one undo step: scale, then rotate, then move, all about 'about' (default the entities' bounding-box centre). Dimensions attached to them follow. ${UNITS}`,
+    description: `Transform entities in one undo step: mirror, then scale, then rotate, then move; scale and rotate are about 'about' (default the entities' bounding-box centre). mirrorX flips left and right across the vertical line x = mirrorX; mirrorY flips top and bottom across y = mirrorY. Dimensions attached to them follow. ${UNITS}`,
     inputSchema: {
       type: "object",
-      properties: { ids, dx: num, dy: num, angleDeg: num, scale: { type: "number", exclusiveMinimum: 0 }, about: point },
+      properties: { ids, mirrorX: num, mirrorY: num, dx: num, dy: num, angleDeg: num, scale: { type: "number", exclusiveMinimum: 0 }, about: point },
       required: ["ids"],
       additionalProperties: false,
     },
@@ -173,8 +233,135 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "copy_entities",
-    description: `Copy entities (scale, then rotate, then move, about 'about', default their centre). count > 1 repeats the same step for an array: dx 20 + count 5 = a row of 5 copies; angleDeg 60 + count 5 + about = a circular pattern. Returns the new ids. ${UNITS}`,
-    inputSchema: obj({ ids, dx: num, dy: num, angleDeg: num, scale: { type: "number", exclusiveMinimum: 0 }, about: point, count: { type: "integer", minimum: 1, maximum: 200 } }, ["ids"]),
+    description: `Copy entities (mirror, then scale, then rotate, then move; about 'about', default their centre). mirrorX makes the other half of something symmetrical: a copy flipped across the vertical line x = mirrorX; mirrorY flips across y = mirrorY. count > 1 repeats the same step for an array: dx 20 + count 5 = a row of 5 copies; angleDeg 60 + count 5 + about = a circular pattern. Copies keep the name unless you give another. Returns the new ids. ${UNITS}`,
+    inputSchema: obj({ ids, name: nameArg, mirrorX: num, mirrorY: num, dx: num, dy: num, angleDeg: num, scale: { type: "number", exclusiveMinimum: 0 }, about: point, count: { type: "integer", minimum: 1, maximum: 200 } }, ["ids"]),
+  },
+  {
+    name: "arrange",
+    description:
+      "Line things up or space them evenly without working out positions. items: ids or names in order; a list of them moves as one piece. " +
+      "direction row (left to right) or column (top to bottom): with gap, that far apart; without gap, evenly spread within 'inside', or between the outer two. inside: a shape to stay within; margin: distance from its edges. " +
+      "alignX and alignY line them up in 'inside', or with the first item. Examples: 5 slats evenly across a frame: {items: [\"slats\"], direction: \"row\", inside: \"frame\", alignY: \"middle\"}; a label in the middle of a box: {items: [\"label\"], inside: \"box\", alignX: \"center\", alignY: \"middle\"}. Returns where everything went.",
+    inputSchema: obj(
+      {
+        items: { type: "array", minItems: 1, maxItems: 200, items: { anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }] } },
+        direction: { type: "string", enum: ["row", "column"] },
+        gap: num,
+        inside: id,
+        margin: { type: "number", minimum: 0 },
+        alignX: { type: "string", enum: ["left", "center", "right"] },
+        alignY: { type: "string", enum: ["bottom", "middle", "top"] },
+      },
+      ["items"],
+    ),
+  },
+  {
+    name: "draw_solids",
+    description:
+      "Draw a 3D-looking view of furniture or parts from simple solids. Give real sizes in mm: x goes right, y goes back, z goes up from the floor. The app works out the perspective, what hides what, shading and edges, so never work out slanted outlines yourself. Solids may touch or cross, in any order. " +
+      "box: x, y, z = its left front bottom corner, w (width), d (depth), h (height). cylinder: x, y, z = middle of its bottom, r, length; axis x or y lays it down (then x, y, z = middle of its left or front end). " +
+      "profile: an outline seen from the front (x, z), from y, d deep. slab: an outline seen from above (x, y), from z, h high, such as a table top. rail: an outline seen from the right (y, z), from x, w long, such as a girt or a ribbed panel. Their points take via for curved sides, as path does. " +
+      "board (thickness) makes a box or profile hollow and open at the front, like a shelf box; back is the colour of its back panel. color is that of the front; tops are made lighter and sides darker. repeat {count, dx, dy, dz} makes count of them in all, each that much further along. " +
+      "Everything becomes flat shapes under one name. at is where the lower left corner of the picture goes. view: iso-right (default) and iso-left are isometric and show the front, top and that side; front-right and front-left keep the front undistorted; perspective-right and perspective-left look like a photo. Or {turn, tilt, perspective} in degrees: turn 35 = walked round to the right, tilt 20 = looking down a little, perspective 0 to 100. Change it later with edit_solids.",
+    inputSchema: obj(
+      {
+        solids: { type: "array", minItems: 1, maxItems: 100, items: { anyOf: SOLID_SCHEMAS } },
+        at: point,
+        name: nameArg,
+        view: SOLIDS_VIEW,
+        scale: { ...positive, description: "Size of the picture, 0.5 = half. Default 1." },
+      },
+      ["solids", "at"],
+    ),
+  },
+  {
+    name: "edit_solids",
+    description:
+      "Change a 3D view made by draw_solids; it is redrawn in its place. name: the view's name. With only the name it returns what the view is made from. " +
+      "change: for each solid, solid (its own name, or its place in the list from 0) and the fields to change, as in draw_solids. remove: solids by name or place. add: new solids. view: another viewpoint.",
+    inputSchema: obj(
+      {
+        name: nameArg,
+        change: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", properties: { solid: { type: ["string", "integer"] } }, required: ["solid"] } },
+        remove: { type: "array", minItems: 1, items: { type: ["string", "integer"] } },
+        add: { type: "array", minItems: 1, maxItems: 100, items: { anyOf: SOLID_SCHEMAS } },
+        view: SOLIDS_VIEW,
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "draw_wall_view",
+    description:
+      "Draw a building wall in 3D with its layers cut back one behind the other, as on shop drawings. List the layers from outside to inside with their thickness in mm; the app does the rest. Or start from a ready wall: from. " +
+      "Kinds: sheet (boards, insulation, membranes), panels (with joints; face and lip fold their edges back; screws: distance between them), ribs (corrugated metal), bars (studs, girts, channels: shape c, z, hat, angle, channel, tube or flat; runs up or across; spacing), clips, gap (air). " +
+      "within: true puts bars or clips inside the layer before them, such as girts in insulation. cut is only for a layer that should not step back by itself. For a floor plan use add_walls instead. Change it later with edit_wall_view.",
+    inputSchema: obj(
+      {
+        at: point,
+        name: nameArg,
+        from: { type: "string", enum: WALL_PRESETS.map((w) => w.id) },
+        layers: { type: "array", minItems: 1, maxItems: 30, items: { anyOf: WALL_LAYERS } },
+        width: positive,
+        height: positive,
+        view: SOLIDS_VIEW,
+        scale: { ...positive, description: "Size of the picture: 1 = real size. Leave it out: the app makes it large enough to read on the sheet. The result says which scale it used." },
+        notes: { type: "boolean", description: "true: also add a callout for every named layer and a dimension for every thick one. A layer's note is what its callout says; {thickness} in it becomes the thickness." },
+      },
+      ["at"],
+    ),
+  },
+  {
+    name: "add_table",
+    description:
+      "Add text in columns: a spec block (labels on the left, values on the right), numbered notes, or with lines grid a table such as a sheet index or schedule. Long text wraps in its column and the rows are placed for you, so never build these from single texts. at: the top left corner. rows: each a list of cells. widths: of the columns in mm. size: letter height in mm. Change it later with edit_table.",
+    inputSchema: obj({ rows: { type: "array", minItems: 1, maxItems: 500, items: { type: "array", items: { type: "string" } } }, at: point, name: nameArg, ...TABLE_LOOK }, ["rows", "at"]),
+  },
+  {
+    name: "edit_table",
+    description:
+      "Change a table made by add_table; it is laid out again in its place. name: its name. With only the name it returns its rows. set: new text for single cells, row and column counted from 0. add: rows, each with cells and before (a row number; left out: at the end). remove: row numbers. rows: all new rows instead.",
+    inputSchema: obj(
+      {
+        name: nameArg,
+        set: { type: "array", minItems: 1, items: obj({ row: { type: "integer", minimum: 0 }, column: { type: "integer", minimum: 0 }, text: { type: "string" } }, ["row", "column", "text"]) },
+        add: { type: "array", minItems: 1, items: obj({ cells: { type: "array", items: { type: "string" } }, before: { type: "integer", minimum: 0 } }, ["cells"]) },
+        remove: { type: "array", minItems: 1, items: { type: "integer", minimum: 0 } },
+        rows: { type: "array", minItems: 1, items: { type: "array", items: { type: "string" } } },
+        ...TABLE_LOOK,
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "add_callouts",
+    description:
+      "Add texts with an arrow. To point at a part of a 3D view or a layer of a 3D wall give view (its name) and part (the part's name): the app finds the spot, puts the text beside the view, and the arrow stays on the part when the view changes. For anything else give tip, where the arrow points, and at, where the text starts. Use \\n for a new line.",
+    inputSchema: obj({ callouts: { type: "array", minItems: 1, maxItems: 30, items: obj({ text: nameArg, view: nameArg, part: nameArg, tip: point, at: point }, ["text"]) } }, ["callouts"]),
+  },
+  {
+    name: "add_view_dimensions",
+    description:
+      "Add dimensions to a 3D view or 3D wall that lie along its slanted edges and show the real size. view: its name. For each: measure thickness (front to back), width or height; part: the name of the piece or layer, left out for the whole view; to: a second part, to measure from the first through this one. For flat drawings use add_dimensions.",
+    inputSchema: obj({ view: nameArg, dimensions: { type: "array", minItems: 1, maxItems: 30, items: obj({ measure: { type: "string", enum: ["thickness", "width", "height"] }, part: nameArg, to: nameArg, side: { type: "string", enum: ["left", "right", "top", "bottom"] } }, ["measure"]) } }, ["view", "dimensions"]),
+  },
+  {
+    name: "edit_wall_view",
+    description:
+      "Change a wall made by draw_wall_view; it is redrawn in its place. name: the wall's name. With only the name it returns its layers. " +
+      "change: for each layer, layer (its own name, or its place in the list from 0) and the fields to change. remove: layers by name or place. add: new layers, each with before (the layer it goes in front of) or without it for the inside.",
+    inputSchema: obj(
+      {
+        name: nameArg,
+        change: { type: "array", minItems: 1, items: { type: "object", properties: { layer: { type: ["string", "integer"] } }, required: ["layer"] } },
+        remove: { type: "array", minItems: 1, items: { type: ["string", "integer"] } },
+        add: { type: "array", minItems: 1, items: { type: "object", properties: { kind: { type: "string", enum: PART_KINDS }, before: { type: ["string", "integer"] } }, required: ["kind"] } },
+        width: positive,
+        height: positive,
+        view: SOLIDS_VIEW,
+      },
+      ["name"],
+    ),
   },
   {
     name: "set_style",
@@ -245,15 +432,37 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "add_rooms",
+    description:
+      "Build one or more rectangular rooms from their inside size: the app places the walls around them. Use this instead of add_walls for rooms. " +
+      "x, y is the inside lower left corner; width (along x) and height (along y) are the clear space between the walls, so give the size the user asked for as it is. " +
+      "The space you leave between two rooms becomes the wall between them: for a 100 mm wall, a room 4000 wide at x 0 has its neighbour at x 4100. " +
+      "thickness (default: the app's wall setting) and style (stud 115, insulated 182, double-cavity 425, brick-cavity 275 mm; it sets the thickness) are for the outside walls. " +
+      "name is written in the room with its area, so don't tag it again; empty for none. Returns the wall ids on each side of every room, for insert_symbols. Give all rooms in one call, then a door for every room. All in mm.",
+    inputSchema: obj(
+      {
+        rooms: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: obj({ name: { type: "string" }, x: mm("inside left edge"), y: mm("inside bottom edge"), width: { ...positive, description: "Inside width (mm)." }, height: { ...positive, description: "Inside height on the plan (mm)." } }, ["name", "x", "y", "width", "height"]),
+        },
+        thickness: positive,
+        style: { type: "string", enum: WALL_STYLE_IDS },
+      },
+      ["rooms"],
+    ),
+  },
+  {
     name: "add_walls",
-    description: `Add one or more straight walls in a single call, each from a to b. Walls that meet join cleanly (L, T, X). thickness default: the app's wall setting. ${UNITS}`,
+    description: `Add one or more straight walls in a single call, each from a to b along the middle of the wall (or along one face with justify). For rooms of a given inside size use add_rooms. Walls that meet join cleanly (L, T, X). thickness default: the app's wall setting. ${UNITS}`,
     inputSchema: obj(
       {
         walls: {
           type: "array",
           minItems: 1,
           maxItems: 200,
-          items: obj({ a: point, b: point, thickness: positive, justify: { type: "string", enum: ["center", "left", "right"] }, ...Object.fromEntries([...FILL, PEN[0]]) }, ["a", "b"]),
+          items: obj({ a: point, b: point, name: nameArg, thickness: positive, justify: { type: "string", enum: ["center", "left", "right"] }, ...Object.fromEntries([...FILL, PEN[0]]) }, ["a", "b"]),
         },
       },
       ["walls"],
@@ -268,7 +477,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "tag_rooms",
     description:
-      `Label rooms with their name and net floor area, all in one call. The area is measured from the walls and follows them. New: name and at (a point inside the room, which must be closed by walls or lines), optional labelAt (centre of the label, default at), size (letter height in mm) and showArea (default true). Change one: id plus name, at or showArea. Use this rather than text for room names. ${UNITS}`,
+      `Label rooms with their name and net floor area, all in one call. The area is measured from the walls and follows them. New: name and at (a point inside the room, which must be closed by walls or lines), optional labelAt (centre of the label, default at), size (letter height in mm) and showArea (default true). Change one: id plus name, at or showArea. Use this rather than text for room names. Returns the size between the walls too. One label per closed space: a warning tells you when two names share one, or a room has no door. ${UNITS}`,
     inputSchema: obj(
       {
         rooms: {
@@ -318,7 +527,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "insert_symbols",
     description:
       "Place one or more symbols in a single call: door-single, door-double, window, north, section, or a library symbol id. " +
-      `Give a door or window the wallId of its wall: it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing). Without wallId it is only drawn on top. Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
+      `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing). Without wallId it is only drawn on top. Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
     inputSchema: obj(
       { symbols: { type: "array", minItems: 1, maxItems: 100, items: obj({ symbol: { type: "string" }, position: point, wallId: { type: "string" }, rotationDeg: num, scale: positive }, ["symbol", "position"]) } },
       ["symbols"],
@@ -354,7 +563,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "view_drawing",
-    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm), or with layout, of that paper sheet and its viewports. Use it to check the result before saving or exporting.",
+    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm), or with layout, of that paper sheet and its viewports. Its warnings say in words what looks wrong: rooms without a door, overlapping text, hidden or doubled objects, uneven spacing. Fix those that are not meant; no warnings means nothing was found. Use it to check the result before saving or exporting.",
     inputSchema: obj({ maxSize: { type: "integer", minimum: 256, maximum: 1600, description: "Longest side in pixels (default 1024)." }, layout: layoutRef }, []),
     image: true,
   },
@@ -380,7 +589,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export",
     description:
-      "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, a4, a3, a2, a1; default letter), landscape (default true), " +
+      "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, archA to archE, archE1, a4, a3, a2, a1; default letter), landscape (default true), " +
       "and either fit (default true: fit one sheet) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). Without layout these show model space. layout (pdf, svg or png) exports that paper sheet instead; the sheet decides size and scale, so give no paper, landscape, fit or scale. Overwriting may ask the user first.",
     inputSchema: obj(
       {

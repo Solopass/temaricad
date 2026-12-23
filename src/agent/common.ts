@@ -1,14 +1,17 @@
 // Shared helpers for the Agent Bridge tools: argument checks, lookups, summaries.
+import { fillProblem } from "../kernel/materials";
 import type { CadDocument, Entity, Id, Layer, Layout, PaperViewport } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { canSelect } from "../state/selection";
 import { PAPER_SIZES } from "../io/plot";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
+import { roomProblems } from "../state/roomCheck";
 import { editingSymbol } from "../state/symbolEditOps";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { dimStyleOf } from "../kernel/dimensions";
+import { pathOutline } from "../kernel/outline";
 import { AGENT_LABEL, DASHES, FILLS } from "./toolDefs";
 
 export interface AgentHost {
@@ -133,7 +136,10 @@ export function editable(doc: CadDocument, ids: Id[]): Entity[] {
     else if (!canSelect(doc, e) || e.bufferOf) locked.push(id);
     else out.push(e);
   }
-  if (missing.length) fail(`No entity with id ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? " ..." : ""}`);
+  if (missing.length) {
+    const names = [...new Set(doc.entities.flatMap((e) => e.tags ?? []))];
+    fail(`No entity with id ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? " ..." : ""}${names.length ? `. Names in the drawing: ${names.slice(0, 30).join(", ")}${names.length > 30 ? " ..." : ""}` : ""}`);
+  }
   if (locked.length) fail(`Locked or on a hidden, locked or frozen layer, so not editable: ${locked.slice(0, 10).join(", ")}`);
   return out;
 }
@@ -162,14 +168,50 @@ export function bboxOf(ents: Entity[]) {
   return box;
 }
 
+/** `name` of a new object, kept as a tag. */
+export function nameTag(a: Args): { tags?: string[] } {
+  if (a.name === undefined) return {};
+  const n = typeof a.name === "string" ? a.name.trim() : "";
+  if (!n || n.length > 80 || /[,\r\n]/.test(n)) fail("'name' must be 1 to 80 characters without commas or line breaks");
+  if (store().doc.entities.some((e) => e.id === n)) fail(`'${n}' is the id of an object, so it can't be a name`);
+  return { tags: [n] };
+}
+
+/** The ids an id or name stands for. A word that is neither comes back as it is, for the tool to refuse. */
+export function idsFor(ref: string): Id[] {
+  const { entities } = store().doc;
+  if (entities.some((e) => e.id === ref)) return [ref];
+  const exact = entities.filter((e) => !e.bufferOf && e.tags?.includes(ref));
+  const low = ref.trim().toLowerCase();
+  const hits = exact.length ? exact : entities.filter((e) => !e.bufferOf && e.tags?.some((t) => t.toLowerCase() === low));
+  return hits.length ? hits.map((e) => e.id) : [ref];
+}
+
+const MANY = new Set(["ids", "cutters", "boundaries"]);
+const ONE = new Set(["id", "id1", "id2", "wallId", "inside"]);
+
+/** The arguments with every name replaced by the ids it stands for. */
+export function withIds(v: unknown, key = ""): unknown {
+  if (typeof v === "string" && ONE.has(key)) {
+    const hits = idsFor(v);
+    return hits.length === 1 ? hits[0] : fail(`${hits.length} objects are called '${v}', and '${key}' takes one. Use an id: ${hits.slice(0, 10).join(", ")}${hits.length > 10 ? " ..." : ""}`);
+  }
+  if (Array.isArray(v)) return MANY.has(key) ? v.flatMap((x) => (typeof x === "string" ? idsFor(x) : [x])) : v.map((x) => withIds(x));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withIds(x, k)]));
+  return v;
+}
+
 // ---------------------------------------------------------------- style
 
-export const STYLE_KEYS = ["color", "penWeight", "dash", "fill"];
+const FILL_OPTIONS = ["fillColor", "fillTo", "fillAngle"] as const;
+export const STYLE_KEYS = ["color", "penWeight", "dash", "fill", ...FILL_OPTIONS];
 export interface StyleChange {
   pen?: number;
   color?: string;
   dash?: string;
   fill?: string;
+  /** fillColor, fillTo and fillAngle, when given. */
+  fillOptions: Partial<Pick<NonNullable<Entity["style"]>, (typeof FILL_OPTIONS)[number]>>;
 }
 
 export function styleArgs(a: Args): StyleChange {
@@ -178,7 +220,10 @@ export function styleArgs(a: Args): StyleChange {
   if (a.color !== undefined && (typeof a.color !== "string" || (a.color && !/^#[0-9a-fA-F]{6}$/.test(a.color)))) fail("'color' must be #rrggbb or empty");
   if (a.dash !== undefined && !DASHES.includes(a.dash as string)) fail(`'dash' must be one of ${DASHES.join(", ")}`);
   if (a.fill !== undefined && !FILLS.includes(a.fill as string)) fail(`'fill' must be one of ${FILLS.join(", ")}`);
-  return { pen, color: a.color as string | undefined, dash: a.dash as string | undefined, fill: a.fill as string | undefined };
+  const wrong = fillProblem(a);
+  if (wrong) fail(`'${wrong.key}' must be ${wrong.want}`);
+  const fillOptions = Object.fromEntries(FILL_OPTIONS.filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+  return { pen, fillOptions, color: a.color as string | undefined, dash: a.dash as string | undefined, fill: a.fill as string | undefined };
 }
 
 const FILLABLE = new Set(["rect", "circle", "ellipse", "polygon", "wall"]);
@@ -194,8 +239,16 @@ export function withStyle(e: Entity, c: StyleChange, skipped: Id[]): Entity {
   if (c.fill !== undefined) {
     if (!FILLABLE.has(e.kind) && !((e.kind === "polyline" || e.kind === "spline") && e.closed)) skipped.push(e.id);
     else if (c.fill === "none") delete st.fill;
-    else st.fill = c.fill;
+    else {
+      // Another material starts in its own colours.
+      if (c.fill !== st.fill) {
+        delete st.fillColor;
+        delete st.fillTo;
+      }
+      st.fill = c.fill;
+    }
   }
+  if (st.fill) Object.assign(st, c.fillOptions);
   return { ...e, style: st } as Entity;
 }
 
@@ -244,10 +297,32 @@ export function sizeWarnings(): { warnings?: string[] } {
   return out.length ? { warnings: [...new Set(out)] } : {};
 }
 
+/** Rooms without a door and spaces with two names, in words that say how to fix them. `doors: false` leaves doors out, for before they are placed. */
+export function roomWarnings(doors = true): string[] {
+  const { doc, index } = store();
+  return roomProblems(doc, index.ctx).flatMap((p) => {
+    const names = p.names.map((n) => `"${n}"`).join(" and ");
+    if (p.problem === "shared_space")
+      return [`${names} are in one space: there is no wall between them. Add the missing wall with add_walls. If it is meant to be one open space, keep one label: rename ${p.ids[0]} with tag_rooms, e.g. "${p.names.join(" / ")}", and delete ${p.ids.slice(1).join(", ")}.`];
+    if (!doors) return [];
+    const s = p.doorSpot;
+    const how = s
+      ? `For a door to "${s.to}": insert_symbols {"symbols": [{"symbol": "door-single", "position": ${JSON.stringify(rp(s.position))}, "wallId": "${s.wall}"}]}.`
+      : "Put one in a wall of the room with insert_symbols, with the wallId of that wall.";
+    return [`${names} ${p.names.length > 1 ? "have" : "has"} no door yet. ${how}`];
+  });
+}
+
+/** Everything worth telling the model about the drawing: wrong text sizes and room problems. */
+export function drawingWarnings(doors = true): { warnings?: string[] } {
+  const all = [...(sizeWarnings().warnings ?? []), ...roomWarnings(doors)];
+  return all.length ? { warnings: all } : {};
+}
+
 /** Short, model-friendly description of an entity. */
 export function summarize(e: Entity, doc: CadDocument): Record<string, unknown> {
   const layer = doc.layers.find((l) => l.id === e.layerId)?.name ?? e.layerId;
-  const base: Record<string, unknown> = { id: e.id, kind: e.kind, layer };
+  const base: Record<string, unknown> = { id: e.id, ...(e.tags?.length ? { name: e.tags.join(", ") } : {}), kind: e.kind, layer };
   if (e.locked) base.locked = true;
   switch (e.kind) {
     case "line":
@@ -265,10 +340,10 @@ export function summarize(e: Entity, doc: CadDocument): Record<string, unknown> 
     case "ellipse":
       return { ...base, center: rp(e.center), rx: round(e.rx), ry: round(e.ry), rotation: round(e.rotation / DEG) };
     case "wall":
-      return { ...base, a: rp(e.a), b: rp(e.b), thickness: round(e.thickness), ...(e.justify && e.justify !== "center" ? { justify: e.justify } : {}), ...(e.assembly ? { style: e.assembly.name } : {}) };
+      return { ...base, a: rp(e.a), b: rp(e.b), thickness: round(e.thickness), ...(e.justify && e.justify !== "center" ? { justify: e.justify } : {}), ...(e.assembly ? { style: e.assembly.name } : {}), ...(e.openings?.length ? { openings: openingsOf(e, doc) } : {}) };
     case "text":
       if (e.room) return { ...base, room: e.room.name, at: rp(e.room.seed), position: rp(e.position), ...(e.room.area === undefined ? {} : { areaMm2: round(e.room.area) }), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
-      return { ...base, position: rp(e.position), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
+      return { ...base, ...(e.callout ? { callout: { tip: rp(e.callout.points[0]), ...(e.callout.on ? { pointsAt: e.callout.on.part } : {}) } } : {}), position: rp(e.position), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
     default: {
       const b = entityBBox(e, store().index.ctx);
       return b ? { ...base, bbox: { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } } : base;
@@ -276,10 +351,22 @@ export function summarize(e: Entity, doc: CadDocument): Record<string, unknown> 
   }
 }
 
+/** Doors, windows and plain openings of a wall: they are part of it, not objects of their own. */
+function openingsOf(w: Extract<Entity, { kind: "wall" }>, doc: CadDocument) {
+  const l = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  return (w.openings ?? []).map((o) => {
+    const id = o.symbolId?.replace(/^builtin:/, "");
+    const type = !id ? "opening" : (doc.symbols.find((s) => s.id === o.symbolId)?.name ?? id);
+    return { type, position: rp({ x: w.a.x + ((w.b.x - w.a.x) * o.at) / l, y: w.a.y + ((w.b.y - w.a.y) * o.at) / l }), width: round(o.width) };
+  });
+}
+
 export const SHAPE_FIELDS: Record<string, string[]> = {
   line: ["a", "b"],
   polyline: ["points", "closed"],
-  rect: ["center", "width", "height", "rotation", "cornerRadius"],
+  path: ["points", "closed"],
+  curve: ["points", "closed"],
+  rect: ["center", "width", "height", "rotation", "cornerRadius", "from", "to"],
   circle: ["center", "r"],
   arc: ["center", "r", "startDeg", "endDeg"],
   ellipse: ["center", "rx", "ry", "rotation"],
@@ -293,7 +380,7 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
   const kind = s.kind;
   if (typeof kind !== "string" || !SHAPE_FIELDS[kind]) fail(`shapes[${i}].kind must be one of ${Object.keys(SHAPE_FIELDS).join(", ")}`);
   const k = kind as string;
-  onlyKeys(s, ["kind", ...SHAPE_FIELDS[k], ...STYLE_KEYS], `shapes[${i}] (${k})`);
+  onlyKeys(s, ["kind", "name", ...SHAPE_FIELDS[k], ...STYLE_KEYS], `shapes[${i}] (${k})`);
   try {
     switch (k) {
       case "line": {
@@ -307,7 +394,29 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
         return { kind: "polyline", points: pointsArg(s, "points", 2), closed: s.closed === true };
       case "polygon":
         return { kind: "polygon", points: pointsArg(s, "points", 3) };
+      case "path": {
+        if (s.closed !== undefined && typeof s.closed !== "boolean") fail("'closed' must be true or false");
+        const pts = pointsArg(s, "points", 2).map((p, n) => {
+          const via = pointArg((s.points as Args[])[n], "via", false);
+          return via ? { ...p, via } : p;
+        });
+        try {
+          return { kind: "polyline", ...pathOutline(pts, s.closed === true), closed: s.closed === true };
+        } catch (e) {
+          return fail((e as Error).message);
+        }
+      }
+      case "curve":
+        if (s.closed !== undefined && typeof s.closed !== "boolean") fail("'closed' must be true or false");
+        return { kind: "spline", points: pointsArg(s, "points", 3), mode: "interpolated", closed: s.closed === true };
       case "rect":
+        if (s.from !== undefined || s.to !== undefined) {
+          for (const f of ["center", "width", "height", "rotation"]) if (s[f] !== undefined) fail(`give either from and to, or center, width and height, not '${f}' as well`);
+          const p = pointArg(s, "from")!;
+          const q = pointArg(s, "to")!;
+          if (p.x === q.x || p.y === q.y) fail("'from' and 'to' must be opposite corners");
+          return { kind: "rect", center: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, width: Math.abs(q.x - p.x), height: Math.abs(q.y - p.y), rotation: 0, cornerRadius: numArg(s, "cornerRadius", { min: 0 }) };
+        }
         return {
           kind: "rect",
           center: pointArg(s, "center"),
@@ -367,8 +476,8 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
 export function ownObjects(): Set<string> {
   const own = new Set<string>();
   for (const { label, ops: all } of store().undoStack) {
-    // Dimensions and room tags follow the shapes they belong to within the same step: that is not an edit of them.
-    const follows = (e: Entity) => e.kind === "dimension" || (e.kind === "text" && !!e.room);
+    // Dimensions, room tags and callouts of 3D views follow the shapes they belong to within the same step: that is not an edit of them.
+    const follows = (e: Entity) => e.kind === "dimension" || (e.kind === "text" && (!!e.room || !!e.callout?.on));
     const ops = all.filter((o) => !(o.op === "replace" && follows(o.before) && all.some((x) => x !== o && (x.op === "add" || x.op === "remove" || (x.op === "replace" && !follows(x.before))))));
     const touched = ops.flatMap((o) => (o.op === "remove" ? [o.entity.id] : o.op === "replace" ? [o.before.id] : []));
     const added = ops.flatMap((o) => (o.op === "add" ? [o.entity.id] : []));

@@ -27,7 +27,8 @@ const server = new Server(
       "Tools act on the drawing open in the user's TemariCAD window. All lengths are millimetres, y grows up, angles in degrees CCW. " +
       "Call get_drawing_info first, or new_drawing for a new one (type part or building, units as the user wrote them). Every layer shares the drawing's scale. " +
       "Use few, big calls: give many shapes, walls, symbols or dimensions at once, with colours and fills set as you draw. " +
-      "If a result has warnings, fix them. Look with view_drawing before you save or export. " +
+      "Give things a name as you draw them and use the name instead of an id. Let the app do the arithmetic: arrange lines things up and spaces them evenly, copy_entities with mirrorX makes the other half of something symmetrical, path draws curved outlines, and draw_solids makes a 3D-looking view of furniture or parts from real sizes. " +
+      "If a result has warnings, fix those that are not meant. Look with view_drawing before you save or export. " +
       "For a printed sheet: set_sheet first, then add_layout, then pass that layout to view_drawing and export. " +
       "Save or export only when the user asks for it. Files live in the agent folder (list_files). Deleting, overwriting and discarding unsaved work may ask the user; if one is refused, do what the message says.",
   },

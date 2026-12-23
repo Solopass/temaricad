@@ -10,6 +10,7 @@
 // Each face is a line a + d·u + n·o (u along the wall, o the face offset). We find each
 // face's [u0, u1] from the end conditions, subtract the intervals that lie inside other
 // walls' bands, and emit the remaining pieces plus caps and jambs as segments.
+import { materialById } from "./materials";
 import type { Entity, Id, WallEntity, WallOpening } from "./types";
 import type { Transform2D } from "./transform";
 import { type Prim, bandOffsets } from "./prims";
@@ -390,7 +391,7 @@ export function wallLayerFills(e: WallEntity, outline: Vec2[][] | null): Entity[
     outline.forEach((q, qi) => {
       if (q.length !== 4) return;
       const ring = [lerp(q[0], q[3], fr[k]), lerp(q[1], q[2], fr[k]), lerp(q[1], q[2], fr[k + 1]), lerp(q[0], q[3], fr[k + 1])];
-      out.push({ id: `${e.id}#${k}.${qi}`, layerId: e.layerId, kind: "polygon", points: ring, style: { fill: l.fill, ...(e.style?.color ? { color: e.style.color } : {}) } });
+      out.push({ id: `${e.id}#${k}.${qi}`, layerId: e.layerId, kind: "polygon", points: ring, style: { fill: l.fill, ...(materialById(l.fill) ? { fillAngle: (Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x) * 180) / Math.PI } : {}), ...(e.style?.color ? { color: e.style.color } : {}) } });
     });
   });
   layerFillCache.set(outline, out);

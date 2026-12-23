@@ -1,0 +1,116 @@
+// A picture behind the drawing to trace over, and turning a 3D view to match one.
+import { boxCorners, matchView } from "../../kernel/matchView";
+import { viewSpace } from "../../kernel/solidItems";
+import { MAX_FADE, type Underlay, imageSize, scaleUnderlay, underlayBox } from "../../kernel/underlay";
+import type { Op } from "../../state/ops";
+import { CommandError, editableEntities, lengthArg, pointArg, register } from "../registry";
+import type { SessionLike } from "../session";
+import { ID, reading, redrawView, viewArg } from "./solids";
+
+const POINT = { description: '[x, y], "x,y" or {x, y}.' };
+const r = (v: number) => Math.round(v * 1000) / 1000;
+const about = (u: Underlay) => ({ at: [r(u.at.x), r(u.at.y)], width: r(u.w * u.size), height: r(u.h * u.size), pixels: [u.w, u.h], mmPerPixel: u.size, fade: u.fade, hidden: !!u.hidden });
+const put = (s: SessionLike, label: string, next: Underlay | undefined, image?: string) => {
+  const { underlay, underlayImage } = s.doc;
+  const swap = image !== undefined || !next;
+  const op: Op = { op: "docProps", before: { underlay, ...(swap ? { underlayImage } : {}) }, after: { underlay: next, ...(swap ? { underlayImage: image } : {}) } };
+  s.commit({ label, ops: [op] });
+};
+
+register({
+  name: "underlay.set",
+  summary:
+    "Put a picture behind the drawing to trace over, or change the one that is there. It is saved in the drawing and never plotted; export.svg and export.png show it with underlay: true. scale sets its true size from two points in it (model mm, as it lies now) and the real length between them.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      image: { type: "string", description: "PNG or JPEG as a data URL (data:image/png;base64,...). With the CLI: a file name." },
+      at: { ...POINT, description: `Where its lower left corner goes. ${POINT.description}` },
+      width: { description: "How wide it is on the drawing (a length)." },
+      scale: { type: "object", properties: { from: POINT, to: POINT, length: { description: "The real length between them." } }, required: ["from", "to", "length"], additionalProperties: false },
+      fade: { type: "number", minimum: 0, maximum: MAX_FADE, description: "0 shows it as it is; 0.5 (default) half faded." },
+      hidden: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    if (!Object.keys(a).length) throw new CommandError("bad_args", "Give image, at, width, scale, fade or hidden.");
+    if (a.width !== undefined && a.scale !== undefined) throw new CommandError("bad_args", "Give width or scale, not both.", { argument: "scale" });
+    const units = s.doc.units;
+    let u = s.doc.underlay;
+    if (a.image !== undefined) {
+      const size = imageSize(String(a.image));
+      if (!size) throw new CommandError("bad_args", '"image" must be a PNG or JPEG picture of at most 15 MB, as a data URL.', { argument: "image" });
+      // Another picture starts where the last one was, as wide as that; the first one is a page wide.
+      const wide = u ? u.w * u.size : 280 * (s.doc.layers.find((l) => l.id === s.doc.activeLayerId)?.scale || 1);
+      u = { at: u?.at ?? { x: 0, y: 0 }, size: wide / size.w, ...size, fade: u?.fade ?? 0.5 };
+    }
+    if (!u) throw new CommandError("not_found", "There is no picture behind this drawing. Give image.", { argument: "image" });
+    if (a.width !== undefined) {
+      const w = lengthArg(a.width, units, "width");
+      if (!(w > 0)) throw new CommandError("bad_args", '"width" must be above zero.', { argument: "width" });
+      u = { ...u, size: w / u.w };
+    }
+    if (a.scale !== undefined) {
+      const k = a.scale as Record<string, unknown>;
+      const [from, to, length] = [pointArg(k.from, units, "scale.from"), pointArg(k.to, units, "scale.to"), lengthArg(k.length, units, "scale.length")];
+      if (!(length > 0) || Math.hypot(to.x - from.x, to.y - from.y) < 1e-9) throw new CommandError("bad_args", '"scale" needs two different points and a length above zero.', { argument: "scale" });
+      u = scaleUnderlay(u, from, to, length);
+    }
+    if (a.at !== undefined) u = { ...u, at: pointArg(a.at, units, "at") };
+    if (a.fade !== undefined) u = { ...u, fade: a.fade as number };
+    if (a.hidden !== undefined) {
+      const { hidden: _h, ...shown } = u;
+      u = a.hidden ? { ...shown, hidden: true } : shown;
+    }
+    put(s, "Picture Behind Drawing", u, a.image as string | undefined);
+    return about(u);
+  },
+});
+
+register({
+  name: "underlay.info",
+  summary: "Where the picture behind the drawing lies, and its size. picture is null when there is none.",
+  mutates: false,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run: (s) => (s.doc.underlay ? { picture: about(s.doc.underlay), box: underlayBox(s.doc.underlay) } : { picture: null }),
+});
+
+register({
+  name: "underlay.remove",
+  summary: "Take the picture behind the drawing away.",
+  mutates: true,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run(s) {
+    if (!s.doc.underlay) throw new CommandError("not_found", "There is no picture behind this drawing.");
+    put(s, "Remove Picture", undefined);
+    return { removed: true };
+  },
+});
+
+register({
+  name: "solids.match",
+  summary:
+    'Turn a 3D view and put it so that it lies on a picture. corners: where corners of the box around the whole view lie on the drawing, by name: {"left front bottom": [x, y], "right front top": [x, y], ...}. Each name is left or right, front or back, bottom or top. A corner of one solid: "<its name>: left front bottom". Give 5 or more (4 also works when the picture looks straight at it). Returns off, how far they are off on average (mm): if that is large, the sizes of the view are not those in the picture.',
+  mutates: true,
+  args: { type: "object", properties: { id: ID, corners: { type: "object" } }, required: ["id", "corners"], additionalProperties: false },
+  run(s, a) {
+    const v = viewArg(s, a.id);
+    editableEntities(s, v.members.map((e) => e.id));
+    const { all, parts } = viewSpace(v.recipe);
+    const pts = Object.entries(a.corners as object).map(([name, at]) => {
+      const cut = name.lastIndexOf(":");
+      const part = cut < 0 ? all : parts.get(name.slice(0, cut).trim());
+      if (!part) throw new CommandError("bad_args", `corners: the view has no solid "${name.slice(0, cut).trim()}". It has ${[...parts.keys()].join(", ") || "none with a name"}.`, { argument: "corners" });
+      const known = boxCorners(part);
+      const words = name.slice(cut + 1).trim().toLowerCase().split(/[\s-]+/).sort().join(" ");
+      const c = known.find((k) => k.name.split(" ").sort().join(" ") === words);
+      if (!c) throw new CommandError("bad_args", `corners: there is no corner "${name}". They are: ${known.map((k) => k.name).join(", ")}.`, { argument: "corners" });
+      return { p: c.p, at: pointArg(at, s.doc.units, `corners.${name}`) };
+    });
+    const m = reading("corners", () => matchView(all, pts, typeof v.recipe.view === "string" ? undefined : v.recipe.view));
+    const done = redrawView(s, { ...v, placement: { a: m.k, b: 0, c: 0, d: m.k, e: m.dx, f: m.dy } }, { ...v.recipe, view: m.view });
+    return { ...done, view: m.view, scale: m.k, off: r(m.off) };
+  },
+});

@@ -1,16 +1,18 @@
 // Canvas drawing of entities and overlay marks. All points go through the
 // camera in float64; the canvas only ever sees screen pixels.
+import { paintOf } from "../kernel/materials";
+import { canvasPaint } from "./materialPaint";
 import type { CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport, SymbolDef, Id, UnitSystem } from "../kernel/types";
 import { type DimStyle, dimGeometry } from "../kernel/dimensions";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { type GripCtx, gripsOf } from "../kernel/handles";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
-import { entityHatch, fillRings, outlineOf, patternById } from "../kernel/hatch";
+import { entityHatch, outlineOf, patternById, symbolFill } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
-import { type Transform2D, apply, multiply } from "../kernel/transform";
-import { type Prim, type PrimContext, entityBBox, flattenPrim, primsOf, symbolTexts, symbolTransform } from "../kernel/prims";
+import { type Prim, type PrimContext, type SymbolPart, entityBBox, flattenPrim, paintSymbol, primsOf, symbolTexts } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
-import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
+import { calloutLine } from "../kernel/callout";
+import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { effectiveDash, effectivePen } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
 import { titleBlockLocal } from "../state/titleBlock";
@@ -261,9 +263,13 @@ export interface DrawContext {
   hideLocks?: boolean;
 }
 
-export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext, override?: { color?: string; width?: number; dash?: number[] }) {
+export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext, override?: { color?: string; width?: number; dash?: number[] }, prims?: Prim[]) {
   if (e.kind === "dimension") return drawDimension(ctx, e, dc, override?.color);
-  if (e.kind === "text") return drawText(ctx, e, dc, override?.color);
+  if (e.kind === "text") {
+    const line = calloutLine(e, dc.layers.get(e.layerId)?.scale ?? 1);
+    if (line) strokeEntity(ctx, line, dc, override);
+    return drawText(ctx, e, dc, override?.color);
+  }
   const layer = dc.layers.get(e.layerId);
   const isGuide = e.kind === "guide";
   ctx.strokeStyle = override?.color || (isGuide ? dc.theme.guide : (e.style?.color || layer?.color || dc.theme.ink));
@@ -273,15 +279,20 @@ export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawC
   const dashName = effectiveDash(e.style?.dash, dc.layers.get(e.layerId)?.dash);
   ctx.setLineDash(override?.dash ?? (isGuide ? [4, 4] : (DASH_PATTERNS[dashName] ?? [])));
   ctx.beginPath();
-  for (const p of primsOf(e, dc.symbols)) tracePrim(ctx, dc.cam, p);
+  for (const p of prims ?? primsOf(e, dc.symbols)) tracePrim(ctx, dc.cam, p);
   ctx.stroke();
   ctx.setLineDash([]);
 }
 
 function drawEndings(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext) {
+  if (e.kind === "text") {
+    const line = calloutLine(e, dc.layers.get(e.layerId)?.scale ?? 1);
+    if (line) drawEndings(ctx, line, dc);
+    return;
+  }
   if (!e.style?.startEnding && !e.style?.endEnding) return;
   const k = dc.layers.get(e.layerId)?.scale ?? 1;
-  const size = 3.2 * k;
+  const size = endingSize(e) * k;
   const color = e.style?.color || dc.layers.get(e.layerId)?.color || dc.theme.ink;
   for (const end of pathEnds(e)) {
     const kind = endingKind(e, end.at);
@@ -316,8 +327,8 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
     if (layer && (!layer.visible || layer.frozen)) continue;
     if (e.style?.fill) fillEntity(ctx, e, dc);
     if (e.kind === "wall" && e.assembly) for (const v of wallLayerFills(e, outlineOf(e, dc.symbols))) fillEntity(ctx, v, dc);
-    if (e.kind === "symbol") fillSymbol(ctx, e, dc);
-    strokeEntity(ctx, e, dc);
+    if (e.kind === "symbol") paintSymbol(e, dc.symbols, (part) => fillSymbolPart(ctx, e, part, dc), (prims) => strokeEntity(ctx, e, dc, undefined, prims));
+    else strokeEntity(ctx, e, dc);
     drawEndings(ctx, e, dc);
     if (e.locked && !dc.hideLocks) {
       const b = entityBBox(e, dc.symbols);
@@ -331,40 +342,18 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
         ctx.stroke();
       }
     }
-    if (e.kind === "symbol") for (const t of symbolTexts(e, dc.symbols)) drawText(ctx, t, dc, t.style?.color || e.style?.color);
+    if (e.kind === "symbol")
+      for (const t of symbolTexts(e, dc.symbols)) {
+        strokeEntity(ctx, t, dc, { color: t.style?.color || e.style?.color });
+        drawEndings(ctx, t, dc);
+      }
   }
 }
 
-/** Fills of the parts of a symbol (solid fills; patterns at the instance's layer scale). */
-function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind: "symbol" }>, dc: DrawContext, parent?: Transform2D, layerId = inst.layerId, depth = 0, instColor = inst.style?.color) {
-  const defs = dc.symbols.symbols;
-  const def = defs instanceof Map ? defs.get(inst.symbolId) : defs?.[inst.symbolId];
-  if (!def || depth > 8) return;
-  const own = symbolTransform(def.origin, inst.position, inst.rotation, inst.scaleX, inst.scaleY);
-  // Compose with the parent placement exactly as toPrims does.
-  const T = parent ? multiply(parent, own) : own;
-  for (const child of def.entities) {
-    if (child.kind === "symbol") {
-      fillSymbol(ctx, child, dc, T, layerId, depth + 1, child.style?.color || instColor);
-      continue;
-    }
-    const pat = patternById(child.style?.fill);
-    const rings = pat && fillRings(child, dc.symbols);
-    if (!pat || !rings || !rings[0] || rings[0].length < 3) continue;
-    const mapped = rings.map((r) => r.map((p) => apply(T, p)));
-    const ink = child.style?.color || instColor || dc.layers.get(layerId)?.color || dc.theme.ink;
-    // Same path as model entities, so patterned hatches draw as patterns (at the instance layer's scale).
-    const synthetic: Entity = {
-      id: `${inst.id}:fill`,
-      kind: "polyline",
-      layerId,
-      points: mapped[0],
-      closed: true,
-      ...(mapped.length > 1 ? { holes: mapped.slice(1) } : {}),
-      style: { ...child.style, color: ink },
-    } as Entity;
-    fillEntity(ctx, synthetic, dc);
-  }
+/** Fill of one shape in a symbol (patterns at the instance's layer scale). */
+function fillSymbolPart(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind: "symbol" }>, part: SymbolPart, dc: DrawContext) {
+  const shape = symbolFill(inst, part, part.color || dc.layers.get(inst.layerId)?.color || dc.theme.ink, dc.symbols);
+  if (shape) fillEntity(ctx, shape, dc);
 }
 
 /** Fill pattern or solid fill inside a closed entity, under its outline. */
@@ -389,9 +378,15 @@ export function fillEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawCon
   const ink = e.style?.color || layer?.color || dc.theme.ink;
   const finest = pat.families ? Math.min(...pat.families.map((f) => f.spacing)) * k * dc.cam.zoom : Infinity;
   if (pat.solid || !result || result.dense || finest < 1.5) {
+    const painted = pat.painted ? paintOf(e.style, rings, ink) : null;
     path();
-    ctx.fillStyle = pat.solid ? (pat.solid === "#000000" ? ink : pat.solid) : "#c8c8c8";
+    ctx.fillStyle = painted?.color ?? (pat.solid ? (pat.solid === "#000000" ? (e.style?.fillColor ?? ink) : pat.solid) : "#c8c8c8");
     ctx.fill("evenodd");
+    const look = painted && canvasPaint(ctx, painted.paint, (p) => worldToScreen(dc.cam, p));
+    if (look) {
+      ctx.fillStyle = look;
+      ctx.fill("evenodd");
+    }
     return;
   }
   // Lines closer than ~1.5 px read as a tint; draw them as one.
@@ -429,7 +424,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   const s = worldToScreen(dc.cam, e.position);
   if (px < 2) {
     // Too small to read: a grey bar the size of the text keeps its place visible.
-    const w = textWidth(e.text, e.height * (layer?.scale ?? 1)) * (e.widthFactor ?? 1) * dc.cam.zoom;
+    const w = textWidth(e.text, e.height * (layer?.scale ?? 1), e.style?.bold) * (e.widthFactor ?? 1) * dc.cam.zoom;
     ctx.save();
     ctx.translate(s.x, s.y);
     ctx.rotate(-e.rotation);
@@ -442,7 +437,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   ctx.translate(s.x, s.y);
   ctx.rotate(-e.rotation);
   if (e.widthFactor) ctx.scale(e.widthFactor, 1);
-  ctx.font = `${px}px ${TEXT_FONT}`;
+  ctx.font = `${e.style?.bold ? "bold " : ""}${px}px ${TEXT_FONT}`;
   ctx.textAlign = e.align;
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = color || e.style?.color || layer?.color || dc.theme.ink;
@@ -560,6 +555,28 @@ export function drawCrosshair(ctx: CanvasRenderingContext2D, cam: Camera, p: Vec
 export const symbolsCtx = (defs: SymbolDef[]): PrimContext => ({ symbols: new Map(defs.map((d) => [d.id, d])) });
 
 /** Title block in the lower-right of every page. Same geometry the plot uses. `paperSpace` draws it at 1:1 on the sheet. */
+const pictures = new Map<string, HTMLImageElement>();
+
+/** The picture behind the drawing. `again` is called once it has been read, the first time. */
+export function drawUnderlay(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, again: () => void) {
+  const { underlay: u, underlayImage: src } = doc;
+  if (!u || !src || u.hidden) return;
+  let img = pictures.get(src);
+  if (!img) {
+    pictures.clear(); // one drawing at a time is open, and pictures are big
+    img = new Image();
+    img.src = src;
+    pictures.set(src, img);
+  }
+  if (!img.complete) return void img.addEventListener("load", again, { once: true });
+  if (!img.naturalWidth) return;
+  const p = worldToScreen(cam, { x: u.at.x, y: u.at.y + u.h * u.size });
+  ctx.save();
+  ctx.globalAlpha = 1 - u.fade;
+  ctx.drawImage(img, p.x, p.y, u.w * u.size * cam.zoom, u.h * u.size * cam.zoom);
+  ctx.restore();
+}
+
 export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, layout?: Layout) {
   const local = titleBlockLocal(doc, layout);
   const paperSpace = !!layout;

@@ -1,6 +1,8 @@
 // Document data model. Everything is plain, serializable data (no functions,
 // no class instances) so it can go straight into the store, undo stack and
 // the .tcad file. Model units are millimetres; angles are radians, CCW.
+import type { SolidsRecipe } from "./solidItems";
+import type { Underlay } from "./underlay";
 import type { Vec2 } from "./vec";
 
 export type Id = string;
@@ -20,10 +22,22 @@ export interface StyleRef {
   fill?: string;
   /** Pattern size multiplier (1 = the pattern's paper size at the layer scale). */
   fillScale?: number;
+  /** Colour of a solid fill, a material or the start of a fade, when it isn't the line colour (or the material's own). */
+  fillColor?: string;
+  /** Colour a fade ends in. */
+  fillTo?: string;
+  /** Direction of the grain or the fade, degrees counter-clockwise from the x axis. */
+  fillAngle?: number;
+  /** Where a material's own mm land in the drawing: x' = a*x + c*y + e, y' = b*x + d*y + f. For a face seen at a slant. */
+  fillMap?: [number, number, number, number, number, number];
   /** Cap at the start of an open path. */
   startEnding?: LineEnding;
   /** Cap at the end of an open path. */
   endEnding?: LineEnding;
+  /** Bold letters, for text. */
+  bold?: true;
+  /** Length of the caps in paper mm (3.2 when missing). */
+  endingSize?: number;
 }
 
 interface EntityBase {
@@ -71,6 +85,13 @@ export interface PolylineEntity extends EntityBase {
    * Made by Subtract when the result has an island of empty space.
    */
   holes?: Vec2[][];
+  /**
+   * On one shape of a 3D view: what the whole view (its innermost group) is made from, so it can be
+   * redrawn. `outline` is this shape's own outline as the picture had it; comparing it with `points`
+   * tells where the view has been moved, turned or scaled to since. `shapes` is how many shapes the
+   * view has, to notice when others were added to or taken from its group. See state/solidViews.
+   */
+  view3d?: SolidsRecipe & { outline: Vec2[]; shapes: number };
 }
 
 export interface DoubleLineEntity extends EntityBase {
@@ -241,6 +262,23 @@ export interface DimLook {
   number: DimNumber;
 }
 
+export type SolidDimSide = "left" | "right" | "top" | "bottom";
+
+/** A size in a 3D view. */
+export interface SolidDim {
+  /** Group id of the view. */
+  view: Id;
+  /** x: width, y: depth (the thickness of a wall layer), z: height. */
+  along: "x" | "y" | "z";
+  /** Names of the first and last piece it spans. Missing: the whole view. */
+  from?: string;
+  to?: string;
+  /** Where the dimension line stands. */
+  side: SolidDimSide;
+  /** How far it stands off everything in the view, mm in the view's own size. */
+  off: number;
+}
+
 export interface DimensionEntity extends EntityBase {
   kind: "dimension";
   dimType: DimensionType;
@@ -254,6 +292,12 @@ export interface DimensionEntity extends EntityBase {
   textShift?: Vec2;
   /** Set on dimensions from other programs' files; used instead of the drawing's dimension style. */
   look?: DimLook;
+  /** Ends of the dimension line when its extension lines run at a slant, as in a 3D view. */
+  slant?: [Vec2, Vec2];
+  /** The size to show, mm, when the measured points stand for something of another size. */
+  real?: number;
+  /** What it measures in a 3D view. The points, slant and real size follow from it. */
+  solid?: SolidDim;
   /** Chain/baseline group id. */
   groupId?: Id;
 }
@@ -285,6 +329,43 @@ export interface RoomTag {
 }
 
 /** A line of text. `height` is the em size in paper mm (× layer scale in the model). */
+/** The part of a 3D view a callout points at. */
+export interface PartAnchor {
+  /** Group id of the view. */
+  view: Id;
+  /** Name of the piece or layer. */
+  part: string;
+  /** Where in the box around what shows of the part, from 0 to 1. */
+  at: [number, number];
+  /** The words come from the wall layer's note too, until someone types others. */
+  auto?: true;
+}
+
+/** An arrow from a text. */
+export interface Callout {
+  /** The tip of the arrow, then any corners of the line. It ends beside the text by itself. */
+  points: Vec2[];
+  on?: PartAnchor;
+}
+
+/** A table or spec block, drawn as a group of texts and lines. Sizes are paper mm. */
+export interface TableSpec {
+  /** Top to bottom; each cell may hold line breaks. */
+  rows: string[][];
+  /** Text height. */
+  height: number;
+  /** Column widths. Missing or 0: as wide as the longest words, unwrapped. */
+  widths?: number[];
+  align?: ("left" | "center" | "right")[];
+  /** none: a spec block; rows: a line under every row; grid: all lines. */
+  lines: "none" | "rows" | "grid";
+  title?: string;
+  /** The first row is a heading in bold. */
+  header?: true;
+  /** Extra space between rows. */
+  gap?: number;
+}
+
 export interface TextEntity extends EntityBase {
   kind: "text";
   /** Baseline anchor point. */
@@ -297,6 +378,9 @@ export interface TextEntity extends EntityBase {
   widthFactor?: number;
   /** Makes this an associative room tag; `text` is then generated, not typed. */
   room?: RoomTag;
+  callout?: Callout;
+  /** On the first text of a table: what the table is made from, where its top left corner is seen from this text, and how many shapes it has. */
+  table?: TableSpec & { corner: Vec2; shapes: number };
 }
 
 export type Entity =
@@ -461,6 +545,9 @@ export interface CadDocument {
   views?: SavedView[];
   /** Paper-space sheets. Absent means the drawing has model space only. */
   layouts?: Layout[];
+  /** A picture behind the drawing, to trace over (kernel/underlay): its place, and the PNG or JPEG as a data URL. */
+  underlay?: Underlay;
+  underlayImage?: string;
 }
 
 export const DOCUMENT_VERSION = 1;

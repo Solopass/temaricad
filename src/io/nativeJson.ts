@@ -1,8 +1,12 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
+import { isImage, readUnderlay } from "../kernel/underlay";
+import { readTable } from "../kernel/table";
+import { cleanFill } from "../kernel/materials";
 import { patternById } from "../kernel/hatch";
 import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
 import { STANDARDS, readDimLook, readDimSettings } from "../kernel/dimensions";
+import { readSavedRecipe } from "../kernel/wallBuild";
 import { normalizeSheet } from "../state/sheetModel";
 
 export const FILE_EXT = "tcad";
@@ -141,7 +145,9 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
     const st = e.style as Record<string, unknown>;
     for (const k of ["color", "dash"]) if (st[k] !== undefined && typeof st[k] !== "string") delete st[k];
     if (st.fill !== undefined && (typeof st.fill !== "string" || !patternById(st.fill))) delete st.fill;
-    for (const k of ["penWeight", "fillScale"]) if (st[k] !== undefined && !isPos(st[k])) delete st[k];
+    if (st.bold !== true) delete st.bold;
+    cleanFill(st);
+    for (const k of ["penWeight", "fillScale", "endingSize"]) if (st[k] !== undefined && !isPos(st[k])) delete st[k];
   }
   const def = (k: string, v: unknown) => {
     if (any[k] === undefined) any[k] = v;
@@ -180,6 +186,13 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
       // bulges[i] is segment i: n-1 entries for an open polyline, n for a closed one (a missing tail reads as 0).
       if (e.bulges !== undefined && !(Array.isArray(e.bulges) && e.bulges.every(isNum) && Array.isArray(e.points) && (e.bulges.length === e.points.length || e.bulges.length === e.points.length - 1))) delete any.bulges;
       if (e.holes !== undefined && !(Array.isArray(e.holes) && e.closed && e.holes.every((h) => isPts(h, 3)))) delete any.holes;
+      if (any.view3d !== undefined) {
+        // Damaged: the shapes stay, as plain shapes.
+        const recipe = readSavedRecipe(any.view3d);
+        const { outline, shapes } = (any.view3d ?? {}) as { outline?: unknown; shapes?: unknown };
+        if (recipe && isPts(outline, 3) && isPos(shapes)) any.view3d = { ...recipe, outline, shapes };
+        else delete any.view3d;
+      }
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":
       return isPts(e.points, 3);
@@ -223,6 +236,7 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         if (look) any.look = look;
         else delete any.look; // damaged: the drawing's own dimension style
       }
+      cleanSolidDim(any);
       return DIM_TYPES.has(e.dimType) && isPts(e.points, e.dimType === "centerMark" ? 1 : e.dimType === "angular" ? 4 : 2) && isPt(e.linePoint);
     case "symbol":
       def("rotation", 0);
@@ -242,8 +256,39 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
           if (typeof r.area !== "number" || !Number.isFinite(r.area)) delete r.area;
         }
       }
+      if (any.table !== undefined) {
+        const t = any.table as Record<string, unknown> | null;
+        // A damaged table leaves its words and lines.
+        try {
+          if (!isPt(t?.corner) || !Number.isInteger(t?.shapes)) throw new Error();
+          any.table = { ...readTable(t), corner: t!.corner, shapes: t!.shapes };
+        } catch {
+          delete any.table;
+        }
+      }
+      if (any.callout !== undefined) {
+        const c = any.callout as Record<string, unknown> | null;
+        // A damaged arrow leaves the words.
+        if (!c || typeof c !== "object" || !isPts(c.points, 1)) delete any.callout;
+        else if (c.on !== undefined) {
+          const on = c.on as Record<string, unknown> | null;
+          if (!on || typeof on !== "object" || typeof on.view !== "string" || typeof on.part !== "string" || !Array.isArray(on.at) || on.at.length !== 2 || !on.at.every(isNum)) delete c.on;
+        }
+      }
       return isPt(e.position) && typeof e.text === "string" && isPos(e.height) && isNum(e.rotation) && ALIGNS.has(e.align);
   }
+}
+
+/** Slanted dimensions: a damaged one becomes a plain dimension between its points. */
+function cleanSolidDim(e: Record<string, unknown>) {
+  const s = e.solid as Record<string, unknown> | undefined;
+  const name = (v: unknown) => v === undefined || typeof v === "string";
+  if (s !== undefined && !(s && typeof s === "object" && typeof s.view === "string" && ["x", "y", "z"].includes(s.along as string) && ["left", "right", "top", "bottom"].includes(s.side as string) && isNum(s.off) && name(s.from) && name(s.to))) delete e.solid;
+  if (e.slant !== undefined && !(isPts(e.slant, 2) && (e.slant as unknown[]).length === 2 && e.dimType === "aligned")) {
+    delete e.slant;
+    delete e.solid;
+  }
+  if (e.real !== undefined && !(isNum(e.real) && (e.real as number) >= 0)) delete e.real;
 }
 
 export interface LoadResult {
@@ -363,5 +408,8 @@ export function parseDocument(text: string): LoadResult {
     ...(readViews(d.views) ? { views: readViews(d.views) } : {}),
     ...(readLayouts(d.layouts) ? { layouts: readLayouts(d.layouts) } : {}),
   };
+  const [picture, image] = [readUnderlay(d.underlay), d.underlayImage];
+  if (picture && isImage(image)) Object.assign(doc, { underlay: picture, underlayImage: image });
+  else if (d.underlay || image) warnings.push("The picture behind the drawing was damaged and left out.");
   return { doc, warnings };
 }

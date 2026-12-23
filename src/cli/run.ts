@@ -8,6 +8,7 @@
 //
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
+import { withPicture } from "./pictureFile";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
@@ -293,7 +294,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
         const o: unknown = JSON.parse(line);
         if (!isPlainObject(o) || typeof o.command !== "string") throw new Error('missing "command"');
         if (o.args !== undefined && !isPlainObject(o.args)) throw new Error('"args" must be an object');
-        steps.push({ command: resolveName(o.command), args: (o.args as Record<string, unknown>) ?? {} });
+        const command = resolveName(o.command);
+        steps.push({ command, args: withPicture(command, (o.args as Record<string, unknown>) ?? {}) });
       } catch (e) {
         return fail("batch", "bad_args", `Line ${i + 1} is not a command: ${(e as Error).message}`, 2, { line: i + 1 });
       }
@@ -321,6 +323,11 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       } catch {
         return fail(cmdName, "bad_args", "--args must be a JSON object.", 2);
       }
+    }
+    try {
+      Object.assign(args, withPicture(cmdName, args));
+    } catch (e) {
+      return fail(cmdName, "bad_args", (e as Error).message, 2);
     }
     env = execute(session, cmdName, args);
     if (!env.ok) return render(env, format, env.error.code === "unknown_command" ? 2 : 1);
@@ -400,7 +407,8 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
           const o: unknown = JSON.parse(line);
           if (!isPlainObject(o) || typeof o.command !== "string") throw new Error('missing "command"');
           if (o.args !== undefined && !isPlainObject(o.args)) throw new Error('"args" must be an object');
-          batch.push({ command: resolveName(o.command), args: (o.args as Record<string, unknown>) ?? {} });
+          const command = resolveName(o.command);
+          batch.push({ command, args: withPicture(command, (o.args as Record<string, unknown>) ?? {}, io.cwd) });
         } catch (e) {
           return fail("batch", "bad_args", `Line ${i + 1} is not a command: ${(e as Error).message}`, 2, { line: i + 1 });
         }
@@ -468,6 +476,11 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
         }
       }
       const cmd = resolveName(name);
+      try {
+        Object.assign(args, withPicture(cmd, args, io.cwd));
+      } catch (e) {
+        return fail(cmd, "bad_args", (e as Error).message, 2);
+      }
       const wantsPng = cmd === "export.png" || (cmd === "render" && args.as === "png");
       if (wantsPng) {
         // The app window has no PNG command: fetch its SVG and rasterise it here.

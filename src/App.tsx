@@ -15,6 +15,16 @@ import { CommandLine } from "./components/CommandLine";
 import { LayoutTabs } from "./components/LayoutTabs";
 import { ShortcutBar } from "./components/ShortcutBar";
 import { ContextMenu } from "./components/ContextMenu";
+import { SolidViewDialog } from "./components/SolidViewDialog";
+import { WallViewDialog } from "./components/WallViewDialog";
+import { PictureDialog } from "./components/PictureDialog";
+import { TableDialog } from "./components/TableDialog";
+import { type FoundTable, selectedTable } from "./state/tables";
+import type { SolidsRecipe } from "./kernel/solidItems";
+import { postNotice } from "./state/notices";
+import { useDocumentStore } from "./state/useDocumentStore";
+import { selectedView } from "./state/solidViewEdit";
+import type { FoundView } from "./state/solidViews";
 import { AppDialogs } from "./components/AppDialogs";
 import { NoticeBanner } from "./components/NoticeBanner";
 import { WelcomeCard } from "./components/WelcomeCard";
@@ -61,6 +71,9 @@ export default function App() {
   const [open, setOpenState] = useState<PaletteState>(loadOpen);
   const [keysOpen, setKeysOpen] = useState(() => loadFlag(KEYS_OPEN));
   const [agentOpen, setAgentOpen] = useState(() => loadFlag(AGENT_OPEN));
+  const [picture, setPicture] = useState<{ view: FoundView | null } | null>(null);
+  const [table, setTable] = useState<{ table: FoundTable | null } | null>(null);
+  const [solidView, setSolidView] = useState<{ view: FoundView | null; wall: boolean; pieces?: SolidsRecipe } | null>(null);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
@@ -106,6 +119,23 @@ export default function App() {
       if (id === "window.shortcuts") updateKeys((v) => !v);
       if (id === "window.agent") updateAgent((v) => !v);
       if (id === "agent.settings") setAgentSettings(true);
+      if (id === "view3d.open" || id === "wall3d.open") {
+        const view = selectedView();
+        if (typeof view === "string") postNotice(view);
+        // A selected view opens in the window it was made in.
+        else setSolidView({ view, wall: view ? !!view.recipe.wall : id === "wall3d.open" });
+      }
+      if (id === "picture.open") {
+        const view = selectedView();
+        if (typeof view === "string") postNotice(view);
+        setPicture({ view: typeof view === "string" ? null : view });
+      }
+      if (id === "table.open") {
+        const { doc, selection } = useDocumentStore.getState();
+        const t = selectedTable(doc, selection);
+        if (typeof t === "string") postNotice(t);
+        else setTable({ table: t });
+      }
       const palettes: Record<string, PaletteId> = {
         "window.modifiers": "modifiers",
         "window.layers": "layers",
@@ -141,6 +171,10 @@ export default function App() {
       <ContextMenu />
       <AppDialogs />
       <AgentBridgePanel panelOpen={agentOpen} />
+      {solidView?.wall && <WallViewDialog view={solidView.view} onClose={() => setSolidView(null)} onPieces={(pieces) => setSolidView({ view: solidView.view, wall: false, pieces })} />}
+      {solidView && !solidView.wall && <SolidViewDialog view={solidView.view} start={solidView.pieces} onClose={() => setSolidView(null)} />}
+      {picture && <PictureDialog view={picture.view} onClose={() => setPicture(null)} />}
+      {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>
   );

@@ -87,6 +87,12 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 - **Wall Styles**: Select walls and choose `Arrange ▸ Wall Style: …` (stud wall, insulated exterior, double cavity masonry, brick and block cavity). The wall's thickness becomes the sum of its layers, and layer boundaries and hatches draw on screen, in plots and in DXF export. CLI/MCP: `wall.styles`, `wall.style` (built-in or custom layers).
 - **Opening Grips**: Select a wall with openings to drag the **centre** (slide along wall), **jamb** (resize width), or **swing** grip. Press `Alt+Shift+S` to flip the door swing.
 - **Custom Symbols**: Select objects and run `Arrange ▸ Make Symbol` (`Ctrl+Shift+Y`). Export/import `.tcsym` symbol libraries from the Symbols palette.
+- **3D Views**: `Arrange ▸ New 3D View…` draws boxes, cylinders and shapes as a 3D-looking picture, isometric or in perspective. Give each piece its real size, colour, material and layer, and drag the picture to walk around it. What hides what is worked out for you. **Double-click** a 3D view to change its pieces or its viewpoint later; it is redrawn where it stands. CLI/MCP: `draw.solids`, `solids.info`, `solids.edit`.
+- **3D Walls**: `Arrange ▸ New 3D Wall…` draws a wall as on shop drawings, with its layers cut back one behind the other. Start from aluminum composite, phenolic, corrugated or screenwall panels, then change the list of layers from outside to inside: thickness, material, studs and girts with their spacing. Everything behind a layer moves along when its thickness changes. **Save…** keeps a wall for other drawings. Double-click a wall to change it. On a sheet at a small scale such as 1/4" = 1'-0" a new wall is drawn enlarged, like a detail, so its layers and notes can be read; the dimensions still show the real sizes.
+- **Callouts and dimensions on 3D views**: a new 3D wall gets a callout for every layer and the thickness of the thick ones, and they follow when you change the wall. Each layer's **Callout** box holds its words; write `{thickness}` where the thickness goes. For other sizes use the Dimension tool's **3D View** method: click a named part, then click beside, below or along the depth of the view. The number is the real size, not the slanted one. CLI/MCP: `draw.callout`, `draw.dim3d`, `wall3d.notes`.
+- **Tables and spec blocks**: **Arrange ▸ Table…** makes text in columns: a spec block with labels on the left and values on the right, numbered notes, or a sheet index with lines. Long text wraps in its column and pushes the next rows down. Cells copied from a spreadsheet can be pasted straight in. Double-click a selected table to change it. CLI/MCP: `draw.table`, `table.info`, `table.edit`. **Bold text** and **Arrow size** are in the Attributes palette (`style` with `bold` or `endingSize`).
+- **Picture behind the drawing**: **View ▸ Picture Behind Drawing…** puts a photo, scan or sheet behind the drawing to trace over. **Set True Size…**: click two points and type their real distance. To give a 3D view the angle of the picture, select the view first, then **Match 3D View…** and drag at least 5 corners of the blue box onto the same corners in the picture; **Corners of** switches to one piece, such as the panels. The picture is saved with the drawing and never plotted. CLI/MCP: `underlay.set`, `underlay.info`, `underlay.remove`, `solids.match`; `export.png` with `underlay` shows it.
+- **Big sheets**: paper goes up to ARCH E (36 × 48 in) in **Rulers and Drawing Size** and **Plot**. Saved PDFs are packed, so a full sheet stays small enough to email.
 - **Edit Symbol in Place**: Double-click a symbol (or press `Alt+Shift+E`) to edit its geometry directly—every instance updates live in the same undo step. Press `Alt+Shift+E` again to exit.
 
 ---
@@ -105,8 +111,8 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 
 ### Text & Leader Callouts (`Q`)
 - **Click to Type**: Place single or multi-line text (use `\n` in text edits for multiple lines). Double-click any text entity to edit its contents; use the Methods bar for paper height, alignment, and rotation.
-- **Room Tag**: Switch the Text tool to **Room Tag**, click inside a closed room and type its name. The label shows the name and the net floor area inside the walls, and the area recomputes whenever the walls change (same undo step). CLI/MCP: `room.tag`, `room.update`, `room.list`.
-- **Leader Callout**: Switch the Text tool to **Leader Callout**, click the arrow tip, click one or more elbow/landing points, press `Enter` (or right-click), and type the callout label.
+- **Room Tag**: Switch the Text tool to **Room Tag**, click inside a closed room and type its name. The label shows the name and the net floor area inside the walls, and the area recomputes whenever the walls change (same undo step). A doorway counts only up to the face of the wall. CLI/MCP: `room.add`, `room.check`, `room.tag`, `room.update`, `room.list`.
+- **Leader Callout**: Switch the Text tool to **Leader Callout**, click what the arrow points at, click where the text goes (or corners of the line first), press `Enter` (or right-click), and type the words. Text, line and arrow are one object: move the text and the line follows, drag the arrow's handle to point elsewhere. An arrow on a named part of a 3D view stays on that part when the view changes.
 
 ### Measure (`J`) & Get Info (`Ctrl+I`)
 - **Measure (`J`)**:
@@ -129,6 +135,8 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 
 ### Hatches & Boundary Hatch (`Z`)
 - **13 Patterns**: Solid, Light/Dark Gray, ANSI31, Crosshatch, Steel, Brick, Concrete, Insulation, Wood, Earth, and Sand.
+- **Materials**: Rock Wool, Light and Dark Wood, Brushed and Painted Metal, Sheathing and Membrane look like the real thing. They keep their real size at every layer scale. With a shape selected, pick any **Fill colour** and the **Direction** of the grain; both stay with the shape when you turn or copy it.
+- **Colour Fade**: Goes smoothly from one colour to another, in any direction.
 - **Boundary Hatch (`Z`)**: Click **inside any enclosed region** bounded by lines, arcs, walls, or shapes—TemariCad traces the minimal closed boundary and fills it with the active hatch pattern.
 
 ### Match Properties Eyedropper (`N`)
@@ -140,6 +148,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 
 ### Native `.tcad` Files & Auto-Recovery
 - `File ▸ New` (`Ctrl+N`), `Open` (`Ctrl+O`), `Save` (`Ctrl+S`), `Save As` (`Ctrl+Shift+S`).
+- **Desktop app**: a `.tcad` file linked to TemariCad opens with a double-click, in the window that is already open if there is one. Unsaved changes are only discarded if you say so, and nothing is replaced while an agent is drawing.
 - Unsaved changes show a `•` in the title bar and trigger an automatic crash-recovery backup every 30 seconds.
 
 ### DXF Import & Export (`Ctrl+Shift+E`)
@@ -167,11 +176,15 @@ Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool a
 ## Agent Bridge (Local AI)
 
 ### What it does
-An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines and text; copy and array; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, walls, doors, windows and symbols; give walls a layered style; tag rooms with their name and area; set the paper size and title block; make paper layouts and add, move or rescale their viewports, hiding or recolouring layers in one; measure; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). All numbers are millimetres.
+An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines, outlines with curved sides, smooth curves and text; draw furniture and parts as a 3D-looking view from their real sizes; copy, array and mirror; line things up and space them evenly; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, rooms of a given inside size, walls, doors, windows and symbols; give walls a layered style; tag rooms with their name and area; set the paper size and title block; make paper layouts and add, move or rescale their viewports, hiding or recolouring layers in one; measure; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). All numbers are millimetres.
 
 Exports and pictures show model space unless the agent names a layout, whichever tab you have open. The agent can't delete layouts or viewports (Undo takes back its own) and can't change a locked viewport.
 
-A new drawing is started as a **part** (full size) or a **building** (1:48 for feet and inches, 1:100 for metric), and every layer shares that scale. If dimensions or text come out far too big or small for the drawing, the agent is told and can fix it.
+A new drawing is started as a **part** (full size) or a **building** (1:48 for feet and inches, 1:100 for metric), and every layer shares that scale. If dimensions or text come out far too big or small for the drawing, the agent is told and can fix it. It is also told when a named room has no door, or when two room names share one space because a wall is missing.
+
+The agent can name what it draws and use that name later. The name is kept as a tag on the object. When it looks at the drawing it also gets a list, in words, of what is probably wrong: overlapping text, text that sticks out of its box, objects hidden under a later one or drawn twice, line ends that nearly meet, uneven spacing. That helps local models that can't see pictures.
+
+A 3D-looking view is made of flat filled shapes in one group. It doesn't turn: to see the other side, the agent draws it again from there.
 
 ### The agent folder
 The agent can only open, save and export files inside one folder: **Documents\TemariCAD** unless the bridge is started with `TEMARICAD_AGENT_DIR` set to another folder. It can't reach anything outside it, and it can only use `.tcad`, `.dxf`, `.svg`, `.png` and `.pdf` files.
