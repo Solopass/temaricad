@@ -16,6 +16,7 @@ import { type PrimContext, bsplineOf, flattenPrim, primsOf } from "../kernel/pri
 import { type DimStyle, STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textShiftFor } from "../kernel/dimensions";
 import { type DimVars, arrowKind, dimLookFrom, headerDimVars, overrideDimVars, styleDimVars } from "./dxfDimStyle";
 import { calloutLine } from "../kernel/callout";
+import { type TextLook, familyLook, fileLook, lookName, lookOf } from "../kernel/fonts";
 import { hasOutline, isMask, isPicture } from "../kernel/cover";
 import { type Picture, type PictureEntity, baseName, readPlaced } from "../kernel/picture";
 import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
@@ -595,6 +596,15 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     dimName.set(e.id, name);
     return name;
   };
+  /** Text styles for letters that aren't the usual ones, by name. */
+  const fonts = new Map<string, TextLook>();
+  const letters = (e: Entity) => {
+    const { look } = lookOf(e.style);
+    if (!look) return;
+    const name = look.bold && !look.italic && !look.font ? "BOLD" : lookName(look);
+    if (name !== "BOLD") fonts.set(name, look);
+    g(7, name);
+  };
   const text = (e: Entity, layer: string, p: { x: number; y: number }, str: string, em: number, angle: number, align: "left" | "center" | "right", extra: string[] = [], widthFactor = 1) => {
     const lines = textLines(str);
     const step = LINE_HEIGHT * em;
@@ -615,7 +625,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       g(72, 1);
       const chunks = pieces(words, 240);
       chunks.forEach((t, i) => g(i < chunks.length - 1 ? 3 : 1, t));
-      if (e.kind === "text" && e.style?.bold) g(7, "BOLD");
+      if (e.kind === "text") letters(e);
       g(11, c);
       g(21, s);
       g(31, 0);
@@ -635,7 +645,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       g(40, X(em * CAP)); // DXF height is the cap height
       g(1, line.replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%")); // typed percent signs, not an underline code
       if (widthFactor !== 1) g(41, widthFactor);
-      if (e.kind === "text" && e.style?.bold) g(7, "BOLD");
+      if (e.kind === "text") letters(e);
       if (angle) g(50, (normAngle(angle) * 180) / Math.PI);
       if (align !== "left") {
         g(72, align === "center" ? 1 : 2);
@@ -1123,7 +1133,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       }),
     };
   });
-  return structureDxf(out, { sheets, pictureFrames: [...doc.entities, ...doc.symbols.flatMap((s) => s.entities), ...sheetEntities(doc)].some((e) => isPicture(e) && !!e.picture.frame),
+  return structureDxf(out, { sheets, fonts, pictureFrames: [...doc.entities, ...doc.symbols.flatMap((s) => s.entities), ...sheetEntities(doc)].some((e) => isPicture(e) && !!e.picture.frame),
     page: { paper: page, tags: part ? [] : xChunks("page", pageTag(doc)).map(encodeText) }, imperial, dimVars: dimVars.filter(([, v]) => v !== ""), safe: encodeText, comment: part ? "" : OURS }).join("\r\n") + "\r\n";
 }
 
@@ -1599,6 +1609,22 @@ const unescapeText = (s: string) =>
     .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/%%(?:([dpcuok%])|(\d{3}))/gi, (_m, c: string | undefined, n: string) => (c ? PERCENT_CODES[c.toLowerCase()] : String.fromCharCode(+n)));
 
+/** The font an MTEXT gives ahead of its words, as \fTimes New Roman|b1|i0|c0|p18; unless it is only for the first few of them. */
+function mtextLook(raw: string): TextLook | undefined {
+  const m = /^((?:\{|\\[ACHQTWacqtp][^;\\]*;|\\[LlOoKk])*)\\([fF])([^;|\\]*)((?:\|[^;|\\]*)*);/.exec(raw);
+  if (!m) return undefined;
+  if (m[1].endsWith("{")) {
+    let depth = 1;
+    for (let i = m[0].length; i < raw.length; i++) {
+      if (raw[i] === "\\") i++;
+      else if (raw[i] === "{") depth++;
+      else if (raw[i] === "}" && !--depth && raw.slice(i + 1).replace(/[{}\s]|\\P/g, "")) return undefined;
+    }
+  }
+  const name = decodeXText(m[3]);
+  return m[2] === "F" || /\.(shx|ttf|ttc|otf)$/i.test(name) ? fileLook(name) : familyLook(name, /\|b1/i.test(m[4]), /\|i1/i.test(m[4]));
+}
+
 /** Strip MTEXT formatting codes; returns lines. */
 function mtextLines(raw: string): string[] {
   let out = "";
@@ -1925,10 +1951,25 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const styleByHandle = new Map<string, string>();
   for (const r of records(tables)) if (r.type === "STYLE" && r.str(5)) styleByHandle.set(r.str(5).toUpperCase(), r.str(2));
 
-  /** Text styles with a bold font. */
-  const boldStyles = new Set<string>();
-  for (const r of records(tables)) if (r.type === "STYLE" && r.str(2) && (/bold|bd[a-z]?\.tt[fc]$/i.test(r.str(3)) || r.str(2).toUpperCase() === "BOLD")) boldStyles.add(r.str(2).toUpperCase());
-  const bolder = (rec: Rec, e: { style?: Entity["style"] }) => (boldStyles.has(rec.str(7, "STANDARD").toUpperCase()) ? { style: { ...e.style, bold: true as const } } : {});
+  /** How the letters of each text style look, by upper-case name, when that isn't the usual way. */
+  const styleLooks = new Map<string, TextLook>();
+  for (const r of records(tables)) {
+    if (r.type !== "STYLE" || !r.str(2)) continue;
+    // The font's own name, and its bold and italic flags, are extended data when it isn't one of AutoCAD's own.
+    const at = r.items.findIndex(([c, v]) => c === 1001 && v.trim().toUpperCase() === "ACAD");
+    const more = at < 0 ? [] : r.items.slice(at + 1);
+    const family = more.find(([c]) => c === 1000)?.[1].trim();
+    const flags = parseInt(more.find(([c]) => c === 1071)?.[1] ?? "0", 10) || 0;
+    const look = family && more[0][0] === 1000 && !/\.shx$/i.test(r.str(3)) ? familyLook(decodeXText(family), !!(flags & 0x2000000), !!(flags & 0x1000000)) : fileLook(decodeXText(r.str(3)));
+    const name = r.str(2).toUpperCase();
+    if (name === "BOLD" || (/bold|bd[a-z]?\.tt[fc]$/i.test(r.str(3)) && !look.bold)) look.bold = true;
+    if (Object.keys(look).length) styleLooks.set(name, look);
+  }
+  /** The look of a text: its text style's, or what its own codes say ahead of all the words. */
+  const lettered = (textStyle: string, e: { style?: Entity["style"] }, codes = "") => {
+    const look = mtextLook(codes) ?? styleLooks.get(textStyle.toUpperCase());
+    return look && Object.keys(look).length ? { style: { ...e.style, ...look } } : {};
+  };
 
   const textHeight = (rec: Rec) => {
     const h = rec.num(40, 2.5);
@@ -2178,7 +2219,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const h72 = rec.num(72);
         const anchor = textUsesAlignPt(rec) ? P(rec.num(11), rec.num(21), f) : P(rec.num(10), rec.num(20), f);
         const align = h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left";
-        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align, ...stretch(rec.num(41, 1)), ...bolder(rec, base) });
+        out.push({ ...base, kind: "text", position: anchor, text: content, height: (textHeight(rec) * k) / 0.72 / textScale(layerId), rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180, align, ...stretch(rec.num(41, 1)), ...lettered(rec.str(7, "STANDARD"), base) });
         return;
       }
       case "MTEXT": {
@@ -2188,7 +2229,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const lead = /^(?:\{|\\[ACFHQTfhcaqtp][^;\\]*;|\\[LlOoKk])*\\W([\d.]+)x?;/.exec(raw)?.[1];
         const wide = stretch(lead ? parseFloat(lead) : (styleWidth.get(rec.str(7, "STANDARD").toUpperCase()) ?? 1));
         // Group 41 is the width of the paragraph: lines longer than that wrap.
-        const lines = wrapText(mtextLines(raw).join("\n"), h * (wide.widthFactor ?? 1), rec.num(41) * k);
+        const letters = lettered(rec.str(7, "STANDARD"), base, raw);
+        const lines = wrapText(mtextLines(raw).join("\n"), h * (wide.widthFactor ?? 1), rec.num(41) * k, letters.style);
         while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
         while (lines.length && !lines[0].trim()) lines.shift();
         if (!lines.length) return degenerate();
@@ -2207,7 +2249,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         // First baseline sits about one cap height below a top-attached insertion point.
         const step = LINE_HEIGHT * h;
         const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - (lines.length - 1) * step) / 2 : -(lines.length - 1) * step;
-        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align, ...wide, ...bolder(rec, base) });
+        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align, ...wide, ...letters });
         return;
       }
       case "WIPEOUT": {
@@ -2386,7 +2428,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         if (text.trim() && it.some(([c]) => c === 12)) {
           const rawTh = rec.num(140, rec.num(40, 2.5));
           const th = rawTh > 0 ? rawTh : 2.5;
-          out.push({ id: id(), layerId, kind: "text", position: P(rec.num(12), rec.num(22)), text, height: (th * k) / 0.72 / textScale(layerId), rotation: 0, align: "left", ...(base.style ? { style: base.style } : {}) });
+          out.push({ id: id(), layerId, kind: "text", position: P(rec.num(12), rec.num(22)), text, height: (th * k) / 0.72 / textScale(layerId), rotation: 0, align: "left", ...(base.style ? { style: base.style } : {}), ...lettered(styleByHandle.get(up(rec.str(343))) ?? "STANDARD", base, label) });
           nLines++;
         }
         if (!nLines) return degenerate();

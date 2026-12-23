@@ -1,4 +1,4 @@
-// Minimal PDF 1.4 writer: vector pages with lines, fills and Helvetica text.
+// Minimal PDF 1.4 writer: vector pages with lines, fills, pictures and text in the standard fonts.
 // Everything written is one byte per character (text uses WinAnsi octal escapes), so
 // string length == byte length and the xref offsets are exact.
 import { zlibSync } from "fflate";
@@ -74,7 +74,7 @@ function streamObject(dict: string, body: string, compress?: boolean): string {
 }
 
 /** Serialise pages to a PDF file as a string with one character per byte. `compress` packs the drawing, to about a tenth. */
-export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string; patterns?: PdfPattern[]; tiles?: PdfTile[]; images?: { name: string; image: PdfImage }[]; /** see-through levels, by name */ clear?: Map<string, number>; compress?: boolean } = {}): string {
+export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string; /** besides Helvetica (F1) and its bold (F2) */ fonts?: Map<string, string>; patterns?: PdfPattern[]; tiles?: PdfTile[]; images?: { name: string; image: PdfImage }[]; /** see-through levels, by name */ clear?: Map<string, number>; compress?: boolean } = {}): string {
   const objects: string[] = []; // 1-based object bodies
   const add = (body: string) => {
     objects.push(body);
@@ -82,8 +82,9 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
   };
   const catalog = add(""); // placeholder, filled below
   const pagesObj = add("");
-  const font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-  const bold = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  const fonts = [...new Map([["Helvetica", "F1"], ["Helvetica-Bold", "F2"], ...(info.fonts ?? [])])]
+    .map(([base, name]) => `/${name} ${add(`<< /Type /Font /Subtype /Type1 /BaseFont /${base} /Encoding /WinAnsiEncoding >>`)} 0 R`)
+    .join(" ");
   const infoObj = add(`<< /Producer ${pdfString(info.producer ?? "TemariCad")} /Title ${pdfString(info.title ?? "Drawing")} >>`);
   const tiles = new Map(
     (info.tiles ?? []).map((t) => {
@@ -105,7 +106,7 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
   const kids: number[] = [];
   for (const p of pages) {
     const content = add(streamObject("", p.ops.join("\n"), info.compress));
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R /F2 ${bold} 0 R >>${patternRes}${imageRes}${clearRes} >> /Contents ${content} 0 R >>`));
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << ${fonts} >>${patternRes}${imageRes}${clearRes} >> /Contents ${content} 0 R >>`));
   }
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
   objects[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;

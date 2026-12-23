@@ -780,8 +780,8 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     if (have) return have;
     const row = ours!.row(type, name);
     if (!row || (type === "LTYPE" && ["CONTINUOUS", "BYLAYER", "BYBLOCK"].includes(up(name)))) return name;
-    const looks = (r: Raw) => (type === "STYLE" ? [up(get(r, 3))] : r.items.filter(([c]) => c !== 2 && c !== 3 && c !== 5 && c !== 70 && c !== 74 && c !== 100 && c !== 105 && !isPointer(c)).map(([c, v]) => (Number.isFinite(Number(v)) ? `${c}:${Math.round(Number(v) * 1e6)}` : `${c}:${v}`)));
-    const wish = type === "LTYPE" ? name : type === "STYLE" && up(name) === "BOLD" ? "TemariCad Bold" : "TemariCad";
+    const looks = (r: Raw) => (type === "STYLE" ? [up(get(r, 3)), up(get(r, 1000)), up(get(r, 1071))] : r.items.filter(([c]) => c !== 2 && c !== 3 && c !== 5 && c !== 70 && c !== 74 && c !== 100 && c !== 105 && !isPointer(c)).map(([c, v]) => (Number.isFinite(Number(v)) ? `${c}:${Math.round(Number(v) * 1e6)}` : `${c}:${v}`)));
+    const wish = type === "LTYPE" ? name : type === "STYLE" && up(name) !== "STANDARD" ? `TemariCad ${up(name) === "BOLD" ? "Bold" : name}` : "TemariCad";
     let made = wish;
     for (let i = 2; ; i++) {
       const there = f.row(type, made);

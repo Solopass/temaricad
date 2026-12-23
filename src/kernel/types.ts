@@ -40,6 +40,9 @@ export interface StyleRef {
   endEnding?: LineEnding;
   /** Bold letters, for text. */
   bold?: true;
+  italic?: true;
+  /** Font family of a text from another program (see kernel/fonts). Missing: Helvetica or Arial. */
+  font?: string;
   /** Length of the caps in paper mm (3.2 when missing). */
   endingSize?: number;
 }

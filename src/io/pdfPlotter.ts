@@ -9,6 +9,7 @@ import type { DisplayList, Mark, PaperSize } from "./plot";
 import { type PdfImage, pdfImage } from "./pdfImage";
 import { type PdfPage, type PdfPattern, type PdfTile, buildPdf, n, pdfString } from "./pdfWriter";
 import { type PlotStyle, colorFor, penFor } from "./svgExporter";
+import { pdfFace } from "../kernel/fonts";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import type { TitleMark } from "../state/titleBlock";
 
@@ -83,8 +84,16 @@ class PdfPaints {
     return this.gray ? grayOf(color) : color;
   }
 
+  /** Fonts by their names in the file. */
+  private readonly fonts = new Map([["Helvetica", "F1"], ["Helvetica-Bold", "F2"]]);
+  font(base: string): string {
+    let name = this.fonts.get(base);
+    if (!name) this.fonts.set(base, (name = `F${this.fonts.size + 1}`));
+    return name;
+  }
+
   resources() {
-    return { patterns: [...this.patterns.values()], tiles: [...this.tiles.values()], images: [...this.images.values()].flatMap((i) => i ?? []), clear: this.clear };
+    return { fonts: this.fonts, patterns: [...this.patterns.values()], tiles: [...this.tiles.values()], images: [...this.images.values()].flatMap((i) => i ?? []), clear: this.clear };
   }
 
   private readonly images = new Map<string, { name: string; image: PdfImage } | null>();
@@ -149,7 +158,7 @@ function markBox(m: Mark): BBox {
   else if (m.t === "fill" || m.t === "image") for (const r of m.rings) for (const p of r) grow(p.x, p.y);
   else if (m.t === "dot") grow(m.p.x, m.p.y);
   else {
-    const w = Math.max(textWidth(m.str, m.height, m.bold) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * m.height) + m.height;
+    const w = Math.max(textWidth(m.str, m.height, m.look) * (m.widthFactor ?? 1), textLines(m.str).length * LINE_HEIGHT * m.height) + m.height;
     grow(m.pos.x - w, m.pos.y - w);
     grow(m.pos.x + w, m.pos.y + w);
   }
@@ -282,14 +291,15 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
       const c = Math.cos(m.angle);
       const s = Math.sin(m.angle);
       const step = LINE_HEIGHT * m.height;
-      const wf = m.widthFactor ?? 1; // stretches the text matrix's x axis, and the alignment shift with it
+      const face = pdfFace(m.look ?? {});
+      const wf = (m.widthFactor ?? 1) * face.squeeze; // stretches the text matrix's x axis, and the alignment shift with it
       const ops = m.clip ? ["q", `${n(X(m.clip[0]))} ${n(Y(m.clip[1]))} ${n(X(m.clip[0] + m.clip[2]) - X(m.clip[0]))} ${n(Y(m.clip[1] + m.clip[3]) - Y(m.clip[1]))} re W n`, `${n(r)} ${n(g)} ${n(bl)} rg`] : [`${n(r)} ${n(g)} ${n(bl)} rg`];
       textLines(m.str).forEach((line, i) => {
-        const w = textWidth(line, size, m.bold);
+        const w = textWidth(line, size, m.look) / face.squeeze; // the shift is stretched too
         const shift = m.align === "left" ? 0 : m.align === "center" ? -w / 2 : -w;
         const px = m.pos.x + s * step * i;
         const py = m.pos.y - c * step * i;
-        ops.push(`BT /${m.bold ? "F2" : "F1"} ${n(size)} Tf ${n(c * wf)} ${n(s * wf)} ${n(-s)} ${n(c)} ${n(X(px))} ${n(Y(py))} Tm ${n(shift)} 0 Td ${pdfString(line)} Tj ET`);
+        ops.push(`BT /${paints.font(face.name)} ${n(size * face.grow)} Tf ${n(c * wf)} ${n(s * wf)} ${n(-s)} ${n(c)} ${n(X(px))} ${n(Y(py))} Tm ${n(shift)} 0 Td ${pdfString(line)} Tj ET`);
       });
       if (m.clip) ops.push("Q");
       return ops;
