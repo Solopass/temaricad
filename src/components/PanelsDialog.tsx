@@ -1,15 +1,14 @@
 // Arrange ▸ Panel Layout. A wall face divided into panels, with its windows and doors, and the list of panels.
 // Nothing changes on the drawing until OK, which is one undo step.
 import { useMemo, useState } from "react";
-import { viewportRef } from "../canvas/controller";
+import { host } from "../api/host";
 import { MATERIALS, materialById } from "../kernel/materials";
 import { type PanelLayout, type PanelOpening, type PanelSystem, flatText, isImperial, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../kernel/panels";
 import { textWidth } from "../kernel/textMetrics";
 import { formatLength, parseLength } from "../kernel/units";
 import type { Vec2 } from "../kernel/vec";
 import { postNotice } from "../state/notices";
-import { addPatch } from "../state/ops";
-import { type FoundPanels, newPanels, panelTables, redrawPanels, wallFromShapes } from "../state/panels";
+import { type FoundPanels, OFF_SHEET, panelTables, placePanels, redrawPanels, wallFromShapes } from "../state/panels";
 import { canEditLayer } from "../state/selection";
 import { newId, useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -68,11 +67,13 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
       }
       const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
       if (!layer || !canEditLayer(doc, layer.id)) return postNotice("The active layer is locked or frozen.", "error");
-      const cam = viewportRef.current?.currentView();
-      const at = from?.at ?? { x: (cam?.cx ?? 0) - read.p.width / 2, y: (cam?.cy ?? 0) - read.p.height / 2 };
       const p = read.p.textHeight ? read.p : { ...read.p, textHeight: useToolStore.getState().settings.textHeight };
-      const made = newPanels(doc, p, at, { newId, layerId: layer.id, k: layer.scale || 1, groups: [newId("g")] }, table);
-      commit(addPatch(doc, "Panel Layout", [...made.shapes, ...made.table]));
+      const { index, selection } = useDocumentStore.getState();
+      const made = placePanels(doc, index.ctx, p, from?.at ?? null, { newId, layerId: layer.id, k: layer.scale || 1, groups: [newId("g")] }, table, from?.at ? selection : new Set());
+      commit(made.patch);
+      if (made.sheet) postNotice(made.sheet);
+      else if (made.off) postNotice(OFF_SHEET);
+      host().emit(made.off ? "fit" : "fit-sheet");
       setSelection(made.shapes.map((e) => e.id));
       onClose();
     } catch (e) {

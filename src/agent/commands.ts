@@ -256,15 +256,15 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   draw_panels(a) {
     onlyKeys(a, ["at", "name", ...Object.keys(PANELS)], "draw_panels");
     const { doc } = store();
-    const at = pointArg(a, "at")!;
+    const at = a.at === undefined ? undefined : pointArg(a, "at")!;
     const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
     drawable(layer);
     let n = 1;
     while (idsFor(`panels-${n}`)[0] !== `panels-${n}`) n++;
     const name = nameTag(a).tags?.[0] ?? `panels-${n}`;
     const { name: _n, title, ...rest } = a;
-    const r = oneStep("panel layout", (run) => run("draw.panels", { ...rest, ...(title === undefined ? {} : { name: title }), at, layer: layer.id, tags: [name] })) as PanelsResult;
-    return { name, ...panelsTold(r), note: "The table of panels stands to the right of the wall and goes by the same name." };
+    const r = oneStep("panel layout", (run) => run("draw.panels", { ...rest, ...(title === undefined ? {} : { name: title }), ...(at ? { at } : {}), layer: layer.id, tags: [name] })) as PanelsResult & { at: [number, number]; sheet?: string };
+    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...panelsTold(r), note: "The table of panels stands beside or below the wall and goes by the same name." };
   },
 
   edit_panels(a) {
