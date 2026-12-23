@@ -11,7 +11,8 @@ import { type Vec2, dist } from "../kernel/vec";
 import { fitOnSheet, larger, sheetOps, sheetWords, takenBy } from "./fitSheet";
 import type { Op, Patch } from "./ops";
 import { canSelect } from "./selection";
-import { paperMm, sheetBounds } from "./sheetModel";
+import { normalizeSheet, paperMm, sheetBounds } from "./sheetModel";
+import { sheetRoom } from "./titleBlock";
 
 export interface DetailsLook {
   newId(): Id;
@@ -223,21 +224,22 @@ const middleOf = (list: Entity[]): Vec2 => {
   return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
 };
 
-/** Paper mm around the window of a details sheet; below it stands the title block. */
-const EDGE = 10;
-const BELOW = 36;
-
-/** The smallest usual paper, and the details side by side on it, for a set on a sheet of its own. */
+/** The smallest usual paper, and the details side by side on it, for a set on a sheet of its own. In a set with a full title block that is the paper of the other sheets when it fits there. */
 function ownSheet(doc: CadDocument, sizes: { columns: number; w: number; h: number }[]): { columns: number; w: number; h: number; paper: { w: number; h: number } } {
   const base = { paperId: isImperial(doc.units) ? "letter" : "a4", landscape: true, pagesX: 1, pagesY: 1 };
-  const papers = larger(base, isImperial(doc.units)).map(paperMm);
+  const papers = [...(doc.titleBlock?.form === "strip" ? [paperMm(normalizeSheet(doc.sheet))] : []), ...larger(base, isImperial(doc.units)).map(paperMm)];
   for (const paper of papers) {
-    const hit = sizes.find((s) => s.w + 2 * EDGE <= paper.w && s.h + EDGE + BELOW <= paper.h);
+    const room = sheetRoom(doc, paper);
+    const hit = sizes.find((s) => s.w <= room.w && s.h <= room.h);
     if (hit) return { ...hit, paper };
   }
-  return { ...sizes[0], paper: { w: Math.max(papers.at(-1)!.w, sizes[0].w + 2 * EDGE), h: Math.max(papers.at(-1)!.h, sizes[0].h + EDGE + BELOW) } };
+  const [last, room] = [papers.at(-1)!, sheetRoom(doc, papers.at(-1)!)];
+  return { ...sizes[0], paper: { w: Math.max(last.w, sizes[0].w + last.w - room.w), h: Math.max(last.h, sizes[0].h + last.h - room.h) } };
 }
-const windowOn = (paper: { w: number; h: number }, w: number, h: number) => ({ x: (paper.w - w) / 2, y: Math.max(BELOW, (paper.h - EDGE + BELOW - h) / 2), w, h });
+const windowOn = (doc: CadDocument, paper: { w: number; h: number }, w: number, h: number) => {
+  const room = sheetRoom(doc, paper);
+  return { x: room.x + (room.w - w) / 2, y: Math.max(room.y, room.y + (room.h - h) / 2), w, h };
+};
 
 /** A set drawn again where it stands, and the sheets that show it. Its upper left corner stays. */
 export function setAgain(doc: CadDocument, v: { carrier: PolylineEntity; place: Transform2D }, draw: (T: Transform2D, look: DetailsLook) => Entity[], newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } {
@@ -255,7 +257,7 @@ export function setAgain(doc: CadDocument, v: { carrier: PolylineEntity; place: 
     if (l.viewports.length !== 1 || !l.paper || vp.locked || dist({ x: vp.cx, y: vp.cy }, was) > 1e-3 * k) return l;
     changed = true;
     const { paper } = ownSheet(doc, [{ columns: 1, w, h }]);
-    return { ...l, paper, viewports: [{ ...vp, ...windowOn(paper, w, h), cx: now.x, cy: now.y, scale: k }] };
+    return { ...l, paper, viewports: [{ ...vp, ...windowOn(doc, paper, w, h), cx: now.x, cy: now.y, scale: k }] };
   });
   return { shapes, ...(changed ? { layouts } : {}) };
 }
@@ -312,7 +314,7 @@ export function placeSet(doc: CadDocument, ctx: PrimContext | undefined, set: { 
   const have = doc.layouts ?? [];
   let name = set.tab;
   for (let n = 2; have.some((l) => l.name === name); n++) name = `${set.tab} ${n}`;
-  const layout: Layout = { id: look.newId(), name, paper: own.paper, viewports: [{ id: look.newId(), ...windowOn(own.paper, own.w, own.h), cx: c.x, cy: c.y, scale: look.k }] };
+  const layout: Layout = { id: look.newId(), name, paper: own.paper, viewports: [{ id: look.newId(), ...windowOn(doc, own.paper, own.w, own.h), cx: c.x, cy: c.y, scale: look.k }] };
   return step(shapes, [{ op: "docProps", before: { layouts: doc.layouts }, after: { layouts: [...have, layout] } }], `The ${set.tab === "Panel Details" ? "details" : "flat patterns"} have a sheet of their own: the "${name}" tab.`);
 }
 

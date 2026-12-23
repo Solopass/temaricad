@@ -1,4 +1,5 @@
 // Classic menu bar. Click a title to open; hover moves between open menus.
+import { insertSheetIndex, updateSheetRefs } from "../state/sheetCommands";
 import { useEffect, useState } from "react";
 import type { UnitSystem } from "../kernel/types";
 import { redoCount, useDocumentStore } from "../state/useDocumentStore";
@@ -407,6 +408,8 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         { label: "Title Block…", shortcut: sc("layout.title"), run: () => setTitleOpen(true) },
         { label: "Dimension Settings…", run: () => setDimStyleOpen(true) },
         { label: "New Layout", run: () => useLayoutStore.getState().setActive(addLayout().id) },
+        { label: "Insert Sheet Index", disabled: !ds.doc.layouts?.length, run: insertSheetIndex },
+        { label: "Update Sheet References", disabled: !ds.doc.layouts?.length, run: updateSheetRefs },
         {
           label: "Delete Layout",
           disabled: !layoutId,

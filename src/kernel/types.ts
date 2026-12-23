@@ -394,6 +394,8 @@ export interface TableSpec {
   gap?: number;
   /** Group id of the panel layout this table lists; its rows follow the layout. */
   panels?: Id;
+  /** This is the sheet index: its rows are the sheets of the set. */
+  sheets?: true;
 }
 
 export interface TextEntity extends EntityBase {
@@ -512,6 +514,18 @@ export interface TitleBlock {
   /** Blank shows the layout's scale (its largest viewport's), or the active layer's in model space. */
   scale: string;
   sheetNo: string;
+  /** strip: a full title block down the right side of every sheet, with a frame. Missing: the small block in the corner. */
+  form?: "strip";
+  /** The rest is shown by the strip only. */
+  project?: string;
+  address?: string;
+  jobNo?: string;
+  checkedBy?: string;
+  /** What the set may be used for, such as "NOT FOR CONSTRUCTION". */
+  status?: string;
+  /** Who works on the job: architect, contractor and so on. */
+  parties?: { role: string; name: string }[];
+  revisions?: { no: string; date: string; text: string }[];
 }
 
 /** A window on the model, placed on a paper-space sheet. `scale` is model millimetres per paper millimetre. */
@@ -545,6 +559,10 @@ export interface LayerOverride {
 export interface Layout {
   id: Id;
   name: string;
+  /** What the sheet shows, for its title block and the sheet index. Missing: its name. */
+  title?: string;
+  /** Its own sheet number. Missing: counted on from the title block's. */
+  number?: string;
   viewports: PaperViewport[];
   /**
    * On a sheet from another program's DXF: what lies on the sheet itself (border, title block, notes), in paper

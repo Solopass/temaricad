@@ -7,11 +7,10 @@ import type { Vec2 } from "../kernel/vec";
 import type { Op } from "./ops";
 import { normalizeSheet, paperMm } from "./sheetModel";
 import { SCALE_PRESETS } from "./scales";
-import { scaleWords, titleBlockLocal } from "./titleBlock";
+import { TITLE_AT, scaleWords, titleBlockLocal } from "./titleBlock";
 
 /** Paper mm kept free along the edges of the page and around the title block, which stands 8 mm from the edges. */
 const MARGIN = 10;
-const TITLE_AT = 8;
 const CLEAR = 4;
 
 /** One way to set the pieces out: the boxes they cover, in model mm, from the same zero as the pieces. */
@@ -35,7 +34,7 @@ const moved = (b: BBox, by: Vec2): BBox => ({ minX: b.minX + by.x, minY: b.minY 
 /** The usable area and the title blocks of a sheet, in model mm at scale k. */
 function room(doc: CadDocument, sheet: Sheet, k: number): { area: BBox; blocks: BBox[] } {
   const paper = paperMm(sheet);
-  const { w, h } = titleBlockLocal(doc);
+  const { w, h } = titleBlockLocal({ ...doc, sheet });
   const blocks: BBox[] = [];
   for (let row = 0; row < sheet.pagesY; row++)
     for (let col = 0; col < sheet.pagesX; col++) {

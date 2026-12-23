@@ -43,6 +43,7 @@ export function readTable(raw: unknown): TableSpec {
     ...(typeof raw.title === "string" && raw.title.trim() ? { title: raw.title } : {}),
     ...(raw.header === true ? { header: true as const } : {}),
     ...(typeof raw.panels === "string" && raw.panels ? { panels: raw.panels } : {}),
+    ...(raw.sheets === true ? { sheets: true as const } : {}),
     ...(raw.gap === undefined ? {} : { gap: num(raw.gap, "gap", true) }),
   };
 }

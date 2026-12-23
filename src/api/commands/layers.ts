@@ -1,4 +1,5 @@
 // Layers and document settings.
+import { STRIP_TEXTS, TITLE_FORMS, TITLE_TEXTS, readTitleBlock } from "../../kernel/titleBlock";
 import type { Layer } from "../../kernel/types";
 import { DIM_SETTING_KEYS, DIM_SETTING_RULES, STANDARDS, dimStyleOf } from "../../kernel/dimensions";
 import { formatLength } from "../../kernel/units";
@@ -212,15 +213,23 @@ register({
       date: { type: "string" },
       scale: { type: "string", description: "Blank shows the layout's scale (its largest viewport's), or the active layer's in model space." },
       sheetNo: { type: "string" },
+      form: { enum: [...TITLE_FORMS], description: "strip: a full title block down the right side with a frame around the sheet, room for a review stamp, and the fields below. corner (default): the small block. Paper lower than 270 mm keeps the small one." },
+      project: { type: "string" },
+      address: { type: "string" },
+      jobNo: { type: "string" },
+      checkedBy: { type: "string" },
+      status: { type: "string", description: "What the set may be used for, e.g. \"NOT FOR CONSTRUCTION\"." },
+      parties: { type: "array", items: { type: "object", properties: { role: { type: "string" }, name: { type: "string" } }, required: ["role", "name"], additionalProperties: false }, description: "Architect, contractor, panel maker and so on, from the top." },
+      revisions: { type: "array", items: { type: "object", properties: { no: { type: "string" }, date: { type: "string" }, text: { type: "string" } }, required: ["no", "date", "text"], additionalProperties: false }, description: "Oldest first." },
     },
     additionalProperties: false,
   },
   run(s, a) {
     const before = s.doc.titleBlock;
     const cur = titleBlockOf(s.doc);
-    const next = { ...cur };
+    let next = { ...cur };
     let given = 0;
-    for (const k of ["title", "drawnBy", "date", "scale", "sheetNo"] as const) {
+    for (const k of [...TITLE_TEXTS, ...STRIP_TEXTS]) {
       if (a[k] === undefined) continue;
       if (typeof a[k] !== "string") throw new CommandError("bad_args", `"${k}" must be a string.`, { argument: k });
       next[k] = a[k] as string;
@@ -228,6 +237,13 @@ register({
     }
     // Blank sheet number reads back as "1" everywhere else (titleBlockOf, dialog, native JSON).
     next.sheetNo = next.sheetNo || "1";
+    for (const k of ["form", "parties", "revisions"] as const) {
+      if (a[k] === undefined) continue;
+      if (k === "form" ? !TITLE_FORMS.includes(a[k] as "strip") : !Array.isArray(a[k])) throw new CommandError("bad_args", k === "form" ? '"form" must be corner or strip.' : `"${k}" must be a list.`, { argument: k });
+      next = { ...next, [k]: a[k] };
+      given++;
+    }
+    next = readTitleBlock(next)!;
     if (given && JSON.stringify(next) !== JSON.stringify(cur)) s.commit({ label: "Title Block", ops: [{ op: "docProps", before: { titleBlock: before }, after: { titleBlock: next } }] });
     return { titleBlock: given ? next : cur };
   },

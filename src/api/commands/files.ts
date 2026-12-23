@@ -8,14 +8,20 @@ import { mergeDxfPatch } from "../../state/dxfMerge";
 import { editingSymbol } from "../../state/symbolEditOps";
 import { layoutDisplayList } from "../../io/layoutPlot";
 import { PAPER_SIZES, buildDisplayList, type DisplayList } from "../../io/plot";
-import { plotPaper, plotPdf } from "../../io/pdfPlotter";
+import { plotSheets, plotPdf } from "../../io/pdfPlotter";
 import { exportSvg } from "../../io/svgExporter";
 import { entityBBox, unionBox } from "../../kernel/prims";
 import type { BBox, CadDocument } from "../../kernel/types";
 import { besidePage, layoutPaper, activeScale, ownPage, plottedModel, normalizeSheet, paperMm } from "../../state/sheetModel";
 import { newId } from "../session";
-import { pointArg } from "../registry";
-import { layoutTitle, titleBlockLocal } from "../../state/titleBlock";
+import { assertLayerWritable, layerByRef, pointArg } from "../registry";
+import { layoutTitle, sheetList, sheetNumber, sheetRoom, sheetTitle, titleBlockLocal } from "../../state/titleBlock";
+import { drawingSet } from "../../state/drawingSet";
+import { boxOf, indexRows, sheetRefs } from "../../state/sheetIndex";
+import { addPatch } from "../../state/ops";
+import { tableShapes } from "../../state/tables";
+import { readTable } from "../../kernel/table";
+import { reading } from "./solids";
 import { CommandError, getCommand, register } from "../registry";
 import type { SessionLike } from "../session";
 
@@ -126,7 +132,7 @@ register({
       if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
       const dl: DisplayList = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
       if (under) dl.bbox = ext;
-      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(under ? { underlay: under } : {}), ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
+      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(under ? { underlay: under } : {}), ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc, null, true) } : {}) });
     }
     return { format: "svg", scale, bytes: bytesOf(content), content };
   },
@@ -162,6 +168,7 @@ register({
       scale: { type: "number", exclusiveMinimum: 0 },
       monochrome: { type: "boolean" },
       layout: { type: "string", description: "Layout id or name (paper space): one page the size of the sheet." },
+      all: { type: "boolean", description: "Every layout, a page each in their order: the whole set in one file." },
       titleBlock: { type: "boolean", description: "Draw the title block in the corner (default true, like the app)." },
       compress: { type: "boolean", description: "Default true. false leaves the page contents as readable text, about ten times as large." },
     },
@@ -170,16 +177,16 @@ register({
   run(s, a) {
     checkPlotArgs(a);
     const compress = a.compress !== false;
-    const titleBlock = a.titleBlock === false ? undefined : titleBlockLocal(s.doc);
+    const titleBlock = a.titleBlock !== false;
     const sheet = paperMm(normalizeSheet(s.doc.sheet));
     const paper = a.paper === undefined ? (PAPER_SIZES.find((p) => Math.min(p.w, p.h) === Math.min(sheet.w, sheet.h) && Math.max(p.w, p.h) === Math.max(sheet.w, sheet.h)) ?? PAPER_SIZES[0]) : PAPER_SIZES.find((p) => p.id === a.paper);
     if (!paper) throw new CommandError("bad_args", `Unknown paper "${String(a.paper)}".`, { argument: "paper" });
-    if (a.layout !== undefined) {
-      const layout = s.doc.layouts?.find((l) => l.id === a.layout || l.name === a.layout);
-      if (!layout) throw new CommandError("not_found", `No layout "${String(a.layout)}".`, { layout: a.layout });
-      const dl = layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05);
-      const own = layoutPaper(s.doc, layout);
-      const r = plotPaper(dl, own, { paper, landscape: own.w >= own.h, scale: 1, monochrome: a.monochrome === true, title: layout.name, compress, ...(titleBlock ? { titleBlock: layoutTitle(s.doc, layout) } : {}) });
+    if (a.all === true && a.layout !== undefined) throw new CommandError("bad_args", "Give layout or all, not both.", { argument: "all" });
+    if (a.layout !== undefined || a.all === true) {
+      if (a.all === true && !s.doc.layouts?.length) throw new CommandError("no_result", "The drawing has no layouts. Make them with layout.add.");
+      const layout = a.all === true ? null : layoutRef(s, a.layout);
+      const sheets = layout ? [{ dl: layoutDisplayList(s.doc, s.index.ctx ?? {}, layout, 0.05), paper: layoutPaper(s.doc, layout), titleBlock: titleBlock ? layoutTitle(s.doc, layout) : undefined }] : drawingSet(s.doc, s.index.ctx ?? {}, titleBlock);
+      const r = plotSheets(sheets, { paper, landscape: true, scale: 1, monochrome: a.monochrome === true, title: layout?.name ?? (s.doc.titleBlock?.project || s.doc.titleBlock?.title || "Drawing set"), compress });
       return { format: "pdf", pages: r.pages, scale: r.scale, bytes: r.pdf.length, base64: btoa(r.pdf) };
     }
     const ext = plotExtent(s);
@@ -196,7 +203,7 @@ register({
     let r: ReturnType<typeof plotPdf>;
     try {
       const page = fit ? undefined : ownPage(s.doc, ext, { paper, landscape, scale });
-      r = plotPdf(dl, { paper, landscape, fit, scale, ...(page ? { page } : {}), monochrome: a.monochrome === true, title: "drawing", compress, ...(titleBlock ? { titleBlock } : {}) });
+      r = plotPdf(dl, { paper, landscape, fit, scale, ...(page ? { page } : {}), monochrome: a.monochrome === true, title: "drawing", compress, ...(titleBlock ? { titleBlock: titleBlockLocal(s.doc, null, !page) } : {}) });
     } catch (e) {
       throw new CommandError("bad_args", (e as Error).message);
     }
@@ -269,14 +276,39 @@ register({
   summary: "Paper-space layouts and their viewports.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
-  run: (s) => ({ layouts: (s.doc.layouts ?? []).map((l) => ({ id: l.id, name: l.name, viewports: l.viewports.map((v) => ({ id: v.id, x: v.x, y: v.y, w: v.w, h: v.h, cx: v.cx, cy: v.cy, scale: v.scale })) })) }),
+  run: (s) => ({ layouts: (s.doc.layouts ?? []).map((l) => ({ id: l.id, name: l.name, title: sheetTitle(s.doc, l), number: sheetNumber(s.doc, l), viewports: l.viewports.map((v) => ({ id: v.id, x: v.x, y: v.y, w: v.w, h: v.h, cx: v.cx, cy: v.cy, scale: v.scale })) })) }),
 });
+
+const NAMING = {
+  title: { type: "string", description: "What the sheet shows, for its title block and the sheet index. Default: its name." },
+  number: { type: "string", description: "Its sheet number. Default: counted on from the title block's." },
+};
+const SHOW = { type: "array", minItems: 1, items: { type: "string" }, description: "Group ids or ids of what to show, instead of center: the window goes to their middle and takes the scale of their layer. A panel layout brings its table." };
+
+/** The box and the layer scale of what a window should show. */
+function shown(s: SessionLike, ids: unknown): { box: BBox; scale: number } | undefined {
+  if (ids === undefined) return undefined;
+  const list = (ids as unknown[]).map(String);
+  const missing = list.find((id) => !s.doc.entities.some((e) => e.id === id || e.groups?.includes(id)));
+  if (missing !== undefined) throw new CommandError("not_found", `No group or object "${missing}".`, { argument: "show" });
+  const box = boxOf(s.doc, s.index.ctx, list);
+  if (!box) throw new CommandError("no_result", "There is nothing there to show.", { argument: "show" });
+  const first = s.doc.entities.find((e) => e.id === list[0] || e.groups?.includes(list[0]))!;
+  return { box, scale: s.doc.layers.find((l) => l.id === first.layerId)?.scale || 1 };
+}
+/** Said when the window is too small for what it should show. */
+const tooSmall = (v: PaperViewport, b: BBox | undefined) => {
+  if (!b) return {};
+  const [w, h] = [(b.maxX - b.minX) / v.scale, (b.maxY - b.minY) / v.scale];
+  return w <= v.w + 0.01 && h <= v.h + 0.01 ? {} : { warnings: [`It takes ${w.toFixed(0)} x ${h.toFixed(0)} mm on paper, but the window is ${v.w.toFixed(0)} x ${v.h.toFixed(0)} mm. Use a smaller scale, larger paper or a larger window.`] };
+};
+const naming = (a: Record<string, unknown>) => Object.fromEntries((["title", "number"] as const).flatMap((k) => (typeof a[k] === "string" && (a[k] as string).trim() ? [[k, (a[k] as string).trim()]] : [])));
 
 register({
   name: "layout.add",
-  summary: "Add a paper-space layout with one viewport on the drawing, leaving room for the title block. `scale` is model mm per paper mm (default: the active layer's); `center` is the model point at the middle of the viewport (default: the middle of the drawing). Plot it with export.svg / export.pdf / render using `layout`.",
+  summary: "Add a paper-space layout with one viewport on the drawing, leaving room for the title block. `scale` is model mm per paper mm (default: the active layer's); `center` is the model point at the middle of the viewport (default: the middle of the drawing), or `show` names what it should show. Plot it with export.svg / export.pdf / render using `layout`.",
   mutates: true,
-  args: { type: "object", properties: { name: { type: "string" }, scale: { type: "number", exclusiveMinimum: 0 }, center: { description: "[x, y], \"x,y\" or {x, y}; mm or unit text." } }, additionalProperties: false },
+  args: { type: "object", properties: { name: { type: "string" }, ...NAMING, show: SHOW, scale: { type: "number", exclusiveMinimum: 0 }, center: { description: "[x, y], \"x,y\" or {x, y}; mm or unit text." } }, additionalProperties: false },
   run(s, a) {
     if (a.scale !== undefined && !(typeof a.scale === "number" && Number.isFinite(a.scale) && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
     const prev = s.doc.layouts ?? [];
@@ -288,15 +320,76 @@ register({
     } else name = String(a.name).trim();
     if (!name) throw new CommandError("bad_args", '"name" must not be empty.', { argument: "name" });
     if (prev.some((l) => l.name === name)) throw new CommandError("bad_args", `A layout named "${name}" already exists.`, { name });
-    const ext = plotExtent(s);
+    const show = shown(s, a.show);
+    const ext = show?.box ?? plotExtent(s);
     const c = a.center !== undefined ? pointArg(a.center, s.doc.units, "center") : ext ? { x: (ext.minX + ext.maxX) / 2, y: (ext.minY + ext.maxY) / 2 } : { x: 0, y: 0 };
     const paper = paperMm(normalizeSheet(s.doc.sheet));
-    const margin = 10;
-    const bottom = 36;
-    const vp = { id: newId("vp"), x: margin, y: bottom, w: Math.max(40, paper.w - 2 * margin), h: Math.max(40, paper.h - bottom - margin), cx: c.x, cy: c.y, scale: a.scale === undefined ? activeScale(s.doc) : (a.scale as number) };
-    const layout = { id: newId("layout"), name, viewports: [vp] };
+    const vp: PaperViewport = { id: newId("vp"), ...sheetRoom(s.doc, paper), cx: c.x, cy: c.y, scale: a.scale === undefined ? (show?.scale ?? activeScale(s.doc)) : (a.scale as number) };
+    const layout = { id: newId("layout"), name, ...naming(a), viewports: [vp] };
     docProps(s, "New Layout", { layouts: s.doc.layouts }, { layouts: [...prev, layout] });
-    return { layout: layout.id, name, viewport: vp };
+    return { layout: layout.id, name, number: sheetNumber(s.doc, layout), viewport: vp, ...tooSmall(vp, show?.box) };
+  },
+});
+
+register({
+  name: "layout.set",
+  summary: "Change a layout: its name, its title and number in the title block (an empty text takes them off), or its place among the sheets.",
+  mutates: true,
+  args: { type: "object", properties: { layout: { type: "string", description: "Layout id or name." }, name: { type: "string" }, ...NAMING, place: { type: "integer", minimum: 1, description: "1 makes it the first sheet." } }, required: ["layout"], additionalProperties: false },
+  run(s, a) {
+    const l = layoutRef(s, a.layout);
+    const prev = s.doc.layouts ?? [];
+    const next: Layout = { ...l };
+    if (a.name !== undefined) {
+      next.name = String(a.name).trim();
+      if (!next.name) throw new CommandError("bad_args", '"name" must not be empty.', { argument: "name" });
+      if (prev.some((x) => x !== l && x.name === next.name)) throw new CommandError("bad_args", `A layout named "${next.name}" already exists.`, { name: next.name });
+    }
+    for (const k of ["title", "number"] as const) {
+      if (a[k] === undefined) continue;
+      delete next[k];
+      Object.assign(next, naming({ [k]: a[k] }));
+    }
+    const rest = prev.filter((x) => x !== l);
+    const at = a.place === undefined ? prev.indexOf(l) : Math.min((a.place as number) - 1, rest.length);
+    const layouts = [...rest.slice(0, at), next, ...rest.slice(at)];
+    if (JSON.stringify(layouts) !== JSON.stringify(prev)) docProps(s, "Change Layout", { layouts: s.doc.layouts }, { layouts });
+    return { layout: l.id, name: next.name, title: sheetTitle(s.doc, next), number: sheetNumber(s.doc, next) };
+  },
+});
+
+register({
+  name: "sheets.index",
+  summary: "The sheet index of the set: a table with the number and title of every layout, for the cover sheet. at: its top left corner. Bring it up to date with sheets.update.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: { at: { description: "[x, y], \"x,y\" or {x, y}." }, widths: { type: "array", items: { type: "number" }, description: "Widths of the two columns, paper mm. Default 28 and 110." }, height: { type: "number", exclusiveMinimum: 0, description: "Text height, paper mm. Default 3." }, title: { type: "string", description: "Default \"Sheet index\"." }, group: { type: "string" }, layer: { type: "string" } },
+    required: ["at"],
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const layer = layerByRef(s, a.layer ?? s.doc.activeLayerId);
+    assertLayerWritable(layer);
+    const group = typeof a.group === "string" && a.group ? a.group : newId("g");
+    if (s.doc.entities.some((e) => e.groups?.includes(group))) throw new CommandError("bad_args", `A group with id "${group}" already exists.`, { id: group });
+    const rows = indexRows(s.doc);
+    const spec = reading("sheets.index", () => readTable({ rows, header: true, lines: "grid", widths: a.widths ?? [28, 110], height: a.height ?? 3, title: a.title ?? "SHEET INDEX", sheets: true }));
+    const shapes = tableShapes(spec, pointArg(a.at, s.doc.units, "at"), { newId, layerId: layer.id, k: layer.scale || 1, groups: [group] });
+    s.commit(addPatch(s.doc, "Sheet Index", shapes));
+    return { group, sheets: rows.length - 1 };
+  },
+});
+
+register({
+  name: "sheets.update",
+  summary: "Bring the set up to date after sheets were added, renamed or moved: the rows of the sheet index, and the sheet numbers under the letters that point from a panel layout to its details.",
+  mutates: true,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run(s) {
+    const r = sheetRefs(s.doc, s.index.ctx, newId);
+    if (r) s.commit(r.patch);
+    return { sheets: sheetList(s.doc).map(({ number, title }) => ({ number, title })), indexes: r?.indexes ?? 0, layouts: r?.layouts ?? 0 };
   },
 });
 
@@ -372,15 +465,22 @@ register({
 
 register({
   name: "viewport.add",
-  summary: "Add a viewport (a window on the model) to a layout. Sizes are paper mm; `scale` is model mm per paper mm.",
+  summary: "Add a viewport (a window on the model) to a layout. Sizes are paper mm; `scale` is model mm per paper mm. With `show` the center, scale and size are worked out.",
   mutates: true,
-  args: { type: "object", properties: { layout: { type: "string" }, ...VP_PROPS }, required: ["layout", "x", "y", "w", "h", "center", "scale"], additionalProperties: false },
+  args: { type: "object", properties: { layout: { type: "string" }, show: SHOW, ...VP_PROPS }, required: ["layout", "x", "y"], additionalProperties: false },
   run(s, a) {
     const l = layoutRef(s, a.layout);
-    const f = viewportFields(s, a);
-    const vp = { id: newId("vp"), x: f.x!, y: f.y!, w: f.w!, h: f.h!, cx: f.cx!, cy: f.cy!, scale: f.scale!, ...(f.locked ? { locked: true } : {}) } as PaperViewport;
+    const show = shown(s, a.show);
+    const need = show ? [] : (["w", "h", "center", "scale"] as const).filter((k) => a[k] === undefined);
+    if (need.length) throw new CommandError("bad_args", `Give ${need.join(", ")}, or show.`, { argument: need[0] });
+    const own = viewportFields(s, a);
+    const scale = own.scale ?? show!.scale;
+    const b = show?.box;
+    // A little larger, so that the lines at its edges show whole.
+    const f = { ...(b ? { w: (b.maxX - b.minX) / scale + 2, h: (b.maxY - b.minY) / scale + 2, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2 } : {}), ...own };
+    const vp = { id: newId("vp"), x: f.x!, y: f.y!, w: f.w!, h: f.h!, cx: f.cx!, cy: f.cy!, scale, ...(f.locked ? { locked: true } : {}) } as PaperViewport;
     saveLayout(s, "Add Viewport", l, [...l.viewports, vp]);
-    return { viewport: vp };
+    return { viewport: vp, ...tooSmall(vp, b) };
   },
 });
 

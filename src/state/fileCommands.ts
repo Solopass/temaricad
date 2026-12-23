@@ -13,7 +13,7 @@ import { panelWorkbook } from "../kernel/panelList";
 import { selectedPanels } from "./panels";
 import { exportSvg, type PlotStyle } from "../io/svgExporter";
 import { layoutDisplayList } from "../io/layoutPlot";
-import { plotPaper, plotPdf, sheetLayout, type PdfOptions } from "../io/pdfPlotter";
+import { plotPaper, plotSheets, plotPdf, sheetLayout, type PdfOptions } from "../io/pdfPlotter";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { dimStyleOf } from "../kernel/dimensions";
 import { picturesRead, CLASSIC, drawEntities, drawPaperSpace } from "../canvas/render";
@@ -21,6 +21,7 @@ import { activeLayout } from "./layouts";
 import { missingPictures } from "../io/pictureFiles";
 import { missingNote, withPictures } from "./pictureLoad";
 import { besidePage, layoutPaper, ownPage, plottedModel, sheetBounds } from "./sheetModel";
+import { drawingSet } from "./drawingSet";
 import { layoutTitle, titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, saveFile, type OpenedFile } from "../io/platform";
@@ -376,7 +377,7 @@ export async function exportSvgFile(st: PlotStyle) {
   const laid = layoutSheet();
   const data = laid
     ? exportSvg(laid.dl, { ...st, scale: 1, sheet: laid.paper, titleBlock: laid.title })
-    : exportSvg(displayList(st.scale), { ...st, titleBlock: titleBlockLocal(s.doc) });
+    : exportSvg(displayList(st.scale), { ...st, titleBlock: titleBlockLocal(s.doc, null, true) });
   await saveFile({ suggestedName: `${stem(s.fileName)}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data });
 }
 
@@ -411,11 +412,14 @@ export function previewPdf(o: PdfOptions, layout: Layout | null = activeLayout(s
   const laid = layoutSheet(layout);
   if (laid) return plotPaper(laid.dl, laid.paper, { ...o, title: stem(store().fileName), titleBlock: laid.title });
   const used = plotLayout(o).scale;
-  return plotPdf(displayList(used), { ...o, page: ownPage(store().doc, plotExtent(), o), title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc) });
+  const page = ownPage(store().doc, plotExtent(), o);
+  return plotPdf(displayList(used), { ...o, page, title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc, null, !page) });
 }
 
-export async function exportPdfFile(o: PdfOptions) {
-  const r = previewPdf({ ...o, compress: true });
+/** `all`: every sheet of the set in one file. */
+export async function exportPdfFile(o: PdfOptions, all = false) {
+  const { doc, index } = store();
+  const r = all ? plotSheets(drawingSet(doc, index.ctx ?? {}), { ...o, title: stem(store().fileName), compress: true }) : previewPdf({ ...o, compress: true });
   await saveFile({ suggestedName: `${stem(store().fileName)}.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }], data: pdfBytes(r.pdf) });
   return r;
 }
