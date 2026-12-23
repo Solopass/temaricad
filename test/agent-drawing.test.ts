@@ -17,7 +17,7 @@ const run = (name: string, args: unknown = {}) => runAgentTool(name, args, host)
 const add = (...shapes: unknown[]) => run("add_shapes", { shapes });
 const p = (x: number, y: number) => ({ x, y });
 const named = (n: string) => store().doc.entities.filter((e) => e.tags?.includes(n)) as any[];
-const problems = async () => (await run("view_drawing")).problems as string[] | string;
+const problems = async () => ((await run("view_drawing")).warnings ?? []) as string[];
 
 beforeEach(() => store().load(newDocument()));
 
@@ -121,7 +121,7 @@ test("draw_solids: the whole view goes by one name", async () => {
   await add({ kind: "rect", name: "page", from: p(0, 0), to: p(1000, 1000) });
   expect((await run("arrange", { items: ["3d-view-1"], inside: "page", alignX: "right" })).items[0].maxX).toBe(1000);
   expect(store().undoStack.every((s) => s.label.startsWith("Agent: "))).toBe(true);
-  expect(await problems()).toMatch(/^none found/);
+  expect(await problems()).toEqual([]);
   await expect(run("draw_solids", { at: p(0, 0), solids: [{ kind: "box", x: 0, y: 0, z: 0, w: 100, d: 50 }] })).rejects.toThrow(/solids\[0\]: missing "h"/);
 });
 
@@ -152,8 +152,22 @@ describe("view_drawing says what looks wrong", () => {
       { kind: "line", a: p(0, 150), b: p(200, 150) }, { kind: "line", a: p(200, 150), b: p(200, 180) },
     );
     await run("add_dimensions", { dimensions: [{ type: "horizontal", p1: p(0, 0), p2: p(200, 0), offset: -15 }] });
-    expect(await problems()).toMatch(/^none found/);
+    expect(await problems()).toEqual([]);
   });
+});
+
+test("rooms with doors pass the whole check; room and text problems arrive in one list", async () => {
+  await run("new_drawing", { type: "building", units: "mm" });
+  const r = await run("add_rooms", { rooms: [{ name: "Living", x: 0, y: 0, width: 5000, height: 4000 }, { name: "Bath", x: 5100, y: 0, width: 2000, height: 4000 }], thickness: 200 });
+  await run("insert_symbols", { symbols: [{ symbol: "door-single", position: p(1500, -100), wallId: r.rooms[0].walls.bottom }] });
+  await add({ kind: "text", text: "ONE", position: p(0, 6000), size: 250 }, { kind: "text", text: "TWO", position: p(100, 6050), size: 250 });
+  const found = await problems();
+  expect(found).toBeArrayOfSize(2);
+  expect(found[0]).toMatch(/Bath.*no door/);
+  expect(found[1]).toMatch(/overlap/);
+  await run("undo", {});
+  await run("insert_symbols", { symbols: [{ symbol: "door-single", position: p(5050, 2000), wallId: r.rooms[0].walls.right }] });
+  expect(await problems()).toEqual([]);
 });
 
 test("tcad has the same: arrange and check by id", () => {

@@ -40,6 +40,7 @@ bun run tcad schema            # every command with its JSON Schema
 - **MCP:** `bun run tcad mcp --file plan.tcad` or `bun run tcad mcp --live` serves every command as an MCP tool over stdio (draw.line becomes `draw_line`, plus `batch`). `export_png` answers with a picture.
 - **Less arithmetic for agents:** `arrange` lines things up and spaces them evenly, `draw.solids` draws boxes, cylinders and swept outlines as a 3D-looking view from their real sizes, and `check` lists in words what is probably wrong with a drawing (overlapping text, hidden or doubled objects, near misses, uneven spacing). `audit` is the one for broken data.
 - `export.svg` and `export.png` (or `render --as png`) write pictures an agent can look at. PNG is rasterised with resvg and is available from the CLI, MCP, and `--live` (the CLI fetches the window's SVG and rasterises it locally).
+- `room.add` builds rooms from their inside size and places the walls; `room.check` finds rooms without a door and two names in one space.
 
 ## Agent panel (desktop app)
 

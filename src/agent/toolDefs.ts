@@ -307,8 +307,30 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "add_rooms",
+    description:
+      "Build one or more rectangular rooms from their inside size: the app places the walls around them. Use this instead of add_walls for rooms. " +
+      "x, y is the inside lower left corner; width (along x) and height (along y) are the clear space between the walls, so give the size the user asked for as it is. " +
+      "The space you leave between two rooms becomes the wall between them: for a 100 mm wall, a room 4000 wide at x 0 has its neighbour at x 4100. " +
+      "thickness (default: the app's wall setting) and style (stud 115, insulated 182, double-cavity 425, brick-cavity 275 mm; it sets the thickness) are for the outside walls. " +
+      "name is written in the room with its area, so don't tag it again; empty for none. Returns the wall ids on each side of every room, for insert_symbols. Give all rooms in one call, then a door for every room. All in mm.",
+    inputSchema: obj(
+      {
+        rooms: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: obj({ name: { type: "string" }, x: mm("inside left edge"), y: mm("inside bottom edge"), width: { ...positive, description: "Inside width (mm)." }, height: { ...positive, description: "Inside height on the plan (mm)." } }, ["name", "x", "y", "width", "height"]),
+        },
+        thickness: positive,
+        style: { type: "string", enum: WALL_STYLE_IDS },
+      },
+      ["rooms"],
+    ),
+  },
+  {
     name: "add_walls",
-    description: `Add one or more straight walls in a single call, each from a to b. Walls that meet join cleanly (L, T, X). thickness default: the app's wall setting. ${UNITS}`,
+    description: `Add one or more straight walls in a single call, each from a to b along the middle of the wall (or along one face with justify). For rooms of a given inside size use add_rooms. Walls that meet join cleanly (L, T, X). thickness default: the app's wall setting. ${UNITS}`,
     inputSchema: obj(
       {
         walls: {
@@ -330,7 +352,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "tag_rooms",
     description:
-      `Label rooms with their name and net floor area, all in one call. The area is measured from the walls and follows them. New: name and at (a point inside the room, which must be closed by walls or lines), optional labelAt (centre of the label, default at), size (letter height in mm) and showArea (default true). Change one: id plus name, at or showArea. Use this rather than text for room names. ${UNITS}`,
+      `Label rooms with their name and net floor area, all in one call. The area is measured from the walls and follows them. New: name and at (a point inside the room, which must be closed by walls or lines), optional labelAt (centre of the label, default at), size (letter height in mm) and showArea (default true). Change one: id plus name, at or showArea. Use this rather than text for room names. Returns the size between the walls too. One label per closed space: a warning tells you when two names share one, or a room has no door. ${UNITS}`,
     inputSchema: obj(
       {
         rooms: {
@@ -416,7 +438,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "view_drawing",
-    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm), or with layout, of that paper sheet and its viewports. Also lists, in words, what looks wrong (problems): overlapping text, hidden or doubled objects, uneven spacing. Fix those that are not meant. Use it to check the result before saving or exporting.",
+    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm), or with layout, of that paper sheet and its viewports. Its warnings say in words what looks wrong: rooms without a door, overlapping text, hidden or doubled objects, uneven spacing. Fix those that are not meant; no warnings means nothing was found. Use it to check the result before saving or exporting.",
     inputSchema: obj({ maxSize: { type: "integer", minimum: 256, maximum: 1600, description: "Longest side in pixels (default 1024)." }, layout: layoutRef }, []),
     image: true,
   },

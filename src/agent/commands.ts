@@ -5,11 +5,12 @@ import { execute } from "../api/commands";
 import { plotExtent } from "../api/commands/files";
 import { NEVER_SAVED, UNDO_LIMIT, type SessionLike } from "../api/session";
 import { snapshotStore, storeSession } from "../state/storeSession";
+import { useToolStore } from "../state/useToolStore";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { titleBlockOf } from "../state/titleBlock";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
-import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, sizeWarnings, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
+import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
 import { AGENT_LABEL, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
@@ -111,9 +112,59 @@ interface RoomResult {
   name: string;
   area: number | null;
   areaText: string | null;
+  inside?: [number, number];
+  overall?: [number, number];
+}
+
+/** A room as the model sees it: its size between the walls and its area. */
+const roomInfo = (r: RoomResult) => {
+  const size = r.inside ?? r.overall;
+  return {
+    id: r.id,
+    name: r.name,
+    ...(size ? { [r.inside ? "insideMm" : "overallMm"]: { width: round(size[0]), height: round(size[1]) } } : {}),
+    ...(r.area === null ? {} : { areaMm2: round(r.area), area: r.areaText }),
+  };
+};
+
+function listRooms(): RoomResult[] {
+  const r = execute(agentSession, "room.list");
+  return r.ok ? (r.data as { rooms: RoomResult[] }).rooms : [];
+}
+
+interface AddedRooms {
+  rooms: { id?: string; walls: Record<string, string[]> }[];
+  walls: { id: string; a: [number, number]; b: [number, number]; thickness: number; outside: boolean }[];
 }
 
 export const COMMAND_HANDLERS: Record<string, Handler> = {
+  add_rooms(a) {
+    onlyKeys(a, ["rooms", "thickness", "style"], "add_rooms");
+    if (!Array.isArray(a.rooms) || !a.rooms.length || a.rooms.length > 50) return fail("'rooms' must be an array of 1 to 50 rooms");
+    if (a.style !== undefined && !WALL_STYLE_IDS.includes(a.style as string)) fail(`'style' must be one of ${WALL_STYLE_IDS.join(", ")}`);
+    drawable(findLayer(store().doc, store().doc.activeLayerId) ?? fail("There is no layer to draw on."));
+    const rooms = a.rooms.map((raw, i) => {
+      const r = obj(raw, `rooms[${i}]`);
+      onlyKeys(r, ["name", "x", "y", "width", "height"], `rooms[${i}]`);
+      if (r.name !== undefined && typeof r.name !== "string") fail(`rooms[${i}]: 'name' must be text`);
+      const box = { x: numArg(r, "x", { req: true }), y: numArg(r, "y", { req: true }), width: numArg(r, "width", { req: true, pos: true }), height: numArg(r, "height", { req: true, pos: true }) };
+      const name = ((r.name as string | undefined) ?? "").trim();
+      return { ...box, ...(name ? { name } : {}) };
+    });
+    const thickness = a.thickness === undefined ? useToolStore.getState().settings.wallThickness : numArg(a, "thickness", { pos: true });
+    const made = oneStep(rooms.length === 1 ? "room" : `${rooms.length} rooms`, (run) => run("room.add", { rooms, thickness, ...(a.style === undefined ? {} : { style: a.style }) }) as AddedRooms);
+    const info = new Map(listRooms().map((r) => [r.id, roomInfo(r)]));
+    return {
+      rooms: made.rooms.map((r, i) => ({
+        ...(r.id ? info.get(r.id) : { insideMm: { width: rooms[i].width, height: rooms[i].height } }),
+        // One wall on a side is the usual case, and can go straight into wallId.
+        walls: Object.fromEntries(Object.entries(r.walls).map(([side, ids]) => [side, ids.length === 1 ? ids[0] : ids])),
+      })),
+      walls: made.walls.map((w) => ({ id: w.id, a: rp({ x: w.a[0], y: w.a[1] }), b: rp({ x: w.b[0], y: w.b[1] }), thickness: round(w.thickness), outside: w.outside })),
+      ...drawingWarnings(false),
+    };
+  },
+
   tag_rooms(a) {
     onlyKeys(a, ["rooms"], "tag_rooms");
     const rooms = asOneStep(a, "rooms", 100, "room tags", (r, run) => {
@@ -140,10 +191,8 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       return done.id;
     });
     // Read at the end: a later item may have changed an earlier one.
-    const data = execute(agentSession, "room.list");
-    const all = data.ok ? (data.data as { rooms: RoomResult[] }).rooms : [];
     const ids = new Set(rooms);
-    return { rooms: all.filter((r) => ids.has(r.id)).map((r) => ({ id: r.id, name: r.name, ...(r.area === null ? {} : { areaMm2: round(r.area), area: r.areaText }) })), ...sizeWarnings() };
+    return { rooms: listRooms().filter((r) => ids.has(r.id)).map(roomInfo), ...drawingWarnings() };
   },
 
   set_wall_style(a) {

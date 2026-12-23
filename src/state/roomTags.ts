@@ -11,15 +11,35 @@ type EntityLike = Pick<CadDocument, "entities" | "layers" | "units">;
 
 export const isRoomTag = (e: Entity): e is TextEntity & { room: RoomTag } => e.kind === "text" && !!e.room;
 
-/** Net area (mm²) of the closed region around `seed`, or undefined when it is not enclosed. */
-export function roomArea(seed: Vec2, doc: Pick<CadDocument, "entities" | "layers">, ctx?: PrimContext): number | undefined {
+type Drawing = Pick<CadDocument, "entities" | "layers">;
+
+/** What can close a room: the drawn objects the user sees, without notes and guides. */
+export function roomBoundaries(doc: Drawing): Entity[] {
   const layers = new Map(doc.layers.map((l) => [l.id, l]));
   const editing = new Set(doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-  const visible = doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
-  const rings = findEnclosedRegionWithHoles(seed, visible, ctx);
+  return doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
+}
+
+/** Outline of the closed room around `seed` (then its islands), measured to the wall faces, doorways too. Null when it is not enclosed. */
+export const roomRings = (seed: Vec2, doc: Drawing, ctx?: PrimContext): Vec2[][] | null => findEnclosedRegionWithHoles(seed, roomBoundaries(doc), ctx, "faces");
+
+/** Net area (mm²) of the closed region around `seed`, or undefined when it is not enclosed. */
+export function roomArea(seed: Vec2, doc: Drawing, ctx?: PrimContext): number | undefined {
+  const rings = roomRings(seed, doc, ctx);
   if (!rings) return undefined;
   const [outer, ...holes] = rings;
   return Math.max(0, Math.abs(ringArea(outer)) - holes.reduce((s, h) => s + Math.abs(ringArea(h)), 0));
+}
+
+/** Width and height of a room between its walls, in mm. For a room that is not a plain rectangle, the overall size. */
+export function roomSize(seed: Vec2, doc: Drawing, ctx?: PrimContext): { width: number; height: number; rectangle: boolean } | undefined {
+  const outer = roomRings(seed, doc, ctx)?.[0];
+  if (!outer) return undefined;
+  const xs = outer.map((p) => p.x);
+  const ys = outer.map((p) => p.y);
+  const width = Math.max(...xs) - Math.min(...xs);
+  const height = Math.max(...ys) - Math.min(...ys);
+  return { width, height, rectangle: Math.abs(Math.abs(ringArea(outer)) - width * height) <= width * height * 1e-4 };
 }
 
 /** The label a tag shows for a computed area. */
