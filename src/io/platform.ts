@@ -38,6 +38,12 @@ const typesOption = (filters: FileFilter[]) => {
   return types.length ? { types } : {};
 };
 
+/** Desktop: read a file the user opened from outside the app. */
+export async function readPath(path: string): Promise<OpenedFile> {
+  const { readFile } = await import("@tauri-apps/plugin-fs");
+  return { name: baseName(path), path, bytes: await readFile(path) };
+}
+
 export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null> {
   if (isTauri()) {
     const { open } = await import("@tauri-apps/plugin-dialog");

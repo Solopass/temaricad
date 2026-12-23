@@ -7,6 +7,7 @@ import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { clearRecovery, readRecovery, writeRecovery } from "../io/recovery";
 import { postNotice } from "../state/notices";
 import { isTauri, setWindowTitle } from "../io/platform";
+import { watchOpenedFiles } from "../agent/openedFiles";
 import { askConfirm, showMessage } from "../state/dialogs";
 
 const AUTOSAVE_MS = 30_000;
@@ -63,6 +64,8 @@ export function useAppLifecycle() {
         await clearRecovery();
       } finally {
         recoveryPending.current = false;
+        // Only now: opening a drawing clears the recovery copy, so that question comes first.
+        void watchOpenedFiles();
       }
     })();
   }, []);

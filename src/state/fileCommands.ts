@@ -17,7 +17,7 @@ import { activeLayout } from "./layouts";
 import { normalizeSheet, paperMm, sheetBounds } from "./sheetModel";
 import { titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
-import { isTauri, openFile, saveFile } from "../io/platform";
+import { isTauri, openFile, saveFile, type OpenedFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
 import { host } from "../api/host";
 import type { Layout } from "../kernel/types";
@@ -144,6 +144,19 @@ export async function importDxfIntoDrawing() {
   }
 }
 
+/** Load a .tcad file, once it has been read without errors and `ok` agrees. */
+export async function loadDrawing(f: OpenedFile, ok: () => Promise<boolean>): Promise<boolean> {
+  const text = new TextDecoder("utf-8").decode(f.bytes);
+  const r = parseDocument(text);
+  if (!(await ok())) return false;
+  store().load(r.doc, { name: f.name, path: f.path });
+  docHandle = f.handle ? { handle: f.handle, seq: store().loadSeq } : null;
+  rememberOpenFile(f.name, text);
+  if (r.warnings.length) postNotice(r.warnings.join(" "), "error");
+  void clearRecovery();
+  return true;
+}
+
 export async function openDrawing() {
   if (!(await confirmDiscard("open another drawing"))) return;
   let seq = store().loadSeq;
@@ -172,13 +185,8 @@ export async function openDrawing() {
       const warn = r.warnings.length ? ` ${r.warnings.join(" ")}` : "";
       postNotice(`Imported ${n} object(s) and ${r.doc.symbols.length} block(s) from ${f.name}.${warn}`, r.warnings.length ? "error" : "info");
     } else {
-      const text = new TextDecoder("utf-8").decode(f.bytes);
-      const r = parseDocument(text);
-      if (!(await stillOk())) return;
-      store().load(r.doc, { name: f.name, path: f.path });
-      docHandle = f.handle ? { handle: f.handle, seq: store().loadSeq } : null;
-      rememberOpenFile(f.name, text);
-      if (r.warnings.length) postNotice(r.warnings.join(" "), "error");
+      await loadDrawing(f, stillOk);
+      return;
     }
     void clearRecovery();
   } catch (e) {
