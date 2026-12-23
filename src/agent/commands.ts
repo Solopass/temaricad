@@ -10,7 +10,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { titleBlockOf } from "../state/titleBlock";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
-import { type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
+import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
 import { AGENT_LABEL, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
@@ -207,6 +207,41 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     });
     const ids = new Set(changed.flat());
     return { changed: store().doc.entities.flatMap((e) => (e.kind === "wall" && ids.has(e.id) ? [{ id: e.id, thickness: round(e.thickness) }] : [])) };
+  },
+
+  arrange(a) {
+    onlyKeys(a, ["items", "direction", "gap", "inside", "margin", "alignX", "alignY"], "arrange");
+    const raw = a.items;
+    if (!Array.isArray(raw) || !raw.length || raw.length > 200) return fail("'items' must be an array of 1 to 200 ids or names");
+    const pieces = raw.map((it, i) => {
+      const refs = Array.isArray(it) ? it : [it];
+      if (!refs.length || refs.some((x) => typeof x !== "string")) fail(`items[${i}] must be an id or name, or a list of them`);
+      return { label: refs.join(" + "), ids: refs.flatMap((x) => idsFor(x as string)) };
+    });
+    // One name for several things ("slats") means those things, side by side. A 3D view is one thing.
+    const only = raw.length === 1 && typeof raw[0] === "string" ? editable(store().doc, pieces[0].ids) : [];
+    const group = only[0]?.groups?.[0];
+    const apart = only.length > 1 && !(group && only.every((e) => e.groups?.[0] === group));
+    const items = apart ? pieces[0].ids.map((id, i) => ({ label: `${pieces[0].label} ${i + 1}`, ids: [id] })) : pieces;
+    for (const it of items) editable(store().doc, it.ids);
+    for (const k of ["gap", "margin"]) if (a[k] !== undefined) numArg(a, k, { ...(k === "margin" ? { min: 0 } : {}) });
+    const done = oneStep("arrange", (run) => run("arrange", { ...a, items: items.map((it) => it.ids) })) as { changed: number; gap?: number; items: [number, number, number, number][] };
+    return { moved: done.changed, ...(done.gap === undefined ? {} : { gap: round(done.gap) }), items: done.items.map(([minX, minY, maxX, maxY], i) => ({ item: items[i].label, minX: round(minX), minY: round(minY), maxX: round(maxX), maxY: round(maxY) })) };
+  },
+
+  draw_solids(a) {
+    onlyKeys(a, ["solids", "at", "name", "view", "scale"], "draw_solids");
+    const { doc } = store();
+    const at = pointArg(a, "at")!;
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    let n = 1;
+    while (idsFor(`3d-view-${n}`)[0] !== `3d-view-${n}`) n++;
+    const name = nameTag(a).tags?.[0] ?? `3d-view-${n}`;
+    const scale = a.scale === undefined ? {} : { scale: numArg(a, "scale", { pos: true }) };
+    const r = oneStep("3D view", (run) => run("draw.solids", { solids: a.solids, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin: number[] };
+    const [minX, minY, maxX, maxY] = r.bbox.map(round);
+    return { name, shapes: r.created.length, bbox: { minX, minY, maxX, maxY }, frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) }, note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.` };
   },
 
   set_sheet(a) {

@@ -159,4 +159,25 @@ export const REQUESTS: BenchRequest[] = [
       ];
     },
   },
+  {
+    id: "shelf",
+    ask: "Start a new part drawing in mm. Draw a 3D-looking view of a shelf made of three open boxes in a row, side by side. Each box is 400 wide, 300 deep and 400 high, made of 18 mm boards. Write STACKING SHELF under it, in the middle.",
+    check(d) {
+      const word = all(d, "text").find((t) => /stacking shelf/i.test(t.text));
+      const shapes = d.entities.filter((e) => ["line", "polyline", "polygon", "rect"].includes(e.kind));
+      const boxes = shapes.map((e) => entityBBox(e)).filter((b) => b !== null);
+      const all3 = boxes.length ? boxes.reduce(unionBox) : null;
+      const t = word ? entityBBox(word, { layerScale: (id) => d.layers.find((l) => l.id === id)?.scale ?? 1 }) : null;
+      const slanted = shapes.flatMap((e) => ("points" in e ? [e.points] : [])).filter((pts) => pts.some((p, i) => { const q = pts[(i + 1) % pts.length]; return Math.abs(p.x - q.x) > 1 && Math.abs(p.y - q.y) > 1; }));
+      const width = all3 ? all3.maxX - all3.minX : 0;
+      return [
+        ["slanted faces, so it looks 3D", slanted.length >= 6],
+        // Three boxes side by side: 1200 of front, seen straight on or at 30 degrees, plus some depth.
+        ["three boxes wide", width > 1040 && width < 1510],
+        ["the name is there", !!word],
+        ["the name is under it", !!t && !!all3 && t.maxY <= all3.minY],
+        ["the name is in the middle", !!t && !!all3 && Math.abs(t.minX + t.maxX - all3.minX - all3.maxX) / 2 < width * 0.05],
+      ];
+    },
+  },
 ];

@@ -123,4 +123,14 @@ describe("test drawings for the agent", () => {
     expect(picture()!.length).toBeGreaterThan(1000);
     expect(picture(doc().layouts![0].id)!.length).toBeGreaterThan(1000);
   });
+
+  test("shelf", async () => {
+    await run("new_drawing", { type: "part", units: "mm" });
+    const { bbox } = await run("draw_solids", { name: "shelf", at: { x: 0, y: 0 }, solids: [{ kind: "box", x: 0, y: 0, z: 0, w: 400, d: 300, h: 400, board: 18, repeat: { count: 3, dx: 400 } }] });
+    await run("add_shapes", { shapes: [{ kind: "text", name: "title", text: "STACKING SHELF", position: { x: 0, y: -100 }, size: 50 }] });
+    expect(failed("shelf")).toEqual(["the name is in the middle"]);
+    await run("delete_entities", { ids: ["title"] });
+    await run("add_shapes", { shapes: [{ kind: "text", text: "STACKING SHELF", position: { x: (bbox.minX + bbox.maxX) / 2, y: -100 }, size: 50, align: "center" }] });
+    expect(failed("shelf")).toEqual([]);
+  });
 });

@@ -14,6 +14,7 @@ import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocument
 import type { Patch } from "../state/ops";
 import { type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, drawingWarnings, store, viewportInfo } from "./common";
 import { execute } from "../api/commands";
+import { checkDrawing } from "../api/commands/check";
 import { storeSession } from "../state/storeSession";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
@@ -122,6 +123,16 @@ function handOver(what: PendingFile["what"], path: string, a: Args): string {
   pending.set(token, { what, path: norm(path), own, loads: store().loadSeq, top: store().undoStack.at(-1) ?? null, wasOpen: isOpenFile(path, a) });
   if (pending.size > 20) pending.delete(pending.keys().next().value!);
   return token;
+}
+
+/** The warnings of every tool, plus the check of the drawing: a local model often can't see the picture. */
+function allWarnings(): { warnings?: string[] } {
+  const { problems, skipped } = checkDrawing(storeSession);
+  const found = problems.slice(0, 12).map((p) => p.message);
+  if (problems.length > found.length) found.push(`... and ${problems.length - found.length} more`);
+  if (skipped) found.push(skipped);
+  const all = [...(drawingWarnings().warnings ?? []), ...found];
+  return all.length ? { warnings: all } : {};
 }
 
 export const FILE_HANDLERS: Record<string, Handler> = {
@@ -268,7 +279,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     return {
       shows: b ? { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } : "empty drawing (the sheet)",
       entities: store().doc.entities.length,
-      ...drawingWarnings(),
+      ...allWarnings(),
       __image: { base64: toBase64(r.png), mimeType: "image/png" },
     };
   },

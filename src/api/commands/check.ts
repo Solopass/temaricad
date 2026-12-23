@@ -1,0 +1,221 @@
+// check: what looks wrong in the drawing, in words. Written for a model that can't see the picture:
+// each finding names the objects, the numbers and what would fix it. They are hints, so they can be
+// wrong; nothing here is an error. `audit` is the one for broken data.
+import { dimGeometry, dimStyleOf, textBox } from "../../kernel/dimensions";
+import { entityBBox, primEnds, primsOf, textCorners, unionBox } from "../../kernel/prims";
+import { entityToRings, pointInRings, ringArea } from "../../kernel/regionOps";
+import type { BBox, Entity, Id } from "../../kernel/types";
+import { type Vec2, cross, dist, sub } from "../../kernel/vec";
+import { register } from "../registry";
+import type { SessionLike } from "../session";
+
+export interface Problem {
+  type: "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away";
+  ids: Id[];
+  message: string;
+}
+
+/** Comparing everything with everything takes too long past this many objects. */
+const MAX_OBJECTS = 2000;
+const r = (v: number) => Math.round(v * 100) / 100;
+const pt = (p: Vec2) => `(${r(p.x)}, ${r(p.y)})`;
+const meets = (a: BBox, b: BBox) => a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
+const centre = (b: BBox) => ({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
+const boxOfPoints = (pts: Vec2[]): BBox => ({ minX: Math.min(...pts.map((p) => p.x)), minY: Math.min(...pts.map((p) => p.y)), maxX: Math.max(...pts.map((p) => p.x)), maxY: Math.max(...pts.map((p) => p.y)) });
+
+function name(e: Entity): string {
+  if (e.kind === "text") {
+    const t = (e.room?.name ?? e.text).replace(/\s+/g, " ");
+    return `text "${t.length > 30 ? `${t.slice(0, 29)}…` : t}" (${e.id})`;
+  }
+  return e.tags?.length ? `${e.kind} "${e.tags[0]}" (${e.id})` : `${e.kind} ${e.id}`;
+}
+
+/** Area shared by two convex outlines. */
+function sharedArea(a: Vec2[], b: Vec2[]): number {
+  const clip = ringArea(b) < 0 ? [...b].reverse() : b;
+  let out = a;
+  clip.forEach((p, i) => {
+    const d = sub(clip[(i + 1) % clip.length], p);
+    const side = (q: Vec2) => cross(d, sub(q, p));
+    out = out.flatMap((q, k) => {
+      const n = out[(k + 1) % out.length];
+      const [s, t] = [side(q), side(n)];
+      const cut = { x: q.x + ((n.x - q.x) * s) / (s - t), y: q.y + ((n.y - q.y) * s) / (s - t) };
+      return s >= 0 ? (t >= 0 ? [q] : [q, cut]) : t > 0 ? [cut] : [];
+    });
+  });
+  return out.length >= 3 ? Math.abs(ringArea(out)) : 0;
+}
+
+export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: string } {
+  const { doc, index } = s;
+  const ctx = index.ctx;
+  const shown = new Map(doc.layers.map((l) => [l.id, l.visible && !l.frozen ? l : null]));
+  const items = doc.entities
+    .filter((e) => !e.bufferOf && e.kind !== "guide" && shown.get(e.layerId))
+    .map((e, order) => ({ e, order, box: entityBBox(e, ctx) }))
+    .filter((x): x is { e: Entity; order: number; box: BBox } => !!x.box && Number.isFinite(x.box.minX));
+  if (items.length > MAX_OBJECTS) return { problems: [], skipped: `Not checked: there are more than ${MAX_OBJECTS} objects.` };
+  const out: Problem[] = [];
+  const solidItems = items.filter((x) => x.e.kind !== "text" && x.e.kind !== "dimension");
+  const whole = items.length ? items.map((x) => x.box).reduce(unionBox) : null;
+  const size = whole ? Math.max(whole.maxX - whole.minX, whole.maxY - whole.minY) : 0;
+  const together = (a: Entity, b: Entity) => !!a.groups?.some((g) => b.groups?.includes(g));
+
+  // Closed shapes, with their outline worked out once.
+  const closed = solidItems.flatMap((x) => {
+    if (x.e.kind === "wall") return [];
+    const rings = entityToRings(x.e, ctx);
+    return rings ? [{ ...x, rings, area: Math.abs(ringArea(rings[0])) }] : [];
+  });
+
+  // Text and dimension numbers on top of each other.
+  const style = dimStyleOf(doc);
+  const words = items.flatMap((x) => {
+    let corners: Vec2[] | null = null;
+    if (x.e.kind === "text" && x.e.text.trim()) corners = textCorners(x.e, ctx);
+    else if (x.e.kind === "dimension") {
+      const t = dimGeometry(x.e, shown.get(x.e.layerId)!.scale || 1, style, doc.units).text;
+      if (t) corners = textBox(t);
+    }
+    return corners ? [{ ...x, corners, tbox: boxOfPoints(corners), area: Math.abs(ringArea(corners)) }] : [];
+  });
+  const wordName = (x: { e: Entity }) => (x.e.kind === "dimension" ? `the number of dimension ${x.e.id}` : name(x.e));
+  words.forEach((a, i) => {
+    for (const b of words.slice(i + 1)) {
+      if (!meets(a.tbox, b.tbox) || sharedArea(a.corners, b.corners) < Math.min(a.area, b.area) * 0.05) continue;
+      out.push({ type: "text-overlap", ids: [a.e.id, b.e.id], message: `${wordName(a)} and ${wordName(b)} overlap. Move one of them.` });
+    }
+  });
+  const walls = solidItems.flatMap((x) => (x.e.kind === "wall" ? [{ ...x, rings: entityToRings(x.e, ctx) }] : []));
+  for (const w of words) {
+    const wall = walls.find((x) => x.rings && meets(x.box, w.tbox) && [...w.corners, centre(w.tbox)].some((p) => pointInRings(p, x.rings!)));
+    if (wall) out.push({ type: "text-overlap", ids: [w.e.id, wall.e.id], message: `${wordName(w)} lies on ${name(wall.e)}. Move it clear of the wall${w.e.kind === "dimension" ? " with a larger offset" : ""}.` });
+  }
+
+  // Text that sticks out of the shape it labels.
+  for (const w of words) {
+    if (w.e.kind !== "text" || w.e.room) continue;
+    const mid = centre(w.tbox);
+    const holder = closed.filter((c) => c.area > w.area * 0.5 && pointInRings(mid, c.rings)).sort((a, b) => a.area - b.area)[0];
+    if (!holder || w.corners.every((p) => pointInRings(p, holder.rings) || onEdge(p, holder.box))) continue;
+    const [tw, th] = [w.tbox.maxX - w.tbox.minX, w.tbox.maxY - w.tbox.minY];
+    const [hw, hh] = [holder.box.maxX - holder.box.minX, holder.box.maxY - holder.box.minY];
+    const k = Math.min(hw / tw, hh / th) * 0.9;
+    const letter = w.e.height * (shown.get(w.e.layerId)!.scale || 1);
+    const fix = k < 0.95 ? `Make it ${r(letter * k)} mm high or smaller, or move it outside.` : `Its middle is at ${pt(mid)} and the shape's at ${pt(centre(holder.box))}: move it to the middle.`;
+    out.push({ type: "text-too-wide", ids: [w.e.id, holder.e.id], message: `${name(w.e)} is ${r(tw)} x ${r(th)} mm and sticks out of the ${hw < tw ? "narrower " : ""}${name(holder.e)} it sits in (${r(hw)} x ${r(hh)} mm). ${fix}` });
+  }
+
+  // Things that can't be seen because a filled shape drawn later covers them.
+  const covers = closed.filter((c) => c.e.style?.fill === "solid");
+  for (const x of items) {
+    if (x.e.kind === "dimension") continue;
+    const word = words.find((w) => w.e === x.e);
+    const pts = word ? word.corners : closed.find((c) => c.e === x.e)?.rings[0] ?? (x.e.kind === "line" ? [x.e.a, x.e.b] : null);
+    if (!pts) continue;
+    const mid = centre(x.box);
+    const over = covers.find((c) => c.order > x.order && !together(c.e, x.e) && c.box.minX <= x.box.minX && c.box.maxX >= x.box.maxX && c.box.minY <= x.box.minY && c.box.maxY >= x.box.maxY && [...pts.map((p) => ({ x: p.x + (mid.x - p.x) * 1e-4, y: p.y + (mid.y - p.y) * 1e-4 })), mid].every((p) => pointInRings(p, c.rings)));
+    if (over && !same(over.e, x.e)) out.push({ type: "hidden", ids: [x.e.id, over.e.id], message: `${name(x.e)} can't be seen: the filled ${name(over.e)} was drawn later and covers it. Draw what lies on top last.` });
+  }
+
+  // The same thing drawn twice.
+  const shapes = new Map<string, Entity>();
+  for (const { e } of items) {
+    const key = shapeKey(e);
+    const first = shapes.get(key);
+    if (first) out.push({ type: "duplicate", ids: [first.id, e.id], message: `${name(e)} is exactly on top of ${name(first)}. Delete one if that is not meant.` });
+    else shapes.set(key, e);
+  }
+
+  // Line ends that nearly meet.
+  const ends = solidItems.flatMap((x) => {
+    if (x.e.kind !== "line" && x.e.kind !== "arc" && !(x.e.kind === "polyline" && !x.e.closed)) return [];
+    const prims = primsOf(x.e, ctx);
+    if (!prims.length) return [];
+    if (x.e.kind === "polyline") return [x.e.points[0], x.e.points[x.e.points.length - 1]].map((p) => ({ e: x.e, p }));
+    return primEnds(prims[0]).map((p) => ({ e: x.e, p }));
+  });
+  const loose = ends.filter((a) => !ends.some((b) => b !== a && b.e !== a.e && dist(a.p, b.p) <= 1e-3));
+  const near = size / 500;
+  loose.forEach((a, i) => {
+    const b = loose.slice(i + 1).find((o) => o.e !== a.e && dist(a.p, o.p) <= near);
+    if (b) out.push({ type: "gap", ids: [a.e.id, b.e.id], message: `${name(a.e)} ends at ${pt(a.p)} and ${name(b.e)} at ${pt(b.p)}, ${r(dist(a.p, b.p))} mm apart. They probably should meet.` });
+  });
+
+  out.push(...spacing(closed));
+
+  // One object far from all the others: usually a slip in a coordinate.
+  if (solidItems.length >= 4) {
+    const extremes = new Set((["minX", "minY", "maxX", "maxY"] as const).map((k) => solidItems.reduce((a, b) => ((k.startsWith("min") ? b.box[k] < a.box[k] : b.box[k] > a.box[k]) ? b : a))));
+    for (const x of extremes) {
+      const rest = solidItems.filter((o) => o !== x && !together(o.e, x.e));
+      if (rest.length < 3) continue;
+      const b = rest.map((o) => o.box).reduce(unionBox);
+      const away = Math.max(b.minX - x.box.maxX, x.box.minX - b.maxX, b.minY - x.box.maxY, x.box.minY - b.maxY);
+      const span = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+      if (away > span) out.push({ type: "far-away", ids: [x.e.id], message: `${name(x.e)} at ${pt(centre(x.box))} is ${r(away)} mm away from everything else, which is only ${r(span)} mm across. Check its position.` });
+    }
+  }
+  return { problems: out };
+}
+
+const onEdge = (p: Vec2, b: BBox) => p.x >= b.minX - 1e-6 && p.x <= b.maxX + 1e-6 && p.y >= b.minY - 1e-6 && p.y <= b.maxY + 1e-6 && (Math.abs(p.x - b.minX) < 1e-6 || Math.abs(p.x - b.maxX) < 1e-6 || Math.abs(p.y - b.minY) < 1e-6 || Math.abs(p.y - b.maxY) < 1e-6);
+
+/** Everything about an entity's shape and place, and nothing about its look or name. */
+function shapeKey(e: Entity): string {
+  const { id: _i, layerId: _l, style: _s, groups: _g, tags: _t, locked: _k, ...shape } = e;
+  // A 3D view draws each area twice on purpose, once as fill and once as outline.
+  return JSON.stringify(e.groups?.length ? { ...shape, filled: !!e.style?.fill } : shape);
+}
+const same = (a: Entity, b: Entity) => shapeKey(a) === shapeKey(b);
+
+/** Rows and columns of equal shapes that are nearly, but not quite, evenly spaced or level. */
+function spacing(closed: { e: Entity; box: BBox }[]): Problem[] {
+  const out: Problem[] = [];
+  const kinds = new Map<string, { e: Entity; box: BBox }[]>();
+  for (const c of closed) {
+    if (c.e.groups?.length) continue;
+    const k = `${c.e.kind} ${r(c.box.maxX - c.box.minX)} ${r(c.box.maxY - c.box.minY)}`;
+    kinds.set(k, [...(kinds.get(k) ?? []), c]);
+  }
+  for (const list of kinds.values()) {
+    if (list.length < 3 || list.length > 200) continue;
+    for (const dir of ["row", "column"] as const) {
+      const along = (c: { box: BBox }) => (dir === "row" ? centre(c.box).x : centre(c.box).y);
+      const level = (c: { box: BBox }) => (dir === "row" ? centre(c.box).y : centre(c.box).x);
+      const b0 = list[0].box;
+      const tol = (dir === "row" ? b0.maxY - b0.minY : b0.maxX - b0.minX) * 0.05;
+      const left = [...list].sort((a, b) => level(a) - level(b));
+      while (left.length) {
+        const first = level(left[0]);
+        const line = left.splice(0, left.findIndex((c) => level(c) - first > tol) >>> 0).sort((a, b) => along(a) - along(b));
+        if (line.length < 3) continue;
+        const ids = line.map((c) => c.e.id);
+        const steps = line.slice(1).map((c, i) => along(c) - along(line[i]));
+        const [lo, hi] = [Math.min(...steps), Math.max(...steps)];
+        const mean = steps.reduce((a, b) => a + b, 0) / steps.length;
+        const fix = `arrange {"items": ${JSON.stringify(ids)}, "direction": "${dir}"} spaces them evenly.`;
+        if (hi - lo > mean * 0.01 && hi - lo < mean * 0.1) out.push({ type: "spacing", ids, message: `${line.length} equal ${line[0].e.kind} shapes in a ${dir} are not evenly spaced: from middle to middle they are ${steps.map(r).join(", ")} mm. If they should be even, ${fix}` });
+        const levels = line.map(level);
+        const off = Math.max(...levels) - Math.min(...levels);
+        if (off > 0.01) out.push({ type: "spacing", ids, message: `${line.length} equal ${line[0].e.kind} shapes in a ${dir} are out of line by ${r(off)} mm: their middles are at ${dir === "row" ? "y" : "x"} = ${levels.map(r).join(", ")}.` });
+      }
+    }
+  }
+  return out;
+}
+
+register({
+  name: "check",
+  summary:
+    "Look for things that are probably mistakes, in words, for when you can't see the picture: text that overlaps or sticks out of its shape, objects hidden under a later filled shape, duplicates, line ends that nearly meet, uneven spacing, and objects far from the rest. Hints, not errors.",
+  mutates: false,
+  args: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 20." } }, additionalProperties: false },
+  run(s, a) {
+    const { problems, skipped } = checkDrawing(s);
+    const limit = (a.limit ?? 20) as number;
+    return { total: problems.length, problems: problems.slice(0, limit), ...(skipped ? { skipped } : {}) };
+  },
+});
