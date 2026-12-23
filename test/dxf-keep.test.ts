@@ -127,3 +127,22 @@ describe("exporting a drawing that came from another program's DXF", () => {
     expect(importDxf(exportDxf(doc as CadDocument, {}), { keep: true }).doc.dxfSource).toBeUndefined();
   });
 });
+
+describe("the page of a drawing that came from a DXF", () => {
+  const page = (paperId: string, landscape = true, pagesX = 1, pagesY = 1) => ({ paperId, landscape, pagesX, pagesY });
+  test("is one the drawing fits on", () => {
+    expect(importDxf(FILE).doc.sheet).toEqual(page("a4"));
+    expect(importDxf(FILE.replace(line("A1", 0), line("A1", 500))).doc.sheet).toEqual(page("a2"));
+    expect(importDxf(FILE.replace(line("A1", 0), line("A1", 3000))).doc.sheet).toEqual(page("a0", true, 3, 1));
+    // Away from the origin no page reaches it, so it gets one of the right size.
+    expect(importDxf(FILE.replace(line("A1", 0), line("A1", -500))).doc.sheet).toEqual(page("a2"));
+  });
+  test("goes out when it was changed, also in a file without tabs, and only then", () => {
+    const doc = open();
+    const next = { ...doc, sheet: page("archD", false, 2) };
+    const dxf = exportDxf(next, {});
+    expect(importDxf(dxf, { keep: true }).doc.sheet).toEqual(next.sheet);
+    for (let i = 0; i < ENTITIES.length; i++) expect(has(out(next), i)).toBe(true);
+    expect(exportDxf({ ...next, sheet: doc.sheet }, {})).toBe(FILE);
+  });
+});

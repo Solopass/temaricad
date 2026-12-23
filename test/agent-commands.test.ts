@@ -176,7 +176,7 @@ describe("set_sheet", () => {
   test("refuses nothing to do, bad values and a symbol being edited", async () => {
     await expect(run("set_sheet", {})).rejects.toThrow(/Give paper/);
     await expect(run("set_sheet", { titleBlock: {} })).rejects.toThrow(/at least one/);
-    await expect(run("set_sheet", { paper: "a0" })).rejects.toThrow(/must be one of/);
+    await expect(run("set_sheet", { paper: "a9" })).rejects.toThrow(/must be one of/);
     await expect(run("set_sheet", { paper: "a3", landscape: "yes" })).rejects.toThrow(/landscape/);
     expect(store().doc.sheet?.paperId ?? "letter").toBe("letter");
     await editSymbol();
