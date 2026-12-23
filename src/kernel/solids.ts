@@ -3,9 +3,11 @@
 // drawn. Solids may stand in any order, touch, or pass through one another.
 //
 // Space: x to the right, y away from the viewer, z up (mm).
-import { type Box3, type Camera, type Vec3, cameraFor } from "./camera3d";
+import { type Box3, type Camera, type Vec3, cameraFor, dot3 } from "./camera3d";
 import type { ViewSpec } from "./solidViews";
 import { type Vec2, cross, dist, sub } from "./vec";
+import { tint } from "./materials";
+import type { Transform2D } from "./transform";
 import { booleanPolygons, groupLoops, ringArea } from "./regionOps";
 
 export type { Vec3 } from "./camera3d";
@@ -22,6 +24,8 @@ export interface Sweep {
   from: number;
   length: number;
   color: string;
+  /** Which way the grain of its material runs. Given: every area tells where the material lands in the picture. */
+  grain?: "x" | "y" | "z";
 }
 
 interface Region {
@@ -33,7 +37,7 @@ interface Region {
 
 export interface SolidPicture {
   /** Coloured areas. None of them overlap. */
-  areas: (Region & { color: string })[];
+  areas: (Region & { color: string; /** mm of material to the picture, for solids with a grain */ map?: Transform2D })[];
   /** Visible edges, as closed outlines. */
   edges: Region[];
 }
@@ -50,6 +54,7 @@ interface Face {
   box: [number, number, number, number];
   /** One counter-clockwise outline that only bends one way. */
   convex: boolean;
+  map?: Transform2D;
 }
 
 /** The box around all solids. */
@@ -60,14 +65,6 @@ export function solidsBox(solids: Sweep[]): Box3 {
     min: { x: all("x", Math.min, Infinity), y: all("y", Math.min, Infinity), z: all("z", Math.min, Infinity) },
     max: { x: all("x", Math.max, -Infinity), y: all("y", Math.max, -Infinity), z: all("z", Math.max, -Infinity) },
   };
-}
-
-/** Mix towards white (t > 0) or black (t < 0). */
-function tint(hex: string, t: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const to = t > 0 ? 255 : 0;
-  const k = Math.min(1, Math.abs(t));
-  return `#${[16, 8, 0].map((s) => Math.round(((n >> s) & 255) * (1 - k) + to * k).toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** Light from above and the front: tops are lighter, the visible side and undersides are darker. In steps, so round bodies show bands. */
@@ -104,6 +101,30 @@ export function insetOutline(pts: Vec2[], t: number): Vec2[] | null {
   return ok ? out : null;
 }
 
+/**
+ * How a flat sheet of material on a face lands in the picture: its x axis runs with the grain. Measured from
+ * the origin of space, so it runs on across pieces that lie flush. In perspective it is exact at the middle of the face.
+ */
+function materialMap(ring: Vec3[], n: Vec3, grain: "x" | "y" | "z", cam: Camera): Transform2D {
+  const unit = (k: string): Vec3 => ({ x: k === "x" ? 1 : 0, y: k === "y" ? 1 : 0, z: k === "z" ? 1 : 0 });
+  // On an end face, where the grain points at you, take the most level direction there is.
+  const along = [grain, "x", "y", "z"].map((k) => ({ d: unit(k), lean: dot3(unit(k), n) })).find((c) => Math.abs(c.lean) < 0.9)!;
+  const flat: Vec3 = { x: along.d.x - n.x * along.lean, y: along.d.y - n.y * along.lean, z: along.d.z - n.z * along.lean };
+  const l = Math.hypot(flat.x, flat.y, flat.z);
+  const u: Vec3 = { x: flat.x / l, y: flat.y / l, z: flat.z / l };
+  const v: Vec3 = { x: n.y * u.z - n.z * u.y, y: n.z * u.x - n.x * u.z, z: n.x * u.y - n.y * u.x };
+  const mid = (k: keyof Vec3) => ring.reduce((s, p) => s + p[k], 0) / ring.length;
+  const c: Vec3 = { x: mid("x"), y: mid("y"), z: mid("z") };
+  const step = (d: Vec3): Vec2 => {
+    const q = (k: number) => cam.project({ x: c.x + d.x * k, y: c.y + d.y * k, z: c.z + d.z * k });
+    const [a, b] = [q(0.5), q(-0.5)];
+    return sub(a, b);
+  };
+  const [p, du, dv] = [cam.project(c), step(u), step(v)];
+  const [cu, cv] = [dot3(c, u), dot3(c, v)];
+  return { a: du.x, b: du.y, c: dv.x, d: dv.y, e: p.x - du.x * cu - dv.x * cv, f: p.y - du.y * cu - dv.y * cv };
+}
+
 function facesOf(s: Sweep, solid: number, cam: Camera): Face[] {
   const out: Face[] = [];
   const add = (rings3: Vec3[][], n: Vec3, surface: number) => {
@@ -127,7 +148,7 @@ function facesOf(s: Sweep, solid: number, cam: Camera): Face[] {
     const b = (dv * u.x - du * v.x) / det;
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
-    out.push({ rings, depth: [a, b, d0 - a * pts[0].x - b * pts[0].y], color: tint(s.color, shade(cam.side, n)), solid, surface, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], convex: convex(rings) });
+    out.push({ rings, depth: [a, b, d0 - a * pts[0].x - b * pts[0].y], color: tint(s.color, shade(cam.side, n)), solid, surface, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], convex: convex(rings), ...(s.grain ? { map: materialMap(ring3, n, s.grain, cam) } : {}) });
   };
   const outer = ringArea(s.outline) < 0 ? [...s.outline].reverse() : s.outline;
   const holes = (s.holes ?? []).map((h) => (ringArea(h) > 0 ? [...h].reverse() : h));
@@ -267,8 +288,8 @@ export function drawSolids(solids: Sweep[], view: ViewSpec): SolidPicture {
     return [...parts.values()].flatMap(({ f, rings }) =>
       groupLoops(rings)
         .filter((g) => Math.abs(ringArea(g.outer)) >= SPECK)
-        .map((g) => ({ outer: tidy(g.outer), holes: g.holes.filter((h) => Math.abs(ringArea(h)) >= SPECK).map(tidy), color: f.color, solid: f.solid })),
+        .map((g) => ({ outer: tidy(g.outer), holes: g.holes.filter((h) => Math.abs(ringArea(h)) >= SPECK).map(tidy), color: f.color, solid: f.solid, ...(f.map ? { map: f.map } : {}) })),
     );
   };
-  return { areas: merged((f) => f.color), edges: merged(() => "").map(({ outer, holes, solid }) => ({ outer, holes, solid })) };
+  return { areas: merged((f) => (f.map ? `${f.color}${Object.values(f.map).map((v) => v.toFixed(6))}` : f.color)), edges: merged(() => "").map(({ outer, holes, solid }) => ({ outer, holes, solid })) };
 }

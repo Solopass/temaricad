@@ -1,8 +1,12 @@
 // Vector PDF plot: the display list on sheets of paper at a plot scale, tiled
 // across several pages when the drawing is bigger than one sheet.
+import { type Paint, grayOf, tint } from "../kernel/materials";
+import { asTransform, multiply } from "../kernel/transform";
+import type { Vec2 } from "../kernel/vec";
+import { MIN_TILE, digits, tileSize } from "./svgPaint";
 import type { BBox } from "../kernel/types";
 import type { DisplayList, Mark, PaperSize } from "./plot";
-import { type PdfPage, buildPdf, n, pdfString } from "./pdfWriter";
+import { type PdfPage, type PdfPattern, type PdfTile, buildPdf, n, pdfString } from "./pdfWriter";
 import { type PlotStyle, colorFor, penFor } from "./svgExporter";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import type { TitleMark } from "../state/titleBlock";
@@ -66,6 +70,51 @@ function rgb(hex: string): [number, number, number] {
   return v.map((x) => (Number.isFinite(x) ? x / 255 : 0)) as [number, number, number];
 }
 
+/** Materials and fades as PDF patterns. The shapes of a material are stored once per colour. */
+class PdfPaints {
+  private readonly patterns = new Map<string, PdfPattern>();
+  private readonly tiles = new Map<string, PdfTile>();
+  constructor(private readonly gray = false) {}
+
+  plain(color: string): string {
+    return this.gray ? grayOf(color) : color;
+  }
+
+  resources(): { patterns: PdfPattern[]; tiles: PdfTile[] } {
+    return { patterns: [...this.patterns.values()], tiles: [...this.tiles.values()] };
+  }
+
+  private add(dict: string, tile?: string): string {
+    const key = `${tile}|${dict}`;
+    let p = this.patterns.get(key);
+    if (!p) this.patterns.set(key, (p = { name: `P${this.patterns.size}`, dict, ...(tile ? { tile } : {}) }));
+    return p.name;
+  }
+
+  /** The pattern to paint with, or null when the plain colour is enough. `to` maps drawing points to page points. */
+  name(p: Paint, to: (p: Vec2) => Vec2): string | null {
+    const parts = (c: string) => rgb(this.plain(c)).map(n).join(" ");
+    if (p.t === "fade") {
+      const [a, b] = [to(p.from), to(p.to)];
+      const [c0, c1] = p.colors.map(parts);
+      return this.add(`/PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [${n(a.x)} ${n(a.y)} ${n(b.x)} ${n(b.y)}] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [${c0}] /C1 [${c1}] /N 1 >> >>`);
+    }
+    const T = multiply(asTransform(to), p.map);
+    if (tileSize(p, T) < MIN_TILE * PT) return null;
+    const m = p.material;
+    const tile = `${m.id}${p.color}`;
+    if (!this.tiles.has(tile)) {
+      const ops = m.shapes().map((s) => {
+        const path = s.pts.map((q, i) => `${q.x.toFixed(1)} ${q.y.toFixed(1)} ${i ? "l" : "m"}`).join(" ");
+        const c = parts(tint(p.color, s.shade));
+        return s.width ? `${c} RG ${n(s.width)} w ${path} S` : `${c} rg ${path} h f`;
+      });
+      this.tiles.set(tile, { name: tile, w: m.w, h: m.h, ops });
+    }
+    return this.add(`/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 ${m.w} ${m.h}] /XStep ${m.w} /YStep ${m.h} /Matrix [${[T.a, T.b, T.c, T.d, T.e, T.f].map(digits).join(" ")}]`, tile);
+  }
+}
+
 /** A mark's extent in model mm (text approximated by its width/height). */
 function markBox(m: Mark): BBox {
   const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -97,6 +146,7 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
   const boxes = dl.marks.map(markBox);
 
   const pages: PdfPage[] = [];
+  const paints = new PdfPaints(o.monochrome);
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < cols; c++) {
       // Paper coordinates of this tile's lower-left corner (paper y up, from the drawing's bottom).
@@ -114,7 +164,7 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
       dl.marks.forEach((m, i) => {
         const mb = boxes[i];
         if (total > 1 && (mb.maxX < tile.minX || mb.minX > tile.maxX || mb.maxY < tile.minY || mb.minY > tile.maxY)) return;
-        ops.push(...markOps(m, X, Y, scale, o));
+        ops.push(...markOps(m, X, Y, scale, o, paints));
       });
       ops.push("Q");
       if (total > 1 || o.title) {
@@ -124,7 +174,7 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
       if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, sheetW));
       pages.push({ width: sheetW * PT, height: sheetH * PT, ops });
     }
-  return { pdf: buildPdf(pages, { title: o.title }), pages: total, scale };
+  return { pdf: buildPdf(pages, { title: o.title, ...paints.resources() }), pages: total, scale };
 }
 
 /**
@@ -135,11 +185,12 @@ export function plotPaper(dl: DisplayList, paper: { w: number; h: number }, o: P
   const X = (x: number) => x * PT;
   const Y = (y: number) => y * PT;
   const ops = ["q", "1 J 1 j"];
-  for (const m of dl.marks) ops.push(...markOps(m, X, Y, 1, o));
+  const paints = new PdfPaints(o.monochrome);
+  for (const m of dl.marks) ops.push(...markOps(m, X, Y, 1, o, paints));
   ops.push("Q");
   ops.push(`${n(0.4 * PT)} w 0 G 0 0 ${n(paper.w * PT)} ${n(paper.h * PT)} re S`);
   if (o.titleBlock) ops.push(...titleBlockOps(o.titleBlock, paper.w));
-  return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops }], { title: o.title }), pages: 1, scale: 1 };
+  return { pdf: buildPdf([{ width: paper.w * PT, height: paper.h * PT, ops }], { title: o.title, ...paints.resources() }), pages: 1, scale: 1 };
 }
 
 /** Title block in the lower-right of the paper, in the same arrangement as the sheet. */
@@ -160,7 +211,7 @@ function titleBlockOps(block: TitleMark, sheetW: number): string[] {
   return ops;
 }
 
-function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, scale: number, o: PdfOptions): string[] {
+function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, scale: number, o: PdfOptions, paints: PdfPaints): string[] {
   switch (m.t) {
     case "stroke": {
       if (m.pts.length < 2) return [];
@@ -170,9 +221,11 @@ function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, sc
       return [`${n(r)} ${n(g)} ${n(bl)} RG ${n(penFor(m, o) * PT)} w ${dash}`, `${path}${m.closed ? " h" : ""} S`];
     }
     case "fill": {
-      const [r, g, bl] = rgb(colorFor(m.color, o));
+      const [r, g, bl] = rgb(m.paint ? paints.plain(m.color) : colorFor(m.color, o));
       const path = m.rings.map((ring) => ring.map((p, i) => `${n(X(p.x))} ${n(Y(p.y))} ${i ? "l" : "m"}`).join(" ") + " h").join(" ");
-      return [`${n(r)} ${n(g)} ${n(bl)} rg`, `${path} f*`];
+      const look = m.paint && paints.name(m.paint, (p) => ({ x: X(p.x), y: Y(p.y) }));
+      // A material goes over its plain colour, so nothing shows through where tiles meet.
+      return [...(look && m.paint?.t === "fade" ? [] : [`${n(r)} ${n(g)} ${n(bl)} rg`, `${path} f*`]), ...(look ? [`/Pattern cs /${look} scn`, `${path} f*`] : [])];
     }
     case "dot": {
       const [r, g, bl] = rgb(colorFor(m.color, o));

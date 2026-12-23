@@ -1,6 +1,7 @@
 // Agent Bridge tool definitions: names, descriptions and JSON schemas.
 // Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
+import { FADE, MATERIAL_IDS } from "../kernel/materials";
 import { WRITING_RULES } from "./instructions";
 import { VIEW_NAMES } from "../kernel/solidViews";
 
@@ -30,7 +31,7 @@ const trimMode = { type: "string", enum: ["both", "first", "none"], description:
 const relPath = (ext: string) => ({ type: "string", description: `File name or sub-path inside the agent folder, e.g. "plate${ext}".` });
 
 export const DASHES = ["solid", "dashed", "dotted", "dashdot", "center", "hidden"];
-export const FILLS = ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand"];
+export const FILLS = ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand", ...MATERIAL_IDS, FADE];
 export const UNIT_NAMES = ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"];
 /** Built-in wall styles (src/kernel/wallStyles.ts; a test keeps the two in step). */
 export const WALL_STYLE_IDS = ["stud", "insulated", "double-cavity", "brick-cavity"];
@@ -39,7 +40,12 @@ export const ENTITY_KINDS = ["line", "polyline", "rect", "circle", "arc", "ellip
 const positive = { type: "number", exclusiveMinimum: 0 };
 const PEN: [string, unknown][] = [["color", { type: "string", description: "#rrggbb" }], ["penWeight", { type: "number", minimum: 0.13, maximum: 2 }], ["dash", { type: "string", enum: DASHES }]];
 // Models write fill, then its colour. A field can only follow ones listed before it (see add_shapes), so fill goes first.
-const FILL: [string, unknown][] = [["fill", { type: "string", enum: FILLS }]];
+const FILL: [string, unknown][] = [
+  ["fill", { type: "string", enum: FILLS }],
+  ["fillColor", { type: "string", description: "#rrggbb of a solid fill, a material or the start of a fade" }],
+  ["fillTo", { type: "string", description: "#rrggbb a fade ends in" }],
+  ["fillAngle", { type: "number", description: "direction of the grain or the fade (degrees)" }],
+];
 
 const PAPERS = ["letter", "legal", "tabloid", "ansiC", "ansiD", "a4", "a3", "a2", "a1"];
 const layoutRef = { type: "string", description: "Layout name or id (see get_drawing_info)." };
@@ -95,7 +101,7 @@ const SHAPE_SCHEMAS = [
 const REPEAT: [string, unknown] = ["repeat", obj({ count: { type: "integer", minimum: 1, maximum: 100 }, dx: num, dy: num, dz: num }, ["count"])];
 const COLOR: [string, unknown] = ["color", { type: "string", description: "#rrggbb" }];
 const HOLLOW: [string, unknown][] = [["board", positive], ["back", { type: "string", description: "#rrggbb" }]];
-const PIECE: [string, unknown][] = [NAME, COLOR, ["layer", { type: "string", description: "an existing layer" }], REPEAT];
+const PIECE: [string, unknown][] = [NAME, COLOR, ["material", { type: "string", enum: MATERIAL_IDS }], ["grain", { type: "string", enum: ["x", "y", "z"] }], ["layer", { type: "string", description: "an existing layer" }], REPEAT];
 const xyz: [string, unknown][] = [["x", num], ["y", num], ["z", num]];
 const SOLID_SCHEMAS = [
   shape("box", [...xyz, ["w", positive], ["d", positive], ["h", positive]], [...HOLLOW, ...PIECE]),

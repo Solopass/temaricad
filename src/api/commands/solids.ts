@@ -1,6 +1,7 @@
 // draw.solids: a 3D-looking view of boxes, cylinders and swept outlines, as flat shapes.
 // solids.info and solids.edit read and change what a view is made from.
 import { MAX_SOLIDS, type SolidItem, type SolidsRecipe, countSolids, pictureOf, readColor, readSolid, readView } from "../../kernel/solidItems";
+import { MATERIAL_IDS } from "../../kernel/materials";
 import { type FoundView, pictureBox, place, redrawPatch, viewOf, viewShapes } from "../../state/solidViews";
 import { addPatch } from "../../state/ops";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
@@ -46,7 +47,9 @@ register({
     "A 3D-looking view of simple solids, for furniture, parts and wall assemblies. x goes right, y goes back, z goes up. What hides what, the shading and the edges are worked out, so solids go in any order and may touch or cross. " +
     "Kinds: box {x, y, z = its left front bottom corner, w, d, h}; cylinder {x, y, z = centre of one end, r, length, axis: z (default), x or y}; " +
     "profile {points: [{x, z, via?}] seen from the front, y, d}; slab {points: [{x, y, via?}] seen from above, z, h}; rail {points: [{y, z, via?}] seen from the right, x, w: runs left to right, like a girt or a ribbed panel}. " +
-    "box and profile take board (thickness: makes it hollow and open at the front, like a shelf box) and back (colour of a back panel). All take name, color, layer and repeat {count, dx, dy, dz}. " +
+    "box and profile take board (thickness: makes it hollow and open at the front, like a shelf box) and back (colour of a back panel). All take name, color, layer, repeat {count, dx, dy, dz}, and material (" +
+    MATERIAL_IDS.join(", ") +
+    "; color changes its colour) with grain (x, y or z: the way it runs, the longest side when left out). " +
     "The result is flat shapes in one group, with the picture's lower left corner at `at`. It can be changed later with solids.edit.",
   mutates: true,
   args: {

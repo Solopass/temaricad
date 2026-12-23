@@ -1,4 +1,5 @@
 // Commands that create geometry. Lengths are mm numbers or unit text; angles are degrees.
+import { FILL_FIELDS, MATERIAL_IDS, fillProblem } from "../../kernel/materials";
 import type { Entity, Id, StyleRef, SymbolDef } from "../../kernel/types";
 import { regularPolygon } from "../../kernel/construct";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
@@ -17,7 +18,7 @@ const LENGTH = { description: "mm number or unit text, e.g. 12'-6\"." };
 const COMMON = {
   id: { type: "string", description: "Id to give the new entity (generated when omitted)." },
   layer: { type: "string", description: "Layer id or name (the active layer when omitted)." },
-  style: { type: "object", description: "Optional {penWeight, dash, color, fill}." },
+  style: { type: "object", description: "Optional {penWeight, dash, color, fill, fillScale, fillColor, fillTo, fillAngle}." },
   tags: { type: "array", items: { type: "string" }, description: "Semantic tags for the new entity, e.g. [\"exterior-wall\"]." },
 };
 
@@ -33,7 +34,7 @@ function styleArg(a: Record<string, unknown>): { style?: StyleRef } {
   if (!a.style || typeof a.style !== "object" || Array.isArray(a.style)) throw new CommandError("bad_args", '"style" must be an object.', { argument: "style" });
   const st = a.style as Record<string, unknown>;
   for (const k of Object.keys(st)) {
-    if (!["penWeight", "dash", "color", "fill", "fillScale", "startEnding", "endEnding"].includes(k)) throw new CommandError("bad_args", `Unknown style key "${k}".`, { argument: "style", key: k });
+    if (!["penWeight", "dash", "color", "fill", "fillScale", ...FILL_FIELDS, "startEnding", "endEnding"].includes(k)) throw new CommandError("bad_args", `Unknown style key "${k}".`, { argument: "style", key: k });
   }
   if (st.penWeight !== undefined && (typeof st.penWeight !== "number" || !Number.isFinite(st.penWeight) || !(st.penWeight > 0))) throw new CommandError("bad_args", '"style.penWeight" must be a finite number greater than zero.', { argument: "style" });
   if (st.fillScale !== undefined && (typeof st.fillScale !== "number" || !Number.isFinite(st.fillScale) || !(st.fillScale > 0))) throw new CommandError("bad_args", '"style.fillScale" must be a finite number greater than zero.', { argument: "style" });
@@ -43,6 +44,8 @@ function styleArg(a: Record<string, unknown>): { style?: StyleRef } {
   for (const k of ["dash", "color", "fill"]) {
     if (st[k] !== undefined && typeof st[k] !== "string") throw new CommandError("bad_args", `"style.${k}" must be a string.`, { argument: "style" });
   }
+  const wrong = fillProblem(st);
+  if (wrong) throw new CommandError("bad_args", `"style.${wrong.key}" must be ${wrong.want}.`, { argument: "style" });
   const clean: Record<string, unknown> = { ...st };
   for (const k of ["dash", "color", "fill", "startEnding", "endEnding"]) if (clean[k] === "") delete clean[k];
   if (clean.fill && !patternById(clean.fill as string)) throw new CommandError("bad_args", `Unknown hatch pattern "${String(clean.fill)}".`, { argument: "style" });
@@ -325,7 +328,7 @@ register({
     type: "object",
     properties: {
       at: { ...POINT, description: "A point inside the region to hatch." },
-      pattern: { type: "string", description: "solid, gray25, gray50, ansi31, crosshatch, steel, brick, concrete, insulation, wood, earth, sand. Default ansi31." },
+      pattern: { type: "string", description: `solid, gray25, gray50, ansi31, crosshatch, steel, brick, concrete, insulation, wood, earth, sand, a material (${MATERIAL_IDS.join(", ")}) or fade. Default ansi31.` },
       scale: { type: "number", exclusiveMinimum: 0, description: "Pattern scale." },
       ...COMMON,
     },

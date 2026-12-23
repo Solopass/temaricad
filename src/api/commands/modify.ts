@@ -1,6 +1,7 @@
 // Commands that change existing entities, by id. Each is one undo step.
 import type { Entity, Layer, StyleRef } from "../../kernel/types";
 import { mirrorAcross, rotateAbout, scaleAbout, transformEntity } from "../../kernel/edit";
+import { fillProblem } from "../../kernel/materials";
 import { patternById } from "../../kernel/hatch";
 import { translation, type Transform2D } from "../../kernel/transform";
 import { addPatch, removePatch, replacePatch } from "../../state/ops";
@@ -107,21 +108,31 @@ register({
   mutates: true,
   args: {
     type: "object",
-    properties: { ids: IDS, penWeight: { type: ["number", "null"] }, dash: { type: ["string", "null"] }, color: { type: ["string", "null"] }, fill: { type: ["string", "null"] } },
+    properties: { ids: IDS, penWeight: { type: ["number", "null"] }, dash: { type: ["string", "null"] }, color: { type: ["string", "null"] }, fill: { type: ["string", "null"], description: "A hatch pattern, a material or fade (see draw.hatch)." },
+      fillScale: { type: ["number", "null"] },
+      fillColor: { type: ["string", "null"], description: "#rrggbb of a solid fill, a material or the start of a fade." },
+      fillTo: { type: ["string", "null"], description: "#rrggbb a fade ends in." },
+      fillAngle: { type: ["number", "null"], description: "Direction of the grain or the fade, degrees." },
+    },
     required: ["ids"],
     additionalProperties: false,
   },
   run(s, a) {
     const ents = editableEntities(s, a.ids);
-    const keys = ["penWeight", "dash", "color", "fill"] as const;
-    if (!keys.some((k) => a[k] !== undefined)) throw new CommandError("bad_args", "Give at least one of penWeight, dash, color, fill.");
+    const keys = ["penWeight", "dash", "color", "fill", "fillScale", "fillColor", "fillTo", "fillAngle"] as const;
+    if (!keys.some((k) => a[k] !== undefined)) throw new CommandError("bad_args", `Give at least one of ${keys.join(", ")}.`);
     if (a.penWeight !== undefined && a.penWeight !== null && (typeof a.penWeight !== "number" || !Number.isFinite(a.penWeight) || !(a.penWeight > 0))) throw new CommandError("bad_args", '"penWeight" must be a finite number greater than zero.', { argument: "penWeight" });
+    if (a.fillScale !== undefined && a.fillScale !== null && !(typeof a.fillScale === "number" && Number.isFinite(a.fillScale) && a.fillScale > 0)) throw new CommandError("bad_args", '"fillScale" must be a finite number greater than zero.', { argument: "fillScale" });
+    const wrong = fillProblem(Object.fromEntries(keys.filter((k) => a[k] !== null && a[k] !== "").map((k) => [k, a[k]])));
+    if (wrong) throw new CommandError("bad_args", `"${wrong.key}" must be ${wrong.want}.`, { argument: wrong.key });
     for (const k of ["dash", "color", "fill"] as const) {
       if (a[k] !== undefined && a[k] !== null && typeof a[k] !== "string") throw new CommandError("bad_args", `"${k}" must be a string.`, { argument: k });
     }
     if (typeof a.fill === "string" && a.fill && !patternById(a.fill)) throw new CommandError("bad_args", `Unknown hatch pattern "${a.fill}".`, { argument: "fill" });
     const pairs = ents.map((e) => {
       const style: Record<string, unknown> = { ...(e.style ?? {}) };
+      // Another material starts in its own colours.
+      if (a.fill !== undefined && a.fill !== style.fill) for (const k of ["fillColor", "fillTo"]) delete style[k];
       for (const k of keys) {
         if (a[k] === undefined) continue;
         if (a[k] === null || a[k] === "") delete style[k];

@@ -38,8 +38,24 @@ export function pdfString(text: string): string {
   return out + ")";
 }
 
+/** A pattern pages paint with (`/Pattern cs /name scn`). */
+export interface PdfPattern {
+  name: string;
+  /** What goes inside the pattern's << >>. */
+  dict: string;
+  /** Tiling patterns only: which of `tiles` it repeats. */
+  tile?: string;
+}
+/** Shapes drawn once and shared by every pattern that repeats them. */
+export interface PdfTile {
+  name: string;
+  w: number;
+  h: number;
+  ops: string[];
+}
+
 /** Serialise pages to a PDF file (as a binary-safe string of ASCII bytes). */
-export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string } = {}): string {
+export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string; patterns?: PdfPattern[]; tiles?: PdfTile[] } = {}): string {
   const objects: string[] = []; // 1-based object bodies
   const add = (body: string) => {
     objects.push(body);
@@ -49,11 +65,22 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
   const pagesObj = add("");
   const font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   const infoObj = add(`<< /Producer ${pdfString(info.producer ?? "TemariCad")} /Title ${pdfString(info.title ?? "Drawing")} >>`);
+  const tiles = new Map(
+    (info.tiles ?? []).map((t) => {
+      const stream = t.ops.join("\n");
+      return [t.name, add(`<< /Type /XObject /Subtype /Form /BBox [0 0 ${n(t.w)} ${n(t.h)}] /Resources << >> /Length ${stream.length} >>\nstream\n${stream}\nendstream`)];
+    }),
+  );
+  const patterns = (info.patterns ?? []).map((p) => {
+    const id = p.tile === undefined ? add(`<< /Type /Pattern ${p.dict} >>`) : add(`<< /Type /Pattern ${p.dict} /Resources << /XObject << /T ${tiles.get(p.tile)} 0 R >> >> /Length 5 >>\nstream\n/T Do\nendstream`);
+    return `/${p.name} ${id} 0 R`;
+  });
+  const patternRes = patterns.length ? ` /Pattern << ${patterns.join(" ")} >>` : "";
   const kids: number[] = [];
   for (const p of pages) {
     const stream = p.ops.join("\n");
     const content = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`));
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << /F1 ${font} 0 R >>${patternRes} >> /Contents ${content} 0 R >>`));
   }
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
   objects[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;

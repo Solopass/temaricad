@@ -46,3 +46,9 @@ export function invert(t: Transform2D): Transform2D {
   const d = t.a / det;
   return { a, b, c, d, e: -(a * t.e + c * t.f), f: -(b * t.e + d * t.f) };
 }
+
+/** The transform a function amounts to. It must keep straight lines straight and evenly divided. */
+export function asTransform(f: (p: Vec2) => Vec2): Transform2D {
+  const [o, x, y] = [f({ x: 0, y: 0 }), f({ x: 1, y: 0 }), f({ x: 0, y: 1 })];
+  return { a: x.x - o.x, b: x.y - o.y, c: y.x - o.x, d: y.y - o.y, e: o.x, f: o.y };
+}
