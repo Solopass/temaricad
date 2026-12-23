@@ -170,6 +170,8 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
     const extremes = new Set((["minX", "minY", "maxX", "maxY"] as const).map((k) => solidItems.reduce((a, b) => ((k.startsWith("min") ? b.box[k] < a.box[k] : b.box[k] > a.box[k]) ? b : a))));
     for (const x of extremes) {
       const rest = solidItems.filter((o) => o !== x && !together(o.e, x.e));
+      // A part of something larger, such as a gridline of a layout, stands where its group does.
+      if (rest.length < solidItems.length - 1) continue;
       if (rest.length < 3) continue;
       const b = rest.map((o) => o.box).reduce(unionBox);
       const away = Math.max(b.minX - x.box.maxX, x.box.minX - b.maxX, b.minY - x.box.maxY, x.box.minY - b.maxY);

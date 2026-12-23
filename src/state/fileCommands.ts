@@ -7,6 +7,10 @@ import { askDxfUnits } from "./dialogs";
 import { mergeDxfPatch } from "./dxfMerge";
 import { editingSymbol } from "./symbolEditOps";
 import { buildDisplayList } from "../io/plot";
+import { writeXlsx } from "../io/xlsx";
+import { layoutPanels } from "../kernel/panels";
+import { panelWorkbook } from "../kernel/panelList";
+import { selectedPanels } from "./panels";
 import { exportSvg, type PlotStyle } from "../io/svgExporter";
 import { layoutDisplayList } from "../io/layoutPlot";
 import { plotPaper, plotPdf, sheetLayout, type PdfOptions } from "../io/pdfPlotter";
@@ -331,6 +335,22 @@ export async function renderLayoutPng(layout: Layout, maxPx = 3200): Promise<Uin
   const lblob = await new Promise<Blob | null>((res) => lcanvas.toBlob(res, "image/png"));
   return lblob && new Uint8Array(await lblob.arrayBuffer());
 }
+
+/** The list of the selected panel layout, or of the only one there is, as an Excel workbook. */
+export const exportPanelList = () =>
+  reported("Panel list", async () => {
+    const { doc, selection, fileName } = store();
+    const all = doc.entities.filter((e) => e.kind === "polyline" && e.panels);
+    const found = selectedPanels(doc, selection) ?? (all.length === 1 ? selectedPanels(doc, new Set([all[0].id])) : null);
+    if (typeof found === "string") return postNotice(found);
+    if (!found) return postNotice(all.length ? "Select the panel layout first." : "There is no panel layout in this drawing. Make one with Arrange ▸ Panel Layout.");
+    const { layout } = found;
+    await saveFile({
+      suggestedName: `${layout.name ? layout.name.replace(/[\\/:*?"<>|]/g, " ") : stem(fileName)} panel list.xlsx`,
+      filters: [{ name: "Excel", extensions: ["xlsx"] }],
+      data: writeXlsx(panelWorkbook(layout, layoutPanels(layout, doc.units), doc.units)),
+    });
+  });
 
 export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
 async function exportPngFileRaw() {

@@ -3,8 +3,9 @@
 // panels, so nothing is rounded without saying so. Everything is in mm from the lower left corner of the wall.
 import { materialById } from "./materials";
 import { textWidth } from "./textMetrics";
+import { sheetOrder } from "./panelOrder";
 import type { TableSpec, UnitSystem } from "./types";
-import { MM_PER } from "./units";
+import { MM_PER, formatLength } from "./units";
 import type { Vec2 } from "./vec";
 
 /** Where the full panels start, and where the cut ones end up. */
@@ -59,6 +60,19 @@ export interface PanelOpening {
   width: number;
   height: number;
   name?: string;
+}
+
+/** A gridline of the building that crosses the wall. */
+export interface PanelGrid {
+  name: string;
+  /** From the left end of the wall. */
+  x: number;
+}
+/** A floor of the building. */
+export interface PanelLevel {
+  name: string;
+  /** From the bottom of the wall. */
+  y: number;
 }
 
 export interface PanelLayout {
@@ -118,9 +132,15 @@ export interface PanelLayout {
   verified?: true;
   /** Letters of the close-up details, A to H, shown in circles where they are cut. See kernel/panelDetails. */
   marks?: string;
+  /** From left to right. They may lie a little beside the wall. */
+  grids?: PanelGrid[];
+  /** From the bottom up. */
+  levels?: PanelLevel[];
+  /** Height of the bottom of the wall in the building's own levels. Missing: levels count from the bottom of the wall. */
+  elevation?: number;
 }
 
-export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks"] as const;
+export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks", "grids", "levels", "elevation"] as const;
 
 const EPS = 1e-6;
 const fail = (message: string): never => {
@@ -225,6 +245,33 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
   if (raw.notes === false) p.notes = false;
   if (raw.verified === true) p.verified = true;
   if (raw.marks !== undefined && raw.marks !== "") p.marks = typeof raw.marks === "string" && /^[A-H]{1,8}$/.test(raw.marks) ? raw.marks : fail('"marks" must be letters from A to H.');
+  const lines = (k: "grids" | "levels", at: "x" | "y", total: number, longest: number) => {
+    const v = raw[k];
+    if (v === undefined || (Array.isArray(v) && !v.length)) return [];
+    if (!Array.isArray(v) || v.length > 200) return fail(`"${k}" must be a list of at most 200 {name, ${at}}.`);
+    const out = v.map((g, i) => {
+      if (!isObj(g) || Object.keys(g).some((n) => n !== "name" && n !== at)) return fail(`${k}[${i}] must be {name, ${at}}.`);
+      const name = typeof g.name === "number" ? String(g.name) : g.name;
+      if (typeof name !== "string" || !name.trim() || name.trim().length > longest) return fail(`${k}[${i}].name must be a text of at most ${longest} letters.`);
+      const n = len(g[at], `${k}[${i}].${at}`);
+      if (!Number.isFinite(n) || n < -0.5 * total || n > 1.5 * total) return fail(`${k === "grids" ? "Gridline" : "Level"} ${name.trim()} is too far from the wall. Give its distance from the ${at === "x" ? "left end" : "bottom"} of the wall.`);
+      return { name: name.trim(), at: n };
+    });
+    out.sort((a, b) => a.at - b.at);
+    out.forEach((g, i) => {
+      if (out.slice(0, i).some((o) => o.name === g.name)) fail(`"${k}" has ${g.name} twice.`);
+      if (i && g.at - out[i - 1].at < 1) fail(`"${k}": ${out[i - 1].name} and ${g.name} are in the same place.`);
+    });
+    return out;
+  };
+  const grids = lines("grids", "x", p.width, 8);
+  if (grids.length) p.grids = grids.map((g) => ({ name: g.name, x: g.at }));
+  const levels = lines("levels", "y", p.height, 40);
+  if (levels.length) p.levels = levels.map((g) => ({ name: g.name, y: g.at }));
+  if (raw.elevation !== undefined) {
+    const n = len(raw.elevation, "elevation");
+    p.elevation = Number.isFinite(n) && Math.abs(n) <= 1e7 ? n : fail('"elevation" must be a height.');
+  }
   return p;
 }
 
@@ -573,7 +620,7 @@ export function sizeText(mm: number, units: UnitSystem): string {
   return `${whole || !a ? whole : ""}${whole && a ? " " : ""}${a ? `${a}/${b}` : ""}"`;
 }
 
-const cutText = (c: CutOut, units: UnitSystem) => `${sizeText(c.width, units)} x ${sizeText(c.height, units)}, ${sizeText(c.x, units)} from left, ${sizeText(c.y, units)} from bottom`;
+export const cutText = (c: CutOut, units: UnitSystem) => `${sizeText(c.width, units)} x ${sizeText(c.height, units)}, ${sizeText(c.x, units)} from left, ${sizeText(c.y, units)} from bottom`;
 /** In the drawing's large unit: sq ft or m². */
 const areaOf = (mm2: number, units: UnitSystem) => (isImperial(units) ? mm2 / MM_PER.ft ** 2 : mm2 / 1e6);
 
@@ -617,17 +664,20 @@ export function panelTable(pic: PanelPicture, units: UnitSystem, p?: PanelLayout
 }
 
 /** The notes under the drawing. They say what the sizes mean and what has to be checked, since they go to a shop. */
-export function panelNotes(p: PanelLayout, units: UnitSystem): string[] {
+export function panelNotes(p: PanelLayout, units: UnitSystem, pic?: PanelPicture): string[] {
   const t = (mm: number) => `${sizeText(mm, units)}${isImperial(units) ? "" : " MM"}`;
   const gap = p.gap ?? p.joint;
+  const order = pic && sheetOrder(p, pic);
   return [
     ...(p.finish ? [`FINISH: ${p.finish.toUpperCase()}`] : []),
     "WALL SEEN FROM OUTSIDE. WIDTH AND HEIGHT ARE THE FINISHED FACE OF THE PANEL, WITHOUT JOINTS.",
     ...(p.returns ? [`EDGES FOLDED BACK ${p.returns.map(t).join(", THEN ")}. FLAT SIZE = FACE + ${flatText(edgeExtra(p), units)}${isImperial(units) ? "" : " MM"} AT EACH SIDE, WITH ${flatText(p.fold ?? 0, units)}${isImperial(units) ? "" : " MM"} TAKEN OFF FOR EACH FOLD. CONFIRM WITH A TEST BEND.`, "CUT-OUT SIZES ARE FACE SIZES. ADD THE FOLDED EDGES AROUND THEM."] : []).filter((n) => !n.startsWith("CUT-OUT") || p.around === "notch"),
     `JOINTS ${t(p.joint)} UNLESS NOTED${gap === p.joint ? ", ALSO AROUND OPENINGS" : `. ${t(gap)} AROUND OPENINGS`}${p.edge ? `, ${t(p.edge)} AT THE EDGES OF THE WALL` : ""}. DIMENSIONS RUN TO THE MIDDLE OF JOINTS.`,
     ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH. KEEP IT THE SAME ON EVERY PANEL."] : []),
+    ...(p.levels ? [p.elevation === undefined ? "HEIGHTS OF THE FLOORS COUNT FROM THE BOTTOM OF THE WALL." : `BOTTOM OF THE WALL: EL. ${formatLength(p.elevation, units)}.`] : []),
     ...(p.marks ? ["LETTERS IN CIRCLES: SEE THE PANEL DETAILS."] : []),
     ...(p.weight ? ["WEIGHTS ARE OF THE SHEET ONLY, WITHOUT FRAMES AND CLIPS."] : []),
+    ...(order?.sheets.length ? [`ORDER ${order.sheets.length} ${order.sheets.length === 1 ? "SHEET" : "SHEETS"} OF ${t(order.sheet[0])} x ${t(order.sheet[1])}, ${Math.round(order.used * 100)}% USED${order.tooLarge.length ? `, WITHOUT PANELS ${order.tooLarge.slice(0, 6).join(", ")}${order.tooLarge.length > 6 ? " AND MORE" : ""}, WHICH ARE TOO LARGE` : ""}, PLUS SPARES.`] : []),
     "FASTENERS, CLIPS, STIFFENERS AND WIND LOADS: BY THE PROJECT ENGINEER.",
     p.verified ? "SIZES OF THE WALL AND OPENINGS WERE MEASURED ON SITE." : "DO NOT FABRICATE: MEASURE THE WALL AND OPENINGS ON SITE FIRST.",
   ];

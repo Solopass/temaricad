@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { host } from "../api/host";
 import { MATERIALS, materialById } from "../kernel/materials";
 import { type PanelLayout, type PanelOpening, type PanelSystem, flatText, isImperial, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../kernel/panels";
+import { sheetOrder } from "../kernel/panelOrder";
 import { textWidth } from "../kernel/textMetrics";
 import { formatLength, parseLength } from "../kernel/units";
 import type { Vec2 } from "../kernel/vec";
@@ -54,6 +55,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
   const set = (fields: Partial<PanelLayout>) => setLayout((l) => Object.fromEntries(Object.entries({ ...l, ...fields }).filter(([, v]) => v !== undefined)) as unknown as PanelLayout);
   const opening = (i: number, fields: Partial<PanelOpening>) => set({ openings: layout.openings.map((o, j) => (j === i ? { ...o, ...fields } : o)) });
   const problem = badList ?? read.problem;
+  const order = useMemo(() => (read.p ? sheetOrder(read.p, read.pic) : null), [read]);
 
   const ok = () => {
     if (!read.p || badList) return;
@@ -124,6 +126,31 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
       />
     </label>
   );
+  /** Names with places: "1: 2', 2: 26'". */
+  const places = <T extends { name: string }>(label: string, hint: string, now: T[] | undefined, at: (v: T) => number, set: (v: { name: string; at: number }[]) => void) => (
+    <label className="flex items-center justify-between gap-1">
+      {label}
+      <input
+        className="mac-field w-[220px]"
+        aria-label={label}
+        placeholder={hint}
+        defaultValue={(now ?? []).map((v) => `${v.name}: ${formatLength(at(v), units)}`).join(", ")}
+        onBlur={(e) => {
+          try {
+            const list = e.target.value.split(",").filter((w) => w.trim()).map((w) => {
+              const i = w.lastIndexOf(":");
+              if (i < 1) throw new Error();
+              return { name: w.slice(0, i).trim(), at: parseLength(w.slice(i + 1), units) };
+            });
+            setBadList(null);
+            set(list);
+          } catch {
+            setBadList(`${label}: write a name, a colon and a distance, with commas between them, e.g. ${hint}`);
+          }
+        }}
+      />
+    </label>
+  );
   const tick = (label: string, on: boolean, onChange: (v: boolean) => void) => (
     <label className="flex items-center gap-1">
       <input type="checkbox" aria-label={label} checked={on} onChange={(e) => onChange(e.target.checked)} />
@@ -164,6 +191,8 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                       </g>
                     );
                   })}
+                  {p.grids?.map((g) => <line key={`g${g.name}`} x1={g.x * scale} x2={g.x * scale} y1={0} y2={p.height * scale} stroke="#06c" strokeDasharray="8 2 2 2" />)}
+                  {p.levels?.map((l) => <line key={`l${l.name}`} x1={0} x2={p.width * scale} y1={(p.height - l.y) * scale} y2={(p.height - l.y) * scale} stroke="#06c" strokeDasharray="8 2 2 2" />)}
                   {p.openings.map((o, i) => (
                     <rect key={i} x={o.x * scale} y={(p.height - o.y - o.height) * scale} width={o.width * scale} height={o.height * scale} fill="none" stroke="#000" strokeWidth={1.2} />
                   ))}
@@ -199,7 +228,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                 </table>
               )}
             </div>
-            {pic && <p>{`${pic.panels.length} panels, ${pic.types.length} different`}</p>}
+            {pic && <p>{`${pic.panels.length} panels, ${pic.types.length} different${order?.sheets.length ? `. Order ${order.sheets.length} ${order.sheets.length === 1 ? "sheet" : "sheets"}, ${Math.round(order.used * 100)}% used, plus spares` : ""}`}</p>}
             {pic?.warnings.map((w) => (
               <p key={w} className="text-[#8a4b00]">
                 {w}
@@ -267,6 +296,9 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                 </div>
               ))}
             </div>
+            {places("Gridlines", isImperial(units) ? "1: 2', 2: 26'" : "1: 600, 2: 8000", layout.grids, (g) => g.x, (v) => set({ grids: v.length ? v.map((g) => ({ name: g.name, x: g.at })) : undefined }))}
+            {places("Floors", isImperial(units) ? "Level 1: 0, Level 2: 14'" : "Level 1: 0, Level 2: 4000", layout.levels, (l) => l.y, (v) => set({ levels: v.length ? v.map((l) => ({ name: l.name, y: l.at })) : undefined }))}
+            {!!layout.levels?.length && length("Bottom of wall is at", layout.elevation ?? 0, (elevation) => set({ elevation: elevation || undefined }))}
             {choice("Numbers", layout.numbers, [["same", "Same panel, same number"], ["each", "Every panel its own"]], (numbers) => set({ numbers }))}
             <div className="flex items-center justify-between gap-2">
               <label className="flex items-center gap-1">
