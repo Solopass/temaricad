@@ -88,6 +88,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 - **Opening Grips**: Select a wall with openings to drag the **centre** (slide along wall), **jamb** (resize width), or **swing** grip. Press `Alt+Shift+S` to flip the door swing.
 - **Custom Symbols**: Select objects and run `Arrange ▸ Make Symbol` (`Ctrl+Shift+Y`). Export/import `.tcsym` symbol libraries from the Symbols palette.
 - **3D Views**: `Arrange ▸ New 3D View…` draws boxes, cylinders and shapes as a 3D-looking picture, isometric or in perspective. Give each piece its real size, colour, material and layer, and drag the picture to walk around it. What hides what is worked out for you. **Double-click** a 3D view to change its pieces or its viewpoint later; it is redrawn where it stands. CLI/MCP: `draw.solids`, `solids.info`, `solids.edit`.
+- **3D Walls**: `Arrange ▸ New 3D Wall…` draws a wall as on shop drawings, with its layers cut back one behind the other. Start from aluminum composite, phenolic, corrugated or screenwall panels, then change the list of layers from outside to inside: thickness, material, studs and girts with their spacing. Everything behind a layer moves along when its thickness changes. **Save…** keeps a wall for other drawings. Double-click a wall to change it.
 - **Edit Symbol in Place**: Double-click a symbol (or press `Alt+Shift+E`) to edit its geometry directly—every instance updates live in the same undo step. Press `Alt+Shift+E` again to exit.
 
 ---

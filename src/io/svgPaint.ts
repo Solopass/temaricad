@@ -24,10 +24,10 @@ export class SvgPaints {
     return this.gray ? grayOf(color) : color;
   }
 
-  private once(key: string, make: (id: string) => string): string {
+  private once(key: string, make: (id: string) => string, name?: string): string {
     let id = this.ids.get(key);
     if (!id) {
-      id = `${this.prefix}${this.ids.size}`;
+      id = `${this.prefix}${name ?? this.ids.size}`;
       this.ids.set(key, id);
       this.defs.push(make(id));
     }
@@ -52,7 +52,7 @@ export class SvgPaints {
         return s.width ? `<path d="${d}" fill="none" stroke="${c}" stroke-width="${digits(Number(s.width.toFixed(2)))}"/>` : `<path d="${d}Z" fill="${c}"/>`;
       });
       return `<pattern id="${id}" patternUnits="userSpaceOnUse" width="${m.w}" height="${m.h}">${shapes.join("")}</pattern>`;
-    });
+    }, `-${m.id}-${p.color.slice(1)}`);
     const matrix = [T.a, T.b, T.c, T.d, T.e, T.f].map(digits).join(" ");
     return `url(#${this.once(`${tile} ${matrix}`, (id) => `<pattern id="${id}" xlink:href="#${tile}" patternTransform="matrix(${matrix})"/>`)})`;
   }

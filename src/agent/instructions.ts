@@ -1,4 +1,5 @@
 import { MATERIAL_IDS } from "../kernel/materials";
+import { WALL_PRESETS } from "../kernel/wallBuild";
 // "Instructions first": the words that ask an AI to write instructions, and the words that hand
 // them to the local agent. Pure text with no imports, so the bridge can load it too.
 
@@ -10,7 +11,7 @@ export const WRITING_RULES = [
   "- Give every position and size as a final number in millimetres, x to the right and y up. Never write \"centred\", \"evenly spaced\" or a formula instead of the numbers. To centre, space or mirror things, use a step with arrange or copy_entities and say exactly what goes in it.",
   "- Give a name to everything a later step uses, such as name frame, and use that name in the later step. Several shapes may share a name, such as slats: the name then means all of them.",
   "- Prefer simple shapes. Never list points along a curve: use circle, arc, ellipse, or path, where a side is curved by giving one point it passes through. Half a disc is a path (0,0), (100,0), (0,0) via (50,50), closed.",
-  "- For anything that should look 3D, use draw_solids with real sizes. Never work out slanted outlines.",
+  "- For anything that should look 3D, use draw_solids with real sizes. Never work out slanted outlines. For a wall made of layers use draw_wall_view.",
   "- Later shapes cover earlier ones, so put filled areas first and lines, text and dimensions last.",
   "The tools and what each needs:",
   "- new_drawing: type part or building, and units (mm, cm, m, inches, feet, architectural, engineering). Leave it out to work in the open drawing.",
@@ -25,6 +26,7 @@ export const WRITING_RULES = [
   "- copy_entities: which shapes, dx, dy, angleDeg, about, count, or mirrorX (the x of the mirror line) or mirrorY. move_rotate_scale: which shapes, dx, dy, angleDeg, scale, about, mirrorX, mirrorY.",
   "- arrange: items (names, in order), direction row or column, then gap, or inside (the name of a shape to spread them in evenly) with margin; alignX left, center or right; alignY bottom, middle or top.",
   "- draw_solids: at (lower left corner of the picture), view iso-right, iso-left, front-right, front-left, perspective-right or perspective-left, scale, name, and solids: box x, y, z, w, d, h; cylinder x, y, z, r, length, axis; profile points (x, z), y, d; slab points (x, y), z, h; rail points (y, z), x, w, for things that run left to right. x is right, y is back, z is up. box and profile take board (thickness, makes it hollow and open at the front) and back (colour of a back panel); all take color, material (rockwool, wood-light and so on, as for fill), grain (x, y or z) and repeat (count, dx, dy, dz).",
+  `- draw_wall_view, for a building wall in 3D cut away layer by layer: at, name, and either from (${WALL_PRESETS.map((w) => w.id).join(", ")}) or width, height and layers from outside to inside, each with kind (sheet, panels, ribs, bars, clips or gap), name and thickness. bars take shape (c, z, hat, angle, channel, tube, flat), runs (up or across) and spacing; within: true puts them inside the layer before them.`,
   "- set_sheet and add_layout for a printed sheet, save_drawing and export for files: only if the task asks for them.",
   "- Last step: view_drawing, which also gives warnings in words, with a short list of what to check.",
   "- Plain text, no code, under 1500 words.",

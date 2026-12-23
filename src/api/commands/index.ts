@@ -10,6 +10,7 @@ import "./tags";
 import "./rooms";
 import "./wallstyles";
 import "./solids";
+import "./walls3d";
 import "./arrange";
 import "./check";
 import "./agent";

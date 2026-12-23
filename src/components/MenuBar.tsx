@@ -19,7 +19,7 @@ import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
 import { describeSelection } from "../state/inspect";
-import { openSolidView, selectedView } from "../state/solidViewEdit";
+import { openSolidView, openWallView, selectedView } from "../state/solidViewEdit";
 import { SheetDialog } from "./SheetDialog";
 import { DimStyleDialog } from "./DimStyleDialog";
 import { TitleBlockDialog } from "./TitleBlockDialog";
@@ -273,6 +273,8 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         const oneEdit = editable.length < 2;
         const canLock = ds.doc.entities.some((e) => ds.selection.has(e.id) && !e.locked && canSelect(ds.doc, e, { allowLocked: true }));
         const grouped = editable.some((e) => e.groups?.length);
+        const picked = grouped ? selectedView() : null;
+        const chosenView = typeof picked === "object" ? picked : null;
         const g = settings.gridSpacing;
         const center = () => selectionCenter() ?? { x: 0, y: 0 };
         return [
@@ -357,7 +359,12 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Bring to Front", shortcut: sc("arrange.front"), disabled: noEdit, run: () => reorder("front") },
           { label: "Send to Back", shortcut: sc("arrange.back"), disabled: noEdit, run: () => reorder("back") },
           "-",
-          { label: grouped && typeof selectedView() === "object" && selectedView() ? "Change 3D View…" : "New 3D View…", run: openSolidView },
+          ...(chosenView
+            ? [{ label: chosenView.recipe.wall ? "Change 3D Wall…" : "Change 3D View…", run: openSolidView }]
+            : [
+                { label: "New 3D View…", run: openSolidView },
+                { label: "New 3D Wall…", run: openWallView },
+              ]),
           {
             label: "Make Symbol…",
             shortcut: sc("arrange.symbol"),

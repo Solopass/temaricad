@@ -1,6 +1,7 @@
 // draw.solids: a 3D-looking view of boxes, cylinders and swept outlines, as flat shapes.
 // solids.info and solids.edit read and change what a view is made from.
 import { MAX_SOLIDS, type SolidItem, type SolidsRecipe, countSolids, pictureOf, readColor, readSolid, readView } from "../../kernel/solidItems";
+import { wallRecipe } from "../../kernel/wallBuild";
 import { MATERIAL_IDS } from "../../kernel/materials";
 import { type FoundView, pictureBox, place, redrawPatch, viewOf, viewShapes } from "../../state/solidViews";
 import { addPatch } from "../../state/ops";
@@ -8,15 +9,15 @@ import { CommandError, assertLayerWritable, editableEntities, entityById, layerB
 import { newId, type SessionLike } from "../session";
 import { tagsArg } from "./tags";
 
-const VIEW = {
+export const VIEW = {
   description:
     "iso-right (default): isometric, showing the front, top and right side. front-right: the front undistorted, depth at half length. perspective-right: like a photo, far things smaller. -left shows the left side. " +
     "Or {turn, tilt, perspective} in degrees: turn 0 = straight at the front, 35 = walked round to the right, -35 to the left; tilt = how far it looks down (0 level, 90 from above); perspective 0 = none, 35 = like a photo, up to 100.",
 };
-const EDGE = { type: "string", description: "#rrggbb. Default #333333." };
+export const EDGE = { type: "string", description: "#rrggbb. Default #333333." };
 
 /** Runs a kernel check and names the argument it was about. */
-function reading<T>(argument: string, f: () => T, prefix = "", details: Record<string, unknown> = { argument }): T {
+export function reading<T>(argument: string, f: () => T, prefix = "", details: Record<string, unknown> = { argument }): T {
   try {
     return f();
   } catch (e) {
@@ -68,33 +69,51 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
-    const at = pointArg(a.at, s.doc.units, "at");
-    const k = (a.scale ?? 1) as number;
-    const layer = layerByRef(s, a.layer ?? s.doc.activeLayerId);
-    assertLayerWritable(layer);
-    const tags = a.tags === undefined ? [] : tagsArg(a.tags);
-    const recipe: SolidsRecipe = {
+    return drawView(s, a, "3D View", () => ({
       solids: readSolids(s, a.solids),
       view: reading("view", () => readView(a.view ?? "iso-right")),
-      ...(a.edgeColor === undefined ? {} : { edgeColor: reading("edgeColor", () => readColor(a.edgeColor, "edgeColor")) }),
-    };
-    assertCount(recipe.solids);
-    assertLayers(s, recipe.solids);
-    const pic = pictureOf(recipe);
-    if (!pic.areas.length) throw new CommandError("no_result", "Nothing of these solids can be seen.");
-    const box = pictureBox(pic);
-    const m = { a: k, b: 0, c: 0, d: k, e: at.x - box.minX * k, f: at.y - box.minY * k };
-    if (typeof a.group === "string" && s.doc.entities.some((e) => e.groups?.includes(a.group as string))) throw new CommandError("bad_args", `A group with id "${a.group}" already exists.`, { id: a.group });
-    const group = typeof a.group === "string" && a.group ? a.group : newId("g");
-    const ents = viewShapes(s.doc, recipe, pic, m, { newId, layerId: layer.id, groups: [group], tags });
-    s.commit(addPatch(s.doc, "3D View", ents));
-    // Where the front left bottom corner of the space (0, 0, 0) lands, to line other things up with it.
-    return { group, created: ents.map((e) => e.id), bbox: [at.x, at.y, at.x + (box.maxX - box.minX) * k, at.y + (box.maxY - box.minY) * k], ...(pic.origin ? { origin: Object.values(place(m, pic.origin)) } : {}) };
+      ...edgeArg(a),
+    }));
   },
 });
 
+/** Puts a new view on the drawing: at, scale, layer, group and tags come from the arguments. */
+export function drawView(s: SessionLike, a: Record<string, unknown>, label: string, read: () => SolidsRecipe) {
+  const at = pointArg(a.at, s.doc.units, "at");
+  const k = (a.scale ?? 1) as number;
+  const layer = layerByRef(s, a.layer ?? s.doc.activeLayerId);
+  assertLayerWritable(layer);
+  const tags = a.tags === undefined ? [] : tagsArg(a.tags);
+  const recipe = read();
+  assertCount(recipe.solids);
+  assertLayers(s, recipe.solids);
+  const pic = pictureOf(recipe);
+  if (!pic.areas.length) throw new CommandError("no_result", "Nothing of these solids can be seen.");
+  const box = pictureBox(pic);
+  const m = { a: k, b: 0, c: 0, d: k, e: at.x - box.minX * k, f: at.y - box.minY * k };
+  if (typeof a.group === "string" && s.doc.entities.some((e) => e.groups?.includes(a.group as string))) throw new CommandError("bad_args", `A group with id "${a.group}" already exists.`, { id: a.group });
+  const group = typeof a.group === "string" && a.group ? a.group : newId("g");
+  const ents = viewShapes(s.doc, recipe, pic, m, { newId, layerId: layer.id, groups: [group], tags });
+  s.commit(addPatch(s.doc, label, ents));
+  // Where the front left bottom corner of the space (0, 0, 0) lands, to line other things up with it.
+  return { group, created: ents.map((e) => e.id), bbox: [at.x, at.y, at.x + (box.maxX - box.minX) * k, at.y + (box.maxY - box.minY) * k], ...(pic.origin ? { origin: Object.values(place(m, pic.origin)) } : {}) };
+}
+
+/** Draws a changed view where the old one stands. */
+export function redrawView(s: SessionLike, v: FoundView, recipe: SolidsRecipe) {
+  assertCount(recipe.solids);
+  assertLayers(s, recipe.solids);
+  const { patch, shapes } = reading("solids", () => redrawPatch(s.doc, v, recipe, newId));
+  s.commit(patch);
+  const pts = shapes.flatMap((e) => e.points);
+  const edge = (k: "x" | "y", f: (x: number, y: number) => number) => pts.reduce((m, p) => f(m, p[k]), pts[0][k]);
+  return { group: v.carrier.groups!.at(-1), created: shapes.map((e) => e.id), bbox: [edge("x", Math.min), edge("y", Math.min), edge("x", Math.max), edge("y", Math.max)], solids: recipe.solids.length };
+}
+
+export const edgeArg = (a: Record<string, unknown>) => (a.edgeColor === undefined ? {} : { edgeColor: reading("edgeColor", () => readColor(a.edgeColor, "edgeColor")) });
+
 /** The view a group id, or the id of any shape in it, stands for. */
-function viewArg(s: SessionLike, ref: unknown): FoundView {
+export function viewArg(s: SessionLike, ref: unknown): FoundView {
   const e = s.doc.entities.find((x) => x.groups?.includes(ref as string)) ?? entityById(s, String(ref));
   const inGroup = s.doc.entities.filter((x) => x.groups?.includes(ref as string));
   const views = new Set((inGroup.length ? inGroup : [e]).filter((x) => viewOf(s.doc, x)).map((x) => x.groups!.at(-1)!));
@@ -105,7 +124,7 @@ function viewArg(s: SessionLike, ref: unknown): FoundView {
   return found;
 }
 
-const ID = { type: "string", description: "The view's group id, or the id of any shape in it." };
+export const ID = { type: "string", description: "The view's group id, or the id of any shape in it." };
 
 register({
   name: "solids.info",
@@ -143,6 +162,7 @@ register({
     if (["change", "remove", "add", "solids", "view", "edgeColor"].every((k) => a[k] === undefined)) throw new CommandError("bad_args", "Give change, remove, add, solids, view or edgeColor.");
     if (a.solids !== undefined && ["change", "remove", "add"].some((k) => a[k] !== undefined)) throw new CommandError("bad_args", '"solids" replaces the whole list: don\'t give change, remove or add with it.', { argument: "solids" });
     editableEntities(s, v.members.map((e) => e.id));
+    if (v.recipe.wall && ["change", "remove", "add"].some((k) => a[k] !== undefined)) throw new CommandError("bad_args", "This view is a wall made of layers: change it with wall3d.edit. (Giving solids turns it into an ordinary 3D view.)", { id: a.id });
     const old = v.recipe.solids;
     /** Several solids may share a name; it then stands for all of them. */
     const which = (ref: unknown, arg: string): number[] => {
@@ -169,14 +189,11 @@ register({
       solids = [...(raw.filter(Boolean) as unknown as SolidItem[]), ...(a.add === undefined ? [] : readSolids(s, a.add, "add"))];
       if (!solids.length) throw new CommandError("bad_args", "That removes every solid. Use delete to remove the view.", { argument: "remove" });
     }
-    const recipe: SolidsRecipe = { ...v.recipe, solids, ...(a.view === undefined ? {} : { view: reading("view", () => readView(a.view)) }), ...(a.edgeColor === undefined ? {} : { edgeColor: reading("edgeColor", () => readColor(a.edgeColor, "edgeColor")) }) };
-    assertCount(solids);
-    assertLayers(s, solids);
-    const { patch, shapes } = reading("solids", () => redrawPatch(s.doc, v, recipe, newId));
-    s.commit(patch);
-    const pts = shapes.flatMap((e) => e.points);
-    const edge = (k: "x" | "y", f: (x: number, y: number) => number) => pts.reduce((m, p) => f(m, p[k]), pts[0][k]);
-    return { group: v.carrier.groups!.at(-1), created: shapes.map((e) => e.id), bbox: [edge("x", Math.min), edge("y", Math.min), edge("x", Math.max), edge("y", Math.max)], solids: solids.length };
+    const view = a.view === undefined ? v.recipe.view : reading("view", () => readView(a.view));
+    // A whole new list of solids makes a wall an ordinary view. Another viewpoint is all that may change otherwise.
+    const { wall, ...plain } = v.recipe;
+    const recipe: SolidsRecipe = wall && a.solids === undefined ? wallRecipe(wall, view, v.recipe.edgeColor) : { ...plain, solids, view };
+    return redrawView(s, v, { ...recipe, ...edgeArg(a) });
   },
 });
 

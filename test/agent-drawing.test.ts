@@ -209,3 +209,14 @@ test("edit_solids: changes a 3D view by its name, and tells what it is made from
   expect(info.view.turn).toBe(35);
   await expect(run("edit_solids", { name: "wall", change: [{ solid: "door", h: 1 }] })).rejects.toThrow(/no solid "door"/);
 });
+
+test("draw_wall_view and edit_wall_view: a wall from a short list of layers", async () => {
+  const r = await run("draw_wall_view", { name: "M1", at: p(0, 0), width: 1000, height: 1200, layers: [{ kind: "panels", name: "metal panels", thickness: 20 }, { kind: "sheet", name: "insulation", thickness: 150, material: "rockwool" }, { kind: "bars", name: "studs", thickness: 150 }] });
+  expect(r.wall.layers.map((l: { front: number }) => l.front)).toEqual([0, 20, 170]);
+  const steps = store().undoStack.length;
+  const e = await run("edit_wall_view", { name: "M1", change: [{ layer: "insulation", thickness: 100 }] });
+  expect(e.wall.thickness).toBe(270);
+  expect(store().undoStack.length).toBe(steps + 1);
+  expect((await run("edit_wall_view", { name: "M1" })).layers[1]).toMatchObject({ name: "insulation", thickness: 100 });
+  await expect(run("edit_wall_view", { name: "M1", change: [{ layer: "brick", thickness: 1 }] })).rejects.toThrow(/no layer "brick"/);
+});
