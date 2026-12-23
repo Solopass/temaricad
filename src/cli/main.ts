@@ -30,7 +30,8 @@ async function main(): Promise<number> {
     return 0;
   }
   const r = p.reserved.live === true ? await runLive(argv) : run(argv);
-  process.stdout.write(r.stdout);
+  // Wait until everything is out: leaving early cuts a long answer off after 64 kB when it goes into a pipe.
+  await new Promise<void>((done) => process.stdout.write(r.stdout, () => done()));
   if (r.stderr) process.stderr.write(r.stderr);
   return r.code;
 }

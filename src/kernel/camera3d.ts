@@ -61,7 +61,10 @@ function orbit(view: OrbitView, box: Box3): Camera {
   const c: Vec3 = { x: (box.min.x + box.max.x) / 2, y: (box.min.y + box.max.y) / 2, z: (box.min.z + box.max.z) / 2 };
   const size = sub3(box.max, box.min);
   const far = Math.max(Math.hypot(size.x, size.y, size.z) / 2, 1e-3) / Math.sin((view.perspective * Math.PI) / 360);
-  const eye: Vec3 = { x: c.x + back.x * far, y: c.y + back.y * far, z: c.z + back.z * far };
+  // Standing off to a side only adds distance. The picture stays flat on to `back`, as on a sheet with several pictures.
+  const [sx, sy] = [(view.shiftX ?? 0) * far, (view.shiftY ?? 0) * far];
+  const off = (k: "x" | "y" | "z") => c[k] + back[k] * far + right[k] * sx + up[k] * sy;
+  const eye: Vec3 = { x: off("x"), y: off("y"), z: off("z") };
   const raw = (p: Vec3): Vec2 => {
     const d = sub3(p, eye);
     const k = -far / dot3(d, back);

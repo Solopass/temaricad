@@ -555,6 +555,28 @@ export function drawCrosshair(ctx: CanvasRenderingContext2D, cam: Camera, p: Vec
 export const symbolsCtx = (defs: SymbolDef[]): PrimContext => ({ symbols: new Map(defs.map((d) => [d.id, d])) });
 
 /** Title block in the lower-right of every page. Same geometry the plot uses. `paperSpace` draws it at 1:1 on the sheet. */
+const pictures = new Map<string, HTMLImageElement>();
+
+/** The picture behind the drawing. `again` is called once it has been read, the first time. */
+export function drawUnderlay(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, again: () => void) {
+  const { underlay: u, underlayImage: src } = doc;
+  if (!u || !src || u.hidden) return;
+  let img = pictures.get(src);
+  if (!img) {
+    pictures.clear(); // one drawing at a time is open, and pictures are big
+    img = new Image();
+    img.src = src;
+    pictures.set(src, img);
+  }
+  if (!img.complete) return void img.addEventListener("load", again, { once: true });
+  if (!img.naturalWidth) return;
+  const p = worldToScreen(cam, { x: u.at.x, y: u.at.y + u.h * u.size });
+  ctx.save();
+  ctx.globalAlpha = 1 - u.fade;
+  ctx.drawImage(img, p.x, p.y, u.w * u.size * cam.zoom, u.h * u.size * cam.zoom);
+  ctx.restore();
+}
+
 export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, layout?: Layout) {
   const local = titleBlockLocal(doc, layout);
   const paperSpace = !!layout;

@@ -2,6 +2,7 @@
 // no class instances) so it can go straight into the store, undo stack and
 // the .tcad file. Model units are millimetres; angles are radians, CCW.
 import type { SolidsRecipe } from "./solidItems";
+import type { Underlay } from "./underlay";
 import type { Vec2 } from "./vec";
 
 export type Id = string;
@@ -544,6 +545,9 @@ export interface CadDocument {
   views?: SavedView[];
   /** Paper-space sheets. Absent means the drawing has model space only. */
   layouts?: Layout[];
+  /** A picture behind the drawing, to trace over (kernel/underlay): its place, and the PNG or JPEG as a data URL. */
+  underlay?: Underlay;
+  underlayImage?: string;
 }
 
 export const DOCUMENT_VERSION = 1;

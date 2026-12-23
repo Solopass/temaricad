@@ -1,4 +1,5 @@
 // True-size SVG: one paper millimetre per SVG unit, with width/height in mm.
+import type { BBox } from "../kernel/types";
 import { SvgPaints } from "./svgPaint";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import type { DisplayList, Mark } from "./plot";
@@ -23,6 +24,8 @@ export interface PlotStyle {
   sheet?: { w: number; h: number };
   /** CSS colour behind the drawing, or "none" for transparent. Default "#ffffff". */
   background?: string;
+  /** The picture behind the drawing, in model mm. */
+  underlay?: { href: string; box: BBox; opacity: number };
 }
 
 const esc = (s: string) => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -111,6 +114,11 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
       }
     }
   };
+  const under = st.underlay;
+  if (under) {
+    const { minX, minY, maxX, maxY } = under.box;
+    body.push(`<image href="${esc(under.href)}" x="${f(X(minX))}" y="${f(Y(maxY))}" width="${f((maxX - minX) / s)}" height="${f((maxY - minY) / s)}" preserveAspectRatio="none" opacity="${f(under.opacity)}"/>`);
+  }
   for (const m of dl.marks) mark(m);
   if (sheet) body.push(`<rect x="0" y="0" width="${f(W)}" height="${f(H)}" fill="none" stroke="${colorFor("#000000", st)}" stroke-width="0.4"/>`);
   if (tb) {

@@ -35,6 +35,7 @@ import {
   drawGrid,
   drawPaperSpace,
   drawTitleBlock,
+  drawUnderlay,
   drawGuides,
   drawHandles,
   drawSnapBadge,
@@ -886,6 +887,7 @@ export class ViewportController {
       if (layout) drawPaperSpace(ctx, this.cam, ds.doc, layout, entities, this.drawContext());
       else {
         const visible = new Set(ds.index.spatial.search(viewBox(this.cam)));
+        drawUnderlay(ctx, this.cam, ds.doc, () => (this.dirty.static = true));
         drawEntities(ctx, entities.filter((e) => visible.has(e.id)), this.drawContext());
         drawTitleBlock(ctx, this.cam, ds.doc);
       }
