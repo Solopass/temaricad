@@ -140,6 +140,36 @@ describe("the panel", () => {
     await act(async () => useAgentRun.getState().writePlan("a bracket"));
     await say({ type: "text", text: "1. Half a st" }, { type: "stopped" }, { type: "exit", code: 0 });
     expect(useAgentPlan.getState().plan).toBeNull();
+    expect(useAgentRun.getState()).toMatchObject({ phase: "idle", outcome: "stopped", writing: false, canResume: false });
+  });
+
+  test("a model that writes nothing counts as failed, never as finished for a moment", async () => {
+    await show();
+    await act(async () => useAgentRun.getState().writePlan("a bracket"));
+    const idle: string[] = [];
+    const stop = useAgentRun.subscribe((s) => void (s.phase === "idle" && idle.push(s.outcome)));
+    await say({ type: "start" }, { type: "done", text: "", stopped: "done" }, { type: "exit", code: 0 });
+    stop();
+    expect(new Set(idle)).toEqual(new Set(["failed"]));
+    expect(useAgentPlan.getState().plan).toBeNull();
+    expect(useAgentRun.getState().entries.at(-1)).toMatchObject({ kind: "error", text: expect.stringContaining("didn't write any instructions") });
+  });
+
+  test("a drawing that can't be read is reported, and nothing starts", async () => {
+    const { doc } = useDocumentStore.getState();
+    const broken = new Proxy(doc, { get: () => { throw new Error("bad drawing"); } });
+    await show();
+    await act(async () => useAgentPlan.getState().show({ task: "a shed", from: "web" }));
+    await act(async () => {
+      useDocumentStore.setState({ doc: broken });
+      await useAgentRun.getState().writePlan("a shed");
+    });
+    await click("Copy Prompt");
+    expect(started).toEqual([]);
+    expect(useAgentRun.getState()).toMatchObject({ phase: "idle", outcome: "failed" });
+    expect(useAgentRun.getState().entries.at(-1)).toMatchObject({ kind: "error", text: "Couldn't read the open drawing: bad drawing" });
+    expect([...host.querySelectorAll("p")].map((p) => p.textContent)).toContain("Couldn't read the open drawing: bad drawing");
+    useDocumentStore.setState({ doc });
   });
 });
 
