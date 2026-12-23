@@ -116,9 +116,11 @@ export interface PanelLayout {
   notes?: false;
   /** The sizes were measured on the building. Until then the drawing says not to make anything. */
   verified?: true;
+  /** Letters of the close-up details, A to H, shown in circles where they are cut. See kernel/panelDetails. */
+  marks?: string;
 }
 
-export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified"] as const;
+export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks"] as const;
 
 const EPS = 1e-6;
 const fail = (message: string): never => {
@@ -222,6 +224,7 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
   for (const k of ["notes", "verified"]) if (raw[k] !== undefined && typeof raw[k] !== "boolean") fail(`"${k}" must be true or false.`);
   if (raw.notes === false) p.notes = false;
   if (raw.verified === true) p.verified = true;
+  if (raw.marks !== undefined && raw.marks !== "") p.marks = typeof raw.marks === "string" && /^[A-H]{1,8}$/.test(raw.marks) ? raw.marks : fail('"marks" must be letters from A to H.');
   return p;
 }
 
@@ -623,6 +626,7 @@ export function panelNotes(p: PanelLayout, units: UnitSystem): string[] {
     ...(p.returns ? [`EDGES FOLDED BACK ${p.returns.map(t).join(", THEN ")}. FLAT SIZE = FACE + ${flatText(edgeExtra(p), units)}${isImperial(units) ? "" : " MM"} AT EACH SIDE, WITH ${flatText(p.fold ?? 0, units)}${isImperial(units) ? "" : " MM"} TAKEN OFF FOR EACH FOLD. CONFIRM WITH A TEST BEND.`, "CUT-OUT SIZES ARE FACE SIZES. ADD THE FOLDED EDGES AROUND THEM."] : []).filter((n) => !n.startsWith("CUT-OUT") || p.around === "notch"),
     `JOINTS ${t(p.joint)} UNLESS NOTED${gap === p.joint ? ", ALSO AROUND OPENINGS" : `. ${t(gap)} AROUND OPENINGS`}${p.edge ? `, ${t(p.edge)} AT THE EDGES OF THE WALL` : ""}. DIMENSIONS RUN TO THE MIDDLE OF JOINTS.`,
     ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH. KEEP IT THE SAME ON EVERY PANEL."] : []),
+    ...(p.marks ? ["LETTERS IN CIRCLES: SEE THE PANEL DETAILS."] : []),
     ...(p.weight ? ["WEIGHTS ARE OF THE SHEET ONLY, WITHOUT FRAMES AND CLIPS."] : []),
     "FASTENERS, CLIPS, STIFFENERS AND WIND LOADS: BY THE PROJECT ENGINEER.",
     p.verified ? "SIZES OF THE WALL AND OPENINGS WERE MEASURED ON SITE." : "DO NOT FABRICATE: MEASURE THE WALL AND OPENINGS ON SITE FIRST.",

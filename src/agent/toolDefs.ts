@@ -2,6 +2,7 @@
 // Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
 import { FADE, MATERIAL_IDS } from "../kernel/materials";
+import { DETAIL_KINDS, DETAIL_SYSTEMS, FRAMINGS, JOINT_FILLS } from "../kernel/panelDetails";
 import { ACROSS, SYSTEM_IDS, UP } from "../kernel/panels";
 import { BAR_SHAPES, PART_KINDS, WALL_PRESETS } from "../kernel/wallBuild";
 import { WRITING_RULES } from "./instructions";
@@ -89,6 +90,18 @@ export const PANELS = {
   finish: { type: "string", description: "Finish in words, e.g. M1 Alzinc Jade." },
   system: { type: "string", enum: SYSTEM_IDS, description: "composite (default): aluminum composite, edges folded back 25 mm. phenolic: flat boards. plain: anything else." },
   direction: { type: "string", enum: ["up", "across"], description: "Which way the finish runs." },
+};
+
+/** Settings of a set of panel details, for both tools. */
+export const DETAILS = {
+  details: { type: "array", minItems: 1, items: { type: "string", enum: [...DETAIL_KINDS] }, description: "Which ones. Default: all that the wall has." },
+  system: { type: "string", enum: [...DETAIL_SYSTEMS], description: "Only without a panel layout. Default composite." },
+  fill: { type: "string", enum: [...JOINT_FILLS], description: "Composite joints: strip (default, drains) or sealant." },
+  insulation: { type: "number", minimum: 0, description: "Default 50." },
+  sheathing: { ...positive, description: "Default 16." },
+  cavity: { ...positive, description: "Phenolic: air behind the boards. Default 25." },
+  framing: { type: "string", enum: [...FRAMINGS] },
+  scale: { ...positive, description: "2 (default) draws at half size on paper." },
 };
 
 /** A shape item for add_shapes: `kind` first, then required fields, then optional ones. */
@@ -347,6 +360,17 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "edit_panels",
     description: "Change a panel layout made by draw_panels; panels, numbers and table are made again in their place. name: its name. With only the name it returns the settings and the list of panels. Give only what changes; openings replaces all of them.",
     inputSchema: obj({ name: nameArg, ...PANELS }, ["name"]),
+  },
+  {
+    name: "draw_panel_details",
+    description:
+      "Draw the close-up sections that go with a panel layout: how panels meet and attach at the joints, the bottom and top of the wall, an outside corner and a window, with callouts and notes. panels: the name of the layout made by draw_panels; the details take its panels, joint and folds and follow it. Never draw these sections yourself. They show the general arrangement: what an engineer has to decide is marked with a star. The app places them on the sheet or on a sheet of their own.",
+    inputSchema: obj({ panels: { type: "string", description: "Name of the panel layout. Leave it out for details without one." }, ...DETAILS, name: nameArg }, []),
+  },
+  {
+    name: "edit_panel_details",
+    description: "Change details made by draw_panel_details. Give only what changes; with only the name it returns the settings. Change the kind of panel, the joint and the folds with edit_panels.",
+    inputSchema: obj({ name: nameArg, ...DETAILS }, ["name"]),
   },
   {
     name: "add_table",

@@ -3,6 +3,7 @@
 import { readPictures, readPlaced } from "../kernel/picture";
 import { isImage, readUnderlay } from "../kernel/underlay";
 import { readDxfSource } from "./dxfKeep";
+import { detailDefaults, readDetails } from "../kernel/panelDetails";
 import { readPanels } from "../kernel/panels";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
@@ -207,6 +208,15 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
           any.panels = { ...readPanels(layout), shapes };
         } catch {
           delete any.panels;
+        }
+      }
+      if (any.panelDetails !== undefined) {
+        const { shapes, k, ...spec } = (any.panelDetails ?? {}) as Record<string, unknown>;
+        try {
+          if (!Number.isInteger(shapes) || !isPos(k)) throw new Error();
+          any.panelDetails = { ...readDetails(spec, detailDefaults(spec.system === "phenolic" ? "phenolic" : "composite", "mm")), k, shapes };
+        } catch {
+          delete any.panelDetails;
         }
       }
       return isPts(e.points, 2) && typeof e.closed === "boolean";

@@ -14,6 +14,7 @@ import "./walls3d";
 import "./viewNotes";
 import "./tables";
 import "./panels";
+import "./panelDetails";
 import "./underlay";
 import "./arrange";
 import "./check";

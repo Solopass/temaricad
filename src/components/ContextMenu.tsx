@@ -1,4 +1,5 @@
 // Right-click canvas context menu (shown when no multi-point command is finishing).
+import { openPanelDetails } from "../state/panelDetails";
 import { openPanels } from "../state/panels";
 import { openTable } from "../state/tables";
 import { openSolidView } from "../state/solidViewEdit";
@@ -66,7 +67,8 @@ export function ContextMenu() {
             ] as (MenuItem | "-")[]
           : []),
         ...(sel.some((e) => e.kind === "polyline" && e.view3d) ? [{ label: sel.some((e) => e.kind === "polyline" && e.view3d?.wall) ? "Change 3D Wall…" : "Change 3D View…", run: openSolidView }] : []),
-        ...(sel.some((e) => e.kind === "polyline" && e.panels) ? [{ label: "Change Panel Layout…", run: openPanels }] : []),
+        ...(sel.some((e) => e.kind === "polyline" && e.panels) ? [{ label: "Change Panel Layout…", run: openPanels }, { label: "Panel Details…", run: openPanelDetails }] : []),
+        ...(sel.some((e) => e.kind === "polyline" && e.panelDetails) ? [{ label: "Change Panel Details…", run: openPanelDetails }] : []),
         ...(sel.some((e) => e.kind === "text" && e.table) ? [{ label: "Change Table…", run: openTable }] : []),
         ...(sel.some((e) => e.groups?.length) ? [{ label: "Ungroup", run: ungroupSelection }] : []),
         { label: "Bring to Front", run: () => reorder("front") },

@@ -19,7 +19,9 @@ import { SolidViewDialog } from "./components/SolidViewDialog";
 import { WallViewDialog } from "./components/WallViewDialog";
 import { PictureDialog } from "./components/PictureDialog";
 import { TableDialog } from "./components/TableDialog";
+import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
 import { PanelsDialog } from "./components/PanelsDialog";
+import { type FoundDetails, detailsFor, selectedDetails } from "./state/panelDetails";
 import { type FoundPanels, selectedPanels } from "./state/panels";
 import { type FoundTable, selectedTable } from "./state/tables";
 import type { SolidsRecipe } from "./kernel/solidItems";
@@ -76,6 +78,7 @@ export default function App() {
   const [picture, setPicture] = useState<{ view: FoundView | null } | null>(null);
   const [table, setTable] = useState<{ table: FoundTable | null } | null>(null);
   const [panels, setPanels] = useState<{ found: FoundPanels | null } | null>(null);
+  const [details, setDetails] = useState<{ found: FoundDetails | null; layout: FoundPanels | null } | null>(null);
   const [solidView, setSolidView] = useState<{ view: FoundView | null; wall: boolean; pieces?: SolidsRecipe } | null>(null);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
@@ -139,6 +142,17 @@ export default function App() {
         if (typeof found === "string") postNotice(found);
         else setPanels({ found });
       }
+      if (id === "panelDetails.open") {
+        const { doc, selection } = useDocumentStore.getState();
+        const found = selectedDetails(doc, selection);
+        const layout = found ? null : selectedPanels(doc, selection);
+        // A layout that has details already opens those.
+        const own = layout && typeof layout !== "string" ? (detailsFor(doc, layout.carrier.groups!.at(-1)!)[0] ?? null) : null;
+        if (typeof found === "string") postNotice(found);
+        else if (typeof layout === "string") postNotice(layout);
+        else if (layout && !own && !["composite", "phenolic"].includes(layout.layout.system ?? "")) postNotice("Details are drawn for composite and phenolic panels. Choose the kind of panel in Panel Layout first.");
+        else setDetails({ found: found ?? own, layout: own ? null : layout });
+      }
       if (id === "table.open") {
         const { doc, selection } = useDocumentStore.getState();
         const t = selectedTable(doc, selection);
@@ -183,6 +197,7 @@ export default function App() {
       {solidView?.wall && <WallViewDialog view={solidView.view} onClose={() => setSolidView(null)} onPieces={(pieces) => setSolidView({ view: solidView.view, wall: false, pieces })} />}
       {solidView && !solidView.wall && <SolidViewDialog view={solidView.view} start={solidView.pieces} onClose={() => setSolidView(null)} />}
       {picture && <PictureDialog view={picture.view} onClose={() => setPicture(null)} />}
+      {details && <PanelDetailsDialog found={details.found} layout={details.layout} onClose={() => setDetails(null)} />}
       {panels && <PanelsDialog found={panels.found} onClose={() => setPanels(null)} />}
       {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
