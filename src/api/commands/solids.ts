@@ -4,7 +4,7 @@ import { MAX_SOLIDS, type SolidItem, type SolidsRecipe, countSolids, pictureOf, 
 import { wallRecipe } from "../../kernel/wallBuild";
 import { MATERIAL_IDS } from "../../kernel/materials";
 import type { Entity } from "../../kernel/types";
-import { type FoundView, type Placement, pictureBox, place, redrawPatch, viewOf, viewShapes } from "../../state/solidViews";
+import { type FoundView, type Placement, pictureBox, place, redrawPatch, viewOf, viewShapes, wallSize } from "../../state/solidViews";
 import { addPatch } from "../../state/ops";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId, type SessionLike } from "../session";
@@ -81,7 +81,6 @@ register({
 /** Puts a new view on the drawing: at, scale, layer, group and tags come from the arguments. */
 export function drawView(s: SessionLike, a: Record<string, unknown>, label: string, read: () => SolidsRecipe, notes?: (shapes: Entity[], group: string, recipe: SolidsRecipe, m: Placement) => Entity[]) {
   const at = pointArg(a.at, s.doc.units, "at");
-  const k = (a.scale ?? 1) as number;
   const layer = layerByRef(s, a.layer ?? s.doc.activeLayerId);
   assertLayerWritable(layer);
   const tags = a.tags === undefined ? [] : tagsArg(a.tags);
@@ -91,6 +90,7 @@ export function drawView(s: SessionLike, a: Record<string, unknown>, label: stri
   const pic = pictureOf(recipe);
   if (!pic.areas.length) throw new CommandError("no_result", "Nothing of these solids can be seen.");
   const box = pictureBox(pic);
+  const k = (a.scale as number | undefined) ?? (recipe.wall ? wallSize(pic, layerByRef(s, a.notesLayer ?? layer.id).scale || 1) : 1);
   const m = { a: k, b: 0, c: 0, d: k, e: at.x - box.minX * k, f: at.y - box.minY * k };
   if (typeof a.group === "string" && s.doc.entities.some((e) => e.groups?.includes(a.group as string))) throw new CommandError("bad_args", `A group with id "${a.group}" already exists.`, { id: a.group });
   const group = typeof a.group === "string" && a.group ? a.group : newId("g");
@@ -98,7 +98,7 @@ export function drawView(s: SessionLike, a: Record<string, unknown>, label: stri
   const extra = notes?.(ents, group, recipe, m) ?? [];
   s.commit(addPatch(s.doc, label, [...ents, ...extra]));
   // Where the front left bottom corner of the space (0, 0, 0) lands, to line other things up with it.
-  return { group, created: ents.map((e) => e.id), ...(notes ? { notes: extra.map((e) => e.id) } : {}), bbox: [at.x, at.y, at.x + (box.maxX - box.minX) * k, at.y + (box.maxY - box.minY) * k], ...(pic.origin ? { origin: Object.values(place(m, pic.origin)) } : {}) };
+  return { group, created: ents.map((e) => e.id), ...(recipe.wall ? { scale: k } : {}), ...(notes ? { notes: extra.map((e) => e.id) } : {}), bbox: [at.x, at.y, at.x + (box.maxX - box.minX) * k, at.y + (box.maxY - box.minY) * k], ...(pic.origin ? { origin: Object.values(place(m, pic.origin)) } : {}) };
 }
 
 /** Draws a changed view where the old one stands. */

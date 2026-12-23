@@ -59,7 +59,7 @@ register({
       group: { type: "string", description: "Id for the group (generated when omitted)." },
       layer: { type: "string", description: "Layer id or name (the active layer when omitted), for layers of the wall that don't name their own." },
       tags: { type: "array", items: { type: "string" } },
-      scale: { type: "number", exclusiveMinimum: 0, description: "Size of the picture: 0.5 = half. Default 1." },
+      scale: { type: "number", exclusiveMinimum: 0, description: "Size of the picture: 1 = real size, 0.5 = half. Left out: enlarged like a detail on layers of a small scale (about 3.5 at 1/4\" = 1'-0\"), so its layers and notes can be read; the result says how much. Dimensions of draw.dim3d show real sizes either way." },
     },
     required: ["at"],
     additionalProperties: false,

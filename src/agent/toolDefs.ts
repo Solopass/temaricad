@@ -305,7 +305,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         width: positive,
         height: positive,
         view: SOLIDS_VIEW,
-        scale: { ...positive, description: "Size of the picture, 0.5 = half. Default 1." },
+        scale: { ...positive, description: "Size of the picture: 1 = real size. Leave it out: the app makes it large enough to read on the sheet. The result says which scale it used." },
         notes: { type: "boolean", description: "true: also add a callout for every named layer and a dimension for every thick one. A layer's note is what its callout says; {thickness} in it becomes the thickness." },
       },
       ["at"],

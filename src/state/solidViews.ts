@@ -23,6 +23,18 @@ export function pictureBox(pic: RecipePicture) {
   return { minX: pick("x", Math.min, Infinity), minY: pick("y", Math.min, Infinity), maxX: pick("x", Math.max, -Infinity), maxY: pick("y", Math.max, -Infinity) };
 }
 
+/** Walls are drawn at most as large as a detail at 1" = 1'-0", so that thin layers and their dimensions stay apart. */
+const WALL_DETAIL = 12;
+/** Paper mm: the longest side a wall gets by itself, which leaves room for its callouts and the title block on a letter sheet. */
+const WALL_ROOM = 120;
+
+/** How many times its real size a new wall is drawn on a layer of this scale (48 for 1/4" = 1'-0"). */
+export function wallSize(pic: RecipePicture, layerScale: number): number {
+  const box = pictureBox(pic);
+  const most = (WALL_ROOM * layerScale) / Math.max(box.maxX - box.minX, box.maxY - box.minY);
+  return Math.max(1, Math.floor(Math.min(layerScale / WALL_DETAIL, most) * 4) / 4);
+}
+
 export interface ViewLook {
   newId(): Id;
   /** The view's own layer, for pieces that don't name one. */

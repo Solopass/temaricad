@@ -4,7 +4,7 @@ import type { Entity } from "../kernel/types";
 import { postNotice } from "./notices";
 import { addPatch } from "./ops";
 import { canEditLayer, canSelect } from "./selection";
-import { type FoundView, type Placement, pictureBox, redrawPatch, viewOf, viewShapes } from "./solidViews";
+import { type FoundView, type Placement, pictureBox, redrawPatch, viewOf, viewShapes, wallSize } from "./solidViews";
 import { newId, useDocumentStore } from "./useDocumentStore";
 import { useToolStore } from "./useToolStore";
 import { isViewNote, wallNotes } from "./viewNotes";
@@ -76,7 +76,8 @@ export function applySolidView(view: FoundView | null, recipe: SolidsRecipe, at:
     const pic = pictureOf(recipe);
     if (!pic.areas.length) throw new Error("Nothing of these pieces can be seen.");
     const box = pictureBox(pic);
-    const m = { a: 1, b: 0, c: 0, d: 1, e: at.x - (box.minX + box.maxX) / 2, f: at.y - (box.minY + box.maxY) / 2 };
+    const k = recipe.wall ? wallSize(pic, doc.layers.find((l) => l.id === doc.activeLayerId)?.scale || 1) : 1;
+    const m = { a: k, b: 0, c: 0, d: k, e: at.x - ((box.minX + box.maxX) / 2) * k, f: at.y - ((box.minY + box.maxY) / 2) * k };
     const ents = viewShapes(doc, recipe, pic, m, { newId, layerId: doc.activeLayerId, groups: [newId("g")], tags: [] });
     const extra = notes ? missingNotes(ents, recipe, m, ents[0].groups![0]) : [];
     commit(addPatch(doc, recipe.wall ? "3D Wall" : "3D View", [...ents, ...extra]));
