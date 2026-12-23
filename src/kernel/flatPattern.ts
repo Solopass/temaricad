@@ -18,6 +18,8 @@ export interface FlatPattern {
   reliefs: Vec2[];
   /** Middle of the grooves, all folded back. `corner`: the fold around the corner of the building. */
   folds: { a: Vec2; b: Vec2; corner?: true }[];
+  /** Where the straight cuts lie, however short: around the outside and around windows. The notches in the corners are left out. */
+  cuts: { x: number[]; y: number[] };
   box: { x0: number; y0: number; x1: number; y1: number };
   /** mm², holes taken off. */
   area: number;
@@ -50,7 +52,7 @@ export function flatPattern(p: PanelLayout, q: Pick<Panel, "x" | "y" | "width" |
   const face = (r: Vec2[]) => r.map((v) => ({ x: v.x - q.x + (left && Math.abs(v.x - q.x) < EPS ? -left : right && Math.abs(v.x - q.x - q.width) < EPS ? right : 0), y: v.y - q.y }));
   const corners = [...(left ? [D / 2] : []), ...(right ? [q.width - D / 2] : [])];
   const rings = [q.outer, ...q.holes].map(face);
-  const out: Omit<FlatPattern, "outer" | "holes" | "box" | "area"> = { slits: [], reliefs: [], folds: [] };
+  const out: Omit<FlatPattern, "outer" | "holes" | "box" | "area"> = { slits: [], reliefs: [], folds: [], cuts: { x: [], y: [] } };
   let clash = false;
 
   const cut = rings.map((ring) => {
@@ -62,6 +64,7 @@ export function flatPattern(p: PanelLayout, q: Pick<Panel, "x" | "y" | "width" |
     });
     // The piece lies at the left of its outline; its edges fold out to the right.
     const convex = ring.map((_, i) => dirs[(i + n - 1) % n].x * dirs[i].y - dirs[(i + n - 1) % n].y * dirs[i].x > 0);
+    ring.forEach((a, i) => (Math.abs(dirs[i].x) > 0.5 ? out.cuts.y.push(a.y - dirs[i].x * e) : out.cuts.x.push(a.x + dirs[i].y * e)));
     if (!e) {
       ring.forEach((v, i) => !convex[i] && out.reliefs.push(v));
       return ring;

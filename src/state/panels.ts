@@ -65,9 +65,10 @@ function chain(spans: [number, number][], total: number, doc: Doc, k: number): {
 /**
  * Dimensions side by side, where some are too short for their words or arrows. Slashes replace the arrows of the whole
  * run, as is usual then, and words that don't fit between their extension lines stand beyond them, side by side.
- * `out` points away from what is measured.
+ * `out` points away from what is measured. `ends`: words that don't fit in the first or the last one stand past that
+ * end of the run, away from what is there.
  */
-export function readable(run: DimensionEntity[], doc: Doc, k: number, out: Vec2): DimensionEntity[] {
+export function readable(run: DimensionEntity[], doc: Doc, k: number, out: Vec2, ends: [boolean, boolean] = [false, false]): DimensionEntity[] {
   const st = dimStyleOf(doc);
   const parts = run.map((d) => {
     const [a, b] = d.points;
@@ -82,12 +83,13 @@ export function readable(run: DimensionEntity[], doc: Doc, k: number, out: Vec2)
   const place = (q: Vec2) => ((q.x - o.x) * u.x + (q.y - o.y) * u.y) / k;
   // Between the ends of the run, where the lines of the next row pass.
   const end = parts.reduce((sum, q) => sum + q.long, 0);
-  let last = -0.5;
-  return parts.map((q) => {
+  let last = ends[0] ? -Infinity : -0.5;
+  return parts.map((q, i) => {
     const d: DimensionEntity = { ...q.d, textOverride: q.words, look };
     if (q.wide <= q.long - 1.5) return d;
     const at = place(q.mid);
-    const start = Math.max(Math.min(at - q.wide / 2, end - 1 - q.wide), last + 1.5);
+    const past = parts.length < 2 ? null : ends[0] && i === 0 ? q.long - 1 - q.wide : ends[1] && i === parts.length - 1 ? end - q.long + 1 : null;
+    const start = Math.max(past ?? Math.max(1, Math.min(at - q.wide / 2, end - 1 - q.wide)), last + 1.5);
     last = start + q.wide;
     // From where the words stand by themselves: just above the line, or left of an upright one.
     const own = Math.abs(u.x) > Math.abs(u.y) ? { x: 0, y: 1 } : { x: -1, y: 0 };
@@ -250,6 +252,28 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     if (words) written.push(around(textBox(words).map((q) => ({ minX: q.x - k, maxX: q.x + k, minY: q.y - k, maxY: q.y + k }))));
   }
 
+  // Their dimensions first: the circles stand clear above the words, and the lines make room for them.
+  const between: DimensionEntity[] = [];
+  if (p.dims !== false && p.grids) {
+    const xs = [0, ...p.grids.map((g) => g.x), p.width].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.5);
+    const y = p.height + gridDims(p) * k;
+    // Above the dimensions of the openings, so that no line runs through their words.
+    const foot = p.height + (p.openings.length ? (DIM_FIRST + 1) * k : 0);
+    const wallEnd = (x: number) => !p.grids!.some((g) => Math.abs(g.x - x) <= 0.5);
+    between.push(...readable(xs.slice(1).map((b, i) => {
+      const text = fine(doc, b - xs[i]);
+      return { ...base(), kind: "dimension", dimType: "aligned", points: [{ x: xs[i], y: foot }, { x: b, y: foot }], refs: [null, null], linePoint: { x: (xs[i] + b) / 2, y }, ...(text ? { textOverride: text } : {}) } as DimensionEntity;
+    }), doc, k, { x: 0, y: 1 }, [wallEnd(xs[0]), wallEnd(xs.at(-1)!)]));
+  }
+  let circles = p.height + gridTop(p) * k;
+  for (const d of between) {
+    const words = dimGeometry(d, k, dimStyleOf(doc), doc.units).text;
+    if (!words) continue;
+    const box = around(textBox(words).map((q) => ({ minX: q.x - k, maxX: q.x + k, minY: q.y - k, maxY: q.y + k })));
+    written.push(box);
+    if (d.textShift) circles = Math.max(circles, box.maxY + GRID_R * k);
+  }
+
   // Gridlines and floors cross the wall, so an installer can find the place of every panel on the building.
   const through = (at: number, from: number, to: number, up: boolean) => {
     const gaps = written.filter((b) => (up ? at > b.minX && at < b.maxX : at > b.minY && at < b.maxY)).map((b) => (up ? [b.minY, b.maxY] : [b.minX, b.maxX])).sort((a, b) => a[0] - b[0]);
@@ -261,7 +285,7 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
   };
   const dashed: StyleRef = { dash: "center", penWeight: 0.18 };
   for (const g of p.grids ?? []) {
-    const mid = { x: g.x, y: p.height + gridTop(p) * k };
+    const mid = { x: g.x, y: circles };
     through(g.x, -3 * k, mid.y - GRID_R * k, true);
     out.push({ ...base(), kind: "circle", center: mid, r: GRID_R * k, style: { penWeight: 0.35 } });
     const size = Math.min(4, (4 * 1.6 * GRID_R) / textWidth(g.name, 4, true));
@@ -290,16 +314,7 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     out.push(...readable(up.map((c) => dim({ x: 0, y: c.a }, { x: 0, y: c.b }, { x: y, y: (c.a + c.b) / 2 }, c.text)), doc, k, { x: -1, y: 0 }));
     out.push(dim({ x: 0, y: 0 }, { x: 0, y: p.height }, { x: y - (up.length ? DIM_NEXT * k : 0), y: p.height / 2 }));
   }
-  if (p.dims !== false && p.grids) {
-    const xs = [0, ...p.grids.map((g) => g.x), p.width].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.5);
-    const y = p.height + gridDims(p) * k;
-    // Above the dimensions of the openings, so that no line runs through their words.
-    const foot = p.height + (p.openings.length ? (DIM_FIRST + 1) * k : 0);
-    out.push(...readable(xs.slice(1).map((b, i) => {
-      const text = fine(doc, b - xs[i]);
-      return { ...base(), kind: "dimension", dimType: "aligned", points: [{ x: xs[i], y: foot }, { x: b, y: foot }], refs: [null, null], linePoint: { x: (xs[i] + b) / 2, y }, ...(text ? { textOverride: text } : {}) } as DimensionEntity;
-    }), doc, k, { x: 0, y: 1 }));
-  }
+  out.push(...between);
   if (p.notes !== false) {
     const left = (text: string, y: number, size: number, bold = false, color?: string): TextEntity => ({ ...base(), kind: "text", text, height: size, align: "left", rotation: 0, position: { x: 0, y }, ...(bold || color ? { style: { ...(bold ? { bold: true as const } : {}), ...(color ? { color } : {}) } } : {}) });
     let y = -((p.dims === false ? 0 : DIM_FIRST + DIM_NEXT + 2) + NOTES_AWAY) * k;
@@ -509,7 +524,7 @@ export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, n
   // Its details follow too.
   let layouts = doc.layouts;
   for (const d of detailsFor(doc, group)) {
-    const spec = detailsOfLayout(p, group, doc.units, d.spec);
+    const spec = detailsOfLayout(p, group, doc.units, d.spec, v.layout);
     if (!spec) continue;
     const again = detailsAgain({ ...now, layouts }, d, spec, newId);
     swap(d.members, again.shapes);

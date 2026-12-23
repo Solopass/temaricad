@@ -7,7 +7,7 @@ import { withLayerOverride } from "../kernel/viewportLayers";
 import type { Vec2 } from "../kernel/vec";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { newId, useDocumentStore } from "./useDocumentStore";
-import { activeScale, normalizeSheet, paperMm } from "./sheetModel";
+import { activeScale, besidePage, normalizeSheet, paperMm } from "./sheetModel";
 
 interface LayoutState {
   activeId: string | null;
@@ -59,8 +59,9 @@ function contentCenter(doc: CadDocument): Vec2 {
   let box: ReturnType<typeof entityBBox> = null;
   // Same rule as the plot extent: skip guides, symbol-edit buffers and hidden, frozen or no-plot layers.
   const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
+  const beside = besidePage(doc);
   for (const e of doc.entities) {
-    if (e.kind === "guide" || e.bufferOf || e.bufferInst || hidden.has(e.layerId)) continue;
+    if (e.kind === "guide" || e.bufferOf || e.bufferInst || hidden.has(e.layerId) || beside(e)) continue;
     const b = entityBBox(e, ctx);
     if (b) box = box ? unionBox(box, b) : b;
   }

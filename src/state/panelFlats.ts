@@ -42,7 +42,7 @@ export function flatTypes(p: PanelLayout, units: UnitSystem): { types: PanelType
 }
 
 /** The notes under the patterns. The last one is a warning. */
-function flatNotes(p: PanelLayout, doc: Doc, left: PanelType[], clash: PanelType[], like: string | null): string[] {
+function flatNotes(p: PanelLayout, doc: Doc, left: PanelType[], clash: PanelType[], like: string | null, inside: boolean): string[] {
   const f = (mm: number) => `${flatText(mm, doc.units)}${isImperial(doc.units) ? "" : " MM"}`;
   const D = p.fold ?? 0;
   const slits = `INSIDE CORNERS: DRILL FIRST, THEN CUT AT 45 DEGREES TO THE HOLE. HOLE SIZE BY THE SHOP.`;
@@ -54,9 +54,11 @@ function flatNotes(p: PanelLayout, doc: Doc, left: PanelType[], clash: PanelType
           `BLUE DASHED LINES: MIDDLE OF THE GROOVES, CUT IN THE BACK. FOLD ALL OF THEM BACK 90 DEGREES. THE FIRST IS ${f(p.returns[0] - D / 2)} IN FROM THE END OF ITS EDGE${p.returns[1] ? `, NOT COUNTING THE SECOND FOLD, WHICH IS ${f(p.returns[1] - D / 2)} FROM THE EDGE` : ""}.`,
           `DRAWN FOR SHEETS OF ${SKIN} MM, WITH ${f(D)} TAKEN OFF FOR EACH FOLD. MAKE A TEST BEND WITH THE SHOP'S OWN TOOLS, THEN SET THE FOLD IN THE LAYOUT.`,
           "OUTSIDE CORNERS: CUT OUT AS SHOWN, SO THE EDGES MEET WITHOUT OVERLAPPING. JOIN THEM BEHIND WITH RIVETED CORNER ANGLES.",
-          slits,
+          ...(inside ? [slits] : []),
         ]
-      : ["INSIDE CORNERS: DRILL FIRST, THEN CUT TO THE HOLE, SO THAT THEY STAY ROUND. SHARP ONES CRACK. RADIUS AS THE MAKER ASKS."]),
+      : inside
+        ? ["INSIDE CORNERS: DRILL FIRST, THEN CUT TO THE HOLE, SO THAT THEY STAY ROUND. SHARP ONES CRACK. RADIUS AS THE MAKER ASKS."]
+        : []),
     ...(ends.length ? [`THE DASHED LINE FROM TOP TO BOTTOM IS THE FOLD AROUND THE CORNER OF THE BUILDING.`] : []),
     ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH."] : []),
     ...(like ? [`PANELS NOT DRAWN HERE ARE PLAIN RECTANGLES LIKE PANEL ${like}. THEIR FLAT SIZES ARE IN THE PANEL SCHEDULE.`] : []),
@@ -121,21 +123,8 @@ export function flatShapes(doc: Doc, set: PanelFlats, T: Transform2D, look: Deta
     draw(at) {
       const { box } = f;
       const out = pattern(f, scale)(at);
-      const all = [f.outer, ...f.holes];
-      // Long cuts only: the notches at the corners are drawn larger beside the patterns.
-      const e = edgeExtra(p);
-      const cuts = (across: boolean) =>
-        near([
-          ...(across ? [box.x0, box.x1] : [box.y0, box.y1]),
-          ...all.flatMap((r) =>
-            r.flatMap((a, i) => {
-              const b = r[(i + 1) % r.length];
-              const [flat, long] = across ? [Math.abs(a.x - b.x) < 1e-6, Math.abs(a.y - b.y)] : [Math.abs(a.y - b.y) < 1e-6, Math.abs(a.x - b.x)];
-              return flat && long > 2 * e + 2 * SKIN + 1 ? [across ? a.x : a.y] : [];
-            }),
-          ),
-        ]);
-      const [xs, ys] = [cuts(true), cuts(false)];
+      // Every side of a cut-out. The notches at the corners are drawn larger beside the patterns.
+      const [xs, ys] = [near([box.x0, box.x1, ...f.cuts.x]), near([box.y0, box.y1, ...f.cuts.y])];
       if (xs.length > 2) out.push(...run(at, xs, true, box.y0, -DIM));
       out.push(...run(at, [box.x0, box.x1], true, box.y0, xs.length > 2 ? -2 * DIM : -DIM));
       if (ys.length > 2) out.push(...run(at, ys, false, box.x0, -DIM));
@@ -199,7 +188,7 @@ export function flatShapes(doc: Doc, set: PanelFlats, T: Transform2D, look: Deta
   const wide = Math.max(82, ...sized.map((c) => c.w), ...cells.map((c) => Math.max(textWidth(c.title, 4, true), textWidth(c.under, TEXT)) + 2 * PAD));
   const rows = Array.from({ length: Math.ceil(cells.length / columns) }, (_, i) => sized.slice(i * columns, (i + 1) * columns));
   const talls = rows.map((r) => Math.max(...r.map((c) => c.h)) + PAD);
-  const notes = flatNotes(p, doc, left, made.filter(({ f }) => f.clash).map(({ t }) => t), others ? firstOf(plain!.mark) : null).map((n, i, all) => wrapText(n, TEXT, Math.min(260, columns * wide - 2 * PAD - 8), i === all.length - 1));
+  const notes = flatNotes(p, doc, left, made.filter(({ f }) => f.clash).map(({ t }) => t), others ? firstOf(plain!.mark) : null, made.some(({ f }) => f.reliefs.length > 0)).map((n, i, all) => wrapText(n, TEXT, Math.min(260, columns * wide - 2 * PAD - 8), i === all.length - 1));
   const notesTall = 14 + notes.reduce((v, l) => v + l.length * TEXT * LINE_HEIGHT + 1, 0) + PAD;
   const [W, H] = [columns * wide, talls.reduce((a, b) => a + b, 0) + notesTall];
   const page = (x: number, y: number): Vec2 => ({ x: x * k, y: y * k });

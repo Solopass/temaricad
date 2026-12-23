@@ -25,6 +25,8 @@ export interface PdfOptions extends PlotStyle {
   /** Fit the drawing on one sheet (overrides `scale`). */
   fit?: boolean;
   title?: string;
+  /** The drawing's own page in model mm: it plots as it stands there, not in the middle of the paper. */
+  page?: BBox;
   /** Title block in paper millimetres, drawn in the corner of every sheet. */
   titleBlock?: TitleMark;
 }
@@ -60,6 +62,7 @@ export function sheetLayout(b: BBox, o: PdfOptions): SheetLayout {
   if (!(scale > 0) || !Number.isFinite(scale) || !(areaW > 0) || !(areaH > 0)) {
     throw new Error("Invalid plot settings: the scale must be positive and the margins must leave room on the sheet.");
   }
+  if (o.page && !o.fit) return { scale, cols: 1, rows: 1, sheetW, sheetH, areaW: sheetW, areaH: sheetH, margin: 0 };
   const cols = Math.max(1, Math.ceil(dw / scale / areaW - 1e-9));
   const rows = Math.max(1, Math.ceil(dh / scale / areaH - 1e-9));
   return { scale, cols, rows, sheetW, sheetH, areaW, areaH, margin };
@@ -173,6 +176,9 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
   if (total > MAX_SHEETS) throw new Error(`This would need ${total} sheets. Choose a smaller scale, a bigger sheet, or Fit to one sheet.`);
   const paperW = (b.maxX - b.minX) / scale;
   const paperH = (b.maxY - b.minY) / scale;
+  const page = o.fit ? undefined : o.page;
+  /** Room for the sheet label. */
+  const foot = page ? 0 : 6;
   const boxes = dl.marks.map(markBox);
 
   const pages: PdfPage[] = [];
@@ -183,21 +189,21 @@ export function plotPdf(dl: DisplayList, o: PdfOptions): PdfResult {
       const tx = c * areaW;
       const ty = (rows - 1 - r) * areaH;
       // Centre a single-sheet plot on the page.
-      const offX = total === 1 ? (areaW - paperW) / 2 : 0;
-      const offY = total === 1 ? (areaH - paperH) / 2 : 0;
+      const offX = total === 1 ? (page ? (b.minX - page.minX) / scale : (areaW - paperW) / 2) : 0;
+      const offY = total === 1 ? (page ? (b.minY - page.minY) / scale : (areaH - paperH) / 2) : 0;
       const X = (x: number) => (margin + offX + (x - b.minX) / scale - tx) * PT;
-      const Y = (y: number) => (margin + 6 + offY + (y - b.minY) / scale - ty) * PT;
+      const Y = (y: number) => (margin + foot + offY + (y - b.minY) / scale - ty) * PT;
       // This tile in model coordinates, for skipping marks that can't appear on it.
       const tile = { minX: b.minX + tx * scale, maxX: b.minX + (tx + areaW) * scale, minY: b.minY + ty * scale, maxY: b.minY + (ty + areaH) * scale };
       const ops: string[] = [];
-      ops.push("q", `${n(margin * PT)} ${n((margin + 6) * PT)} ${n(areaW * PT)} ${n(areaH * PT)} re W n`, "1 J 1 j");
+      ops.push("q", `${n(margin * PT)} ${n((margin + foot) * PT)} ${n(areaW * PT)} ${n(areaH * PT)} re W n`, "1 J 1 j");
       dl.marks.forEach((m, i) => {
         const mb = boxes[i];
         if (total > 1 && (mb.maxX < tile.minX || mb.minX > tile.maxX || mb.maxY < tile.minY || mb.minY > tile.maxY)) return;
         ops.push(...markOps(m, X, Y, scale, o, paints));
       });
       ops.push("Q");
-      if (total > 1 || o.title) {
+      if (total > 1 || (o.title && !page)) {
         const label = `${o.title ?? "Drawing"}${total > 1 ? `  —  sheet ${r * cols + c + 1} of ${total} (row ${r + 1}, column ${c + 1})` : ""}`;
         ops.push("0 g", `BT /F1 7 Tf ${n(margin * PT)} ${n(margin * PT)} Td ${pdfString(label)} Tj ET`);
       }

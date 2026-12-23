@@ -1,6 +1,6 @@
 // Pure sheet geometry. Kept out of the store module so documents can be
 // normalised while the store is still loading.
-import type { BBox, CadDocument, Entity, Layer, Layout, Sheet } from "../kernel/types";
+import type { BBox, CadDocument, Entity, Id, Layer, Layout, PolylineEntity, Sheet } from "../kernel/types";
 import { DEFAULT_SHEET } from "../kernel/types";
 import { PAPER_SIZES } from "../io/plot";
 
@@ -29,6 +29,46 @@ export function paperMm(sheet: Sheet): { w: number; h: number } {
 
 /** The paper of one layout, in millimetres. */
 export const layoutPaper = (doc: CadDocument, layout: Layout): { w: number; h: number } => layout.paper ?? paperMm(normalizeSheet(doc.sheet));
+
+/** The set of panel details or flat patterns that this sheet was made for: its largest window is centred on it. */
+export function setOnSheet(doc: CadDocument, layout: Layout): PolylineEntity | undefined {
+  const main = [...layout.viewports].sort((a, b) => b.w * b.h - a.w * a.h)[0];
+  if (!main?.scale) return undefined;
+  return doc.entities.find((e): e is PolylineEntity => {
+    if (e.kind !== "polyline" || !(e.panelDetails || e.panelFlats)) return false;
+    const [a, , c] = e.points;
+    return Math.hypot((a.x + c.x) / 2 - main.cx, (a.y + c.y) / 2 - main.cy) < 1e-3 * main.scale;
+  });
+}
+
+/** What stands beside the drawing's own page because it has a sheet of its own. It doesn't plot with the model. */
+export function besidePage(doc: CadDocument): (e: Entity) => boolean {
+  const page = sheetBounds(doc);
+  const groups = new Set<Id>();
+  for (const l of doc.layouts ?? []) {
+    const set = setOnSheet(doc, l);
+    const group = set?.groups?.at(-1);
+    if (group && !set!.points.some((q) => q.x > page.minX && q.x < page.maxX && q.y > page.minY && q.y < page.maxY)) groups.add(group);
+  }
+  const beside = (e: Entity) => groups.has(e.groups?.at(-1) ?? "");
+  // A drawing of nothing else plots them after all.
+  return groups.size && doc.entities.some((e) => e.kind !== "guide" && !beside(e)) ? beside : () => false;
+}
+/** The drawing as it plots from the model. */
+export function plottedModel(doc: CadDocument): CadDocument {
+  const beside = besidePage(doc);
+  const entities = doc.entities.filter((e) => !beside(e));
+  return entities.length === doc.entities.length ? doc : { ...doc, entities };
+}
+
+/** The page itself, when a plot on this paper at this scale can show the drawing just as it stands on it. */
+export function ownPage(doc: CadDocument, drawn: BBox, o: { paper: { id?: string }; landscape: boolean; scale: number }): BBox | undefined {
+  const sheet = normalizeSheet(doc.sheet);
+  if (sheet.pagesX * sheet.pagesY > 1 || o.paper.id !== sheet.paperId || o.landscape !== sheet.landscape || Math.abs(o.scale - activeScale(doc)) > 1e-6 * o.scale) return undefined;
+  const page = sheetBounds(doc);
+  const e = 1e-6 * page.maxX;
+  return drawn.minX >= -e && drawn.minY >= -e && drawn.maxX <= page.maxX + e && drawn.maxY <= page.maxY + e ? page : undefined;
+}
 
 /** Everything that lies on sheets rather than in the model. */
 export const sheetEntities = (doc: CadDocument): Entity[] => (doc.layouts ?? []).flatMap((l) => l.entities ?? []);

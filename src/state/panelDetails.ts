@@ -322,18 +322,25 @@ export function placeDetails(doc: CadDocument, ctx: PrimContext | undefined, p: 
   return placeSet(doc, ctx, { label: "Panel Details", tab: "Panel Details", counts, draw: (n, k, to) => detailShapes(doc, { ...p, columns: n }, { a: 1, b: 0, c: 0, d: 1, e: to.x, f: to.y }, { ...look, k }) }, at, look, before);
 }
 
-/** The settings of a set that belongs to this layout; `old` is what it had. Null for panels that have no details. */
-export function detailsOfLayout(layout: PanelLayout, id: Id, units: UnitSystem, old?: PanelDetails): PanelDetails | null {
+/** The settings of a set that belongs to this layout; `old` is what it had, when the layout was `was`. Null for panels that have no details. */
+export function detailsOfLayout(layout: PanelLayout, id: Id, units: UnitSystem, old?: PanelDetails, was?: PanelLayout): PanelDetails | null {
   if (layout.system !== "composite" && layout.system !== "phenolic") return null;
   const base = detailDefaults(layout.system, units);
-  const { system, joint: _j, returns: _r, panel, name: _n, color: _c, wrap: _w, widest: _m, ...rest } = old ?? base;
-  const raw = { ...rest, ...(system === layout.system ? { panel } : {}), system: layout.system, joint: layout.joint, ...(layout.returns ? { returns: layout.returns } : {}), ...(layout.name ? { name: layout.name } : {}), ...(layout.color ? { color: layout.color } : {}), layout: id, wrap: undefined as number | undefined, widest: undefined as number | undefined };
+  const { system, joint: _j, returns: _r, panel, name: _n, color: _c, wrap: _w, widest: _m, joints: _s, ...rest } = old ?? base;
+  const raw = { ...rest, ...(system === layout.system ? { panel } : {}), system: layout.system, joint: layout.joint, ...(layout.returns ? { returns: layout.returns } : {}), ...(layout.name ? { name: layout.name } : {}), ...(layout.color ? { color: layout.color } : {}), layout: id, wrap: undefined as number | undefined, joints: undefined as PanelDetails["joints"] };
   const bent = ENDS.map((e) => layout.corners?.[e]).find((c) => c && c.kind !== "inside");
   if (layout.system === "composite" && bent && bent.kind !== "inside") raw.wrap = bent.size;
   const { joints } = layoutPanels(layout, units);
-  const widest = Math.max(...[joints.across, joints.up].flatMap((j) => (j ? [j[1]] : [])), 0);
-  if (widest - layout.joint > 0.1) raw.widest = widest;
+  const other = (j: [number, number] | null) => (j && Math.max(Math.abs(j[0] - layout.joint), Math.abs(j[1] - layout.joint)) > 0.1 ? j : undefined);
+  const [level, upright] = [other(joints.up), other(joints.across)];
+  if (level || upright) raw.joints = { ...(level ? { level } : {}), ...(upright ? { upright } : {}) };
   if (!old) raw.details = detailsOn(layout, units);
+  else if (was) {
+    // What the wall no longer has goes, and what is new on it comes. A choice made by hand stays otherwise.
+    const [had, has] = [detailsOn(was, units), detailsOn(layout, units)];
+    const next = DETAIL_KINDS.filter((k) => (old.details.includes(k) ? has.includes(k) || !had.includes(k) : has.includes(k) && !had.includes(k)));
+    raw.details = next.length ? next : old.details;
+  }
   return readDetails(raw, base);
 }
 
