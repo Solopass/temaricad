@@ -3,6 +3,7 @@
 import { patternById } from "../kernel/hatch";
 import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TitleBlock } from "../kernel/types";
 import { STANDARDS, readDimLook, readDimSettings } from "../kernel/dimensions";
+import { readRecipe } from "../kernel/solidItems";
 import { normalizeSheet } from "../state/sheetModel";
 
 export const FILE_EXT = "tcad";
@@ -180,6 +181,13 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
       // bulges[i] is segment i: n-1 entries for an open polyline, n for a closed one (a missing tail reads as 0).
       if (e.bulges !== undefined && !(Array.isArray(e.bulges) && e.bulges.every(isNum) && Array.isArray(e.points) && (e.bulges.length === e.points.length || e.bulges.length === e.points.length - 1))) delete any.bulges;
       if (e.holes !== undefined && !(Array.isArray(e.holes) && e.closed && e.holes.every((h) => isPts(h, 3)))) delete any.holes;
+      if (any.view3d !== undefined) {
+        // Damaged: the shapes stay, as plain shapes.
+        const recipe = readRecipe(any.view3d);
+        const { outline, shapes } = (any.view3d ?? {}) as { outline?: unknown; shapes?: unknown };
+        if (recipe && isPts(outline, 3) && isPos(shapes)) any.view3d = { ...recipe, outline, shapes };
+        else delete any.view3d;
+      }
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":
       return isPts(e.points, 3);

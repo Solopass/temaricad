@@ -197,3 +197,15 @@ test("tcad mcp answers export_png with a picture, alone and in a batch", async (
   }
   expect(toContent('{"format":"pdf","base64":"x"}')).toEqual([{ type: "text", text: '{"format":"pdf","base64":"x"}' }]);
 });
+
+test("edit_solids: changes a 3D view by its name, and tells what it is made from", async () => {
+  await run("draw_solids", { name: "wall", at: p(0, 0), view: "perspective-right", solids: [{ kind: "box", name: "panel", x: 0, y: 0, z: 0, w: 100, d: 50, h: 40 }] });
+  const steps = store().undoStack.length;
+  const r = await run("edit_solids", { name: "wall", change: [{ solid: "panel", h: 80 }], add: [{ kind: "box", name: "stud", x: 0, y: 50, z: 0, w: 40, d: 90, h: 90 }] });
+  expect(r.solids).toBe(2);
+  expect(store().undoStack.length).toBe(steps + 1);
+  const info = await run("edit_solids", { name: "wall" });
+  expect(info.solids[0]).toMatchObject({ name: "panel", h: 80 });
+  expect(info.view.turn).toBe(35);
+  await expect(run("edit_solids", { name: "wall", change: [{ solid: "door", h: 1 }] })).rejects.toThrow(/no solid "door"/);
+});

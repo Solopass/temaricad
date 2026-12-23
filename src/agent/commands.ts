@@ -8,6 +8,7 @@ import { snapshotStore, storeSession } from "../state/storeSession";
 import { useToolStore } from "../state/useToolStore";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { titleBlockOf } from "../state/titleBlock";
+import { viewOf } from "../state/solidViews";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
 import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
@@ -242,6 +243,26 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const r = oneStep("3D view", (run) => run("draw.solids", { solids: a.solids, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin: number[] };
     const [minX, minY, maxX, maxY] = r.bbox.map(round);
     return { name, shapes: r.created.length, bbox: { minX, minY, maxX, maxY }, frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) }, note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.` };
+  },
+
+  edit_solids(a) {
+    onlyKeys(a, ["name", "change", "remove", "add", "view"], "edit_solids");
+    if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a 3D view");
+    const hits = idsFor(a.name);
+    const { doc } = store();
+    const views = new Map(doc.entities.filter((e) => hits.includes(e.id) && viewOf(doc, e)).map((e) => [e.groups!.at(-1), e.id]));
+    if (views.size > 1) fail(`${views.size} 3D views are called '${a.name}'. Give one of these ids instead: ${[...views.values()].join(", ")}`);
+    const id = [...views.values()][0] ?? hits[0];
+    const { name: _n, ...change } = a;
+    if (Object.keys(change).length) {
+      const r = oneStep("3D view", (run) => run("solids.edit", { id, ...change })) as { created: string[]; bbox: number[]; solids: number };
+      const [minX, minY, maxX, maxY] = r.bbox.map(round);
+      return { name: a.name, solids: r.solids, shapes: r.created.length, bbox: { minX, minY, maxX, maxY } };
+    }
+    const r = execute(agentSession, "solids.info", { id });
+    if (!r.ok) return fail(r.error.message);
+    const { solids, view } = r.data as { solids: unknown[]; view: unknown };
+    return { name: a.name, view, solids };
   },
 
   set_sheet(a) {

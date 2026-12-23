@@ -102,7 +102,7 @@ export async function handleMessage(msg: Json, target: McpTarget): Promise<Json 
         capabilities: { tools: {} },
         serverInfo: { name: "tcad", version: "0.1.0" },
         instructions: "Draw and edit TemariCad drawings. Lengths are millimetres unless written with units (12'-6\"). Angles are degrees. Every command returns a JSON envelope with ok, data, changed and error. " +
-          "Put many steps in one batch, and give things your own id so later steps can use it. Let the program do the arithmetic: arrange lines things up and spaces them, mirror makes the other half, draw_solids makes a 3D-looking view of furniture or parts from boxes, cylinders and outlines. " +
+          "Put many steps in one batch, and give things your own id so later steps can use it. Let the program do the arithmetic: arrange lines things up and spaces them, mirror makes the other half, draw_solids makes a 3D-looking view of furniture or parts from boxes, cylinders and outlines, also in perspective, and solids_edit changes it later. " +
           "When you have drawn something, look at it with export_png, which returns a picture, and run check, which lists what looks wrong in words.",
       });
     }
