@@ -174,7 +174,9 @@ for (const r of rows) {
 }
 if (earlier) {
   const both = rows.flatMap((r) => earlier.rows.filter((x) => x.id === r.id).map((old) => [r, old] as const));
-  const diff = both.reduce((n, [r, old]) => n + r.passed - old.passed, 0);
+  // Only the checks both runs had: one added since then is neither better nor worse.
+  const passed = (r: Row, other: Row) => r.checks.filter(([what, ok]) => ok && other.checks.some(([w]) => w === what)).length;
+  const diff = both.reduce((n, [r, old]) => n + passed(r, old) - passed(old, r), 0);
   if (both.length) console.log(`\n${diff > 0 ? `Better: ${diff} more checks passed` : diff < 0 ? `Worse: ${-diff} fewer checks passed` : "Same number of checks passed"} than on ${earlier.when.slice(0, 16).replace("T", " ")} UTC${earlier.note ? ` (${earlier.note})` : ""}.`);
   if (earlier.model !== model || earlier.think !== opt.think) console.log(`Not the same setup: that was ${earlier.model}, thinking ${earlier.think ? "on" : "off"}; this is ${model}, thinking ${opt.think ? "on" : "off"}.`);
 }

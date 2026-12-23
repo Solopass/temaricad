@@ -1,9 +1,11 @@
 // The test drawings: what the agent is asked, and what must be true of the drawing afterwards.
 // Keep the wording and the checks as they are, or results from before and after can't be compared.
-// To test something new, add a request.
+// To test something new, add a request. A check that is new in a request is left out of the comparison
+// with older results.
 import { bandPrims, entityBBox, unionBox } from "../src/kernel/prims";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, WallEntity } from "../src/kernel/types";
 import type { Vec2 } from "../src/kernel/vec";
+import { roomProblems } from "../src/state/roomCheck";
 
 export type Check = [what: string, ok: boolean];
 export interface BenchRequest {
@@ -143,9 +145,12 @@ export const REQUESTS: BenchRequest[] = [
       const views = (d.layouts ?? []).flatMap((l) => l.viewports);
       const fits = views.some((v) => near(v.scale, 50, 0.001) && v.cx - (v.w * 50) / 2 <= box.minX && v.cx + (v.w * 50) / 2 >= box.maxX && v.cy - (v.h * 50) / 2 <= box.minY && v.cy + (v.h * 50) / 2 >= box.maxY);
       const named = rooms(d);
+      const wrong = named.length ? roomProblems(d) : null;
       return [
         ["at least two named rooms", named.length >= 2],
         ["every room closed by walls", named.length > 0 && named.every((r) => (r.area ?? 0) > 1e6)],
+        ["a wall between all named rooms", !!wrong && !wrong.some((p) => p.problem === "shared_space")],
+        ["a door in every room", !!wrong && walls.length > 0 && !wrong.some((p) => p.problem === "no_door")],
         ["outside walls insulated", edge.length >= 4 && edge.every((w) => w.assembly?.layers.some((l) => l.fill === "insulation"))],
         ["at least one door", openings(d, "door").length > 0],
         ["A3 paper", d.sheet?.paperId === "a3"],

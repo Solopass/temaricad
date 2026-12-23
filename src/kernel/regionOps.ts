@@ -537,10 +537,13 @@ export function booleanPolygons(ringsA: Vec2[][], ringsB: Vec2[][], op: BooleanO
 
 const NOT_REGION = new Set(["guide", "dimension", "text", "symbol"]);
 
-function segsOf(e: Entity, ctx: PrimContext | undefined, out: Seg[]): void {
+/** Where a doorway or window is shut: across the middle of the wall (a floor finish), or along both faces (a room's size). */
+export type OpeningEdge = "middle" | "faces";
+
+function segsOf(e: Entity, ctx: PrimContext | undefined, out: Seg[], edge: OpeningEdge): void {
   if (e.kind === "wall") {
     // A wall bounds a region by its solid parts only. A door or window swing drawn in an opening is not
-    // a boundary, and the opening itself is shut across its middle, so a room stays closed at its doorways.
+    // a boundary, and the opening itself is shut, so a room stays closed at its doorways.
     const rings = outlineOf(e, ctx);
     if (rings) {
       for (const r of rings) for (let i = 0; i < r.length; i++) if (dist(r[i], r[(i + 1) % r.length]) > SNAP) out.push([r[i], r[(i + 1) % r.length]]);
@@ -548,16 +551,17 @@ function segsOf(e: Entity, ctx: PrimContext | undefined, out: Seg[]): void {
       if (e.openings?.length && len > SNAP) {
         const d = { x: (e.b.x - e.a.x) / len, y: (e.b.y - e.a.y) / len };
         const [lo, hi] = bandOffsets(e.thickness, e.justify);
-        const mid = (lo + hi) / 2;
-        const o = { x: e.a.x - d.y * mid, y: e.a.y + d.x * mid };
-        for (const op of e.openings) {
-          if (op.width <= SNAP) continue;
-          const s = op.at - op.width / 2;
-          const t = op.at + op.width / 2;
-          out.push([
-            { x: o.x + d.x * s, y: o.y + d.y * s },
-            { x: o.x + d.x * t, y: o.y + d.y * t },
-          ]);
+        for (const off of edge === "faces" ? [lo, hi] : [(lo + hi) / 2]) {
+          const o = { x: e.a.x - d.y * off, y: e.a.y + d.x * off };
+          for (const op of e.openings) {
+            if (op.width <= SNAP) continue;
+            const s = op.at - op.width / 2;
+            const t = op.at + op.width / 2;
+            out.push([
+              { x: o.x + d.x * s, y: o.y + d.y * s },
+              { x: o.x + d.x * t, y: o.y + d.y * t },
+            ]);
+          }
         }
       }
       return;
@@ -577,11 +581,11 @@ const insideBox = (b: BBox, w: BBox) => b.minX >= w.minX && b.maxX <= w.maxX && 
  * lies entirely inside it (nothing outside the window can then cut it), so a click in a big
  * drawing doesn't flatten every far-away entity. Falls back to all entities.
  */
-function solveNear<T>(p: Vec2, entities: Entity[], ctx: PrimContext | undefined, solve: (segs: Seg[]) => { value: T; box: BBox } | null): T | null {
+function solveNear<T>(p: Vec2, entities: Entity[], ctx: PrimContext | undefined, solve: (segs: Seg[]) => { value: T; box: BBox } | null, edge: OpeningEdge = "middle"): T | null {
   const cands = entities.filter((e) => !NOT_REGION.has(e.kind));
   const all = () => {
     const segs: Seg[] = [];
-    for (const e of cands) segsOf(e, ctx, segs);
+    for (const e of cands) segsOf(e, ctx, segs, edge);
     return solve(segs)?.value ?? null;
   };
   if (cands.length <= 64) return all();
@@ -593,7 +597,7 @@ function solveNear<T>(p: Vec2, entities: Entity[], ctx: PrimContext | undefined,
     let skipped = false;
     cands.forEach((e, i) => {
       const b = boxes[i];
-      if (!b || (b.maxX >= win.minX && b.minX <= win.maxX && b.maxY >= win.minY && b.minY <= win.maxY)) segsOf(e, ctx, segs);
+      if (!b || (b.maxX >= win.minX && b.minX <= win.maxX && b.maxY >= win.minY && b.minY <= win.maxY)) segsOf(e, ctx, segs, edge);
       else skipped = true;
     });
     if (!skipped) break;
@@ -652,7 +656,7 @@ export function findEnclosedRegion(p: Vec2, entities: Entity[], ctx?: PrimContex
  * Like findEnclosedRegion, but when closed shapes sit inside the region they are
  * cut out of it: returns the outline followed by one ring per island (holes).
  */
-export function findEnclosedRegionWithHoles(p: Vec2, entities: Entity[], ctx?: PrimContext): Vec2[][] | null {
+export function findEnclosedRegionWithHoles(p: Vec2, entities: Entity[], ctx?: PrimContext, edge?: OpeningEdge): Vec2[][] | null {
   return solveNear(p, entities, ctx, (segs) => {
     if (segs.length < 3) return null;
     const arr = buildArrangement(segs, true);
@@ -691,5 +695,5 @@ export function findEnclosedRegionWithHoles(p: Vec2, entities: Entity[], ctx?: P
       return !islands.some((b) => b !== a && Math.abs(ringArea(b)) > Math.abs(ringArea(a)) && pointInRing(ap, b));
     });
     return { value: [outer, ...holes.map((h) => [...h].reverse())], box: boxOfRing(outer) };
-  });
+  }, edge);
 }
