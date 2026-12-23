@@ -394,12 +394,12 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
   while (idsFor(`3d-view-${n}`)[0] !== `3d-view-${n}`) n++;
   const name = nameTag(a).tags?.[0] ?? `3d-view-${n}`;
   const scale = a.scale === undefined ? {} : { scale: numArg(a, "scale", { pos: true }) };
-  const r = oneStep(label, (run) => run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin?: number[]; wall?: object };
+  const r = oneStep(label, (run) => run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin?: number[]; wall?: object; scale?: number };
   const [minX, minY, maxX, maxY] = r.bbox.map(round);
   return {
     name,
     shapes: r.created.length,
-    ...(r.wall ? { wall: r.wall } : {}),
+    ...(r.wall ? { wall: r.wall, scale: r.scale } : {}),
     bbox: { minX, minY, maxX, maxY },
     ...(r.origin ? { frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) } } : {}),
     note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.`,
