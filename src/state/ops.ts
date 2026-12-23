@@ -2,6 +2,7 @@
 // typed ops. applyOps() is the only function that changes a document; it
 // updates the CadDocument (immutably) and the EntityIndex together, and is
 // used for commit, undo, redo and file load alike.
+import type { Underlay } from "../kernel/underlay";
 import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, Layout, SavedView, Sheet, SymbolDef, TitleBlock, UnitSystem, WallEntity } from "../kernel/types";
 import type { EntityIndex } from "../kernel/spatialIndex";
 import type { WallSolveEntry } from "../kernel/prims";
@@ -37,6 +38,8 @@ export interface DocProps {
   sheet?: Sheet;
   titleBlock?: TitleBlock;
   views?: SavedView[];
+  underlay?: Underlay;
+  underlayImage?: string;
   layouts?: Layout[];
 }
 
@@ -82,7 +85,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
   let layers = doc.layers;
   let symbols = doc.symbols;
   let activeLayerId = doc.activeLayerId;
-  let props: DocProps = { units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle, sheet: doc.sheet, titleBlock: doc.titleBlock, layouts: doc.layouts, views: doc.views };
+  let props: DocProps = { units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle, sheet: doc.sheet, titleBlock: doc.titleBlock, layouts: doc.layouts, views: doc.views, underlay: doc.underlay, underlayImage: doc.underlayImage };
   const touchedSymbols: Id[] = [];
   let wallsTouched = false;
   let layersTouched = false;
@@ -181,6 +184,8 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
     titleBlock: props.titleBlock,
     layouts: props.layouts,
     views: props.views,
+    underlay: props.underlay,
+    underlayImage: props.underlayImage,
   };
   syncContext(next, index, { symbols: touchedSymbols, walls: wallsTouched, dims: layersTouched });
   return next;

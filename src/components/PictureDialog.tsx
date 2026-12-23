@@ -1,0 +1,308 @@
+// View ▸ Picture Behind Drawing. Choose a picture to trace over, set its true size from one known
+// length, and turn the selected 3D view until its box lies on the box in the picture.
+// Nothing changes on the drawing until OK, which is one undo step.
+import { type PointerEvent as ReactPointerEvent, useDeferredValue, useMemo, useRef, useState } from "react";
+import { viewportRef } from "../canvas/controller";
+import { cameraFor } from "../kernel/camera3d";
+import { type CornerAt, type ViewMatch, boxCorners, matchView } from "../kernel/matchView";
+import { pictureOf, viewSpace } from "../kernel/solidItems";
+import { type OrbitView, PERSPECTIVE_VIEWS } from "../kernel/solidViews";
+import { MAX_FADE, type Underlay, scaleUnderlay } from "../kernel/underlay";
+import type { Vec2 } from "../kernel/vec";
+import type { Op } from "../state/ops";
+import { readPicture } from "../state/picture";
+import { type FoundView, redrawPatch } from "../state/solidViews";
+import { newId, useDocumentStore } from "../state/useDocumentStore";
+import { LengthField } from "./LengthField";
+import { useEscape } from "./useEscape";
+
+const W = 720;
+const H = 440;
+const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+const FRONT = [0, 1, 5, 4];
+
+export function PictureDialog({ view, onClose }: { view: FoundView | null; onClose(): void }) {
+  useEscape(onClose);
+  const doc = useDocumentStore((s) => s.doc);
+  const [image, setImage] = useState(doc.underlayImage);
+  const [u, setU] = useState<Underlay | undefined>(doc.underlay);
+  const [problem, setProblem] = useState("");
+  /** Two clicked points, model mm. */
+  const [ends, setEnds] = useState<Vec2[]>([]);
+  const [length, setLength] = useState(1000);
+  const [mode, setMode] = useState<"look" | "scale" | "match">("look");
+  /** The picture on screen: pixels of the window per pixel of the picture, and where its top left corner is. */
+  const fit = (p: { w: number; h: number }) => {
+    const k = Math.min(W / p.w, H / p.h);
+    return { k, x: (W - p.w * k) / 2, y: (H - p.h * k) / 2 };
+  };
+  const [cam, setCam] = useState(() => (u ? fit(u) : { k: 1, x: 0, y: 0 }));
+
+  const space = useMemo(() => (view ? viewSpace(view.recipe) : null), [view]);
+  /** The piece whose corners are dragged; "" is the whole view. */
+  const [part, setPart] = useState("");
+  const corners = useMemo(() => (space ? boxCorners(space.parts.get(part) ?? space.all).map((c) => ({ ...c, key: `${part}/${c.name}` })) : []), [space, part]);
+  const [match, setMatch] = useState<ViewMatch | null>(null);
+  const [pins, setPins] = useState<Record<string, CornerAt>>({});
+  const drag = useRef<{ x: number; y: number; moved: boolean; corner?: number; from: typeof cam } | null>(null);
+  const svg = useRef<SVGSVGElement>(null);
+
+  const toScreen = (p: Vec2): Vec2 => ({ x: cam.x + ((p.x - u!.at.x) / u!.size) * cam.k, y: cam.y + (u!.h - (p.y - u!.at.y) / u!.size) * cam.k });
+  const toModel = (e: { clientX: number; clientY: number }): Vec2 => {
+    const r = svg.current!.getBoundingClientRect();
+    return { x: u!.at.x + ((e.clientX - r.left - cam.x) / cam.k) * u!.size, y: u!.at.y + (u!.h - (e.clientY - r.top - cam.y) / cam.k) * u!.size };
+  };
+  const spots = (m: ViewMatch): Vec2[] => {
+    const c = cameraFor(m.view, space!.all);
+    return corners.map(({ p }) => {
+      const q = c.project(p);
+      return { x: q.x * m.k + m.dx, y: q.y * m.k + m.dy };
+    });
+  };
+  const at = match && u ? spots(match) : [];
+  const seen = useMemo(() => {
+    if (!match || !space) return [];
+    const c = cameraFor(match.view, space.all);
+    return corners.map(({ name, p }) => {
+      const n = (a: string, k: "x" | "y" | "z") => ({ x: 0, y: 0, z: 0, [k]: name.includes(a) ? -1 : 1 });
+      return [n("left", "x"), n("front", "y"), n("bottom", "z")].some((d) => c.facing(d, p) > 0);
+    });
+  }, [match, space, corners]);
+
+  const choose = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const p = await readPicture(file);
+      const wide = viewportRef.current?.currentView();
+      const mm = u ? u.w * u.size : 280 * (doc.layers.find((l) => l.id === doc.activeLayerId)?.scale || 1);
+      const size = mm / p.w;
+      setU({ at: u?.at ?? { x: (wide?.cx ?? 0) - mm / 2, y: (wide?.cy ?? 0) - (p.h * size) / 2 }, size, w: p.w, h: p.h, fade: u?.fade ?? 0.5 });
+      setImage(p.image);
+      setCam(fit(p));
+      setEnds([]);
+      setMatch(null);
+      setPins({});
+      setMode("look");
+      setProblem("");
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  };
+
+  const startMatch = () => {
+    setMode("match");
+    if (match || !u || !space || !view) return;
+    const look: OrbitView = typeof view.recipe.view === "string" ? PERSPECTIVE_VIEWS[view.recipe.view.endsWith("left") ? "perspective-left" : "perspective-right"] : view.recipe.view;
+    // The box starts in the middle of what is shown, half as large.
+    const q = spots({ view: look, k: 1, dx: 0, dy: 0, off: 0 });
+    const [xs, ys] = [q.map((p) => p.x), q.map((p) => p.y)];
+    const [w, h] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+    const k = (0.5 * Math.min((W / cam.k) * u.size / w, (H / cam.k) * u.size / h));
+    const mid = { x: u.at.x + ((W / 2 - cam.x) / cam.k) * u.size, y: u.at.y + (u.h - (H / 2 - cam.y) / cam.k) * u.size };
+    setMatch({ view: look, k, dx: mid.x - (k * (Math.max(...xs) + Math.min(...xs))) / 2, dy: mid.y - (k * (Math.max(...ys) + Math.min(...ys))) / 2, off: 0 });
+    setPins({});
+  };
+  /** Turns the box so that the corners put down lie where they were put; the others hold back a little. */
+  const follow = (next: Record<string, CornerAt>, done: boolean) => {
+    const set = Object.keys(next).length;
+    const pts = [...Object.values(next), ...(set < 5 ? corners.flatMap(({ key, p }, i) => (next[key] ? [] : [{ p, at: at[i], w: 0.02 }])) : [])];
+    try {
+      setMatch(matchView(space!.all, pts, match!.view, !done || set < 5));
+    } catch {
+      /* keep the last one */
+    }
+  };
+
+  const onDown = (e: ReactPointerEvent, corner?: number) => {
+    if (!u) return;
+    e.stopPropagation();
+    drag.current = { x: e.clientX, y: e.clientY, moved: false, corner, from: cam };
+    svg.current?.setPointerCapture?.(e.pointerId);
+  };
+  const onMove = (e: ReactPointerEvent) => {
+    const d = drag.current;
+    if (!d || !u) return;
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
+    d.moved = true;
+    if (d.corner === undefined) return setCam({ ...d.from, x: d.from.x + e.clientX - d.x, y: d.from.y + e.clientY - d.y });
+    const next = { ...pins, [corners[d.corner].key]: { p: corners[d.corner].p, at: toModel(e) } };
+    setPins(next);
+    follow(next, false);
+  };
+  const onUp = (e: ReactPointerEvent) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || !u) return;
+    if (d.corner !== undefined && d.moved) follow(pins, true);
+    else if (!d.moved && mode === "scale") setEnds((old) => [...(old.length > 1 ? [] : old), toModel(e)]);
+  };
+  const onWheel = (e: React.WheelEvent) => {
+    const r = svg.current!.getBoundingClientRect();
+    const f = Math.exp(-e.deltaY / 400);
+    const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+    setCam((c) => (c.k * f < 0.02 || c.k * f > 60 ? c : { k: c.k * f, x: x - (x - c.x) * f, y: y - (y - c.y) * f }));
+  };
+
+  const setScale = () => {
+    if (!u || ends.length < 2 || !(length > 0)) return;
+    setU(scaleUnderlay(u, ends[0], ends[1], length));
+    setEnds([]);
+    setMatch(null);
+    setPins({});
+    setMode("look");
+  };
+
+  // The lines of the view itself over the picture, a moment behind the hand.
+  const shown = useDeferredValue(match);
+  const lines = useMemo(() => {
+    if (!view || !shown) return null;
+    try {
+      return pictureOf({ ...view.recipe, view: shown.view }).edges;
+    } catch {
+      return null;
+    }
+  }, [view, shown]);
+  const down = Object.keys(pins).length;
+  const used = mode === "match" && down > 0;
+
+  const ok = () => {
+    const { commit, setSelection } = useDocumentStore.getState();
+    const ops: Op[] = [];
+    if (JSON.stringify(u) !== JSON.stringify(doc.underlay) || image !== doc.underlayImage) {
+      const swap = image !== doc.underlayImage;
+      ops.push({ op: "docProps", before: { underlay: doc.underlay, ...(swap ? { underlayImage: doc.underlayImage } : {}) }, after: { underlay: u, ...(swap ? { underlayImage: image } : {}) } });
+    }
+    let chosen: string[] | null = null;
+    if (view && match && used) {
+      try {
+        const { patch, shapes } = redrawPatch(doc, { ...view, placement: { a: match.k, b: 0, c: 0, d: match.k, e: match.dx, f: match.dy } }, { ...view.recipe, view: match.view }, newId);
+        ops.push(...patch.ops);
+        chosen = shapes.map((s) => s.id);
+      } catch (e) {
+        return setProblem((e as Error).message);
+      }
+    }
+    if (ops.length) commit({ label: chosen ? "Match 3D View to Picture" : "Picture Behind Drawing", ops });
+    if (chosen) setSelection(chosen);
+    onClose();
+  };
+
+  const hint = !u
+    ? "Choose a photo, a scan or a sheet someone sent you."
+    : mode === "scale"
+      ? "Click two points whose real distance you know, then type the distance. The wheel zooms, dragging moves the picture."
+      : mode === "match"
+        ? `Drag the corners of the blue box onto the same corners in the picture. ${down < 5 ? `Put down at least 5 (now ${down}); the shaded side is the front. Pick another piece when its corners are easier to see.` : `They are off by ${match!.off < 0.05 ? "nothing" : `${(match!.off / u.size).toFixed(1)} pixels`} on average.`}`
+        : "It lies behind the drawing on screen, is saved with it, and is never plotted. The wheel zooms, dragging moves it here.";
+  const line = (a: Vec2, b: Vec2, key: string | number, color: string, width = 1.5) => {
+    const [p, q] = [toScreen(a), toScreen(b)];
+    return <line key={key} x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke={color} strokeWidth={width} />;
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-6" onPointerDown={onClose}>
+      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Picture behind the drawing" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
+        <div className="flex flex-col gap-2 p-4 text-[12px]" style={{ width: W + 34 }}>
+          <div className="flex items-center justify-between gap-2">
+            <b>Picture Behind Drawing</b>
+            <span className="flex gap-2">
+              <label className="mac-btn cursor-pointer">
+                {u ? "Other Picture…" : "Choose Picture…"}
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" aria-label="Picture file" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
+              </label>
+              {u && (
+                <button className="mac-btn" onClick={() => { setU(undefined); setImage(undefined); setMode("look"); setMatch(null); setPins({}); }}>
+                  Take Away
+                </button>
+              )}
+            </span>
+          </div>
+          <svg ref={svg} width={W} height={H} aria-label="Picture" className="border border-black" style={{ background: "#ddd", touchAction: "none", cursor: mode === "scale" ? "crosshair" : "grab" }} onPointerDown={(e) => onDown(e)} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)} onWheel={onWheel}>
+            {u && image && <image href={image} x={cam.x} y={cam.y} width={u.w * cam.k} height={u.h * cam.k} preserveAspectRatio="none" />}
+            {u && mode === "scale" && (
+              <g>
+                {ends.length > 1 && line(ends[0], ends[1], "l", "#d6001c")}
+                {ends.map((p, i) => {
+                  const q = toScreen(p);
+                  return <path key={i} d={`M${q.x - 7} ${q.y}h14M${q.x} ${q.y - 7}v14`} stroke="#d6001c" strokeWidth={1.5} />;
+                })}
+              </g>
+            )}
+            {u && mode === "match" && match && (
+              <g>
+                {shown && lines?.map((r, i) => <path key={`v${i}`} fill="none" stroke="#e0007a" strokeWidth={0.7} d={[r.outer, ...r.holes].map((ring) => `M${ring.map((p) => { const q = toScreen({ x: p.x * shown.k + shown.dx, y: p.y * shown.k + shown.dy }); return `${q.x.toFixed(1)} ${q.y.toFixed(1)}`; }).join("L")}Z`).join("")} />)}
+                <path d={`M${FRONT.map((i) => { const q = toScreen(at[i]); return `${q.x} ${q.y}`; }).join("L")}Z`} fill="#0057d9" fillOpacity={0.1} />
+                {EDGES.filter(([a, b]) => seen[a] && seen[b]).map(([a, b]) => line(at[a], at[b], `${a}-${b}`, "#0057d9"))}
+                {Object.entries(pins).map(([key, c]) => {
+                  const q = toScreen(c.at);
+                  return !corners.some((x) => x.key === key) && <circle key={key} cx={q.x} cy={q.y} r={4} fill="#0057d9" fillOpacity={0.5} />;
+                })}
+                {corners.map(({ name, key }, i) => {
+                  const pin = pins[key];
+                  if (!seen[i] && !pin) return null;
+                  const q = toScreen(pin?.at ?? at[i]);
+                  return <circle key={name} aria-label={name} cx={q.x} cy={q.y} r={6} fill={pin ? "#0057d9" : "#fff"} fillOpacity={0.7} stroke="#0057d9" strokeWidth={1.5} style={{ cursor: "move" }} onPointerDown={(e) => onDown(e, i)} />;
+                })}
+              </g>
+            )}
+          </svg>
+          <p className="min-h-[32px] text-[11px] text-[#444]">{hint}</p>
+          {u && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <label className="flex items-center gap-1">
+                Faded
+                <input type="range" aria-label="Faded" min={0} max={MAX_FADE} step={0.05} style={{ width: 90 }} value={u.fade} onChange={(e) => setU({ ...u, fade: Number(e.target.value) })} />
+              </label>
+              <label className="flex items-center gap-1">
+                <input type="checkbox" aria-label="Show it" checked={!u.hidden} onChange={(e) => { const { hidden: _h, ...rest } = u; setU(e.target.checked ? rest : { ...rest, hidden: true }); }} />
+                Show it
+              </label>
+              {mode === "scale" ? (
+                <span className="flex items-center gap-2">
+                  <LengthField label="Real distance" value={length} min={0.001} onChange={setLength} />
+                  <button className="mac-btn" disabled={ends.length < 2} onClick={setScale}>
+                    Set Size
+                  </button>
+                </span>
+              ) : (
+                <button className="mac-btn" onClick={() => { setMode("scale"); setEnds([]); }}>
+                  Set True Size…
+                </button>
+              )}
+              {view && mode !== "match" && (
+                <button className="mac-btn" onClick={startMatch}>
+                  Match 3D View…
+                </button>
+              )}
+              {view && mode === "match" && (
+                <label className="flex items-center gap-1">
+                  Corners of
+                  <select className="mac-field w-[150px]" aria-label="Corners of" value={part} onChange={(e) => setPart(e.target.value)}>
+                    <option value="">the whole view</option>
+                    {[...space!.parts.keys()].map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {!view && <span className="text-[11px] text-[#444]">Select a 3D view first to match its angle.</span>}
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            <p role="alert" className="flex-1 text-[#b00018]">
+              {problem}
+            </p>
+            <button className="mac-btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button className="mac-btn" style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={ok}>
+              OK
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

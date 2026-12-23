@@ -10,10 +10,14 @@ export interface OrbitView {
   tilt: number;
   /** Strength of the perspective: the angle the solids fill for the eye. 0 = none (parallel lines stay parallel). */
   perspective: number;
+  /** With perspective: how far the viewer stands to the right of, and above, the spot straight in front, in parts of the distance. For matching a picture. */
+  shiftX?: number;
+  shiftY?: number;
 }
 export type ViewSpec = SolidView | OrbitView;
 
 export const MAX_PERSPECTIVE = 100;
+export const MAX_SHIFT = 2;
 /** Ready-made perspective views, by name. */
 export const PERSPECTIVE_VIEWS: Record<"perspective-right" | "perspective-left", OrbitView> = {
   "perspective-right": { turn: 35, tilt: 20, perspective: 35 },

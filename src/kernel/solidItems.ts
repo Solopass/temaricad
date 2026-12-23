@@ -1,6 +1,6 @@
 // The pieces of a 3D view as people and agents write them down (sizes, colours, repeats), and the
 // picture made from them. A view keeps this description, so it can be opened again and changed.
-import { MAX_PERSPECTIVE, PERSPECTIVE_VIEWS, SOLID_VIEWS, VIEW_NAMES, type SolidView, type ViewSpec } from "./solidViews";
+import { MAX_PERSPECTIVE, MAX_SHIFT, type OrbitView, PERSPECTIVE_VIEWS, SOLID_VIEWS, VIEW_NAMES, type SolidView, type ViewSpec } from "./solidViews";
 import { type Box3, type Camera, cameraFor } from "./camera3d";
 import { MATERIAL_IDS, materialById } from "./materials";
 import { type PathPoint, flattenOutline, pathOutline } from "./outline";
@@ -137,12 +137,13 @@ export function readView(raw: unknown): ViewSpec {
     return fail(`"view" must be ${VIEW_NAMES.join(", ")} or {turn, tilt, perspective}.`);
   }
   if (!isObj(raw)) return fail(`"view" must be ${VIEW_NAMES.join(", ")} or {turn, tilt, perspective}.`);
-  for (const k of Object.keys(raw)) if (!["turn", "tilt", "perspective"].includes(k)) fail(`"view" has no "${k}"; it takes turn, tilt and perspective.`);
-  const num = (k: "turn" | "tilt" | "perspective", lo: number, hi: number) => {
-    const v = raw[k] ?? PERSPECTIVE_VIEWS["perspective-right"][k];
+  for (const k of Object.keys(raw)) if (!["turn", "tilt", "perspective", "shiftX", "shiftY"].includes(k)) fail(`"view" has no "${k}"; it takes turn, tilt, perspective, shiftX and shiftY.`);
+  const num = (k: keyof OrbitView, lo: number, hi: number) => {
+    const v = raw[k] ?? PERSPECTIVE_VIEWS["perspective-right"][k] ?? 0;
     return typeof v === "number" && v >= lo && v <= hi ? v : fail(`"view.${k}" must be a number from ${lo} to ${hi}.`);
   };
-  return { turn: num("turn", -180, 180), tilt: num("tilt", -90, 90), perspective: num("perspective", 0, MAX_PERSPECTIVE) };
+  const shift = Object.fromEntries((["shiftX", "shiftY"] as const).flatMap((k) => (raw[k] ? [[k, num(k, -MAX_SHIFT, MAX_SHIFT)]] : [])));
+  return { turn: num("turn", -180, 180), tilt: num("tilt", -90, 90), perspective: num("perspective", 0, MAX_PERSPECTIVE), ...shift };
 }
 
 /** A saved description, checked again. Null when it is damaged. */

@@ -1,5 +1,6 @@
 // Whole-drawing commands: undo history and file formats. Export commands return
 // their file as `content` (text) so any front end can write it where it likes.
+import { underlayBox } from "../../kernel/underlay";
 import { DxfFormatError, exportDxf, importDxf } from "../../io/dxfCodec";
 import { mergeDxfPatch } from "../../state/dxfMerge";
 import { editingSymbol } from "../../state/symbolEditOps";
@@ -94,6 +95,7 @@ register({
       margin: { type: "number", description: "Paper mm around the drawing. Default 10." },
       titleBlock: { type: "boolean", description: "Draw the title block. Default: on for a layout (framed on its sheet), off for model space." },
       background: { type: "string", description: 'CSS color behind the drawing, or "none" for transparent. Default "#ffffff".' },
+      underlay: { type: "boolean", description: "Show the picture behind the drawing too (underlay.set). Default false. Model space only." },
     },
     additionalProperties: false,
   },
@@ -112,13 +114,17 @@ register({
       const sheet = paperMm(normalizeSheet(s.doc.sheet));
       content = exportSvg(dl, { scale: 1, monochrome, margin, sheet, ...bgOpt, ...(a.titleBlock !== false ? { titleBlock: titleBlockLocal(s.doc, layout) } : {}) });
     } else {
-      const ext = plotExtent(s);
+      const { underlay: u, underlayImage: href } = s.doc;
+      const under = a.underlay === true && u && href ? { href, box: underlayBox(u), opacity: 1 - u.fade } : undefined;
+      const drawn = plotExtent(s);
+      const ext = under ? (drawn ? unionBox(drawn, under.box) : under.box) : drawn;
       if (!ext) throw new CommandError("no_result", "The drawing has nothing visible to export.");
       const span = Math.max(ext.maxX - ext.minX, ext.maxY - ext.minY, 1e-6);
       scale = a.scale === undefined ? span / 270 : Number(a.scale);
       if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
       const dl: DisplayList = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
-      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
+      if (under) dl.bbox = ext;
+      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(under ? { underlay: under } : {}), ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc) } : {}) });
     }
     return { format: "svg", scale, bytes: bytesOf(content), content };
   },
