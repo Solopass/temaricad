@@ -43,6 +43,8 @@ export interface DxfStructureOptions {
   dimVars: Pair[];
   /** Makes a text safe for the file. */
   safe(text: string): string;
+  /** First line of the file, if any. */
+  comment: string;
 }
 
 /** Layer the windows' frames go on: AutoCAD never plots it. */
@@ -225,6 +227,7 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   };
 
   // Header. The next free handle is only known at the end.
+  if (o.comment) p(999, o.comment);
   p(0, "SECTION", 2, "HEADER");
   put(header);
   const box = extent(model) ?? { x0: 0, y0: 0, x1: 1, y1: 1 };

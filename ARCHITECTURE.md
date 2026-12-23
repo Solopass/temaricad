@@ -109,6 +109,7 @@ Tools are *what* is drawn, Methods are *how* the clicks build it, Modifiers are 
 
 - `.tcad` native JSON (layers with scales, associative dimension links, symbols), Save / Save As / Open, crash-recovery backup.
 - DXF import (R12 and later) and export (AutoCAD 2004; compare two files with tools/dxf-compare) (layers, linetypes, arcs, circles, polylines, blocks, dimensions).
+- A drawing opened from another program's DXF (AutoCAD 2000 or later) keeps that file (`dxfSource`). Exporting puts only the changes into it (io/dxfKeep.ts), so what TemariCad can't show still comes out unchanged.
 - SVG at true scale; vector PDF with pen-color-to-weight mapping and multi-page tiling.
 - Native menus: File, Edit, Arrange, Layout, Standards, Window.
 

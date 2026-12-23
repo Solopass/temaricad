@@ -36,7 +36,7 @@ const recordsOf = (dxf: string) => {
   const out: { type: string; codes: [number, string][] }[] = [];
   for (let i = 0; i + 1 < lines.length; i += 2) {
     if (lines[i] === "0") out.push({ type: lines[i + 1], codes: [] });
-    else out[out.length - 1].codes.push([Number(lines[i]), lines[i + 1]]);
+    else out[out.length - 1]?.codes.push([Number(lines[i]), lines[i + 1]]);
   }
   return out;
 };

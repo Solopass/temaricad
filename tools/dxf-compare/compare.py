@@ -181,6 +181,8 @@ def box_of(space):
 def picture(doc, space, box, scale, width):
     """The area `box` (drawing units), drawn on white with plotted line weights."""
     k = MM.get(doc.units, 1.0) / scale
+    # A page the renderer can take: big drawings are shrunk, which makes their lines look heavier than they plot.
+    k *= min(1.0, 3000 / max((box[2] - box[0]) * k, (box[3] - box[1]) * k, 1e-9))
     w, h = (box[2] - box[0]) * k, (box[3] - box[1]) * k
     out = pymupdf.PyMuPdfBackend()
     cfg = config.Configuration(background_policy=config.BackgroundPolicy.WHITE, lineweight_policy=config.LineweightPolicy.ABSOLUTE, hatching_timeout=30)

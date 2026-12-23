@@ -14,7 +14,7 @@ import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, Lay
 import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, bsplineOf, flattenPrim, primsOf } from "../kernel/prims";
 import { type DimStyle, STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textShiftFor } from "../kernel/dimensions";
-import { type DimVars, dimLookFrom, headerDimVars, overrideDimVars, styleDimVars } from "./dxfDimStyle";
+import { type DimVars, arrowKind, dimLookFrom, headerDimVars, overrideDimVars, styleDimVars } from "./dxfDimStyle";
 import { calloutLine } from "../kernel/callout";
 import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { outlineOf, patternById } from "../kernel/hatch";
@@ -31,6 +31,7 @@ import type { TitleMark } from "../state/titleBlock";
 import { type DxfSheet, GROUP_CODE, structureDxf } from "./dxfFile";
 import { type DxfFill, dxfFills, patternFromDxf } from "./dxfFills";
 import { entityOk } from "./nativeJson";
+import { exportKept, keepSource, OURS } from "./dxfKeep";
 import { PAPER_SIZES, PLOT_DASHES } from "./plot";
 import { effectiveDash } from "../kernel/linetype";
 
@@ -106,7 +107,7 @@ export const aciToHex = (i: number): string | undefined => ACI.find(([k]) => k =
 
 /** Dash, gap, dash, ... as a linetype has them: gaps negative, paper mm. Objects carry their layer's scale (group 48). */
 const pattern = (id: string) => PLOT_DASHES[id].map((v, i) => (i % 2 ? -v : v));
-const LTYPES: Record<string, { dxf: string; desc: string; pattern: number[] }> = {
+export const LTYPES: Record<string, { dxf: string; desc: string; pattern: number[] }> = {
   dashed: { dxf: "DASHED", desc: "Dashed __ __ __", pattern: pattern("dashed") },
   hidden: { dxf: "HIDDEN", desc: "Hidden _ _ _", pattern: pattern("hidden") },
   center: { dxf: "CENTER", desc: "Center ____ _ ____", pattern: pattern("center") },
@@ -125,7 +126,7 @@ const penFrom = (tags: string[]): number | undefined => {
 };
 
 /** A colour as group 420 has it, or undefined when the index (group 62) already says it exactly. */
-function exactColor(hex: string): number | undefined {
+export function exactColor(hex: string): number | undefined {
   const rgb = rgbOf(hex);
   if (!rgb.every(Number.isFinite)) return undefined;
   const n = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
@@ -169,7 +170,7 @@ function wallStyle(raw: unknown): NonNullable<Entity["style"]> | undefined {
 }
 
 /** JSON with object keys sorted, so two equal values compare equal whatever order their keys were written in. */
-function stableJson(v: unknown): string {
+export function stableJson(v: unknown): string {
   return JSON.stringify(v, (_k, x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
 }
 
@@ -191,12 +192,36 @@ function isIntCode(c: number): boolean {
 
 export interface DxfExportOptions {
   /** The title block to draw on a sheet. Left out: sheets go out without one. */
-  titleBlock?: (layout: Layout) => TitleMark;
+  titleBlock?: (layout: Layout) => TitleMark | undefined;
+  /** Write the drawing from scratch, even when it still holds the file it came from. */
+  fresh?: boolean;
+  /** For `dxfKeep`, which puts some objects of a drawing into another program's file. */
+  part?: DxfPart;
 }
 
+export interface DxfPart {
+  /** Only these objects and symbols. */
+  only: Set<Id>;
+  /** What the layers and symbols are called in that file. */
+  layerNames: Map<Id, string>;
+  blockNames: Map<Id, string>;
+  /** Model millimetres in one of that file's units. */
+  mmPerUnit: number;
+  /** That file's own dash scale, which multiplies ours. */
+  dashScale: number;
+}
+
+/** In a part, every record is put in a group called this plus the id of its object. */
+export const PART_GROUP = "object:";
+
 export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOptions = {}): string {
+  const part = opts.part;
+  if (doc.dxfSource && !part && !opts.fresh) {
+    const kept = exportKept(doc, ctx, opts);
+    if (kept !== null) return kept;
+  }
   const imperial = IMPERIAL.includes(doc.units);
-  const u = imperial ? 1 / 25.4 : 1;
+  const u = part ? 1 / part.mmPerUnit : imperial ? 1 / 25.4 : 1;
   const out: string[] = [];
   let sink = out;
   const g = (code: number, value: string | number) => {
@@ -213,11 +238,11 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
   // Layer names.
   const layerName = nameMaker("LAYER");
   const layerNames = new Map<Id, string>();
-  for (const l of doc.layers) layerNames.set(l.id, layerName(l.name));
+  for (const l of doc.layers) layerNames.set(l.id, part?.layerNames.get(l.id) ?? layerName(l.name));
   const hasZero = [...layerNames.values()].includes("0");
   const blockName = nameMaker("BLOCK");
   const blockNames = new Map<Id, string>();
-  for (const s of doc.symbols) blockNames.set(s.id, blockName(s.name || s.id));
+  for (const s of doc.symbols) blockNames.set(s.id, part?.blockNames.get(s.id) ?? blockName(s.name || s.id));
   // A built-in id is only safe to write by name when the drawing has no edited copy of it.
   const builtinRef = (id: Id): boolean => {
     if (!id.startsWith("builtin:")) return false;
@@ -356,7 +381,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       [140, fmt(X(st.textHeight * CAP))],
       [141, fmt(X(st.centerMark))],
       [142, fmt(st.arrow === "tick" ? X(st.arrowSize) / Math.SQRT2 : 0)],
-      [144, fmt(num ? num.per / u : (metric ?? (doc.units === "feet" ? 1 / 12 : 1)))],
+      [144, fmt(num ? num.per / u : (metric ?? (doc.units === "feet" ? 1 / 304.8 : 1 / 25.4)) / u)],
       [147, fmt(X(st.textGap))],
       [73, level],
       [74, level],
@@ -380,12 +405,13 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     if (exact !== undefined) g(420, exact);
   };
   const common = (e: Entity, layer: string) => {
-    if (grouping) for (const id of e.groups ?? []) sink.push(GROUP_CODE, id);
+    if (part) sink.push(GROUP_CODE, PART_GROUP + e.id);
+    else if (grouping) for (const id of e.groups ?? []) sink.push(GROUP_CODE, id);
     g(8, layer);
     if (e.style?.dash && LTYPES[e.style.dash]) g(6, LTYPES[e.style.dash].dxf);
     else if (e.style?.dash === "solid") g(6, "CONTINUOUS");
     if (e.style?.color) color(e.style.color);
-    const k = layerScale(e.layerId);
+    const k = layerScale(e.layerId) / (part?.dashScale ?? 1);
     if (k !== 1 && LTYPES[effectiveDash(e.style?.dash, layerOf.get(e.layerId)?.dash)]) g(48, k);
     if (e.style?.penWeight && e.style.penWeight > 0) g(370, dxfWeight(e.style.penWeight));
   };
@@ -897,11 +923,12 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     }
   };
 
-  for (const e of doc.entities) if (e.kind === "dimension" && !e.bufferOf) ensureDim(e);
+  const wanted = (x: { id: Id }) => !part || part.only.has(x.id);
+  for (const e of doc.entities) if (e.kind === "dimension" && !e.bufferOf && wanted(e)) ensureDim(e);
   // A dimension inside a symbol takes that symbol's placement scale, as the rest of the block does.
   for (const s of doc.symbols) {
     blockScale = symbolScale.get(s.id) ?? activeScale;
-    for (const e of s.entities) if (e.kind === "dimension") ensureDim(e);
+    if (wanted(s)) for (const e of s.entities) if (e.kind === "dimension") ensureDim(e);
   }
   blockScale = 1;
 
@@ -909,6 +936,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
   g(0, "SECTION");
   g(2, "BLOCKS");
   for (const s of doc.symbols) {
+    if (!wanted(s)) continue;
     const name = blockNames.get(s.id)!;
     g(0, "BLOCK");
     g(8, "0");
@@ -945,7 +973,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
 
   g(0, "SECTION");
   g(2, "ENTITIES");
-  for (const e of doc.entities) if (!e.bufferOf) emit(e, layerNames.get(e.layerId) ?? "0");
+  for (const e of doc.entities) if (!e.bufferOf && wanted(e)) emit(e, layerNames.get(e.layerId) ?? "0");
   g(0, "ENDSEC");
   g(0, "EOF");
 
@@ -1020,7 +1048,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       }),
     };
   });
-  return structureDxf(out, { sheets, imperial, dimVars: dimVars.filter(([, v]) => v !== ""), safe: encodeText }).join("\r\n") + "\r\n";
+  return structureDxf(out, { sheets, imperial, dimVars: dimVars.filter(([, v]) => v !== ""), safe: encodeText, comment: part ? "" : OURS }).join("\r\n") + "\r\n";
 }
 
 /** Height of a capital, as a share of the em size. */
@@ -1141,9 +1169,14 @@ export function decodeDxf(bytes: Uint8Array): string {
   }
 }
 
-type Pair = [number, string];
+export type Pair = [number, string];
+interface Section {
+  ps: Pair[];
+  /** Where it starts in the whole file. */
+  start: number;
+}
 
-function pairs(text: string): Pair[] {
+export function pairs(text: string): Pair[] {
   const lines = text.replace(/^\uFEFF+/, "").split(/\r?\n/);
   const out: Pair[] = [];
   for (let i = 0; i + 1 < lines.length; i += 2) {
@@ -1158,7 +1191,7 @@ function pairs(text: string): Pair[] {
 }
 
 /** One entity's group codes. */
-class Rec {
+export class Rec {
   /** POLYLINE only: its VERTEX records. */
   vertices?: Rec[];
   /** INSERT with group 66 = 1 only: the ATTRIB records that follow it. */
@@ -1166,6 +1199,8 @@ class Rec {
   constructor(
     public type: string,
     public items: Pair[],
+    /** Where the record starts in the file, counted in pairs. -1 for one we made up. */
+    public at = -1,
   ) {}
   str(code: number, def = "") {
     return this.items.find(([c]) => c === code)?.[1] ?? def;
@@ -1397,16 +1432,16 @@ function hatchLoop(it: [number, string][], i: number, tol: number): Pt[] {
  * string at 255): long tag lists, names or dimension texts would otherwise be cut or rejected.
  * A character that `encodeText` writes as \U+XXXX counts as 7, and an escape pair (`\\`) is never split.
  */
-const xChunks = (key: string, value: string): string[] => pieces(value, 200).map((t) => `${key}=${t}`);
+export const xChunks = (key: string, value: string): string[] => pieces(value, 200).map((t) => `${key}=${t}`);
 /** The value `xChunks` wrote under `key` (one record, or several in a row), or undefined. */
 const xJoined = (tags: string[], key: string): string | undefined => {
   const parts = tags.filter((t) => t.startsWith(`${key}=`));
   return parts.length ? parts.map((t) => t.slice(key.length + 1)).join("") : undefined;
 };
 /** AutoCAD 2000 files are not UTF-8: anything outside ASCII is written the way AutoCAD does, as \U+XXXX. */
-const encodeText = (t: string) => t.replace(/[^\x00-\x7e]/g, (c) => `\\U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+export const encodeText = (t: string) => t.replace(/[^\x00-\x7e]/g, (c) => `\\U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
 /** Undo `encodeText` in our extended data. An escaped backslash (`\\`) is left for the value's own decoder. */
-const decodeXText = (t: string) => t.replace(/\\(?:\\|U\+([0-9A-Fa-f]{4}))/g, (m, h?: string) => (h ? String.fromCharCode(parseInt(h, 16)) : m));
+export const decodeXText = (t: string) => t.replace(/\\(?:\\|U\+([0-9A-Fa-f]{4}))/g, (m, h?: string) => (h ? String.fromCharCode(parseInt(h, 16)) : m));
 /** Cut into strings of at most `max` characters as written, never inside an escape. */
 const pieces = (value: string, max: number): string[] => {
   const out: string[] = [];
@@ -1425,8 +1460,8 @@ const pieces = (value: string, max: number): string[] => {
   return [...out, cur];
 };
 /** Words for an MTEXT: its own codes start with a backslash, braces group and a caret starts a control character. */
-const escMtext = (t: string) => t.replace(/[\\{}]/g, "\\$&").replace(/\^/g, "^ ").replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%");
-const escText = (t: string) => t.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
+export const escMtext = (t: string) => t.replace(/[\\{}]/g, "\\$&").replace(/\^/g, "^ ").replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%");
+export const escText = (t: string) => t.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
 const unescText = (t: string) => t.replace(/\\([\\rn])/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : "\\"));
 
 /** A DIMENSION written by another program, from the standard group codes. */
@@ -1533,6 +1568,7 @@ function mtextLines(raw: string): string[] {
 
 export interface DxfImportResult {
   doc: CadDocument;
+  from: DxfOrigins;
   warnings: string[];
   /** Entities read, by DXF type. */
   counts: Record<string, number>;
@@ -1547,6 +1583,20 @@ export interface DxfImportOptions {
   units?: UnitSystem;
   /** Drawing scale as model mm per paper mm, given to every imported layer (annotation size). Default 1. */
   scale?: number;
+  /** Keep the file in the drawing, so that exporting it writes back everything that wasn't changed. */
+  keep?: boolean;
+}
+
+/** Where in the file things came from: places are counted in pairs from the start. */
+export interface DxfOrigins {
+  mmPerUnit: number;
+  objects: Map<Id, number>;
+  /** Names as the file spells them. */
+  layers: Map<Id, string>;
+  blocks: Map<Id, string>;
+  windows: Map<Id, number>;
+  layouts: Map<Id, string>;
+  groups: Map<Id, number>;
 }
 
 /** Millimetres per drawing unit for the header's $INSUNITS codes. */
@@ -1582,20 +1632,20 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const skipped: Record<string, number> = {};
 
   // Split into sections.
-  const sections = new Map<string, Pair[]>();
+  const sections = new Map<string, Section>();
   for (let i = 0; i < ps.length; i++) {
     if (ps[i][0] === 0 && ps[i][1] === "SECTION" && ps[i + 1]?.[0] === 2) {
       const name = ps[i + 1][1];
       const start = i + 2;
       let j = start;
       while (j < ps.length && !(ps[j][0] === 0 && ps[j][1] === "ENDSEC")) j++;
-      sections.set(name, ps.slice(start, j));
+      sections.set(name, { ps: ps.slice(start, j), start });
       i = j;
     }
   }
 
   // Units.
-  const header = sections.get("HEADER") ?? [];
+  const header = sections.get("HEADER")?.ps ?? [];
   const hv = (name: string) => {
     const i = header.findIndex(([c, v]) => c === 9 && v === name);
     return i >= 0 ? header[i + 1]?.[1] : undefined;
@@ -1628,6 +1678,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     unitsDetected = false;
     warnings.push("The file doesn't state its units; millimetres assumed.");
   }
+  /** Which record of the file each thing in the drawing came from. */
+  const from: DxfOrigins = { mmPerUnit: k, objects: new Map(), layers: new Map(), blocks: new Map(), windows: new Map(), layouts: new Map(), groups: new Map() };
   const layerScale = opts.scale !== undefined && Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 1;
 
   // Layers.
@@ -1639,18 +1691,20 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     const key = name || "0";
     let l = layerByName.get(key.toUpperCase());
     if (!l) {
-      let shown = key;
+      const plain = decodeXText(key);
+      let shown = plain;
       if (taken) {
-        for (let n = 2; taken.has(shown.toUpperCase()); n++) shown = `${key} (${n})`;
+        for (let n = 2; taken.has(shown.toUpperCase()); n++) shown = `${plain} (${n})`;
         taken.add(shown.toUpperCase());
       }
       l = { id: `dxf-layer-${layers.length + 1}`, name: shown, visible: true, locked: false, scale: layerScale };
       layers.push(l);
+      from.layers.set(l.id, key);
       layerByName.set(key.toUpperCase(), l);
     }
     return l;
   };
-  const tables = sections.get("TABLES") ?? [];
+  const tables = sections.get("TABLES");
   const layerByHandle = new Map<string, Layer>();
   let standard: DraftingStandard = "ANSI";
   let dimStyle: DimSettings | undefined;
@@ -1708,6 +1762,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
 
   let nid = 0;
   let wallSkip = 0;
+  const up = (s: string | undefined) => (s ?? "").trim().toUpperCase();
   const id = () => `dxf${(nid++).toString(36)}`;
   const P = (x: number, y: number, flip = false) => ({ x: (flip ? -x : x) * k, y: y * k });
 
@@ -1765,6 +1820,20 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   /** Width factors of the text styles that are not 1, by upper-case name (MTEXT takes its style's). */
   const styleWidth = new Map<string, number>();
   for (const r of records(tables)) if (r.type === "STYLE" && r.str(2) && r.num(41, 1) > 0) styleWidth.set(r.str(2).toUpperCase(), r.num(41, 1));
+
+  /** Cap for a leader: its arrow block's shape and its length in the file's units. */
+  const leaderCap = (block: string | undefined, size: number, scale: number): NonNullable<Entity["style"]> => {
+    const kind = arrowKind(block ?? "");
+    return { startEnding: kind === "filled" ? "arrow" : kind, ...(size > 0 ? { endingSize: (size * k) / scale } : {}) };
+  };
+  /** A colour as multileaders keep it: the kind in the top byte (C0 by layer, C1 by block, C2 24-bit, C3 index). */
+  const packedColor = (v: string | undefined): string | undefined => {
+    const n = (parseInt(v ?? "", 10) || 0) >>> 0;
+    if (n >>> 24 === 0xc2) return `#${(n & 0xffffff).toString(16).padStart(6, "0")}`;
+    return n >>> 24 === 0xc3 ? aciToHex(n & 0xff) : undefined;
+  };
+  const styleByHandle = new Map<string, string>();
+  for (const r of records(tables)) if (r.type === "STYLE" && r.str(5)) styleByHandle.set(r.str(5).toUpperCase(), r.str(2));
 
   /** Text styles with a bold font. */
   const boldStyles = new Set<string>();
@@ -2051,8 +2120,92 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const ys = rec.all(20);
         const pts = xs.map((x, i) => P(x, ys[i] ?? 0)).filter((q) => Number.isFinite(q.x) && Number.isFinite(q.y));
         if (pts.length < 2) return degenerate();
-        const arrow = rec.num(71) !== 0;
-        out.push({ ...base, kind: "polyline", points: pts, closed: false, style: { ...base.style, ...(arrow ? { startEnding: "arrow" as const } : {}) } });
+        const arrow = rec.num(71, 1) !== 0; // files leave it out when it is 1
+        const vars = rec.str(3) || rec.items.some(([c]) => c === 1001) ? dimVarsOf(rec) : undefined;
+        const value = (code: number) => parseFloat(vars?.get(code) ?? "") || 0;
+        const cap = arrow ? leaderCap(blockRecordName.get(up(vars?.get(341))), value(41) * (value(40) || 1), textScale(layerId)) : {};
+        const style = { ...base.style, ...cap };
+        if (rec.num(72) === 1 && pts.length > 2) out.push({ ...base, kind: "spline", points: pts, mode: "interpolated", closed: false, style });
+        else out.push({ ...base, kind: "polyline", points: pts, closed: false, style });
+        return;
+      }
+      case "MULTILEADER": {
+        // The words (or a block), then for each side they are led from: where the line ends, the short level piece to them, and the lines.
+        const from = rec.items.findIndex(([c, v]) => c === 300 && v.startsWith("CONTEXT_DATA"));
+        const to = rec.items.findIndex(([c], i) => i > from && c === 301);
+        if (from < 0 || to < 0) return degenerate();
+        const inner = rec.items.slice(from + 1, to);
+        const outer = new Rec(rec.type, [...rec.items.slice(0, from), ...rec.items.slice(to + 1)]);
+        const first = inner.findIndex(([c]) => c === 302);
+        const body = new Rec("", first < 0 ? inner : inner.slice(0, first));
+        const before = out.length;
+        const line = packedColor(outer.str(91));
+        const pen = outer.num(171, -1);
+        const cap = leaderCap(blockRecordName.get(up(outer.str(342))), body.num(140), textScale(layerId));
+        const lineStyle = { ...base.style, ...(line ? { color: line } : {}), ...(pen > 0 ? { penWeight: pen / 100 } : {}), ...cap };
+        for (let i = first; i >= 0 && i < inner.length; i++) {
+          if (inner[i][0] !== 302) continue;
+          let end = i + 1;
+          while (end < inner.length && inner[end][0] !== 303) end++;
+          const side = inner.slice(i + 1, end);
+          const own = new Rec("", side);
+          const last = { x: own.num(10), y: own.num(20) };
+          const long = Math.hypot(own.num(11), own.num(21));
+          const reach = outer.num(291, 1) && long > 0 ? own.num(40) / long : 0;
+          const tail = own.num(290, 1) ? [last, { x: last.x + own.num(11) * reach, y: last.y + own.num(21) * reach }] : [];
+          for (let j = 0; j < side.length; j++) {
+            if (side[j][0] !== 304) continue;
+            const pts: Pt[] = [];
+            for (j++; j < side.length && side[j][0] !== 305; j++) if (side[j][0] === 10 && side[j + 1]?.[0] === 20) pts.push({ x: parseFloat(side[j][1]), y: parseFloat(side[j + 1][1]) });
+            const way = [...pts, ...tail].filter((q, n, all) => Number.isFinite(q.x) && Number.isFinite(q.y) && (!n || Math.hypot(q.x - all[n - 1].x, q.y - all[n - 1].y) > 1e-9));
+            if (!pts.length || way.length < 2 || outer.num(170, 1) === 0) continue; // 170: 0 is no line at all
+            const points = way.map((q) => P(q.x, q.y));
+            const curved = outer.num(170, 1) === 2 && points.length > 2;
+            out.push(curved ? { id: id(), layerId, kind: "spline", points, mode: "interpolated", closed: false, style: lineStyle } : { id: id(), layerId, kind: "polyline", points, closed: false, style: lineStyle });
+          }
+          i = end;
+        }
+        const inside = (r: Rec) => {
+          counts[r.type] = counts[r.type] ?? 0;
+          const had = counts[r.type];
+          convert(r, layerId, out, blocks, seenBlocks);
+          counts[r.type] = had;
+          if (!had) delete counts[r.type];
+        };
+        const shared = rec.items.slice(0, from).filter(([c]) => c === 6 || c === 8);
+        if (body.num(290) && body.str(304).trim()) {
+          const ink = packedColor(body.str(90));
+          const turn = Math.atan2(body.num(23), body.num(13, 1)) + body.num(42);
+          inside(new Rec("MTEXT", [
+            ...shared,
+            ...(ink ? [[420, String(parseInt(ink.slice(1), 16))] as Pair] : rec.items.slice(0, from).filter(([c]) => c === 62 || c === 420)),
+            [10, body.str(12, "0")], [20, body.str(22, "0")], [40, body.str(41, "0")], [41, body.str(43, "0")], [50, String((turn * 180) / Math.PI)],
+            [71, String(Math.min(3, Math.max(1, body.num(171, 1))))], [1, body.str(304)], [7, styleByHandle.get(up(body.str(340))) ?? "STANDARD"],
+          ]));
+        }
+        const name = body.num(296) ? blockRecordName.get(up(body.str(341))) : undefined;
+        if (name && blocks.has(name.toUpperCase())) {
+          const [sx, sy, turn] = [body.num(16, 1), body.num(26, 1), (body.num(46) * 180) / Math.PI];
+          const insert = new Rec("INSERT", [...shared, [2, name], [10, body.str(15, "0")], [20, body.str(25, "0")], [41, String(sx)], [42, String(sy)], [50, String(turn)]]);
+          // The words for the block's attributes: by the handle of each attribute's definition.
+          insert.attribs = [];
+          const blk = blocks.get(name.toUpperCase())!;
+          const [cos, sin] = [Math.cos(body.num(46)), Math.sin(body.num(46))];
+          const place = (x: number, y: number) => {
+            const [dx, dy] = [(x - blk.base.x) * sx, (y - blk.base.y) * sy];
+            return { x: body.num(15) + dx * cos - dy * sin, y: body.num(25) + dx * sin + dy * cos };
+          };
+          outer.items.forEach(([c, v], i) => {
+            const def = c === 330 ? blk.recs.find((r) => r.type === "ATTDEF" && up(r.str(5)) === up(v)) : undefined;
+            const words = def && outer.items.slice(i + 1, i + 4).find(([x]) => x === 302)?.[1];
+            if (!def || words === undefined) return;
+            const at = [place(def.num(10), def.num(20)), place(def.num(11), def.num(21))];
+            const items = def.items.filter(([x]) => ![1, 10, 20, 11, 21, 40, 50, 5, 70, 1001].includes(x));
+            insert.attribs!.push(new Rec("ATTRIB", [...items, [1, words], [10, String(at[0].x)], [20, String(at[0].y)], ...(textUsesAlignPt(def) ? ([[11, String(at[1].x)], [21, String(at[1].y)]] as Pair[]) : []), [40, String(def.num(40) * Math.abs(sy))], [50, String(def.num(50) + turn)]]));
+          });
+          inside(insert);
+        }
+        if (out.length === before) degenerate();
         return;
       }
       case "MLEADER": {
@@ -2156,6 +2309,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             wallSkip = savedSkip;
           }
           if (out.length > before) {
+            if (att.at >= 0) attributeAt.set(out[before].id, att.at);
             counts.TEXT--;
             if (!counts.TEXT) delete counts.TEXT;
             counts.ATTRIB = (counts.ATTRIB ?? 0) + 1;
@@ -2336,13 +2490,14 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   /** Entities by the handle of their record, for the groups that name them. */
   const byHandle = new Map<string, number[]>();
   let cur: BlockRec | null = null;
-  for (const rec of dropParts(records(sections.get("BLOCKS") ?? []))) {
+  for (const rec of dropParts(records(sections.get("BLOCKS")))) {
     if (rec.type === "BLOCK") cur = { name: rec.str(2), base: { x: rec.num(10), y: rec.num(20) }, recs: [] };
     else if (rec.type === "ENDBLK") {
       if (cur) blocks.set(cur.name.toUpperCase(), cur); // block names are case-insensitive; BlockRec keeps the spelling
       cur = null;
     } else if (cur) cur.recs.push(rec);
   }
+  const attributeAt = new Map<Id, number>();
   const blockIds = new Map<string, Id>();
   // Layer scale of the first INSERT of each block (nested inserts inherit their block's), for the block's text heights.
   const insertScale = new Map<string, number>();
@@ -2377,7 +2532,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const layoutViewports = new Map<string, PaperViewport[]>();
   let vpSeq = 0;
   // One LAYOUT object per tab, in tab order. It names the paper-space block that holds the sheet.
-  const tabs = records(sections.get("OBJECTS") ?? [])
+  const tabs = records(sections.get("OBJECTS"))
     .filter((r) => r.type === "LAYOUT")
     .flatMap((r) => {
       const from = r.items.findIndex(([c, v]) => c === 100 && v === "AcDbLayout");
@@ -2422,6 +2577,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     }
     const list = layoutViewports.get(name) ?? [];
     if (!layoutViewports.has(name)) layoutOrder.push(name);
+    from.windows.set(`dxf-vp-${vpSeq + 1}`, rec.at);
     list.push({
       id: `dxf-vp-${++vpSeq}`,
       x: rec.num(10) * k - w / 2,
@@ -2444,7 +2600,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     layoutViewports.set(t.name, []);
   }
   const openTab = tabs.find((t) => t.space === "*PAPER_SPACE")?.name ?? "Layout1";
-  for (const rec of dropParts(records(sections.get("ENTITIES") ?? []))) {
+  for (const rec of dropParts(records(sections.get("ENTITIES")))) {
     if (rec.type === "VIEWPORT" || rec.num(67) === 1) {
       paperRecord(rec, unescapeText(rec.str(410)) || openTab);
       continue;
@@ -2452,14 +2608,16 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     const before = entities.length;
     convert(rec, ensureLayer(rec.str(8, "0")).id, entities, blocks);
     restoreTags(rec, entities, before);
+    for (const e of entities.slice(before)) from.objects.set(e.id, rec.at);
     if (rec.str(5)) byHandle.set(rec.str(5).toUpperCase(), Array.from({ length: entities.length - before }, (_, i) => before + i));
   }
   // Groups, the largest first: a group inside another one comes after it in an entity's list.
-  records(sections.get("OBJECTS") ?? [])
+  records(sections.get("OBJECTS"))
     .filter((r) => r.type === "GROUP" && r.num(71, 1) !== 0)
-    .map((r, i) => ({ id: xJoined(r.temari(), "id") || `dxf-group-${i + 1}`, members: r.items.filter(([c]) => c === 340).flatMap(([, h]) => byHandle.get(h.toUpperCase()) ?? []) }))
+    .map((r, i) => ({ id: xJoined(r.temari(), "id") || `dxf-group-${i + 1}`, at: r.at, members: r.items.filter(([c]) => c === 340).flatMap(([, h]) => byHandle.get(h.toUpperCase()) ?? []) }))
     .sort((a, b) => b.members.length - a.members.length)
     .forEach((group) => {
+      from.groups.set(group.id, group.at);
       for (const i of group.members) if (!entities[i].groups?.includes(group.id)) entities[i] = { ...entities[i], groups: [...(entities[i].groups ?? []), group.id] };
     });
   // Only the sheet that was open is among the entities: the others are in their own blocks.
@@ -2487,12 +2645,21 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       wallSkip = 0;
       blockTextScale = insertScale.get(name);
       for (const r of blk.recs) {
-        const from = ents.length;
+        const first = ents.length;
         convert(r, ensureLayer(r.str(8, "0")).id, ents, blocks);
-        restoreTags(r, ents, from);
+        restoreTags(r, ents, first);
+        const own = r.str(8, "0") === "0" || (r.num(62, 256) === 0 && !trueColor(r)) ? undefined : layerByName.get(r.str(8).toUpperCase());
+        for (let i = first; i < ents.length; i++) {
+          from.objects.set(ents[i].id, r.at);
+          // In a block only layer 0 takes the look of the insert's layer. A symbol has no layers inside, so the shape gets its layer's look.
+          if (!own || ents[i].kind === "symbol") continue;
+          const look = { ...(own.color ? { color: own.color } : {}), ...(own.dash ? { dash: own.dash } : {}), ...(own.lineWeight ? { penWeight: own.lineWeight } : {}) };
+          if (Object.keys(look).length) ents[i] = { ...ents[i], style: { ...look, ...ents[i].style } };
+        }
       }
       blockTextScale = undefined;
-      const shown = blk.name;
+      const shown = decodeXText(blk.name);
+      from.blocks.set(blockId(name), blk.name);
       symbols.push({ id: blockId(name), name: shown.startsWith("*") ? `Block ${shown.slice(1)}` : shown, origin: { x: blk.base.x * k, y: blk.base.y * k }, entities: ents, ...(openingWidths.has(name) ? { opening: { width: openingWidths.get(name)! } } : {}) });
     }
   }
@@ -2513,7 +2680,13 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     ...(titleBlock ? { titleBlock } : {}),
     ...(layoutOrder.length ? { layouts: layoutOrder.map((name, i) => ({ id: `dxf-layout-${i + 1}`, name: shownName(name), viewports: layoutViewports.get(name)! })) } : {}),
   };
-  return { doc, warnings, counts, unitsDetected, ...(measurement !== undefined && Number.isFinite(measurement) ? { measurement } : {}) };
+  layoutOrder.forEach((name, i) => from.layouts.set(`dxf-layout-${i + 1}`, name));
+  for (const [id, at] of attributeAt) from.objects.set(id, at);
+  if (opts.keep) {
+    const source = keepSource(text, doc, from, opts);
+    if (source) doc.dxfSource = source;
+  }
+  return { doc, from, warnings, counts, unitsDetected, ...(measurement !== undefined && Number.isFinite(measurement) ? { measurement } : {}) };
 }
 
 /** The sheet for a paper size in millimetres, when it is one we have. */
@@ -2537,33 +2710,37 @@ function titleBlockFrom(tag: string | undefined): TitleBlock | undefined {
 }
 
 /** Group a section's pairs into entity/table records; POLYLINE collects its VERTEXes, an INSERT with attributes its ATTRIBs. */
-function records(ps: Pair[]): Rec[] {
+function records(section: Section | undefined): Rec[] {
+  if (!section) return [];
+  const { ps, start } = section;
   const out: Rec[] = [];
   let cur: Rec | null = null;
   let poly: Rec | null = null;
   let ins: Rec | null = null;
-  for (const [c, v] of ps) {
+  let inner = false;
+  for (const [i, [c, v]] of ps.entries()) {
     if (c === 0) {
+      inner = false;
       if (v === "VERTEX" && poly) {
-        cur = new Rec(v, []);
+        cur = new Rec(v, [], start + i);
         poly.vertices!.push(cur);
         continue;
       }
       if (v === "ATTRIB" && ins) {
-        cur = new Rec(v, []);
+        cur = new Rec(v, [], start + i);
         ins.attribs!.push(cur);
         continue;
       }
       if (v === "SEQEND" && (poly || ins)) {
         poly = null;
         ins = null;
-        cur = new Rec(v, []); // swallow its codes
+        cur = new Rec(v, [], start + i); // swallow its codes
         continue;
       }
       // Any other record ends an open POLYLINE or INSERT: one missing its SEQEND must not swallow what follows.
       poly = null;
       ins = null;
-      cur = new Rec(v, []);
+      cur = new Rec(v, [], start + i);
       if (v === "POLYLINE") {
         cur.vertices = [];
         poly = cur;
@@ -2571,6 +2748,9 @@ function records(ps: Pair[]): Rec[] {
       out.push(cur);
       continue;
     }
+    // Since 2018 a text carries a second object after code 101 that uses the same codes for other things.
+    if (c === 101) inner = true;
+    if (inner && c < 1000) continue;
     cur?.items.push([c, v]);
     // Group 66 sits among the INSERT's own codes: once seen, the attributes that follow belong to it.
     if (c === 66 && cur?.type === "INSERT" && (parseInt(v, 10) || 0) === 1) {

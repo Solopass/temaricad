@@ -222,7 +222,7 @@ register({
     if (a.merge && editingSymbol(s.doc)) throw new CommandError("bad_args", "Finish the in-place symbol edit before merging a DXF into the drawing.", { argument: "merge" });
     let r: ReturnType<typeof importDxf>;
     try {
-      r = importDxf(String(a.text), { ...(a.units ? { units: a.units as CadDocument["units"] } : {}), ...(a.scale !== undefined ? { scale: a.scale as number } : {}) });
+      r = importDxf(String(a.text), { keep: !a.merge, ...(a.units ? { units: a.units as CadDocument["units"] } : {}), ...(a.scale !== undefined ? { scale: a.scale as number } : {}) });
     } catch (e) {
       if (e instanceof DxfFormatError) throw new CommandError("bad_args", e.message);
       throw e;

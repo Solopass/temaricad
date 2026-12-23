@@ -548,6 +548,28 @@ export interface CadDocument {
   /** A picture behind the drawing, to trace over (kernel/underlay): its place, and the PNG or JPEG as a data URL. */
   underlay?: Underlay;
   underlayImage?: string;
+  /** The DXF this drawing was opened from. Exporting puts the changes into it (io/dxfKeep). */
+  dxfSource?: DxfSource;
+}
+
+/** A DXF as it was opened, and which of its records each thing in the drawing came from. */
+export interface DxfSource {
+  /** The file, packed, as base64. */
+  file: string;
+  /** How it was read. */
+  units?: UnitSystem;
+  scale?: number;
+  /** For each object, those in symbols too: its id, the place of its record in the file, and a mark that changes with its contents. */
+  objects: [Id, number, string][];
+  /** Id, name in the file, mark. */
+  layers: [Id, string, string][];
+  symbols: [Id, string, string][];
+  /** Id, place of the record, mark. */
+  windows: [Id, number, string][];
+  layouts: [Id, string][];
+  groups: [Id, number][];
+  /** Mark of the whole drawing as it was opened. */
+  whole: string;
 }
 
 export const DOCUMENT_VERSION = 1;
