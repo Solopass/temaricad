@@ -2,6 +2,7 @@
 // The adapter adds what those commands leave out: the agent's undo label, its stricter
 // limits (checked by each tool first), and one undo step for a whole call, or no change.
 import { tableOf } from "../state/tables";
+import { panelsOf } from "../state/panels";
 import { execute } from "../api/commands";
 import { plotExtent } from "../api/commands/files";
 import { NEVER_SAVED, UNDO_LIMIT, type SessionLike } from "../api/session";
@@ -13,7 +14,7 @@ import { viewOf } from "../state/solidViews";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
 import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
-import { AGENT_LABEL, WALL_STYLE_IDS } from "./toolDefs";
+import { AGENT_LABEL, PANELS, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
 const agentSession: SessionLike = Object.create(storeSession, {
@@ -252,6 +253,39 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
   },
 
+  draw_panels(a) {
+    onlyKeys(a, ["at", "name", ...Object.keys(PANELS)], "draw_panels");
+    const { doc } = store();
+    const at = pointArg(a, "at")!;
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    let n = 1;
+    while (idsFor(`panels-${n}`)[0] !== `panels-${n}`) n++;
+    const name = nameTag(a).tags?.[0] ?? `panels-${n}`;
+    const { name: _n, ...rest } = a;
+    const r = oneStep("panel layout", (run) => run("draw.panels", { ...rest, at, layer: layer.id, tags: [name] })) as PanelsResult;
+    return { name, ...panelsTold(r), note: "The table of panels stands to the right of the wall and goes by the same name." };
+  },
+
+  edit_panels(a) {
+    onlyKeys(a, ["name", ...Object.keys(PANELS)], "edit_panels");
+    if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a panel layout");
+    const { doc } = store();
+    const hits = new Set(idsFor(a.name));
+    const groups = new Set<string>();
+    const hit = doc.entities.filter((e) => hits.has(e.id) && e.kind === "polyline" && e.panels);
+    for (const e of hit) groups.add(e.groups!.at(-1)!);
+    const id = hit[0]?.id ?? doc.entities.find((e) => hits.has(e.id) && panelsOf(doc, e))?.id;
+    if (!id) return fail(`There is no panel layout called '${a.name}'.`);
+    if (groups.size > 1) fail(`${groups.size} panel layouts are called '${a.name}'. Give one of these ids instead: ${hit.map((e) => e.id).join(", ")}`);
+    const { name, ...change } = a;
+    if (Object.keys(change).length) return { name, ...panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change })) as PanelsResult) };
+    const r = execute(agentSession, "panels.info", { id });
+    if (!r.ok) return fail(r.error.message);
+    const info = r.data as PanelsResult & { layout: object };
+    return { name, ...info.layout, ...panelsTold(info) };
+  },
+
   add_table(a) {
     onlyKeys(a, ["rows", "at", "name", "widths", "size", "lines", "title", "header"], "add_table");
     const { doc } = store();
@@ -403,6 +437,22 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
     bbox: { minX, minY, maxX, maxY },
     ...(r.origin ? { frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) } } : {}),
     note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.`,
+  };
+}
+
+interface PanelsResult {
+  count: number;
+  panels: { number: string; count: number; width: number; height: number; cutOuts?: { x: number; y: number; width: number; height: number }[] }[];
+  warnings?: string[];
+}
+/** The list of panels for a model: short, in rounded mm. */
+function panelsTold(r: PanelsResult) {
+  const some = r.panels.slice(0, 60);
+  return {
+    count: r.count,
+    panels: some.map((p) => ({ number: p.number, count: p.count, width: round(p.width), height: round(p.height), ...(p.cutOuts ? { cutOuts: p.cutOuts.length } : {}) })),
+    ...(r.panels.length > some.length ? { more: r.panels.length - some.length } : {}),
+    ...(r.warnings ? { warnings: r.warnings } : {}),
   };
 }
 

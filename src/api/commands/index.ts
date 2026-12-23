@@ -13,6 +13,7 @@ import "./solids";
 import "./walls3d";
 import "./viewNotes";
 import "./tables";
+import "./panels";
 import "./underlay";
 import "./arrange";
 import "./check";
