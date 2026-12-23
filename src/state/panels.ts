@@ -11,6 +11,7 @@ import type { BBox, CadDocument, DimensionEntity, Entity, Id, PolylineEntity, St
 import { formatLength } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
 import { type Arrangement, type SheetFit, around, fitOnSheet, larger, onSheet, sheetOps, sheetWords, takenBy } from "./fitSheet";
+import { detailsAgain, detailsFor, detailsOfLayout } from "./panelDetails";
 import { type Op, type Patch, addPatch } from "./ops";
 import { canSelect } from "./selection";
 import { normalizeSheet, sheetBounds } from "./sheetModel";
@@ -58,6 +59,27 @@ function chain(spans: [number, number][], total: number, doc: Doc, k: number): {
     const text = p.n > 1 ? `${p.n} @ ${plain((p.b - p.a) / p.n)} = ${plain(p.b - p.a)}` : words(p.b - p.a);
     return { a: p.a, b: p.b, ...(text ? { text } : {}) };
   });
+}
+
+/** Where the letters of the details go: on the joint or edge that each one shows, clear of openings. */
+function markPlaces(p: PanelLayout, pic: PanelPicture, clear: number): [string, Vec2][] {
+  const part = ([a, b]: [number, number], t: number) => a + (b - a) * t;
+  const between = (spans: [number, number][]) => spans.slice(1).map((s, i) => (spans[i][1] + s[0]) / 2);
+  const free = (q: Vec2) => !p.openings.some((o) => q.x > o.x - clear && q.x < o.x + o.width + clear && q.y > o.y - clear && q.y < o.y + o.height + clear);
+  const first = (xs: number[], ys: number[]): Vec2 | undefined => ys.flatMap((y) => xs.map((x) => ({ x, y }))).find(free);
+  const alongX = pic.columns.map((c) => part(c, 0.25));
+  const alongY = pic.rows.map((r) => part(r, 0.75)).reverse();
+  const hole = p.openings.find((o) => o.y > 1) ?? p.openings[0];
+  const at: Record<string, Vec2 | undefined> = {
+    A: first(alongX, between(pic.rows).reverse()),
+    B: first(between(pic.columns), alongY),
+    C: first(alongX, [0]),
+    D: first(alongX, [p.height]),
+    E: first([p.width], alongY),
+    ...(hole ? { F: { x: hole.x + 0.25 * hole.width, y: hole.y + hole.height }, H: { x: hole.x, y: hole.y + 0.35 * hole.height } } : {}),
+    ...(hole && hole.y > 1 ? { G: { x: hole.x + 0.25 * hole.width, y: hole.y } } : {}),
+  };
+  return [...(p.marks ?? "")].flatMap((l): [string, Vec2][] => (at[l] ? [[l, at[l]!]] : []));
 }
 
 /** The shapes of a layout. `T` takes the lower left corner of the wall to its place. */
@@ -112,6 +134,11 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
         out.push({ ...base(), kind: "line", a, b, style: { penWeight: 0.18, endEnding: "arrow", endingSize: 0.6 * h } });
       }
     }
+  }
+
+  for (const [letter, at] of markPlaces(p, pic, 5 * k)) {
+    out.push({ ...base(), kind: "circle", center: at, r: 3 * k, style: { penWeight: 0.35, fill: "solid", fillColor: "#ffffff" } });
+    out.push({ ...base(), kind: "text", text: letter, height: 3, align: "center", rotation: 0, position: { x: at.x, y: at.y - 1.08 * k }, style: { bold: true } });
   }
 
   if (p.dims !== false) {
@@ -332,6 +359,16 @@ export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, n
   const tables = panelTables(doc, group);
   for (const t of tables) swap(t.members, table === false ? [] : redrawTable(now, t, panelTable(pic, doc.units, p, t.spec), newId).shapes);
   if (table && !tables.length) swap([], newTable(doc, p, pic, v.place, group, look));
+  // Its details follow too.
+  let layouts = doc.layouts;
+  for (const d of detailsFor(doc, group)) {
+    const spec = detailsOfLayout(p, group, doc.units, d.spec);
+    if (!spec) continue;
+    const again = detailsAgain({ ...now, layouts }, d, spec, newId);
+    swap(d.members, again.shapes);
+    layouts = again.layouts ?? layouts;
+  }
+  if (layouts !== doc.layouts) ops.push({ op: "docProps", before: { layouts: doc.layouts }, after: { layouts } });
   return { patch: { label: "Change Panels", ops }, pic, shapes, tables: table === false ? 0 : tables.length || (table ? 1 : 0) };
 }
 

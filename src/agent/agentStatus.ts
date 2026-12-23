@@ -26,6 +26,8 @@ const PHRASES: Record<string, (a: A) => string> = {
   draw_wall_view: () => "drawing a 3D wall",
   draw_panels: () => "laying out wall panels",
   edit_panels: () => "changing a panel layout",
+  draw_panel_details: () => "drawing panel details",
+  edit_panel_details: () => "changing panel details",
   add_table: () => "adding a table",
   edit_table: () => "changing a table",
   add_callouts: (a) => `adding ${many(a.callouts, "callout")}`,

@@ -42,6 +42,7 @@ const FIELDS = {
   direction: { enum: ["up", "across"], description: "Which way the finish or grain runs, shown by an arrow on each panel. It runs along the length of a sheet." },
   weight: { type: "number", exclusiveMinimum: 0, description: "Weight of the sheet, kg per m², for the weights in the table." },
   notes: { type: "boolean", description: "false leaves out the title and notes under the drawing." },
+  marks: { type: "string", description: "Letters of the close-up details to show in circles, e.g. \"ABCD\". draw.details sets them." },
   verified: { type: "boolean", description: "true once the wall and openings were measured on site. Until then a note says not to fabricate. Only set it when the user says so." },
 };
 
@@ -96,7 +97,7 @@ register({
   },
 });
 
-function panelsArg(s: SessionLike, ref: unknown): FoundPanels {
+export function panelsArg(s: SessionLike, ref: unknown): FoundPanels {
   const e = s.doc.entities.find((x) => x.groups?.at(-1) === ref) ?? s.doc.entities.find((x) => x.groups?.includes(ref as string) && panelsOf(s.doc, x)) ?? entityById(s, String(ref));
   // Its table stands for the layout too.
   const listed = s.doc.entities.find((x) => x.kind === "text" && x.table?.panels && x.groups?.at(-1) === e.groups?.at(-1));
@@ -107,7 +108,7 @@ function panelsArg(s: SessionLike, ref: unknown): FoundPanels {
   return v;
 }
 const ID = { type: "string", description: "The layout's group id, or the id of any shape in it or its table." };
-const groupOf = (v: FoundPanels) => v.carrier.groups!.at(-1)!;
+export const groupOf = (v: FoundPanels) => v.carrier.groups!.at(-1)!;
 
 register({
   name: "panels.info",

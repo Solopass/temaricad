@@ -140,12 +140,14 @@ export interface DetailNote {
   text: string;
   /** An engineer decides its size, number and strength. */
   engineer?: true;
+  /** The building's own parts: their words go on its side. */
+  inside?: true;
 }
 export interface DetailDim {
   a: Vec2;
   b: Vec2;
-  /** Which way the dimension line stands off, along x or y. */
-  off: "left" | "top" | "bottom";
+  /** Which side the dimension line stands on. */
+  off: "top" | "bottom";
 }
 export interface DetailPicture {
   kind: DetailKind;
@@ -189,6 +191,8 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
   const notes: DetailNote[] = [];
   const dims: DetailDim[] = [];
   const text = (mm: number) => sizeText(mm, units) + (isImperial(units) ? "" : " MM");
+  // Makers give the thickness of panels in mm everywhere.
+  const thick = `${+t.toFixed(1)} MM`;
 
   /** d: behind the face of the panels. s: along the wall, up or to the right. */
   type At = (d: number, s: number) => Vec2;
@@ -317,7 +321,7 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
 
   // Words used in several details.
   const W = {
-    panel: composite ? `COMPOSITE PANEL, ${text(t)}, EDGES FOLDED BACK ${p.returns.map(text).join(", THEN ")}` : `PHENOLIC BOARD, ${text(t)}`,
+    panel: composite ? `COMPOSITE PANEL, ${thick}, EDGES FOLDED BACK ${p.returns.map(text).join(", THEN ")}` : `PHENOLIC BOARD, ${thick}`,
     clip: "ALUMINUM CLIP RIVETED TO THE PANEL",
     screw: composite ? "STAINLESS SCREW THROUGH THE CLIP INTO THE GIRT, SHIM AS NEEDED" : "",
     girt: "GIRT SCREWED TO THE FRAMING",
@@ -327,14 +331,16 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     framing: p.framing === "wood" ? "WOOD FRAMING" : "STEEL STUD FRAMING",
     rail: "UPRIGHT ALUMINUM RAIL",
     bracket: "BRACKET SCREWED TO THE FRAMING",
-    rivet: `RIVET IN PANEL COLOR. ONE FIXED HOLE PER BOARD, THE OTHERS LARGER SO IT CAN MOVE`,
-    fill: p.fill === "strip" ? "FILLER STRIP IN PANEL COLOR. NOT SEALED: THE JOINT DRAINS" : "SEALANT ON BACKER ROD",
+    rivet: `RIVET IN PANEL COLOR, ${text(RIVET_IN)} FROM THE EDGE. ONE FIXED HOLE PER BOARD, THE OTHERS LARGER SO IT CAN MOVE`,
+    fill: p.fill === "strip" ? `${text(j)} JOINT WITH A FILLER STRIP IN PANEL COLOR. NOT SEALED, SO IT DRAINS` : `${text(j)} JOINT, SEALANT ON BACKER ROD`,
+    window: `WINDOW, BY OTHERS. PANELS STOP ${text(j)} FROM THE OPENING`,
   };
   const wallNotes = (s: number, o: { insulation?: number; framing?: number } = {}) => {
-    if (p.insulation) note((front + wall) / 2, o.insulation ?? s, W.insulation);
+    if (p.insulation) note(front + (composite ? 0.5 : 0.8) * (wall - front), o.insulation ?? s, W.insulation);
     note(wall, s - 8, W.membrane);
     note((wall + frame) / 2, s - 16, W.sheathing);
     note(frame + (plan ? 1 : 0.5 * DEEP), o.framing ?? s - 24, W.framing, true);
+    for (const n of notes.slice(p.insulation ? -4 : -3)) n.inside = true;
   };
 
   const H = HALF;
@@ -355,7 +361,7 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       note(p.fill === "strip" ? back - 2.5 - t / 2 : 3, 0, W.fill);
       note(plan ? front + 1 : (front + wall) / 2, plan ? 45 : -FLANGE / 2 + 1, plan ? "GIRT ACROSS THE STUDS" : W.girt, true);
       if (!plan && p.fill === "strip") note(back / 2, j / 2 + 1, `WEEP HOLES IN THE BOTTOM EDGE`);
-      measure([0, plan ? -H : H], [back, plan ? -H : H], plan ? "left" : "top");
+      if (!plan) measure([0, H], [back, H], "top");
     } else {
       if (plan) {
         railAlong(-60, 60, 0, 1);
@@ -367,19 +373,19 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       } else {
         railUp(-H, H, -48);
         for (const g of [1, -1]) rivet(g * (j / 2 + RIVET_IN));
-        measure([0, j / 2], [0, j / 2 + RIVET_IN], "left");
         note(t + 1, 24, W.rail, true);
         note(wall - 20, -58, W.bracket, true);
         note(-1, -j / 2 - RIVET_IN, W.rivet, true);
       }
       edge(j / 2, 1);
       edge(-j / 2, -1);
-      note(t / 2, 0, "OPEN JOINT");
-      note((t + front) / 2 + 2, plan ? 75 : 78, "AIR SPACE, OPEN AT THE BOTTOM AND TOP");
-      measure([t, plan ? -H : H], [front, plan ? -H : H], plan ? "left" : "top");
+      note(t / 2, 0, `OPEN JOINT, ${text(j)}`);
+      note((t + front) / 2 + 2, plan ? 75 : 78, `AIR SPACE, ${text(p.cavity)}, OPEN AT THE BOTTOM AND TOP`);
+      if (!plan) measure([t, H], [front, H], "top");
     }
-    measure([0, -j / 2], [0, j / 2], plan ? "bottom" : "left");
-    if (p.insulation) measure([front, plan ? -H : H], [wall, plan ? -H : H], plan ? "left" : "top");
+    // Too narrow on paper for its words: a note says it anyway.
+    if (plan && j / p.scale > 7) measure([0, -j / 2], [0, j / 2], "bottom");
+    if (p.insulation && !plan) measure([front, H], [wall, H], "top");
     note(t / 2, plan ? -72 : 62, W.panel);
     if (plan) wallNotes(88, { framing: 8 });
     else wallNotes(80, { insulation: 88 });
@@ -405,30 +411,32 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       note(front + 6, s0 - j / 2, W.screw, true);
       note((front + wall) / 2, web + 1, W.girt, true);
     } else {
-      railUp(s0 + 4, H, s0 + 45);
+      railUp(s0 + 4, H, s0 + 36);
       edge(s0, 1);
       rivet(s0 + RIVET_IN);
       line("perforated", [[t + GIRT, s0 + 2], [front, s0 + 2]]);
       note(-1, s0 + RIVET_IN, W.rivet, true);
       note(t + 1, s0 + 14, W.rail, true);
-      note(wall - 20, s0 + 58, W.bracket, true);
+      note(wall - 20, s0 + 46, W.bracket, true);
       note((t + front) / 2 + 2, s0 + 2, "PERFORATED CLOSURE: AIR IN, INSECTS OUT");
-      measure([0, s0], [0, s0 + RIVET_IN], "left");
     }
-    sheet([[wall - 0.8, under + 48], [wall - 0.8, under], [-10, under - 5], [-10, under - 15], [-15, under - 20]]);
-    note(-10, under - 10, head ? "METAL FLASHING OVER THE WINDOW, WITH A DRIP" : "METAL FLASHING WITH A DRIP, UNDER THE BARRIER");
+    // Behind the barrier, so that water running down it lands on the metal.
+    const leg = wall + (head ? -1 : 2);
+    sheet([[leg, under + 48], [leg, under], [-10, under - 5], [-10, under - 15], [-15, under - 20]]);
+    if (head) line("membrane", [[wall - 2.5, under + 40], [wall - 2.5, under + 62]]);
+    note(-10, under - 10, head ? "METAL FLASHING WITH A DRIP, ITS TOP EDGE SEALED TO THE BARRIER" : "METAL FLASHING WITH A DRIP, UNDER THE BARRIER");
     if (head) {
       windowFrame(-1);
-      note(front + 0.7 * FRAME, -SPACE - 22, "WINDOW, BY OTHERS");
-      measure([0, 0], [0, s0], "left");
+      note(front + 0.7 * FRAME, -SPACE - 22, W.window);
     } else {
       bar("concrete", wall, end, -75, low);
       note(wall + 30, low - 20, "FOUNDATION OR FLOOR, BY OTHERS. HEIGHT ABOVE THE GROUND BY THE ARCHITECT");
       ends([-75], wall - 8, end + 8);
     }
     note(t / 2, 80, W.panel);
-    wallNotes(88);
-    measure([0, H], [composite ? back : t, H], "top");
+    wallNotes(composite ? 88 : 99, { insulation: 88, framing: 62 });
+    if (composite) measure([0, H], [back, H], "top");
+    else measure([t, H], [front, H], "top");
     if (p.insulation) measure([front, H], [wall, H], "top");
     ends([H]);
   }
@@ -455,14 +463,12 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       note(-1, s0 - RIVET_IN, W.rivet, true);
       note(t + 1, s0 - 14, W.rail, true);
       note(wall - 20, s0 - 66, W.bracket, true);
-      measure([0, s0 - RIVET_IN], [0, s0], "left");
     }
     if (sill) {
       windowFrame(1);
       sheet([[wall + 25, 7], [wall + 25, 3], [-12, -3], [-12, s0 - 22], [-17, s0 - 27]]);
       note(-12, s0 - 12, "METAL SILL WITH A DRIP, SLOPED OUT, TURNED UP AT THE BACK AND ENDS");
-      note(front + 0.7 * FRAME, SPACE + 22, "WINDOW, BY OTHERS");
-      measure([0, s0], [0, 0], "left");
+      note(front + 0.7 * FRAME, SPACE + 22, W.window);
     } else {
       const top = high + 38;
       bar("wood", front, end, high, top);
@@ -476,7 +482,7 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       if (!composite) note((t + front) / 2, 12, "AIR LEAVES BEHIND THE COPING");
     }
     note(t / 2, -84, W.panel);
-    wallNotes(-68, { insulation: -78 });
+    wallNotes(composite || !sill ? -68 : -90, { insulation: composite ? -78 : s0 - 20, ...(composite || !sill ? {} : { framing: -60 }) });
     ends([-H]);
   }
 
@@ -484,7 +490,7 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     // Wall one runs to the right with its outside below, wall two runs up with its outside at the left.
     const one: At = (d, s) => ({ x: s, y: d });
     const two: At = (d, s) => ({ x: d, y: s });
-    const far = Math.max(H + 40, end + 25);
+    const far = Math.max(H + 40, end + 30);
     at = one;
     const ell = (look: Look, a: number, b: number) => poly(look, [[a, a], [a, far], [b, far], [b, b], [far, b], [far, a]]);
     if (p.insulation) ell("insulation", front + (composite ? GIRT : 0), wall);
@@ -513,19 +519,18 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       note(front + 1, far - 45, "GIRTS MEET AT THE CORNER", true);
       note(front + 6, start - j / 2, W.screw, true);
     } else {
-      railAlong(t, t + 62, t + 60, 1);
+      railAlong(t, wall + 10, wall + 8, 1);
       edge(0, 1, far);
       rivet(RIVET_IN);
       at = two;
-      railAlong(t, t + 62, t + 60, 1);
+      railAlong(t, wall + 10, wall + 8, 1);
       edge(start, 1, far);
       rivet(start + RIVET_IN);
-      note(t / 2, start - j / 2, "OPEN JOINT, CLOSED BEHIND BY THE RAIL");
+      note(t / 2, start - j / 2, `OPEN JOINT, ${text(j)}, CLOSED BEHIND BY THE RAIL`);
       note(-1, start + RIVET_IN, W.rivet, true);
       note(t + 1, t + 24, "RAILS JOINED AT THE CORNER", true);
-      note(wall - 1.5, t + 92, W.bracket, true);
+      note(wall - 1.5, wall + 50, W.bracket, true);
     }
-    measure([0, start - j], [0, start], "left");
     note(t / 2, far - 22, W.panel);
     at = one;
     note(t / 2, 60, "PANEL OF THE FIRST WALL COVERS THE CORNER");
@@ -562,9 +567,9 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     bar("sealant", front + 3, front + 9, -SPACE, seal);
     round("rod", front + 9 + (SPACE + seal) / 2, (seal - SPACE) / 2, (SPACE + seal) / 2);
     windowFrame(-1);
-    note(front + 0.7 * FRAME, -SPACE - 22, "WINDOW, BY OTHERS");
+    note(front + 0.7 * FRAME, -SPACE - 22, W.window);
     note(front + 5, (seal - SPACE) / 2, "SEALANT ON BACKER ROD");
-    measure([0, 0], [0, j], "bottom");
+    if (j / p.scale > 7) measure([0, 0], [0, j], "bottom");
     note(t / 2, 74, W.panel);
     wallNotes(88, { framing: 30 });
     ends([H]);

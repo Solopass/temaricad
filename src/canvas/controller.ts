@@ -1,6 +1,7 @@
 // Owns the three viewport canvases, the camera, pointer/keyboard input and
 // the requestAnimationFrame loop. Lives outside React: stores are read
 // directly and redraws are driven by dirty flags.
+import { detailsOf, openPanelDetails } from "../state/panelDetails";
 import { openPanels, panelsOf } from "../state/panels";
 import { openTable, tableOf } from "../state/tables";
 import type { Entity, Id, PaperViewport } from "../kernel/types";
@@ -670,6 +671,10 @@ export class ViewportController {
       }
       if (hit && ds.selection.has(hit.id) && panelsOf(ds.doc, hit)) {
         openPanels();
+        return;
+      }
+      if (hit && ds.selection.has(hit.id) && detailsOf(ds.doc, hit)) {
+        openPanelDetails();
         return;
       }
       if (hit?.kind === "text") {

@@ -20,10 +20,11 @@ const isViewDim = (e: Entity): e is ViewDim => e.kind === "dimension" && !!e.sol
 /** Follows a 3D view by itself. */
 export const isViewNote = (e: Entity): boolean => isPartCallout(e) || isViewDim(e);
 
-/** Points a copied note at the copy of its view, and a panel list at the copy of its layout. Changes `e`. */
+/** Points a copied note at the copy of its view, and a panel list or panel details at the copy of their layout. Changes `e`. */
 export function relink(e: Entity, copyOf: (view: Id) => Id | undefined) {
   if (e.kind === "text" && e.callout?.on) e.callout = { ...e.callout, on: { ...e.callout.on, view: copyOf(e.callout.on.view) ?? e.callout.on.view } };
   if (e.kind === "text" && e.table?.panels) e.table = { ...e.table, panels: copyOf(e.table.panels) ?? e.table.panels };
+  if (e.kind === "polyline" && e.panelDetails?.layout) e.panelDetails = { ...e.panelDetails, layout: copyOf(e.panelDetails.layout) ?? e.panelDetails.layout };
   if (e.kind === "dimension" && e.solid) e.solid = { ...e.solid, view: copyOf(e.solid.view) ?? e.solid.view };
 }
 

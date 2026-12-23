@@ -2,6 +2,7 @@
 // The adapter adds what those commands leave out: the agent's undo label, its stricter
 // limits (checked by each tool first), and one undo step for a whole call, or no change.
 import { tableOf } from "../state/tables";
+import { detailsOf } from "../state/panelDetails";
 import { panelsOf } from "../state/panels";
 import { execute } from "../api/commands";
 import { plotExtent } from "../api/commands/files";
@@ -14,7 +15,7 @@ import { viewOf } from "../state/solidViews";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
 import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
-import { AGENT_LABEL, PANELS, WALL_STYLE_IDS } from "./toolDefs";
+import { AGENT_LABEL, DETAILS, PANELS, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
 const agentSession: SessionLike = Object.create(storeSession, {
@@ -270,14 +271,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   edit_panels(a) {
     onlyKeys(a, ["name", ...Object.keys(PANELS)], "edit_panels");
     if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a panel layout");
-    const { doc } = store();
-    const hits = new Set(idsFor(a.name));
-    const groups = new Set<string>();
-    const hit = doc.entities.filter((e) => hits.has(e.id) && e.kind === "polyline" && e.panels);
-    for (const e of hit) groups.add(e.groups!.at(-1)!);
-    const id = hit[0]?.id ?? doc.entities.find((e) => hits.has(e.id) && panelsOf(doc, e))?.id;
-    if (!id) return fail(`There is no panel layout called '${a.name}'.`);
-    if (groups.size > 1) fail(`${groups.size} panel layouts are called '${a.name}'. Give one of these ids instead: ${hit.map((e) => e.id).join(", ")}`);
+    const id = panelsId(a.name);
     const { name, title, ...change } = a;
     if (Object.keys(a).length > 1) return { name, ...panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...(title === undefined ? {} : { name: title }) })) as PanelsResult) };
     const r = execute(agentSession, "panels.info", { id });
@@ -285,6 +279,35 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const info = r.data as PanelsResult & { layout: object };
     const { name: wall, ...layout } = info.layout as { name?: string };
     return { name, ...(wall ? { title: wall } : {}), ...layout, ...panelsTold(info) };
+  },
+
+  draw_panel_details(a) {
+    onlyKeys(a, ["panels", "name", ...Object.keys(DETAILS)], "draw_panel_details");
+    const { doc } = store();
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    if (a.panels !== undefined && typeof a.panels !== "string") return fail("'panels' must be the name of a panel layout");
+    let n = 1;
+    while (idsFor(`panel-details-${n}`)[0] !== `panel-details-${n}`) n++;
+    const name = nameTag(a).tags?.[0] ?? `panel-details-${n}`;
+    const { name: _n, panels, ...rest } = a;
+    const r = oneStep("panel details", (run) => run("draw.details", { ...rest, ...(panels ? { layout: panelsId(panels as string) } : {}), layer: layer.id, tags: [name] })) as DetailsResult;
+    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), details: r.details };
+  },
+
+  edit_panel_details(a) {
+    onlyKeys(a, ["name", ...Object.keys(DETAILS)], "edit_panel_details");
+    if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a set of panel details");
+    const { doc } = store();
+    const hits = new Set(idsFor(a.name));
+    const id = doc.entities.find((e) => hits.has(e.id) && detailsOf(doc, e))?.id;
+    if (!id) return fail(`There are no panel details called '${a.name}'.`);
+    const { name, ...change } = a;
+    if (Object.keys(change).length) return { name, details: (oneStep("panel details", (run) => run("details.edit", { id, ...change })) as DetailsResult).details };
+    const r = execute(agentSession, "details.info", { id });
+    if (!r.ok) return fail(r.error.message);
+    const { layout: _l, name: wall, details: _d, ...settings } = (r.data as { settings: Record<string, unknown> }).settings;
+    return { name, ...(wall ? { title: wall } : {}), ...settings, details: (r.data as DetailsResult).details };
   },
 
   add_table(a) {
@@ -439,6 +462,24 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
     ...(r.origin ? { frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) } } : {}),
     note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.`,
   };
+}
+
+interface DetailsResult {
+  at: [number, number];
+  sheet?: string;
+  details: { letter: string; kind: string; title: string }[];
+}
+/** The panel layout that goes by this name. */
+function panelsId(name: string): string {
+  const { doc } = store();
+  const hits = new Set(idsFor(name));
+  const groups = new Set<string>();
+  const hit = doc.entities.filter((e) => hits.has(e.id) && e.kind === "polyline" && e.panels);
+  for (const e of hit) groups.add(e.groups!.at(-1)!);
+  const id = hit[0]?.id ?? doc.entities.find((e) => hits.has(e.id) && panelsOf(doc, e))?.id;
+  if (!id) return fail(`There is no panel layout called '${name}'.`);
+  if (groups.size > 1) fail(`${groups.size} panel layouts are called '${name}'. Give one of these ids instead: ${hit.map((e) => e.id).join(", ")}`);
+  return id;
 }
 
 interface PanelsResult {

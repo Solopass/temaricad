@@ -1,14 +1,17 @@
 // A set of panel details in the drawing: one group of plain shapes in a frame. The frame carries what the set is
 // made from, so it can be opened, changed and drawn again where it stands, and follows its panel layout.
-import { type DetailKind, type DetailPicture, type Look, type PanelDetails, DETAIL_TITLES, detailLetter, detailNotes, drawDetail } from "../kernel/panelDetails";
-import { isImperial, sizeText } from "../kernel/panels";
+import { type DetailKind, type DetailPicture, type Look, type PanelDetails, DETAIL_KINDS, DETAIL_TITLES, detailDefaults, detailLetter, detailNotes, drawDetail, readDetails } from "../kernel/panelDetails";
+import { type PanelLayout, isImperial, layoutPanels, sizeText } from "../kernel/panels";
+import type { PrimContext } from "../kernel/prims";
 import { transformEntity } from "../kernel/edit";
 import { LINE_HEIGHT, textLines, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
-import type { CadDocument, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
+import type { CadDocument, DimensionEntity, Entity, Id, Layout, PolylineEntity, StyleRef, TextEntity, UnitSystem } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
+import { fitOnSheet, larger, sheetOps, sheetWords, takenBy } from "./fitSheet";
 import type { Op, Patch } from "./ops";
 import { canSelect } from "./selection";
+import { paperMm, sheetBounds } from "./sheetModel";
 
 export interface DetailsLook {
   newId(): Id;
@@ -33,8 +36,8 @@ export const ENGINEER = "#0a4fb0";
 const WARN = "#b00018";
 
 /** Wood and concrete are cut through; insulation gets a tint under its pattern. */
-const LOOKS: Record<Look, StyleRef> = {
-  panel: { fill: "solid", fillColor: "#8fa79d", penWeight: 0.35 },
+export const LOOKS: Record<Look, StyleRef> = {
+  panel: { fill: "solid", fillColor: "#7f978d", penWeight: 0.2 },
   metal: { fill: "solid", fillColor: "#b9bfc6", penWeight: 0.18 },
   seen: { fill: "solid", fillColor: "#f1f2f4", penWeight: 0.13 },
   insulation: { fill: "solid", fillColor: "#f8edc4", penWeight: 0.13 },
@@ -47,8 +50,8 @@ const LOOKS: Record<Look, StyleRef> = {
   frame: { fill: "solid", fillColor: "#d9dde2", penWeight: 0.35 },
   glass: { fill: "solid", fillColor: "#cfe6f2", penWeight: 0.13 },
   fastener: { fill: "solid", fillColor: "#3c4046", penWeight: 0.13 },
-  membrane: { color: "#1f6fc4", penWeight: 0.7 },
-  flashing: { penWeight: 0.6 },
+  membrane: { color: "#1f6fc4", penWeight: 0.6 },
+  flashing: { penWeight: 0.5 },
   hidden: { dash: "dashed", penWeight: 0.25 },
   thin: { penWeight: 0.13 },
   perforated: { dash: "dotted", penWeight: 0.6 },
@@ -71,13 +74,13 @@ function place(pic: DetailPicture, s: number): Placed {
   const b = { x0: pic.box.x0 / s, x1: pic.box.x1 / s, y0: pic.box.y0 / s, y1: pic.box.y1 / s };
   const middle = (b.x0 + b.x1) / 2;
   const gap = 1.6;
-  const all = pic.notes.map((n) => ({ text: wrapText(n.text + (n.engineer ? " *" : ""), TEXT, WORDS), tip: { x: n.tip.x / s, y: n.tip.y / s }, left: false, y: 0, engineer: !!n.engineer }));
+  const all = pic.notes.map((n) => ({ text: wrapText(n.text + (n.engineer ? " *" : ""), TEXT, WORDS), tip: { x: n.tip.x / s, y: n.tip.y / s }, left: false, y: 0, engineer: !!n.engineer, inside: !!n.inside }));
   const tall = (n: { text: string[] }) => n.text.length * LINE_HEIGHT * TEXT;
   // The left half of the words goes left, so that both columns are about as long.
   const total = all.reduce((sum, n) => sum + tall(n) + gap, 0);
   let sum = 0;
   for (const n of [...all].sort((m, n) => m.tip.x - n.tip.x || m.tip.y - n.tip.y)) {
-    n.left = sum + tall(n) / 2 < total / 2 && n.tip.x < middle + 0.15 * (b.x1 - b.x0);
+    n.left = !n.inside && sum + tall(n) / 2 < total / 2 && n.tip.x < middle + 0.15 * (b.x1 - b.x0);
     sum += tall(n) + gap;
   }
   let [low, high] = [b.y0, b.y1];
@@ -106,7 +109,7 @@ export function detailShapes(doc: Doc, p: PanelDetails, T: Transform2D, look: De
   const base = () => ({ id: look.newId(), layerId: look.layerId, groups: look.groups, ...(look.tags?.length ? { tags: look.tags } : {}) });
   const cells = p.details.map((kind) => place(drawDetail(p, kind, doc.units), p.scale));
   const columns = Math.min(p.columns, cells.length);
-  const wide = Math.max(...cells.map((c) => c.size[0] + (c.pic.dims.some((d) => d.off === "left") ? 2 * DIM : 0)));
+  const wide = Math.max(...cells.map((c) => c.size[0]));
   const rows: Placed[][] = [];
   cells.forEach((c, i) => (i % columns ? rows.at(-1)! : rows[rows.push([]) - 1]).push(c));
   const foot = (c: Placed) => c.low - (c.pic.dims.some((d) => d.off === "bottom") ? DIM + 3 : 0);
@@ -120,7 +123,7 @@ export function detailShapes(doc: Doc, p: PanelDetails, T: Transform2D, look: De
   const text = (x: number, y: number, words: string, height: number, o: { align?: TextEntity["align"]; bold?: boolean; color?: string; tip?: Vec2 } = {}): TextEntity => ({
     ...base(), kind: "text", position: at(x, y), text: words, height, rotation: 0, align: o.align ?? "left",
     ...(o.tip ? { callout: { points: [o.tip] } } : {}),
-    ...(o.bold || o.color ? { style: { ...(o.bold ? { bold: true as const } : {}), ...(o.color ? { color: o.color } : {}) } } : {}),
+    ...(o.bold || o.color || o.tip ? { style: { ...(o.tip ? { penWeight: 0.18, endingSize: 2.2 } : {}), ...(o.bold ? { bold: true as const } : {}), ...(o.color ? { color: o.color } : {}) } } : {}),
   });
   const out: Entity[] = [line([at(0, 0), at(W, 0), at(W, H), at(0, H)], { penWeight: 0.35 }, true)];
   let top = H;
@@ -145,13 +148,12 @@ export function detailShapes(doc: Doc, p: PanelDetails, T: Transform2D, look: De
       }
       for (const d of dims) {
         const [a, b] = [on(d.a), on(d.b)];
-        const linePoint = d.off === "left" ? { x: Math.min(a.x, b.x) - DIM * k, y: (a.y + b.y) / 2 } : { x: (a.x + b.x) / 2, y: d.off === "top" ? Math.max(a.y, b.y) + DIM * k : Math.min(a.y, b.y) - DIM * k };
+        const linePoint = { x: (a.x + b.x) / 2, y: d.off === "top" ? Math.max(a.y, b.y) + DIM * k : Math.min(a.y, b.y) - DIM * k };
         const real = dist(d.a, d.b);
         out.push({ ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, real, textOverride: sizeText(real, doc.units) } as DimensionEntity);
       }
-      const dimLeft = dims.some((d) => d.off === "left") ? DIM : 0;
       for (const n of c.notes) {
-        const nx = n.left ? x + box.x0 / p.scale - AWAY - dimLeft : x + box.x1 / p.scale + AWAY;
+        const nx = n.left ? x + box.x0 / p.scale - AWAY : x + box.x1 / p.scale + AWAY;
         out.push(text(nx, y + n.y, n.text.join("\n"), TEXT, { align: n.left ? "right" : "left", tip: at(x + n.tip.x, y + n.tip.y), ...(n.engineer ? { color: ENGINEER } : {}) }));
       }
       const [tx, ty] = [left + PAD + BUBBLE, bottom + PAD + BUBBLE];
@@ -196,34 +198,136 @@ export function detailsOf(doc: CadDocument, e: Entity | undefined): FoundDetails
   const { k, shapes, ...spec } = carrier.panelDetails!;
   if (carriers.length > 1 || members.length !== shapes || carrier.points.length !== 4) return "changed";
   const [o, r] = carrier.points;
-  // Drawn again as it was, and laid over what is there.
-  const flat = detailShapes(doc, spec, { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, { newId: () => "x", layerId: "x", k, groups: ["x"] });
-  const width = (flat[0] as PolylineEntity).points[1].x;
-  const [c, s] = [(r.x - o.x) / width, (r.y - o.y) / width];
-  if (Math.abs(Math.hypot(c, s) - 1) > 1e-6) return "changed";
-  const place: Transform2D = { a: c, b: s, c: -s, d: c, e: o.x, f: o.y };
-  const near = (a: Vec2, b: Vec2) => dist(apply(place, a), b) <= 1e-6 * width + 1e-3;
-  const [was, now] = [flat, members].map((list) => list.filter((x): x is PolylineEntity => x.kind === "polyline"));
-  if (was.length !== now.length || was.some((x, i) => x.points.length !== now[i].points.length || x.points.some((q, j) => !near(q, now[i].points[j])))) return "changed";
-  return { carrier, members, spec, place };
+  const now = members.filter((x): x is PolylineEntity => x.kind === "polyline");
+  // Drawn again as it was, and laid over what is there. The words, and with them the size, follow the units it had then.
+  for (const units of new Set<UnitSystem>([doc.units, "architectural", "mm"])) {
+    const was = detailShapes({ units }, spec, { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, { newId: () => "x", layerId: "x", k, groups: ["x"] }).filter((x): x is PolylineEntity => x.kind === "polyline");
+    const width = was[0].points[1].x;
+    const [c, s] = [(r.x - o.x) / width, (r.y - o.y) / width];
+    if (Math.abs(Math.hypot(c, s) - 1) > 1e-6 || was.length !== now.length) continue;
+    const place: Transform2D = { a: c, b: s, c: -s, d: c, e: o.x, f: o.y };
+    const near = (a: Vec2, b: Vec2) => dist(apply(place, a), b) <= 1e-6 * width + 1e-3;
+    if (was.every((x, i) => x.points.length === now[i].points.length && x.points.every((q, j) => near(q, now[i].points[j])))) return { carrier, members, spec, place };
+  }
+  return "changed";
 }
 
-export function newDetails(doc: Doc, p: PanelDetails, at: Vec2, look: DetailsLook): Entity[] {
-  return detailShapes(doc, p, { a: 1, b: 0, c: 0, d: 1, e: at.x, f: at.y }, look);
-}
 
-/** Draws a changed set where the old one stands. Its upper left corner stays. */
-export function redrawDetails(doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id): { patch: Patch; shapes: Entity[] } {
-  const look = { newId, layerId: v.carrier.layerId, k: doc.layers.find((l) => l.id === v.carrier.layerId)?.scale || 1, groups: v.carrier.groups!, tags: v.carrier.tags };
-  const tall = (list: Entity[]) => dist((list[0] as PolylineEntity).points[0], (list[0] as PolylineEntity).points[3]);
-  const trial = detailShapes(doc, p, v.place, look);
-  const corner = apply(v.place, { x: 0, y: tall([v.carrier]) - tall(trial) });
+const sizeOf = (list: Entity[]): [number, number] => {
+  const [a, b, , d] = (list[0] as PolylineEntity).points;
+  return [dist(a, b), dist(a, d)];
+};
+const middleOf = (list: Entity[]): Vec2 => {
+  const [a, , c] = (list[0] as PolylineEntity).points;
+  return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
+};
+
+/** Paper mm around the window of a details sheet; below it stands the title block. */
+const EDGE = 10;
+const BELOW = 36;
+
+/** The smallest usual paper, and the details side by side on it, for a set on a sheet of its own. */
+function ownSheet(doc: CadDocument, sizes: { columns: number; w: number; h: number }[]): { columns: number; w: number; h: number; paper: { w: number; h: number } } {
+  const base = { paperId: isImperial(doc.units) ? "letter" : "a4", landscape: true, pagesX: 1, pagesY: 1 };
+  const papers = larger(base, isImperial(doc.units)).map(paperMm);
+  for (const paper of papers) {
+    const hit = sizes.find((s) => s.w + 2 * EDGE <= paper.w && s.h + EDGE + BELOW <= paper.h);
+    if (hit) return { ...hit, paper };
+  }
+  return { ...sizes[0], paper: { w: Math.max(papers.at(-1)!.w, sizes[0].w + 2 * EDGE), h: Math.max(papers.at(-1)!.h, sizes[0].h + EDGE + BELOW) } };
+}
+const windowOn = (paper: { w: number; h: number }, w: number, h: number) => ({ x: (paper.w - w) / 2, y: Math.max(BELOW, (paper.h - EDGE + BELOW - h) / 2), w, h });
+
+/** The set drawn again where it stands, and the sheets that show it. Its upper left corner stays. */
+export function detailsAgain(doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } {
+  const k = doc.layers.find((l) => l.id === v.carrier.layerId)?.scale || 1;
+  const look = { newId, layerId: v.carrier.layerId, k, groups: v.carrier.groups!, tags: v.carrier.tags };
+  const corner = apply(v.place, { x: 0, y: sizeOf([v.carrier])[1] - sizeOf(detailShapes(doc, p, v.place, look))[1] });
   const shapes = detailShapes(doc, p, { ...v.place, e: corner.x, f: corner.y }, look);
+  // A window that showed just this set goes on showing all of it.
+  const was = middleOf([v.carrier]);
+  const now = middleOf(shapes);
+  const [w, h] = sizeOf(shapes).map((n) => n / k + 2);
+  let changed = false;
+  const layouts = doc.layouts?.map((l) => {
+    const [vp] = l.viewports;
+    if (l.viewports.length !== 1 || !l.paper || vp.locked || dist({ x: vp.cx, y: vp.cy }, was) > 1e-3 * k) return l;
+    changed = true;
+    const { paper } = ownSheet(doc, [{ columns: 1, w, h }]);
+    return { ...l, paper, viewports: [{ ...vp, ...windowOn(paper, w, h), cx: now.x, cy: now.y, scale: k }] };
+  });
+  return { shapes, ...(changed ? { layouts } : {}) };
+}
+
+/** Draws a changed set where the old one stands, as one step. */
+export function redrawDetails(doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id): { patch: Patch; shapes: Entity[] } {
+  const { shapes, layouts } = detailsAgain(doc, v, p, newId);
   const ids = new Set(v.members.map((e) => e.id));
   const start = doc.entities.findIndex((e) => ids.has(e.id));
   const ops: Op[] = doc.entities.flatMap((entity, index): Op[] => (ids.has(entity.id) ? [{ op: "remove", entity, index }] : [])).reverse();
   ops.push(...shapes.map((entity, i): Op => ({ op: "add", entity, index: start + i })));
+  if (layouts) ops.push({ op: "docProps", before: { layouts: doc.layouts }, after: { layouts } });
   return { patch: { label: "Change Panel Details", ops }, shapes };
+}
+
+export interface PlacedDetails {
+  patch: Patch;
+  shapes: Entity[];
+  /** What was done to the paper, in words. */
+  sheet?: string;
+}
+
+/**
+ * A new set, as one step after `before`. Without `at` it goes on the sheet when there is room; an empty drawing's
+ * paper may grow for it. Otherwise it stands beside the sheet and gets a sheet of its own. `columns`: it was asked for.
+ */
+export function placeDetails(doc: CadDocument, ctx: PrimContext | undefined, p: PanelDetails, at: Vec2 | null, look: DetailsLook, columns: boolean, before: Op[] = []): PlacedDetails {
+  const counts = columns ? [p.columns] : [4, 3, 2, 1].filter((n) => n <= Math.max(1, p.details.length));
+  const zero = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  const draw = (n: number, k: number, to: Vec2 = { x: 0, y: 0 }) => detailShapes(doc, { ...p, columns: n }, { ...zero, e: to.x, f: to.y }, { ...look, k });
+  const start = doc.entities.length + before.reduce((n, o) => n + (o.op === "add" ? 1 : o.op === "remove" ? -1 : 0), 0);
+  const step = (shapes: Entity[], ops: Op[] = [], sheet?: string): PlacedDetails => ({ shapes, patch: { label: "Panel Details", ops: [...before, ...ops, ...shapes.map((entity, i): Op => ({ op: "add", entity, index: start + i }))] }, ...(sheet ? { sheet } : {}) });
+  if (at) return step(draw(counts[0], look.k, at));
+  const taken = takenBy(doc.entities, ctx);
+  if (look.layerId === doc.activeLayerId) {
+    // The set is as large on paper at every scale, so only the paper can help.
+    const fit = fitOnSheet(doc, look.k, isImperial(doc.units), taken, !taken.length && !doc.layouts?.length, (k) =>
+      counts.map((n) => {
+        const [w, h] = sizeOf(draw(n, k));
+        return { made: n, boxes: [{ minX: 0, minY: 0, maxX: w, maxY: h }] };
+      }),
+    );
+    if (fit) return step(draw(fit.made, fit.k, fit.at), sheetOps(doc, look.layerId, fit), sheetWords(doc, look.layerId, fit));
+  }
+  const own = ownSheet(doc, counts.map((n) => {
+    const [w, h] = sizeOf(draw(n, look.k));
+    return { columns: n, w: w / look.k + 2, h: h / look.k + 2 };
+  }));
+  const page = sheetBounds(doc);
+  const shapes = draw(own.columns, look.k, { x: Math.max(page.maxX, ...taken.map((b) => b.maxX)) + 20 * look.k, y: page.minY });
+  const c = middleOf(shapes);
+  const have = doc.layouts ?? [];
+  let name = "Panel Details";
+  for (let n = 2; have.some((l) => l.name === name); n++) name = `Panel Details ${n}`;
+  const layout: Layout = { id: look.newId(), name, paper: own.paper, viewports: [{ id: look.newId(), ...windowOn(own.paper, own.w, own.h), cx: c.x, cy: c.y, scale: look.k }] };
+  return step(shapes, [{ op: "docProps", before: { layouts: doc.layouts }, after: { layouts: [...have, layout] } }], `The details have a sheet of their own: the "${name}" tab.`);
+}
+
+/** The settings of a set that belongs to this layout; `old` is what it had. Null for panels that have no details. */
+export function detailsOfLayout(layout: PanelLayout, id: Id, units: UnitSystem, old?: PanelDetails): PanelDetails | null {
+  if (layout.system !== "composite" && layout.system !== "phenolic") return null;
+  const base = detailDefaults(layout.system, units);
+  const { system, joint: _j, returns: _r, panel, name: _n, color: _c, ...rest } = old ?? base;
+  const raw = { ...rest, ...(system === layout.system ? { panel } : {}), system: layout.system, joint: layout.joint, ...(layout.returns ? { returns: layout.returns } : {}), ...(layout.name ? { name: layout.name } : {}), ...(layout.color ? { color: layout.color } : {}), layout: id };
+  if (!old) raw.details = detailsOn(layout, units);
+  return readDetails(raw, base);
+}
+
+/** The details this wall has a place for. */
+function detailsOn(layout: PanelLayout, units: UnitSystem): DetailKind[] {
+  const { rows, columns } = layoutPanels(layout, units);
+  const none = !layout.openings.length;
+  return DETAIL_KINDS.filter((k) => !((k === "joint-across" && rows.length < 2) || (k === "joint-up" && columns.length < 2) || (["head", "jamb"].includes(k) && none) || (k === "sill" && !layout.openings.some((o) => o.y > 1))));
 }
 
 /** The sets that belong to a panel layout. Ones changed by hand are left out. */
@@ -245,4 +349,3 @@ export function selectedDetails(doc: CadDocument, selection: ReadonlySet<Id>): F
   if (v === "changed") return DETAILS_CHANGED;
   return v && v.members.some((e) => !canSelect(doc, e)) ? "Part of these panel details is locked, or on a hidden or locked layer. Unlock it first." : v;
 }
-export type { DetailKind };
