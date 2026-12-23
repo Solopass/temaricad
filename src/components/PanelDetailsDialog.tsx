@@ -57,9 +57,9 @@ export function PanelDetailsDialog({ found, layout, onClose }: { found: FoundDet
     const { doc, index, commit, setSelection } = useDocumentStore.getState();
     try {
       if (found) {
-        const { patch, shapes } = redrawDetails(doc, found, read.p, newId);
-        commit(patch);
-        setSelection(shapes.map((e) => e.id));
+        commit(redrawDetails(doc, found, read.p, newId).patch);
+        // The handles of so many small parts would hide the picture.
+        setSelection([]);
         return onClose();
       }
       const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
@@ -67,7 +67,7 @@ export function PanelDetailsDialog({ found, layout, onClose }: { found: FoundDet
       const before = layout && marks ? redrawPanels(doc, layout, { ...layout.layout, marks: read.p.details.map(detailLetter).join("") }, newId).patch.ops : [];
       const made = placeDetails(doc, index.ctx, read.p, null, { newId, layerId: layer.id, k: layer.scale || 1, groups: [newId("g")] }, columns, before);
       commit(made.patch);
-      setSelection(made.shapes.map((e) => e.id));
+      setSelection([]);
       if (made.sheet) postNotice(made.sheet);
       host().emit("fit");
       onClose();
@@ -97,7 +97,7 @@ export function PanelDetailsDialog({ found, layout, onClose }: { found: FoundDet
     </label>
   );
   const composite = spec.system === "composite";
-  const problem = read.problem ?? (spec.details.length ? undefined : "Choose at least one detail.");
+  const problem = spec.details.length ? read.problem : "Choose at least one detail.";
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-10" onPointerDown={onClose}>

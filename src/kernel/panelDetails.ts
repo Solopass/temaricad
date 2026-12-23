@@ -113,7 +113,7 @@ export function readDetails(raw: unknown, base: PanelDetails, len: (v: unknown, 
   if (p.system === "phenolic") p.returns = [];
   else {
     if (r.returns !== undefined) p.returns = Array.isArray(r.returns) && r.returns.length <= 2 ? r.returns.map((v, i) => len(v, `returns[${i}]`)) : fail('"returns" must be a list of one or two depths.');
-    if (!p.returns.length || p.returns.some((v) => !(v >= 15 && v <= 100))) fail('Composite details need folded edges ("returns") of 15 to 100 mm.');
+    if (!p.returns.length || p.returns.some((v, i) => !(v >= (i ? 10 : 15) && v <= 100))) fail('Composite details need folded edges ("returns") of 15 to 100 mm, and a second fold of at least 10 mm.');
   }
   const color = r.color === undefined ? base.color : r.color;
   if (color !== undefined) p.color = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : fail('"color" must be #rrggbb.');
@@ -288,13 +288,13 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     screw(wall - 3, frame + 25, bracket + 35);
   };
   /** The same rail in a level cut: flange from s0 to s1, web at s, bracket on side g of the web. */
-  const railAlong = (s0: number, s1: number, s: number, g: 1 | -1) => {
+  const railAlong = (s0: number, s1: number, s: number, g: 1 | -1, off = 32) => {
     const web = Math.min(front + Math.max(12, 0.3 * (wall - front)), wall - 4);
     bar("metal", t, t + GIRT, s0, s1);
     bar("metal", t + GIRT, web, s, s + g * GIRT);
     const b = s + g * GIRT;
     poly("metal", [[(t + web) / 2, b], [(t + web) / 2, b + g * 3], [wall - 3, b + g * 3], [wall - 3, b + g * 50], [wall, b + g * 50], [wall, b]]);
-    screw(wall - 3, frame + 25, b + g * 32);
+    screw(wall - 3, frame + 25, b + g * off);
   };
   const rivet = (s: number) => {
     poly("fastener", [[0, s - 8], [-2, s - 5], [-2, s + 5], [0, s + 8]]);
@@ -346,7 +346,8 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
   const H = HALF;
   if (kind === "joint-across" || kind === "joint-up") {
     behind(-H, H);
-    if (plan) stud(-21);
+    // The bracket of a rail is screwed to a stud; a girt crosses them.
+    if (plan) stud(composite ? -21 : 14);
     else framingBehind(-H, H);
     if (composite) {
       if (plan) girtAlong(-H, H);
@@ -387,7 +388,7 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
     if (plan && j / p.scale > 7) measure([0, -j / 2], [0, j / 2], "bottom");
     if (p.insulation && !plan) measure([front, H], [wall, H], "top");
     note(t / 2, plan ? -72 : 62, W.panel);
-    if (plan) wallNotes(88, { framing: 8 });
+    if (plan) wallNotes(88, { framing: composite ? 8 : 24 });
     else wallNotes(80, { insulation: 88 });
     ends([-H, H]);
   }
@@ -553,7 +554,7 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       note(front + 6, j / 2, W.screw, true);
       note((front + wall) / 2, 5, "GIRT CLOSES THE EDGE OF THE OPENING", true);
     } else {
-      railAlong(4, 64, 4, 1);
+      railAlong(4, 64, 4, 1, 20);
       edge(j, 1);
       rivet(j + RIVET_IN);
       note(-1, j + RIVET_IN, W.rivet, true);

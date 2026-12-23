@@ -234,6 +234,18 @@ test("add_callouts and add_view_dimensions point at the layers of a wall by name
   await expect(run("add_callouts", { callouts: [{ text: "x", view: "M1", part: "brick" }] })).rejects.toThrow(/metal panels, insulation/);
 });
 
+test("draw_panel_details and edit_panel_details: the close-ups of a layout, by its name", async () => {
+  await run("draw_panels", { name: "north", width: 5000, height: 4000, panelWidth: 1200, panelHeight: 2000, title: "North wall" });
+  const r = await run("draw_panel_details", { panels: "north" });
+  expect(r.details.map((d: any) => d.letter)).toEqual(["A", "B", "C", "D", "E"]);
+  expect(r).toMatchObject({ name: "panel-details-1", sheet: expect.stringContaining("Panel Details") });
+  await expect(run("draw_panel_details", { panels: "north" })).rejects.toThrow(/details already/);
+  expect((await run("edit_panel_details", { name: r.name, insulation: 80, details: ["base", "top"] })).details).toHaveLength(2);
+  expect(await run("edit_panel_details", { name: r.name })).toMatchObject({ insulation: 80, system: "composite", title: "North wall", details: [{ kind: "base" }, { kind: "top" }] });
+  await expect(run("draw_panel_details", { panels: "south" })).rejects.toThrow(/no panel layout called/);
+  await expect(run("edit_panel_details", { name: "north" })).rejects.toThrow(/no panel details called/);
+});
+
 test("draw_panels and edit_panels: the app does the arithmetic and makes the table", async () => {
   store().load({ ...newDocument(), units: "mm" });
   const r = await run("draw_panels", { name: "north", at: p(0, 0), width: 5000, height: 2400, panelWidth: 1200, panelHeight: 2400, joint: 10, system: "plain", around: "notch", across: "left", up: "bottom", numbers: "same", openings: [{ x: 1300, y: 800, width: 600, height: 600, name: "W1" }] });
