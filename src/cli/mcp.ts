@@ -60,6 +60,30 @@ export function normalizeCommand(n: string): string {
 }
 
 type Json = Record<string, unknown>;
+type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/png" };
+
+/** The answer as MCP content. A PNG becomes a picture the model can look at, instead of a long base64 text. */
+export function toContent(text: string): Content[] {
+  const images: Content[] = [];
+  const lift = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(lift);
+    if (!v || typeof v !== "object") return v;
+    const o = v as Json;
+    if (o.format === "png" && typeof o.base64 === "string") {
+      images.push({ type: "image", data: o.base64, mimeType: "image/png" });
+      const { base64: _b, ...rest } = o;
+      return { ...rest, picture: `image ${images.length}` };
+    }
+    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, lift(x)]));
+  };
+  if (!text.includes('"base64"')) return [{ type: "text", text }];
+  try {
+    const out = JSON.stringify(lift(JSON.parse(text)));
+    return images.length ? [{ type: "text", text: out }, ...images] : [{ type: "text", text }];
+  } catch {
+    return [{ type: "text", text }];
+  }
+}
 const ok = (id: unknown, result: unknown) => ({ jsonrpc: "2.0", id, result });
 const err = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
 
@@ -77,7 +101,9 @@ export async function handleMessage(msg: Json, target: McpTarget): Promise<Json 
         protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
         capabilities: { tools: {} },
         serverInfo: { name: "tcad", version: "0.1.0" },
-        instructions: "Draw and edit TemariCad drawings. Lengths are millimetres unless written with units (12'-6\"). Angles are degrees. Every command returns a JSON envelope with ok, data, changed and error.",
+        instructions: "Draw and edit TemariCad drawings. Lengths are millimetres unless written with units (12'-6\"). Angles are degrees. Every command returns a JSON envelope with ok, data, changed and error. " +
+          "Put many steps in one batch, and give things your own id so later steps can use it. Let the program do the arithmetic: arrange lines things up and spaces them, mirror makes the other half, draw_solids makes a 3D-looking view of furniture or parts from boxes, cylinders and outlines. " +
+          "When you have drawn something, look at it with export_png, which returns a picture, and run check, which lists what looks wrong in words.",
       });
     }
     case "ping":
@@ -104,7 +130,7 @@ export async function handleMessage(msg: Json, target: McpTarget): Promise<Json 
         if (!cmd) return err(id, -32602, `Unknown tool "${name}".`);
         r = await target.call(cmd.name, args);
       }
-      return ok(id, { content: [{ type: "text", text: r.text }], isError: !r.ok });
+      return ok(id, { content: toContent(r.text), isError: !r.ok });
     }
     default:
       return err(id, -32601, `Method not found: ${method}`);

@@ -14,6 +14,7 @@ import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocument
 import type { Patch } from "../state/ops";
 import { type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, sizeWarnings, store, viewportInfo } from "./common";
 import { execute } from "../api/commands";
+import { checkDrawing } from "../api/commands/check";
 import { storeSession } from "../state/storeSession";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
@@ -122,6 +123,15 @@ function handOver(what: PendingFile["what"], path: string, a: Args): string {
   pending.set(token, { what, path: norm(path), own, loads: store().loadSeq, top: store().undoStack.at(-1) ?? null, wasOpen: isOpenFile(path, a) });
   if (pending.size > 20) pending.delete(pending.keys().next().value!);
   return token;
+}
+
+/** The check of the drawing in words: a local model often can't see the picture. */
+function whatLooksWrong() {
+  const { problems, skipped } = checkDrawing(storeSession);
+  if (skipped) return { problems: skipped };
+  if (!problems.length) return { problems: "none found (overlapping text, hidden or doubled objects, near misses, uneven spacing)" };
+  const shown = problems.slice(0, 12).map((p) => p.message);
+  return { problems: problems.length > shown.length ? [...shown, `... and ${problems.length - shown.length} more`] : shown };
 }
 
 export const FILE_HANDLERS: Record<string, Handler> = {
@@ -269,6 +279,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       shows: b ? { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } : "empty drawing (the sheet)",
       entities: store().doc.entities.length,
       ...sizeWarnings(),
+      ...whatLooksWrong(),
       __image: { base64: toBase64(r.png), mimeType: "image/png" },
     };
   },

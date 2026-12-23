@@ -4,7 +4,7 @@
 import type { DimRef, DimensionEntity, DraftingStandard, Entity, Id, UnitSystem, WallEntity } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
-import { rotateAbout, scaleAbout } from "../kernel/edit";
+import { mirrorAcross, rotateAbout, scaleAbout } from "../kernel/edit";
 import { type EditResult, type TrimMode, chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt } from "../kernel/booleanOps";
 import { booleanPolygons, entityAreaAndPerimeter, entityToRings, groupLoops, ringArea, type BooleanOp } from "../kernel/regionOps";
 import { entityBBox, flattenPrim, primsOf } from "../kernel/prims";
@@ -33,6 +33,7 @@ import {
   idsArg,
   inRange,
   layerScaleOf,
+  nameTag,
   numArg,
   obj,
   onlyKeys,
@@ -84,14 +85,16 @@ function commitEdit(what: string, r: EditResult | null, why: string): { added: I
   return { added: r.add.map((e) => e.id), changed: r.replace.map((e) => e.id), removed: r.remove };
 }
 
-/** Similarity transform: scale, then rotate, then move, about a point. */
-function buildTransform(a: Args, about: Vec2): Transform2D | null {
+/** Similarity transform: mirror, then scale, then rotate, then move, about a point. Null when nothing is asked. */
+export function buildTransform(a: Args, about: Vec2): Transform2D | null {
   const dx = numArg(a, "dx");
   const dy = numArg(a, "dy");
   const ang = numArg(a, "angleDeg");
   const k = a.scale === undefined ? 1 : numArg(a, "scale", { pos: true });
-  if (!dx && !dy && !ang && k === 1) return null;
-  let T: Transform2D = scaleAbout(about, k);
+  const flips = [a.mirrorX === undefined ? null : mirrorAcross({ x: numArg(a, "mirrorX"), y: 0 }, Math.PI / 2), a.mirrorY === undefined ? null : mirrorAcross({ x: 0, y: numArg(a, "mirrorY") }, 0)].filter((f) => f !== null);
+  if (!dx && !dy && !ang && k === 1 && !flips.length) return null;
+  let T: Transform2D = flips.reduce((t, f) => multiply(f, t), scaleAbout(about, 1));
+  T = multiply(scaleAbout(about, k), T);
   if (ang) T = multiply(rotateAbout(about, ang * DEG), T);
   if (dx || dy) T = multiply(translation(dx, dy), T);
   return T;
@@ -223,7 +226,7 @@ function cutAway(shape: Rings, cutter: Rings, first: Rings, name: string): Rings
 
 export const CAD_HANDLERS: Record<string, Handler> = {
   copy_entities(a) {
-    onlyKeys(a, ["ids", "dx", "dy", "angleDeg", "scale", "about", "count"], "copy_entities");
+    onlyKeys(a, ["ids", "name", "mirrorX", "mirrorY", "dx", "dy", "angleDeg", "scale", "about", "count"], "copy_entities");
     const { doc } = store();
     guardEditable(doc);
     const src = editable(doc, idsArg(a));
@@ -232,11 +235,13 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     if (count < 1 || count > 200) fail("'count' must be 1 to 200");
     if (src.length * count > 5000) fail("That would make more than 5000 objects");
     const T = buildTransform(a, pointArg(a, "about", false) ?? centreOf(src));
-    if (!T) fail("Give dx/dy, angleDeg or scale for the copy (a copy in place is never useful)");
+    if (!T) fail("Give dx/dy, angleDeg, scale, mirrorX or mirrorY for the copy (a copy in place is never useful)");
+    if (count > 1 && (a.mirrorX !== undefined || a.mirrorY !== undefined)) fail("A mirrored copy is made once: leave out count");
+    const named = nameTag(a);
     const all: Entity[] = [];
     let Tk = T!;
     for (let k = 1; k <= count; k++) {
-      all.push(...copyEntities(src, Tk));
+      all.push(...copyEntities(src, Tk).map((e): Entity => ({ ...e, ...named })));
       Tk = multiply(T!, Tk);
     }
     store().commit(addPatch(doc, label(count > 1 ? "array" : "copy"), inRange(all)));
@@ -354,7 +359,8 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     const base = doc.entities.length - ordered.length;
     const added: Id[] = [];
     // Like the Arrange menu and `tcad boolean`: keep the first shape's groups and every shape's tags.
-    const tags = [...new Set(src.flatMap((e) => e.tags ?? []))];
+    // Not those of a shape that is cut away: its name would then stand for the whole result.
+    const tags = [...new Set((op === "subtract" ? src.slice(0, 1) : src).flatMap((e) => e.tags ?? []))];
     const keep = { ...(src[0].groups?.length ? { groups: src[0].groups } : {}), ...(tags.length ? { tags } : {}) };
     let holeCount = 0;
     groupLoops(acc).forEach(({ outer, holes }, k) => {
@@ -384,18 +390,18 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     const layer = activeLayerOk();
     const s = useToolStore.getState().settings;
     const walls = eachItem(a, "walls", 200, (w) => {
-      onlyKeys(w, ["a", "b", "thickness", "justify", "color", "fill"], "wall");
+      onlyKeys(w, ["a", "b", "name", "thickness", "justify", "color", "fill"], "wall");
       const pa = pointArg(w, "a")!;
       const pb = pointArg(w, "b")!;
       if (dist(pa, pb) < 1e-6) fail("a and b are the same point");
       const justify = (w.justify ?? s.wallJustify ?? "center") as WallEntity["justify"];
       if (!["center", "left", "right"].includes(justify)) fail("'justify' must be center, left or right");
       const shape = { kind: "wall" as const, a: pa, b: pb, thickness: w.thickness === undefined ? s.wallThickness : numArg(w, "thickness", { pos: true }), justify };
-      const e: Entity = { id: newId(), layerId: layer.id, ...shape, style: newStyle(s, shape) };
+      const e: Entity = { id: newId(), layerId: layer.id, ...shape, style: newStyle(s, shape), ...nameTag(w) };
       return withStyle(e, styleArgs(w), []) as WallEntity;
     });
     store().commit(addPatch(doc, label(walls.length === 1 ? "wall" : `${walls.length} walls`), walls));
-    return { added: walls.map((w) => ({ id: w.id, a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness) };
+    return { added: walls.map((w) => ({ id: w.id, ...(w.tags ? { name: w.tags[0] } : {}), a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness) };
   },
 
   insert_symbols(a) {

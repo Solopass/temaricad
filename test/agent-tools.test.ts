@@ -39,7 +39,7 @@ describe("add_shapes schema", () => {
   test("one branch per kind, kind first, required fields before optional ones", () => {
     const add = AGENT_TOOLS.find((t) => t.name === "add_shapes")!;
     const branches = (add.inputSchema as any).properties.shapes.items.anyOf as any[];
-    expect(branches.map((b) => b.properties.kind.const)).toEqual(["line", "polyline", "rect", "circle", "arc", "ellipse", "polygon", "text"]);
+    expect(branches.map((b) => b.properties.kind.const)).toEqual(["line", "polyline", "path", "curve", "rect", "rect", "circle", "arc", "ellipse", "polygon", "text"]);
     for (const b of branches) {
       const keys = Object.keys(b.properties);
       expect(keys.slice(0, b.required.length)).toEqual(b.required);

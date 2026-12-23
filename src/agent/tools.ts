@@ -3,8 +3,7 @@
 // Every change is one commit labelled "Agent: <tool>", so it is one undo step.
 import { serializeDocument } from "../io/nativeJson";
 import type { Entity, Layer } from "../kernel/types";
-import { type Transform2D, multiply, translation } from "../kernel/transform";
-import { rotateAbout, scaleAbout, transformEntity } from "../kernel/edit";
+import { transformEntity } from "../kernel/edit";
 import { entityBBox } from "../kernel/prims";
 import { addPatch, removePatch, replacePatch } from "../state/ops";
 import { editingSymbol } from "../state/symbolEditOps";
@@ -13,7 +12,7 @@ import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import type { Shape } from "../tools/defs";
 import { newStyle } from "../tools/runtime";
-import { AGENT_LABEL, AGENT_TOOLS, READ_ONLY_TOOLS } from "./toolDefs";
+import { AGENT_LABEL, AGENT_TOOLS, ENTITY_KINDS, READ_ONLY_TOOLS } from "./toolDefs";
 import {
   type AgentHost,
   type Args,
@@ -36,11 +35,10 @@ import {
   round,
   store,
   summarize,
-  DEG,
   sizeWarnings,
   styleArgs,
-  withStyle, ownObjects, sheetInfo, viewportInfo } from "./common";
-import { CAD_HANDLERS } from "./cadTools";
+  nameTag, withIds, withStyle, ownObjects, sheetInfo, viewportInfo } from "./common";
+import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS } from "./commands";
 import { FILE_HANDLERS, toBase64 } from "./fileTools";
 
@@ -79,6 +77,7 @@ const handlers: Record<string, Handler> = {
     const { doc, index } = store();
     const limit = Math.min(200, Math.max(1, Math.floor(numArg(a, "limit", { def: 50 }))));
     let ents = doc.entities.filter((e) => !e.bufferOf);
+    if (a.kind !== undefined && !ENTITY_KINDS.includes(a.kind as string)) fail(`There is no kind ${JSON.stringify(a.kind)}. The kinds are ${ENTITY_KINDS.join(", ")}. Doors and windows are part of a wall: list kind wall and look at its openings.`);
     if (a.kind !== undefined) ents = ents.filter((e) => e.kind === a.kind);
     if (a.layer !== undefined) {
       const l = typeof a.layer === "string" ? findLayer(doc, a.layer) : undefined;
@@ -113,36 +112,29 @@ const handlers: Record<string, Handler> = {
     const settings = useToolStore.getState().settings;
     const skipped: string[] = [];
     const entities = shapes.map((s, i) => {
-      const e = { ...s, id: newId(), layerId: layer.id, style: newStyle(settings, s as unknown as Shape) } as Entity;
+      const e = { ...s, id: newId(), layerId: layer.id, style: newStyle(settings, s as unknown as Shape), ...nameTag((a.shapes as Args[])[i]) } as Entity;
       return withStyle(e, styleArgs((a.shapes as Args[])[i]), skipped);
     });
     store().commit(addPatch(doc, `${AGENT_LABEL}add ${entities.length === 1 ? entities[0].kind : entities.length + " shapes"}`, entities));
     return {
-      added: entities.map((e) => ({ id: e.id, kind: e.kind })),
+      added: entities.map((e, i) => ({ id: e.id, kind: String((a.shapes as Args[])[i].kind), ...(e.tags ? { name: e.tags[0] } : {}) })),
       ...(skipped.length ? { fillSkippedOpenShapes: skipped } : {}),
       ...(entities.some((e) => e.kind === "text") ? sizeWarnings() : {}),
     };
   },
 
   move_rotate_scale(a) {
-    onlyKeys(a, ["ids", "dx", "dy", "angleDeg", "scale", "about"], "move_rotate_scale");
+    onlyKeys(a, ["ids", "mirrorX", "mirrorY", "dx", "dy", "angleDeg", "scale", "about"], "move_rotate_scale");
     const { doc } = store();
     guardEditable(doc);
     const ents = editable(doc, idsArg(a));
     if (!ents.length) fail("'ids' is empty");
-    const dx = numArg(a, "dx");
-    const dy = numArg(a, "dy");
-    const ang = numArg(a, "angleDeg");
-    const k = a.scale === undefined ? 1 : numArg(a, "scale", { pos: true });
-    if (!dx && !dy && !ang && k === 1) fail("Nothing to do: give dx/dy, angleDeg or scale");
     let about = pointArg(a, "about", false);
     if (!about) {
       const b = bboxOf(ents);
       about = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: 0, y: 0 };
     }
-    let T: Transform2D = scaleAbout(about, k);
-    if (ang) T = multiply(rotateAbout(about, ang * DEG), T);
-    if (dx || dy) T = multiply(translation(dx, dy), T);
+    const T = buildTransform(a, about) ?? fail("Nothing to do: give dx/dy, angleDeg, scale, mirrorX or mirrorY");
     const moved = inRange(ents.map((e) => transformEntity(e, T)));
     store().commit(replacePatch(`${AGENT_LABEL}transform`, ents.map((e, i) => [e, moved[i]]), { transform: T }));
     return { changed: ents.length };
@@ -242,5 +234,6 @@ export async function runAgentTool(name: string, args: unknown, host: AgentHost)
   if (!KNOWN.has(name) || !handlers[name]) fail(`Unknown tool '${name}'`);
   if (host.readOnly && !READ_ONLY_TOOLS.has(name)) fail("Nothing may be drawn or changed now. Only write the instructions, as your answer.");
   const a = args === undefined || args === null ? {} : obj(args, "arguments");
-  return handlers[name](a, host);
+  // A viewport or file is not an object of the drawing, so its id is left alone.
+  return handlers[name](name === "edit_viewports" ? a : (withIds(a) as Args), host);
 }

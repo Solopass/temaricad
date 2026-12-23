@@ -21,6 +21,8 @@ const PHRASES: Record<string, (a: A) => string> = {
   undo: () => "undoing its own work",
   zoom_fit: () => "zooming to fit",
   copy_entities: (a) => `copying ${many(a.ids, "object")}`,
+  arrange: (a) => `lining up ${many(a.items, "object")}`,
+  draw_solids: (a) => `drawing a 3D view of ${many(a.solids, "piece")}`,
   set_style: (a) => `styling ${many(idsIn(a.changes), "object")}`,
   offset: () => "making a parallel copy",
   fillet: () => "rounding a corner",
