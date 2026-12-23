@@ -472,6 +472,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     if (e.style?.startEnding) tags.push(`start=${e.style.startEnding}`);
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.endingSize) tags.push(`endSize=${fmt(e.style.endingSize)}`);
+    if (e.style?.slimEnding) tags.push("endSlim=1");
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
     if (e.style?.fill && e.style.fillScale !== undefined && Number.isFinite(e.style.fillScale) && e.style.fillScale > 0 && e.style.fillScale !== 1) tags.push(`fillScale=${fmt(e.style.fillScale)}`);
     if (e.style?.fill) for (const k of FILL_FIELDS) if (e.style[k] !== undefined) tags.push(`${k}=${Array.isArray(e.style[k]) ? (e.style[k] as number[]).map((v) => Number(v.toPrecision(12))).join(",") : e.style[k]}`);
@@ -487,7 +488,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     for (const end of pathEnds(e)) {
       const kind = endingKind(e, end.at);
       if (!kind) continue;
-      const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k);
+      const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k, e.style?.slimEnding);
       if (shape.fill) solid(e, layer, shape.pts, "role=ending");
       else polyline({ ...e, style: { ...e.style, dash: "solid" } }, layer, shape.pts, false, undefined, () => note1("role=ending"));
     }
@@ -1660,7 +1661,10 @@ function mtextLines(raw: string): string[] {
       const body = raw.slice(i + 1, end < 0 ? raw.length : end);
       out += body.replace(/[\^#]/, "/");
       i = end < 0 ? raw.length : end;
-    } else if ("ACFHQTWfhcaqtwp".includes(c)) {
+    } else if ("ACHQTWhcaqtw".includes(c)) {
+      // A number. Its semicolon is missing in some programs' files; the words after it still count.
+      i += /^[-+]?[\d.]*x?;?/i.exec(raw.slice(i + 1, i + 40))![0].length;
+    } else if ("Ffp".includes(c)) {
       const end = raw.indexOf(";", i);
       i = end < 0 ? raw.length : end;
     } else out += c;
@@ -1905,6 +1909,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       if (t.startsWith("start=") && ending(start)) st.startEnding = start;
       if (t.startsWith("end=") && ending(end)) st.endEnding = end;
       if (t.startsWith("endSize=") && Number(t.slice(8)) > 0) st.endingSize = Number(t.slice(8));
+      if (t === "endSlim=1") st.slimEnding = true;
       if (t.startsWith("fill=") && patternById(t.slice(5))) st.fill = t.slice(5);
       if (t.startsWith("fillScale=")) {
         const v = Number(t.slice(10));
@@ -1940,7 +1945,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   /** Cap for a leader: its arrow block's shape and its length in the file's units. */
   const leaderCap = (block: string | undefined, size: number, scale: number): NonNullable<Entity["style"]> => {
     const kind = arrowKind(block ?? "");
-    return { startEnding: kind === "filled" ? "arrow" : kind, ...(size > 0 ? { endingSize: (size * k) / scale } : {}) };
+    return { startEnding: kind === "filled" ? "arrow" : kind, ...(kind === "filled" || kind === "open" ? { slimEnding: true as const } : {}), ...(size > 0 ? { endingSize: (size * k) / scale } : {}) };
   };
   /** A colour as multileaders keep it: the kind in the top byte (C0 by layer, C1 by block, C2 24-bit, C3 index). */
   const packedColor = (v: string | undefined): string | undefined => {

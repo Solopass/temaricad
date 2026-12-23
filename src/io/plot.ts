@@ -136,7 +136,7 @@ function lineMarks(e: Entity, ctx: PrimContext, layer: Layer | undefined, tol: n
   for (const end of pathEnds(e)) {
     const kind = endingKind(e, end.at);
     if (!kind) continue;
-    const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k);
+    const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k, e.style?.slimEnding);
     if (shape.fill) marks.push({ t: "fill", rings: [shape.pts], color: ink });
     else marks.push({ t: "stroke", pts: shape.pts, closed: false, pen, color: ink });
   }

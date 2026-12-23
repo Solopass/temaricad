@@ -83,3 +83,20 @@ test("our own DXF keeps the font", () => {
   expect(texts(importDxf(out).doc).map((t) => t.style)).toEqual(texts(doc).map((t) => t.style));
   expect(out.match(/AcDbTextStyleTableRecord/g)).toHaveLength(5);
 });
+
+test("a colour code without its end doesn't take the words after it", () => {
+  const doc = importDxf(file(mtext("one {\\C1two} \\H0.7x;three \\C3;four \\A1;five"))).doc;
+  expect(texts(doc)[0].text).toBe("one two three four five");
+});
+
+test("a leader's arrow is as slim as in the program that made it, also in our own DXF", () => {
+  const leader = ["0", "LEADER", "8", "0", "3", "Standard", "71", 1, "72", 0, "76", 2, "10", 0, "20", 0, "10", 60, "20", 0];
+  const doc = importDxf(file(leader)).doc;
+  const width = (d: CadDocument) => {
+    const [arrow] = buildDisplayList(d, { symbols: new Map() }, 0.1).marks.flatMap((m) => (m.t === "fill" ? [m.rings[0]] : []));
+    const [xs, ys] = [arrow.map((p) => p.x), arrow.map((p) => p.y)];
+    return (Math.max(...ys) - Math.min(...ys)) / (Math.max(...xs) - Math.min(...xs));
+  };
+  expect(width(doc)).toBeCloseTo(1 / 3, 6);
+  expect(width(importDxf(exportDxf(doc, {})).doc)).toBeCloseTo(1 / 3, 6);
+});

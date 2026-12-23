@@ -34,6 +34,7 @@ export function applyMatch(src: Entity, target: Entity, flags: MatchFlags): Enti
   if (flags.endings) {
     take("startEnding");
     take("endingSize");
+    take("slimEnding");
     take("bold");
     take("italic");
     take("font");

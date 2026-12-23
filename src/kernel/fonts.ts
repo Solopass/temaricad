@@ -44,7 +44,7 @@ export function faceOf(font = ""): Face {
     // Few computers have a narrow font, so all of them draw Arial narrower.
     const narrow = kind === "sans" && NARROW.test(name);
     const cap = CAPS[name.toLowerCase()] ?? { sans: 0.72, serif: 0.662, mono: 0.571 }[kind];
-    faces.set(font, (f = { kind, family: name && !narrow ? `"${name}", ${STACK[kind]}` : STACK[kind], grow: 0.72 / cap, squeeze: narrow ? 0.82 : 1 }));
+    faces.set(font, (f = { kind, family: name && !narrow && !STACK[kind].startsWith(`"${name}"`) ? `"${name}", ${STACK[kind]}` : STACK[kind], grow: 0.72 / cap, squeeze: narrow ? 0.82 : 1 }));
   }
   return f;
 }

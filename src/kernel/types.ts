@@ -45,6 +45,8 @@ export interface StyleRef {
   font?: string;
   /** Length of the caps in paper mm (3.2 when missing). */
   endingSize?: number;
+  /** Arrows a third as wide as they are long, as other programs draw them; ours are two thirds. */
+  slimEnding?: true;
 }
 
 interface EntityBase {

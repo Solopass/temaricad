@@ -340,7 +340,7 @@ function drawEndings(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext) 
   for (const end of pathEnds(e)) {
     const kind = endingKind(e, end.at);
     if (!kind) continue;
-    const shape = endingOutline(end.tip, end.dir, kind, size);
+    const shape = endingOutline(end.tip, end.dir, kind, size, e.style?.slimEnding);
     ctx.beginPath();
     shape.pts.forEach((p, i) => {
       const s = worldToScreen(dc.cam, p);

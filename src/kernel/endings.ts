@@ -70,12 +70,13 @@ export function endingKind(e: Entity, at: "start" | "end"): LineEnding | undefin
 export const endingSize = (e: Entity): number => e.style?.endingSize ?? 3.2;
 
 /** Polygon for a filled cap (arrow or dot). Open arrows and ticks are two-point strokes; those return a polyline of 2. */
-export function endingOutline(tip: Vec2, dir: Vec2, kind: LineEnding, size: number): { fill: boolean; pts: Vec2[] } {
+export function endingOutline(tip: Vec2, dir: Vec2, kind: LineEnding, size: number, slim = false): { fill: boolean; pts: Vec2[] } {
   const d = normalize(dir);
   const n = perp(d);
   const back = add(tip, scale(d, -size));
-  if (kind === "arrow") return { fill: true, pts: [tip, add(back, scale(n, size / 3)), add(back, scale(n, -size / 3))] };
-  if (kind === "open") return { fill: false, pts: [add(back, scale(n, size / 3)), tip, add(back, scale(n, -size / 3))] };
+  const half = size / (slim ? 6 : 3);
+  if (kind === "arrow") return { fill: true, pts: [tip, add(back, scale(n, half)), add(back, scale(n, -half))] };
+  if (kind === "open") return { fill: false, pts: [add(back, scale(n, half)), tip, add(back, scale(n, -half))] };
   if (kind === "tick") {
     const t = normalize(add(d, n));
     return { fill: false, pts: [add(tip, scale(t, -size / 2)), add(tip, scale(t, size / 2))] };
