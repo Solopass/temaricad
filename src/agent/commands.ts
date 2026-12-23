@@ -262,8 +262,8 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     let n = 1;
     while (idsFor(`panels-${n}`)[0] !== `panels-${n}`) n++;
     const name = nameTag(a).tags?.[0] ?? `panels-${n}`;
-    const { name: _n, ...rest } = a;
-    const r = oneStep("panel layout", (run) => run("draw.panels", { ...rest, at, layer: layer.id, tags: [name] })) as PanelsResult;
+    const { name: _n, title, ...rest } = a;
+    const r = oneStep("panel layout", (run) => run("draw.panels", { ...rest, ...(title === undefined ? {} : { name: title }), at, layer: layer.id, tags: [name] })) as PanelsResult;
     return { name, ...panelsTold(r), note: "The table of panels stands to the right of the wall and goes by the same name." };
   },
 
@@ -278,12 +278,13 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const id = hit[0]?.id ?? doc.entities.find((e) => hits.has(e.id) && panelsOf(doc, e))?.id;
     if (!id) return fail(`There is no panel layout called '${a.name}'.`);
     if (groups.size > 1) fail(`${groups.size} panel layouts are called '${a.name}'. Give one of these ids instead: ${hit.map((e) => e.id).join(", ")}`);
-    const { name, ...change } = a;
-    if (Object.keys(change).length) return { name, ...panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change })) as PanelsResult) };
+    const { name, title, ...change } = a;
+    if (Object.keys(a).length > 1) return { name, ...panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...(title === undefined ? {} : { name: title }) })) as PanelsResult) };
     const r = execute(agentSession, "panels.info", { id });
     if (!r.ok) return fail(r.error.message);
     const info = r.data as PanelsResult & { layout: object };
-    return { name, ...info.layout, ...panelsTold(info) };
+    const { name: wall, ...layout } = info.layout as { name?: string };
+    return { name, ...(wall ? { title: wall } : {}), ...layout, ...panelsTold(info) };
   },
 
   add_table(a) {
@@ -442,7 +443,7 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
 
 interface PanelsResult {
   count: number;
-  panels: { number: string; count: number; width: number; height: number; cutOuts?: { x: number; y: number; width: number; height: number }[] }[];
+  panels: { number: string; count: number; width: number; height: number; flat: [number, number]; cutOuts?: { x: number; y: number; width: number; height: number }[] }[];
   warnings?: string[];
 }
 /** The list of panels for a model: short, in rounded mm. */
@@ -450,7 +451,7 @@ function panelsTold(r: PanelsResult) {
   const some = r.panels.slice(0, 60);
   return {
     count: r.count,
-    panels: some.map((p) => ({ number: p.number, count: p.count, width: round(p.width), height: round(p.height), ...(p.cutOuts ? { cutOuts: p.cutOuts.length } : {}) })),
+    panels: some.map((p) => ({ number: p.number, count: p.count, width: round(p.width), height: round(p.height), ...(p.flat[0] === p.width ? {} : { flat: p.flat.map(round) }), ...(p.cutOuts ? { cutOuts: p.cutOuts.length } : {}) })),
     ...(r.panels.length > some.length ? { more: r.panels.length - some.length } : {}),
     ...(r.warnings ? { warnings: r.warnings } : {}),
   };

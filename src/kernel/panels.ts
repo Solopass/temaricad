@@ -2,6 +2,7 @@
 // where every panel goes and what size it is; state/panels.ts draws it. The sizes are used to make real
 // panels, so nothing is rounded without saying so. Everything is in mm from the lower left corner of the wall.
 import { materialById } from "./materials";
+import { textWidth } from "./textMetrics";
 import type { TableSpec, UnitSystem } from "./types";
 import { MM_PER } from "./units";
 import type { Vec2 } from "./vec";
@@ -11,6 +12,45 @@ export const ACROSS = ["left", "center", "right", "even"] as const;
 export const UP = ["bottom", "center", "top", "even"] as const;
 export const MAX_PANELS = 2000;
 export const MAX_OPENINGS = 200;
+
+/**
+ * What the panels are made of, as far as sizes go. The numbers come from the makers' published guides and are only
+ * where a layout starts: every one is a setting. Composite: 1" folded edges and joints of 5/8" for routed and folded
+ * panels, 1.55 lb/sq ft (Reynobond fabrication guidelines); 0.08" taken off for each fold (Carter EVO flat patterns);
+ * sheets of 62" x 196". Phenolic: joints of 8 mm, sheets of 1300 x 4100 mm that lose about 10 mm to trimming (FunderMax).
+ */
+export const SYSTEMS = {
+  composite: { joint: 0.625 * MM_PER.in, returns: [MM_PER.in], fold: 0.08 * MM_PER.in, sheet: [62 * MM_PER.in, 196 * MM_PER.in], trim: 0.25 * MM_PER.in, weight: 7.57 },
+  phenolic: { joint: 8, sheet: [1300, 4100], trim: 5, weight: 13.5 },
+  plain: { joint: 0.5 * MM_PER.in },
+} as const;
+export type PanelSystem = keyof typeof SYSTEMS;
+export const SYSTEM_IDS = Object.keys(SYSTEMS) as PanelSystem[];
+const SYSTEM_FIELDS = ["joint", "returns", "fold", "sheet", "trim", "weight"] as const;
+
+/** The settings that come with a kind of panel; null where it has none. */
+export function systemSettings(system: PanelSystem, units: UnitSystem): Record<string, unknown> {
+  // The same guide gives 16 and 25 mm for 5/8" and 1".
+  const round = system === "composite" && !isImperial(units) ? { joint: 16, returns: [25] } : {};
+  return { system, ...Object.fromEntries(SYSTEM_FIELDS.map((k) => [k, (SYSTEMS[system] as Record<string, unknown>)[k] ?? null])), ...round };
+}
+
+/**
+ * How a new layout starts: joints in line with the sides of windows and doors, equal panels and so no slivers, and a
+ * number of its own for every panel, as shop drawings have it. Own columns, rows or places need the older ways.
+ */
+export function newLayoutSettings(a: { columns?: unknown; rows?: unknown; panelWidth?: unknown; panelHeight?: unknown }, units: UnitSystem, system: PanelSystem = "composite"): Record<string, unknown> {
+  const own = (v: unknown) => Array.isArray(v) && v.length > 0;
+  const { panelWidth: w, panelHeight: h } = a;
+  return {
+    ...Object.fromEntries(Object.entries(systemSettings(system, units)).filter(([, v]) => v !== null)),
+    around: own(a.columns) || own(a.rows) ? "notch" : "joints",
+    across: own(a.columns) ? "left" : "even",
+    up: own(a.rows) ? "bottom" : "even",
+    numbers: "each",
+    ...(system === "plain" ? {} : { direction: typeof w === "number" && typeof h === "number" && w > h ? "across" : "up" }),
+  };
+}
 
 export interface PanelOpening {
   /** Lower left corner. */
@@ -55,9 +95,30 @@ export interface PanelLayout {
   material?: string;
   /** Height of the numbers in paper mm. */
   textHeight?: number;
+  /** Name of the wall, for the title under the drawing. */
+  name?: string;
+  /** Finish and colour, in words. */
+  finish?: string;
+  system?: PanelSystem;
+  /** Depth of the edges folded back, from the face outwards: one fold, or two. Measured on the outside. Missing: flat panels. */
+  returns?: number[];
+  /** What the flat sheet is shorter for each fold than the outside sizes added up. Found with a test bend. */
+  fold?: number;
+  /** Width and length of the sheets the panels are cut from. */
+  sheet?: [number, number];
+  /** Lost along every edge of the sheet. */
+  trim?: number;
+  /** Which way the finish runs. It runs along the length of a sheet. Missing: it doesn't matter. */
+  direction?: "up" | "across";
+  /** kg per m² of sheet. */
+  weight?: number;
+  /** Leave out the title and the notes. */
+  notes?: false;
+  /** The sizes were measured on the building. Until then the drawing says not to make anything. */
+  verified?: true;
 }
 
-export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight"] as const;
+export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified"] as const;
 
 const EPS = 1e-6;
 const fail = (message: string): never => {
@@ -140,6 +201,27 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
     const h = raw.textHeight;
     p.textHeight = typeof h === "number" && h > 0 && h <= 100 ? h : fail('"textHeight" must be greater than zero (paper mm).');
   }
+  for (const k of ["name", "finish"] as const) {
+    const v = raw[k];
+    if (v !== undefined && (typeof v !== "string" || v.length > 200)) fail(`"${k}" must be a short text.`);
+    if (typeof v === "string" && v.trim()) p[k] = v.trim();
+  }
+  if (raw.system !== undefined) p.system = pick("system", SYSTEM_IDS, "plain");
+  if (raw.direction !== undefined) p.direction = pick("direction", ["up", "across"] as const, "up");
+  if (raw.returns !== undefined && !(Array.isArray(raw.returns) && !raw.returns.length)) p.returns = Array.isArray(raw.returns) && raw.returns.length <= 2 ? raw.returns.map((v, i) => size(`returns[${i}]`, v)) : fail('"returns" must be a list of one or two depths.');
+  Object.assign(p, maybe("fold"), maybe("trim"));
+  if (p.returns?.some((r) => r <= (p.fold ?? 0))) fail('"returns" must be deeper than what a fold takes off.');
+  if (raw.sheet !== undefined) {
+    const v = raw.sheet;
+    if (!Array.isArray(v) || v.length !== 2) return fail('"sheet" must be [width, length].');
+    const [a, b] = v.map((x, i) => size(`sheet[${i}]`, x));
+    p.sheet = [Math.min(a, b), Math.max(a, b)];
+    if (2 * (p.trim ?? 0) >= p.sheet[0]) fail('"trim" leaves nothing of the sheet.');
+  }
+  if (raw.weight !== undefined) p.weight = typeof raw.weight === "number" && raw.weight > 0 && raw.weight < 1000 ? raw.weight : fail('"weight" must be greater than zero (kg per m²).');
+  for (const k of ["notes", "verified"]) if (raw[k] !== undefined && typeof raw[k] !== "boolean") fail(`"${k}" must be true or false.`);
+  if (raw.notes === false) p.notes = false;
+  if (raw.verified === true) p.verified = true;
   return p;
 }
 
@@ -358,6 +440,7 @@ function pieces(cell: Box, holes: Box[]): Omit<Panel, "mark">[] {
 
 /** Panels that are made the same way. */
 export interface PanelType {
+  /** The numbers of all of them, in words: "1 to 4, 7". */
   mark: string;
   count: number;
   width: number;
@@ -365,6 +448,10 @@ export interface PanelType {
   /** Area of one. */
   area: number;
   cuts: CutOut[] | null;
+  /** Size of the flat piece around it, before its edges are folded. */
+  flat: [number, number];
+  /** kg of one, without frames and clips. */
+  weight?: number;
 }
 
 export interface PanelPicture {
@@ -411,16 +498,23 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
 
   const types: PanelType[] = [];
   const firsts: Panel[] = [];
-  for (const q of panels) {
-    let i = p.numbers === "same" ? firsts.findIndex((f) => same(f, q)) : -1;
+  const places: number[][] = [];
+  const more = 2 * edgeExtra(p);
+  panels.forEach((q, n) => {
+    let i = firsts.findIndex((f) => same(f, q));
     if (i < 0) {
       i = types.length;
       firsts.push(q);
-      types.push({ mark: `${p.prefix ?? ""}${(p.start ?? 1) + i}`, count: 0, width: q.width, height: q.height, area: q.area, cuts: q.cuts });
+      places.push([]);
+      const flat: [number, number] = [q.width + more, q.height + more];
+      types.push({ mark: "", count: 0, width: q.width, height: q.height, area: q.area, cuts: q.cuts, flat, ...(p.weight ? { weight: ((q.area + flat[0] * flat[1] - q.width * q.height) * p.weight) / 1e6 } : {}) });
     }
     types[i].count++;
-    q.mark = types[i].mark;
-  }
+    const number = (p.start ?? 1) + (p.numbers === "same" ? i : n);
+    if (places[i].at(-1) !== number) places[i].push(number);
+    q.mark = `${p.prefix ?? ""}${number}`;
+  });
+  types.forEach((t, i) => (t.mark = numberList(places[i], p.prefix ?? "")));
 
   const text = (mm: number) => sizeText(mm, units);
   const warnings: string[] = [];
@@ -433,9 +527,32 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   // What stays beside a cut-out can be too thin to make, though the panel itself is large.
   const legs = types.filter((t) => t.cuts?.some((c) => [c.x, t.width - c.x - c.width, c.y, t.height - c.y - c.height].some((v) => v > EPS && v < SLIVER)));
   if (legs.length) warnings.push(`Less than ${text(SLIVER)} is left beside a cut-out: ${legs.map((t) => t.mark).join(", ")}.`);
+  const big = p.sheet ? types.filter((t) => !fitsSheet(t.flat, p)) : [];
+  if (big.length) warnings.push(`Too large for a sheet of ${text(p.sheet![0])} x ${text(p.sheet![1])}${p.direction ? ` with the finish running ${p.direction}` : ""}: ${big.map((t) => t.mark).join(", ")}.`);
+  const widest = p.system ? SYSTEMS[p.system].joint : 0;
+  if (p.system && p.system !== "plain" && p.joint < widest - 0.01) warnings.push(`The joint is ${text(p.joint)}. Makers of ${p.system} panels ask for ${text(widest)} or more, so that the panels can grow in the heat.`);
   if (types.some((t) => !t.cuts)) warnings.push(`Not a simple cut-out, see the drawing: ${types.filter((t) => !t.cuts).map((t) => t.mark).join(", ")}.`);
   return { panels, types, columns: x.spans, rows: y.spans, warnings };
 }
+/** What the folded edge adds to the flat piece at one side. */
+export const edgeExtra = (p: PanelLayout) => (p.returns ?? []).reduce((s, r) => s + r - (p.fold ?? 0), 0);
+
+function fitsSheet([w, h]: [number, number], p: PanelLayout): boolean {
+  const [a, b] = p.sheet!.map((v) => v - 2 * (p.trim ?? 0) + EPS);
+  return (p.direction !== "across" && w <= a && h <= b) || (p.direction !== "up" && h <= a && w <= b);
+}
+
+/** 1, 2, 3, 7 as "1 to 3, 7". */
+function numberList(n: number[], prefix: string): string {
+  const runs: [number, number][] = [];
+  for (const v of n) {
+    const last = runs.at(-1);
+    if (last && v === last[1] + 1) last[1] = v;
+    else runs.push([v, v]);
+  }
+  return runs.flatMap(([a, b]) => (a === b ? [`${prefix}${a}`] : b === a + 1 ? [`${prefix}${a}`, `${prefix}${b}`] : [`${prefix}${a} to ${prefix}${b}`])).join(", ");
+}
+
 /** Panels narrower than this are pointed out: 4". */
 const SLIVER = 4 * MM_PER.in;
 
@@ -457,24 +574,57 @@ const cutText = (c: CutOut, units: UnitSystem) => `${sizeText(c.width, units)} x
 /** In the drawing's large unit: sq ft or m². */
 const areaOf = (mm2: number, units: UnitSystem) => (isImperial(units) ? mm2 / MM_PER.ft ** 2 : mm2 / 1e6);
 
-/** The list of panels, for the table. */
-export function panelRows(pic: PanelPicture, units: UnitSystem): string[][] {
-  const cut = pic.types.some((t) => !t.cuts || t.cuts.length);
-  const unit = isImperial(units) ? "" : " (MM)";
-  const total = pic.types.reduce((s, t) => s + t.count * t.area, 0);
-  const area = (mm2: number) => areaOf(mm2, units).toFixed(isImperial(units) ? 1 : 2);
-  return [
-    ["PANEL", "QTY", `WIDTH${unit}`, `HEIGHT${unit}`, isImperial(units) ? "SQ FT" : "M²", ...(cut ? ["CUT-OUTS (W x H)"] : [])],
-    ...pic.types.map((t) => [t.mark, String(t.count), sizeText(t.width, units), sizeText(t.height, units), area(t.count * t.area), ...(cut ? [t.cuts ? t.cuts.map((c) => cutText(c, units)).join("\n") : "SEE DRAWING"] : [])]),
-    ["TOTAL", String(pic.panels.length), "", "", area(total), ...(cut ? [""] : [])],
+/** Flat sizes go to a saw or router, so inches are in decimals. */
+export const flatText = (mm: number, units: UnitSystem) => (isImperial(units) ? `${(mm / MM_PER.in).toFixed(3)}"` : mm.toFixed(1));
+const LB = 2.2046226;
+
+/** The list of panels, for the table: the columns that have something to say. */
+export function panelRows(pic: PanelPicture, units: UnitSystem, p?: PanelLayout): string[][] {
+  const imperial = isImperial(units);
+  const unit = imperial ? "" : " (MM)";
+  const sum = (f: (t: PanelType) => number) => pic.types.reduce((s, t) => s + t.count * f(t), 0);
+  const area = (mm2: number) => areaOf(mm2, units).toFixed(imperial ? 1 : 2);
+  const kilos = (kg: number) => (imperial ? kg * LB : kg).toFixed(1);
+  const columns: [string, (t: PanelType) => string, string][] = [
+    [pic.panels.length > pic.types.length ? "PANELS" : "PANEL", (t) => t.mark, "TOTAL"],
+    ["QTY", (t) => String(t.count), String(pic.panels.length)],
+    [`WIDTH${unit}`, (t) => sizeText(t.width, units), ""],
+    [`HEIGHT${unit}`, (t) => sizeText(t.height, units), ""],
   ];
+  if (p?.returns) columns.push([`FLAT WIDTH${unit}`, (t) => flatText(t.flat[0], units), ""], [`FLAT HEIGHT${unit}`, (t) => flatText(t.flat[1], units), ""]);
+  if (p?.weight) columns.push([imperial ? "LB EACH" : "KG EACH", (t) => kilos(t.weight ?? 0), ""]);
+  columns.push([imperial ? "SQ FT" : "M²", (t) => area(t.count * t.area), area(sum((t) => t.area))]);
+  if (pic.types.some((t) => !t.cuts || t.cuts.length)) columns.push(["CUT-OUTS (W x H)", (t) => (t.cuts ? t.cuts.map((c) => cutText(c, units)).join("\n") : "SEE DRAWING"), ""]);
+  return [columns.map((c) => c[0]), ...pic.types.map((t) => columns.map((c) => c[1](t))), columns.map((c) => c[2])];
 }
 
-export function panelTable(pic: PanelPicture, units: UnitSystem, look?: TableSpec): TableSpec {
-  const rows = panelRows(pic, units);
-  const fits = look && look.rows[0].length === rows[0].length;
-  const align = rows[0].map((_, i) => (i === 5 ? "left" : i === 0 ? "center" : "right") as "left");
-  if (!look) return { rows, height: 3, lines: "grid", title: "PANEL LIST", header: true, align };
+/** Widest the column of numbers gets, paper mm at letters of 3 mm; longer lists wrap. */
+const NUMBERS_WIDE = 36;
+
+export function panelTable(pic: PanelPicture, units: UnitSystem, p?: PanelLayout, look?: TableSpec): TableSpec {
+  const rows = panelRows(pic, units, p);
+  // A look given by hand stays as long as the columns are the same ones.
+  const fits = look && look.rows[0].join() === rows[0].join();
+  const height = look?.height ?? 3;
+  const wide = rows.some((r) => textWidth(r[0], height) > (NUMBERS_WIDE * height) / 3 - 1.2 * height);
+  const auto = { align: rows[0].map((c, i) => (i === 0 || c.startsWith("CUT-OUTS") ? "left" : "right")), ...(wide ? { widths: rows[0].map((_, i) => (i ? 0 : (NUMBERS_WIDE * height) / 3)) } : {}) } as Pick<TableSpec, "align" | "widths">;
+  if (!look) return { rows, height, lines: "grid", title: p?.name ? `PANEL SCHEDULE: ${p.name.toUpperCase()}` : "PANEL SCHEDULE", header: true, ...auto };
   const { widths: _w, align: _a, ...rest } = look;
-  return { ...rest, rows, ...(fits && look.widths ? { widths: look.widths } : {}), align: fits && look.align ? look.align : align };
+  return { ...rest, rows, ...(fits ? { ...(look.widths ? { widths: look.widths } : {}), ...(look.align ? { align: look.align } : {}) } : auto) };
+}
+
+/** The notes under the drawing. They say what the sizes mean and what has to be checked, since they go to a shop. */
+export function panelNotes(p: PanelLayout, units: UnitSystem): string[] {
+  const t = (mm: number) => `${sizeText(mm, units)}${isImperial(units) ? "" : " MM"}`;
+  const gap = p.gap ?? p.joint;
+  return [
+    ...(p.finish ? [`FINISH: ${p.finish.toUpperCase()}`] : []),
+    "WALL SEEN FROM OUTSIDE. WIDTH AND HEIGHT ARE THE FINISHED FACE OF THE PANEL, WITHOUT JOINTS.",
+    ...(p.returns ? [`EDGES FOLDED BACK ${p.returns.map(t).join(", THEN ")}. FLAT SIZE = FACE + ${flatText(edgeExtra(p), units)}${isImperial(units) ? "" : " MM"} AT EACH SIDE, WITH ${flatText(p.fold ?? 0, units)}${isImperial(units) ? "" : " MM"} TAKEN OFF FOR EACH FOLD. CONFIRM WITH A TEST BEND.`, "CUT-OUT SIZES ARE FACE SIZES. ADD THE FOLDED EDGES AROUND THEM."] : []).filter((n) => !n.startsWith("CUT-OUT") || p.around === "notch"),
+    `JOINTS ${t(p.joint)} UNLESS NOTED${gap === p.joint ? ", ALSO AROUND OPENINGS" : `. ${t(gap)} AROUND OPENINGS`}${p.edge ? `, ${t(p.edge)} AT THE EDGES OF THE WALL` : ""}. DIMENSIONS RUN TO THE MIDDLE OF JOINTS.`,
+    ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH. KEEP IT THE SAME ON EVERY PANEL."] : []),
+    ...(p.weight ? ["WEIGHTS ARE OF THE SHEET ONLY, WITHOUT FRAMES AND CLIPS."] : []),
+    "FASTENERS, CLIPS, STIFFENERS AND WIND LOADS: BY THE PROJECT ENGINEER.",
+    p.verified ? "SIZES OF THE WALL AND OPENINGS WERE MEASURED ON SITE." : "DO NOT FABRICATE: MEASURE THE WALL AND OPENINGS ON SITE FIRST.",
+  ];
 }

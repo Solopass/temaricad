@@ -236,11 +236,14 @@ test("add_callouts and add_view_dimensions point at the layers of a wall by name
 
 test("draw_panels and edit_panels: the app does the arithmetic and makes the table", async () => {
   store().load({ ...newDocument(), units: "mm" });
-  const r = await run("draw_panels", { name: "north", at: p(0, 0), width: 5000, height: 2400, panelWidth: 1200, panelHeight: 2400, joint: 10, openings: [{ x: 1300, y: 800, width: 600, height: 600, name: "W1" }] });
+  const r = await run("draw_panels", { name: "north", at: p(0, 0), width: 5000, height: 2400, panelWidth: 1200, panelHeight: 2400, joint: 10, system: "plain", around: "notch", across: "left", up: "bottom", numbers: "same", openings: [{ x: 1300, y: 800, width: 600, height: 600, name: "W1" }] });
   expect(r).toMatchObject({ name: "north", count: 5, panels: [{ number: "1", count: 3, width: 1200 }, { number: "2", count: 1, cutOuts: 1 }, { number: "3", width: 160 }] });
   const e = await run("edit_panels", { name: "north", across: "even", openings: [] });
-  expect(e.panels).toEqual([{ number: "1", count: 5, width: 992, height: 2400 }]);
+  expect(e.panels).toEqual([expect.objectContaining({ number: "1", count: 5, width: 992, height: 2400 })]);
   expect(await run("edit_panels", { name: "north" })).toMatchObject({ width: 5000, joint: 10, across: "even", count: 5 });
+  const c = await run("edit_panels", { name: "north", system: "composite", title: "North wall", finish: "Jade" });
+  expect(c.panels[0]).toMatchObject({ number: "1", count: 5, height: 2400, flat: [expect.any(Number), expect.any(Number)] });
+  expect(await run("edit_panels", { name: "north" })).toMatchObject({ joint: 16, returns: [25], title: "North wall", finish: "Jade" });
   await expect(run("edit_panels", { name: "south" })).rejects.toThrow(/no panel layout called/);
   await expect(run("edit_panels", { name: "north", joint: 5000 })).rejects.toThrow(/joint/);
 });
