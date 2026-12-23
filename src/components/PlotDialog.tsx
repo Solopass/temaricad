@@ -5,7 +5,8 @@ import { PAPER_SIZES } from "../io/plot";
 import { SCALE_PRESETS, scaleLabel } from "../state/layers";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { activeLayout } from "../state/layouts";
-import { exportPdfFile, exportSvgFile, plotLayout } from "../state/fileCommands";
+import { exportPdfFile, exportSvgFile, plotExtent, plotLayout } from "../state/fileCommands";
+import { normalizeSheet, ownPage } from "../state/sheetModel";
 import { MAX_SHEETS } from "../io/pdfPlotter";
 import { PagePreview } from "./PagePreview";
 import { TitleFields } from "./TitleBlockDialog";
@@ -37,9 +38,15 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
   // Sheet count depends on the drawing's extents, so recompute when it changes (tcad --live, autosave reload).
   const docVersion = useDocumentStore((s) => s.version);
   const [o, setO] = useState(() => {
-    const def = { paper: "letter", landscape: true, scale: activeScale, fit: false, monochrome: false, penByColor: false };
+    // The drawing's own page. Paper kept from another drawing would cut this one into tiles, and "fit" would take it off its scale.
+    const { doc } = useDocumentStore.getState();
+    const { paperId, landscape } = normalizeSheet(doc.sheet);
+    const own = { paper: paperId, landscape };
+    const onPage = !!ownPage(doc, plotExtent(), { paper: { id: paperId }, landscape, scale: activeScale });
+    const def = { ...own, scale: activeScale, fit: false, monochrome: false, penByColor: false };
     try {
-      return { ...def, ...parseStoredPlot(localStorage.getItem(KEY)), scale: activeScale };
+      const kept = parseStoredPlot(localStorage.getItem(KEY));
+      return { ...def, ...kept, ...own, scale: activeScale, fit: !!kept.fit && !onPage };
     } catch {
       return def;
     }

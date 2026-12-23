@@ -60,8 +60,10 @@ export interface PanelDetails {
   wrap?: number;
   /** Widest joint in the layout, where equal panels leave some wider than asked for. */
   widest?: number;
+  /** Narrowest and widest joint as laid out, where they aren't as asked for: level ones and upright ones. Goes before `widest`, which older drawings have. */
+  joints?: { level?: [number, number]; upright?: [number, number] };
 }
-export const DETAIL_FIELDS = ["system", "details", "joint", "returns", "panel", "fill", "insulation", "sheathing", "cavity", "framing", "scale", "columns", "color", "name", "layout", "wrap", "widest"] as const;
+export const DETAIL_FIELDS = ["system", "details", "joint", "returns", "panel", "fill", "insulation", "sheathing", "cavity", "framing", "scale", "columns", "color", "name", "layout", "wrap", "widest", "joints"] as const;
 
 const IN = MM_PER.in;
 const fail = (message: string): never => {
@@ -137,6 +139,18 @@ export function readDetails(raw: unknown, base: PanelDetails, len: (v: unknown, 
     const n = len(v, k);
     p[k] = Number.isFinite(n) && n > 0 && n <= 1e5 ? n : fail(`"${k}" must be greater than zero.`);
   }
+  const spans = r.joints === undefined ? base.joints : r.joints;
+  if (spans !== undefined && spans !== null) {
+    if (typeof spans !== "object" || Array.isArray(spans)) return fail('"joints" must be {level, upright}.');
+    const read: NonNullable<PanelDetails["joints"]> = {};
+    for (const k of ["level", "upright"] as const) {
+      const v = (spans as Record<string, unknown>)[k];
+      if (v === undefined || v === null) continue;
+      if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => typeof n === "number" && n > 0 && n <= 1e5) || v[0] > v[1]) return fail(`"joints.${k}" must be [narrowest, widest].`);
+      read[k] = [v[0], v[1]];
+    }
+    if (read.level || read.upright) p.joints = read;
+  }
   if (p.wrap !== undefined && p.wrap < 2 * p.returns.reduce((a, b) => a + b, 0)) fail('"wrap" must be at least twice the depth of the folded edges.');
   return p;
 }
@@ -198,6 +212,8 @@ export function detailPlanes(p: PanelDetails) {
   return { back, front, wall, frame: wall + p.sheathing, end: wall + p.sheathing + DEEP };
 }
 
+const older = (p: PanelDetails): [number, number] | undefined => (!p.joints && p.widest && p.widest - p.joint > 0.1 ? [p.joint, p.widest] : undefined);
+
 export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem): DetailPicture {
   const plan = PLAN.includes(kind);
   const composite = p.system === "composite";
@@ -207,7 +223,9 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
   const notes: DetailNote[] = [];
   const dims: DetailDim[] = [];
   const text = (mm: number) => sizeText(mm, units) + (isImperial(units) ? "" : " MM");
-  const joint = p.widest && p.widest - j > 0.1 ? `${text(j)} TO ${text(p.widest)}` : text(j);
+  // Between two panels of the wall; at its ends and at openings the joint is always as asked for.
+  const span: [number, number] | undefined = kind === "joint-across" ? (p.joints?.level ?? older(p)) : kind === "joint-up" || (kind === "corner" && p.wrap) ? (p.joints?.upright ?? older(p)) : undefined;
+  const joint = !span ? text(j) : span[1] - span[0] > 0.1 ? `${text(span[0])} TO ${text(span[1])}` : text(span[1]);
   // Makers give the thickness of panels in mm everywhere.
   const thick = `${+t.toFixed(1)} MM`;
 

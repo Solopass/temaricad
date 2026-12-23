@@ -20,7 +20,7 @@ import { picturesRead, CLASSIC, drawEntities, drawPaperSpace } from "../canvas/r
 import { activeLayout } from "./layouts";
 import { missingPictures } from "../io/pictureFiles";
 import { missingNote, withPictures } from "./pictureLoad";
-import { layoutPaper, sheetBounds } from "./sheetModel";
+import { besidePage, layoutPaper, ownPage, plottedModel, sheetBounds } from "./sheetModel";
 import { layoutTitle, titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, saveFile, type OpenedFile } from "../io/platform";
@@ -262,7 +262,7 @@ export async function renderDrawingPng(maxPx = 3200): Promise<{ png: Uint8Array;
   const s = store();
   const off = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   const real = s.doc.entities.some((e) => e.kind !== "guide" && !e.bufferOf && !off.has(e.layerId));
-  let box = real ? plotExtent() : sheetBounds(s.doc);
+  let box = real ? plotExtent(true) : sheetBounds(s.doc);
   const span = Math.max(box.maxX - box.minX, box.maxY - box.minY, 1);
   const pad = span * 0.04;
   box = { minX: box.minX - pad, minY: box.minY - pad, maxX: box.maxX + pad, maxY: box.maxY + pad };
@@ -368,7 +368,7 @@ async function exportPngFileRaw() {
 /** Plot: tolerance follows the plot scale so curves stay smooth on paper. */
 export function displayList(scale: number) {
   const s = store();
-  return buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
+  return buildDisplayList(plottedModel(s.doc), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
 }
 
 export async function exportSvgFile(st: PlotStyle) {
@@ -380,13 +380,14 @@ export async function exportSvgFile(st: PlotStyle) {
   await saveFile({ suggestedName: `${stem(s.fileName)}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data });
 }
 
-/** Extent of what plots (visible, non-guide entities). */
-export function plotExtent() {
+/** Extent of what plots (visible, non-guide entities). Without `all`, details and flat patterns that have their own sheet are left out. */
+export function plotExtent(all = false) {
   const s = store();
+  const beside = all ? () => false : besidePage(s.doc);
   const hidden = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   let box: ReturnType<typeof entityBBox> = null;
   for (const e of s.doc.entities) {
-    if (e.kind === "guide" || e.bufferOf || hidden.has(e.layerId)) continue;
+    if (e.kind === "guide" || e.bufferOf || hidden.has(e.layerId) || beside(e)) continue;
     const b = entityBBox(e, s.index.ctx);
     if (b) box = box ? unionBox(box, b) : b;
   }
@@ -394,7 +395,10 @@ export function plotExtent() {
 }
 
 /** Sheets and scale for these options, without building any geometry. */
-export const plotLayout = (o: PdfOptions) => sheetLayout(plotExtent(), o);
+export function plotLayout(o: PdfOptions) {
+  const drawn = plotExtent();
+  return sheetLayout(drawn, { ...o, page: ownPage(store().doc, drawn, o) });
+}
 
 function layoutSheet(layout: Layout | null = activeLayout(store().doc)) {
   const s = store();
@@ -407,7 +411,7 @@ export function previewPdf(o: PdfOptions, layout: Layout | null = activeLayout(s
   const laid = layoutSheet(layout);
   if (laid) return plotPaper(laid.dl, laid.paper, { ...o, title: stem(store().fileName), titleBlock: laid.title });
   const used = plotLayout(o).scale;
-  return plotPdf(displayList(used), { ...o, title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc) });
+  return plotPdf(displayList(used), { ...o, page: ownPage(store().doc, plotExtent(), o), title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc) });
 }
 
 export async function exportPdfFile(o: PdfOptions) {

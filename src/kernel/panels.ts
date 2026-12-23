@@ -271,7 +271,7 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
       const name = typeof g.name === "number" ? String(g.name) : g.name;
       if (typeof name !== "string" || !name.trim() || name.trim().length > longest) return fail(`${k}[${i}].name must be a text of at most ${longest} letters.`);
       const n = len(g[at], `${k}[${i}].${at}`);
-      if (!Number.isFinite(n) || n < -0.5 * total || n > 1.5 * total) return fail(`${k === "grids" ? "Gridline" : "Level"} ${name.trim()} is too far from the wall. Give its distance from the ${at === "x" ? "left end" : "bottom"} of the wall.`);
+      if (!Number.isFinite(n) || n < -0.5 * total || n > 1.5 * total) return fail(`${k === "grids" ? "Gridline " : /^level\b/i.test(name.trim()) ? "" : "Level "}${name.trim()} is too far from the wall. Give its distance from the ${at === "x" ? "left end" : "bottom"} of the wall.`);
       return { name: name.trim(), at: n };
     });
     out.sort((a, b) => a.at - b.at);

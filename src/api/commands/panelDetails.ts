@@ -27,7 +27,7 @@ const FIELDS = {
   color: { type: "string", description: "Colour of the panels, #rrggbb." },
   name: { type: "string", description: "Name of the wall, for the title." },
 };
-const pick = (a: Record<string, unknown>) => Object.fromEntries(DETAIL_FIELDS.filter((k) => k !== "layout" && k !== "widest" && a[k] !== undefined).map((k) => [k, a[k]]));
+const pick = (a: Record<string, unknown>) => Object.fromEntries(DETAIL_FIELDS.filter((k) => k !== "layout" && k !== "widest" && k !== "joints" && a[k] !== undefined).map((k) => [k, a[k]]));
 const read = (s: SessionLike, raw: unknown, base: PanelDetails) => reading("details", () => readDetails(raw, base, (v, name) => lengthArg(v, s.doc.units, name)));
 const told = (p: PanelDetails) => ({ details: p.details.map((k) => ({ letter: detailLetter(k), kind: k, title: DETAIL_TITLES[k] })) });
 

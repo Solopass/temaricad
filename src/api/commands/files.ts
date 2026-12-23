@@ -12,7 +12,7 @@ import { plotPaper, plotPdf } from "../../io/pdfPlotter";
 import { exportSvg } from "../../io/svgExporter";
 import { entityBBox, unionBox } from "../../kernel/prims";
 import type { BBox, CadDocument } from "../../kernel/types";
-import { layoutPaper, activeScale, normalizeSheet, paperMm } from "../../state/sheetModel";
+import { besidePage, layoutPaper, activeScale, ownPage, plottedModel, normalizeSheet, paperMm } from "../../state/sheetModel";
 import { newId } from "../session";
 import { pointArg } from "../registry";
 import { layoutTitle, titleBlockLocal } from "../../state/titleBlock";
@@ -53,12 +53,13 @@ register({
   run: (s) => ({ undo: s.state.undoStack.map((p) => p.label), redo: s.state.redoStack.map((p) => p.label).reverse() }),
 });
 
-/** Extent of what plots: visible, non-guide entities. */
-export function plotExtent(s: SessionLike): BBox | null {
+/** Extent of what plots: visible, non-guide entities. Without `all`, details and flat patterns that have their own sheet are left out. */
+export function plotExtent(s: SessionLike, all = false): BBox | null {
+  const beside = all ? () => false : besidePage(s.doc);
   const hidden = new Set(s.doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
   let box: BBox | null = null;
   for (const e of s.doc.entities) {
-    if (e.kind === "guide" || e.bufferOf || hidden.has(e.layerId)) continue;
+    if (e.kind === "guide" || e.bufferOf || hidden.has(e.layerId) || beside(e)) continue;
     const b = entityBBox(e, s.index.ctx);
     if (b) box = box ? unionBox(box, b) : b;
   }
@@ -117,7 +118,7 @@ register({
     } else {
       const { underlay: u, underlayImage: href } = s.doc;
       const under = a.underlay === true && u && href ? { href, box: underlayBox(u), opacity: 1 - u.fade } : undefined;
-      const drawn = plotExtent(s);
+      const drawn = plotExtent(s, true);
       const ext = under ? (drawn ? unionBox(drawn, under.box) : under.box) : drawn;
       if (!ext) throw new CommandError("no_result", "The drawing has nothing visible to export.");
       const span = Math.max(ext.maxX - ext.minX, ext.maxY - ext.minY, 1e-6);
@@ -151,7 +152,7 @@ register({
 
 register({
   name: "export.pdf",
-  summary: "PDF plot. Returns base64 in `base64`. Fits to one sheet unless `scale` is given.",
+  summary: "PDF plot. Returns base64 in `base64`. Fits to one sheet unless `scale` is given. At the scale and on the paper of the drawing's own page it plots as it stands there. Panel details and flat patterns with a sheet of their own are left out: plot them with `layout`.",
   mutates: false,
   args: {
     type: "object",
@@ -191,10 +192,11 @@ register({
     const areaW = (landscape ? paper.h : paper.w) - 2 * margin;
     const areaH = (landscape ? paper.w : paper.h) - 2 * margin - 6;
     const fitScale = Math.max((ext.maxX - ext.minX) / Math.max(areaW, 1), (ext.maxY - ext.minY) / Math.max(areaH, 1), 1e-6);
-    const dl = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? fitScale : scale)));
+    const dl = buildDisplayList(plottedModel(s.doc), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? fitScale : scale)));
     let r: ReturnType<typeof plotPdf>;
     try {
-      r = plotPdf(dl, { paper, landscape, fit, scale, monochrome: a.monochrome === true, title: "drawing", compress, ...(titleBlock ? { titleBlock } : {}) });
+      const page = fit ? undefined : ownPage(s.doc, ext, { paper, landscape, scale });
+      r = plotPdf(dl, { paper, landscape, fit, scale, ...(page ? { page } : {}), monochrome: a.monochrome === true, title: "drawing", compress, ...(titleBlock ? { titleBlock } : {}) });
     } catch (e) {
       throw new CommandError("bad_args", (e as Error).message);
     }

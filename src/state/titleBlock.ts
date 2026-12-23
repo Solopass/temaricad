@@ -2,7 +2,8 @@
 // on-screen page, the Plot dialog's preview, and the PDF.
 import type { CadDocument, Layout, TitleBlock } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
-import { activeScale } from "./sheetModel";
+import { isImperial } from "../kernel/panels";
+import { activeScale, setOnSheet } from "./sheetModel";
 import { scaleLabel } from "./scales";
 import { useDocumentStore } from "./useDocumentStore";
 
@@ -30,18 +31,32 @@ function layoutScale(doc: CadDocument, layout: Layout): string | undefined {
   const main = [...layout.viewports].sort((a, b) => b.w * b.h - a.w * a.h)[0];
   if (!main?.scale) return undefined;
   // Panel details are enlarged, and each has its own scale under its title.
-  const details = doc.entities.some((e) => {
-    if (e.kind !== "polyline" || !(e.panelDetails || e.panelFlats)) return false;
-    const [a, , c] = e.points;
-    return Math.hypot((a.x + c.x) / 2 - main.cx, (a.y + c.y) / 2 - main.cy) < 1e-3 * main.scale;
-  });
-  return details ? "As noted" : scaleLabel(main.scale);
+  return setOnSheet(doc, layout) ? "As noted" : scaleWords(doc, main.scale);
+}
+
+/** A scale as the drawing's units have it: 1/4" = 1'-0" says little in a drawing in millimeters. */
+const scaleWords = (doc: CadDocument, k: number) => (isImperial(doc.units) || k === 1 ? scaleLabel(k) : `1:${+k.toFixed(4)}`);
+
+/**
+ * The number of a sheet. The one filled in is that of the first sheet, and the next ones count on from it: 1, 2, 3 or
+ * A-101, A-102. The model is the first sheet when the others were made for its details and flat patterns.
+ */
+export function sheetNumber(doc: CadDocument, layout?: Layout | null): string {
+  const first = titleBlockOf(doc).sheetNo;
+  const layouts = doc.layouts ?? [];
+  const at = layout ? layouts.findIndex((l) => l.id === layout.id) : -1;
+  if (at < 0) return first;
+  const n = at + (layouts.every((l) => setOnSheet(doc, l)) ? 1 : 0);
+  if (!n) return first;
+  const digits = /\d+$/.exec(first)?.[0];
+  if (!digits || digits.length > 9) return `${first}-${n + 1}`;
+  return first.slice(0, -digits.length) + String(+digits + n).padStart(digits.length, "0");
 }
 
 /** The block's lines and words, independent of where on the page it sits. `layout` is the sheet it is drawn on, if any. */
 export function titleBlockLocal(doc: CadDocument, layout?: Layout | null): TitleMark {
   const tb = titleBlockOf(doc);
-  const scale = tb.scale || (layout && layoutScale(doc, layout)) || scaleLabel(activeScale(doc));
+  const scale = tb.scale || (layout && layoutScale(doc, layout)) || scaleWords(doc, activeScale(doc));
   const w = 168;
   const h = 22;
   const lines: [Vec2, Vec2][] = [
@@ -63,7 +78,7 @@ export function titleBlockLocal(doc: CadDocument, layout?: Layout | null): Title
       { pos: { x: 2, y: 3.4 }, str: tb.drawnBy || "Drawn by", h: 2.6, align: "left" },
       { pos: { x: 58, y: 3.4 }, str: tb.date || "Date", h: 2.6, align: "left" },
       { pos: { x: 114, y: 3.4 }, str: scale, h: 2.6, align: "left" },
-      { pos: { x: w - 14, y: 8 }, str: tb.sheetNo, h: 4, align: "center" },
+      { pos: { x: w - 14, y: 8 }, str: sheetNumber(doc, layout), h: 4, align: "center" },
     ],
   };
 }

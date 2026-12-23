@@ -85,7 +85,7 @@ export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }
     <div className="flex flex-col gap-1">
       {FIELDS.map(([k, label]) => (
         <label key={k} className="flex items-center justify-between gap-2 text-[12px]">
-          {label}
+          {k === "sheetNo" && doc.layouts?.length ? "First sheet no." : label}
           <input
             className={compact ? "mac-field w-[150px]" : "mac-field w-[160px]"}
             value={draft[k]}
