@@ -6,8 +6,8 @@ import { type PrimContext, entityBBox } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
 import type { Op } from "./ops";
 import { normalizeSheet, paperMm } from "./sheetModel";
-import { SCALE_PRESETS, scaleLabel } from "./scales";
-import { titleBlockLocal } from "./titleBlock";
+import { SCALE_PRESETS } from "./scales";
+import { scaleWords, titleBlockLocal } from "./titleBlock";
 
 /** Paper mm kept free along the edges of the page and around the title block, which stands 8 mm from the edges. */
 const MARGIN = 10;
@@ -124,5 +124,5 @@ export function sheetOps(doc: CadDocument, layerId: string, fit: Pick<SheetFit<u
 /** Said when the paper or the scale was changed. */
 export function sheetWords(doc: CadDocument, layerId: string, fit: Pick<SheetFit<unknown>, "sheet" | "k">): string | undefined {
   if (!sheetOps(doc, layerId, fit).length) return undefined;
-  return `The sheet is now ${PAPER_SIZES.find((p) => p.id === fit.sheet.paperId)!.label} at ${scaleLabel(fit.k)}, so that all of it fits.`;
+  return `The sheet is now ${PAPER_SIZES.find((p) => p.id === fit.sheet.paperId)!.label} at ${scaleWords(doc, fit.k)}, so that all of it fits.`;
 }
