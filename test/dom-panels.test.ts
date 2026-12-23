@@ -53,14 +53,19 @@ test("a selected wall with a window becomes a layout; a change redraws it and it
   expect(m.el.textContent).toContain("a wall with 1 opening");
   await m.press("OK");
   await m.done();
-  expect(made()).toMatchObject({ width: 5080, panelWidth: 1219.2, joint: 12.7, openings: [{ x: 1524, y: 762, width: 1016, height: 1016 }] });
-  expect(rows().at(-1)[1]).toBe("5");
+  expect(made()).toMatchObject({ width: 5080, panelWidth: 1219.2, joint: 15.875, system: "composite", around: "joints", openings: [{ x: 1524, y: 762, width: 1016, height: 1016 }] });
+  // 40 + 40 + 80 wide beside the window and 30 + 40 + 26 high: every panel is a rectangle.
+  expect(rows()[0]).toContain("FLAT WIDTH");
+  expect(rows()[0]).not.toContain("CUT-OUTS (W x H)");
 
   m = await mount();
   await m.type("Panel width", '60"');
   await m.type("Joint", "500'");
   expect(m.el.querySelector('[role="alert"]')!.textContent).toContain("joint");
   await m.type("Joint", '1"');
+  await m.type("Around openings", "notch");
+  await m.type("Across", "left");
+  await m.type("Up", "bottom");
   await m.type("First columns", '10", 20"');
   await m.press("OK");
   await m.done();

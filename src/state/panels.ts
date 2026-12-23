@@ -3,9 +3,9 @@
 // ordinary table that knows which layout it belongs to, so it can stand anywhere on the sheet.
 import { dimStyleOf } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
-import { type PanelLayout, type PanelOpening, type PanelPicture, layoutPanels, panelTable, sizeText } from "../kernel/panels";
+import { type PanelLayout, type PanelOpening, type PanelPicture, isImperial, layoutPanels, panelTable, panelNotes, sizeText } from "../kernel/panels";
 import { type PrimContext, entityBBox } from "../kernel/prims";
-import { textWidth } from "../kernel/textMetrics";
+import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
 import type { CadDocument, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
 import { formatLength } from "../kernel/units";
@@ -29,13 +29,17 @@ type Doc = Pick<CadDocument, "units" | "standard" | "dimStyle">;
 const DIM_FIRST = 9;
 const DIM_NEXT = 9;
 const TABLE_AWAY = 12;
+const NOTES_AWAY = 9;
+const NOTES_WIDE = 150;
+
+/** A size in finer fractions than the drawing's own, where it needs them. */
+const fine = (doc: Doc, mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatLength(mm, doc.units, { denominator: 64 }) : undefined);
 
 /** Dimensions of a row of sizes: joint to joint, or runs of equal ones together when they are too close for their words. */
 function chain(spans: [number, number][], total: number, doc: Doc, k: number): { a: number; b: number; text?: string }[] {
   if (spans.length < 2) return [];
   const h = dimStyleOf(doc).textHeight;
-  // Finer than the drawing's own fractions only where the size needs it.
-  const words = (mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatLength(mm, doc.units, { denominator: 64 }) : undefined);
+  const words = (mm: number) => fine(doc, mm);
   const plain = (mm: number) => words(mm) ?? formatLength(mm, doc.units, dimStyleOf(doc).format);
   const at = [0, ...spans.slice(1).map((s, i) => (spans[i][1] + s[0]) / 2), total];
   const parts = at.slice(1).map((b, i) => ({ a: at[i], b, n: 1 }));
@@ -89,7 +93,23 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     };
     const both = p.sizes ? fitted([q.mark, `${sizeText(q.width, doc.units)} x ${sizeText(q.height, doc.units)}`]) : null;
     const { lines, turned, fit } = both && both.fit >= 0.6 ? both : fitted([q.mark]);
-    out.push(...words({ x: (q.label.x0 + q.label.x1) / 2, y: (q.label.y0 + q.label.y1) / 2 }, lines, h * fit, turned, true));
+    const mid = { x: (q.label.x0 + q.label.x1) / 2, y: (q.label.y0 + q.label.y1) / 2 };
+    out.push(...words(mid, lines, h * fit, turned, true));
+    if (p.direction) {
+      // Which way the finish runs: an arrow in the lower right corner, where it stays clear of the words.
+      const up = p.direction === "up";
+      const size = 1.4 * h * k;
+      const [long, side] = up ? [size, 0.6 * h * k] : [0.6 * h * k, size];
+      const edge = 0.5 * h * k;
+      const wide = Math.max(textWidth(lines[0], h * fit, true), lines[1] ? textWidth(lines[1], 0.75 * h * fit) : 0) * k;
+      const tall = (lines.length > 1 ? 2.7 : 0.9) * h * fit * k;
+      const [halfW, halfH] = turned ? [tall / 2, wide / 2] : [wide / 2, tall / 2];
+      if (w > side + 2 * edge && t > long + 2 * edge && (w / 2 - edge - side > halfW || t / 2 - edge - long > halfH)) {
+        const [x1, y0] = [q.label.x1 - edge, q.label.y0 + edge];
+        const [a, b] = up ? [{ x: x1 - side / 2, y: y0 }, { x: x1 - side / 2, y: y0 + size }] : [{ x: x1 - size, y: y0 + long / 2 }, { x: x1, y: y0 + long / 2 }];
+        out.push({ ...base(), kind: "line", a, b, style: { penWeight: 0.18, endEnding: "arrow", endingSize: 0.6 * h } });
+      }
+    }
   }
 
   if (p.dims !== false) {
@@ -101,6 +121,34 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     out.push(dim({ x: 0, y: 0 }, { x: p.width, y: 0 }, { x: p.width / 2, y: y - (across.length ? DIM_NEXT * k : 0) }));
     for (const c of up) out.push(dim({ x: 0, y: c.a }, { x: 0, y: c.b }, { x: y, y: (c.a + c.b) / 2 }, c.text));
     out.push(dim({ x: 0, y: 0 }, { x: 0, y: p.height }, { x: y - (up.length ? DIM_NEXT * k : 0), y: p.height / 2 }));
+  }
+  if (p.dims !== false && p.openings.length) {
+    // Where the openings are: along the top, and up the right side.
+    const edges = (list: number[], total: number) => [0, ...list, total].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.5);
+    const dim = (a: Vec2, b: Vec2, linePoint: Vec2, mm: number): DimensionEntity => {
+      const text = fine(doc, mm);
+      return { ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, ...(text ? { textOverride: text } : {}) };
+    };
+    const xs = edges(p.openings.flatMap((o) => [o.x, o.x + o.width]), p.width);
+    const ys = edges(p.openings.flatMap((o) => [o.y, o.y + o.height]), p.height);
+    xs.slice(1).forEach((b, i) => out.push(dim({ x: xs[i], y: p.height }, { x: b, y: p.height }, { x: (xs[i] + b) / 2, y: p.height + DIM_FIRST * k }, b - xs[i])));
+    ys.slice(1).forEach((b, i) => out.push(dim({ x: p.width, y: ys[i] }, { x: p.width, y: b }, { x: p.width + DIM_FIRST * k, y: (ys[i] + b) / 2 }, b - ys[i])));
+  }
+  if (p.notes !== false) {
+    const left = (text: string, y: number, size: number, bold = false, color?: string): TextEntity => ({ ...base(), kind: "text", text, height: size, align: "left", rotation: 0, position: { x: 0, y }, ...(bold || color ? { style: { ...(bold ? { bold: true as const } : {}), ...(color ? { color } : {}) } } : {}) });
+    let y = -((p.dims === false ? 0 : DIM_FIRST + DIM_NEXT + 2) + NOTES_AWAY) * k;
+    out.push(left((p.name ?? "Panel layout").toUpperCase(), y, 5, true));
+    const inch = (12 * 25.4) / k;
+    const feet = isImperial(doc.units) && Math.abs(Math.round((inch / 25.4) * 32) - (inch / 25.4) * 32) < 1e-6;
+    out.push(left(`SCALE: ${feet ? `${sizeText(inch, doc.units)} = 1'-0"` : `1:${+k.toFixed(2)}`}`, (y -= 6 * k), 3));
+    y -= 7 * k;
+    const list = panelNotes(p, doc.units);
+    list.forEach((note, i) => {
+      const warn = i === list.length - 1 && !p.verified;
+      const lines = wrapText(note, 2.5, NOTES_WIDE, warn);
+      out.push(left(`${i + 1}.  ${lines.join("\n      ")}`, y, 2.5, warn, warn ? "#b00018" : undefined));
+      y -= (lines.length * 2.5 * LINE_HEIGHT + 1) * k;
+    });
   }
   const placed = out.map((e) => transformEntity(e, T));
   placed[0] = { ...(placed[0] as PolylineEntity), panels: { ...p, shapes: placed.length } };
@@ -158,8 +206,8 @@ export function panelTables(doc: CadDocument, group: Id): FoundTable[] {
 
 /** A new list of panels, to the right of the wall. */
 function newTable(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, group: Id, look: Omit<PanelLook, "groups">): Entity[] {
-  const at = apply(T, { x: p.width + TABLE_AWAY * look.k, y: p.height });
-  return tableShapes({ ...panelTable(pic, doc.units), panels: group }, at, { ...look, groups: [look.newId()], rotation: Math.atan2(T.b, T.a) });
+  const at = apply(T, { x: p.width + (TABLE_AWAY + (p.dims !== false && p.openings.length ? DIM_FIRST : 0)) * look.k, y: p.height });
+  return tableShapes({ ...panelTable(pic, doc.units, p), panels: group }, at, { ...look, groups: [look.newId()], rotation: Math.atan2(T.b, T.a) });
 }
 
 /** A layout and, when asked for, its table. */
@@ -189,7 +237,7 @@ export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, n
   };
   swap(v.members, shapes);
   const tables = panelTables(doc, group);
-  for (const t of tables) swap(t.members, table === false ? [] : redrawTable(now, t, panelTable(pic, doc.units, t.spec), newId).shapes);
+  for (const t of tables) swap(t.members, table === false ? [] : redrawTable(now, t, panelTable(pic, doc.units, p, t.spec), newId).shapes);
   if (table && !tables.length) swap([], newTable(doc, p, pic, v.place, group, look));
   return { patch: { label: "Change Panels", ops }, pic, shapes, tables: table === false ? 0 : tables.length || (table ? 1 : 0) };
 }

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { viewportRef } from "../canvas/controller";
 import { MATERIALS, materialById } from "../kernel/materials";
-import { type PanelLayout, type PanelOpening, isImperial, layoutPanels, readPanels, sizeText } from "../kernel/panels";
+import { type PanelLayout, type PanelOpening, type PanelSystem, flatText, isImperial, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../kernel/panels";
 import { textWidth } from "../kernel/textMetrics";
 import { formatLength, parseLength } from "../kernel/units";
 import type { Vec2 } from "../kernel/vec";
@@ -26,7 +26,7 @@ const UP: [PanelLayout["up"], string][] = [["bottom", "Full panels from the bott
 function fresh(): { layout: PanelLayout; at: Vec2 | null; note: string | null } {
   const { doc, selection, index } = useDocumentStore.getState();
   const metric = !isImperial(doc.units);
-  const start: PanelLayout = { width: metric ? 12000 : 40 * FT, height: metric ? 4000 : 14 * FT, panelWidth: metric ? 1200 : 4 * FT, panelHeight: metric ? 2400 : 8 * FT, joint: metric ? 12 : 12.7, across: "left", up: "bottom", around: "notch", numbers: "same", openings: [] };
+  const start: PanelLayout = { width: metric ? 12000 : 40 * FT, height: metric ? 4000 : 14 * FT, panelWidth: metric ? 1200 : 4 * FT, panelHeight: metric ? 2400 : 8 * FT, openings: [], ...newLayoutSettings({}, doc.units) } as unknown as PanelLayout;
   const chosen = doc.entities.filter((e) => selection.has(e.id) && !["text", "dimension", "guide"].includes(e.kind));
   if (!chosen.length) return { layout: start, at: null, note: null };
   try {
@@ -80,6 +80,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
     }
   };
 
+  const list = (v: number[] | undefined) => (v ?? []).map((x) => formatLength(x, units)).join(", ");
   const length = (label: string, value: number, onChange: (v: number) => void, width = 84) => (
     <span className="flex items-center justify-between gap-1">
       {label}
@@ -108,7 +109,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
         aria-label={label}
         placeholder={hint}
         disabled={off}
-        defaultValue={(layout[key] ?? []).map((v) => formatLength(v, units)).join(", ")}
+        defaultValue={list(layout[key])}
         onBlur={(e) => {
           const words = e.target.value.split(",").filter((w) => w.trim());
           try {
@@ -140,6 +141,10 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
         <div className="flex gap-4 p-4 text-[12px]">
           <div className="flex flex-col gap-2" style={{ width: WIDE }}>
             <b>{found ? "Change Panel Layout" : "New Panel Layout"}</b>
+            <div className="flex gap-2">
+              <input className="mac-field min-w-0 flex-1" aria-label="Name of the wall" placeholder="Name of the wall, e.g. North elevation" value={layout.name ?? ""} onChange={(e) => set({ name: e.target.value || undefined })} />
+              <input className="mac-field min-w-0 flex-1" aria-label="Finish" placeholder="Finish, e.g. M1 Alzinc Jade" value={layout.finish ?? ""} onChange={(e) => set({ finish: e.target.value || undefined })} />
+            </div>
             <svg width={WIDE} height={TALL} viewBox={`-2 -2 ${WIDE} ${TALL}`} className="border border-black bg-white" aria-label="Preview">
               {p && pic && (
                 <>
@@ -174,6 +179,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                       <th>Count</th>
                       <th>Width</th>
                       <th>Height</th>
+                      {layout.returns && <th>Flat</th>}
                       <th />
                     </tr>
                   </thead>
@@ -184,6 +190,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                         <td>{t.count}</td>
                         <td>{sizeText(t.width, units)}</td>
                         <td>{sizeText(t.height, units)}</td>
+                        {layout.returns && <td>{`${flatText(t.flat[0], units)} x ${flatText(t.flat[1], units)}`}</td>}
                         <td>{t.cuts?.length === 0 ? "" : t.cuts ? "cut-out" : "see drawing"}</td>
                       </tr>
                     ))}
@@ -191,7 +198,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                 </table>
               )}
             </div>
-            {pic && <p>{`${pic.panels.length} panels, ${pic.types.length} ${layout.numbers === "each" ? "numbers" : "kinds"}`}</p>}
+            {pic && <p>{`${pic.panels.length} panels, ${pic.types.length} different`}</p>}
             {pic?.warnings.map((w) => (
               <p key={w} className="text-[#8a4b00]">
                 {w}
@@ -209,6 +216,19 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
               {length("Wall edge", layout.edge ?? 0, (edge) => set({ edge: edge || undefined }))}
               {length("At openings", layout.gap ?? layout.joint, (gap) => set({ gap: gap === layout.joint ? undefined : gap }))}
             </div>
+            {choice("Kind of panel", layout.system ?? "plain", [["composite", "Aluminum composite"], ["phenolic", "Phenolic boards"], ["plain", "Other: face sizes only"]] as [PanelSystem, string][], (system) => {
+              const next = Object.fromEntries(Object.entries(systemSettings(system, units)).map(([k, v]) => [k, v ?? undefined]));
+              setLayout((l) => Object.fromEntries(Object.entries({ ...l, ...next, gap: undefined, ...(system === "plain" ? { direction: undefined } : { direction: l.direction ?? "up" }) }).filter(([, v]) => v !== undefined)) as unknown as PanelLayout);
+            })}
+            {choice("Finish runs", layout.direction ?? "any", [["up", "Up"], ["across", "Across"], ["any", "Doesn't matter"]], (d) => set({ direction: d === "any" ? undefined : (d as "up") }))}
+            {layout.system !== "plain" && layout.system && (
+              <div key={layout.system} className="grid grid-cols-2 gap-x-3 gap-y-1">
+                {layout.system === "composite" && length("Folded edge", layout.returns?.[0] ?? 0, (v) => set({ returns: v > 0 ? [v, ...(layout.returns?.slice(1) ?? [])] : undefined }))}
+                {layout.system === "composite" && length("Second fold", layout.returns?.[1] ?? 0, (v) => set({ returns: layout.returns ? [layout.returns[0], ...(v > 0 ? [v] : [])] : undefined }))}
+                {length("Sheet width", layout.sheet?.[0] ?? 0, (v) => set({ sheet: v > 0 ? [v, layout.sheet?.[1] ?? v] : undefined }))}
+                {length("Sheet length", layout.sheet?.[1] ?? 0, (v) => set({ sheet: v > 0 ? [layout.sheet?.[0] ?? v, v] : undefined }))}
+              </div>
+            )}
             {choice("Across", layout.across, ACROSS, (across) => set({ across, ...(across === "left" ? {} : { columns: undefined }) }))}
             {choice("Up", layout.up, UP, (up) => set({ up, ...(up === "bottom" ? {} : { rows: undefined }) }))}
             {choice("Around openings", layout.around, [["notch", "Cut panels to fit"], ["joints", "Joints along their sides"]], (around) => set({ around, ...(around === "notch" ? {} : { columns: undefined, rows: undefined }) }))}
@@ -266,6 +286,8 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
               <input type="color" aria-label="Colour" value={color} onChange={(e) => set({ color: e.target.value })} />
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {tick("Title and notes", layout.notes !== false, (on) => set({ notes: on ? undefined : false }))}
+              {tick("Measured on site", !!layout.verified, (on) => set({ verified: on || undefined }))}
               {tick("Table of panels", table, setTable)}
               {tick("Dimensions", layout.dims !== false, (on) => set({ dims: on ? undefined : false }))}
               {tick("Sizes on the panels", !!layout.sizes, (on) => set({ sizes: on || undefined }))}

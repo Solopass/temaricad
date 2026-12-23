@@ -6,12 +6,13 @@ import { execute } from "../src/api/registry";
 import { Session } from "../src/api/session";
 import { exportDxf, importDxf } from "../src/io/dxfCodec";
 import { parseDocument, serializeDocument } from "../src/io/nativeJson";
-import { type Panel, type PanelLayout, layoutPanels, panelRows, readPanels, sizeText } from "../src/kernel/panels";
+import { type Panel, type PanelLayout, flatText, layoutPanels, panelNotes, panelRows, readPanels, sizeText } from "../src/kernel/panels";
 import { pointInRings } from "../src/kernel/regionOps";
 import type { DimensionEntity, PolylineEntity, TextEntity } from "../src/kernel/types";
 import { newDocument } from "../src/state/useDocumentStore";
 
 const IN = 25.4;
+const FT = 304.8;
 /** All in inches. */
 const wall = (o: Record<string, any>): PanelLayout => {
   const mm = (v: any): any => (typeof v === "number" ? v * IN : Array.isArray(v) ? v.map(mm) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mm(x)])) : v);
@@ -175,17 +176,24 @@ const start = () => {
   const rows = () => texts().find((e) => e.table)!.table!.rows;
   return { s, run, texts, rows };
 };
-const WALL = { width: "20'", height: "10'", panelWidth: "4'", panelHeight: "5'", joint: '1/2"', openings: [{ x: "6'", y: "3'", width: "5'", height: "4'", name: "W1" }] };
+/** Panels cut around openings, with nothing that a kind of panel brings along. */
+const CUT = { system: "plain", around: "notch", across: "left", up: "bottom", numbers: "same" };
+const WALL = { ...CUT, width: "20'", height: "10'", panelWidth: "4'", panelHeight: "5'", joint: '1/2"', openings: [{ x: "6'", y: "3'", width: "5'", height: "4'", name: "W1" }] };
 
 test("draw, change and undo: the numbers and the table follow", () => {
   const { s, run, rows, texts } = start();
   const d = run("draw.panels", { ...WALL, at: [1000, 2000], group: "p" });
-  expect(rows()[0]).toEqual(["PANEL", "QTY", "WIDTH", "HEIGHT", "SQ FT", "CUT-OUTS (W x H)"]);
+  expect(rows()[0]).toEqual([expect.stringMatching(/^PANELS?$/), "QTY", "WIDTH", "HEIGHT", "SQ FT", "CUT-OUTS (W x H)"]);
   expect(rows().at(-1)![1]).toBe(String(d.count));
   // A number on every panel, and dimensions that add up to the wall.
   for (const t of d.panels) expect(texts().filter((e) => !e.table && e.groups![0] === "p" && e.text === t.number).length).toBe(t.count);
   const dims = s.doc.entities.filter((e): e is DimensionEntity => e.kind === "dimension");
-  const level = dims.filter((e) => e.points[0].y === e.points[1].y).map((e) => e.points[1].x - e.points[0].x);
+  // The ones along the top show where the window is.
+  const top = dims.filter((e) => e.points[0].y === 5048 && e.points[1].y === 5048).map((e) => e.points[1].x - e.points[0].x);
+  expect(top.map((v) => +(v / FT).toFixed(6))).toEqual([6, 5, 9]);
+  const side = dims.filter((e) => e.points[0].x === 7096 && e.points[1].x === 7096).map((e) => e.points[1].y - e.points[0].y);
+  expect(side.map((v) => +(v / FT).toFixed(6))).toEqual([3, 4, 3]);
+  const level = dims.filter((e) => e.points[0].y === 2000 && e.points[1].y === 2000).map((e) => e.points[1].x - e.points[0].x);
   expect(Math.max(...level)).toBeCloseTo(6096, 6);
   expect(level.reduce((a, b) => a + b, 0)).toBeCloseTo(2 * 6096, 6);
 
@@ -247,10 +255,94 @@ test("a wall and windows already drawn", () => {
   run("draw.rect", { from: [100, 100], to: [6196, 3148], id: "w" });
   run("draw.rect", { from: [1100, 1000], to: [2100, 2000], id: "a" });
   run("draw.rect", { from: [1150, 1050], to: [2050, 1950], id: "glass" });
-  const d = run("draw.panels", { from: ["w", "a", "glass"], panelWidth: 1200, panelHeight: 3048, joint: 10, group: "p" });
+  const d = run("draw.panels", { ...CUT, from: ["w", "a", "glass"], panelWidth: 1200, panelHeight: 3048, joint: 10, group: "p" });
   expect(d.panels.length).toBeGreaterThan(1);
   const i = run("panels.info", { id: "p" });
   expect(i).toMatchObject({ at: [100, 100], layout: { width: 6096, height: 3048, openings: [{ x: 1000, y: 900, width: 1000, height: 1000 }] } });
   run("draw.polygon", { points: [[0, 5000], [4000, 5000], [2000, 8000]], id: "gable" });
   expect(execute(s, "draw.panels", { from: ["gable"], panelWidth: 1200, panelHeight: 2400 })).toMatchObject({ ok: false, error: { message: expect.stringContaining("rectangle") } });
+});
+
+// ------------------------------------------------------------- what a shop needs
+
+/** 10' x 8', a window of 4' x 3', as a new layout starts. */
+const NEW = { width: "10'", height: "8'", panelWidth: "4'", panelHeight: "4'", openings: [{ x: "3'", y: "3'", width: "4'", height: "3'", name: "W1" }] };
+
+test("flat sizes: every folded edge adds its depth less what the fold takes off", () => {
+  const flat = (o: object) => layoutPanels({ ...wall({ width: 30, height: 60 }), ...o }, "architectural").types[0].flat.map((v) => flatText(v, "architectural"));
+  expect(flat({})).toEqual(['30.000"', '60.000"']);
+  // One fold: 30 + 2 x (1 - 0.08).
+  expect(flat({ returns: [IN], fold: 0.08 * IN })).toEqual(['31.840"', '61.840"']);
+  // Two: 30 + 2 x (1.063 + 1.063 - 2 x 0.08).
+  expect(flat({ returns: [1.063 * IN, 1.063 * IN], fold: 0.08 * IN })).toEqual(['33.932"', '63.932"']);
+  expect(() => readPanels({ ...wall({}), returns: [2], fold: 3 })).toThrow(/deeper/);
+  expect(() => readPanels({ ...wall({}), returns: [25, 25, 25] })).toThrow(/one or two/);
+});
+
+test("weights count the folded edges, and leave out what is cut out", () => {
+  // 1 m x 2 m with a hole of 0.5 x 0.5, edges adding 20 mm a side, 10 kg/m².
+  const p = readPanels({ width: 1000, height: 2000, panelWidth: 1000, panelHeight: 2000, joint: 0, returns: [22], fold: 2, weight: 10, openings: [{ x: 200, y: 200, width: 500, height: 500 }] });
+  expect(layoutPanels(p, "mm").types[0].weight).toBeCloseTo((1.04 * 2.04 - 0.25) * 10, 9);
+});
+
+test("panels too large for a sheet are pointed out, by the way the finish runs", () => {
+  const warned = (o: object) => layoutPanels(readPanels({ width: 3000, height: 1200, panelWidth: 3000, panelHeight: 1200, joint: 16, sheet: [4000, 1300], trim: 5, ...o }), "mm").warnings.some((w) => w.startsWith("Too large for a sheet of 1300 x 4000"));
+  expect(warned({})).toBe(false);
+  expect(warned({ direction: "across" })).toBe(false);
+  expect(warned({ direction: "up" })).toBe(true);
+  // It is the flat piece that has to fit, and the trimmed edges are lost.
+  expect(warned({ returns: [50], fold: 2 })).toBe(true);
+  expect(warned({ trim: 51 })).toBe(true);
+});
+
+test("every panel has a number, and the list keeps equal ones together", () => {
+  const p = layoutPanels(wall({ numbers: "each", height: 193, prefix: "A" }), "architectural");
+  expect(p.types.map((t) => [t.mark, t.count])).toEqual([["A1 to A4, A6 to A9", 8], ["A5, A10", 2]]);
+});
+
+test("the notes say what the sizes mean and what is still to be checked", () => {
+  const p = { ...wall({}), returns: [IN], fold: 2, finish: "Jade", direction: "up" as const, weight: 7 };
+  const all = panelNotes(p, "architectural").join("\n");
+  for (const w of ["FINISH: JADE", "FINISHED FACE", "TEST BEND", "ADD THE FOLDED EDGES AROUND THEM", 'JOINTS 1/2"', "ARROWS", "WITHOUT FRAMES", "ENGINEER"]) expect(all).toContain(w);
+  expect(panelNotes(p, "architectural").at(-1)).toStartWith("DO NOT FABRICATE");
+  expect(panelNotes({ ...p, verified: true }, "architectural").join()).not.toContain("DO NOT FABRICATE");
+  expect(panelNotes(wall({}), "architectural").join()).not.toMatch(/FOLDED|ARROWS|WEIGHTS/);
+});
+
+test("a new layout starts the way shop drawings are made, and another kind of panel brings its own sizes", () => {
+  const { s, run, rows, texts } = start();
+  const d = run("draw.panels", { ...NEW, at: [0, 0], group: "p", name: "North elevation" });
+  // Joints run along the window: only rectangles, and equal ones.
+  expect(d.panels.every((t: any) => !t.cutOuts)).toBe(true);
+  expect(run("panels.info", { id: "p" }).layout).toMatchObject({ system: "composite", joint: 0.625 * IN, returns: [IN], direction: "up", numbers: "each", around: "joints" });
+  expect(rows()[0]).toEqual(["PANELS", "QTY", "WIDTH", "HEIGHT", "FLAT WIDTH", "FLAT HEIGHT", "LB EACH", "SQ FT"]);
+  const marks = texts().filter((e) => !e.table && /^\d+$/.test(e.text) && e.groups![0] === "p").map((e) => Number(e.text));
+  expect(marks.sort((a, b) => a - b)).toEqual(Array.from({ length: d.count }, (_, i) => i + 1));
+  const arrows = () => s.doc.entities.filter((e) => e.kind === "line" && e.style?.endEnding === "arrow");
+  expect(arrows().length).toBe(d.count);
+  expect(texts().some((e) => e.text === "NORTH ELEVATION")).toBe(true);
+  expect(texts().some((e) => e.text.includes("DO NOT FABRICATE") && e.style?.color === "#b00018")).toBe(true);
+
+  // Files keep all of it, also as DXF.
+  const layout = run("panels.info", { id: "p" }).layout;
+  expect(parseDocument(serializeDocument(s.doc)).doc.entities).toEqual(s.doc.entities);
+  const back = importDxf(exportDxf(s.doc, s.index.ctx!)).doc.entities.find((e): e is PolylineEntity => e.kind === "polyline" && !!e.panels)!;
+  expect(back.panels).toMatchObject(layout);
+
+  run("panels.edit", { id: "p", system: "phenolic" });
+  const next = run("panels.info", { id: "p" }).layout;
+  expect(next).toMatchObject({ system: "phenolic", joint: 8, sheet: [1300, 4100] });
+  expect(next.returns).toBeUndefined();
+  expect(rows()[0]).not.toContain("FLAT WIDTH");
+  expect(run("panels.edit", { id: "p", joint: 5 }).warnings.join()).toContain("grow in the heat");
+  run("panels.edit", { id: "p", joint: null, direction: null, notes: false, verified: true });
+  expect(run("panels.info", { id: "p" }).layout.joint).toBe(8);
+  expect(arrows().length).toBe(0);
+  expect(texts().some((e) => /FABRICATE|SCALE/.test(e.text))).toBe(false);
+});
+
+test("own columns start with panels cut around the openings, since their joints are already set", () => {
+  const { run } = start();
+  run("draw.panels", { ...NEW, at: [0, 0], group: "p", columns: ["2'", "3'"] });
+  expect(run("panels.info", { id: "p" }).layout).toMatchObject({ around: "notch", across: "left", up: "even" });
 });

@@ -1,7 +1,7 @@
 // draw.panels: a wall face divided into panels, numbered, with a table of their sizes.
 // panels.info and panels.edit read and change it.
 import { MATERIAL_IDS } from "../../kernel/materials";
-import { ACROSS, PANEL_FIELDS, type PanelLayout, type PanelPicture, UP, readPanels, sizeText } from "../../kernel/panels";
+import { ACROSS, PANEL_FIELDS, type PanelLayout, type PanelPicture, type PanelSystem, SYSTEM_IDS, UP, newLayoutSettings, readPanels, sizeText, systemSettings } from "../../kernel/panels";
 import { addPatch } from "../../state/ops";
 import { CHANGED, type FoundPanels, newPanels, panelTables, panelsOf, redrawPanels, wallFromShapes } from "../../state/panels";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
@@ -15,16 +15,16 @@ const FIELDS = {
   height: L("Height of the wall."),
   panelWidth: L("Width of a full panel: its face, without the joint. With even: the widest allowed."),
   panelHeight: L("Height of a full panel. With even: the tallest allowed."),
-  joint: L("Space between two panels. Default 1/2\"."),
+  joint: L("Space between two panels. The default comes with the system."),
   edge: L("Space between the panels and the edges of the wall. Default 0."),
   gap: L("Space between the panels and an opening. Default: the joint."),
-  across: { enum: [...ACROSS], description: "left (default): full panels from the left, the cut one at the right; right: the other way round; center: equal cut panels at both ends, never slivers; even: all the same width." },
-  up: { enum: [...UP], description: "The same for the height: bottom (default), top, center or even." },
-  columns: { type: "array", description: "Widths of the first columns from the left, when they differ; full panels follow. Only with across: left." },
-  rows: { type: "array", description: "Heights of the first rows from the bottom; full panels follow. Only with up: bottom." },
-  around: { enum: ["notch", "joints"], description: "notch (default): panels are cut around openings. joints: joints run along the sides of every opening, so all panels stay rectangles." },
+  across: { enum: [...ACROSS], description: "even (default): all the same width, no wider than panelWidth. left: full panels from the left, the cut one at the right; right: the other way round; center: equal cut panels at both ends, never slivers." },
+  up: { enum: [...UP], description: "The same for the height: even (default), bottom, top or center." },
+  columns: { type: "array", description: "Widths of the first columns from the left, when they differ; full panels follow. Goes with across: left and around: notch." },
+  rows: { type: "array", description: "Heights of the first rows from the bottom; full panels follow. Goes with up: bottom and around: notch." },
+  around: { enum: ["notch", "joints"], description: "joints (default): joints run along the sides of every opening, so all panels stay rectangles. notch: panels are cut around openings." },
   openings: { type: "array", items: { type: "object" }, description: "Windows and doors: [{x, y, width, height, name}]. x and y of the lower left corner, from the lower left corner of the wall." },
-  numbers: { enum: ["same", "each"], description: "same (default): panels of one size and shape share a number. each: every panel has its own." },
+  numbers: { enum: ["same", "each"], description: "each (default): every panel has its own number, and the table lists equal panels together. same: panels of one size and shape share a number." },
   prefix: { type: "string", description: "Put before every number, e.g. \"A-\"." },
   start: { type: "integer", minimum: 0, description: "First number. Default 1." },
   sizes: { type: "boolean", description: "Write the size under each number." },
@@ -32,6 +32,17 @@ const FIELDS = {
   color: { type: "string", description: "Colour of the panels, #rrggbb." },
   material: { enum: [...MATERIAL_IDS], description: "Material of the panels." },
   textHeight: { type: "number", exclusiveMinimum: 0, description: "Height of the numbers, paper mm. Default 3. They shrink to fit small panels." },
+  name: { type: "string", description: "Name of the wall, for the title, e.g. \"North elevation\"." },
+  finish: { type: "string", description: "Finish and colour in words, for the notes, e.g. \"M1 Alzinc Jade\"." },
+  system: { enum: [...SYSTEM_IDS], description: "Kind of panel. Sets joint, returns, fold, sheet, trim and weight to usual values, which can each be given too. composite (default): aluminum composite with edges folded back 1\"; phenolic: flat boards, 10 mm; plain: none of these." },
+  returns: { type: "array", maxItems: 2, items: {}, description: "Depth of the edges folded back, one fold or two, measured outside. The table then gives flat sizes too. Default for composite: [1\"]." },
+  fold: L("What each fold takes off the flat size; found with a test bend. Default for composite: 0.08\"."),
+  sheet: { type: "array", minItems: 2, maxItems: 2, items: {}, description: "[width, length] of the sheets the panels are cut from. Panels that don't fit are reported." },
+  trim: L("Lost along every edge of a sheet."),
+  direction: { enum: ["up", "across"], description: "Which way the finish or grain runs, shown by an arrow on each panel. It runs along the length of a sheet." },
+  weight: { type: "number", exclusiveMinimum: 0, description: "Weight of the sheet, kg per m², for the weights in the table." },
+  notes: { type: "boolean", description: "false leaves out the title and notes under the drawing." },
+  verified: { type: "boolean", description: "true once the wall and openings were measured on site. Until then a note says not to fabricate. Only set it when the user says so." },
 };
 
 const pick = (a: Record<string, unknown>) => Object.fromEntries(PANEL_FIELDS.filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
@@ -40,7 +51,7 @@ const read = (s: SessionLike, raw: unknown) => reading("panels", () => readPanel
 /** The list of panels, in mm and as the table writes them. */
 const told = (s: SessionLike, pic: PanelPicture) => ({
   count: pic.panels.length,
-  panels: pic.types.map((t) => ({ number: t.mark, count: t.count, width: t.width, height: t.height, size: `${sizeText(t.width, s.doc.units)} x ${sizeText(t.height, s.doc.units)}`, area: t.area, ...(t.cuts?.length ? { cutOuts: t.cuts } : {}), ...(t.cuts ? {} : { seeDrawing: true }) })),
+  panels: pic.types.map((t) => ({ number: t.mark, count: t.count, width: t.width, height: t.height, flat: t.flat, ...(t.weight ? { weight: t.weight } : {}), size: `${sizeText(t.width, s.doc.units)} x ${sizeText(t.height, s.doc.units)}`, area: t.area, ...(t.cuts?.length ? { cutOuts: t.cuts } : {}), ...(t.cuts ? {} : { seeDrawing: true }) })),
   ...(pic.warnings.length ? { warnings: pic.warnings } : {}),
 });
 
@@ -71,7 +82,9 @@ register({
     if (!drawn && a.at === undefined) throw new CommandError("bad_args", 'Give "at", or "from" to use shapes already drawn.', { argument: "at" });
     const { at: drawnAt, ...wall } = drawn ?? {};
     const at = a.at === undefined ? drawnAt! : pointArg(a.at, s.doc.units, "at");
-    const p = read(s, { joint: 12.7, ...wall, ...pick(a) });
+    const mm = (k: string) => (a[k] === undefined ? undefined : lengthArg(a[k], s.doc.units, k));
+    const start = newLayoutSettings({ ...a, panelWidth: mm("panelWidth"), panelHeight: mm("panelHeight") }, s.doc.units, a.system as PanelSystem | undefined);
+    const p = read(s, { ...start, ...wall, ...pick(a) });
     const group = typeof a.group === "string" && a.group ? a.group : newId("g");
     if (s.doc.entities.some((e) => e.groups?.includes(group))) throw new CommandError("bad_args", `A group with id "${group}" already exists.`, { id: group });
     const made = reading("panels", () => newPanels(s.doc, p, at, { newId, layerId: layer.id, k: layer.scale || 1, groups: [group], tags: a.tags === undefined ? [] : tagsArg(a.tags) }, a.table !== false));
@@ -125,8 +138,9 @@ register({
     const v = panelsArg(s, a.id);
     const change = pick(a);
     if (!Object.keys(change).length && a.table === undefined) throw new CommandError("bad_args", "Give something to change.");
-    const next: Record<string, unknown> = { ...v.layout, ...change };
-    for (const [k, x] of Object.entries(next)) if (x === null) k === "joint" ? (next[k] = 12.7) : delete next[k];
+    // Another kind of panel brings its own sizes.
+    const next: Record<string, unknown> = { ...v.layout, ...(a.system ? systemSettings(a.system as PanelSystem, s.doc.units) : {}), ...change };
+    for (const [k, x] of Object.entries(next)) if (x === null) k === "joint" ? (next[k] = systemSettings((next.system as PanelSystem | null | undefined) ?? "plain", s.doc.units).joint) : delete next[k];
     const p: PanelLayout = read(s, next);
     editableEntities(s, [...v.members, ...panelTables(s.doc, groupOf(v)).flatMap((t) => t.members)].map((e) => e.id));
     const r = reading("panels", () => redrawPanels(s.doc, v, p, newId, a.table as boolean | undefined));

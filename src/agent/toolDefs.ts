@@ -2,7 +2,7 @@
 // Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
 import { FADE, MATERIAL_IDS } from "../kernel/materials";
-import { ACROSS, UP } from "../kernel/panels";
+import { ACROSS, SYSTEM_IDS, UP } from "../kernel/panels";
 import { BAR_SHAPES, PART_KINDS, WALL_PRESETS } from "../kernel/wallBuild";
 import { WRITING_RULES } from "./instructions";
 import { VIEW_NAMES } from "../kernel/solidViews";
@@ -73,18 +73,22 @@ export const PANELS = {
   height: { ...positive, description: "Height of the wall." },
   panelWidth: { ...positive, description: "Width of a full panel, without the joint." },
   panelHeight: { ...positive, description: "Height of a full panel." },
-  joint: { type: "number", minimum: 0, description: "Space between panels. Default 12.7." },
+  joint: { type: "number", minimum: 0, description: "Space between panels. Default: usual for the system." },
   edge: { type: "number", minimum: 0, description: "Space at the edges of the wall. Default 0." },
   gap: { type: "number", minimum: 0, description: "Space around openings. Default: the joint." },
   openings: { type: "array", maxItems: 200, items: obj({ x: num, y: num, width: positive, height: positive, name: nameArg }, ["x", "y", "width", "height"]) },
   across: { type: "string", enum: [...ACROSS] },
   up: { type: "string", enum: [...UP] },
   around: { type: "string", enum: ["notch", "joints"] },
-  numbers: { type: "string", enum: ["same", "each"], description: "same: equal panels share a number (default)." },
+  numbers: { type: "string", enum: ["same", "each"], description: "each: every panel has its own number (default). same: equal panels share one." },
   prefix: { type: "string", description: "Goes before the numbers, e.g. A-." },
   sizes: { type: "boolean", description: "Write sizes on the panels." },
   color: { type: "string", description: "#rrggbb" },
   material: { type: "string", enum: MATERIAL_IDS },
+  title: { type: "string", description: "Name of the wall, written under the drawing, e.g. North elevation." },
+  finish: { type: "string", description: "Finish in words, e.g. M1 Alzinc Jade." },
+  system: { type: "string", enum: SYSTEM_IDS, description: "composite (default): aluminum composite, edges folded back 25 mm. phenolic: flat boards. plain: anything else." },
+  direction: { type: "string", enum: ["up", "across"], description: "Which way the finish runs." },
 };
 
 /** A shape item for add_shapes: `kind` first, then required fields, then optional ones. */
@@ -336,7 +340,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "draw_panels",
     description:
       "Lay out panels on a wall face seen flat, as on a shop drawing for metal, composite or phenolic wall panels. Give the sizes in mm; the app places the panels, cuts them at the edges and around windows and doors, numbers them, and adds a table with the count and size of each. Never draw the panels or their table yourself. " +
-      "openings: x and y of the lower left corner, from the lower left corner of the wall. across and up: where full panels start, center for equal cut ends, even for panels of one size no larger than the given one. around: notch cuts panels around openings, joints runs joints along their sides so all panels stay rectangles. Change it later with edit_panels. For a wall seen in 3D with its layers use draw_wall_view.",
+      "openings: x and y of the lower left corner, from the lower left corner of the wall. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For a wall seen in 3D with its layers use draw_wall_view.",
     inputSchema: obj({ at: { ...point, description: "Lower left corner of the wall." }, ...PANELS, name: nameArg }, ["at", "width", "height", "panelWidth", "panelHeight"]),
   },
   {
