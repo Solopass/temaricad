@@ -20,6 +20,7 @@ import { copySelection, cutSelection, pasteSelection } from "../state/clipboard"
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
 import { describeSelection } from "../state/inspect";
 import { openPicture } from "../state/picture";
+import { openPanels } from "../state/panels";
 import { openTable } from "../state/tables";
 import { openSolidView, openWallView, selectedView } from "../state/solidViewEdit";
 import { SheetDialog } from "./SheetDialog";
@@ -368,6 +369,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
                 { label: "New 3D View…", run: openSolidView },
                 { label: "New 3D Wall…", run: openWallView },
               ]),
+          { label: editable.some((e) => e.kind === "polyline" && e.panels) ? "Change Panel Layout…" : "Panel Layout…", run: openPanels },
           { label: "Table…", run: openTable },
           {
             label: "Make Symbol…",

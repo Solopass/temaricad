@@ -2,6 +2,7 @@
 // document's own `version` is the schema version (migrated before validation).
 import { isImage, readUnderlay } from "../kernel/underlay";
 import { readDxfSource } from "./dxfKeep";
+import { readPanels } from "../kernel/panels";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
 import { patternById } from "../kernel/hatch";
@@ -196,6 +197,16 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         const { outline, shapes } = (any.view3d ?? {}) as { outline?: unknown; shapes?: unknown };
         if (recipe && isPts(outline, 3) && isPos(shapes)) any.view3d = { ...recipe, outline, shapes };
         else delete any.view3d;
+      }
+      if (any.panels !== undefined) {
+        const { shapes, ...layout } = (any.panels ?? {}) as Record<string, unknown>;
+        // Damaged: the panels stay, as plain shapes.
+        try {
+          if (!Number.isInteger(shapes)) throw new Error();
+          any.panels = { ...readPanels(layout), shapes };
+        } catch {
+          delete any.panels;
+        }
       }
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":

@@ -1096,7 +1096,7 @@ const DIM_PEN = 0.18;
 const UNIT_DECIMALS: Partial<Record<UnitSystem, number>> = { engineering: 3, mm: 2, cm: 3 };
 
 /** The parts of an entity that no DXF object can hold, for reading the file back. */
-const RECIPES = ["view3d", "table", "callout", "slant", "real", "solid"] as const;
+const RECIPES = ["view3d", "panels", "table", "callout", "slant", "real", "solid"] as const;
 /** Extended data can hold 16 KB on one object. */
 const MAX_RECIPE = 12000;
 function recipeTags(e: Entity): string[] {

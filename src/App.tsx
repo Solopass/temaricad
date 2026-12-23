@@ -19,6 +19,8 @@ import { SolidViewDialog } from "./components/SolidViewDialog";
 import { WallViewDialog } from "./components/WallViewDialog";
 import { PictureDialog } from "./components/PictureDialog";
 import { TableDialog } from "./components/TableDialog";
+import { PanelsDialog } from "./components/PanelsDialog";
+import { type FoundPanels, selectedPanels } from "./state/panels";
 import { type FoundTable, selectedTable } from "./state/tables";
 import type { SolidsRecipe } from "./kernel/solidItems";
 import { postNotice } from "./state/notices";
@@ -73,6 +75,7 @@ export default function App() {
   const [agentOpen, setAgentOpen] = useState(() => loadFlag(AGENT_OPEN));
   const [picture, setPicture] = useState<{ view: FoundView | null } | null>(null);
   const [table, setTable] = useState<{ table: FoundTable | null } | null>(null);
+  const [panels, setPanels] = useState<{ found: FoundPanels | null } | null>(null);
   const [solidView, setSolidView] = useState<{ view: FoundView | null; wall: boolean; pieces?: SolidsRecipe } | null>(null);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
@@ -130,6 +133,12 @@ export default function App() {
         if (typeof view === "string") postNotice(view);
         setPicture({ view: typeof view === "string" ? null : view });
       }
+      if (id === "panels.open") {
+        const { doc, selection } = useDocumentStore.getState();
+        const found = selectedPanels(doc, selection);
+        if (typeof found === "string") postNotice(found);
+        else setPanels({ found });
+      }
       if (id === "table.open") {
         const { doc, selection } = useDocumentStore.getState();
         const t = selectedTable(doc, selection);
@@ -174,6 +183,7 @@ export default function App() {
       {solidView?.wall && <WallViewDialog view={solidView.view} onClose={() => setSolidView(null)} onPieces={(pieces) => setSolidView({ view: solidView.view, wall: false, pieces })} />}
       {solidView && !solidView.wall && <SolidViewDialog view={solidView.view} start={solidView.pieces} onClose={() => setSolidView(null)} />}
       {picture && <PictureDialog view={picture.view} onClose={() => setPicture(null)} />}
+      {panels && <PanelsDialog found={panels.found} onClose={() => setPanels(null)} />}
       {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>

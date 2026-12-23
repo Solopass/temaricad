@@ -1,6 +1,7 @@
 // Document data model. Everything is plain, serializable data (no functions,
 // no class instances) so it can go straight into the store, undo stack and
 // the .tcad file. Model units are millimetres; angles are radians, CCW.
+import type { PanelLayout } from "./panels";
 import type { SolidsRecipe } from "./solidItems";
 import type { Underlay } from "./underlay";
 import type { Vec2 } from "./vec";
@@ -94,6 +95,8 @@ export interface PolylineEntity extends EntityBase {
    * view has, to notice when others were added to or taken from its group. See state/solidViews.
    */
   view3d?: SolidsRecipe & { outline: Vec2[]; shapes: number };
+  /** On the outline of a wall with a panel layout: what the layout is made from, and how many shapes it has. See state/panels. */
+  panels?: PanelLayout & { shapes: number };
 }
 
 export interface DoubleLineEntity extends EntityBase {
@@ -368,6 +371,8 @@ export interface TableSpec {
   header?: true;
   /** Extra space between rows. */
   gap?: number;
+  /** Group id of the panel layout this table lists; its rows follow the layout. */
+  panels?: Id;
 }
 
 export interface TextEntity extends EntityBase {
