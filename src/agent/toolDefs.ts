@@ -341,7 +341,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     description:
       "Lay out panels on a wall face seen flat, as on a shop drawing for metal, composite or phenolic wall panels. Give the sizes in mm; the app places the panels, cuts them at the edges and around windows and doors, numbers them, and adds a table with the count and size of each. Never draw the panels or their table yourself. " +
       "openings: x and y of the lower left corner, from the lower left corner of the wall. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For a wall seen in 3D with its layers use draw_wall_view.",
-    inputSchema: obj({ at: { ...point, description: "Lower left corner of the wall." }, ...PANELS, name: nameArg }, ["at", "width", "height", "panelWidth", "panelHeight"]),
+    inputSchema: obj({ ...PANELS, name: nameArg, at: { ...point, description: "Lower left corner of the wall. Leave it out: the app then sets everything out on the sheet, clear of the title block." } }, ["width", "height", "panelWidth", "panelHeight"]),
   },
   {
     name: "edit_panels",

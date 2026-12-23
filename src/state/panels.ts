@@ -7,11 +7,13 @@ import { type PanelLayout, type PanelOpening, type PanelPicture, isImperial, lay
 import { type PrimContext, entityBBox } from "../kernel/prims";
 import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
-import type { CadDocument, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
+import type { BBox, CadDocument, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
 import { formatLength } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
-import type { Op, Patch } from "./ops";
+import { type Arrangement, type SheetFit, around, fitOnSheet, larger, onSheet, sheetOps, sheetWords, takenBy } from "./fitSheet";
+import { type Op, type Patch, addPatch } from "./ops";
 import { canSelect } from "./selection";
+import { normalizeSheet, sheetBounds } from "./sheetModel";
 import { type FoundTable, redrawTable, tableOf, tableShapes } from "./tables";
 
 export interface PanelLook {
@@ -204,11 +206,15 @@ export function panelTables(doc: CadDocument, group: Id): FoundTable[] {
   });
 }
 
+const right = (p: PanelLayout) => TABLE_AWAY + (p.dims !== false && p.openings.length ? DIM_FIRST : 0);
+
 /** A new list of panels, to the right of the wall. */
 function newTable(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, group: Id, look: Omit<PanelLook, "groups">): Entity[] {
-  const at = apply(T, { x: p.width + (TABLE_AWAY + (p.dims !== false && p.openings.length ? DIM_FIRST : 0)) * look.k, y: p.height });
+  const at = apply(T, { x: p.width + right(p) * look.k, y: p.height });
   return tableShapes({ ...panelTable(pic, doc.units, p), panels: group }, at, { ...look, groups: [look.newId()], rotation: Math.atan2(T.b, T.a) });
 }
+
+export const OFF_SHEET = "Part of the panel layout lies off the sheet or on its title block. Larger paper or a smaller scale makes room: Layout ▸ Rulers & Drawing Size.";
 
 /** A layout and, when asked for, its table. */
 export function newPanels(doc: Doc, p: PanelLayout, at: Vec2, look: PanelLook, table: boolean): { pic: PanelPicture; shapes: Entity[]; table: Entity[] } {
@@ -216,6 +222,93 @@ export function newPanels(doc: Doc, p: PanelLayout, at: Vec2, look: PanelLook, t
   const T = { a: 1, b: 0, c: 0, d: 1, e: at.x, f: at.y };
   const shapes = panelShapes(doc, p, pic, T, look);
   return { pic, shapes, table: table ? newTable(doc, p, pic, T, look.groups.at(-1)!, look) : [] };
+}
+
+/** The boxes a layout covers: the wall with its dimensions, its words below, its table. */
+function boxesOf(p: PanelLayout, shapes: Entity[], table: Entity[], k: number): BBox[] {
+  const ctx: PrimContext = { layerScale: () => k };
+  const dims = p.dims === false ? 0 : 1;
+  const out = (DIM_FIRST + DIM_NEXT + 4) * k * dims;
+  const near = (p.openings.length ? DIM_FIRST + 4 : 1) * k * dims;
+  // Everything that isn't a dimension and lies below the wall is its title and notes.
+  const words = shapes.flatMap((e) => (e.kind === "text" && e.position.y < -1 ? (entityBBox(e, ctx) ?? []) : []));
+  const list = table.flatMap((e) => entityBBox(e, ctx) ?? []);
+  return [{ minX: -out, minY: -out, maxX: p.width + near, maxY: p.height + near }, ...(words.length ? [around(words)] : []), ...(list.length ? [around(list)] : [])];
+}
+
+export interface PlacedPanels {
+  pic: PanelPicture;
+  patch: Patch;
+  shapes: Entity[];
+  table: Entity[];
+  /** The paper or the scale was changed, in words. */
+  sheet?: string;
+  /** Part of it lies off the sheet or on the title block. */
+  off?: true;
+}
+
+/**
+ * A new layout with its table, as one step. Without `at` it goes on the sheet, clear of the title block and of what is
+ * drawn; `used` are the shapes it was made from. In a drawing with nothing else the paper or the scale may change for it.
+ */
+export function placePanels(doc: CadDocument, ctx: PrimContext | undefined, p: PanelLayout, at: Vec2 | null, look: PanelLook, table: boolean, used: ReadonlySet<Id> = new Set()): PlacedPanels {
+  const rest = doc.entities.filter((e) => !used.has(e.id));
+  const draw = (k: number) => newPanels(doc, p, { x: 0, y: 0 }, { ...look, k }, table);
+  /** The table at the right, below the wall beside the notes, or below the notes. */
+  const ways = (k: number): Arrangement<ReturnType<typeof draw>>[] => {
+    const made = draw(k);
+    const boxes = boxesOf(p, made.shapes, made.table, k);
+    if (!made.table.length) return [{ boxes, made }];
+    const [wall, words] = boxes;
+    const list = boxes.at(-1)!;
+    const spots: Vec2[] = [{ x: 0, y: 0 }];
+    const top = wall.minY - 6 * k;
+    const noted = p.notes !== false;
+    spots.push({ x: Math.max(noted ? words.maxX + 10 * k : 0, wall.maxX - (list.maxX - list.minX)) - list.minX, y: top - list.maxY });
+    if (noted) spots.push({ x: -list.minX, y: words.minY - 8 * k - list.maxY });
+    return spots.map((by) => {
+      const move = { a: 1, b: 0, c: 0, d: 1, e: by.x, f: by.y };
+      const there = made.table.map((e) => transformEntity(e, move));
+      return { made: { ...made, table: there }, boxes: [...boxes.slice(0, -1), { minX: list.minX + by.x, maxX: list.maxX + by.x, minY: list.minY + by.y, maxY: list.maxY + by.y }] };
+    });
+  };
+  const layer = doc.layers.find((l) => l.id === look.layerId);
+  // The page is as large as the active layer's scale makes it.
+  const paged = look.layerId === doc.activeLayerId;
+  const step = (made: ReturnType<typeof draw>, to: Vec2, ops: Op[] = []) => {
+    const move = { a: 1, b: 0, c: 0, d: 1, e: to.x, f: to.y };
+    const [shapes, list] = [made.shapes, made.table].map((l) => l.map((e) => transformEntity(e, move)));
+    const add = addPatch(doc, "Panel Layout", [...shapes, ...list]);
+    return { pic: made.pic, shapes, table: list, patch: { ...add, ops: [...ops, ...add.ops] } };
+  };
+  const finish = (made: ReturnType<typeof draw>, to: Vec2, fit: Pick<SheetFit<unknown>, "sheet" | "k">): PlacedPanels => {
+    const words = sheetWords(doc, look.layerId, fit);
+    return { ...step(made, to, sheetOps(doc, look.layerId, fit)), ...(words ? { sheet: words } : {}) };
+  };
+  const may = !!layer && !rest.length && !doc.layouts?.length;
+  if (at) {
+    const all = ways(look.k);
+    const there = (a: (typeof all)[number]) => a.boxes.map((b) => ({ minX: b.minX + at.x, maxX: b.maxX + at.x, minY: b.minY + at.y, maxY: b.maxY + at.y }));
+    if (!paged) return step(all[0].made, at);
+    // The wall stays where it is; larger paper reaches further up and to the right.
+    const now = normalizeSheet(doc.sheet);
+    for (const sheet of [now, ...(may ? larger(now, isImperial(doc.units)) : [])]) {
+      const good = all.find((a) => onSheet(doc, there(a), look.k, sheet));
+      if (good) return finish(good.made, at, { sheet, k: look.k });
+    }
+    return { ...step(all[0].made, at), off: true };
+  }
+  if (paged) {
+    const fit = fitOnSheet(doc, look.k, isImperial(doc.units), takenBy(rest, ctx), may, ways);
+    if (fit) return finish(fit.made, fit.at, fit);
+  }
+  // No room: to the right of everything.
+  const [first] = ways(look.k);
+  const boxes = takenBy(rest, ctx);
+  const page = sheetBounds(doc);
+  const from = boxes.length ? Math.max(page.maxX, around(boxes).maxX) : page.minX;
+  const b = around(first.boxes);
+  return { ...step(first.made, { x: from + 20 * look.k - b.minX, y: page.minY + 10 * look.k - b.minY }), off: true };
 }
 
 /** Draws a changed layout where the old one stands, and its tables again with it, as one step. `table`: whether it should have one. */

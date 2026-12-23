@@ -2,8 +2,8 @@
 // panels.info and panels.edit read and change it.
 import { MATERIAL_IDS } from "../../kernel/materials";
 import { ACROSS, PANEL_FIELDS, type PanelLayout, type PanelPicture, type PanelSystem, SYSTEM_IDS, UP, newLayoutSettings, readPanels, sizeText, systemSettings } from "../../kernel/panels";
-import { addPatch } from "../../state/ops";
-import { CHANGED, type FoundPanels, newPanels, panelTables, panelsOf, redrawPanels, wallFromShapes } from "../../state/panels";
+import type { PolylineEntity } from "../../kernel/types";
+import { CHANGED, type FoundPanels, OFF_SHEET, newPanels, panelTables, panelsOf, placePanels, redrawPanels, wallFromShapes } from "../../state/panels";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { type SessionLike, newId } from "../session";
 import { reading } from "./solids";
@@ -64,10 +64,10 @@ register({
   args: {
     type: "object",
     properties: {
-      at: { description: "Where the lower left corner of the wall goes: [x, y], \"x,y\" or {x, y}. With from: where the wall is." },
+      at: { description: "Where the lower left corner of the wall goes: [x, y], \"x,y\" or {x, y}. Best left out: it then goes on the sheet with its table and notes, clear of the title block, and in an empty drawing the paper grows or the scale gets smaller until all of it fits. With from: where the wall is." },
       from: { type: "array", minItems: 1, items: { type: "string" }, description: "Ids of the outline of a wall and what is in it." },
       ...FIELDS,
-      table: { type: "boolean", description: "false leaves out the table. It goes to the right of the wall and can be moved." },
+      table: { type: "boolean", description: "false leaves out the table. It goes beside or below the wall and can be moved." },
       group: { type: "string", description: "Id for the group (generated when omitted)." },
       layer: { type: "string", description: "Layer id or name (the active layer when omitted)." },
       tags: { type: "array", items: { type: "string" } },
@@ -79,17 +79,20 @@ register({
     const layer = layerByRef(s, a.layer ?? s.doc.activeLayerId);
     assertLayerWritable(layer);
     const drawn = a.from === undefined ? undefined : reading("from", () => wallFromShapes((a.from as string[]).map((id) => entityById(s, id)), s.index.ctx));
-    if (!drawn && a.at === undefined) throw new CommandError("bad_args", 'Give "at", or "from" to use shapes already drawn.', { argument: "at" });
     const { at: drawnAt, ...wall } = drawn ?? {};
-    const at = a.at === undefined ? drawnAt! : pointArg(a.at, s.doc.units, "at");
+    const at = a.at === undefined ? (drawnAt ?? null) : pointArg(a.at, s.doc.units, "at");
     const mm = (k: string) => (a[k] === undefined ? undefined : lengthArg(a[k], s.doc.units, k));
     const start = newLayoutSettings({ ...a, panelWidth: mm("panelWidth"), panelHeight: mm("panelHeight") }, s.doc.units, a.system as PanelSystem | undefined);
     const p = read(s, { ...start, ...wall, ...pick(a) });
     const group = typeof a.group === "string" && a.group ? a.group : newId("g");
     if (s.doc.entities.some((e) => e.groups?.includes(group))) throw new CommandError("bad_args", `A group with id "${group}" already exists.`, { id: group });
-    const made = reading("panels", () => newPanels(s.doc, p, at, { newId, layerId: layer.id, k: layer.scale || 1, groups: [group], tags: a.tags === undefined ? [] : tagsArg(a.tags) }, a.table !== false));
-    s.commit(addPatch(s.doc, "Panel Layout", [...made.shapes, ...made.table]));
-    return { group, ...(made.table.length ? { table: made.table[0].groups![0] } : {}), created: [...made.shapes, ...made.table].map((e) => e.id), ...told(s, made.pic) };
+    const look = { newId, layerId: layer.id, k: layer.scale || 1, groups: [group], tags: a.tags === undefined ? [] : tagsArg(a.tags) };
+    const made = reading("panels", () => placePanels(s.doc, s.index.ctx, p, at, look, a.table !== false, new Set((a.from as string[] | undefined) ?? [])));
+    s.commit(made.patch);
+    const [corner] = (made.shapes[0] as PolylineEntity).points;
+    const list = told(s, made.pic);
+    const warnings = [...(list.warnings ?? []), ...(made.off ? [OFF_SHEET] : [])];
+    return { group, at: [corner.x, corner.y], ...(made.sheet ? { sheet: made.sheet } : {}), ...(made.table.length ? { table: made.table[0].groups![0] } : {}), created: [...made.shapes, ...made.table].map((e) => e.id), ...list, ...(warnings.length ? { warnings } : {}) };
   },
 });
 
