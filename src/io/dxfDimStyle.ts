@@ -67,9 +67,10 @@ export function dimLookFrom(vars: DimVars, o: { mmPerUnit: number; annotationSca
     return Number.isFinite(v) ? v : def;
   };
   const txt = num(140, 0.18) > 0 ? num(140, 0.18) : 0.18;
-  const height = o.drawnHeight && o.drawnHeight > 0 ? o.drawnHeight : txt * (num(40, 1) || 1);
+  const dimScale = num(40, 1);
+  const height = o.drawnHeight && o.drawnHeight > 0 ? o.drawnHeight : txt * (dimScale > 0 ? dimScale : 1);
   // DIMSCALE 0 means "fit the layout's scale": the picture tells which one was used.
-  const scale = num(40, 1) > 0 ? num(40, 1) : height / txt;
+  const scale = dimScale > 0 ? dimScale : height / txt;
   const size = (v: number) => (Math.max(0, v) * scale * o.mmPerUnit) / o.annotationScale;
 
   const zin = num(78, 0);
@@ -98,11 +99,11 @@ export function dimLookFrom(vars: DimVars, o: { mmPerUnit: number; annotationSca
     ...(num(45, 0) > 0 ? { roundTo: num(45, 0) } : {}),
     ...post(vars.get(3)),
     ...(num(170, 0) === 1
-      ? { alt: { form: FORM[num(273, 2)] ?? "decimal", per: (lengthFactor * (num(143, 25.4) || 25.4)) / o.mmPerUnit, decimals: places(num(171, 2)), ...zeros(num(285, 0)), ...(comma ? { mark: "," as const } : {}), ...altAt(vars.get(4)) } }
+      ? { alt: { form: FORM[num(273, 2)] ?? "decimal", per: (lengthFactor * (Math.abs(num(143, 25.4)) || 25.4)) / o.mmPerUnit, decimals: places(num(171, 2)), ...zeros(num(285, 0)), ...(comma ? { mark: "," as const } : {}), ...altAt(vars.get(4)) } }
       : {}),
   };
   const tick = num(142, 0);
-  const block = vars.get(342) ? o.blockName(vars.get(342)!) : vars.get(5);
+  const block = (vars.get(342) && o.blockName(vars.get(342)!)) || vars.get(5);
   const angle = num(179, 0);
   return readDimLook({
     textHeight: ((height / 0.72) * o.mmPerUnit) / o.annotationScale, // DXF gives the capital height
