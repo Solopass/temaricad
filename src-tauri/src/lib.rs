@@ -1,5 +1,6 @@
 mod agent;
 mod bridge;
+mod opened;
 
 use bridge::Bridge;
 use serde_json::Value;
@@ -29,7 +30,20 @@ pub fn run() {
   let info_file = Arc::new(std::sync::Mutex::new(None::<std::path::PathBuf>));
   let info_for_exit = info_file.clone();
 
-  let app = tauri::Builder::default()
+  let builder = tauri::Builder::default();
+  // One window per user: starting the app again brings that window forward and hands it the file.
+  // Two windows would share one recovery copy. Must be the first plugin. Not in `tauri dev`, which
+  // would otherwise only bring the installed app forward.
+  #[cfg(all(windows, not(debug_assertions)))]
+  let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+    if let Some(w) = app.get_webview_window("main") {
+      let _ = w.unminimize();
+      let _ = w.set_focus();
+    }
+    opened::add(app, args.into_iter().skip(1).map(Into::into), cwd.as_ref());
+  }));
+
+  let app = builder
     // Native Open/Save dialogs; files the user picks there become readable/writable.
     .plugin(tauri_plugin_dialog::init())
     // File access, scoped in capabilities/default.json to the app's own data folder
@@ -40,8 +54,10 @@ pub fn run() {
     .manage(state.clone())
     // The Agent panel: run the user's own agent program (see agent.rs).
     .manage(agent::AgentState::default())
-    .invoke_handler(tauri::generate_handler![tcad_hello, tcad_respond, agent::agent_problem, agent::agent_start, agent::agent_stop])
+    .manage(opened::OpenedFiles::default())
+    .invoke_handler(tauri::generate_handler![tcad_hello, tcad_respond, agent::agent_problem, agent::agent_start, agent::agent_stop, opened::take_opened_files])
     .setup(move |app| {
+      opened::add(app.handle(), std::env::args_os().skip(1), &std::env::current_dir().unwrap_or_default());
       if cfg!(debug_assertions) {
         // `tauri dev` loads the Vite dev server, which has its own bridge.
         app.handle().plugin(

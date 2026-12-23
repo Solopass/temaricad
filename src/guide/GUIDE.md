@@ -140,6 +140,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 
 ### Native `.tcad` Files & Auto-Recovery
 - `File ▸ New` (`Ctrl+N`), `Open` (`Ctrl+O`), `Save` (`Ctrl+S`), `Save As` (`Ctrl+Shift+S`).
+- **Desktop app**: a `.tcad` file linked to TemariCad opens with a double-click, in the window that is already open if there is one. Unsaved changes are only discarded if you say so, and nothing is replaced while an agent is drawing.
 - Unsaved changes show a `•` in the title bar and trigger an automatic crash-recovery backup every 30 seconds.
 
 ### DXF Import & Export (`Ctrl+Shift+E`)
