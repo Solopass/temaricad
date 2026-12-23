@@ -99,5 +99,6 @@ export function mergeDxfPatch(doc: CadDocument, imported: CadDocument, prefix: s
       working.symbols.push(sd.after as SymbolDef);
     }
   entities.forEach((e, i) => ops.push({ op: "add", entity: e, index: doc.entities.length + i }));
+  if (imported.pictures) ops.push({ op: "docProps", before: { pictures: doc.pictures }, after: { pictures: { ...imported.pictures, ...doc.pictures } } });
   return { patch: { label: "Import DXF", ops }, layers: layers.length, symbols: symbols.length, entities: entities.length };
 }

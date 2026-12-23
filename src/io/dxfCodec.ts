@@ -16,7 +16,8 @@ import { type PrimContext, bsplineOf, flattenPrim, primsOf } from "../kernel/pri
 import { type DimStyle, STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textShiftFor } from "../kernel/dimensions";
 import { type DimVars, arrowKind, dimLookFrom, headerDimVars, overrideDimVars, styleDimVars } from "./dxfDimStyle";
 import { calloutLine } from "../kernel/callout";
-import { hasOutline, isCover } from "../kernel/cover";
+import { hasOutline, isMask, isPicture } from "../kernel/cover";
+import { type Picture, type PictureEntity, baseName, readPlaced } from "../kernel/picture";
 import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { outlineOf, patternById } from "../kernel/hatch";
 import { FADE, FILL_FIELDS, cleanFill } from "../kernel/materials";
@@ -658,9 +659,48 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     });
   };
 
+  /** A placed picture. The object that names its file is written with the rest of the file's structure (dxfFile). */
+  const image = (e: PictureEntity, layer: string) => {
+    const { file, w, h, clip, outside, fade } = e.picture;
+    const [o, u, , v] = e.points;
+    g(0, "IMAGE");
+    g(100, "AcDbEntity");
+    common(e, layer);
+    g(100, "AcDbRasterImage");
+    g(90, 0);
+    for (const [c, x, y] of [[10, X(o.x), X(o.y)], [11, X(u.x - o.x) / w, X(u.y - o.y) / w], [12, X(v.x - o.x) / h, X(v.y - o.y) / h]]) {
+      g(c, x);
+      g(c + 10, y);
+      g(c + 20, 0);
+    }
+    g(13, w);
+    g(23, h);
+    g(340, file.replace(/[\r\n]/g, ""));
+    // Show it, also when it is turned, cut, and with what is see-through in it.
+    g(70, clip ? 15 : 11);
+    g(280, clip ? 1 : 0);
+    g(281, 50);
+    g(282, 50);
+    g(283, Math.round((fade ?? 0) * 100));
+    const ring = clip ?? [{ x: 0, y: 1 }, { x: 1, y: 0 }];
+    g(71, clip ? 2 : 1);
+    g(91, ring.length);
+    for (const p of ring) {
+      g(14, p.x * w - 0.5);
+      g(24, (1 - p.y) * h - 0.5);
+    }
+    if (outside) g(290, 1);
+    const tags = noteTags({ ...e, style: undefined });
+    if (tags.length) note1(...tags);
+  };
   const emit = (e: Entity, layer: string) => {
     let parts = 0;
-    if (isCover(e)) {
+    if (isPicture(e)) {
+      if (e.picture.note) polyline(e, layer, e.points, true, undefined, () => note1(...xChunks("picture", escText(JSON.stringify(e.picture))), ...noteTags({ ...e, style: undefined })));
+      else image(e, layer);
+      return;
+    }
+    if (isMask(e)) {
       // A white patch: other programs draw that the same way.
       hatch({ ...e, style: { ...e.style, dash: undefined, penWeight: undefined } }, layer, { t: "solid", rings: [e.points], color: "#ffffff" }, [`role=mask`, ...(e.mask.frame ? ["frame=1"] : []), ...noteTags({ ...e, style: undefined })]);
       if (e.mask.frame) polyline(e, layer, e.points, true, undefined, () => note1("role=frame"));
@@ -1083,7 +1123,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       }),
     };
   });
-  return structureDxf(out, { sheets, page: { paper: page, tags: part ? [] : xChunks("page", pageTag(doc)).map(encodeText) }, imperial, dimVars: dimVars.filter(([, v]) => v !== ""), safe: encodeText, comment: part ? "" : OURS }).join("\r\n") + "\r\n";
+  return structureDxf(out, { sheets, pictureFrames: [...doc.entities, ...doc.symbols.flatMap((s) => s.entities), ...sheetEntities(doc)].some((e) => isPicture(e) && !!e.picture.frame),
+    page: { paper: page, tags: part ? [] : xChunks("page", pageTag(doc)).map(encodeText) }, imperial, dimVars: dimVars.filter(([, v]) => v !== ""), safe: encodeText, comment: part ? "" : OURS }).join("\r\n") + "\r\n";
 }
 
 /** Height of a capital, as a share of the em size. */
@@ -1988,6 +2029,18 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         /* damaged tag: fall through to plain text */
       }
     }
+    /** Pixels of a picture, up from its lower left corner, as a place in the drawing. */
+    const imagePoint = (r: Rec, p: Pt) => P(r.num(10) + p.x * r.num(11) + p.y * r.num(12), r.num(20) + p.x * r.num(21) + p.y * r.num(22));
+    const boxed = rec.type === "LWPOLYLINE" ? xJoined(rec.temari(), "picture") : undefined;
+    if (boxed) {
+      // The stand-in for something that couldn't be shown.
+      const [xs, ys] = [rec.all(10), rec.all(20)];
+      const [picture, points] = [readPlaced(parsed(unescText(boxed))), xs.map((x, i) => P(x, ys[i] ?? 0))];
+      if (picture && points.length === 4) {
+        out.push({ id: id(), layerId, ...(style(rec) ? { style: style(rec) } : {}), kind: "polygon", points, picture, locked: true });
+        return;
+      }
+    }
     if (rec.temari().includes("role=ending") || rec.temari().includes("role=frame")) return;
     /** A hole belongs to the closed polyline just before it. */
     const hole = (pts: Pt[]) => {
@@ -2158,9 +2211,49 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         return;
       }
       case "WIPEOUT": {
-        const ring = imageClip(rec, 1, 1).map((p) => P(p.x, p.y));
+        const ring = imageClip(rec, 1, 1).map((p) => imagePoint(rec, p));
         if (ring.length < 3 || !ring.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))) return degenerate();
         out.push({ ...base, kind: "polygon", points: ring, mask: wipeoutFrames ? { frame: true } : {} });
+        return;
+      }
+      case "IMAGE": {
+        const def = pictureDefs.get(up(rec.str(340)));
+        const [w, h] = [rec.num(13) || def?.w || 0, rec.num(23) || def?.h || 0];
+        const points = [[0, 0], [w, 0], [w, h], [0, h]].map(([x, y]) => imagePoint(rec, { x, y }));
+        if (!def || !(w > 0 && h > 0) || !points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))) return degenerate();
+        const ring = rec.num(280) === 1 && rec.num(70, 7) & 4 ? imageClip(rec, w, h).map((p) => ({ x: p.x / w, y: p.y / h })) : [];
+        const whole = ring.length === 4 && ring.every((p) => near(p.x * (1 - p.x), 0) && near(p.y * (1 - p.y), 0)) && rec.num(290) !== 1;
+        const fade = Math.min(100, Math.max(0, rec.num(283))) / 100;
+        const picture: Picture = { file: def.file, w, h, ...(ring.length >= 3 && !whole ? { clip: ring, ...(rec.num(290) === 1 ? { outside: true as const } : {}) } : {}), ...(fade ? { fade } : {}), ...(pictureFrames ? { frame: true } : {}) };
+        out.push({ ...base, kind: "polygon", points, picture });
+        return;
+      }
+      case "OLE2FRAME": {
+        const [a, b] = [P(rec.num(10), rec.num(20)), P(rec.num(11), rec.num(21))];
+        const [w, h] = [Math.abs(b.x - a.x), Math.abs(b.y - a.y)];
+        if (!(w > 0 && h > 0)) return degenerate();
+        // Its place is also in its own data, which we don't change, so it stays where it is.
+        out.push({ ...base, kind: "polygon", points: boxOf([a, b]), picture: { file: "", w, h, note: "Embedded object" }, locked: true });
+        return;
+      }
+      case "PDFUNDERLAY":
+      case "DWFUNDERLAY":
+      case "DGNUNDERLAY": {
+        // How big it is only its file says, unless it is cut to a part.
+        const file = pictureDefs.get(up(rec.str(340)))?.file ?? "";
+        const ys = rec.all(21);
+        const cut = rec.all(11).map((x, i) => ({ x: x * rec.num(41, 1), y: (ys[i] ?? 0) * rec.num(42, 1) }));
+        const box = cut.length >= 2 ? boxOf(cut) : [];
+        const [w, h] = box.length ? [box[1].x - box[0].x, box[3].y - box[0].y] : [0, 0];
+        const kind = rec.type.slice(0, 3);
+        if (!(w > 0 && h > 0)) {
+          warnings.push(`${kind} underlay${file ? ` "${baseName(file)}"` : ""} isn't shown.`);
+          counts[rec.type]--;
+          if (!counts[rec.type]) delete counts[rec.type];
+          return;
+        }
+        const [c, s] = [Math.cos((rec.num(50) * Math.PI) / 180), Math.sin((rec.num(50) * Math.PI) / 180)];
+        out.push({ ...base, kind: "polygon", points: box.map((p) => P(rec.num(10) + p.x * c - p.y * s, rec.num(20) + p.x * s + p.y * c)), picture: { file, w, h, note: `${kind} underlay` }, locked: true });
         return;
       }
       case "ACAD_TABLE": {
@@ -2568,6 +2661,12 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       cur = null;
     } else if (cur) cur.recs.push(rec);
   }
+  /** The files of pictures and underlays, by the handle of the object that names them. */
+  const pictureDefs = new Map(
+    records(sections.get("OBJECTS")).flatMap((r) => (r.type === "IMAGEDEF" || /^(PDF|DWF|DGN)DEFINITION$/.test(r.type) ? [[up(r.str(5)), { file: decodeXText(r.str(1)).trim(), w: r.num(10), h: r.num(20) }] as const] : [])),
+  );
+  /** Whether pictures show their outline, on paper too: a setting of the whole file. */
+  const pictureFrames = records(sections.get("OBJECTS")).some((r) => r.type === "RASTERVARIABLES" && r.num(70) === 1);
   /** Whether blank patches show their outline: a setting of the whole file. */
   const wipeoutFrames = records(sections.get("OBJECTS")).some((r) => r.type === "WIPEOUTVARIABLES" && r.num(70) === 1);
   const attributeAt = new Map<Id, number>();
@@ -2862,7 +2961,23 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
 /** An attribute as plain text. Its 73 is the field length and 74 its vertical justification, which TEXT keeps in 73. */
 const attributeText = (r: Rec) => new Rec("TEXT", r.items.filter(([c]) => c !== 73).map(([c, v]): Pair => [c === 74 ? 73 : c, v]));
 
-/** A clipped picture's outline, or the whole of it, in drawing units. `w` and `h` are its size in pixels. */
+const parsed = (json: string): unknown => {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+};
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+
+/** The box round some points, from its lower left corner. */
+function boxOf(pts: Pt[]): Pt[] {
+  const [xs, ys] = [pts.map((p) => p.x), pts.map((p) => p.y)];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+}
+
+/** A clipped picture's outline, or the whole of it, in pixels from its lower left corner. `w` and `h` are its size. */
 function imageClip(rec: Rec, w: number, h: number): Pt[] {
   const xs = rec.all(14);
   const ys = rec.all(24);
@@ -2870,10 +2985,7 @@ function imageClip(rec: Rec, w: number, h: number): Pt[] {
   if (rec.num(71, 1) === 1 && ring.length >= 2) ring = [ring[0], { x: ring[1].x, y: ring[0].y }, ring[1], { x: ring[0].x, y: ring[1].y }];
   if (ring.length < 3) ring = [{ x: -0.5, y: -0.5 }, { x: w - 0.5, y: -0.5 }, { x: w - 0.5, y: h - 0.5 }, { x: -0.5, y: h - 0.5 }];
   // Pixels count down from the top, from the middle of the first one.
-  return ring.map((p) => {
-    const [a, b] = [p.x + 0.5, h - 0.5 - p.y];
-    return { x: rec.num(10) + a * rec.num(11) + b * rec.num(12), y: rec.num(20) + a * rec.num(21) + b * rec.num(22) };
-  });
+  return ring.map((p) => ({ x: p.x + 0.5, y: h - 0.5 - p.y }));
 }
 
 /** Where a tab's paper lies. Its own units are inches or millimetres whatever the model's, and count from inside the printer's margins. */

@@ -37,6 +37,8 @@ export interface DxfViewport {
 }
 
 export interface DxfStructureOptions {
+  /** Pictures show an outline. */
+  pictureFrames?: boolean;
   sheets: DxfSheet[];
   /** The page the model sits on, in millimetres, and its TEMARICAD extended data. */
   page: { paper: { w: number; h: number }; tags: string[] };
@@ -111,6 +113,16 @@ function extent(recs: Record0[]) {
   return box;
 }
 
+/** What other programs need to be told of before a file has pictures. */
+export const IMAGE_CLASSES: Pair[][] = (
+  [
+    ["IMAGE", "AcDbRasterImage", 127, 1],
+    ["IMAGEDEF", "AcDbRasterImageDef", 0, 0],
+    ["IMAGEDEF_REACTOR", "AcDbRasterImageDefReactor", 1, 0],
+    ["RASTERVARIABLES", "AcDbRasterVariables", 0, 0],
+  ] as const
+).map(([type, cls, flags, entity]) => [[1, type], [2, cls], [3, "ISM"], [90, String(flags)], [91, "1"], [280, "0"], [281, String(entity)]]);
+
 /** Complete a file made of plain HEADER, TABLES, BLOCKS and ENTITIES records. */
 export function structureDxf(lines: string[], o: DxfStructureOptions): string[] {
   const out: string[] = [];
@@ -165,6 +177,20 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   const groups = new Map<string, { h: string; members: string[] }>();
   const groupOf = (id: string) => groups.get(id) ?? groups.set(id, { h: handle(), members: [] }).get(id)!;
 
+  // The objects that name picture files: one for each file, and one that ties each placed picture to it.
+  const pictures = new Map<string, { h: string; size: Pair[]; ties: { h: string; image: string }[] }>();
+  const imageDict = handle();
+  const imageVars = handle();
+  const placeImage = (items: Pair[], image: string): Pair[] =>
+    items.flatMap(([c, v]): Pair[] => {
+      if (c !== 340) return [[c, v]];
+      let def = pictures.get(v);
+      if (!def) pictures.set(v, (def = { h: handle(), size: items.filter(([q]) => q === 13 || q === 23), ties: [] }));
+      const tie = { h: handle(), image };
+      def.ties.push(tie);
+      return [[340, def.h], [360, tie.h]];
+    });
+
   const entities = (recs: Record0[], owner: string, paper: boolean) => {
     for (const all of recs) {
       const h = handle();
@@ -176,8 +202,9 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
       p(330, owner);
       const markers = SUBCLASS[r.type];
       if (!markers) {
-        // HATCH and DIMENSION come with their markers.
-        put(paper ? r.items.flatMap((q): Pair[] => (q[0] === 100 && q[1] === "AcDbEntity" ? [q, [67, "1"]] : [q])) : r.items);
+        // HATCH, DIMENSION and IMAGE come with their markers.
+        const items = r.type === "IMAGE" ? placeImage(r.items, h) : r.items;
+        put(paper ? items.flatMap((q): Pair[] => (q[0] === 100 && q[1] === "AcDbEntity" ? [q, [67, "1"]] : [q])) : items);
         continue;
       }
       p(100, "AcDbEntity");
@@ -244,6 +271,7 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
 
   p(0, "SECTION", 2, "CLASSES");
   for (const [type, cls] of [["ACDBDICTIONARYWDFLT", "AcDbDictionaryWithDefault"], ["ACDBPLACEHOLDER", "AcDbPlaceHolder"], ["LAYOUT", "AcDbLayout"]]) p(0, "CLASS", 1, type, 2, cls, 3, "ObjectDBX Classes", 90, 0, 91, 1, 280, 0, 281, 0);
+  if ([model, ...blocks.map((b) => b.body), ...sheets.map((s) => recordsOf(s.body))].some((recs) => recs.some((r) => r.type === "IMAGE"))) for (const c of IMAGE_CLASSES) p(0, "CLASS", ...c.flat());
   p(0, "ENDSEC");
 
   // Tables.
@@ -364,6 +392,7 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   p(0, "SECTION", 2, "OBJECTS");
   const names = spaces.map((s) => s.sheet?.name ?? "Model");
   p(0, "DICTIONARY", 5, root, 330, 0, 100, "AcDbDictionary", 281, 1, 3, "ACAD_GROUP", 350, groupDict, 3, "ACAD_LAYOUT", 350, layoutDict, 3, "ACAD_PLOTSTYLENAME", 350, plotStyleDict);
+  if (pictures.size) p(3, "ACAD_IMAGE_DICT", 350, imageDict, 3, "ACAD_IMAGE_VARS", 350, imageVars);
   p(0, "DICTIONARY", 5, groupDict, 330, root, 100, "AcDbDictionary", 281, 1);
   const grouped = [...groups].map(([id, q]) => ({ id, ...q }));
   grouped.forEach((q, i) => p(3, `*A${i + 1}`, 350, q.h));
@@ -399,6 +428,17 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
     if (s.firstViewport) p(331, s.firstViewport);
     tagged(s.sheet ? s.sheet.tags : o.page.tags);
   });
+  if (pictures.size) {
+    p(0, "DICTIONARY", 5, imageDict, 330, root, 100, "AcDbDictionary", 281, 1);
+    [...pictures.values()].forEach((d, i) => p(3, `Picture ${i + 1}`, 350, d.h));
+    p(0, "RASTERVARIABLES", 5, imageVars, 330, root, 100, "AcDbRasterVariables", 90, 0, 70, o.pictureFrames ? 1 : 0, 71, 1, 72, 0);
+    for (const [file, d] of pictures) {
+      p(0, "IMAGEDEF", 5, d.h, 102, "{ACAD_REACTORS", 330, imageDict, ...d.ties.flatMap((t) => [330, t.h]), 102, "}", 330, imageDict, 100, "AcDbRasterImageDef", 90, 0, 1, file);
+      const [w, h] = d.size.map(([, v]) => v);
+      p(10, w, 20, h, 11, "1.0", 21, "1.0", 280, 1, 281, 0);
+      for (const t of d.ties) p(0, "IMAGEDEF_REACTOR", 5, t.h, 330, t.image, 100, "AcDbRasterImageDefReactor", 90, 2, 330, t.image);
+    }
+  }
   p(0, "ENDSEC", 0, "EOF");
   out[seedAt] = handle();
   return out;

@@ -12,7 +12,8 @@ import { wallLayerFills } from "../kernel/wallSolver";
 import { drawnWith, type Prim, type PrimContext, type SymbolPart, entityBBox, flattenPrim, paintSymbol, primsOf, symbolTexts } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
 import { calloutLine } from "../kernel/callout";
-import { type Cover, hasOutline, isCover, placedCover } from "../kernel/cover";
+import { type Cover, hasOutline, isCover, placedCover, isPicture } from "../kernel/cover";
+import { type PictureEntity, pictureBox, pictureRings } from "../kernel/picture";
 import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { effectiveDash, effectivePen } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
@@ -262,6 +263,46 @@ export interface DrawContext {
   paperZoom?: number;
   /** Leave out the padlock drawn on locked entities (exports: it is an editing aid, not part of the drawing). */
   hideLocks?: boolean;
+  /** A placed picture's file, read; "loading" while it is being read, undefined when it is missing. See `pictureReader`. */
+  picture?: (file: string) => HTMLImageElement | "loading" | undefined;
+}
+
+/** The files of the pictures of the open drawing, as images. */
+const placed = new Map<string, HTMLImageElement>();
+
+/** Finds pictures to draw. `again` is called when one that wasn't read yet is. */
+export function pictureReader(doc: CadDocument, again: () => void): DrawContext["picture"] {
+  const files = doc.pictures;
+  if (!files) return undefined;
+  const wanted = new Set(Object.values(files));
+  for (const url of placed.keys()) if (!wanted.has(url)) placed.delete(url);
+  return (file) => {
+    const url = Object.hasOwn(files, file) ? files[file] : undefined;
+    if (!url) return undefined;
+    let img = placed.get(url);
+    if (!img) {
+      img = new Image();
+      img.src = url;
+      placed.set(url, img);
+    }
+    if (!img.complete) {
+      img.addEventListener("load", again, { once: true });
+      img.addEventListener("error", again, { once: true });
+      return "loading";
+    }
+    return img.naturalWidth ? img : undefined;
+  };
+}
+
+/** Read every picture of the drawing first, for a drawing that is made once. */
+export async function picturesRead(doc: CadDocument): Promise<DrawContext["picture"]> {
+  const read = pictureReader(doc, () => {});
+  if (read)
+    for (const file of Object.keys(doc.pictures!)) {
+      read(file);
+      await placed.get(doc.pictures![file])?.decode().catch(() => {});
+    }
+  return read;
 }
 
 export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext, override?: { color?: string; width?: number; dash?: number[] }, prims?: Prim[]) {
@@ -360,8 +401,61 @@ function fillSymbolPart(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { k
   if (shape) fillEntity(ctx, shape, dc);
 }
 
+function drawPicture(ctx: CanvasRenderingContext2D, e: PictureEntity, dc: DrawContext) {
+  const trace = (rings: Vec2[][]) => {
+    ctx.beginPath();
+    for (const r of rings) r.forEach((p, i) => {
+      const s = worldToScreen(dc.cam, p);
+      if (i === 0) ctx.moveTo(s.x, s.y);
+      else ctx.lineTo(s.x, s.y);
+    });
+  };
+  const img = e.picture.note ? undefined : dc.picture?.(e.picture.file);
+  if (img === "loading") return;
+  if (!img) {
+    const { lines, text } = pictureBox(e);
+    trace(lines);
+    ctx.strokeStyle = "#808080";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const px = text.height * dc.cam.zoom;
+    if (px < 3) return;
+    const at = worldToScreen(dc.cam, text.pos);
+    ctx.save();
+    ctx.translate(at.x, at.y);
+    ctx.rotate(-text.angle);
+    ctx.font = `${px}px ${TEXT_FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#808080";
+    ctx.fillText(text.str, 0, 0);
+    ctx.restore();
+    return;
+  }
+  const rings = pictureRings(e);
+  const [o, u, v] = [e.points[0], e.points[1], e.points[3]].map((p) => worldToScreen(dc.cam, p));
+  ctx.save();
+  trace(rings);
+  ctx.clip("evenodd");
+  ctx.globalAlpha *= 1 - (e.picture.fade ?? 0);
+  // One picture across and one down, from its upper left corner.
+  ctx.transform(u.x - o.x, u.y - o.y, o.x - v.x, o.y - v.y, v.x, v.y);
+  ctx.drawImage(img, 0, 0, 1, 1);
+  ctx.restore();
+  if (e.picture.frame && e.picture.clip) {
+    const ring = rings[rings.length - 1];
+    trace([[...ring, ring[0]]]);
+    ctx.strokeStyle = e.style?.color || dc.layers.get(e.layerId)?.color || dc.theme.ink;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
 /** A blank patch over what was drawn before it. */
 function drawCover(ctx: CanvasRenderingContext2D, e: Cover, dc: DrawContext) {
+  if (isPicture(e)) return drawPicture(ctx, e, dc);
   ctx.beginPath();
   e.points.forEach((p, i) => {
     const s = worldToScreen(dc.cam, p);

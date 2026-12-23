@@ -1,5 +1,6 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
+import { readPictures, readPlaced } from "../kernel/picture";
 import { isImage, readUnderlay } from "../kernel/underlay";
 import { readDxfSource } from "./dxfKeep";
 import { readPanels } from "../kernel/panels";
@@ -213,6 +214,11 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
       if (any.mask !== undefined) {
         if (any.mask && typeof any.mask === "object") any.mask = (any.mask as { frame?: unknown }).frame ? { frame: true } : {};
         else delete any.mask;
+      }
+      if (any.picture !== undefined) {
+        const picture = readPlaced(any.picture);
+        if (picture && (any.points as unknown[])?.length === 4) any.picture = picture;
+        else delete any.picture;
       }
       return isPts(e.points, 3);
     case "spline":
@@ -429,6 +435,9 @@ export function parseDocument(text: string): LoadResult {
   };
   const source = readDxfSource(d.dxfSource);
   if (source) doc.dxfSource = source;
+  const pictures = readPictures(d.pictures);
+  if (pictures) doc.pictures = pictures;
+  else delete doc.pictures;
   const [picture, image] = [readUnderlay(d.underlay), d.underlayImage];
   if (picture && isImage(image)) Object.assign(doc, { underlay: picture, underlayImage: image });
   else if (d.underlay || image) warnings.push("The picture behind the drawing was damaged and left out.");
