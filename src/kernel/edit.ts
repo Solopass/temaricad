@@ -1,4 +1,5 @@
 // Pure entity transforms used by editing tools and the Arrange menu.
+import { moveFill } from "./materials";
 import type { Entity } from "./types";
 import { type Transform2D, apply, applyDir, multiply, rotation, scaling, translation } from "./transform";
 import { type Vec2, add, angleOf, normAngle, normalize } from "./vec";
@@ -7,6 +8,11 @@ const mv = (p: Vec2, d: Vec2) => add(p, d);
 
 /** Copy of `e` moved by `d` (same id). */
 export function translateEntity(e: Entity, d: Vec2): Entity {
+  const out = shifted(e, d);
+  return out.style?.fillMap ? ({ ...out, style: moveFill(out.style, translation(d.x, d.y)) } as Entity) : out;
+}
+
+function shifted(e: Entity, d: Vec2): Entity {
   switch (e.kind) {
     case "line":
     case "doubleLine":
@@ -51,6 +57,12 @@ const mapAngle = (T: Transform2D, ang: number) => angleOf(applyDir(T, { x: Math.
  * translation). Same id. Mirroring keeps arcs CCW by swapping their ends.
  */
 export function transformEntity(e: Entity, T: Transform2D): Entity {
+  const out = moved(e, T);
+  const style = out.style?.fill ? moveFill(out.style, T) : out.style;
+  return style === out.style ? out : ({ ...out, style } as Entity);
+}
+
+function moved(e: Entity, T: Transform2D): Entity {
   const { s, mirror } = similarityOf(T);
   const m = (p: Vec2) => apply(T, p);
   switch (e.kind) {

@@ -2,6 +2,7 @@
 // Units: geometry and text height in MODEL mm; pen widths, dash lengths and
 // dot radii in PAPER mm (they never scale with the plot scale). Guides are
 // construction lines and are not plotted.
+import { type Paint, moveFill, paintOf } from "../kernel/materials";
 import type { CadDocument, Entity, Layer, Id } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf, symbolTexts, symbolTransform, entityBBox, unionBox } from "../kernel/prims";
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
@@ -16,7 +17,7 @@ import { effectiveDash, effectivePen } from "../kernel/linetype";
 
 export type Mark =
   | { t: "stroke"; pts: Vec2[]; closed: boolean; /** paper mm */ pen: number; color: string; /** paper mm */ dash?: number[] }
-  | { t: "fill"; rings: Vec2[][]; color: string }
+  | { t: "fill"; rings: Vec2[][]; color: string; /** a material or fade; `color` is what stands in for it */ paint?: Paint }
   | { t: "dot"; p: Vec2; /** paper mm */ r: number; color: string }
   | { t: "text"; pos: Vec2; angle: number; str: string; /** model mm (em) */ height: number; align: TextAlign; /** letter stretch along the baseline, default 1 */ widthFactor?: number; color: string; /** paper mm [x, y, w, h] the text is cut to (a layout viewport) */ clip?: [number, number, number, number] };
 
@@ -109,7 +110,9 @@ function fillMarks(e: Entity, ctx: PrimContext, k: number, ink: string, out: Mar
   const scale = k * (e.style?.fillScale ?? 1);
   if (pat.solid) {
     const rings = outlineOf(e, ctx);
-    if (rings) out.push({ t: "fill", rings, color: pat.solid === "#000000" ? ink : pat.solid });
+    if (!rings) return;
+    const painted = pat.painted ? paintOf(e.style, rings, ink) : null;
+    out.push({ t: "fill", rings, color: pat.solid === "#000000" ? (e.style?.fillColor ?? ink) : pat.solid, ...painted });
     return;
   }
   const { rings, result } = entityHatch(e, pat.id, scale, ctx);
@@ -146,7 +149,7 @@ function symbolFills(inst: Extract<Entity, { kind: "symbol" }>, ctx: PrimContext
       points: mapped[0],
       closed: true,
       ...(mapped.length > 1 ? { holes: mapped.slice(1) } : {}),
-      style: { ...child.style, color: childInk },
+      style: { ...moveFill(child.style ?? {}, T), color: childInk },
     } as Entity;
     fillMarks(synthetic, ctx, k, childInk, out);
   }

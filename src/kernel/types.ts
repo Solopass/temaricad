@@ -21,6 +21,14 @@ export interface StyleRef {
   fill?: string;
   /** Pattern size multiplier (1 = the pattern's paper size at the layer scale). */
   fillScale?: number;
+  /** Colour of a solid fill, a material or the start of a fade, when it isn't the line colour (or the material's own). */
+  fillColor?: string;
+  /** Colour a fade ends in. */
+  fillTo?: string;
+  /** Direction of the grain or the fade, degrees counter-clockwise from the x axis. */
+  fillAngle?: number;
+  /** Where a material's own mm land in the drawing: x' = a*x + c*y + e, y' = b*x + d*y + f. For a face seen at a slant. */
+  fillMap?: [number, number, number, number, number, number];
   /** Cap at the start of an open path. */
   startEnding?: LineEnding;
   /** Cap at the end of an open path. */

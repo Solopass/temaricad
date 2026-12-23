@@ -1,5 +1,7 @@
 // Canvas drawing of entities and overlay marks. All points go through the
 // camera in float64; the canvas only ever sees screen pixels.
+import { moveFill, paintOf } from "../kernel/materials";
+import { canvasPaint } from "./materialPaint";
 import type { CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport, SymbolDef, Id, UnitSystem } from "../kernel/types";
 import { type DimStyle, dimGeometry } from "../kernel/dimensions";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
@@ -361,7 +363,7 @@ function fillSymbol(ctx: CanvasRenderingContext2D, inst: Extract<Entity, { kind:
       points: mapped[0],
       closed: true,
       ...(mapped.length > 1 ? { holes: mapped.slice(1) } : {}),
-      style: { ...child.style, color: ink },
+      style: { ...moveFill(child.style ?? {}, T), color: ink },
     } as Entity;
     fillEntity(ctx, synthetic, dc);
   }
@@ -389,9 +391,15 @@ export function fillEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawCon
   const ink = e.style?.color || layer?.color || dc.theme.ink;
   const finest = pat.families ? Math.min(...pat.families.map((f) => f.spacing)) * k * dc.cam.zoom : Infinity;
   if (pat.solid || !result || result.dense || finest < 1.5) {
+    const painted = pat.painted ? paintOf(e.style, rings, ink) : null;
     path();
-    ctx.fillStyle = pat.solid ? (pat.solid === "#000000" ? ink : pat.solid) : "#c8c8c8";
+    ctx.fillStyle = painted?.color ?? (pat.solid ? (pat.solid === "#000000" ? (e.style?.fillColor ?? ink) : pat.solid) : "#c8c8c8");
     ctx.fill("evenodd");
+    const look = painted && canvasPaint(ctx, painted.paint, (p) => worldToScreen(dc.cam, p));
+    if (look) {
+      ctx.fillStyle = look;
+      ctx.fill("evenodd");
+    }
     return;
   }
   // Lines closer than ~1.5 px read as a tint; draw them as one.

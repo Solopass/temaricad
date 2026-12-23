@@ -2,6 +2,7 @@
 // picture made from them. A view keeps this description, so it can be opened again and changed.
 import { MAX_PERSPECTIVE, PERSPECTIVE_VIEWS, SOLID_VIEWS, VIEW_NAMES, type SolidView, type ViewSpec } from "./solidViews";
 import { cameraFor } from "./camera3d";
+import { MATERIAL_IDS, materialById } from "./materials";
 import { type PathPoint, flattenOutline, pathOutline } from "./outline";
 import { ringArea } from "./regionOps";
 import { type SolidPicture, type Sweep, drawSolids, insetOutline, solidsBox } from "./solids";
@@ -21,7 +22,7 @@ export const SOLID_FIELDS = {
 } as const satisfies Record<string, { need: readonly string[]; may: readonly string[] }>;
 export type SolidKind = keyof typeof SOLID_FIELDS;
 export const SOLID_KINDS = Object.keys(SOLID_FIELDS) as SolidKind[];
-const COMMON = ["name", "color", "layer", "repeat"];
+const COMMON = ["name", "color", "material", "grain", "layer", "repeat"];
 /** The two directions a kind's outline is drawn in. */
 export const OUTLINE_AXES: Partial<Record<SolidKind, readonly ["x" | "y", "y" | "z"]>> = { profile: ["x", "z"], slab: ["x", "y"], rail: ["y", "z"] };
 const POSITIVE = new Set(["w", "d", "h", "r", "length", "board"]);
@@ -33,6 +34,10 @@ export interface SolidItem {
   kind: SolidKind;
   name?: string;
   color?: string;
+  /** Id of a material (materials.ts). `color` changes its colour. */
+  material?: string;
+  /** Which way the grain runs. Missing: the way the piece is longest. */
+  grain?: "x" | "y" | "z";
   /** Layer id. Missing: the layer of the view itself. */
   layer?: string;
   repeat?: { count: number; dx?: number; dy?: number; dz?: number };
@@ -101,6 +106,11 @@ export function readSolid(raw: unknown, length: ReadLength = plainLength, layer:
     out.name = (raw.name as string).trim();
   }
   if (raw.color !== undefined) out.color = readColor(raw.color, "color");
+  if (raw.material !== undefined) out.material = materialById(raw.material) ? raw.material : fail(`"material" must be ${MATERIAL_IDS.join(", ")}.`);
+  if (raw.grain !== undefined) {
+    if (raw.material === undefined) fail('"grain" is the direction of a material: give "material" too.');
+    out.grain = raw.grain === "x" || raw.grain === "y" || raw.grain === "z" ? raw.grain : fail('"grain" must be x, y or z.');
+  }
   if (raw.layer !== undefined) out.layer = layer(raw.layer);
   if (raw.repeat !== undefined) {
     const r = isObj(raw.repeat) ? raw.repeat : fail('"repeat" must be {count, dx, dy, dz}.');
@@ -143,9 +153,16 @@ export function readRecipe(raw: unknown): SolidsRecipe | null {
   }
 }
 
+/** The direction a solid is longest in. */
+function longest(w: Sweep): "x" | "y" | "z" {
+  const b = solidsBox([w]);
+  const size = (k: "x" | "y" | "z") => b.max[k] - b.min[k];
+  return (["x", "y", "z"] as const).reduce((a, k) => (size(k) > size(a) + 1e-9 ? k : a), "x");
+}
+
 /** One piece as swept outlines, without its repeats: one, or two when it has a back panel. */
 function sweepsOf(s: SolidItem): Sweep[] {
-  const color = s.color ?? DEFAULT_SOLID_COLOR;
+  const color = s.color ?? materialById(s.material)?.color ?? DEFAULT_SOLID_COLOR;
   let base: Sweep;
   if (s.kind === "cylinder") {
     const axis = s.axis ?? "z";
@@ -169,6 +186,7 @@ function sweepsOf(s: SolidItem): Sweep[] {
     base =
       s.kind === "profile" ? { axis: "y", outline, from: s.y!, length: s.d!, color } : s.kind === "slab" ? { axis: "z", outline, from: s.z!, length: s.h!, color } : { axis: "x", outline, from: s.x!, length: s.w!, color };
   }
+  if (s.material) base.grain = s.grain ?? longest(base);
   if (s.board === undefined) {
     if (s.back !== undefined) fail('"back" is the colour of the back panel of a hollow piece: give "board" too.');
     return [base];

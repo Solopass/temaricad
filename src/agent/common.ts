@@ -1,4 +1,5 @@
 // Shared helpers for the Agent Bridge tools: argument checks, lookups, summaries.
+import { fillProblem } from "../kernel/materials";
 import type { CadDocument, Entity, Id, Layer, Layout, PaperViewport } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { entityBBox, unionBox } from "../kernel/prims";
@@ -202,12 +203,15 @@ export function withIds(v: unknown, key = ""): unknown {
 
 // ---------------------------------------------------------------- style
 
-export const STYLE_KEYS = ["color", "penWeight", "dash", "fill"];
+const FILL_OPTIONS = ["fillColor", "fillTo", "fillAngle"] as const;
+export const STYLE_KEYS = ["color", "penWeight", "dash", "fill", ...FILL_OPTIONS];
 export interface StyleChange {
   pen?: number;
   color?: string;
   dash?: string;
   fill?: string;
+  /** fillColor, fillTo and fillAngle, when given. */
+  fillOptions: Partial<Pick<NonNullable<Entity["style"]>, (typeof FILL_OPTIONS)[number]>>;
 }
 
 export function styleArgs(a: Args): StyleChange {
@@ -216,7 +220,10 @@ export function styleArgs(a: Args): StyleChange {
   if (a.color !== undefined && (typeof a.color !== "string" || (a.color && !/^#[0-9a-fA-F]{6}$/.test(a.color)))) fail("'color' must be #rrggbb or empty");
   if (a.dash !== undefined && !DASHES.includes(a.dash as string)) fail(`'dash' must be one of ${DASHES.join(", ")}`);
   if (a.fill !== undefined && !FILLS.includes(a.fill as string)) fail(`'fill' must be one of ${FILLS.join(", ")}`);
-  return { pen, color: a.color as string | undefined, dash: a.dash as string | undefined, fill: a.fill as string | undefined };
+  const wrong = fillProblem(a);
+  if (wrong) fail(`'${wrong.key}' must be ${wrong.want}`);
+  const fillOptions = Object.fromEntries(FILL_OPTIONS.filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+  return { pen, fillOptions, color: a.color as string | undefined, dash: a.dash as string | undefined, fill: a.fill as string | undefined };
 }
 
 const FILLABLE = new Set(["rect", "circle", "ellipse", "polygon", "wall"]);
@@ -232,8 +239,16 @@ export function withStyle(e: Entity, c: StyleChange, skipped: Id[]): Entity {
   if (c.fill !== undefined) {
     if (!FILLABLE.has(e.kind) && !((e.kind === "polyline" || e.kind === "spline") && e.closed)) skipped.push(e.id);
     else if (c.fill === "none") delete st.fill;
-    else st.fill = c.fill;
+    else {
+      // Another material starts in its own colours.
+      if (c.fill !== st.fill) {
+        delete st.fillColor;
+        delete st.fillTo;
+      }
+      st.fill = c.fill;
+    }
   }
+  if (st.fill) Object.assign(st, c.fillOptions);
   return { ...e, style: st } as Entity;
 }
 

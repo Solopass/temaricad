@@ -1,6 +1,7 @@
 // 3D views in the drawing. A view is a group of flat shapes. One of them carries what the view is made
 // from (PolylineEntity.view3d), so the view can be opened again, changed and redrawn where it stands.
 import { DEFAULT_EDGE_COLOR, MAX_SOLIDS, type RecipePicture, type SolidsRecipe, countSolids, pictureOf } from "../kernel/solidItems";
+import { multiply } from "../kernel/transform";
 import type { CadDocument, Entity, Id, PolylineEntity } from "../kernel/types";
 import { type Vec2, cross, dist, sub } from "../kernel/vec";
 import type { Op, Patch } from "./ops";
@@ -50,7 +51,12 @@ export function viewShapes(doc: CadDocument, recipe: SolidsRecipe, pic: RecipePi
       ...(tags.length ? { tags } : {}),
     };
   };
-  const areas = pic.areas.map((r) => make(r, { fill: "solid", color: r.color, penWeight: 0.13 }));
+  const areas = pic.areas.map((r) => {
+    const material = itemOf(r.solid).material;
+    if (!material || !r.map) return make(r, { fill: "solid", color: r.color, penWeight: 0.13 });
+    const t = multiply({ a: m.a, b: m.c, c: m.b, d: m.d, e: m.e, f: m.f }, r.map);
+    return make(r, { fill: material, fillColor: r.color, fillMap: [t.a, t.b, t.c, t.d, t.e, t.f], color: r.color, penWeight: 0.13 });
+  });
   // The description rides on a shape of the view's own layer when there is one, so that layer is known later.
   const at = Math.max(0, pic.areas.findIndex((r) => !itemOf(r.solid).layer));
   areas[at] = { ...areas[at], view3d: { ...recipe, outline: pic.areas[at].outer, shapes: pic.areas.length + pic.edges.length } };

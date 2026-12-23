@@ -1,5 +1,7 @@
 // Arrange ▸ 3D View. The pieces on the right, the picture on the left: drag it to walk around.
 // Nothing changes on the drawing until OK, which is one undo step.
+import { SvgPaints } from "../io/svgPaint";
+import { MATERIALS, materialById } from "../kernel/materials";
 import { type PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from "react";
 import { viewportRef } from "../canvas/controller";
 import { DEFAULT_EDGE_COLOR, DEFAULT_SOLID_COLOR, OUTLINE_AXES, SOLID_FIELDS, type SolidItem, type SolidKind, type SolidPoint, type SolidsRecipe, pictureOf, readSolid } from "../kernel/solidItems";
@@ -27,6 +29,8 @@ const KIND_LABELS: Record<SolidKind, string> = {
 const FIELD_LABELS: Record<string, string> = { x: "Left (x)", y: "Front (y)", z: "Bottom (z)", w: "Width", d: "Depth", h: "Height", r: "Radius", length: "Length", board: "Board thickness" };
 const W = 420;
 const H = 340;
+
+const colorOf = (s: SolidItem) => s.color ?? materialById(s.material)?.color ?? DEFAULT_SOLID_COLOR;
 
 /** A new piece of this kind, about as big as what is there already. */
 function starter(kind: SolidKind, inches: boolean): SolidItem {
@@ -156,6 +160,12 @@ export function SolidViewDialog({ view, onClose }: { view: FoundView | null; onC
 
   const size = box ? Math.max((box.maxX - box.minX) / (W - 24), (box.maxY - box.minY) / (H - 24)) : 1;
   const mid = box ? { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 } : { x: 0, y: 0 };
+  const onScreen = (p: { x: number; y: number }) => ({ x: (p.x - mid.x) / size + W / 2, y: H / 2 - (p.y - mid.y) / size });
+  const paints = new SvgPaints(false, "view3d-");
+  const looks = pic?.areas.map((r) => {
+    const material = r.map && materialById(recipe.solids[pic.piece[r.solid]].material);
+    return material ? paints.fill({ t: "tile", material, color: r.color, map: r.map! }, onScreen) : null;
+  });
   const path = (r: { outer: { x: number; y: number }[]; holes: { x: number; y: number }[][] }) =>
     [r.outer, ...r.holes].map((ring) => `M${ring.map((p) => `${((p.x - mid.x) / size + W / 2).toFixed(2)} ${(H / 2 - (p.y - mid.y) / size).toFixed(2)}`).join("L")}Z`).join("");
   const label = (s: SolidItem) => s.name ?? KIND_LABELS[s.kind];
@@ -179,7 +189,9 @@ export function SolidViewDialog({ view, onClose }: { view: FoundView | null; onC
               onPointerUp={onUp}
               onPointerCancel={onUp}
             >
+              <defs dangerouslySetInnerHTML={{ __html: paints.defs.join("") }} />
               {pic?.areas.map((r, i) => <path key={i} d={path(r)} fill={r.color} fillRule="evenodd" stroke={r.color} strokeWidth={0.4} />)}
+              {pic?.areas.map((r, i) => looks?.[i] && <path key={`m${i}`} d={path(r)} fill={looks[i]!} fillRule="evenodd" />)}
               {pic?.edges.map((r, i) => {
                 const chosen = pic.piece[r.solid] === at;
                 return <path key={`e${i}`} d={path(r)} fill="none" stroke={chosen ? "#d6001c" : (recipe.edgeColor ?? DEFAULT_EDGE_COLOR)} strokeWidth={chosen ? 1.4 : 0.8} />;
@@ -240,7 +252,7 @@ export function SolidViewDialog({ view, onClose }: { view: FoundView | null; onC
             <div className="h-[120px] overflow-auto border border-black" role="listbox" aria-label="Pieces">
               {recipe.solids.map((s, i) => (
                 <button key={i} role="option" aria-selected={i === at} className="flex w-full items-center gap-2 px-2 py-[1px] text-left" style={i === at ? { background: "#000", color: "#fff" } : undefined} onClick={() => pick(i)}>
-                  <span className="inline-block h-[10px] w-[10px] border border-black" style={{ background: s.color ?? DEFAULT_SOLID_COLOR }} />
+                  <span className="inline-block h-[10px] w-[10px] border border-black" style={{ background: colorOf(s) }} />
                   <span className="min-w-0 flex-1 truncate">{label(s)}</span>
                   {(s.repeat?.count ?? 1) > 1 && <span>× {s.repeat!.count}</span>}
                 </button>
@@ -260,7 +272,32 @@ export function SolidViewDialog({ view, onClose }: { view: FoundView | null; onC
                       if (e.key === "Enter") e.currentTarget.blur();
                     }}
                   />
-                  <input type="color" aria-label="Colour" value={item.color ?? DEFAULT_SOLID_COLOR} onChange={(e) => change({ color: e.target.value })} />
+                  <input type="color" aria-label="Colour" value={colorOf(item)} onChange={(e) => change({ color: e.target.value })} />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1">
+                    Material
+                    {/* Another material starts in its own colour. */}
+                    <select className="mac-field w-[112px]" aria-label="Material" value={item.material ?? ""} onChange={(e) => change({ material: e.target.value || undefined, color: undefined, ...(e.target.value ? {} : { grain: undefined }) })}>
+                      <option value="">Plain colour</option>
+                      {MATERIALS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {item.material && (
+                    <label className="flex items-center gap-1">
+                      Grain
+                      <select className="mac-field w-[84px]" aria-label="Grain" value={item.grain ?? ""} onChange={(e) => change({ grain: e.target.value || undefined })}>
+                        <option value="">Longest way</option>
+                        <option value="x">To the right</option>
+                        <option value="y">To the back</option>
+                        <option value="z">Up</option>
+                      </select>
+                    </label>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1">
                   {lengths.map((k) => (

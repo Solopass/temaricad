@@ -17,6 +17,7 @@ import { STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textS
 import { type DimVars, dimLookFrom, headerDimVars, overrideDimVars, styleDimVars } from "./dxfDimStyle";
 import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
 import { outlineOf, patternById } from "../kernel/hatch";
+import { FILL_FIELDS, cleanFill, paintOf } from "../kernel/materials";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
 import { interiorPoint, pointInRing, ringArea } from "../kernel/regionOps";
@@ -135,6 +136,8 @@ function wallStyle(raw: unknown): NonNullable<Entity["style"]> | undefined {
   if (typeof r.color === "string") st.color = r.color;
   if (typeof r.dash === "string") st.dash = r.dash;
   if (typeof r.fill === "string" && patternById(r.fill)) st.fill = r.fill;
+  for (const k of FILL_FIELDS) if (r[k] !== undefined) (st as Record<string, unknown>)[k] = r[k];
+  cleanFill(st as Record<string, unknown>);
   if (typeof r.startEnding === "string" && endings.includes(r.startEnding)) st.startEnding = r.startEnding as LineEnding;
   if (typeof r.endEnding === "string" && endings.includes(r.endEnding)) st.endEnding = r.endEnding as LineEnding;
   return Object.keys(st).length ? st : undefined;
@@ -361,6 +364,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     if (e.style?.endEnding) tags.push(`end=${e.style.endEnding}`);
     if (e.style?.fill) tags.push(`fill=${e.style.fill}`);
     if (e.style?.fill && e.style.fillScale !== undefined && Number.isFinite(e.style.fillScale) && e.style.fillScale > 0 && e.style.fillScale !== 1) tags.push(`fillScale=${fmt(e.style.fillScale)}`);
+    if (e.style?.fill) for (const k of FILL_FIELDS) if (e.style[k] !== undefined) tags.push(`${k}=${Array.isArray(e.style[k]) ? (e.style[k] as number[]).map((v) => Number(v.toPrecision(12))).join(",") : e.style[k]}`);
     if (e.tags?.length) tags.push(...xChunks("tags", escText(e.tags.join(","))));
     if (e.style?.color && aciToHex(hexToAci(e.style.color))?.toLowerCase() !== e.style.color.toLowerCase()) tags.push(`color=${escText(e.style.color)}`);
     return tags;
@@ -388,10 +392,14 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     if (!fill || !patternById(fill)) return;
     const rings = outlineOf(e, ctx);
     if (!rings?.length) return;
-    const solid = fill === "solid" || fill.startsWith("gray");
+    const pat = patternById(fill)!;
+    const solid = !!pat.solid;
+    // Other programs have no such materials, so they get the plain colour. Ours reads the material from the shape.
+    const plain = pat.painted ? paintOf(e.style, rings, e.style?.color ?? "")?.color : fill === "solid" ? e.style?.fillColor : undefined;
     g(0, "HATCH");
     g(100, "AcDbEntity");
-    common(e, layer);
+    common(plain ? { ...e, style: { ...e.style, color: plain } } : e, layer);
+    if (plain) g(420, parseInt(plain.slice(1), 16));
     g(100, "AcDbHatch");
     g(10, 0);
     g(20, 0);
@@ -1466,7 +1474,13 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         if (Number.isFinite(v) && v > 0) st.fillScale = v;
       }
       if (/^color=#[0-9a-fA-F]{6}$/.test(t)) st.color = t.slice(6);
+      const field = FILL_FIELDS.find((k) => t.startsWith(`${k}=`));
+      if (field) {
+        const v = t.slice(field.length + 1);
+        (st as Record<string, unknown>)[field] = field === "fillMap" ? v.split(",").map(Number) : field === "fillAngle" ? Number(v) : v;
+      }
     }
+    cleanFill(st as Record<string, unknown>);
     return Object.keys(st).length ? st : undefined;
   };
 

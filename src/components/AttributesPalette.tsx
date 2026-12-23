@@ -1,13 +1,32 @@
 // Attributes: pen weight, dash, colour and fill. With a selection they edit it;
 // they always set the defaults for new objects.
 import type { LineEnding, StyleRef } from "../kernel/types";
-import { PATTERNS } from "../kernel/hatch";
+import { useEffect, useRef, useState } from "react";
+import { PATTERNS, patternById } from "../kernel/hatch";
+import { FADE, materialById } from "../kernel/materials";
 import { DASH_PATTERNS } from "../canvas/render";
 import { canSelect } from "../state/selection";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { COLORS, PEN_WEIGHTS, styleSelection } from "../state/attributes";
 import { Palette } from "./Palette";
+
+/** A colour box that changes the drawing once, when the picker closes, not at every shade on the way. */
+function ColorField({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
+  const [draft, setDraft] = useState(value);
+  const box = useRef<HTMLInputElement>(null);
+  const done = useRef(onChange);
+  done.current = onChange;
+  useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    // React's onChange is the browser's "input" event; the real "change" comes once, at the end.
+    const el = box.current;
+    const save = () => done.current(el!.value);
+    el?.addEventListener("change", save);
+    return () => el?.removeEventListener("change", save);
+  }, []);
+  return <input ref={box} type="color" aria-label={label} value={draft} onChange={(e) => setDraft(e.target.value)} />;
+}
 
 export function AttributesPalette({ onClose }: { onClose(): void }) {
   const settings = useToolStore((s) => s.settings);
@@ -76,16 +95,41 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
         </label>
         <label className="flex items-center justify-between">
           Fill
-          <select className="mac-field w-[100px]" value={fill} onChange={(e) => apply({ fill: e.target.value }, () => set("fill", e.target.value))}>
+          <select className="mac-field w-[100px]" value={fill} onChange={(e) => apply({ fill: e.target.value, fillColor: undefined, fillTo: undefined }, () => set("fill", e.target.value))}>
             <option value="">None</option>
-            {PATTERNS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
+            {[false, true].map((painted) => (
+              <optgroup key={String(painted)} label={painted ? "Materials" : "Patterns"}>
+                {PATTERNS.filter((p) => !!p.painted === painted).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>
-        {sel && fill && (
+        {sel && (fill === "solid" || patternById(fill)?.painted) && (
+          <span className="flex items-center justify-between">
+            {fill === FADE ? "From, to" : "Fill colour"}
+            <span className="flex gap-1">
+              <ColorField label="Fill colour" value={sel.fillColor ?? materialById(fill)?.color ?? (sel.color || "#808080")} onChange={(fillColor) => styleSelection({ fillColor })} />
+              {fill === FADE && <ColorField label="Fade to" value={sel.fillTo ?? "#ffffff"} onChange={(fillTo) => styleSelection({ fillTo })} />}
+            </span>
+          </span>
+        )}
+        {sel && patternById(fill)?.painted && !sel.fillMap && (
+          <label className="flex items-center justify-between">
+            Direction
+            <select className="mac-field w-[100px]" value={String(sel.fillAngle ?? 0)} onChange={(e) => styleSelection({ fillAngle: +e.target.value || undefined })}>
+              {[0, 45, 90, 135, 180, 270, ...([0, 45, 90, 135, 180, 270].includes(sel.fillAngle ?? 0) ? [] : [sel.fillAngle!])].map((a) => (
+                <option key={a} value={a}>
+                  {Math.round(a * 10) / 10}°
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {sel && fill && fill !== FADE && (
           <label className="flex items-center justify-between">
             Pattern size
             <select className="mac-field w-[100px]" value={String(fillScale)} onChange={(e) => styleSelection({ fillScale: +e.target.value === 1 ? undefined : +e.target.value })}>
