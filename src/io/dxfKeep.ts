@@ -12,7 +12,9 @@ import type { PrimContext } from "../kernel/prims";
 import type { CadDocument, DxfSource, Entity, Id, Layer, PaperViewport, SymbolDef, TextEntity } from "../kernel/types";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
+import { normalizeSheet } from "../state/sheetModel";
 import { type DxfExportOptions, type DxfImportOptions, type DxfOrigins, LTYPES, PART_GROUP, type Pair, decodeXText, dxfWeight, encodeText, escMtext, exactColor, exportDxf, hexToAci, importDxf, pairs, stableJson, xChunks } from "./dxfCodec";
+import { pageTag } from "./dxfPage";
 
 // ---------------------------------------------------------------- on import
 
@@ -40,6 +42,8 @@ const wholeMark = (d: CadDocument) =>
     layouts: (d.layouts ?? []).map((l) => [l.id, l.name, l.viewports.map((v) => [v.id, mark(v)])]),
   });
 
+const pageMark = (d: CadDocument) => JSON.stringify(normalizeSheet(d.sheet));
+
 const pack = (text: string) => btoa(strFromU8(deflateSync(strToU8(text)), true));
 const unpack = (file: string) => strFromU8(inflateSync(strToU8(atob(file), true)));
 
@@ -58,6 +62,7 @@ export function keepSource(text: string, doc: CadDocument, from: DxfOrigins, opt
     layouts: [...from.layouts],
     groups: [...from.groups],
     whole: wholeMark(doc),
+    page: pageMark(doc),
   };
 }
 
@@ -67,7 +72,7 @@ export function readDxfSource(raw: unknown): DxfSource | undefined {
   if (!o || typeof o !== "object" || typeof o.file !== "string") return undefined;
   const rows = (v: unknown, second: "string" | "number", third: boolean) => Array.isArray(v) && v.every((r) => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === second && (!third || typeof r[2] === "string"));
   if (!rows(o.objects, "number", true) || !rows(o.layers, "string", true) || !rows(o.symbols, "string", true) || !rows(o.windows, "number", true) || !rows(o.layouts, "string", false) || !rows(o.groups, "number", false)) return undefined;
-  if (typeof o.whole !== "string") return undefined;
+  if (typeof o.whole !== "string" || (o.page !== undefined && typeof o.page !== "string")) return undefined;
   if (o.scale !== undefined && !(Number.isFinite(o.scale) && o.scale > 0)) return undefined;
   return o;
 }
@@ -411,7 +416,8 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
   }
   if (!file) return null;
   const f = file;
-  if (wholeMark(doc) === src.whole) return f.version < 1021 ? encodeText(text) : text;
+  const newPage = src.page !== undefined && src.page !== pageMark(doc);
+  if (wholeMark(doc) === src.whole && !newPage) return f.version < 1021 ? encodeText(text) : text;
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const entities = doc.entities.filter((e) => !e.bufferOf);
 
@@ -1075,6 +1081,13 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     set(t.head, 70, String(num(t.head, 70) - 1));
     gone.add(space.handle);
     gone.add(handleOf(layout));
+  }
+
+  if (newPage) {
+    const model = objects.recs.find((r) => r.type === "LAYOUT" && up(spaceOf(r)?.name) === "*MODEL_SPACE");
+    // Small files have no tabs; every file has layer 0.
+    const holder = model ?? f.row("LAYER", "0") ?? f.table("LAYER")!.rows[0];
+    if (holder) setTag(holder, "page", pageTag(doc));
   }
 
   // ------------------------------------------------ groups

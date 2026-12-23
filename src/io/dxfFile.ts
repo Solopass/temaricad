@@ -38,6 +38,8 @@ export interface DxfViewport {
 
 export interface DxfStructureOptions {
   sheets: DxfSheet[];
+  /** The page the model sits on, in millimetres, and its TEMARICAD extended data. */
+  page: { paper: { w: number; h: number }; tags: string[] };
   imperial: boolean;
   /** Dimension variables of the Standard dimension style. */
   dimVars: Pair[];
@@ -149,7 +151,7 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   }
 
   // Every file has a model space and at least one paper space, even when the drawing has no sheets.
-  const sheets: DxfSheet[] = o.sheets.length ? o.sheets : [{ name: "Layout1", paper: { w: 297, h: 210 }, viewports: [], body: [], tags: [] }];
+  const sheets: DxfSheet[] = o.sheets.length ? o.sheets : [{ name: "Layout1", paper: o.page.paper, viewports: [], body: [], tags: [] }];
   const spaces = [
     { block: "*Model_Space", sheet: undefined as DxfSheet | undefined, record: handle(), layout: handle(), firstViewport: undefined as string | undefined },
     ...sheets.map((sheet, i) => ({ block: i ? `*Paper_Space${i - 1}` : "*Paper_Space", sheet, record: handle(), layout: handle(), firstViewport: undefined as string | undefined })),
@@ -374,7 +376,7 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   p(0, "ACDBDICTIONARYWDFLT", 5, plotStyleDict, 330, root, 100, "AcDbDictionary", 281, 1, 3, "Normal", 350, plotStyle, 100, "AcDbDictionaryWithDefault", 340, plotStyle);
   p(0, "ACDBPLACEHOLDER", 5, plotStyle, 330, plotStyleDict);
   spaces.forEach((s, i) => {
-    const paper = s.sheet?.paper ?? sheets[0].paper;
+    const paper = s.sheet?.paper ?? o.page.paper;
     const k = o.imperial ? 1 / 25.4 : 1;
     p(0, "LAYOUT", 5, s.layout, 330, layoutDict, 100, "AcDbPlotSettings", 1, "", 2, "none_device", 4, `${paper.w.toFixed(2)}_x_${paper.h.toFixed(2)}_MM`, 6, "");
     for (const c of [40, 41, 42, 43]) p(c, "0.0");
@@ -394,7 +396,7 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
     pt(17, 0, 1, 0);
     p(76, 0, 330, s.record);
     if (s.firstViewport) p(331, s.firstViewport);
-    if (s.sheet) tagged(s.sheet.tags);
+    tagged(s.sheet ? s.sheet.tags : o.page.tags);
   });
   p(0, "ENDSEC", 0, "EOF");
   out[seedAt] = handle();

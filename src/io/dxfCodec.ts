@@ -10,7 +10,7 @@
 //  otherwise its block), layers, ACI/true colours, lineweights, linetypes and line-ending extended data.
 //  POINT and ATTDEF carry no drawing geometry and are left out without a warning. Paper space (group 67)
 //  stays off the model; its VIEWPORTs become layout windows, one sheet per LAYOUT.
-import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, LayerOverride, Layout, Sheet, SymbolDef, TitleBlock, UnitSystem } from "../kernel/types";
+import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, LayerOverride, Layout, SymbolDef, TitleBlock, UnitSystem } from "../kernel/types";
 import { DOCUMENT_VERSION } from "../kernel/types";
 import { type PrimContext, bsplineOf, flattenPrim, primsOf } from "../kernel/prims";
 import { type DimStyle, STANDARDS, dimGeometry, dimStyleOf, readDimLook, readDimSettings, textShiftFor } from "../kernel/dimensions";
@@ -32,7 +32,8 @@ import { type DxfSheet, GROUP_CODE, structureDxf } from "./dxfFile";
 import { type DxfFill, dxfFills, patternFromDxf } from "./dxfFills";
 import { entityOk } from "./nativeJson";
 import { exportKept, keepSource, OURS } from "./dxfKeep";
-import { PAPER_SIZES, PLOT_DASHES } from "./plot";
+import { pageOfModel, pageOfTab, pageTag, readPageTag } from "./dxfPage";
+import { PLOT_DASHES } from "./plot";
 import { effectiveDash } from "../kernel/linetype";
 
 // ---------------------------------------------------------------- colours
@@ -1048,7 +1049,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       }),
     };
   });
-  return structureDxf(out, { sheets, imperial, dimVars: dimVars.filter(([, v]) => v !== ""), safe: encodeText, comment: part ? "" : OURS }).join("\r\n") + "\r\n";
+  return structureDxf(out, { sheets, page: { paper, tags: part ? [] : xChunks("page", pageTag(doc)).map(encodeText) }, imperial, dimVars: dimVars.filter(([, v]) => v !== ""), safe: encodeText, comment: part ? "" : OURS }).join("\r\n") + "\r\n";
 }
 
 /** Height of a capital, as a share of the em size. */
@@ -1708,6 +1709,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const layerByHandle = new Map<string, Layer>();
   let standard: DraftingStandard = "ANSI";
   let dimStyle: DimSettings | undefined;
+  let layerPage: string | undefined; // where a file without tabs has the page
   const restoredName = new Set<Layer>();
   for (const rec of records(tables)) {
     if (rec.type !== "LAYER" || rec.temari().includes("role=sheet")) continue; // the layer our sheet windows' frames sit on
@@ -1721,6 +1723,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         /* damaged tag: the standard's look */
       }
     }
+    layerPage ??= xJoined(rec.temari(), "page");
     const l = ensureLayer(rec.str(2, "0"));
     if (rec.str(5)) layerByHandle.set(rec.str(5).toUpperCase(), l);
     const c = rec.num(62, 7);
@@ -2532,18 +2535,20 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const layoutViewports = new Map<string, PaperViewport[]>();
   let vpSeq = 0;
   // One LAYOUT object per tab, in tab order. It names the paper-space block that holds the sheet.
-  const tabs = records(sections.get("OBJECTS"))
+  const allTabs = records(sections.get("OBJECTS"))
     .filter((r) => r.type === "LAYOUT")
     .flatMap((r) => {
       const from = r.items.findIndex(([c, v]) => c === 100 && v === "AcDbLayout");
       if (from < 0) return [];
       const own = new Rec("LAYOUT", r.items.slice(from));
       const space = own.items.filter(([c]) => c === 330).map(([, v]) => blockRecordName.get(v.toUpperCase())?.toUpperCase()).find((n) => n !== undefined);
-      if (!space?.startsWith("*PAPER_SPACE")) return [];
+      if (!space) return [];
       const turned = r.num(73) === 1 || r.num(73) === 3;
       return [{ name: unescapeText(own.str(1)) || "Layout", order: own.num(71), space, tags: own.temari(), paper: turned ? { w: r.num(45), h: r.num(44) } : { w: r.num(44), h: r.num(45) } }];
     })
     .sort((a, b) => a.order - b.order);
+  const tabs = allTabs.filter((t) => t.space.startsWith("*PAPER_SPACE"));
+  const modelTab = allTabs.find((t) => t.space === "*MODEL_SPACE");
   const layoutColors = (rec: Rec): Record<string, unknown> => {
     try {
       const v: unknown = JSON.parse(xJoined(rec.temari(), "colors") ?? "{}");
@@ -2624,7 +2629,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   for (const t of tabs) if (t.space !== "*PAPER_SPACE") for (const rec of blocks.get(t.space)?.recs ?? []) paperRecord(rec, t.name);
   layoutOrder.sort((a, b) => tabs.findIndex((t) => t.name === a) - tabs.findIndex((t) => t.name === b));
   const firstTab = tabs.find((t) => t.name === layoutOrder[0]);
-  const sheet = firstTab && sheetOf(firstTab.paper);
+  const page = readPageTag(xJoined(modelTab?.tags ?? [], "page") ?? layerPage);
+  const activeLayer = page && layers.find((l) => l.name === page.layer);
+  const metric = units === "mm" || units === "cm" || units === "m";
   const titleBlock = titleBlockFrom(tabs.map((t) => xJoined(t.tags, "titleBlock")).find((t) => t !== undefined));
   const shownName = (name: string) => {
     const own = xJoined(tabs.find((t) => t.name === name)?.tags ?? [], "name");
@@ -2673,13 +2680,14 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     standard,
     ...(dimStyle ? { dimStyle } : {}),
     layers,
-    activeLayerId: layers[0].id,
+    activeLayerId: (activeLayer ?? layers[0]).id,
     entities,
     symbols,
-    ...(sheet ? { sheet } : {}),
     ...(titleBlock ? { titleBlock } : {}),
     ...(layoutOrder.length ? { layouts: layoutOrder.map((name, i) => ({ id: `dxf-layout-${i + 1}`, name: shownName(name), viewports: layoutViewports.get(name)! })) } : {}),
   };
+  const sheet = page?.sheet ?? (firstTab ? pageOfTab(firstTab.paper, layoutViewports.get(firstTab.name)!, metric) : pageOfModel(doc, modelTab?.paper, metric));
+  if (sheet) doc.sheet = sheet;
   layoutOrder.forEach((name, i) => from.layouts.set(`dxf-layout-${i + 1}`, name));
   for (const [id, at] of attributeAt) from.objects.set(id, at);
   if (opts.keep) {
@@ -2687,13 +2695,6 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     if (source) doc.dxfSource = source;
   }
   return { doc, from, warnings, counts, unitsDetected, ...(measurement !== undefined && Number.isFinite(measurement) ? { measurement } : {}) };
-}
-
-/** The sheet for a paper size in millimetres, when it is one we have. */
-function sheetOf(paper: { w: number; h: number }): Sheet | undefined {
-  const near = (a: number, b: number) => Math.abs(a - b) < 1;
-  const size = PAPER_SIZES.find((q) => near(Math.min(q.w, q.h), Math.min(paper.w, paper.h)) && near(Math.max(q.w, q.h), Math.max(paper.w, paper.h)));
-  return size && normalizeSheet({ paperId: size.id, landscape: paper.w >= paper.h });
 }
 
 /** The title block's words from our own tag, which anyone can edit: keep only strings. */

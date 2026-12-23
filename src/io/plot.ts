@@ -162,6 +162,7 @@ export const PAPER_SIZES: PaperSize[] = [
   { id: "tabloid", label: "Tabloid / ANSI B (11 × 17 in)", w: 279.4, h: 431.8 },
   { id: "ansiC", label: "ANSI C (17 × 22 in)", w: 431.8, h: 558.8 },
   { id: "ansiD", label: "ANSI D (22 × 34 in)", w: 558.8, h: 863.6 },
+  { id: "ansiE", label: "ANSI E (34 × 44 in)", w: 863.6, h: 1117.6 },
   { id: "archA", label: "ARCH A (9 × 12 in)", w: 228.6, h: 304.8 },
   { id: "archB", label: "ARCH B (12 × 18 in)", w: 304.8, h: 457.2 },
   { id: "archC", label: "ARCH C (18 × 24 in)", w: 457.2, h: 609.6 },
@@ -172,6 +173,7 @@ export const PAPER_SIZES: PaperSize[] = [
   { id: "a3", label: "A3", w: 297, h: 420 },
   { id: "a2", label: "A2", w: 420, h: 594 },
   { id: "a1", label: "A1", w: 594, h: 841 },
+  { id: "a0", label: "A0", w: 841, h: 1189 },
 ];
 
 /** MacPlot-style pen table: plot width (paper mm) by entity colour. */

@@ -97,7 +97,7 @@ describe("sheets in DXF export", () => {
   test("a drawing without sheets gains none", () => {
     const back = importDxf(write(drawing("mm", { layouts: undefined }))).doc;
     expect(back.layouts).toBeUndefined();
-    expect(back.sheet).toBeUndefined();
+    expect(back.sheet).toEqual({ paperId: "a3", landscape: true, pagesX: 1, pagesY: 1 }); // its page is not lost with them
   });
 
   test("every handle is used once, and every owner exists", () => {
@@ -124,5 +124,15 @@ describe("sheets in another program's DXF", () => {
     expect(doc.layouts!.map((l) => [l.name, l.viewports.map((v) => v.x)])).toEqual([["First", [150]], ["Open", [50]]]);
     expect(doc.layouts![0].viewports[0].scale).toBe(10);
     expect(doc.sheet).toMatchObject({ paperId: "a4", landscape: true });
+  });
+});
+
+describe("the page in DXF export", () => {
+  test("a drawing without sheets keeps its page and the layer that sizes it", () => {
+    const d = drawing("mm", { layouts: undefined });
+    const doc: CadDocument = { ...d, sheet: { paperId: "ansiD", landscape: false, pagesX: 2, pagesY: 1 }, layers: [...d.layers, { ...d.layers[0], id: "n", name: "Größen", scale: 7 }], activeLayerId: "n" };
+    const back = importDxf(write(doc)).doc;
+    expect(back.sheet).toEqual(doc.sheet);
+    expect(back.layers.find((l) => l.id === back.activeLayerId)?.name).toBe("Größen");
   });
 });

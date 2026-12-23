@@ -570,6 +570,8 @@ export interface DxfSource {
   groups: [Id, number][];
   /** Mark of the whole drawing as it was opened. */
   whole: string;
+  /** The page it was opened on. Missing in drawings saved before pages were read. */
+  page?: string;
 }
 
 export const DOCUMENT_VERSION = 1;
