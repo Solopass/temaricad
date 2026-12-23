@@ -380,7 +380,7 @@ export function previewPdf(o: PdfOptions, layout: Layout | null = activeLayout(s
 }
 
 export async function exportPdfFile(o: PdfOptions) {
-  const r = previewPdf(o);
+  const r = previewPdf({ ...o, compress: true });
   await saveFile({ suggestedName: `${stem(store().fileName)}.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }], data: pdfBytes(r.pdf) });
   return r;
 }

@@ -1,6 +1,7 @@
 // Tables and spec blocks, and bold text.
 import { expect, test } from "bun:test";
 import "../src/api/commands";
+import { pdfText } from "./pdf";
 import { execute } from "../src/api/registry";
 import { Session } from "../src/api/session";
 import { exportDxf, importDxf } from "../src/io/dxfCodec";
@@ -89,7 +90,7 @@ test("bold: measured wider, and kept in files, SVG, PDF and DXF; spaces are kept
   const svg = run("export.svg", {}).content as string;
   expect(svg).toContain('font-weight="bold"');
   expect(svg).toMatch(/xml:space="preserve"[^>]*>ACM  M1</);
-  expect(atob(run("export.pdf", {}).base64)).toContain("/F2 ");
+  expect(pdfText(atob(run("export.pdf", {}).base64))).toMatch(/\/F2 [\d.]+ (Tf|0)/);
   expect(importDxf(exportDxf(s.doc, s.index.ctx!)).doc.entities[0]).toMatchObject({ kind: "text", text: "ACM  M1", style: { bold: true } });
   run("style", { ids: [e.id], bold: false });
   expect(texts(s)[0].style).toBeUndefined();

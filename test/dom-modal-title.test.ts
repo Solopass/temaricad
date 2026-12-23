@@ -1,4 +1,5 @@
 // The Plot, Sheet and Title Block dialogs count as open modals, and Plot flushes a pending title edit before exporting.
+import { pdfText } from "./pdf";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { installDom, uninstallDom } from "./dom/setup";
 
@@ -67,7 +68,7 @@ describe("PlotDialog title flush", () => {
       (window as unknown as Record<string, unknown>).showSaveFilePicker = async (o: { suggestedName: string }) => ({
         name: o.suggestedName,
         createWritable: async () => ({
-          write: async (b: Blob) => void saved.push({ name: o.suggestedName, text: new TextDecoder("latin1").decode(await b.arrayBuffer()) }),
+          write: async (b: Blob) => void saved.push({ name: o.suggestedName, text: pdfText(Array.from(new Uint8Array(await b.arrayBuffer()), (c) => String.fromCharCode(c)).join("")) }),
           close: async () => {},
         }),
       });
