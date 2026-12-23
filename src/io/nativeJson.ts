@@ -5,6 +5,7 @@ import { readPictures, readPlaced } from "../kernel/picture";
 import { isImage, readUnderlay } from "../kernel/underlay";
 import { readDxfSource } from "./dxfKeep";
 import { detailDefaults, readDetails } from "../kernel/panelDetails";
+import { readView } from "../kernel/panelView";
 import { readPanels } from "../kernel/panels";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
@@ -214,12 +215,21 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         }
       }
       if (any.panelFlats !== undefined) {
-        const { of, layout, columns, k, shapes } = (any.panelFlats ?? {}) as Record<string, unknown>;
+        const { of, layout, columns, short, k, shapes } = (any.panelFlats ?? {}) as Record<string, unknown>;
         try {
           if (!Number.isInteger(shapes) || !isPos(k) || !Number.isInteger(columns) || (columns as number) < 1) throw new Error();
-          any.panelFlats = { of: readPanels(of), ...(typeof layout === "string" ? { layout } : {}), columns, k, shapes };
+          any.panelFlats = { of: readPanels(of), ...(typeof layout === "string" ? { layout } : {}), columns, ...(short === true ? { short } : {}), k, shapes };
         } catch {
           delete any.panelFlats;
+        }
+      }
+      if (any.panelView !== undefined) {
+        const { k, shapes, ...view } = (any.panelView ?? {}) as Record<string, unknown>;
+        try {
+          if (!Number.isInteger(shapes) || !isPos(k)) throw new Error();
+          any.panelView = { ...readView(view), k, shapes };
+        } catch {
+          delete any.panelView;
         }
       }
       return isPts(e.points, 2) && typeof e.closed === "boolean";

@@ -75,6 +75,9 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   const size = whole ? Math.max(whole.maxX - whole.minX, whole.maxY - whole.minY) : 0;
   const together = (a: Entity, b: Entity) => !!a.groups?.some((g) => b.groups?.includes(g));
 
+  // Groups that the program drew whole, such as panel layouts and details. Their lines end and their words stand where they should.
+  const ours = new Set(items.flatMap(({ e }) => ((e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats || e.panelView)) || (e.kind === "text" && e.table) ? (e.groups ?? []).slice(-1) : [])));
+
   // Closed shapes, with their outline worked out once.
   const closed = solidItems.flatMap((x) => {
     if (x.e.kind === "wall") return [];
@@ -111,7 +114,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   // Text that sticks out of the shape it labels.
   const closedAt = locate(closed);
   for (const w of words) {
-    if (w.e.kind !== "text" || w.e.room) continue;
+    if (w.e.kind !== "text" || w.e.room || ours.has(w.e.groups?.at(-1) ?? "")) continue;
     const mid = centre(w.tbox);
     const holder = closedAt(spot(mid)).filter((c) => c.area > w.area * 0.5 && pointInRings(mid, c.rings)).sort((a, b) => a.area - b.area)[0];
     if (!holder || w.corners.every((p) => pointInRings(p, holder.rings) || onEdge(p, holder.box))) continue;
@@ -146,8 +149,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
     else shapes.set(key, e);
   }
 
-  // Line ends that nearly meet. Where the program drew a whole sheet of panels or details, they end where they should.
-  const ours = new Set(items.flatMap(({ e }) => (e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats) ? e.groups!.slice(-1) : [])));
+  // Line ends that nearly meet.
   const ends = solidItems.flatMap((x) => {
     if (ours.has(x.e.groups?.at(-1) ?? "")) return [];
     if (x.e.kind !== "line" && x.e.kind !== "arc" && !(x.e.kind === "polyline" && !x.e.closed)) return [];

@@ -320,11 +320,11 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                   const next = { ...other, ...(c ? { [end]: c } : {}) };
                   return { corners: Object.keys(next).length ? next : undefined };
                 });
-              const usual = now && now.kind !== "inside" ? now.size : isImperial(units) ? 152.4 : 150;
+              const usual = now && "size" in now ? now.size : isImperial(units) ? 152.4 : 150;
               return (
                 <div key={end} className="flex flex-col gap-1">
-                  {choice(end === "left" ? "Left end" : "Right end", now?.kind ?? "end", [["end", "Panels stop there"], ["wraps", "Folds around the corner"], ["covered", "Covered by next wall"], ["inside", "Inside corner"]] as ["end" | PanelCorner["kind"], string][], (kind) => put(kind === "end" ? undefined : kind === "inside" ? { kind } : { kind, size: usual }))}
-                  {now && now.kind !== "inside" && length(end === "left" ? "Around the left corner" : "Around the right corner", now.size, (size) => put({ kind: now.kind, size }))}
+                  {choice(end === "left" ? "Left end" : "Right end", now?.kind ?? "end", [["end", "Panels stop there"], ["wraps", "Folds around the corner"], ["covered", "Covered by next wall"], ["inside", "Inside corner"], ["meets", "Another kind of panel goes on"]] as ["end" | PanelCorner["kind"], string][], (kind) => put(kind === "end" ? undefined : kind === "inside" || kind === "meets" ? { kind } : { kind, size: usual }))}
+                  {now && "size" in now && length(end === "left" ? "Around the left corner" : "Around the right corner", now.size, (size) => put({ kind: now.kind, size }))}
                 </div>
               );
             })}

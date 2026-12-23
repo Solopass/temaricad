@@ -34,7 +34,9 @@ function layoutScale(doc: CadDocument, layout: Layout): string | undefined {
   const main = [...layout.viewports].sort((a, b) => b.w * b.h - a.w * a.h)[0];
   if (!main?.scale) return undefined;
   // Panel details are enlarged, and each has its own scale under its title.
-  return setOnSheet(doc, layout) ? "As noted" : scaleWords(doc, main.scale);
+  // Details and sections say their own scale; a sheet at full size in a set is a cover or a sheet of those.
+  const set = setOnSheet(doc, layout);
+  return (set && set.panelView?.kind !== "fixings") || (main.scale === 1 && doc.titleBlock?.form === "strip") ? "As noted" : scaleWords(doc, main.scale);
 }
 
 /** A scale as the drawing's units have it: 1/4" = 1'-0" says little in a drawing in millimeters. */

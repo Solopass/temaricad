@@ -16,6 +16,7 @@ import "./tables";
 import "./panels";
 import "./panelDetails";
 import "./panelFlats";
+import "./panelViews";
 import "./underlay";
 import "./arrange";
 import "./check";

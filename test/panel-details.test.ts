@@ -66,7 +66,9 @@ test("what can't be built is refused, in words", () => {
 for (const [name, system, change] of VARIANTS)
   test(`${name}: panels meet with the joint between them, arrows land on the picture, words are free`, () => {
     const p = readDetails(change, detailDefaults(system, "architectural"));
-    for (const kind of DETAIL_KINDS) {
+    // The change to boards is drawn with the composite panels.
+    expect(p.details.length).toBe(DETAIL_KINDS.length - (system === "phenolic" ? 1 : 0));
+    for (const kind of p.details) {
       const d = drawDetail(p, kind, "architectural");
       expect(d.pieces.every((q) => q.pts.every((v) => Number.isFinite(v.x) && Number.isFinite(v.y)))).toBe(true);
       const says = d.notes.map((n) => JSON.stringify(n)).join(" ");
@@ -148,7 +150,7 @@ test("details of a layout take what it has, letter it, and follow it", () => {
   run("draw.panels", { ...WALL, name: "North", color: "#a9bcb4" });
   const r = run("draw.details", { layout: "p", group: "d" });
   expect(r.details.map((d: any) => d.letter).join("")).toBe("ABCDEFGH");
-  expect(r.sheet).toContain("sheet of their own");
+  expect(r.sheet).toContain("sheet of its own");
   expect(frame(s.doc, "d").panelDetails).toMatchObject({ system: "composite", joint: 15.875, returns: [25.4], name: "North", color: "#a9bcb4", layout: "p" });
   const letters = () => texts(s.doc, "p").map((e) => e.text).filter((t) => /^[A-H]$/.test(t)).sort().join("");
   expect(letters()).toBe("ABCDEFGH");

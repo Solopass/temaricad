@@ -56,6 +56,8 @@ export const LOOKS: Record<Look, StyleRef> = {
   hidden: { dash: "dashed", penWeight: 0.25 },
   thin: { penWeight: 0.13 },
   perforated: { dash: "dotted", penWeight: 0.6 },
+  earth: { fill: "earth", noOutline: true, penWeight: 0.13, color: "#7a6a55" },
+  board: { fill: "solid", fillColor: "#e9eaec", penWeight: 0.18 },
 };
 
 /** Half size is 6" = 1'-0". */
@@ -68,6 +70,25 @@ interface Placed {
   size: [number, number];
   low: number;
   high: number;
+}
+
+/** Puts words under each other beside a picture from y0 to y1, as level with their tips as the others allow. Gives back how far they reach. */
+export function wordColumn(words: { text: string[]; tip: Vec2; y: number }[], y0: number, y1: number): [number, number] {
+  const gap = 1.6;
+  const tall = (n: { text: string[] }) => n.text.length * LINE_HEIGHT * TEXT + gap;
+  const need = words.reduce((v, n) => v + tall(n), 0);
+  let y = Math.max(y1, (y0 + y1) / 2 + need / 2);
+  const bottom = Math.min(y0, (y0 + y1) / 2 - need / 2);
+  let room = need;
+  let [low, high] = [y0, y1];
+  for (const n of [...words].sort((a, b) => b.tip.y - a.tip.y)) {
+    y = Math.min(y, Math.max(n.tip.y + 0.8 * TEXT, bottom + room));
+    n.y = y - 0.75 * TEXT;
+    y -= tall(n);
+    room -= tall(n);
+    [low, high] = [Math.min(low, y), Math.max(high, n.y + TEXT)];
+  }
+  return [low, high];
 }
 
 /** Words beside a picture, at the height of what they point at but never over each other. All in paper mm from the picture's own zero. */
@@ -86,20 +107,8 @@ function place(pic: DetailPicture, s: number): Placed {
   }
   let [low, high] = [b.y0, b.y1];
   for (const left of [true, false]) {
-    const column = all.filter((n) => n.left === left).sort((m, n) => n.tip.y - m.tip.y);
-    const need = column.reduce((v, n) => v + tall(n) + gap, 0);
-    let y = Math.max(b.y1, (b.y0 + b.y1) / 2 + need / 2);
-    let room = need;
-    for (const n of column) {
-      // As level with its tip as the words above and below allow.
-      const bottom = Math.min(b.y0, (b.y0 + b.y1) / 2 - need / 2);
-      y = Math.min(y, Math.max(n.tip.y + 0.8 * TEXT, bottom + room));
-      n.y = y - 0.75 * TEXT;
-      y -= tall(n) + gap;
-      room -= tall(n) + gap;
-      high = Math.max(high, n.y + TEXT);
-      low = Math.min(low, y);
-    }
+    const [lo, hi] = wordColumn(all.filter((n) => n.left === left), b.y0, b.y1);
+    [low, high] = [Math.min(low, lo), Math.max(high, hi)];
   }
   return { pic, notes: all, size: [b.x1 - b.x0 + 2 * (WORDS + AWAY + PAD), 0], low, high };
 }
@@ -215,7 +224,7 @@ export function detailsOf(doc: CadDocument, e: Entity | undefined): FoundDetails
 }
 
 
-const sizeOf = (list: Entity[]): [number, number] => {
+export const sizeOf = (list: Entity[]): [number, number] => {
   const [a, b, , d] = (list[0] as PolylineEntity).points;
   return [dist(a, b), dist(a, d)];
 };
@@ -315,7 +324,7 @@ export function placeSet(doc: CadDocument, ctx: PrimContext | undefined, set: { 
   let name = set.tab;
   for (let n = 2; have.some((l) => l.name === name); n++) name = `${set.tab} ${n}`;
   const layout: Layout = { id: look.newId(), name, paper: own.paper, viewports: [{ id: look.newId(), ...windowOn(doc, own.paper, own.w, own.h), cx: c.x, cy: c.y, scale: look.k }] };
-  return step(shapes, [{ op: "docProps", before: { layouts: doc.layouts }, after: { layouts: [...have, layout] } }], `The ${set.tab === "Panel Details" ? "details" : "flat patterns"} have a sheet of their own: the "${name}" tab.`);
+  return step(shapes, [{ op: "docProps", before: { layouts: doc.layouts }, after: { layouts: [...have, layout] } }], `This has a sheet of its own: the "${name}" tab.`);
 }
 
 /** A new set of details. `columns`: how many side by side was asked for. */
@@ -330,8 +339,8 @@ export function detailsOfLayout(layout: PanelLayout, id: Id, units: UnitSystem, 
   const base = detailDefaults(layout.system, units);
   const { system, joint: _j, returns: _r, panel, name: _n, color: _c, wrap: _w, widest: _m, joints: _s, ...rest } = old ?? base;
   const raw = { ...rest, ...(system === layout.system ? { panel } : {}), system: layout.system, joint: layout.joint, ...(layout.returns ? { returns: layout.returns } : {}), ...(layout.name ? { name: layout.name } : {}), ...(layout.color ? { color: layout.color } : {}), layout: id, wrap: undefined as number | undefined, joints: undefined as PanelDetails["joints"] };
-  const bent = ENDS.map((e) => layout.corners?.[e]).find((c) => c && c.kind !== "inside");
-  if (layout.system === "composite" && bent && bent.kind !== "inside") raw.wrap = bent.size;
+  const bent = ENDS.map((e) => layout.corners?.[e]).find((c) => c?.kind === "wraps" || c?.kind === "covered");
+  if (layout.system === "composite" && bent && "size" in bent) raw.wrap = bent.size;
   const { joints } = layoutPanels(layout, units);
   const other = (j: [number, number] | null) => (j && Math.max(Math.abs(j[0] - layout.joint), Math.abs(j[1] - layout.joint)) > 0.1 ? j : undefined);
   const [level, upright] = [other(joints.up), other(joints.across)];
@@ -355,7 +364,8 @@ function detailsOn(layout: PanelLayout, units: UnitSystem): DetailKind[] {
   const has: Partial<Record<DetailKind, boolean>> = {
     "joint-across": rows.length > 1,
     "joint-up": columns.length > 1,
-    corner: corners.some((c) => c !== "inside"),
+    corner: corners.some((c) => c !== "inside" && c !== "meets"),
+    transition: layout.system === "composite" && corners.includes("meets"),
     head: windows.length > 0,
     sill: windows.some((o) => o.y > 1),
     jamb: windows.length > 0,

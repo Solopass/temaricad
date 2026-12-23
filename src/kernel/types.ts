@@ -1,7 +1,9 @@
 // Document data model. Everything is plain, serializable data (no functions,
 // no class instances) so it can go straight into the store, undo stack and
 // the .tcad file. Model units are millimetres; angles are radians, CCW.
+import type { FixingSettings } from "./fixings";
 import type { PanelDetails } from "./panelDetails";
+import type { SectionSettings } from "./wallSection";
 import type { PanelLayout } from "./panels";
 import type { SolidsRecipe } from "./solidItems";
 import type { Picture } from "./picture";
@@ -85,6 +87,20 @@ export interface PanelFlats {
   layout?: Id;
   /** Patterns side by side. */
   columns: number;
+  /** Long lists of numbers in a title are cut short, so that they don't make every pattern's place wider. Drawings from before this don't have it. */
+  short?: true;
+}
+
+/** Another view of a panel layout, drawn from it and following it: sections through the wall, or what holds the panels. */
+export interface PanelView {
+  kind: "sections" | "fixings";
+  /** The layout as it was drawn; its `cuts` say where the sections go. */
+  of: PanelLayout;
+  layout?: Id;
+  /** Sections side by side. */
+  columns: number;
+  section?: SectionSettings;
+  fixing?: FixingSettings;
 }
 
 export interface PolylineEntity extends EntityBase {
@@ -116,6 +132,8 @@ export interface PolylineEntity extends EntityBase {
   panelDetails?: PanelDetails & { k: number; shapes: number };
   /** On the frame around the flat patterns of a panel layout. See state/panelFlats. */
   panelFlats?: PanelFlats & { k: number; shapes: number };
+  /** On the frame around another view of a panel layout. See state/panelViews. */
+  panelView?: PanelView & { k: number; shapes: number };
 }
 
 export interface DoubleLineEntity extends EntityBase {
