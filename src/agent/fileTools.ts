@@ -160,7 +160,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     await okToDiscard(host, `open "${path}"`);
     const name = baseName(path);
     if (/\.dxf$/i.test(name)) {
-      const r = importDxf(decodeDxf(bytes));
+      const r = importDxf(decodeDxf(bytes), { keep: true });
       store().load(r.doc, { name: `${stem(name)}.${FILE_EXT}`, path: null, dirty: true });
       forgetFileHandle();
       return { opened: name, imported: true, entities: r.doc.entities.length, warnings: r.warnings.slice(0, 20) };

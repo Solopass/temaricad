@@ -102,11 +102,11 @@ export async function reopenRecent(name: string, text: string): Promise<boolean>
  * Parse a DXF for the UI. A file that doesn't state its units asks first (units and drawing scale), then reads again with the answer.
  * Null when the user cancels.
  */
-async function readDxf(name: string, text: string): Promise<DxfImportResult | null> {
-  const r = importDxf(text);
+async function readDxf(name: string, text: string, keep: boolean): Promise<DxfImportResult | null> {
+  const r = importDxf(text, { keep });
   if (r.unitsDetected) return r;
   const choice = await askDxfUnits(name, r.measurement === 0 ? "inches" : "mm");
-  return choice ? importDxf(text, choice) : null;
+  return choice ? importDxf(text, { ...choice, keep }) : null;
 }
 
 /** File > Import DXF into Drawing…: add a DXF's layers, blocks and objects to the open drawing, as one undo step. */
@@ -121,7 +121,7 @@ export async function importDxfIntoDrawing() {
     const seq = store().loadSeq;
     const f = await openFile([DXF, { name: "All files", extensions: ["*"] }]);
     if (!f) return;
-    const r = await readDxf(f.name, decodeDxf(f.bytes));
+    const r = await readDxf(f.name, decodeDxf(f.bytes), false);
     if (!r) return;
     // Another drawing was opened while the file picker or unit prompt was up: do not merge into it.
     if (store().loadSeq !== seq) return;
@@ -175,7 +175,7 @@ export async function openDrawing() {
     const f = await openFile([DRAWING, DXF, { name: "All files", extensions: ["*"] }]);
     if (!f) return;
     if (/\.dxf$/i.test(f.name)) {
-      const r = await readDxf(f.name, decodeDxf(f.bytes));
+      const r = await readDxf(f.name, decodeDxf(f.bytes), true);
       if (!r) return;
       if (!(await stillOk())) return;
       // An imported DXF is a new, unsaved drawing.

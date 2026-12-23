@@ -8,3 +8,4 @@ src-tauri/gen/
 .tcad-bridge.json
 *.tcad.journal
 bench/results/
+__pycache__/

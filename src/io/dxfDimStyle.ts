@@ -45,7 +45,7 @@ export function overrideDimVars(items: Pair[]): DimVars {
   return out;
 }
 
-function arrowKind(block: string): ArrowKind {
+export function arrowKind(block: string): ArrowKind {
   const b = block.toUpperCase().replace(/^_/, "");
   if (b === "ARCHTICK" || b === "OBLIQUE") return "tick";
   if (b.startsWith("OPEN")) return "open";

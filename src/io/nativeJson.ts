@@ -1,6 +1,7 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
 import { isImage, readUnderlay } from "../kernel/underlay";
+import { readDxfSource } from "./dxfKeep";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
 import { patternById } from "../kernel/hatch";
@@ -408,6 +409,8 @@ export function parseDocument(text: string): LoadResult {
     ...(readViews(d.views) ? { views: readViews(d.views) } : {}),
     ...(readLayouts(d.layouts) ? { layouts: readLayouts(d.layouts) } : {}),
   };
+  const source = readDxfSource(d.dxfSource);
+  if (source) doc.dxfSource = source;
   const [picture, image] = [readUnderlay(d.underlay), d.underlayImage];
   if (picture && isImage(image)) Object.assign(doc, { underlay: picture, underlayImage: image });
   else if (d.underlay || image) warnings.push("The picture behind the drawing was damaged and left out.");
