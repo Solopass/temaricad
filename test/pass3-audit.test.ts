@@ -90,15 +90,15 @@ describe("3. .tcad parsing rejects empty ids", () => {
   });
 });
 
-describe("4. DXF multi-line text keeps textScale, tags and colour on every line", () => {
-  test("a 2-line text in a symbol on a 1:48 layer round-trips both lines", () => {
+describe("4. DXF multi-line text keeps textScale, tags and colour", () => {
+  test("a 2-line text in a symbol on a 1:48 layer round-trips as one text", () => {
     const doc = newDocument();
     doc.units = "architectural";
     doc.layers[0].scale = 48;
     doc.symbols = [{ id: "sym", name: "Note", origin: { x: 0, y: 0 }, entities: [txt("t", "ONE\nTWO", { tags: ["k"], style: { color: "#123456" } })] }];
     doc.entities = [inst("i", "sym", { layerId: doc.layers[0].id })];
     const dxf = exportDxf(doc, {});
-    expect(dxf.match(/textScale=48/g)?.length).toBe(2);
+    expect(dxf.match(/textScale=48/g)?.length).toBe(1);
     const texts = importDxf(dxf).doc.symbols[0].entities.filter((e): e is Text => e.kind === "text");
     expect(texts.map((t) => t.text).join("\n")).toBe("ONE\nTWO");
     for (const t of texts) {

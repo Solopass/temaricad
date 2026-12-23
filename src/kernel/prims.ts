@@ -577,6 +577,37 @@ function nurbs(ctrl: Vec2[], w: number[], knots: number[], p: number) {
   return { ev, lo, hi, params };
 }
 
+/** The control points, weights and knots a B-spline is drawn with: closed ones without knots of their own repeat their first points. */
+export function bsplineOf(def: SplineDef): { points: Vec2[]; weights: number[]; knots: number[]; degree: number } | null {
+  const points = def.points;
+  const n = points.length;
+  if (n < 2) return null;
+  const isClosed = def.closed && n >= 3;
+  const p = Math.max(1, Math.min(def.degree ?? 3, n - 1));
+  let ctrl = points;
+  const validWeights = !!def.weights && def.weights.length === n && def.weights.every((v) => Number.isFinite(v) && v > 0);
+  let w = validWeights ? def.weights! : points.map(() => 1);
+  let knots = def.knots;
+  const validKnots =
+    !!knots &&
+    knots.length === ctrl.length + p + 1 &&
+    knots[ctrl.length] > knots[p] &&
+    knots.every((v, i) => Number.isFinite(v) && (i === 0 || v >= knots![i - 1]));
+  if (!validKnots) {
+    if (isClosed) {
+      ctrl = [...points, ...points.slice(0, p)];
+      w = [...w, ...w.slice(0, p)];
+      knots = Array.from({ length: ctrl.length + p + 1 }, (_, i) => i);
+    } else {
+      knots = [];
+      for (let i = 0; i <= p; i++) knots.push(0);
+      for (let i = 1; i < n - p; i++) knots.push(i);
+      for (let i = 0; i <= p; i++) knots.push(n - p);
+    }
+  }
+  return { points: ctrl, weights: w, knots: knots!, degree: p };
+}
+
 /**
  * Curve primitive for a spline.
  *  bspline:      NURBS, degree 3 by default. Open curves use a clamped uniform knot
@@ -595,29 +626,8 @@ export function splinePrim(a: SplineDef | Vec2[], mode?: "bspline" | "interpolat
   const isClosed = def.closed && n >= 3;
 
   if (def.mode === "bspline") {
-    const p = Math.max(1, Math.min(def.degree ?? 3, n - 1));
-    let ctrl = points;
-    const validWeights = !!def.weights && def.weights.length === n && def.weights.every((v) => Number.isFinite(v) && v > 0);
-    let w = validWeights ? def.weights! : points.map(() => 1);
-    let knots = def.knots;
-    const validKnots =
-      !!knots &&
-      knots.length === ctrl.length + p + 1 &&
-      knots[ctrl.length] > knots[p] &&
-      knots.every((v, i) => Number.isFinite(v) && (i === 0 || v >= knots![i - 1]));
-    if (!validKnots) {
-      if (isClosed) {
-        ctrl = [...points, ...points.slice(0, p)];
-        w = [...w, ...w.slice(0, p)];
-        knots = Array.from({ length: ctrl.length + p + 1 }, (_, i) => i);
-      } else {
-        knots = [];
-        for (let i = 0; i <= p; i++) knots.push(0);
-        for (let i = 1; i < n - p; i++) knots.push(i);
-        for (let i = 0; i <= p; i++) knots.push(n - p);
-      }
-    }
-    const { ev, lo, hi, params } = nurbs(ctrl, w, knots!, p);
+    const b = bsplineOf(def)!;
+    const { ev, lo, hi, params } = nurbs(b.points, b.weights, b.knots, b.degree);
     return { t: "curve", ev, u0: lo, u1: hi, closed: isClosed, pts: params.map(ev), params };
   }
 

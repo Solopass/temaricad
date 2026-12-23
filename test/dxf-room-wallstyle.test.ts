@@ -33,7 +33,7 @@ describe("room tags through DXF", () => {
     const { dxf } = roundTrip([room()]);
     expect(dxf.split("\r\n").filter((l) => l === "TEXT")).toHaveLength(2);
     const { back } = roundTrip([room({ room: undefined })]);
-    expect(back.doc.entities.length).toBe(2);
+    expect(back.doc.entities.length).toBe(1);
     expect((back.doc.entities[0] as Extract<Entity, { kind: "text" }>).room).toBeUndefined();
   });
 });

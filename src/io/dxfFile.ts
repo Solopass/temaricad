@@ -1,4 +1,4 @@
-// The parts of an AutoCAD 2000 file that hold no drawing of their own but that other programs look for:
+// The parts of an AutoCAD 2004 file that hold no drawing of their own but that other programs look for:
 // handles, owners, subclass markers, the fixed tables, and the paper-space sheets with their LAYOUT objects.
 // `dxfCodec.ts` writes plain records; `structureDxf` turns them into a complete file.
 
@@ -41,6 +41,8 @@ export interface DxfStructureOptions {
   imperial: boolean;
   /** Dimension variables of the Standard dimension style. */
   dimVars: Pair[];
+  /** Makes a text safe for the file. */
+  safe(text: string): string;
 }
 
 /** Layer the windows' frames go on: AutoCAD never plots it. */
@@ -48,6 +50,9 @@ const FRAME_LAYER = "DEFPOINTS";
 
 /** Codes every entity shares; they come before its own subclass. */
 const COMMON = new Set([8, 6, 62, 370, 420, 48, 60, 67, 410]);
+
+/** Not a DXF code: marks a record of `dxfCodec` with the id of a group it belongs to, outermost first. */
+export const GROUP_CODE = "-1";
 
 const TABLE_RECORD: Record<string, string> = {
   LTYPE: "AcDbLinetypeTableRecord",
@@ -62,9 +67,11 @@ const SUBCLASS: Record<string, string[]> = {
   TEXT: ["AcDbText"],
   INSERT: ["AcDbBlockReference"],
   POINT: ["AcDbPoint"],
-  POLYLINE: ["AcDb2dPolyline"],
-  VERTEX: ["AcDbVertex", "AcDb2dVertex"],
-  SEQEND: [],
+  LWPOLYLINE: ["AcDbPolyline"],
+  ELLIPSE: ["AcDbEllipse"],
+  SPLINE: ["AcDbSpline"],
+  MTEXT: ["AcDbMText"],
+  SOLID: ["AcDbTrace"],
 };
 
 function recordsOf(lines: string[]): Record0[] {
@@ -86,10 +93,11 @@ const num = (v: number) => {
 function extent(recs: Record0[]) {
   let box: { x0: number; y0: number; x1: number; y1: number } | null = null;
   for (const r of recs) {
-    if (r.type === "HATCH" || r.type === "POLYLINE") continue; // their first point is a placeholder at the origin
+    if (r.type === "HATCH") continue; // its first point is a placeholder at the origin
     for (let i = 0; i + 1 < r.items.length; i++) {
       const [c, v] = r.items[i];
-      if ((c !== 10 && c !== 11) || r.items[i + 1][0] !== c + 10) continue;
+      if ((c !== 10 && (c !== 11 || r.type === "MTEXT" || r.type === "ELLIPSE")) || // a direction, not a point
+        r.items[i + 1][0] !== c + 10) continue;
       const x = Number(v);
       const y = Number(r.items[i + 1][1]);
       if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
@@ -150,16 +158,20 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   const plotStyleDict = handle();
   const plotStyle = handle();
   const layerHandle = new Map<string, string>();
+  const groups = new Map<string, { h: string; members: string[] }>();
+  const groupOf = (id: string) => groups.get(id) ?? groups.set(id, { h: handle(), members: [] }).get(id)!;
 
   const entities = (recs: Record0[], owner: string, paper: boolean) => {
-    let poly = owner;
-    for (const r of recs) {
+    for (const all of recs) {
       const h = handle();
-      const part = r.type === "VERTEX" || r.type === "SEQEND";
-      if (r.type === "POLYLINE") poly = h;
-      p(0, r.type, 5, h, 330, part ? poly : owner);
-      const own = SUBCLASS[r.type];
-      if (!own) {
+      const own = all.items.filter(([c]) => c === Number(GROUP_CODE)).map(([, id]) => groupOf(id));
+      const r = own.length ? { type: all.type, items: all.items.filter(([c]) => c !== Number(GROUP_CODE)) } : all;
+      for (const q of own) q.members.push(h);
+      p(0, r.type, 5, h);
+      if (own.length) p(102, "{ACAD_REACTORS", ...own.flatMap((q) => [330, q.h]), 102, "}");
+      p(330, owner);
+      const markers = SUBCLASS[r.type];
+      if (!markers) {
         put(r.items); // HATCH and DIMENSION come with their markers
         continue;
       }
@@ -168,7 +180,7 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
       let n = 0;
       while (n < r.items.length && COMMON.has(r.items[n][0])) n++;
       put(r.items.slice(0, n));
-      for (const s of own) p(100, s);
+      for (const s of markers) p(100, s);
       const data = r.items.findIndex(([c]) => c === 1001);
       const end = data < 0 ? r.items.length : data;
       for (const [c, v] of r.items.slice(n, end)) {
@@ -225,7 +237,7 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   p(0, "ENDSEC");
 
   p(0, "SECTION", 2, "CLASSES");
-  for (const [type, cls] of [["ACDBDICTIONARYWDFLT", "AcDbDictionaryWithDefault"], ["ACDBPLACEHOLDER", "AcDbPlaceHolder"], ["LAYOUT", "AcDbLayout"]]) p(0, "CLASS", 1, type, 2, cls, 3, "ObjectDBX Classes", 90, 0, 280, 0, 281, 0);
+  for (const [type, cls] of [["ACDBDICTIONARYWDFLT", "AcDbDictionaryWithDefault"], ["ACDBPLACEHOLDER", "AcDbPlaceHolder"], ["LAYOUT", "AcDbLayout"]]) p(0, "CLASS", 1, type, 2, cls, 3, "ObjectDBX Classes", 90, 0, 91, 1, 280, 0, 281, 0);
   p(0, "ENDSEC");
 
   // Tables.
@@ -347,8 +359,15 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   const names = spaces.map((s) => s.sheet?.name ?? "Model");
   p(0, "DICTIONARY", 5, root, 330, 0, 100, "AcDbDictionary", 281, 1, 3, "ACAD_GROUP", 350, groupDict, 3, "ACAD_LAYOUT", 350, layoutDict, 3, "ACAD_PLOTSTYLENAME", 350, plotStyleDict);
   p(0, "DICTIONARY", 5, groupDict, 330, root, 100, "AcDbDictionary", 281, 1);
+  const grouped = [...groups].map(([id, q]) => ({ id, ...q }));
+  grouped.forEach((q, i) => p(3, `*A${i + 1}`, 350, q.h));
   p(0, "DICTIONARY", 5, layoutDict, 330, root, 100, "AcDbDictionary", 281, 1);
   spaces.forEach((s, i) => p(3, names[i], 350, s.layout));
+  for (const q of grouped) {
+    p(0, "GROUP", 5, q.h, 330, groupDict, 100, "AcDbGroup", 300, "", 70, 1, 71, 1);
+    for (const m of q.members) p(340, m);
+    tagged([`id=${o.safe(q.id)}`]);
+  }
   p(0, "ACDBDICTIONARYWDFLT", 5, plotStyleDict, 330, root, 100, "AcDbDictionary", 281, 1, 3, "Normal", 350, plotStyle, 100, "AcDbDictionaryWithDefault", 340, plotStyle);
   p(0, "ACDBPLACEHOLDER", 5, plotStyle, 330, plotStyleDict);
   spaces.forEach((s, i) => {

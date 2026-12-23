@@ -147,13 +147,13 @@ describe("DXF", () => {
     expect(poly?.kind === "polygon" && poly.points).toHaveLength(4);
     if (poly?.kind === "polygon") expect(poly.points.some((p) => p.x === 0 && p.y === 0)).toBe(false);
   });
-  test("no XDATA after SEQEND for a spline export", () => {
+  test("a spline goes out as one SPLINE, and its cap is not read back as a shape", () => {
     const sp: Entity = { id: "s", layerId: "layer-1", kind: "spline", mode: "interpolated", closed: false, points: [{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 10, y: 0 }], style: { startEnding: "arrow" } };
-    const lines = exportDxf(docWith([sp]), {}).split(/\r?\n/);
-    const i = lines.lastIndexOf("SEQEND");
-    expect(i).toBeGreaterThan(0);
-    const rest = lines.slice(i).join("\n");
-    expect(rest.includes("TEMARICAD")).toBe(false);
+    const dxf = exportDxf(docWith([sp]), {});
+    expect(dxf.split(/\r?\n/)).not.toContain("SEQEND");
+    const back = importDxf(dxf).doc.entities;
+    expect(back).toHaveLength(1);
+    expect(back[0]).toMatchObject({ kind: "spline", mode: "interpolated", points: sp.kind === "spline" ? sp.points : [], style: { startEnding: "arrow" } });
   });
   test("degenerate records are skipped", () => {
     const dxf = ["0", "SECTION", "2", "ENTITIES", "0", "LWPOLYLINE", "8", "0", "90", "1", "70", "0", "10", "1", "20", "1", "0", "ELLIPSE", "8", "0", "10", "0", "20", "0", "11", "0", "21", "0", "40", "0.5", "0", "ENDSEC", "0", "EOF"].join("\n");

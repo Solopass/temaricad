@@ -65,11 +65,11 @@ describe("explode", () => {
 });
 
 describe("DXF import", () => {
-  test("a role=pattern hatch absorbed into its shape is not counted as a HATCH", () => {
+  test("a hatch drawn for a shape and absorbed into its shape is not counted as a HATCH", () => {
     const doc = newDocument();
     doc.entities = [{ id: "p", layerId: doc.layers[0].id, kind: "polygon", points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], style: { fill: "ansi31" } } as Entity];
     const dxf = exportDxf(doc, { units: "mm" } as never);
-    expect(dxf).toContain("role=pattern");
+    expect(dxf).toContain("role=part");
     const back = importDxf(dxf, { units: "mm" });
     expect(back.doc.entities).toHaveLength(1);
     expect(back.doc.entities[0].style?.fill).toBe("ansi31");

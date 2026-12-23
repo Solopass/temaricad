@@ -112,7 +112,7 @@ describe("5. DXF string codes and closed curves", () => {
     const t = { id: "t", layerId: "", kind: "text", position: { x: 0, y: 0 }, text: "ab  ", height: 3, rotation: 0, align: "left" } as Entity;
     expect((rt([t])[0] as Extract<Entity, { kind: "text" }>).text).toBe("ab  ");
   });
-  test("a closed spline and a full ellipse export as closed polylines without a duplicate vertex", () => {
+  test("a closed spline and a full ellipse come back closed, without a duplicate vertex", () => {
     const sp = { id: "s", layerId: "", kind: "spline", points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }], mode: "interpolated", closed: true } as unknown as Entity;
     const el = { id: "e", layerId: "", kind: "ellipse", center: { x: 0, y: 0 }, rx: 10, ry: 5, rotation: 0 } as Entity;
     const doc = newDocument();
@@ -124,7 +124,9 @@ describe("5. DXF string codes and closed curves", () => {
       if (pts && (e as { closed?: boolean }).closed) expect(Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y)).toBeGreaterThan(1e-6);
     }
     expect(back.some((e) => (e as { closed?: boolean }).closed)).toBe(true);
-    expect(back.filter((e) => (e as { closed?: boolean }).closed).length).toBe(2);
+    expect(back.filter((e) => (e as { closed?: boolean }).closed).length).toBe(1);
+    expect(back.find((e) => e.kind === "ellipse")).toMatchObject({ rx: expect.closeTo(10, 5), ry: expect.closeTo(5, 5) });
+    expect(back.find((e) => e.kind === "ellipse")).not.toHaveProperty("start");
   });
 });
 
