@@ -26,14 +26,22 @@ export function titleBlockOf(doc: CadDocument): TitleBlock {
 }
 
 /** A sheet with viewports at several scales is labelled with its main one: the largest. */
-function layoutScale(layout: Layout): number | undefined {
-  return [...layout.viewports].sort((a, b) => b.w * b.h - a.w * a.h)[0]?.scale;
+function layoutScale(doc: CadDocument, layout: Layout): string | undefined {
+  const main = [...layout.viewports].sort((a, b) => b.w * b.h - a.w * a.h)[0];
+  if (!main?.scale) return undefined;
+  // Panel details are enlarged, and each has its own scale under its title.
+  const details = doc.entities.some((e) => {
+    if (e.kind !== "polyline" || !e.panelDetails) return false;
+    const [a, , c] = e.points;
+    return Math.hypot((a.x + c.x) / 2 - main.cx, (a.y + c.y) / 2 - main.cy) < 1e-3 * main.scale;
+  });
+  return details ? "As noted" : scaleLabel(main.scale);
 }
 
 /** The block's lines and words, independent of where on the page it sits. `layout` is the sheet it is drawn on, if any. */
 export function titleBlockLocal(doc: CadDocument, layout?: Layout | null): TitleMark {
   const tb = titleBlockOf(doc);
-  const scale = tb.scale || scaleLabel((layout && layoutScale(layout)) || activeScale(doc));
+  const scale = tb.scale || (layout && layoutScale(doc, layout)) || scaleLabel(activeScale(doc));
   const w = 168;
   const h = 22;
   const lines: [Vec2, Vec2][] = [

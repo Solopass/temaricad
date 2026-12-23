@@ -4,6 +4,7 @@ import { paintOf } from "../kernel/materials";
 import { canvasPaint } from "./materialPaint";
 import type { CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport, SymbolDef, Id, UnitSystem } from "../kernel/types";
 import { type DimStyle, dimGeometry } from "../kernel/dimensions";
+import { TEXT_FONT, cssFont, faceOf } from "../kernel/fonts";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { type GripCtx, gripsOf } from "../kernel/handles";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
@@ -339,7 +340,7 @@ function drawEndings(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext) 
   for (const end of pathEnds(e)) {
     const kind = endingKind(e, end.at);
     if (!kind) continue;
-    const shape = endingOutline(end.tip, end.dir, kind, size);
+    const shape = endingOutline(end.tip, end.dir, kind, size, e.style?.slimEnding);
     ctx.beginPath();
     shape.pts.forEach((p, i) => {
       const s = worldToScreen(dc.cam, p);
@@ -529,8 +530,6 @@ export function handlePoints(e: Entity, ctx?: GripCtx): Vec2[] {
   return gripsOf(e, ctx).map((h) => h.p);
 }
 
-export const TEXT_FONT = `"Helvetica Neue", Helvetica, Arial, sans-serif`;
-
 /** A text entity at its paper height × layer scale. */
 export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kind: "text" }>, dc: DrawContext, color?: string) {
   const layer = dc.layers.get(e.layerId);
@@ -538,7 +537,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   const s = worldToScreen(dc.cam, e.position);
   if (px < 2) {
     // Too small to read: a grey bar the size of the text keeps its place visible.
-    const w = textWidth(e.text, e.height * (layer?.scale ?? 1), e.style?.bold) * (e.widthFactor ?? 1) * dc.cam.zoom;
+    const w = textWidth(e.text, e.height * (layer?.scale ?? 1), e.style) * (e.widthFactor ?? 1) * dc.cam.zoom;
     ctx.save();
     ctx.translate(s.x, s.y);
     ctx.rotate(-e.rotation);
@@ -550,8 +549,9 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   ctx.save();
   ctx.translate(s.x, s.y);
   ctx.rotate(-e.rotation);
-  if (e.widthFactor) ctx.scale(e.widthFactor, 1);
-  ctx.font = `${e.style?.bold ? "bold " : ""}${px}px ${TEXT_FONT}`;
+  const stretch = (e.widthFactor ?? 1) * faceOf(e.style?.font).squeeze;
+  if (stretch !== 1) ctx.scale(stretch, 1);
+  ctx.font = cssFont(e.style, px);
   ctx.textAlign = e.align;
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = color || e.style?.color || layer?.color || dc.theme.ink;

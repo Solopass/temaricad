@@ -482,7 +482,7 @@ export function drawDetail(p: PanelDetails, kind: DetailKind, units: UnitSystem)
       if (!composite) note((t + front) / 2, 12, "AIR LEAVES BEHIND THE COPING");
     }
     note(t / 2, -84, W.panel);
-    wallNotes(composite || !sill ? -68 : -90, { insulation: composite ? -78 : s0 - 20, ...(composite || !sill ? {} : { framing: -60 }) });
+    wallNotes(composite || !sill ? -68 : -80, { insulation: composite ? -78 : s0 - 20, ...(composite || !sill ? {} : { framing: -60 }) });
     ends([-H]);
   }
 

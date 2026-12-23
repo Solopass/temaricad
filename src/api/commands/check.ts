@@ -185,8 +185,8 @@ const onEdge = (p: Vec2, b: BBox) => p.x >= b.minX - 1e-6 && p.x <= b.maxX + 1e-
 /** Everything about an entity's shape and place, and nothing about its look or name. */
 function shapeKey(e: Entity): string {
   const { id: _i, layerId: _l, style: _s, groups: _g, tags: _t, locked: _k, ...shape } = e;
-  // A 3D view draws each area twice on purpose, once as fill and once as outline.
-  return JSON.stringify(e.groups?.length ? { ...shape, filled: !!e.style?.fill } : shape);
+  // A 3D view draws each area twice on purpose, once as fill and once as outline, and panel details lay a pattern over a colour.
+  return JSON.stringify(e.groups?.length ? { ...shape, fill: e.style?.fill ?? "" } : shape);
 }
 const same = (a: Entity, b: Entity) => shapeKey(a) === shapeKey(b);
 

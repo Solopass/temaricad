@@ -1,6 +1,7 @@
 // The parts of an AutoCAD 2004 file that hold no drawing of their own but that other programs look for:
 // handles, owners, subclass markers, the fixed tables, and the paper-space sheets with their LAYOUT objects.
 // `dxfCodec.ts` writes plain records; `structureDxf` turns them into a complete file.
+import { type TextLook, fontFile } from "../kernel/fonts";
 
 type Pair = [number, string];
 
@@ -40,6 +41,8 @@ export interface DxfStructureOptions {
   /** Pictures show an outline. */
   pictureFrames?: boolean;
   sheets: DxfSheet[];
+  /** Text styles besides Standard and BOLD. */
+  fonts?: Map<string, TextLook>;
   /** The page the model sits on, in millimetres, and its TEMARICAD extended data. */
   page: { paper: { w: number; h: number }; tags: string[] };
   imperial: boolean;
@@ -330,11 +333,16 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
       tagged(["role=sheet"]);
     }
   });
-  table("STYLE", 2, (own) => {
+  table("STYLE", 2 + (o.fonts?.size ?? 0), (own) => {
     row("STYLE", own, "AcDbTextStyleTableRecord");
     p(2, "Standard", 70, 0, 40, "0.0", 41, "1.0", 50, "0.0", 71, 0, 42, "2.5", 3, "arial.ttf", 4, "");
     row("STYLE", own, "AcDbTextStyleTableRecord");
     p(2, "BOLD", 70, 0, 40, "0.0", 41, "1.0", 50, "0.0", 71, 0, 42, "2.5", 3, "arialbd.ttf", 4, "");
+    for (const [name, look] of o.fonts ?? []) {
+      row("STYLE", own, "AcDbTextStyleTableRecord");
+      p(2, name, 70, 0, 40, "0.0", 41, "1.0", 50, "0.0", 71, 0, 42, "2.5", 3, fontFile(look), 4, "");
+      p(1001, "ACAD", 1000, o.safe(look.font ?? "Arial"), 1071, (look.bold ? 0x2000000 : 0) + (look.italic ? 0x1000000 : 0));
+    }
   });
   table("VIEW", 0, () => {});
   table("UCS", 0, () => {});
