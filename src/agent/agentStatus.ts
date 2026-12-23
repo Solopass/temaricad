@@ -27,6 +27,7 @@ const PHRASES: Record<string, (a: A) => string> = {
   draw_panels: () => "laying out wall panels",
   edit_panels: () => "changing a panel layout",
   draw_panel_details: () => "drawing panel details",
+  draw_panel_flats: () => "drawing flat patterns",
   edit_panel_details: () => "changing panel details",
   add_table: () => "adding a table",
   edit_table: () => "changing a table",

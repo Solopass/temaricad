@@ -15,6 +15,7 @@ import "./viewNotes";
 import "./tables";
 import "./panels";
 import "./panelDetails";
+import "./panelFlats";
 import "./underlay";
 import "./arrange";
 import "./check";

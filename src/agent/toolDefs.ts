@@ -3,7 +3,7 @@
 // without pulling in the stores. The app runs them in ./tools.ts.
 import { FADE, MATERIAL_IDS } from "../kernel/materials";
 import { DETAIL_KINDS, DETAIL_SYSTEMS, FRAMINGS, JOINT_FILLS } from "../kernel/panelDetails";
-import { ACROSS, SYSTEM_IDS, UP } from "../kernel/panels";
+import { ACROSS, CORNER_KINDS, SYSTEM_IDS, UP } from "../kernel/panels";
 import { BAR_SHAPES, PART_KINDS, WALL_PRESETS } from "../kernel/wallBuild";
 import { WRITING_RULES } from "./instructions";
 import { VIEW_NAMES } from "../kernel/solidViews";
@@ -68,6 +68,7 @@ const VIEW = {
   },
 };
 
+const CORNER = obj({ kind: { type: "string", enum: [...CORNER_KINDS] }, size: positive }, ["kind"]);
 /** Settings of a panel layout. */
 export const PANELS = {
   width: { ...positive, description: "Width of the wall." },
@@ -77,7 +78,8 @@ export const PANELS = {
   joint: { type: "number", minimum: 0, description: "Space between panels. Default: usual for the system." },
   edge: { type: "number", minimum: 0, description: "Space at the edges of the wall. Default 0." },
   gap: { type: "number", minimum: 0, description: "Space around openings. Default: the joint." },
-  openings: { type: "array", maxItems: 200, items: obj({ x: num, y: num, width: positive, height: positive, name: nameArg }, ["x", "y", "width", "height"]) },
+  openings: { type: "array", maxItems: 200, items: obj({ x: num, y: num, width: positive, height: positive, name: nameArg, kind: { type: "string", enum: ["window", "door"] } }, ["x", "y", "width", "height"]) },
+  corners: { type: "object", properties: { left: CORNER, right: CORNER }, additionalProperties: false, description: "Ends of the wall that are corners of the building. wraps: the last panels go on around an outside corner for size, in one piece. covered: the panels of the next wall cover the first size of this one. inside: inside corner." },
   grids: { type: "array", maxItems: 200, items: obj({ name: { type: "string" }, x: num }, ["name", "x"]), description: "Gridlines of the building: x from the left end of the wall." },
   levels: { type: "array", maxItems: 200, items: obj({ name: { type: "string" }, y: num }, ["name", "y"]), description: "Floors: y from the bottom of the wall." },
   elevation: { type: "number", description: "Height of the bottom of the wall in the building's levels." },
@@ -367,13 +369,18 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "draw_panel_details",
     description:
-      "Draw the close-up sections that go with a panel layout: how panels meet and attach at the joints, the bottom and top of the wall, an outside corner and a window, with callouts and notes. panels: the name of the layout made by draw_panels; the details take its panels, joint and folds and follow it. Never draw these sections yourself. They show the general arrangement: what an engineer has to decide is marked with a star. The app places them on the sheet or on a sheet of their own.",
+      "Draw the close-up sections that go with a panel layout: how panels meet and attach at the joints, the bottom and top of the wall, the corners, windows and doors, with callouts and notes. panels: the name of the layout made by draw_panels; the details take its panels, joint and folds and follow it. Never draw these sections yourself. They show the general arrangement: what an engineer has to decide is marked with a star. The app places them on the sheet or on a sheet of their own.",
     inputSchema: obj({ panels: { type: "string", description: "Name of the panel layout. Leave it out for details without one." }, ...DETAILS, name: nameArg }, []),
   },
   {
     name: "edit_panel_details",
     description: "Change details made by draw_panel_details. Give only what changes; with only the name it returns the settings. Change the kind of panel, the joint and the folds with edit_panels.",
     inputSchema: obj({ name: nameArg, ...DETAILS }, ["name"]),
+  },
+  {
+    name: "draw_panel_flats",
+    description: "Draw the flat patterns of a panel layout for the shop: the panels with cut-outs, notches or a wrapped corner before folding, with cut lines, fold lines and sizes. panels: the name of the layout made by draw_panels. They follow the layout. The app places them on the sheet or on a sheet of their own.",
+    inputSchema: obj({ panels: { type: "string", description: "Name of the panel layout." }, name: nameArg }, ["panels"]),
   },
   {
     name: "add_table",

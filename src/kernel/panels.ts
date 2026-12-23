@@ -3,6 +3,7 @@
 // panels, so nothing is rounded without saying so. Everything is in mm from the lower left corner of the wall.
 import { materialById } from "./materials";
 import { textWidth } from "./textMetrics";
+import { flatPattern } from "./flatPattern";
 import { sheetOrder } from "./panelOrder";
 import type { TableSpec, UnitSystem } from "./types";
 import { MM_PER, formatLength } from "./units";
@@ -60,7 +61,21 @@ export interface PanelOpening {
   width: number;
   height: number;
   name?: string;
+  /** For the close-up details. Missing: a door when it starts at the bottom of the wall. */
+  kind?: "window" | "door";
 }
+export const isDoor = (o: PanelOpening) => (o.kind ? o.kind === "door" : o.y <= 1);
+
+/**
+ * What happens at an end of the wall. Missing: the wall just ends there. The width of the wall runs to the outside
+ * face of the panels around an outside corner, and to the face of the other wall's panels at an inside one.
+ * wraps: the last panels go on around an outside corner for `size`, in one piece. covered: the next wall's panels do,
+ * and take the first `size` of this wall. inside: an inside corner; both walls stop a joint short of it.
+ */
+export type PanelCorner = { kind: "wraps" | "covered"; size: number } | { kind: "inside" };
+export const CORNER_KINDS = ["wraps", "covered", "inside"] as const;
+export type End = "left" | "right";
+export const ENDS: readonly End[] = ["left", "right"];
 
 /** A gridline of the building that crosses the wall. */
 export interface PanelGrid {
@@ -130,7 +145,7 @@ export interface PanelLayout {
   notes?: false;
   /** The sizes were measured on the building. Until then the drawing says not to make anything. */
   verified?: true;
-  /** Letters of the close-up details, A to H, shown in circles where they are cut. See kernel/panelDetails. */
+  /** Letters of the close-up details, A to L without I, shown in circles where they are cut. See kernel/panelDetails. */
   marks?: string;
   /** From left to right. They may lie a little beside the wall. */
   grids?: PanelGrid[];
@@ -138,9 +153,10 @@ export interface PanelLayout {
   levels?: PanelLevel[];
   /** Height of the bottom of the wall in the building's own levels. Missing: levels count from the bottom of the wall. */
   elevation?: number;
+  corners?: { left?: PanelCorner; right?: PanelCorner };
 }
 
-export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks", "grids", "levels", "elevation"] as const;
+export const PANEL_FIELDS = ["width", "height", "panelWidth", "panelHeight", "joint", "edge", "gap", "across", "up", "columns", "rows", "around", "openings", "numbers", "prefix", "start", "sizes", "dims", "color", "material", "textHeight", "name", "finish", "system", "returns", "fold", "sheet", "trim", "direction", "weight", "notes", "verified", "marks", "grids", "levels", "elevation", "corners"] as const;
 
 const EPS = 1e-6;
 const fail = (message: string): never => {
@@ -195,11 +211,12 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
     if (!Array.isArray(raw.openings) || raw.openings.length > MAX_OPENINGS) return fail(`"openings" must be a list of at most ${MAX_OPENINGS}.`);
     p.openings = raw.openings.map((o, i) => {
       if (!isObj(o)) return fail(`openings[${i}] must be {x, y, width, height, name}.`);
-      const odd = Object.keys(o).find((k) => !["x", "y", "width", "height", "name"].includes(k));
-      if (odd) return fail(`openings[${i}] has no "${odd}". It takes x, y, width, height and name.`);
+      const odd = Object.keys(o).find((k) => !["x", "y", "width", "height", "name", "kind"].includes(k));
+      if (odd) return fail(`openings[${i}] has no "${odd}". It takes x, y, width, height, name and kind.`);
       const at = (k: string, zero: boolean) => size(`openings[${i}].${k}`, o[k], zero);
       if (o.name !== undefined && typeof o.name !== "string") return fail(`openings[${i}].name must be text.`);
-      const r = { x: at("x", true), y: at("y", true), width: at("width", false), height: at("height", false), ...(typeof o.name === "string" && o.name.trim() ? { name: o.name.trim() } : {}) };
+      if (o.kind !== undefined && o.kind !== "window" && o.kind !== "door") return fail(`openings[${i}].kind must be window or door.`);
+      const r: PanelOpening = { x: at("x", true), y: at("y", true), width: at("width", false), height: at("height", false), ...(typeof o.name === "string" && o.name.trim() ? { name: o.name.trim() } : {}), ...(o.kind ? { kind: o.kind as "window" } : {}) };
       if (r.x + r.width > p.width + EPS || r.y + r.height > p.height + EPS) return fail(`${r.name ?? `openings[${i}]`} sticks out of the wall.`);
       return r;
     });
@@ -244,7 +261,7 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
   for (const k of ["notes", "verified"]) if (raw[k] !== undefined && typeof raw[k] !== "boolean") fail(`"${k}" must be true or false.`);
   if (raw.notes === false) p.notes = false;
   if (raw.verified === true) p.verified = true;
-  if (raw.marks !== undefined && raw.marks !== "") p.marks = typeof raw.marks === "string" && /^[A-H]{1,8}$/.test(raw.marks) ? raw.marks : fail('"marks" must be letters from A to H.');
+  if (raw.marks !== undefined && raw.marks !== "") p.marks = typeof raw.marks === "string" && /^[A-HJ-L]{1,11}$/.test(raw.marks) ? raw.marks : fail('"marks" must be letters from A to L, without I.');
   const lines = (k: "grids" | "levels", at: "x" | "y", total: number, longest: number) => {
     const v = raw[k];
     if (v === undefined || (Array.isArray(v) && !v.length)) return [];
@@ -272,6 +289,33 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
     const n = len(raw.elevation, "elevation");
     p.elevation = Number.isFinite(n) && Math.abs(n) <= 1e7 ? n : fail('"elevation" must be a height.');
   }
+  if (raw.corners !== undefined && raw.corners !== null) {
+    const v = raw.corners;
+    if (!isObj(v) || Object.keys(v).some((k) => k !== "left" && k !== "right")) return fail('"corners" must be {left, right}, each {kind, size}.');
+    const corners: NonNullable<PanelLayout["corners"]> = {};
+    for (const end of ENDS) {
+      const c = v[end];
+      if (c === undefined || c === null) continue;
+      if (!isObj(c) || Object.keys(c).some((k) => k !== "kind" && k !== "size")) return fail(`corners.${end} must be {kind, size}.`);
+      if (c.kind === "inside") corners[end] = { kind: "inside" };
+      else if (c.kind === "wraps" || c.kind === "covered") corners[end] = { kind: c.kind, size: size(`corners.${end}.size`, c.size) };
+      else return fail(`corners.${end}.kind must be ${CORNER_KINDS.join(", ")}.`);
+      const now = corners[end]!;
+      if (now.kind === "wraps") {
+        if (!p.returns) return fail("Only panels with folded edges can wrap a corner in one piece. Phenolic boards meet at the corner with a joint.");
+        const least = 2 * p.returns.reduce((a, b) => a + b, 0);
+        if (now.size < least) return fail(`A panel must go around the corner for at least ${+least.toFixed(1)} mm, twice the depth of its folded edges.`);
+      }
+      if (now.kind === "covered") {
+        const from = now.size + p.joint;
+        const hit = p.openings.find((o) => (end === "left" ? o.x < from - EPS : o.x + o.width > p.width - from + EPS));
+        if (hit) return fail(`${hit.name ?? "An opening"} lies in the part of the wall that the next wall's panels cover.`);
+      }
+    }
+    const [a, b] = wallEnds({ ...p, corners });
+    if (b - a <= p.joint) return fail("The corners leave no room for panels.");
+    if (Object.keys(corners).length) p.corners = corners;
+  }
   return p;
 }
 
@@ -282,6 +326,11 @@ export const isImperial = (u: UnitSystem) => u !== "mm" && u !== "cm" && u !== "
 const stepOf = (u: UnitSystem) => (isImperial(u) ? MM_PER.in / 32 : 0.5);
 
 type Span = [number, number];
+/** Where the panels of this wall start and stop. */
+function wallEnds(p: PanelLayout): Span {
+  const from = (c: PanelCorner | undefined) => (!c ? (p.edge ?? 0) : c.kind === "wraps" ? 0 : c.kind === "covered" ? c.size + p.joint : p.joint);
+  return [from(p.corners?.left), p.width - from(p.corners?.right)];
+}
 interface Axis {
   spans: Span[];
   /** Widest joint when equal panels were rounded down to a size that can be measured. */
@@ -325,9 +374,7 @@ function divide(a: number, b: number, panel: number, joint: number, fit: "start"
   return fit === "start" ? { spans: run([...Array(n).fill(panel), ...cut], a), left } : { spans: run([...cut, ...Array(n).fill(panel)], a + left), left };
 }
 
-function axis(total: number, panel: number, fit: Parameters<typeof divide>[4], p: PanelLayout, first: number[] | undefined, sides: Span[], step: number): Axis {
-  const edge = p.edge ?? 0;
-  const [a, b] = [edge, total - edge];
+function axis([a, b]: Span, panel: number, fit: Parameters<typeof divide>[4], p: PanelLayout, first: number[] | undefined, sides: Span[], step: number): Axis {
   if (first) {
     const spans: Span[] = [];
     let at = a;
@@ -360,6 +407,37 @@ function axis(total: number, panel: number, fit: Parameters<typeof divide>[4], p
   return out;
 }
 
+/** Cut-outs shallower than this are a joint that just misses the side of an opening: 1". */
+const SHALLOW = MM_PER.in;
+
+/**
+ * Moves joints that just miss a side of an opening onto it, so that no panel gets a cut-out or a strip a few
+ * millimetres deep. The joint keeps its width; the panels beside it get a size that can be measured.
+ */
+function lineUp({ spans }: Axis, sides: number[], most: number, step: number) {
+  for (let i = 1; i < spans.length; i++) {
+    const [before, after] = [spans[i - 1], spans[i]];
+    const near = sides.filter((v) => v > before[1] - SHALLOW && v < after[0] + SHALLOW);
+    const [lo, hi] = [Math.min(...near), Math.max(...near)];
+    if (!near.length || (lo >= before[1] - EPS && hi <= after[0] + EPS)) continue;
+    const width = after[0] - before[1];
+    const by = hi > after[0] ? hi - after[0] : lo - before[1];
+    let [from, to] = [before[1] + by, after[0] + by];
+    if (lo < from) from = lo;
+    if (hi > to) to = hi;
+    const down = (v: number) => Math.floor(Math.min(v, most) / step + EPS) * step;
+    [from, to] = [before[0] + down(from - before[0]), after[1] - down(after[1] - to)];
+    // No panel grows past the largest size allowed; a joint much wider than the others would be worse than the cut-out.
+    if (to - from <= width + SHALLOW / 4) [before[1], after[0]] = [from, to];
+  }
+}
+
+/** The narrowest and widest joint between panels. */
+const jointsOf = (spans: Span[]): Span | null => {
+  const all = spans.slice(1).map((s, i) => s[0] - spans[i][1]);
+  return all.length ? [Math.min(...all), Math.max(...all)] : null;
+};
+
 // ------------------------------------------------------------- cutting around openings
 
 interface Box {
@@ -385,6 +463,15 @@ export interface Panel {
   cuts: CutOut[] | null;
   /** The largest rectangle inside it, for the number. */
   label: Box;
+  /** How far it goes on around the corner at that end of the wall, in one piece. */
+  wrap?: { left?: number; right?: number };
+}
+/** Everything it goes around corners, mm. */
+export const wrapped = (q: Pick<Panel, "wrap">) => (q.wrap?.left ?? 0) + (q.wrap?.right ?? 0);
+/** Size of the flat piece around a panel, before its edges and corners are folded. */
+export function flatSize(p: PanelLayout, q: Pick<Panel, "width" | "height" | "wrap">): [number, number] {
+  const more = 2 * edgeExtra(p);
+  return [q.width + more + wrapped(q) - Object.keys(q.wrap ?? {}).length * (p.fold ?? 0), q.height + more];
 }
 
 /** Sorted, with values that are the same but for rounding taken together. */
@@ -498,6 +585,9 @@ export interface PanelType {
   /** Area of one. */
   area: number;
   cuts: CutOut[] | null;
+  wrap?: Panel["wrap"];
+  /** The first one of them. */
+  panel: Panel;
   /** Size of the flat piece around it, before its edges are folded. */
   flat: [number, number];
   /** kg of one, without frames and clips. */
@@ -511,6 +601,8 @@ export interface PanelPicture {
   /** Panels in each direction before openings are cut out, for the dimensions. */
   columns: Span[];
   rows: Span[];
+  /** Narrowest and widest joint as drawn, side by side and one above the other. Null: there is none. */
+  joints: { across: Span | null; up: Span | null };
   warnings: string[];
 }
 
@@ -520,6 +612,7 @@ const near = (a: number, b: number) => Math.abs(a - b) < SAME;
 /** Same outline, not turned or mirrored: the face and the grain have a direction. */
 function same(a: Panel, b: Panel): boolean {
   if (!near(a.width, b.width) || !near(a.height, b.height) || a.outer.length !== b.outer.length || a.holes.length !== b.holes.length) return false;
+  if (ENDS.some((e) => !near(a.wrap?.[e] ?? 0, b.wrap?.[e] ?? 0))) return false;
   const rings = (p: Panel) => [p.outer, ...p.holes].map((r) => r.map((q) => ({ x: q.x - p.x, y: q.y - p.y })));
   const left = rings(b);
   return rings(a).every((r) => {
@@ -536,8 +629,15 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   const fitY = ({ bottom: "start", center: "center", top: "end", even: "even" } as const)[p.up];
   const least = (n: number, panel: number) => Math.floor(n / (panel + p.joint));
   if (least(p.width, p.panelWidth) * least(p.height, p.panelHeight) > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the wall in parts.`);
-  const x = axis(p.width, p.panelWidth, fitX, p, p.columns, p.openings.map((o) => [o.x, o.x + o.width]), step);
-  const y = axis(p.height, p.panelHeight, fitY, p, p.rows, p.openings.map((o) => [o.y, o.y + o.height]), step);
+  const x = axis(wallEnds(p), p.panelWidth, fitX, p, p.columns, p.openings.map((o) => [o.x, o.x + o.width]), step);
+  const y = axis([p.edge ?? 0, p.height - (p.edge ?? 0)], p.panelHeight, fitY, p, p.rows, p.openings.map((o) => [o.y, o.y + o.height]), step);
+  // Only where the program chose the sizes. Panels of a size that was asked for keep it, and a warning says what happens.
+  if (p.around === "notch") {
+    const off = p.gap ?? p.joint;
+    if (p.across === "even") lineUp(x, p.openings.flatMap((o) => [o.x - off, o.x + o.width + off]), p.panelWidth, step);
+    if (p.up === "even") lineUp(y, p.openings.flatMap((o) => [o.y - off, o.y + o.height + off]), p.panelHeight, step);
+  }
+  const joints = { across: jointsOf(x.spans), up: jointsOf(y.spans) };
   if (x.spans.length * y.spans.length > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the wall in parts.`);
   const gap = p.gap ?? p.joint;
   const holes = p.openings.map((o) => ({ x0: o.x - gap, y0: o.y - gap, x1: o.x + o.width + gap, y1: o.y + o.height + gap }));
@@ -546,18 +646,29 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   if (!panels.length) fail("The openings leave no room for panels.");
   if (panels.length > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the wall in parts.`);
 
+  for (const end of ENDS) {
+    const c = p.corners?.[end];
+    if (c?.kind !== "wraps") continue;
+    const at = end === "left" ? 0 : p.width;
+    for (const q of panels) {
+      // Its end at the corner, bottom to top: it can only be folded there when it is straight all the way.
+      const ys = q.outer.filter((v) => Math.abs(v.x - at) < EPS).map((v) => v.y);
+      if (!ys.length) continue;
+      if (ys.length !== 2 || Math.abs(Math.abs(ys[0] - ys[1]) - q.height) > EPS) fail(`An opening reaches the ${end} corner, so the panel beside it can't be folded around it. Use joints along the sides of openings, or a joint at the corner.`);
+      q.wrap = { ...q.wrap, [end]: c.size };
+    }
+  }
+
   const types: PanelType[] = [];
   const firsts: Panel[] = [];
   const places: number[][] = [];
-  const more = 2 * edgeExtra(p);
   panels.forEach((q, n) => {
     let i = firsts.findIndex((f) => same(f, q));
     if (i < 0) {
       i = types.length;
       firsts.push(q);
       places.push([]);
-      const flat: [number, number] = [q.width + more, q.height + more];
-      types.push({ mark: "", count: 0, width: q.width, height: q.height, area: q.area, cuts: q.cuts, flat, ...(p.weight ? { weight: ((q.area + flat[0] * flat[1] - q.width * q.height) * p.weight) / 1e6 } : {}) });
+      types.push({ mark: "", count: 0, width: q.width, height: q.height, area: faceArea(q), cuts: q.cuts, ...(q.wrap ? { wrap: q.wrap } : {}), panel: q, flat: flatSize(p, q), ...(p.weight ? { weight: panelWeight(p, q) } : {}) });
     }
     types[i].count++;
     const number = (p.start ?? 1) + (p.numbers === "same" ? i : n);
@@ -569,7 +680,8 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   const text = (mm: number) => sizeText(mm, units);
   const warnings: string[] = [];
   for (const [a, dir] of [[x, "across"], [y, "up"]] as const) {
-    if (a.joint && a.joint - p.joint > 0.1) warnings.push(`The joints ${dir} are ${text(a.joint)} instead of ${text(p.joint)}, so that the equal panels get a size that can be measured.`);
+    const j = joints[dir];
+    if (j && j[1] - p.joint > 0.1) warnings.push(`The joints ${dir} are ${j[1] - j[0] > 0.1 ? `${text(j[0])} to ${text(j[1])}` : text(j[1])} instead of ${text(p.joint)}, so that the panels get sizes that can be measured.`);
     if (a.left > EPS) warnings.push(`A strip of ${text(a.left)} is left open ${dir === "across" ? `at the ${p.across === "right" ? "left" : "right"}` : `at the ${p.up === "top" ? "bottom" : "top"}`}: too narrow for a joint and a panel.`);
   }
   const thin = types.filter((t) => Math.min(t.width, t.height) < SLIVER);
@@ -577,13 +689,25 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   // What stays beside a cut-out can be too thin to make, though the panel itself is large.
   const legs = types.filter((t) => t.cuts?.some((c) => [c.x, t.width - c.x - c.width, c.y, t.height - c.y - c.height].some((v) => v > EPS && v < SLIVER)));
   if (legs.length) warnings.push(`Less than ${text(SLIVER)} is left beside a cut-out: ${legs.map((t) => t.mark).join(", ")}.`);
+  const shallow = types.filter((t) => t.cuts?.some((c) => Math.min(c.width, c.height) < SHALLOW));
+  if (shallow.length) warnings.push(`A cut-out less than ${text(SHALLOW)} deep: ${shallow.map((t) => t.mark).join(", ")}. Move the joint to the side of the opening: another panel size, or joints along the sides of openings.`);
+  if (p.around === "joints") {
+    for (const [a, size, word, sides] of [[y, p.panelHeight, "tall", "the tops or bottoms"], [x, p.panelWidth, "wide", "the sides"]] as const) {
+      const thin = a.spans.slice(1, -1).map(([lo, hi]) => hi - lo).filter((v) => v < size / 4);
+      if (thin.length) warnings.push(`${thin.length === 1 ? "One row or column is" : `${thin.length} rows or columns are`} only ${text(Math.min(...thin))} ${word}, because ${sides} of openings are close together. Line the openings up, or cut the panels to fit around them.`);
+    }
+  }
   const big = p.sheet ? types.filter((t) => !fitsSheet(t.flat, p)) : [];
   if (big.length) warnings.push(`Too large for a sheet of ${text(p.sheet![0])} x ${text(p.sheet![1])}${p.direction ? ` with the finish running ${p.direction}` : ""}: ${big.map((t) => t.mark).join(", ")}.`);
   const widest = p.system ? SYSTEMS[p.system].joint : 0;
   if (p.system && p.system !== "plain" && p.joint < widest - 0.01) warnings.push(`The joint is ${text(p.joint)}. Makers of ${p.system} panels ask for ${text(widest)} or more, so that the panels can grow in the heat.`);
   if (types.some((t) => !t.cuts)) warnings.push(`Not a simple cut-out, see the drawing: ${types.filter((t) => !t.cuts).map((t) => t.mark).join(", ")}.`);
-  return { panels, types, columns: x.spans, rows: y.spans, warnings };
+  return { panels, types, columns: x.spans, rows: y.spans, joints, warnings };
 }
+/** Face of a panel on both sides of a corner, mm². */
+export const faceArea = (q: Panel) => q.area + wrapped(q) * q.height;
+/** kg of one panel, cut-outs taken off. */
+export const panelWeight = (p: PanelLayout, q: Panel) => (flatPattern(p, q).area * (p.weight ?? 0)) / 1e6;
 /** What the folded edge adds to the flat piece at one side. */
 export const edgeExtra = (p: PanelLayout) => (p.returns ?? []).reduce((s, r) => s + r - (p.fold ?? 0), 0);
 
@@ -621,6 +745,8 @@ export function sizeText(mm: number, units: UnitSystem): string {
 }
 
 export const cutText = (c: CutOut, units: UnitSystem) => `${sizeText(c.width, units)} x ${sizeText(c.height, units)}, ${sizeText(c.x, units)} from left, ${sizeText(c.y, units)} from bottom`;
+/** How far a panel goes around the corners: 6" at the left. */
+export const wrapText = (w: Panel["wrap"], units: UnitSystem) => ENDS.flatMap((e) => (w?.[e] ? [`${sizeText(w[e]!, units)} at the ${e}`] : [])).join(", ");
 /** In the drawing's large unit: sq ft or m². */
 const areaOf = (mm2: number, units: UnitSystem) => (isImperial(units) ? mm2 / MM_PER.ft ** 2 : mm2 / 1e6);
 
@@ -641,6 +767,7 @@ export function panelRows(pic: PanelPicture, units: UnitSystem, p?: PanelLayout)
     [`WIDTH${unit}`, (t) => sizeText(t.width, units), ""],
     [`HEIGHT${unit}`, (t) => sizeText(t.height, units), ""],
   ];
+  if (pic.types.some((t) => t.wrap)) columns.push(["AROUND CORNER", (t) => wrapText(t.wrap, units).toUpperCase(), ""]);
   if (p?.returns) columns.push([`FLAT WIDTH${unit}`, (t) => flatText(t.flat[0], units), ""], [`FLAT HEIGHT${unit}`, (t) => flatText(t.flat[1], units), ""]);
   if (p?.weight) columns.push([imperial ? "LB EACH" : "KG EACH", (t) => kilos(t.weight ?? 0), ""]);
   columns.push([imperial ? "SQ FT" : "M²", (t) => area(t.count * t.area), area(sum((t) => t.area))]);
@@ -663,6 +790,16 @@ export function panelTable(pic: PanelPicture, units: UnitSystem, p?: PanelLayout
   return { ...rest, rows, ...(fits ? { ...(look.widths ? { widths: look.widths } : {}), ...(look.align ? { align: look.align } : {}) } : auto) };
 }
 
+const widened = (p: PanelLayout, pic?: PanelPicture) => [pic?.joints.across, pic?.joints.up].some((j) => j && Math.max(Math.abs(j[0] - p.joint), Math.abs(j[1] - p.joint)) > 0.1);
+/** The joints as they are drawn: equal panels of a size that can be measured leave them a little wider than asked for. */
+function jointText(p: PanelLayout, units: UnitSystem, pic?: PanelPicture): string {
+  const t = (mm: number) => `${sizeText(mm, units)}${isImperial(units) ? "" : " MM"}`;
+  if (!widened(p, pic)) return `JOINTS ${t(p.joint)}`;
+  const words = (j: Span) => (j[1] - j[0] > 0.1 ? `${t(j[0])} TO ${t(j[1])}` : t(j[1]));
+  const { across, up } = pic!.joints;
+  return `JOINTS BETWEEN PANELS SIDE BY SIDE ${across ? words(across) : "NONE"}, ONE ABOVE THE OTHER ${up ? words(up) : "NONE"}`.replace("SIDE BY SIDE NONE, ", "").replace(", ONE ABOVE THE OTHER NONE", "");
+}
+
 /** The notes under the drawing. They say what the sizes mean and what has to be checked, since they go to a shop. */
 export function panelNotes(p: PanelLayout, units: UnitSystem, pic?: PanelPicture): string[] {
   const t = (mm: number) => `${sizeText(mm, units)}${isImperial(units) ? "" : " MM"}`;
@@ -671,8 +808,15 @@ export function panelNotes(p: PanelLayout, units: UnitSystem, pic?: PanelPicture
   return [
     ...(p.finish ? [`FINISH: ${p.finish.toUpperCase()}`] : []),
     "WALL SEEN FROM OUTSIDE. WIDTH AND HEIGHT ARE THE FINISHED FACE OF THE PANEL, WITHOUT JOINTS.",
-    ...(p.returns ? [`EDGES FOLDED BACK ${p.returns.map(t).join(", THEN ")}. FLAT SIZE = FACE + ${flatText(edgeExtra(p), units)}${isImperial(units) ? "" : " MM"} AT EACH SIDE, WITH ${flatText(p.fold ?? 0, units)}${isImperial(units) ? "" : " MM"} TAKEN OFF FOR EACH FOLD. CONFIRM WITH A TEST BEND.`, "CUT-OUT SIZES ARE FACE SIZES. ADD THE FOLDED EDGES AROUND THEM."] : []).filter((n) => !n.startsWith("CUT-OUT") || p.around === "notch"),
-    `JOINTS ${t(p.joint)} UNLESS NOTED${gap === p.joint ? ", ALSO AROUND OPENINGS" : `. ${t(gap)} AROUND OPENINGS`}${p.edge ? `, ${t(p.edge)} AT THE EDGES OF THE WALL` : ""}. DIMENSIONS RUN TO THE MIDDLE OF JOINTS.`,
+    ...(p.returns ? [`EDGES FOLDED BACK ${p.returns.map(t).join(", THEN ")}. FLAT SIZE = FACE + ${flatText(edgeExtra(p), units)}${isImperial(units) ? "" : " MM"} AT EACH SIDE, WITH ${flatText(p.fold ?? 0, units)}${isImperial(units) ? "" : " MM"} TAKEN OFF FOR EACH FOLD. CONFIRM WITH A TEST BEND.`, "CUT-OUT SIZES ARE FACE SIZES. THE FLAT PATTERNS SHOW THE FOLDED EDGES AROUND THEM."] : []).filter((n) => !n.startsWith("CUT-OUT") || p.around === "notch"),
+    ...ENDS.flatMap((e) => {
+      const c = p.corners?.[e];
+      if (!c) return [];
+      const end = e.toUpperCase();
+      if (c.kind === "inside") return [`INSIDE CORNER AT THE ${end}. THE PANELS STOP ${t(p.joint)} FROM THE FACE OF THE OTHER WALL.`];
+      return [c.kind === "wraps" ? `AT THE ${end} THE PANELS GO ON ${t(c.size)} AROUND THE CORNER, IN ONE PIECE. THEIR WIDTH IS THE FACE ON THIS WALL.` : `THE FIRST ${t(c.size)} AT THE ${end} ARE COVERED BY THE PANELS OF THE NEXT WALL.`];
+    }),
+    `${jointText(p, units, pic)}${gap === p.joint && !widened(p, pic) ? (p.openings.length ? ", ALSO AROUND OPENINGS" : "") : p.openings.length ? `. ${t(gap)} AROUND OPENINGS` : ""}${p.edge ? `, ${t(p.edge)} AT THE EDGES OF THE WALL` : ""}. DIMENSIONS RUN TO THE MIDDLE OF JOINTS.`,
     ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH. KEEP IT THE SAME ON EVERY PANEL."] : []),
     ...(p.levels ? [p.elevation === undefined ? "HEIGHTS OF THE FLOORS COUNT FROM THE BOTTOM OF THE WALL." : `BOTTOM OF THE WALL: EL. ${formatLength(p.elevation, units)}.`] : []),
     ...(p.marks ? ["LETTERS IN CIRCLES: SEE THE PANEL DETAILS."] : []),

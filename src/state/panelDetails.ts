@@ -1,7 +1,7 @@
 // A set of panel details in the drawing: one group of plain shapes in a frame. The frame carries what the set is
 // made from, so it can be opened, changed and drawn again where it stands, and follows its panel layout.
 import { type DetailKind, type DetailPicture, type Look, type PanelDetails, DETAIL_KINDS, DETAIL_TITLES, detailDefaults, detailLetter, detailNotes, drawDetail, readDetails } from "../kernel/panelDetails";
-import { type PanelLayout, isImperial, layoutPanels, sizeText } from "../kernel/panels";
+import { ENDS, type PanelLayout, isDoor, isImperial, layoutPanels, sizeText } from "../kernel/panels";
 import type { PrimContext } from "../kernel/prims";
 import { transformEntity } from "../kernel/edit";
 import { LINE_HEIGHT, textLines, wrapText } from "../kernel/textMetrics";
@@ -198,7 +198,8 @@ export function detailsOf(doc: CadDocument, e: Entity | undefined): FoundDetails
   const { k, shapes, ...spec } = carrier.panelDetails!;
   if (carriers.length > 1 || members.length !== shapes || carrier.points.length !== 4) return "changed";
   const [o, r] = carrier.points;
-  const now = members.filter((x): x is PolylineEntity => x.kind === "polyline");
+  // A fill without an outline comes back from a DXF as a polygon.
+  const now = members.filter((x) => x.kind === "polyline" || x.kind === "polygon");
   // Drawn again as it was, and laid over what is there. The words, and with them the size, follow the units it had then.
   for (const units of new Set<UnitSystem>([doc.units, "architectural", "mm"])) {
     const was = detailShapes({ units }, spec, { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, { newId: () => "x", layerId: "x", k, groups: ["x"] }).filter((x): x is PolylineEntity => x.kind === "polyline");
@@ -238,12 +239,12 @@ function ownSheet(doc: CadDocument, sizes: { columns: number; w: number; h: numb
 }
 const windowOn = (paper: { w: number; h: number }, w: number, h: number) => ({ x: (paper.w - w) / 2, y: Math.max(BELOW, (paper.h - EDGE + BELOW - h) / 2), w, h });
 
-/** The set drawn again where it stands, and the sheets that show it. Its upper left corner stays. */
-export function detailsAgain(doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } {
+/** A set drawn again where it stands, and the sheets that show it. Its upper left corner stays. */
+export function setAgain(doc: CadDocument, v: { carrier: PolylineEntity; place: Transform2D }, draw: (T: Transform2D, look: DetailsLook) => Entity[], newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } {
   const k = doc.layers.find((l) => l.id === v.carrier.layerId)?.scale || 1;
   const look = { newId, layerId: v.carrier.layerId, k, groups: v.carrier.groups!, tags: v.carrier.tags };
-  const corner = apply(v.place, { x: 0, y: sizeOf([v.carrier])[1] - sizeOf(detailShapes(doc, p, v.place, look))[1] });
-  const shapes = detailShapes(doc, p, { ...v.place, e: corner.x, f: corner.y }, look);
+  const corner = apply(v.place, { x: 0, y: sizeOf([v.carrier])[1] - sizeOf(draw(v.place, look))[1] });
+  const shapes = draw({ ...v.place, e: corner.x, f: corner.y }, look);
   // A window that showed just this set goes on showing all of it.
   const was = middleOf([v.carrier]);
   const now = middleOf(shapes);
@@ -258,6 +259,8 @@ export function detailsAgain(doc: CadDocument, v: FoundDetails, p: PanelDetails,
   });
   return { shapes, ...(changed ? { layouts } : {}) };
 }
+
+export const detailsAgain = (doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id) => setAgain(doc, v, (T, look) => detailShapes(doc, p, T, look), newId);
 
 /** Draws a changed set where the old one stands, as one step. */
 export function redrawDetails(doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id): { patch: Patch; shapes: Entity[] } {
@@ -279,14 +282,14 @@ export interface PlacedDetails {
 
 /**
  * A new set, as one step after `before`. Without `at` it goes on the sheet when there is room; an empty drawing's
- * paper may grow for it. Otherwise it stands beside the sheet and gets a sheet of its own. `columns`: it was asked for.
+ * paper may grow for it. Otherwise it stands beside the sheet and gets a sheet of its own. `counts`: how many may
+ * stand side by side, best first.
  */
-export function placeDetails(doc: CadDocument, ctx: PrimContext | undefined, p: PanelDetails, at: Vec2 | null, look: DetailsLook, columns: boolean, before: Op[] = []): PlacedDetails {
-  const counts = columns ? [p.columns] : [4, 3, 2, 1].filter((n) => n <= Math.max(1, p.details.length));
-  const zero = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-  const draw = (n: number, k: number, to: Vec2 = { x: 0, y: 0 }) => detailShapes(doc, { ...p, columns: n }, { ...zero, e: to.x, f: to.y }, { ...look, k });
+export function placeSet(doc: CadDocument, ctx: PrimContext | undefined, set: { label: string; tab: string; counts: number[]; draw(columns: number, k: number, to: Vec2): Entity[] }, at: Vec2 | null, look: DetailsLook, before: Op[] = []): PlacedDetails {
+  const { counts } = set;
+  const draw = (n: number, k: number, to: Vec2 = { x: 0, y: 0 }) => set.draw(n, k, to);
   const start = doc.entities.length + before.reduce((n, o) => n + (o.op === "add" ? 1 : o.op === "remove" ? -1 : 0), 0);
-  const step = (shapes: Entity[], ops: Op[] = [], sheet?: string): PlacedDetails => ({ shapes, patch: { label: "Panel Details", ops: [...before, ...ops, ...shapes.map((entity, i): Op => ({ op: "add", entity, index: start + i }))] }, ...(sheet ? { sheet } : {}) });
+  const step = (shapes: Entity[], ops: Op[] = [], sheet?: string): PlacedDetails => ({ shapes, patch: { label: set.label, ops: [...before, ...ops, ...shapes.map((entity, i): Op => ({ op: "add", entity, index: start + i }))] }, ...(sheet ? { sheet } : {}) });
   if (at) return step(draw(counts[0], look.k, at));
   const taken = takenBy(doc.entities, ctx);
   if (look.layerId === doc.activeLayerId) {
@@ -307,18 +310,29 @@ export function placeDetails(doc: CadDocument, ctx: PrimContext | undefined, p: 
   const shapes = draw(own.columns, look.k, { x: Math.max(page.maxX, ...taken.map((b) => b.maxX)) + 20 * look.k, y: page.minY });
   const c = middleOf(shapes);
   const have = doc.layouts ?? [];
-  let name = "Panel Details";
-  for (let n = 2; have.some((l) => l.name === name); n++) name = `Panel Details ${n}`;
+  let name = set.tab;
+  for (let n = 2; have.some((l) => l.name === name); n++) name = `${set.tab} ${n}`;
   const layout: Layout = { id: look.newId(), name, paper: own.paper, viewports: [{ id: look.newId(), ...windowOn(own.paper, own.w, own.h), cx: c.x, cy: c.y, scale: look.k }] };
-  return step(shapes, [{ op: "docProps", before: { layouts: doc.layouts }, after: { layouts: [...have, layout] } }], `The details have a sheet of their own: the "${name}" tab.`);
+  return step(shapes, [{ op: "docProps", before: { layouts: doc.layouts }, after: { layouts: [...have, layout] } }], `The ${set.tab === "Panel Details" ? "details" : "flat patterns"} have a sheet of their own: the "${name}" tab.`);
+}
+
+/** A new set of details. `columns`: how many side by side was asked for. */
+export function placeDetails(doc: CadDocument, ctx: PrimContext | undefined, p: PanelDetails, at: Vec2 | null, look: DetailsLook, columns: boolean, before: Op[] = []): PlacedDetails {
+  const counts = columns ? [p.columns] : [4, 3, 2, 1].filter((n) => n <= Math.max(1, p.details.length));
+  return placeSet(doc, ctx, { label: "Panel Details", tab: "Panel Details", counts, draw: (n, k, to) => detailShapes(doc, { ...p, columns: n }, { a: 1, b: 0, c: 0, d: 1, e: to.x, f: to.y }, { ...look, k }) }, at, look, before);
 }
 
 /** The settings of a set that belongs to this layout; `old` is what it had. Null for panels that have no details. */
 export function detailsOfLayout(layout: PanelLayout, id: Id, units: UnitSystem, old?: PanelDetails): PanelDetails | null {
   if (layout.system !== "composite" && layout.system !== "phenolic") return null;
   const base = detailDefaults(layout.system, units);
-  const { system, joint: _j, returns: _r, panel, name: _n, color: _c, ...rest } = old ?? base;
-  const raw = { ...rest, ...(system === layout.system ? { panel } : {}), system: layout.system, joint: layout.joint, ...(layout.returns ? { returns: layout.returns } : {}), ...(layout.name ? { name: layout.name } : {}), ...(layout.color ? { color: layout.color } : {}), layout: id };
+  const { system, joint: _j, returns: _r, panel, name: _n, color: _c, wrap: _w, widest: _m, ...rest } = old ?? base;
+  const raw = { ...rest, ...(system === layout.system ? { panel } : {}), system: layout.system, joint: layout.joint, ...(layout.returns ? { returns: layout.returns } : {}), ...(layout.name ? { name: layout.name } : {}), ...(layout.color ? { color: layout.color } : {}), layout: id, wrap: undefined as number | undefined, widest: undefined as number | undefined };
+  const bent = ENDS.map((e) => layout.corners?.[e]).find((c) => c && c.kind !== "inside");
+  if (layout.system === "composite" && bent && bent.kind !== "inside") raw.wrap = bent.size;
+  const { joints } = layoutPanels(layout, units);
+  const widest = Math.max(...[joints.across, joints.up].flatMap((j) => (j ? [j[1]] : [])), 0);
+  if (widest - layout.joint > 0.1) raw.widest = widest;
   if (!old) raw.details = detailsOn(layout, units);
   return readDetails(raw, base);
 }
@@ -326,8 +340,21 @@ export function detailsOfLayout(layout: PanelLayout, id: Id, units: UnitSystem, 
 /** The details this wall has a place for. */
 function detailsOn(layout: PanelLayout, units: UnitSystem): DetailKind[] {
   const { rows, columns } = layoutPanels(layout, units);
-  const none = !layout.openings.length;
-  return DETAIL_KINDS.filter((k) => !((k === "joint-across" && rows.length < 2) || (k === "joint-up" && columns.length < 2) || (["head", "jamb"].includes(k) && none) || (k === "sill" && !layout.openings.some((o) => o.y > 1))));
+  const doors = layout.openings.filter(isDoor);
+  const windows = layout.openings.filter((o) => !isDoor(o));
+  const corners = ENDS.map((e) => layout.corners?.[e]?.kind);
+  const has: Partial<Record<DetailKind, boolean>> = {
+    "joint-across": rows.length > 1,
+    "joint-up": columns.length > 1,
+    corner: corners.some((c) => c !== "inside"),
+    head: windows.length > 0,
+    sill: windows.some((o) => o.y > 1),
+    jamb: windows.length > 0,
+    "inside-corner": corners.includes("inside"),
+    "door-head": doors.length > 0,
+    "door-jamb": doors.length > 0,
+  };
+  return DETAIL_KINDS.filter((k) => has[k] !== false);
 }
 
 /** The sets that belong to a panel layout. Ones changed by hand are left out. */

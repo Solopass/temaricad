@@ -76,3 +76,26 @@ test("a selected wall with a window becomes a layout; a change redraws it and it
   S().undo();
   expect(S().doc.entities.map((e) => e.id)).toEqual(["w", "o"]);
 });
+
+test("the ends of the wall as corners, and its flat patterns from the menu", async () => {
+  const { drawFlatPatterns } = await import("../src/state/flatCommands");
+  let m = await mount();
+  await m.type("Left end", "wraps");
+  await m.type("Around the left corner", '8"');
+  await m.type("Right end", "inside");
+  await m.press("OK");
+  await m.done();
+  expect(made().corners).toEqual({ left: { kind: "wraps", size: 8 * IN }, right: { kind: "inside" } });
+  drawFlatPatterns();
+  const flats = () => S().doc.entities.filter((e) => e.kind === "polyline" && e.panelFlats);
+  expect(flats()).toHaveLength(1);
+  // They follow the layout; asking again adds none.
+  drawFlatPatterns();
+  expect(flats()).toHaveLength(1);
+  m = await mount();
+  await m.type("Left end", "end");
+  await m.press("OK");
+  await m.done();
+  expect(made().corners).toEqual({ right: { kind: "inside" } });
+  expect((flats()[0] as any).panelFlats.of.corners).toEqual({ right: { kind: "inside" } });
+});

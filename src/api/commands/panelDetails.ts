@@ -21,19 +21,20 @@ const FIELDS = {
   sheathing: L("Sheathing. Default 5/8\"."),
   cavity: L("Phenolic: air behind the boards, at least 20 mm. Default 1\"."),
   framing: { enum: [...FRAMINGS] },
+  wrap: L("Composite: the panel at an outside corner goes this far around it, in one piece. Left out: two panels meet there."),
   scale: { type: "number", minimum: 0.5, maximum: 20, description: "2 (default) draws at half size on paper (6\" = 1'-0\"), 4 at a quarter." },
   columns: { type: "integer", minimum: 1, maximum: 8, description: "Details side by side. Left out: as many as fit the sheet." },
   color: { type: "string", description: "Colour of the panels, #rrggbb." },
   name: { type: "string", description: "Name of the wall, for the title." },
 };
-const pick = (a: Record<string, unknown>) => Object.fromEntries(DETAIL_FIELDS.filter((k) => k !== "layout" && a[k] !== undefined).map((k) => [k, a[k]]));
+const pick = (a: Record<string, unknown>) => Object.fromEntries(DETAIL_FIELDS.filter((k) => k !== "layout" && k !== "widest" && a[k] !== undefined).map((k) => [k, a[k]]));
 const read = (s: SessionLike, raw: unknown, base: PanelDetails) => reading("details", () => readDetails(raw, base, (v, name) => lengthArg(v, s.doc.units, name)));
 const told = (p: PanelDetails) => ({ details: p.details.map((k) => ({ letter: detailLetter(k), kind: k, title: DETAIL_TITLES[k] })) });
 
 register({
   name: "draw.details",
   summary:
-    "Close-up sections of how wall panels meet and attach: the joints, the bottom and top of the wall, an outside corner and a window, with callouts and notes. layout: the group id of a panel layout, whose panels, joint and folds they take and follow; it also gets their letters in circles. " +
+    "Close-up sections of how wall panels meet and attach: the joints, the bottom and top of the wall, corners, windows and doors, with callouts and notes. layout: the group id of a panel layout, whose panels, joint and folds they take and follow; it also gets their letters in circles. " +
     "They show the general arrangement. What an engineer has to decide is marked with a star, and the maker's own parts replace the ones drawn. Left without a place they go on the sheet, or on a sheet of their own when there is no room. Change them with details.edit.",
   mutates: true,
   args: {
@@ -105,7 +106,7 @@ register({
     const change = pick(a);
     if (!Object.keys(change).length) throw new CommandError("bad_args", "Give something to change.");
     if (v.spec.layout && s.doc.entities.some((e) => e.groups?.includes(v.spec.layout!))) {
-      const own = ["system", "joint", "returns"].find((k) => change[k] !== undefined);
+      const own = ["system", "joint", "returns", "wrap"].find((k) => change[k] !== undefined);
       if (own) throw new CommandError("bad_args", `These details follow their panel layout. Change "${own}" there, with panels.edit.`, { argument: own });
     }
     // Another kind of panel brings its own sizes.

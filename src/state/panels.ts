@@ -1,17 +1,18 @@
 // Panel layouts in the drawing: a group of flat shapes. The outline of the wall carries what the layout is
 // made from, so it can be opened, changed and drawn again where it stands. The list of panels is an
 // ordinary table that knows which layout it belongs to, so it can stand anywhere on the sheet.
-import { dimStyleOf } from "../kernel/dimensions";
+import { dimGeometry, dimStyleOf, textBox } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
-import { type PanelLayout, type PanelOpening, type PanelPicture, isImperial, layoutPanels, panelTable, panelNotes, sizeText } from "../kernel/panels";
+import { ENDS, type PanelLayout, type PanelOpening, type PanelPicture, isDoor, isImperial, layoutPanels, panelTable, panelNotes, sizeText } from "../kernel/panels";
 import { type PrimContext, entityBBox } from "../kernel/prims";
 import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
-import type { BBox, CadDocument, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
+import type { BBox, CadDocument, DimLook, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
 import { formatLength } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
 import { type Arrangement, type SheetFit, around, fitOnSheet, larger, onSheet, sheetOps, sheetWords, takenBy } from "./fitSheet";
 import { detailsAgain, detailsFor, detailsOfLayout } from "./panelDetails";
+import { flatsAgain, flatsFor } from "./panelFlats";
 import { type Op, type Patch, addPatch } from "./ops";
 import { canSelect } from "./selection";
 import { normalizeSheet, sheetBounds } from "./sheetModel";
@@ -61,6 +62,42 @@ function chain(spans: [number, number][], total: number, doc: Doc, k: number): {
   });
 }
 
+/**
+ * Dimensions side by side, where some are too short for their words or arrows. Slashes replace the arrows of the whole
+ * run, as is usual then, and words that don't fit between their extension lines stand beyond them, side by side.
+ * `out` points away from what is measured.
+ */
+export function readable(run: DimensionEntity[], doc: Doc, k: number, out: Vec2): DimensionEntity[] {
+  const st = dimStyleOf(doc);
+  const parts = run.map((d) => {
+    const [a, b] = d.points;
+    const long = dist(a, b);
+    const words = d.textOverride ?? formatLength(d.real ?? long, doc.units, st.format);
+    return { d, words, long: long / k, wide: textWidth(words, st.textHeight), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, along: long ? { x: (b.x - a.x) / long, y: (b.y - a.y) / long } : { x: 1, y: 0 } };
+  });
+  if (!parts.some((q) => q.long < 2.5 * st.arrowSize || q.wide > q.long - 1.5)) return run;
+  const look: DimLook = { textHeight: st.textHeight, arrowSize: 0.8 * st.arrowSize, arrow: "tick", extGap: st.extGap, extBeyond: st.extBeyond, textGap: st.textGap, textPlacement: st.textPlacement, anglePrecision: st.anglePrecision, number: { form: "decimal", per: 1, decimals: 1 } };
+  // Along the first dimension, from its start.
+  const [o, u] = [parts[0].d.points[0], parts[0].along];
+  const place = (q: Vec2) => ((q.x - o.x) * u.x + (q.y - o.y) * u.y) / k;
+  // Between the ends of the run, where the lines of the next row pass.
+  const end = parts.reduce((sum, q) => sum + q.long, 0);
+  let last = -0.5;
+  return parts.map((q) => {
+    const d: DimensionEntity = { ...q.d, textOverride: q.words, look };
+    if (q.wide <= q.long - 1.5) return d;
+    const at = place(q.mid);
+    const start = Math.max(Math.min(at - q.wide / 2, end - 1 - q.wide), last + 1.5);
+    last = start + q.wide;
+    // From where the words stand by themselves: just above the line, or left of an upright one.
+    const own = Math.abs(u.x) > Math.abs(u.y) ? { x: 0, y: 1 } : { x: -1, y: 0 };
+    const beside = st.textGap + st.textHeight / 2;
+    const away = st.extBeyond + 0.8 + st.textHeight / 2;
+    const by = start + q.wide / 2 - at;
+    return { ...d, textShift: { x: (out.x * away - own.x * beside + u.x * by) * k, y: (out.y * away - own.y * beside + u.y * by) * k } };
+  });
+}
+
 /** Paper mm from the wall to the dimensions between gridlines, and to the middle of their circles. */
 const GRID_R = 4.5;
 const gridDims = (p: PanelLayout) => (p.dims !== false && p.openings.length ? DIM_FIRST : 0) + DIM_NEXT;
@@ -70,25 +107,54 @@ const levelStart = (p: PanelLayout) => (p.dims !== false && p.openings.length ? 
 const levelText = (doc: Doc, p: PanelLayout, l: { name: string; y: number }) => `${l.name.toUpperCase()}   EL. ${formatLength((p.elevation ?? 0) + l.y, doc.units, dimStyleOf(doc).format)}`;
 const levelWide = (doc: Doc, p: PanelLayout) => Math.max(0, ...(p.levels ?? []).map((l) => textWidth(levelText(doc, p, l), 2.5, true)));
 
-/** Where the letters of the details go: on the joint or edge that each one shows, clear of openings. */
-function markPlaces(p: PanelLayout, pic: PanelPicture, clear: number): [string, Vec2][] {
-  const part = ([a, b]: [number, number], t: number) => a + (b - a) * t;
+/** Where the letters of the details go: on the joint or edge that each one shows, off openings, and off the words where it can. */
+function markPlaces(p: PanelLayout, pic: PanelPicture, k: number, words: BBox[], arrows: BBox[]): [string, Vec2][] {
   const between = (spans: [number, number][]) => spans.slice(1).map((s, i) => (spans[i][1] + s[0]) / 2);
-  const free = (q: Vec2) => !p.openings.some((o) => q.x > o.x - clear && q.x < o.x + o.width + clear && q.y > o.y - clear && q.y < o.y + o.height + clear);
-  const first = (xs: number[], ys: number[]): Vec2 | undefined => ys.flatMap((y) => xs.map((x) => ({ x, y }))).find(free);
-  const alongX = pic.columns.map((c) => part(c, 0.25));
-  const alongY = pic.rows.map((r) => part(r, 0.75)).reverse();
-  const hole = p.openings.find((o) => o.y > 1) ?? p.openings[0];
-  const at: Record<string, Vec2 | undefined> = {
-    A: first(alongX, between(pic.rows).reverse()),
-    B: first(between(pic.columns), alongY),
-    C: first(alongX, [0]),
-    D: first(alongX, [p.height]),
-    E: first([p.width], alongY),
-    ...(hole ? { F: { x: hole.x + 0.25 * hole.width, y: hole.y + hole.height }, H: { x: hole.x, y: hole.y + 0.35 * hole.height } } : {}),
-    ...(hole && hole.y > 1 ? { G: { x: hole.x + 0.25 * hole.width, y: hole.y } } : {}),
+  const [r, clear] = [3 * k, 5 * k];
+  const meets = (b: BBox, q: Vec2, by = r) => q.x > b.minX - by && q.x < b.maxX + by && q.y > b.minY - by && q.y < b.maxY + by;
+  const taken: Vec2[] = [];
+  const holes = p.openings.map((o) => ({ minX: o.x, maxX: o.x + o.width, minY: o.y, maxY: o.y + o.height }));
+  const best = (spots: Vec2[], own?: PanelOpening): Vec2 | undefined => {
+    let [least, at]: [number, Vec2 | undefined] = [Infinity, undefined];
+    for (const [i, q] of spots.entries()) {
+      if (holes.some((h, n) => p.openings[n] !== own && meets(h, q, clear))) continue;
+      // By how much it hides.
+      const hides = words.reduce((sum, b) => sum + Math.max(0, Math.min(b.maxX, q.x + r) - Math.max(b.minX, q.x - r)) * Math.max(0, Math.min(b.maxY, q.y + r) - Math.max(b.minY, q.y - r)), 0) / (4 * r * r);
+      const bad = 10 * hides + 10 * taken.filter((t) => dist(t, q) < 2.2 * r).length + 3 * arrows.filter((b) => meets(b, q)).length + 1e-4 * i;
+      if (bad < least) [least, at] = [bad, q];
+    }
+    return at;
   };
-  return [...(p.marks ?? "")].flatMap((l): [string, Vec2][] => (at[l] ? [[l, at[l]!]] : []));
+  const steps = (first: number) => [first, 0.25, 0.75, 0.15, 0.85, 0.35, 0.65, 0.08, 0.92, 0.5];
+  const along = (spans: [number, number][], first: number) => steps(first).flatMap((t) => spans.map(([a, b]) => a + (b - a) * t));
+  const cross = (xs: number[], ys: number[], flat: boolean) => (flat ? ys.flatMap((y) => xs.map((x) => ({ x, y }))) : xs.flatMap((x) => ys.map((y) => ({ x, y }))));
+  const alongX = along(pic.columns, 0.25);
+  const alongY = along([...pic.rows].reverse(), 0.75);
+  const window = p.openings.find((o) => !isDoor(o)) ?? p.openings.find((o) => o.y > 1) ?? p.openings[0];
+  const door = p.openings.find(isDoor);
+  const over = (o: PanelOpening | undefined, y: number) => (o ? best(steps(0.25).map((t) => ({ x: o.x + t * o.width, y: o.y + y * o.height })), o) : undefined);
+  const beside = (o: PanelOpening | undefined) => (o ? best([o.x, o.x + o.width].flatMap((x) => steps(0.35).map((t) => ({ x, y: o.y + t * o.height }))), o) : undefined);
+  const outside = ENDS.find((e) => ["wraps", "covered"].includes(p.corners?.[e]?.kind ?? "")) ?? (p.corners?.right ? (p.corners.left ? undefined : "left") : "right");
+  const inside = ENDS.find((e) => p.corners?.[e]?.kind === "inside");
+  const end = (e: "left" | "right" | undefined) => (e ? best(cross([e === "left" ? 0 : p.width], alongY, false)) : undefined);
+  const at: Record<string, () => Vec2 | undefined> = {
+    A: () => best(cross(alongX, between(pic.rows).reverse(), true)),
+    B: () => best(cross(between(pic.columns), alongY, false)),
+    C: () => best(cross(alongX, [0], true)),
+    D: () => best(cross(alongX, [p.height], true)),
+    E: () => end(outside),
+    F: () => over(window, 1),
+    G: () => (window && window.y > 1 ? over(window, 0) : undefined),
+    H: () => beside(window),
+    J: () => end(inside),
+    K: () => over(door, 1),
+    L: () => beside(door),
+  };
+  return [...(p.marks ?? "")].flatMap((l): [string, Vec2][] => {
+    const q = at[l]?.();
+    if (q) taken.push(q);
+    return q ? [[l, q]] : [];
+  });
 }
 
 /** The shapes of a layout. `T` takes the lower left corner of the wall to its place. */
@@ -115,7 +181,17 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     if (o.name) out.push(...words({ x: o.x + o.width / 2, y: o.y + o.height / 2 }, [o.name], Math.min(h, (0.85 * o.width * h) / k / textWidth(o.name, h, true), (0.7 * o.height) / k), false, false));
     else for (const [s, e] of [[a, c], [b, d]]) out.push({ ...base(), kind: "line", a: s, b: e, style: { penWeight: 0.13 } });
   }
+  for (const end of ENDS) {
+    const c = p.corners?.[end];
+    if (c?.kind !== "covered") continue;
+    const x = end === "left" ? 0 : p.width - c.size;
+    out.push({ ...base(), kind: "polyline", closed: true, points: box(x, 0, c.size, p.height), style: { dash: "dashed", penWeight: 0.18 } });
+    const text = "PANELS OF THE NEXT WALL";
+    const size = Math.min(2.5, (0.6 * c.size) / k, (0.8 * p.height) / k / textWidth(text, 1));
+    if (size > 0.8) out.push(...words({ x: x + c.size / 2, y: p.height / 2 }, [text], size, true, false));
+  }
   /** Where words stand on the wall: gridlines and floors leave them free. */
+  const arrows: BBox[] = [];
   const written: BBox[] = p.openings.flatMap((o) => (o.name ? [{ minX: o.x + 0.05 * o.width, maxX: o.x + 0.95 * o.width, minY: o.y + o.height / 2 - 0.7 * h * k, maxY: o.y + o.height / 2 + 0.7 * h * k }] : []));
   for (const q of pic.panels) {
     const [w, t] = [q.label.x1 - q.label.x0, q.label.y1 - q.label.y0];
@@ -123,7 +199,8 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     const fitted = (lines: string[]) => {
       const need = Math.max(textWidth(lines[0], h, true), lines[1] ? textWidth(lines[1], 0.75 * h) : 0);
       const fit = (along: number, up: number) => Math.min(1, (0.9 * along) / k / need, up / k / (lines.length > 1 ? 2.8 * h : 1.5 * h));
-      const turned = fit(w, t) < 1 && fit(t, w) > fit(w, t) + 1e-9;
+      // A little smaller reads better than sideways.
+      const turned = fit(w, t) < 0.8 && fit(t, w) > fit(w, t) + 1e-9;
       return { lines, turned, fit: turned ? fit(t, w) : fit(w, t) };
     };
     const both = p.sizes ? fitted([q.mark, `${sizeText(q.width, doc.units)} x ${sizeText(q.height, doc.units)}`]) : null;
@@ -148,9 +225,29 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
       if (w > side + 2 * edge && t > long + 2 * edge && (w / 2 - edge - side > halfW || t / 2 - edge - long > halfH)) {
         const [x1, y0] = [q.label.x1 - edge, q.label.y0 + edge];
         const [a, b] = up ? [{ x: x1 - side / 2, y: y0 }, { x: x1 - side / 2, y: y0 + size }] : [{ x: x1 - size, y: y0 + long / 2 }, { x: x1, y: y0 + long / 2 }];
+        arrows.push({ minX: x1 - side, maxX: x1, minY: y0, maxY: y0 + long });
         out.push({ ...base(), kind: "line", a, b, style: { penWeight: 0.18, endEnding: "arrow", endingSize: 0.6 * h } });
       }
     }
+  }
+
+  const sized: DimensionEntity[] = [];
+  if (p.dims !== false && p.openings.length) {
+    // Where the openings are: along the top, and up the right side.
+    const edges = (list: number[], total: number) => [0, ...list, total].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.5);
+    const dim = (a: Vec2, b: Vec2, linePoint: Vec2, mm: number): DimensionEntity => {
+      const text = fine(doc, mm);
+      return { ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, ...(text ? { textOverride: text } : {}) };
+    };
+    const xs = edges(p.openings.flatMap((o) => [o.x, o.x + o.width]), p.width);
+    const ys = edges(p.openings.flatMap((o) => [o.y, o.y + o.height]), p.height);
+    sized.push(...readable(xs.slice(1).map((b, i) => dim({ x: xs[i], y: p.height }, { x: b, y: p.height }, { x: (xs[i] + b) / 2, y: p.height + DIM_FIRST * k }, b - xs[i])), doc, k, { x: 0, y: 1 }));
+    sized.push(...readable(ys.slice(1).map((b, i) => dim({ x: p.width, y: ys[i] }, { x: p.width, y: b }, { x: p.width + DIM_FIRST * k, y: (ys[i] + b) / 2 }, b - ys[i])), doc, k, { x: 1, y: 0 }));
+  }
+  out.push(...sized);
+  for (const d of sized) {
+    const words = dimGeometry(d, k, dimStyleOf(doc), doc.units).text;
+    if (words) written.push(around(textBox(words).map((q) => ({ minX: q.x - k, maxX: q.x + k, minY: q.y - k, maxY: q.y + k }))));
   }
 
   // Gridlines and floors cross the wall, so an installer can find the place of every panel on the building.
@@ -176,40 +273,32 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     out.push({ ...base(), kind: "text", text: levelText(doc, p, l), height: 2.5, align: "left", rotation: 0, position: { x, y: l.y + 1 * k }, style: { bold: true } });
   }
 
-  for (const [letter, at] of markPlaces(p, pic, 5 * k)) {
+  for (const [letter, at] of markPlaces(p, pic, k, written, arrows)) {
     out.push({ ...base(), kind: "circle", center: at, r: 3 * k, style: { penWeight: 0.35, fill: "solid", fillColor: "#ffffff" } });
     out.push({ ...base(), kind: "text", text: letter, height: 3, align: "center", rotation: 0, position: { x: at.x, y: at.y - 1.08 * k }, style: { bold: true } });
   }
 
   if (p.dims !== false) {
     const dim = (a: Vec2, b: Vec2, linePoint: Vec2, text?: string): DimensionEntity => ({ ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, ...(text ? { textOverride: text } : {}) });
-    const across = chain(pic.columns, p.width, doc, k);
+    // What the next wall's panels cover counts as a panel of its own.
+    const [l, r] = [p.corners?.left, p.corners?.right];
+    const across = chain([...(l?.kind === "covered" ? [[0, l.size] as [number, number]] : []), ...pic.columns, ...(r?.kind === "covered" ? [[p.width - r.size, p.width] as [number, number]] : [])], p.width, doc, k);
     const up = chain(pic.rows, p.height, doc, k);
     const y = -DIM_FIRST * k;
-    for (const c of across) out.push(dim({ x: c.a, y: 0 }, { x: c.b, y: 0 }, { x: (c.a + c.b) / 2, y }, c.text));
+    out.push(...readable(across.map((c) => dim({ x: c.a, y: 0 }, { x: c.b, y: 0 }, { x: (c.a + c.b) / 2, y }, c.text)), doc, k, { x: 0, y: -1 }));
     out.push(dim({ x: 0, y: 0 }, { x: p.width, y: 0 }, { x: p.width / 2, y: y - (across.length ? DIM_NEXT * k : 0) }));
-    for (const c of up) out.push(dim({ x: 0, y: c.a }, { x: 0, y: c.b }, { x: y, y: (c.a + c.b) / 2 }, c.text));
+    out.push(...readable(up.map((c) => dim({ x: 0, y: c.a }, { x: 0, y: c.b }, { x: y, y: (c.a + c.b) / 2 }, c.text)), doc, k, { x: -1, y: 0 }));
     out.push(dim({ x: 0, y: 0 }, { x: 0, y: p.height }, { x: y - (up.length ? DIM_NEXT * k : 0), y: p.height / 2 }));
-  }
-  if (p.dims !== false && p.openings.length) {
-    // Where the openings are: along the top, and up the right side.
-    const edges = (list: number[], total: number) => [0, ...list, total].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.5);
-    const dim = (a: Vec2, b: Vec2, linePoint: Vec2, mm: number): DimensionEntity => {
-      const text = fine(doc, mm);
-      return { ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, ...(text ? { textOverride: text } : {}) };
-    };
-    const xs = edges(p.openings.flatMap((o) => [o.x, o.x + o.width]), p.width);
-    const ys = edges(p.openings.flatMap((o) => [o.y, o.y + o.height]), p.height);
-    xs.slice(1).forEach((b, i) => out.push(dim({ x: xs[i], y: p.height }, { x: b, y: p.height }, { x: (xs[i] + b) / 2, y: p.height + DIM_FIRST * k }, b - xs[i])));
-    ys.slice(1).forEach((b, i) => out.push(dim({ x: p.width, y: ys[i] }, { x: p.width, y: b }, { x: p.width + DIM_FIRST * k, y: (ys[i] + b) / 2 }, b - ys[i])));
   }
   if (p.dims !== false && p.grids) {
     const xs = [0, ...p.grids.map((g) => g.x), p.width].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.5);
     const y = p.height + gridDims(p) * k;
-    xs.slice(1).forEach((b, i) => {
+    // Above the dimensions of the openings, so that no line runs through their words.
+    const foot = p.height + (p.openings.length ? (DIM_FIRST + 1) * k : 0);
+    out.push(...readable(xs.slice(1).map((b, i) => {
       const text = fine(doc, b - xs[i]);
-      out.push({ ...base(), kind: "dimension", dimType: "aligned", points: [{ x: xs[i], y: p.height }, { x: b, y: p.height }], refs: [null, null], linePoint: { x: (xs[i] + b) / 2, y }, ...(text ? { textOverride: text } : {}) } as DimensionEntity);
-    });
+      return { ...base(), kind: "dimension", dimType: "aligned", points: [{ x: xs[i], y: foot }, { x: b, y: foot }], refs: [null, null], linePoint: { x: (xs[i] + b) / 2, y }, ...(text ? { textOverride: text } : {}) } as DimensionEntity;
+    }), doc, k, { x: 0, y: 1 }));
   }
   if (p.notes !== false) {
     const left = (text: string, y: number, size: number, bold = false, color?: string): TextEntity => ({ ...base(), kind: "text", text, height: size, align: "left", rotation: 0, position: { x: 0, y }, ...(bold || color ? { style: { ...(bold ? { bold: true as const } : {}), ...(color ? { color } : {}) } } : {}) });
@@ -424,6 +513,11 @@ export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, n
     if (!spec) continue;
     const again = detailsAgain({ ...now, layouts }, d, spec, newId);
     swap(d.members, again.shapes);
+    layouts = again.layouts ?? layouts;
+  }
+  for (const f of flatsFor(doc, group)) {
+    const again = flatsAgain({ ...now, layouts }, f, { ...f.set, of: p }, newId);
+    swap(f.members, again.shapes);
     layouts = again.layouts ?? layouts;
   }
   if (layouts !== doc.layouts) ops.push({ op: "docProps", before: { layouts: doc.layouts }, after: { layouts } });

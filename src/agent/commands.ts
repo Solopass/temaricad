@@ -295,6 +295,19 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), details: r.details };
   },
 
+  draw_panel_flats(a) {
+    onlyKeys(a, ["panels", "name"], "draw_panel_flats");
+    const { doc } = store();
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    if (typeof a.panels !== "string" || !a.panels) return fail("'panels' must be the name of a panel layout");
+    let n = 1;
+    while (idsFor(`panel-flats-${n}`)[0] !== `panel-flats-${n}`) n++;
+    const name = nameTag(a).tags?.[0] ?? `panel-flats-${n}`;
+    const r = oneStep("flat patterns", (run) => run("draw.flats", { layout: panelsId(a.panels as string), layer: layer.id, tags: [name] })) as { at: [number, number]; sheet?: string; patterns: { panel: string; count: number; width: number; height: number }[]; warnings?: string[] };
+    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), patterns: r.patterns.map((p) => ({ panel: p.panel, count: p.count, flatWidth: p.width, flatHeight: p.height })), ...(r.warnings ? { warnings: r.warnings } : {}) };
+  },
+
   edit_panel_details(a) {
     onlyKeys(a, ["name", ...Object.keys(DETAILS)], "edit_panel_details");
     if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a set of panel details");

@@ -8,6 +8,7 @@ import { exportDxf, importDxf } from "../src/io/dxfCodec";
 import { parseDocument, serializeDocument } from "../src/io/nativeJson";
 import { DETAIL_KINDS, type PanelDetails, detailDefaults, detailNotes, detailPlanes, drawDetail, readDetails } from "../src/kernel/panelDetails";
 import { entityBBox } from "../src/kernel/prims";
+import { detailsOf } from "../src/state/panelDetails";
 import type { BBox, CadDocument, DimensionEntity, Entity, PolylineEntity, TextEntity } from "../src/kernel/types";
 import { layoutTitle } from "../src/state/titleBlock";
 import { newDocument } from "../src/state/useDocumentStore";
@@ -247,6 +248,7 @@ test("saved, opened and through DXF the settings stay", () => {
   const dxf = importDxf(exportDxf(s.doc, s.index.ctx!)).doc;
   const kept = dxf.entities.find((e): e is PolylineEntity => e.kind === "polyline" && !!e.panelDetails)!;
   expect(kept.panelDetails).toMatchObject({ system: "composite", details: spec.details, joint: spec.joint });
+  expect(detailsOf(dxf, kept)).toMatchObject({ spec: { system: "composite" } });
   // A broken recipe leaves plain shapes.
   const raw = JSON.parse(serializeDocument(s.doc));
   raw.document.entities.find((e: any) => e.panelDetails).panelDetails.joint = "wide";
