@@ -1,5 +1,6 @@
 // R-tree over entity bounding boxes (rbush). Unbounded entities (Graphic
 // Guides) live in a side list and are returned by every query.
+import { calloutPath } from "./callout";
 import RBush from "rbush";
 import type { BBox, Entity, Id } from "./types";
 import { type PrimContext, bandOffsets, closestOnPrim, entityBBox, isUnbounded, primsOf, symbolTexts, textCorners } from "./prims";
@@ -92,7 +93,8 @@ function textDistance(e: Extract<Entity, { kind: "text" }>, p: Vec2, ctx?: PrimC
   for (let i = 0, j = 3; i < 4; j = i++)
     if (c[i].y > p.y !== c[j].y > p.y && p.x < ((c[j].x - c[i].x) * (p.y - c[i].y)) / (c[j].y - c[i].y) + c[i].x) inside = !inside;
   if (inside) return 0;
-  return Math.min(...c.map((a, i) => closestOnPrim({ t: "seg", a, b: c[(i + 1) % 4] }, p).distance));
+  const line = calloutPath(e, ctx?.layerScale?.(e.layerId) ?? 1);
+  return Math.min(...[...c.map((a, i): [Vec2, Vec2] => [a, c[(i + 1) % 4]]), ...line.slice(1).map((b, i): [Vec2, Vec2] => [line[i], b])].map(([a, b]) => closestOnPrim({ t: "seg", a, b }, p).distance));
 }
 
 /** Spatial index that also knows the entities, so it can answer exact-distance queries. */

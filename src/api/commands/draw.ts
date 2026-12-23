@@ -29,15 +29,16 @@ function layerFor(session: SessionLike, a: Record<string, unknown>): Id {
   return l.id;
 }
 
-function styleArg(a: Record<string, unknown>): { style?: StyleRef } {
+export function styleArg(a: Record<string, unknown>): { style?: StyleRef } {
   if (a.style === undefined) return {};
   if (!a.style || typeof a.style !== "object" || Array.isArray(a.style)) throw new CommandError("bad_args", '"style" must be an object.', { argument: "style" });
   const st = a.style as Record<string, unknown>;
   for (const k of Object.keys(st)) {
-    if (!["penWeight", "dash", "color", "fill", "fillScale", ...FILL_FIELDS, "startEnding", "endEnding"].includes(k)) throw new CommandError("bad_args", `Unknown style key "${k}".`, { argument: "style", key: k });
+    if (!["penWeight", "dash", "color", "fill", "fillScale", ...FILL_FIELDS, "startEnding", "endEnding", "endingSize"].includes(k)) throw new CommandError("bad_args", `Unknown style key "${k}".`, { argument: "style", key: k });
   }
   if (st.penWeight !== undefined && (typeof st.penWeight !== "number" || !Number.isFinite(st.penWeight) || !(st.penWeight > 0))) throw new CommandError("bad_args", '"style.penWeight" must be a finite number greater than zero.', { argument: "style" });
   if (st.fillScale !== undefined && (typeof st.fillScale !== "number" || !Number.isFinite(st.fillScale) || !(st.fillScale > 0))) throw new CommandError("bad_args", '"style.fillScale" must be a finite number greater than zero.', { argument: "style" });
+  if (st.endingSize !== undefined && !(typeof st.endingSize === "number" && Number.isFinite(st.endingSize) && st.endingSize > 0)) throw new CommandError("bad_args", '"style.endingSize" must be a finite number greater than zero (paper mm).', { argument: "style" });
   for (const k of ["startEnding", "endEnding"]) {
     if (st[k] !== undefined && st[k] !== "" && !["arrow", "open", "tick", "dot"].includes(st[k] as string)) throw new CommandError("bad_args", `"style.${k}" must be "arrow", "open", "tick", "dot" or "".`, { argument: "style" });
   }

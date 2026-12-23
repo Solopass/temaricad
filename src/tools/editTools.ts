@@ -10,7 +10,7 @@ import { findEnclosedRegionWithHoles, ringArea, ringPerimeter } from "../kernel/
 import { formatAngle, formatArea, formatLength } from "../kernel/units";
 import { lengthenArc, lengthenLine, lengthenPolyline, lengthenSpline, nearestArcEnd, nearestLineEnd, nearestPolylineEnd, nearestSplineEnd, type LengthenMode } from "../kernel/lengthen";
 import { type Vec2, add, angleOf, dist, normalize, perp, scale, sub } from "../kernel/vec";
-import { editPatch, replacePatch } from "../state/ops";
+import { addPatch, editPatch, replacePatch } from "../state/ops";
 import { boxOf, copyPatch, mirrorPatch, movePatch, stretchPatch } from "../state/modify";
 import { applyMatch } from "../state/match";
 import { findSymbol, placeSymbolPatch, placesInsideItself } from "../state/symbols";
@@ -19,6 +19,8 @@ import { canEditLayer, canSelect } from "../state/selection";
 import { postNotice } from "../state/notices";
 import type { BuildCtx, MethodDef, Shape, ToolDef } from "./defs";
 import { showMessage } from "../state/dialogs";
+import { viewOf } from "../state/solidViews";
+import { partAt, viewDimNear, viewDimShape } from "../state/viewNotes";
 
 /** Strip id/layer so an entity can be shown as a preview shape. */
 export function shapeOf(e: Entity): Shape {
@@ -277,6 +279,23 @@ const DIMENSION: ToolDef = {
         const c = ctx.entityAt(p);
         if (c?.kind !== "circle" && c?.kind !== "arc") return null;
         return { kind: "dimension", dimType: "centerMark", points: [c.center], refs: [{ entityId: c.id, handle: "center" }], linePoint: c.center };
+      },
+    },
+    {
+      id: "solid",
+      label: "3D View",
+      points: 2,
+      rawPicks: [0],
+      prompts: ["Pick a named part of a 3D view, such as a wall layer", "Place the dimension: beside, above or below the view, or along its depth"],
+      build: ([p, to], ctx) => {
+        if (!p || !to) return null;
+        const doc = ctx.doc();
+        const on = partAt(doc, p);
+        const view = on && viewOf(doc, doc.entities.find((e) => e.groups?.at(-1) === on.view));
+        if (!view || view === "changed") return null;
+        const solid = viewDimNear(view.recipe, view.placement, on.view, on.part, to);
+        const shape = solid && viewDimShape(view.recipe, view.placement, solid);
+        return shape ? { kind: "dimension", dimType: "aligned", ...shape } : null;
       },
     },
   ],
@@ -580,54 +599,40 @@ const TEXT: ToolDef = {
       label: "Leader Callout",
       points: "many",
       min: 2,
-      prompts: ["Click the arrow tip", "Click elbow / landing point (Enter or right-click to finish)"],
+      prompts: ["Click what the arrow points at", "Click where the text goes, or a corner of the line first (Enter or right-click to finish)"],
       preview: (pts) => (pts.length >= 2 ? { shapes: [{ kind: "polyline", points: pts, closed: false, style: { startEnding: "arrow" } }] } : {}),
       edit: (pts, ctx) => {
         if (pts.length < 2) return null;
         if (!activeLayerEditable(ctx)) return null;
         const s = ctx.settings;
         const end = pts[pts.length - 1];
-        const prev = pts[pts.length - 2];
-        const right = end.x >= prev.x;
+        const right = end.x >= pts[pts.length - 2].x;
         // Placed from the live active layer's scale, so a layer switch while typing is honoured.
         const textPosOn = (d: CadDocument) => {
           const k = d.layers.find((l) => l.id === d.activeLayerId)?.scale ?? 1;
-          return { x: end.x + (right ? 1.5 : -1.5) * k, y: end.y - 0.3 * s.textHeight * k };
+          return { x: end.x + (right ? 1.5 : -1.5) * k, y: end.y - 0.36 * s.textHeight * k };
         };
-        const textPos = textPosOn(ctx.doc());
         const makePatch = (text: string) => {
           const doc = ctx.doc();
-          const textPos = textPosOn(doc);
-          const leader: Entity = {
-            id: ctx.newId(),
-            layerId: doc.activeLayerId,
-            kind: "polyline",
-            points: pts,
-            closed: false,
-            style: { ...(s.color ? { color: s.color } : {}), startEnding: "arrow" },
-          };
-          const label: Entity = {
+          // On a named part of a 3D view the arrow holds on to that part.
+          const on = partAt(doc, pts[0]);
+          const callout: Entity = {
             id: ctx.newId(),
             layerId: doc.activeLayerId,
             kind: "text",
-            position: textPos,
+            position: textPosOn(doc),
             text,
             height: s.textHeight,
             rotation: 0,
             align: right ? "left" : "right",
+            callout: { points: pts.slice(0, -1), ...(on ? { on } : {}) },
             ...(s.color ? { style: { color: s.color } } : {}),
           };
-          return {
-            label: "New Callout",
-            ops: [
-              { op: "add" as const, entity: leader, index: doc.entities.length },
-              { op: "add" as const, entity: label, index: doc.entities.length + 1 },
-            ],
-          };
+          return addPatch(doc, "New Callout", [callout]);
         };
         if (ctx.openText) {
           const seq = useDocumentStore.getState().loadSeq;
-          ctx.openText(textPos, "", (text) => {
+          ctx.openText(textPosOn(ctx.doc()), "", (text) => {
             if (useDocumentStore.getState().loadSeq !== seq) return;
             if (activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(text));
           });

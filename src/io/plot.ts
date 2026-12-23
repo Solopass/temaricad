@@ -5,7 +5,8 @@
 import { type Paint, moveFill, paintOf } from "../kernel/materials";
 import type { CadDocument, Entity, Layer, Id } from "../kernel/types";
 import { type PrimContext, flattenPrim, primsOf, symbolTexts, symbolTransform, entityBBox, unionBox } from "../kernel/prims";
-import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
+import { calloutLine } from "../kernel/callout";
+import { endingKind, endingOutline, endingSize, pathEnds } from "../kernel/endings";
 import { dimStyleOf, dimGeometry } from "../kernel/dimensions";
 import { entityHatch, fillRings, outlineOf, patternById } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
@@ -63,6 +64,10 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (e.kind === "symbol") {
       symbolFills(e, ctx, k, ink, marks);
       for (const t of symbolTexts(e, ctx)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), color: t.style?.color || ink });
+      for (const t of symbolTexts(e, ctx)) {
+        const line = calloutLine(t, k);
+        if (line) lineMarks(line, ctx, layer, tol, t.style?.color || ink, marks);
+      }
     }
 
     if (e.kind === "dimension") {
@@ -74,26 +79,34 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
       continue;
     }
     if (e.kind === "text") {
+      const line = calloutLine(e, k);
+      if (line) lineMarks(line, ctx, layer, tol, ink, marks);
       marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), color: ink });
       continue;
     }
-    const pen = effectivePen(e.style?.penWeight, layer?.lineWeight, DEFAULT_PEN);
-    const dashName = effectiveDash(e.style?.dash, layer?.dash);
-    const dash = dashName !== "solid" ? PLOT_DASHES[dashName] : undefined;
-    for (const p of primsOf(e, ctx)) {
-      if (p.t === "xline") continue;
-      const { pts } = flattenPrim(p, tol);
-      marks.push({ t: "stroke", pts, closed: false, pen, color: ink, ...(dash ? { dash } : {}) });
-    }
-    for (const end of pathEnds(e)) {
-      const kind = endingKind(e, end.at);
-      if (!kind) continue;
-      const shape = endingOutline(end.tip, end.dir, kind, 3.2 * k);
-      if (shape.fill) marks.push({ t: "fill", rings: [shape.pts], color: ink });
-      else marks.push({ t: "stroke", pts: shape.pts, closed: false, pen, color: ink });
-    }
+    lineMarks(e, ctx, layer, tol, ink, marks);
   }
   return { marks, bbox };
+}
+
+/** The lines of a shape and the caps on their ends. */
+function lineMarks(e: Entity, ctx: PrimContext, layer: Layer | undefined, tol: number, ink: string, marks: Mark[]) {
+  const k = layer?.scale ?? 1;
+  const pen = effectivePen(e.style?.penWeight, layer?.lineWeight, DEFAULT_PEN);
+  const dashName = effectiveDash(e.style?.dash, layer?.dash);
+  const dash = dashName !== "solid" ? PLOT_DASHES[dashName] : undefined;
+  for (const p of primsOf(e, ctx)) {
+    if (p.t === "xline") continue;
+    const { pts } = flattenPrim(p, tol);
+    marks.push({ t: "stroke", pts, closed: false, pen, color: ink, ...(dash ? { dash } : {}) });
+  }
+  for (const end of pathEnds(e)) {
+    const kind = endingKind(e, end.at);
+    if (!kind) continue;
+    const shape = endingOutline(end.tip, end.dir, kind, endingSize(e) * k);
+    if (shape.fill) marks.push({ t: "fill", rings: [shape.pts], color: ink });
+    else marks.push({ t: "stroke", pts: shape.pts, closed: false, pen, color: ink });
+  }
 }
 
 /** Dimension text is anchored at its middle; shift to a baseline anchor. */

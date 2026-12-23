@@ -3,7 +3,8 @@
 import { MAX_SOLIDS, type SolidItem, type SolidsRecipe, countSolids, pictureOf, readColor, readSolid, readView } from "../../kernel/solidItems";
 import { wallRecipe } from "../../kernel/wallBuild";
 import { MATERIAL_IDS } from "../../kernel/materials";
-import { type FoundView, pictureBox, place, redrawPatch, viewOf, viewShapes } from "../../state/solidViews";
+import type { Entity } from "../../kernel/types";
+import { type FoundView, type Placement, pictureBox, place, redrawPatch, viewOf, viewShapes } from "../../state/solidViews";
 import { addPatch } from "../../state/ops";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId, type SessionLike } from "../session";
@@ -78,7 +79,7 @@ register({
 });
 
 /** Puts a new view on the drawing: at, scale, layer, group and tags come from the arguments. */
-export function drawView(s: SessionLike, a: Record<string, unknown>, label: string, read: () => SolidsRecipe) {
+export function drawView(s: SessionLike, a: Record<string, unknown>, label: string, read: () => SolidsRecipe, notes?: (shapes: Entity[], group: string, recipe: SolidsRecipe, m: Placement) => Entity[]) {
   const at = pointArg(a.at, s.doc.units, "at");
   const k = (a.scale ?? 1) as number;
   const layer = layerByRef(s, a.layer ?? s.doc.activeLayerId);
@@ -94,9 +95,10 @@ export function drawView(s: SessionLike, a: Record<string, unknown>, label: stri
   if (typeof a.group === "string" && s.doc.entities.some((e) => e.groups?.includes(a.group as string))) throw new CommandError("bad_args", `A group with id "${a.group}" already exists.`, { id: a.group });
   const group = typeof a.group === "string" && a.group ? a.group : newId("g");
   const ents = viewShapes(s.doc, recipe, pic, m, { newId, layerId: layer.id, groups: [group], tags });
-  s.commit(addPatch(s.doc, label, ents));
+  const extra = notes?.(ents, group, recipe, m) ?? [];
+  s.commit(addPatch(s.doc, label, [...ents, ...extra]));
   // Where the front left bottom corner of the space (0, 0, 0) lands, to line other things up with it.
-  return { group, created: ents.map((e) => e.id), bbox: [at.x, at.y, at.x + (box.maxX - box.minX) * k, at.y + (box.maxY - box.minY) * k], ...(pic.origin ? { origin: Object.values(place(m, pic.origin)) } : {}) };
+  return { group, created: ents.map((e) => e.id), ...(notes ? { notes: extra.map((e) => e.id) } : {}), bbox: [at.x, at.y, at.x + (box.maxX - box.minX) * k, at.y + (box.maxY - box.minY) * k], ...(pic.origin ? { origin: Object.values(place(m, pic.origin)) } : {}) };
 }
 
 /** Draws a changed view where the old one stands. */

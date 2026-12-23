@@ -11,6 +11,7 @@ import "./rooms";
 import "./wallstyles";
 import "./solids";
 import "./walls3d";
+import "./viewNotes";
 import "./arrange";
 import "./check";
 import "./agent";

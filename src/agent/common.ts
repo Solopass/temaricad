@@ -343,7 +343,7 @@ export function summarize(e: Entity, doc: CadDocument): Record<string, unknown> 
       return { ...base, a: rp(e.a), b: rp(e.b), thickness: round(e.thickness), ...(e.justify && e.justify !== "center" ? { justify: e.justify } : {}), ...(e.assembly ? { style: e.assembly.name } : {}), ...(e.openings?.length ? { openings: openingsOf(e, doc) } : {}) };
     case "text":
       if (e.room) return { ...base, room: e.room.name, at: rp(e.room.seed), position: rp(e.position), ...(e.room.area === undefined ? {} : { areaMm2: round(e.room.area) }), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
-      return { ...base, position: rp(e.position), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
+      return { ...base, ...(e.callout ? { callout: { tip: rp(e.callout.points[0]), ...(e.callout.on ? { pointsAt: e.callout.on.part } : {}) } } : {}), position: rp(e.position), text: e.text.slice(0, 200), height: round(e.height * layerScaleOf(doc, e.layerId)) };
     default: {
       const b = entityBBox(e, store().index.ctx);
       return b ? { ...base, bbox: { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } } : base;
@@ -476,8 +476,8 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
 export function ownObjects(): Set<string> {
   const own = new Set<string>();
   for (const { label, ops: all } of store().undoStack) {
-    // Dimensions and room tags follow the shapes they belong to within the same step: that is not an edit of them.
-    const follows = (e: Entity) => e.kind === "dimension" || (e.kind === "text" && !!e.room);
+    // Dimensions, room tags and callouts of 3D views follow the shapes they belong to within the same step: that is not an edit of them.
+    const follows = (e: Entity) => e.kind === "dimension" || (e.kind === "text" && (!!e.room || !!e.callout?.on));
     const ops = all.filter((o) => !(o.op === "replace" && follows(o.before) && all.some((x) => x !== o && (x.op === "add" || x.op === "remove" || (x.op === "replace" && !follows(x.before))))));
     const touched = ops.flatMap((o) => (o.op === "remove" ? [o.entity.id] : o.op === "replace" ? [o.before.id] : []));
     const added = ops.flatMap((o) => (o.op === "add" ? [o.entity.id] : []));

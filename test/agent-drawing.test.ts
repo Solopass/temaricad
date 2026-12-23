@@ -220,3 +220,16 @@ test("draw_wall_view and edit_wall_view: a wall from a short list of layers", as
   expect((await run("edit_wall_view", { name: "M1" })).layers[1]).toMatchObject({ name: "insulation", thickness: 100 });
   await expect(run("edit_wall_view", { name: "M1", change: [{ layer: "brick", thickness: 1 }] })).rejects.toThrow(/no layer "brick"/);
 });
+
+test("add_callouts and add_view_dimensions point at the layers of a wall by name", async () => {
+  await run("draw_wall_view", { name: "M1", at: p(0, 0), width: 1000, height: 1200, layers: [{ kind: "panels", name: "metal panels", thickness: 20 }, { kind: "sheet", name: "insulation", thickness: 150, material: "rockwool", note: "{thickness} WOOL" }] });
+  const steps = store().undoStack.length;
+  const c = await run("add_callouts", { callouts: [{ text: "ACM\\nM1", view: "M1", part: "metal panels" }, { text: "note", tip: p(0, 0), at: p(-500, 0) }] });
+  expect(c.callouts[0].pointsAt).toBe("metal panels");
+  const d = await run("add_view_dimensions", { view: "M1", dimensions: [{ measure: "thickness", part: "insulation" }, { measure: "width" }] });
+  expect(d.dimensions.map((x: { size: number }) => x.size)).toEqual([150, 1000]);
+  expect(store().undoStack.length).toBe(steps + 2);
+  await run("edit_wall_view", { name: "M1", change: [{ layer: "insulation", thickness: 100 }] });
+  expect(store().doc.entities.find((e) => e.id === d.dimensions[0].id)).toMatchObject({ real: 100 });
+  await expect(run("add_callouts", { callouts: [{ text: "x", view: "M1", part: "brick" }] })).rejects.toThrow(/metal panels, insulation/);
+});

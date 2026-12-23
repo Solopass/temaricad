@@ -241,7 +241,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   },
 
   draw_wall_view(a) {
-    onlyKeys(a, ["at", "name", "from", "layers", "width", "height", "view", "scale"], "draw_wall_view");
+    onlyKeys(a, ["at", "name", "from", "layers", "width", "height", "view", "scale", "notes"], "draw_wall_view");
     const { at: _a, name: _n, scale: _s, view: _v, ...wall } = a;
     return drawnView("draw.wall3d", "3D wall", a, wall);
   },
@@ -249,6 +249,27 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   edit_wall_view(a) {
     onlyKeys(a, ["name", "change", "remove", "add", "width", "height", "view"], "edit_wall_view");
     return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
+  },
+
+  add_callouts(a) {
+    onlyKeys(a, ["callouts"], "add_callouts");
+    const made = asOneStep(a, "callouts", 30, "callouts", (c, run) => {
+      onlyKeys(c, ["text", "view", "part", "tip", "at"], "callout");
+      const r = run("draw.callout", { ...c, ...(c.view === undefined ? {} : { view: viewId(c.view) }) }) as { id: string; pointsAt?: string; at: number[] };
+      return { id: r.id, ...(r.pointsAt ? { pointsAt: r.pointsAt } : {}), textAt: { x: round(r.at[0]), y: round(r.at[1]) } };
+    });
+    return { callouts: made };
+  },
+
+  add_view_dimensions(a) {
+    onlyKeys(a, ["view", "dimensions"], "add_view_dimensions");
+    const view = viewId(a.view);
+    const made = asOneStep({ dimensions: a.dimensions }, "dimensions", 30, "3D dimensions", (d, run) => {
+      onlyKeys(d, ["measure", "part", "to", "side"], "dimension");
+      const r = run("draw.dim3d", { ...d, view }) as { id: string; size: number };
+      return { id: r.id, size: round(r.size) };
+    });
+    return { dimensions: made };
   },
 
   set_sheet(a) {
@@ -350,14 +371,19 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
   };
 }
 
-/** Changes a view that goes by a name; with only the name, tells what it is made from. */
-function editedView(a: Args, commands: "solids" | "wall3d", tell: (info: Record<string, unknown>) => Record<string, unknown>) {
-  if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a 3D view");
-  const hits = idsFor(a.name);
+/** A shape of the 3D view that goes by this name. */
+function viewId(name: unknown): string {
+  if (typeof name !== "string" || !name) return fail("Give the name of a 3D view");
+  const hits = idsFor(name);
   const { doc } = store();
   const views = new Map(doc.entities.filter((e) => hits.includes(e.id) && viewOf(doc, e)).map((e) => [e.groups!.at(-1), e.id]));
-  if (views.size > 1) fail(`${views.size} 3D views are called '${a.name}'. Give one of these ids instead: ${[...views.values()].join(", ")}`);
-  const id = [...views.values()][0] ?? hits[0];
+  if (views.size > 1) fail(`${views.size} 3D views are called '${name}'. Give one of these ids instead: ${[...views.values()].join(", ")}`);
+  return [...views.values()][0] ?? hits[0];
+}
+
+/** Changes a view that goes by a name; with only the name, tells what it is made from. */
+function editedView(a: Args, commands: "solids" | "wall3d", tell: (info: Record<string, unknown>) => Record<string, unknown>) {
+  const id = viewId(a.name);
   const { name: _n, ...change } = a;
   if (Object.keys(change).length) {
     const r = oneStep("3D view", (run) => run(`${commands}.edit`, { id, ...change })) as { created: string[]; bbox: number[]; solids: number; wall?: object };

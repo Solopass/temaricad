@@ -1,4 +1,6 @@
 // Third-pass tool fixes: boundary filtering, closed curves, picks across zoom, locked hits, Match, title block.
+import { interiorPoint } from "../src/kernel/regionOps";
+import { applySolidView } from "../src/state/solidViewEdit";
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Entity } from "../src/kernel/types";
 import { methodDef, type MethodDef } from "../src/tools/defs";
@@ -148,6 +150,32 @@ describe("6a. leader callout", () => {
     done!("hi");
     const txt = S().doc.entities.find((e) => e.kind === "text")!;
     expect(txt.kind === "text" && txt.position.x).toBeCloseTo(10 + 15, 6);
+  });
+});
+
+describe("6b. notes on a 3D view", () => {
+  test("a callout and a dimension made with the mouse hold on to the part that was clicked", () => {
+    S().load(newDocument());
+    expect(applySolidView(null, { view: "iso-right", solids: [{ kind: "box", name: "top", x: 0, y: 0, z: 0, w: 600, d: 400, h: 100 }] }, { x: 0, y: 0 })).toBe(true);
+    S().setSelection([]);
+    const side = S().doc.entities.find((e) => e.kind === "polyline" && e.style?.fill && e.points.some((p) => p.x > 400))!;
+    const on = side.kind === "polyline" ? interiorPoint(side.points) : { x: 0, y: 0 };
+    const c: ToolContext = { ...ctx(), openText: (_p, _i, cb) => cb("OAK") };
+    let t = new DrawTool(methodDef("text", "leader"), c);
+    click(t, on.x, on.y);
+    click(t, 900, 300);
+    t.key("Enter");
+    expect(S().doc.entities.at(-1)).toMatchObject({ kind: "text", text: "OAK", callout: { on: { part: "top" } } });
+    t = new DrawTool(methodDef("dimension", "solid"), c);
+    click(t, on.x, on.y);
+    click(t, 520, -90);
+    const depth = S().doc.entities.at(-1)!;
+    expect(depth).toMatchObject({ kind: "dimension", solid: { along: "y", from: "top" } });
+    expect(depth.kind === "dimension" && depth.real).toBeCloseTo(400, 6);
+    t = new DrawTool(methodDef("dimension", "solid"), c);
+    click(t, on.x, on.y);
+    click(t, -200, -200);
+    expect(S().doc.entities.at(-1)).toMatchObject({ kind: "dimension", solid: { along: "x", side: "bottom" } });
   });
 });
 

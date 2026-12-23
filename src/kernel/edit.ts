@@ -1,4 +1,5 @@
 // Pure entity transforms used by editing tools and the Arrange menu.
+import { mapCallout } from "./callout";
 import { moveFill } from "./materials";
 import type { Entity } from "./types";
 import { type Transform2D, apply, applyDir, multiply, rotation, scaling, translation } from "./transform";
@@ -31,11 +32,11 @@ function shifted(e: Entity, d: Vec2): Entity {
     case "guide":
       return { ...e, point: mv(e.point, d) };
     case "dimension":
-      return { ...e, points: e.points.map((p) => mv(p, d)), linePoint: mv(e.linePoint, d) };
+      return { ...e, points: e.points.map((p) => mv(p, d)), linePoint: mv(e.linePoint, d), ...(e.slant ? { slant: [mv(e.slant[0], d), mv(e.slant[1], d)] } : {}) };
     case "symbol":
       return { ...e, position: mv(e.position, d) };
     case "text":
-      return { ...e, position: mv(e.position, d), ...(e.room ? { room: { ...e.room, seed: mv(e.room.seed, d) } } : {}) };
+      return { ...e, position: mv(e.position, d), ...(e.room ? { room: { ...e.room, seed: mv(e.room.seed, d) } } : {}), ...mapCallout(e, (p) => mv(p, d)) };
   }
 }
 
@@ -125,13 +126,13 @@ function moved(e: Entity, T: Transform2D): Entity {
     case "guide":
       return { ...e, point: m(e.point), dir: normalize(applyDir(T, e.dir)) };
     case "dimension":
-      return { ...e, points: e.points.map(m), linePoint: m(e.linePoint), ...(e.textShift ? { textShift: applyDir(T, e.textShift) } : {}) };
+      return { ...e, points: e.points.map(m), linePoint: m(e.linePoint), ...(e.slant ? { slant: [m(e.slant[0]), m(e.slant[1])] } : {}), ...(e.textShift ? { textShift: applyDir(T, e.textShift) } : {}) };
     case "text": {
       // Text stays readable under a mirror: only its anchor and baseline direction move,
       // and it is turned the right way up (swapping left/right so it covers the same span).
       const r = normAngle(mapAngle(T, e.rotation));
       const up = mirror ? uprightText(r, e.align) : { rotation: r, align: e.align };
-      return { ...e, position: m(e.position), rotation: up.rotation, align: up.align, height: e.height * s, ...(e.room ? { room: { ...e.room, seed: m(e.room.seed) } } : {}) };
+      return { ...e, position: m(e.position), rotation: up.rotation, align: up.align, height: e.height * s, ...(e.room ? { room: { ...e.room, seed: m(e.room.seed) } } : {}), ...mapCallout(e, m) };
     }
     case "symbol":
       return {

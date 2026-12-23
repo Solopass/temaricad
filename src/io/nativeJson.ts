@@ -144,7 +144,7 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
     for (const k of ["color", "dash"]) if (st[k] !== undefined && typeof st[k] !== "string") delete st[k];
     if (st.fill !== undefined && (typeof st.fill !== "string" || !patternById(st.fill))) delete st.fill;
     cleanFill(st);
-    for (const k of ["penWeight", "fillScale"]) if (st[k] !== undefined && !isPos(st[k])) delete st[k];
+    for (const k of ["penWeight", "fillScale", "endingSize"]) if (st[k] !== undefined && !isPos(st[k])) delete st[k];
   }
   const def = (k: string, v: unknown) => {
     if (any[k] === undefined) any[k] = v;
@@ -233,6 +233,7 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         if (look) any.look = look;
         else delete any.look; // damaged: the drawing's own dimension style
       }
+      cleanSolidDim(any);
       return DIM_TYPES.has(e.dimType) && isPts(e.points, e.dimType === "centerMark" ? 1 : e.dimType === "angular" ? 4 : 2) && isPt(e.linePoint);
     case "symbol":
       def("rotation", 0);
@@ -252,8 +253,29 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
           if (typeof r.area !== "number" || !Number.isFinite(r.area)) delete r.area;
         }
       }
+      if (any.callout !== undefined) {
+        const c = any.callout as Record<string, unknown> | null;
+        // A damaged arrow leaves the words.
+        if (!c || typeof c !== "object" || !isPts(c.points, 1)) delete any.callout;
+        else if (c.on !== undefined) {
+          const on = c.on as Record<string, unknown> | null;
+          if (!on || typeof on !== "object" || typeof on.view !== "string" || typeof on.part !== "string" || !Array.isArray(on.at) || on.at.length !== 2 || !on.at.every(isNum)) delete c.on;
+        }
+      }
       return isPt(e.position) && typeof e.text === "string" && isPos(e.height) && isNum(e.rotation) && ALIGNS.has(e.align);
   }
+}
+
+/** Slanted dimensions: a damaged one becomes a plain dimension between its points. */
+function cleanSolidDim(e: Record<string, unknown>) {
+  const s = e.solid as Record<string, unknown> | undefined;
+  const name = (v: unknown) => v === undefined || typeof v === "string";
+  if (s !== undefined && !(s && typeof s === "object" && typeof s.view === "string" && ["x", "y", "z"].includes(s.along as string) && ["left", "right", "top", "bottom"].includes(s.side as string) && isNum(s.off) && name(s.from) && name(s.to))) delete e.solid;
+  if (e.slant !== undefined && !(isPts(e.slant, 2) && (e.slant as unknown[]).length === 2 && e.dimType === "aligned")) {
+    delete e.slant;
+    delete e.solid;
+  }
+  if (e.real !== undefined && !(isNum(e.real) && (e.real as number) >= 0)) delete e.real;
 }
 
 export interface LoadResult {

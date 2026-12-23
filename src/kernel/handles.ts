@@ -4,7 +4,7 @@
 import { reseatOpenings } from "./wallSolver";
 import type { DimSettings, DraftingStandard, Entity, UnitSystem, WallEntity } from "./types";
 import { bandOffsets, rectCorners } from "./prims";
-import { dimStyleOf, dimGeometry, textShiftFor } from "./dimensions";
+import { dimStyleOf, dimGeometry, slideSlant, textShiftFor } from "./dimensions";
 import { type Vec2, add, angleOf, dist, dot, fromAngle, mid, normAngle, perp, rotate, scale, sub } from "./vec";
 
 export interface Handle {
@@ -63,7 +63,7 @@ export function handlesOf(e: Entity): Handle[] {
     case "dimension":
       return [{ name: "line", p: e.linePoint }];
     case "text":
-      return [{ name: "insert", p: e.position }];
+      return [{ name: "insert", p: e.position }, ...(e.callout?.points ?? []).map((p, i) => ({ name: i ? `bend:${i}` : "tip", p }))];
   }
 }
 
@@ -266,7 +266,7 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
     case "symbol":
       return name === "insert" ? { ...e, position: p } : e;
     case "dimension": {
-      if (name === "line") return { ...e, linePoint: p };
+      if (name === "line") return e.slant ? slideSlant(e, p) : { ...e, linePoint: p };
       if (name === "text" && ctx) {
         const shift = textShiftFor(e, p, ctx.scale, dimStyleOf(ctx), ctx.units);
         const next = { ...e };
@@ -276,8 +276,12 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
       }
       return e;
     }
-    case "text":
-      return name === "insert" ? { ...e, position: p } : e;
+    case "text": {
+      if (name === "insert") return { ...e, position: p };
+      const at = name === "tip" ? 0 : name.startsWith("bend:") ? +name.slice(5) : -1;
+      if (!e.callout?.points[at]) return e;
+      return { ...e, callout: { ...e.callout, points: e.callout.points.map((q, i) => (i === at ? p : q)) } };
+    }
   }
 }
 

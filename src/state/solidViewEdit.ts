@@ -1,10 +1,13 @@
 // Opening a 3D view from the selection, and putting a new or changed one on the drawing.
 import { type SolidsRecipe, MAX_SOLIDS, countSolids, pictureOf } from "../kernel/solidItems";
+import type { Entity } from "../kernel/types";
 import { postNotice } from "./notices";
 import { addPatch } from "./ops";
 import { canEditLayer, canSelect } from "./selection";
-import { type FoundView, pictureBox, redrawPatch, viewOf, viewShapes } from "./solidViews";
+import { type FoundView, type Placement, pictureBox, redrawPatch, viewOf, viewShapes } from "./solidViews";
 import { newId, useDocumentStore } from "./useDocumentStore";
+import { useToolStore } from "./useToolStore";
+import { isViewNote, wallNotes } from "./viewNotes";
 
 const store = () => useDocumentStore.getState();
 
@@ -47,15 +50,25 @@ export function recipeProblem(recipe: SolidsRecipe): string | null {
   return null;
 }
 
-/** Redraws `view`, or draws a new one with its middle at `at`. False when it couldn't. */
-export function applySolidView(view: FoundView | null, recipe: SolidsRecipe, at: { x: number; y: number }): boolean {
+/** The callouts and dimensions a wall doesn't have yet, on the active layer. */
+function missingNotes(shapes: Entity[], recipe: SolidsRecipe, m: Placement, group: string): Entity[] {
+  const { doc } = store();
+  const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
+  if (!layer || !canEditLayer(doc, layer.id)) return [];
+  const look = { layerId: layer.id, k: layer.scale || 1, units: doc.units, height: useToolStore.getState().settings.textHeight, newId };
+  return wallNotes(shapes, group, recipe, m, look, { callouts: true, dims: true }, doc.entities.filter(isViewNote));
+}
+
+/** Redraws `view`, or draws a new one with its middle at `at`; with `notes`, a wall also gets the callouts and dimensions it lacks. False when it couldn't. */
+export function applySolidView(view: FoundView | null, recipe: SolidsRecipe, at: { x: number; y: number }, notes = false): boolean {
   const { doc, commit, setSelection } = store();
   try {
     const problem = recipeProblem(recipe);
     if (problem) throw new Error(problem);
     if (view) {
       const { patch, shapes } = redrawPatch(doc, view, recipe, newId);
-      commit(patch);
+      const extra = notes ? missingNotes(shapes, recipe, view.placement, view.carrier.groups!.at(-1)!) : [];
+      commit({ ...patch, ops: [...patch.ops, ...extra.map((entity, i) => ({ op: "add" as const, entity, index: doc.entities.length - view.members.length + shapes.length + i }))] });
       setSelection(shapes.map((e) => e.id));
       return true;
     }
@@ -65,7 +78,8 @@ export function applySolidView(view: FoundView | null, recipe: SolidsRecipe, at:
     const box = pictureBox(pic);
     const m = { a: 1, b: 0, c: 0, d: 1, e: at.x - (box.minX + box.maxX) / 2, f: at.y - (box.minY + box.maxY) / 2 };
     const ents = viewShapes(doc, recipe, pic, m, { newId, layerId: doc.activeLayerId, groups: [newId("g")], tags: [] });
-    commit(addPatch(doc, recipe.wall ? "3D Wall" : "3D View", ents));
+    const extra = notes ? missingNotes(ents, recipe, m, ents[0].groups![0]) : [];
+    commit(addPatch(doc, recipe.wall ? "3D Wall" : "3D View", [...ents, ...extra]));
     setSelection(ents.map((e) => e.id));
     return true;
   } catch (e) {

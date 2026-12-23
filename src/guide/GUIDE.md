@@ -89,6 +89,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 - **Custom Symbols**: Select objects and run `Arrange ▸ Make Symbol` (`Ctrl+Shift+Y`). Export/import `.tcsym` symbol libraries from the Symbols palette.
 - **3D Views**: `Arrange ▸ New 3D View…` draws boxes, cylinders and shapes as a 3D-looking picture, isometric or in perspective. Give each piece its real size, colour, material and layer, and drag the picture to walk around it. What hides what is worked out for you. **Double-click** a 3D view to change its pieces or its viewpoint later; it is redrawn where it stands. CLI/MCP: `draw.solids`, `solids.info`, `solids.edit`.
 - **3D Walls**: `Arrange ▸ New 3D Wall…` draws a wall as on shop drawings, with its layers cut back one behind the other. Start from aluminum composite, phenolic, corrugated or screenwall panels, then change the list of layers from outside to inside: thickness, material, studs and girts with their spacing. Everything behind a layer moves along when its thickness changes. **Save…** keeps a wall for other drawings. Double-click a wall to change it.
+- **Callouts and dimensions on 3D views**: a new 3D wall gets a callout for every layer and the thickness of the thick ones, and they follow when you change the wall. Each layer's **Callout** box holds its words; write `{thickness}` where the thickness goes. For other sizes use the Dimension tool's **3D View** method: click a named part, then click beside, below or along the depth of the view. The number is the real size, not the slanted one. CLI/MCP: `draw.callout`, `draw.dim3d`, `wall3d.notes`.
 - **Edit Symbol in Place**: Double-click a symbol (or press `Alt+Shift+E`) to edit its geometry directly—every instance updates live in the same undo step. Press `Alt+Shift+E` again to exit.
 
 ---
@@ -108,7 +109,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 ### Text & Leader Callouts (`Q`)
 - **Click to Type**: Place single or multi-line text (use `\n` in text edits for multiple lines). Double-click any text entity to edit its contents; use the Methods bar for paper height, alignment, and rotation.
 - **Room Tag**: Switch the Text tool to **Room Tag**, click inside a closed room and type its name. The label shows the name and the net floor area inside the walls, and the area recomputes whenever the walls change (same undo step). A doorway counts only up to the face of the wall. CLI/MCP: `room.add`, `room.check`, `room.tag`, `room.update`, `room.list`.
-- **Leader Callout**: Switch the Text tool to **Leader Callout**, click the arrow tip, click one or more elbow/landing points, press `Enter` (or right-click), and type the callout label.
+- **Leader Callout**: Switch the Text tool to **Leader Callout**, click what the arrow points at, click where the text goes (or corners of the line first), press `Enter` (or right-click), and type the words. Text, line and arrow are one object: move the text and the line follows, drag the arrow's handle to point elsewhere. An arrow on a named part of a 3D view stays on that part when the view changes.
 
 ### Measure (`J`) & Get Info (`Ctrl+I`)
 - **Measure (`J`)**:

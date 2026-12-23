@@ -12,7 +12,8 @@ import { wallLayerFills } from "../kernel/wallSolver";
 import { type Transform2D, apply, multiply } from "../kernel/transform";
 import { type Prim, type PrimContext, entityBBox, flattenPrim, primsOf, symbolTexts, symbolTransform } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
-import { endingKind, endingOutline, pathEnds } from "../kernel/endings";
+import { calloutLine } from "../kernel/callout";
+import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { effectiveDash, effectivePen } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
 import { titleBlockLocal } from "../state/titleBlock";
@@ -265,7 +266,11 @@ export interface DrawContext {
 
 export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext, override?: { color?: string; width?: number; dash?: number[] }) {
   if (e.kind === "dimension") return drawDimension(ctx, e, dc, override?.color);
-  if (e.kind === "text") return drawText(ctx, e, dc, override?.color);
+  if (e.kind === "text") {
+    const line = calloutLine(e, dc.layers.get(e.layerId)?.scale ?? 1);
+    if (line) strokeEntity(ctx, line, dc, override);
+    return drawText(ctx, e, dc, override?.color);
+  }
   const layer = dc.layers.get(e.layerId);
   const isGuide = e.kind === "guide";
   ctx.strokeStyle = override?.color || (isGuide ? dc.theme.guide : (e.style?.color || layer?.color || dc.theme.ink));
@@ -281,9 +286,14 @@ export function strokeEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawC
 }
 
 function drawEndings(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawContext) {
+  if (e.kind === "text") {
+    const line = calloutLine(e, dc.layers.get(e.layerId)?.scale ?? 1);
+    if (line) drawEndings(ctx, line, dc);
+    return;
+  }
   if (!e.style?.startEnding && !e.style?.endEnding) return;
   const k = dc.layers.get(e.layerId)?.scale ?? 1;
-  const size = 3.2 * k;
+  const size = endingSize(e) * k;
   const color = e.style?.color || dc.layers.get(e.layerId)?.color || dc.theme.ink;
   for (const end of pathEnds(e)) {
     const kind = endingKind(e, end.at);
@@ -333,7 +343,11 @@ export function drawEntities(ctx: CanvasRenderingContext2D, entities: Iterable<E
         ctx.stroke();
       }
     }
-    if (e.kind === "symbol") for (const t of symbolTexts(e, dc.symbols)) drawText(ctx, t, dc, t.style?.color || e.style?.color);
+    if (e.kind === "symbol")
+      for (const t of symbolTexts(e, dc.symbols)) {
+        strokeEntity(ctx, t, dc, { color: t.style?.color || e.style?.color });
+        drawEndings(ctx, t, dc);
+      }
   }
 }
 

@@ -18,6 +18,8 @@ interface LayerBase {
   grain?: "x" | "y" | "z";
   /** Layer id of the drawing. Missing: the layer of the view. */
   layer?: string;
+  /** What its callout says; the name in capitals when missing. {thickness} becomes the layer's thickness. */
+  note?: string;
   /** Sits in the depth of the layer before it, such as girts in insulation. */
   within?: boolean;
   /** How far it stops short of the wall's edges, mm. Below zero: it sticks out. Missing sides step back by themselves. */
@@ -72,7 +74,7 @@ export const PART_DEFAULTS = {
   bars: { spacing: 16 * IN, size: 1.625 * IN, gauge: 2.5 },
   clips: { w: 2 * IN, h: 2 * IN, spacing: 16 * IN, rows: 24 * IN },
 } as const;
-const COMMON = ["name", "thickness", "material", "color", "grain", "layer", "within", "cut"];
+const COMMON = ["name", "thickness", "material", "color", "grain", "layer", "note", "within", "cut"];
 const SIDES = ["top", "bottom", "left", "right"] as const;
 const CHOICES: Partial<Record<Field, readonly string[]>> = { runs: ["up", "across"], shape: BAR_SHAPES, edge: ["straight", "wavy"] };
 const PANEL = 24 * IN;
@@ -95,6 +97,7 @@ export function readPart(raw: unknown, length: ReadLength = plainLength, layer: 
   if (raw.color !== undefined) out.color = readColor(raw.color, "color");
   if (raw.grain !== undefined) out.grain = raw.grain === "x" || raw.grain === "y" || raw.grain === "z" ? raw.grain : fail('"grain" must be x, y or z.');
   if (raw.layer !== undefined) out.layer = layer(raw.layer);
+  if (raw.note !== undefined) out.note = typeof raw.note === "string" && raw.note.trim() && raw.note.length <= 300 ? raw.note.trim() : fail('"note" must be text (at most 300 characters).');
   if (raw.within !== undefined) out.within = typeof raw.within === "boolean" ? raw.within : fail('"within" must be true or false.');
   if (raw.cut !== undefined) {
     const cut = isObj(raw.cut) ? raw.cut : fail('"cut" must be {top, bottom, left, right}.');
