@@ -44,7 +44,9 @@ export interface BuildCtx {
   /** Ask the user for a line of text (null = cancelled). */
   ask(question: string, initial: string): string | null;
   /** Open an inline text editor at world position `pos` and call `onCommit` with the text. */
-  openText?(pos: Vec2, initial: string, onCommit: (text: string) => void): void;
+  openText?(pos: Vec2, initial: string, onCommit: (text: string) => void, opts?: { width?: number }): void;
+  /** Where words typed in that editor go, when that isn't the open drawing: a sheet. */
+  commitText?(p: Patch): void;
   /** Pick radius in world units. */
   tolerance: number;
   /** True when a paper-space viewport under the pointer hides this layer. */

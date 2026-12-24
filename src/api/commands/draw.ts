@@ -1,6 +1,6 @@
 // Commands that create geometry. Lengths are mm numbers or unit text; angles are degrees.
 import { FILL_FIELDS, MATERIAL_IDS, fillProblem } from "../../kernel/materials";
-import type { Entity, Id, StyleRef, SymbolDef } from "../../kernel/types";
+import type { Entity, Id, StyleRef, SymbolDef, TextEntity } from "../../kernel/types";
 import { regularPolygon } from "../../kernel/construct";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { entityBBox, isUnbounded } from "../../kernel/prims";
@@ -291,35 +291,51 @@ register({
   },
 });
 
+/** How words look, for the commands that place them. */
+export const TEXT_LOOK = {
+  height: { type: "number", exclusiveMinimum: 0, description: "Paper mm. Default 3." },
+  align: { enum: ["left", "center", "right"], description: "Which end of the text sits on `at`. Default left." },
+  rotationDeg: { type: "number" },
+  width: { type: "number", minimum: 0, description: "Paper mm: longer lines break at this width by themselves, and break anew when the words change. 0 or left out: only where there is a \\n." },
+};
+
+/** The words and look given, checked; what is left out comes from `was`. */
+export function readText(a: Record<string, unknown>, was: Omit<TextEntity, "id" | "layerId" | "kind" | "position">) {
+  if (a.text !== undefined && typeof a.text !== "string") throw new CommandError("bad_args", '"text" must be a non-empty string.', { argument: "text" });
+  // `\n` is a line break and `\\` a literal backslash, in one pass, so `C:\\notes` can be written.
+  const text = typeof a.text === "string" ? a.text.replace(/\\([n\\])/g, (_m, c: string) => (c === "n" ? "\n" : "\\")) : was.text;
+  if (!text.trim()) throw new CommandError("bad_args", '"text" must be a non-empty string.', { argument: "text" });
+  const height = a.height === undefined ? was.height : a.height;
+  if (typeof height !== "number" || !Number.isFinite(height) || !(height > 0)) throw new CommandError("bad_args", '"height" must be a finite number greater than zero.', { argument: "height" });
+  const align = a.align === undefined ? was.align : a.align;
+  if (align !== "left" && align !== "center" && align !== "right") throw new CommandError("bad_args", '"align" must be left, center or right.', { argument: "align" });
+  const rot = a.rotationDeg === undefined ? (was.rotation * 180) / Math.PI : a.rotationDeg;
+  if (typeof rot !== "number" || !Number.isFinite(rot)) throw new CommandError("bad_args", '"rotationDeg" must be a finite number.', { argument: "rotationDeg" });
+  const { width } = a;
+  if (width !== undefined && !(typeof width === "number" && Number.isFinite(width) && width >= 0)) throw new CommandError("bad_args", '"width" must be a number of paper mm, or 0.', { argument: "width" });
+  const wrap = width === undefined ? was.wrap : width || undefined;
+  return { text, height, rotation: a.rotationDeg === undefined ? was.rotation : (rot * Math.PI) / 180, align: align as TextEntity["align"], ...(wrap ? { wrap, ...(was.hang || !was.wrap ? { hang: true as const } : {}) } : {}) };
+}
+export const PLAIN_TEXT: Parameters<typeof readText>[1] = { text: "", height: 3, rotation: 0, align: "left" };
+
 register({
   name: "draw.text",
-  summary: "A line of text (use \\n for more lines). `height` is the em size in paper mm (3 = about 1/8\"); in the model it is multiplied by the layer's scale.",
+  summary: "Text (use \\n for more lines; give `width` for a paragraph whose lines break by themselves). `height` is the em size in paper mm (3 = about 1/8\"); in the model it is multiplied by the layer's scale. For words on a sheet use sheet.text.",
   mutates: true,
   args: {
     type: "object",
     properties: {
       text: { type: "string", minLength: 1 },
-      at: { ...POINT, description: "Baseline anchor point: [x, y], \"x,y\" or {x, y}; each coordinate is mm or unit text." },
-      height: { type: "number", exclusiveMinimum: 0, description: "Paper mm. Default 3." },
-      align: { enum: ["left", "center", "right"], description: "Which end of the text sits on `at`. Default left." },
-      rotationDeg: { type: "number" },
+      at: { ...POINT, description: "Baseline anchor point of the first line: [x, y], \"x,y\" or {x, y}; each coordinate is mm or unit text." },
+      ...TEXT_LOOK,
       ...COMMON,
     },
     required: ["text", "at"],
     additionalProperties: false,
   },
   run(s, a) {
-    if (typeof a.text !== "string") throw new CommandError("bad_args", '"text" must be a non-empty string.', { argument: "text" });
-    // `\n` is a line break and `\\` a literal backslash, in one pass, so `C:\\notes` can be written.
-    const text = a.text.replace(/\\([n\\])/g, (_m, c: string) => (c === "n" ? "\n" : "\\"));
-    if (!text.trim()) throw new CommandError("bad_args", '"text" must be a non-empty string.', { argument: "text" });
-    const height = a.height === undefined ? 3 : a.height;
-    if (typeof height !== "number" || !Number.isFinite(height) || !(height > 0)) throw new CommandError("bad_args", '"height" must be a finite number greater than zero.', { argument: "height" });
-    const align = a.align === undefined ? "left" : a.align;
-    if (align !== "left" && align !== "center" && align !== "right") throw new CommandError("bad_args", '"align" must be left, center or right.', { argument: "align" });
-    const rot = a.rotationDeg === undefined ? 0 : a.rotationDeg;
-    if (typeof rot !== "number" || !Number.isFinite(rot)) throw new CommandError("bad_args", '"rotationDeg" must be a finite number.', { argument: "rotationDeg" });
-    return create(s, "Text", a, (b) => ({ ...b, kind: "text", position: pointArg(a.at, s.doc.units, "at"), text, height, rotation: (rot * Math.PI) / 180, align }));
+    const words = readText(a, PLAIN_TEXT);
+    return create(s, "Text", a, (b) => ({ ...b, kind: "text", position: pointArg(a.at, s.doc.units, "at"), ...words }));
   },
 });
 

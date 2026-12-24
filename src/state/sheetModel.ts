@@ -70,8 +70,11 @@ export function ownPage(doc: CadDocument, drawn: BBox, o: { paper: { id?: string
   return drawn.minX >= -e && drawn.minY >= -e && drawn.maxX <= page.maxX + e && drawn.maxY <= page.maxY + e ? page : undefined;
 }
 
+/** What lies on the sheet itself, the words typed on it last. */
+export const onSheet = (layout: Layout): Entity[] => [...(layout.entities ?? []), ...(layout.notes ?? [])];
+
 /** Everything that lies on sheets rather than in the model. */
-export const sheetEntities = (doc: CadDocument): Entity[] => (doc.layouts ?? []).flatMap((l) => l.entities ?? []);
+export const sheetEntities = (doc: CadDocument): Entity[] => (doc.layouts ?? []).flatMap(onSheet);
 
 /** The layers as they are on paper: at full size, whatever their scale in the model. */
 export const paperLayers = (layers: Iterable<Layer>): Layer[] => [...layers].map((l) => (l.scale === 1 ? l : { ...l, scale: 1 }));

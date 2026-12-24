@@ -31,7 +31,9 @@ export interface ToolContext {
   /** Ask the user for a line of text (null = cancelled). */
   ask?(question: string, initial: string): string | null;
   /** Open an inline text editor at world position `pos` and call `onCommit` with the text. */
-  openText?(pos: Vec2, initial: string, onCommit: (text: string) => void): void;
+  openText?(pos: Vec2, initial: string, onCommit: (text: string) => void, opts?: { width?: number }): void;
+  /** Where words typed in that editor go, when that isn't the open drawing: a sheet. */
+  commitText?(p: Patch): void;
   /** True when a paper-space viewport under the pointer hides this layer (frozen or off there). */
   layerHidden?(layerId: Id): boolean;
 }
@@ -157,6 +159,7 @@ export class DrawTool implements Tool {
       newId: () => this.ctx.newId(),
       ask: (q, init) => (this.ctx.ask ? this.ctx.ask(q, init) : null),
       openText: this.ctx.openText,
+      ...(this.ctx.commitText ? { commitText: this.ctx.commitText } : {}),
       layerHidden: this.ctx.layerHidden,
       tolerance: tol,
       entityAt,

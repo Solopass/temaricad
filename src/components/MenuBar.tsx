@@ -18,6 +18,7 @@ import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallE
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, MAX_ARRAY, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
 import { canSelect, editableSelected } from "../state/selection";
+import { copyOnSheet, deleteOnSheet, selectedOnSheet, useSheetSelection } from "../state/sheetText";
 import { joinSelection, selectSimilar } from "../state/modify";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
@@ -169,6 +170,8 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
     };
   }, []);
   const ds = useDocumentStore();
+  useSheetSelection((s) => s.ids);
+  const words = selectedOnSheet();
   const settings = useToolStore((s) => s.settings);
   const agentOn = useAgentBridge((s) => s.enabled);
   const setSetting = useToolStore((s) => s.setSetting);
@@ -217,14 +220,14 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         },
         { label: "Undo Agent Run…", disabled: !undoableRun, run: () => void undoAgentRun() },
         "-",
-        { label: "Cut", shortcut: sc("edit.cut"), disabled: !ds.selection.size, run: cutSelection },
-        { label: "Copy", shortcut: sc("edit.copy"), disabled: !ds.selection.size, run: copySelection },
+        { label: "Cut", shortcut: sc("edit.cut"), disabled: !ds.selection.size && !words.length, run: cutSelection },
+        { label: "Copy", shortcut: sc("edit.copy"), disabled: !ds.selection.size && !words.length, run: copySelection },
         { label: "Paste", shortcut: sc("edit.paste"), run: pasteSelection },
         {
           label: "Clear",
           shortcut: "Del",
-          disabled: !ds.selection.size,
-          run: () => void deleteSelection(),
+          disabled: !ds.selection.size && !words.length,
+          run: () => (words.length ? deleteOnSheet() : void deleteSelection()),
         },
         {
           label: "Select All",
@@ -236,9 +239,11 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         {
           label: "Get Info…",
           shortcut: sc("edit.info"),
-          disabled: !ds.selection.size,
+          disabled: !ds.selection.size && !words.length,
           run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "edit.info" })),
         },
+        "-",
+        { label: "Find and Replace…", shortcut: sc("edit.find"), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "edit.find" })) },
       ],
     },
     {
@@ -297,7 +302,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Subtract (First − Rest)", disabled: oneEdit, run: () => booleanSelection("subtract") },
           { label: "Intersect", disabled: oneEdit, run: () => booleanSelection("intersect") },
           "-",
-          { label: "Duplicate", shortcut: sc("edit.duplicate"), disabled: noEdit, run: () => duplicate({ x: g, y: -g }) },
+          { label: "Duplicate", shortcut: sc("edit.duplicate"), disabled: noEdit && !words.length, run: () => (words.length ? copyOnSheet(words, "Duplicate") : duplicate({ x: g, y: -g })) },
           {
             label: "Step and Repeat…",
             shortcut: sc("arrange.step"),

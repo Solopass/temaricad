@@ -4,7 +4,7 @@ import { translateEntity } from "../kernel/edit";
 import { DIM_SIDES, dimSpace, offThrough, placeSolidDim } from "../kernel/solidDims";
 import { pointInRings } from "../kernel/regionOps";
 import type { SolidsRecipe } from "../kernel/solidItems";
-import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
+import { LINE_HEIGHT, shownText, textLines } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, PartAnchor, PolylineEntity, SolidDim, TextEntity, UnitSystem } from "../kernel/types";
 import { formatLength, withoutZeroFeet } from "../kernel/units";
@@ -210,7 +210,7 @@ export function wallNotes(shapes: Entity[], view: Id, recipe: SolidsRecipe, m: P
       return t ? [{ ...t, text: noteText(wall, i, look.units) }] : [];
     });
     const middle = (box.minX + box.maxX) / 2;
-    const taken = have.flatMap((e) => (isPartCallout(e) && e.callout.on.view === view ? [{ x: e.position.x, top: e.position.y + h, bottom: e.position.y - textLines(e.text).length * LINE_HEIGHT * h }] : []));
+    const taken = have.flatMap((e) => (isPartCallout(e) && e.callout.on.view === view ? [{ x: e.position.x, top: e.position.y + h, bottom: e.position.y - textLines(shownText(e)).length * LINE_HEIGHT * h }] : []));
     for (const left of [true, false]) {
       const column = all.filter((c) => c.tip.x < middle === left).sort((a, b) => b.tip.y - a.tip.y);
       const x = left ? box.minX - 5 * h : box.maxX + 5 * h;

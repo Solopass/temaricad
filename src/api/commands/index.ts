@@ -18,6 +18,7 @@ import "./panelDetails";
 import "./panelFlats";
 import "./panelViews";
 import "./underlay";
+import "./texts";
 import "./arrange";
 import "./check";
 import "./agent";

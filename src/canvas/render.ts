@@ -5,7 +5,7 @@ import { canvasPaint } from "./materialPaint";
 import type { CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport, SymbolDef, Id, UnitSystem } from "../kernel/types";
 import { type DimStyle, dimGeometry } from "../kernel/dimensions";
 import { TEXT_FONT, cssFont, faceOf } from "../kernel/fonts";
-import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
+import { LINE_HEIGHT, shownText, textLines, textWidth } from "../kernel/textMetrics";
 import { type GripCtx, gripsOf } from "../kernel/handles";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
 import { entityHatch, outlineOf, patternById, symbolFill } from "../kernel/hatch";
@@ -19,7 +19,7 @@ import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endin
 import { effectiveDash, effectivePen } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
 import { layoutTitle, titleBlockLocal } from "../state/titleBlock";
-import { activeScale, layoutPaper, paperLayers, sheetPages } from "../state/sheetModel";
+import { activeScale, layoutPaper, onSheet, paperLayers, sheetPages } from "../state/sheetModel";
 
 export const DASH_PATTERNS: Record<string, number[]> = {
   solid: [],
@@ -537,7 +537,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   const s = worldToScreen(dc.cam, e.position);
   if (px < 2) {
     // Too small to read: a grey bar the size of the text keeps its place visible.
-    const w = textWidth(e.text, e.height * (layer?.scale ?? 1), e.style) * (e.widthFactor ?? 1) * dc.cam.zoom;
+    const w = textWidth(shownText(e), e.height * (layer?.scale ?? 1), e.style) * (e.widthFactor ?? 1) * dc.cam.zoom;
     ctx.save();
     ctx.translate(s.x, s.y);
     ctx.rotate(-e.rotation);
@@ -555,7 +555,7 @@ export function drawText(ctx: CanvasRenderingContext2D, e: Extract<Entity, { kin
   ctx.textAlign = e.align;
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = color || e.style?.color || layer?.color || dc.theme.ink;
-  const lines = textLines(e.text);
+  const lines = textLines(shownText(e));
   for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 0, i * LINE_HEIGHT * px);
   ctx.restore();
 }
@@ -754,8 +754,9 @@ export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, 
     ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, r.w, r.h);
   }
   ctx.restore();
-  if (layout.entities?.length)
-    drawEntities(ctx, base.hideLocks ? layout.entities.filter((e) => base.layers.get(e.layerId)?.plot !== false) : layout.entities, {
+  const sheet = onSheet(layout);
+  if (sheet.length)
+    drawEntities(ctx, base.hideLocks ? sheet.filter((e) => base.layers.get(e.layerId)?.plot !== false) : sheet, {
       ...base,
       cam: paperCam,
       paperZoom: paperCam.zoom,

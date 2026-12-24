@@ -2,6 +2,7 @@
 // advance widths (Adobe AFM, 1/1000 em). Text "height" everywhere in this app
 // is the em size, so a string's width = sum(widths) / 1000 × height.
 import { PDF_GROW, type TextLook, faceOf } from "./fonts";
+import type { TextEntity } from "./types";
 import type { Vec2 } from "./vec";
 import { add, rotate } from "./vec";
 
@@ -36,6 +37,7 @@ type Look = boolean | TextLook | undefined;
 export function charWidth(ch: string, look: Look = false): number {
   const c = ch.codePointAt(0)!;
   const { bold = false, italic = false, font = undefined } = typeof look === "object" ? look : { bold: look };
+  if (ch === "\u00a0") return charWidth(" ", look); // a space that doesn't break
   const { kind, squeeze } = faceOf(font);
   if (kind === "mono") return 600 * PDF_GROW.mono;
   if (kind === "sans") return sansWidth(ch, c, bold) * squeeze;
@@ -87,6 +89,30 @@ export function wrapText(str: string, h: number, width: number, look: Look = fal
     if (cur) out.push(cur);
     return out.length ? out : [""];
   });
+}
+
+/** The number at the start of a note, as in "1. ", "12) " or "A. ", with the spaces after it. */
+export const NOTE_NUMBER = /^(?:\d{1,3}|[A-Za-z])[.)]\s+(?=\S)/;
+
+/**
+ * The words of a text as they are drawn: broken to its width when it has one. A numbered note that hangs has its other
+ * lines moved in by spaces that don't break, which are as wide as its number in every place that draws text.
+ */
+export function shownText(e: Pick<TextEntity, "text" | "height" | "wrap" | "hang" | "align" | "widthFactor" | "style">): string {
+  if (!e.wrap) return e.text;
+  const width = e.wrap / (e.widthFactor ?? 1);
+  if (!e.hang || e.align !== "left") return wrapText(e.text, e.height, width, e.style).join("\n");
+  return textLines(e.text)
+    .flatMap((line) => {
+      const number = NOTE_NUMBER.exec(line)?.[0];
+      if (!number) return wrapText(line, e.height, width, e.style);
+      const pad = "\u00a0".repeat(Math.round(singleLineWidth(number, e.height, e.style) / singleLineWidth("\u00a0", e.height, e.style)));
+      const room = width - singleLineWidth(pad, e.height, e.style);
+      // Too narrow to hang anything.
+      if (room < 2 * e.height) return wrapText(line, e.height, width, e.style);
+      return wrapText(line.slice(number.length), e.height, room, e.style).map((l, i) => (i ? pad : number) + l);
+    })
+    .join("\n");
 }
 
 export type TextAlign = "left" | "center" | "right";

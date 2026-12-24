@@ -276,7 +276,7 @@ register({
   summary: "Paper-space layouts and their viewports.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
-  run: (s) => ({ layouts: (s.doc.layouts ?? []).map((l) => ({ id: l.id, name: l.name, title: sheetTitle(s.doc, l), number: sheetNumber(s.doc, l), viewports: l.viewports.map((v) => ({ id: v.id, x: v.x, y: v.y, w: v.w, h: v.h, cx: v.cx, cy: v.cy, scale: v.scale })) })) }),
+  run: (s) => ({ layouts: (s.doc.layouts ?? []).map((l) => ({ id: l.id, name: l.name, title: sheetTitle(s.doc, l), number: sheetNumber(s.doc, l), ...(l.notes ? { notes: l.notes.length } : {}), viewports: l.viewports.map((v) => ({ id: v.id, x: v.x, y: v.y, w: v.w, h: v.h, cx: v.cx, cy: v.cy, scale: v.scale })) })) }),
 });
 
 const NAMING = {

@@ -5,7 +5,7 @@ import { hasOutline, isCover } from "./cover";
 import { calloutPath, mapCallout } from "./callout";
 import type { BBox, Entity, Id, Layer, StyleRef, SymbolDef, WallOpening } from "./types";
 import { type Transform2D, apply, applyDir, multiply, rotation, scaling, translation } from "./transform";
-import { textBoxCorners } from "./textMetrics";
+import { shownText, textBoxCorners } from "./textMetrics";
 import {
   type Vec2,
   TAU,
@@ -135,7 +135,7 @@ export function symbolTexts(
     }
     const color = c.style?.color || inheritedColor;
     const style = color ? { ...c.style, color } : c.style;
-    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)), ...mapCallout(c, (p) => apply(T, p)) });
+    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)), ...(c.wrap ? { wrap: c.wrap * Math.sqrt(Math.abs(det)) } : {}), ...mapCallout(c, (p) => apply(T, p)) });
   }
   return out;
 }
@@ -143,7 +143,7 @@ export function symbolTexts(
 /** Corners of a text entity's box in model space. */
 export function textCorners(e: Extract<Entity, { kind: "text" }>, ctx?: PrimContext): Vec2[] {
   const k = ctx?.layerScale?.(e.layerId) ?? 1;
-  return textBoxCorners(e.position, e.text, e.height * k, e.rotation, e.align, e.widthFactor, e.style);
+  return textBoxCorners(e.position, shownText(e), e.height * k, e.rotation, e.align, e.widthFactor, e.style);
 }
 
 /** True when an ellipse entity is a closed full ellipse (not a partial arc or an opened 360° arc). */

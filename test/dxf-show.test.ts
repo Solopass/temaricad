@@ -5,10 +5,11 @@ import { layoutDisplayList } from "../src/io/layoutPlot";
 import { parseDocument, serializeDocument } from "../src/io/nativeJson";
 import { buildDisplayList } from "../src/io/plot";
 import { translateEntity } from "../src/kernel/edit";
-import type { CadDocument, Entity } from "../src/kernel/types";
+import type { CadDocument, Entity, TextEntity } from "../src/kernel/types";
 import { layerDeleteOps } from "../src/state/layerDelete";
 import { mergeDxfPatch } from "../src/state/dxfMerge";
-import { layoutPaper } from "../src/state/sheetModel";
+import { replaceText } from "../src/state/findText";
+import { layoutPaper, onSheet } from "../src/state/sheetModel";
 import { layoutTitle } from "../src/state/titleBlock";
 
 type V = string | number;
@@ -180,5 +181,65 @@ describe("exporting it", () => {
     expect(dxf).not.toContain("LWPOLYLINE");
     expect(importDxf(dxf).doc.entities.map(shape)).toEqual(doc.entities.map(shape));
     expect(buildDisplayList(doc, { symbols: new Map() }, 0.1).marks.map((m) => m.t)).toEqual(["fill"]);
+  });
+});
+
+describe("words on another program's sheet", () => {
+  const change = (doc: CadDocument, f: (e: Entity) => Entity[]): CadDocument => ({ ...doc, layouts: doc.layouts!.map((l) => ({ ...l, entities: l.entities!.flatMap(f) })) });
+  const isTitle = (e: Entity) => e.kind === "text" && e.text === "SHEET A1";
+  const texts = (doc: CadDocument) => onSheet(doc.layouts![0]).flatMap((e) => (e.kind === "text" ? [e.text] : []));
+  const lines = (s: string) => s.replace(/^ +/gm, "").split(/\r?\n/);
+  /** How many lines the two files don't share. */
+  const apart = (a: string, b: string) => {
+    const left = new Map<string, number>();
+    for (const x of lines(a)) left.set(x, (left.get(x) ?? 0) + 1);
+    let n = 0;
+    for (const x of lines(b)) if (left.get(x)) left.set(x, left.get(x)! - 1);
+      else n++;
+    return n;
+  };
+
+  test("untouched, the file is the same", () => expect(exportDxf(open(), {})).toBe(FILE));
+
+  test("new words change one line of the file", () => {
+    const dxf = exportDxf(change(open(), (e) => [isTitle(e) ? ({ ...e, text: "SHEET B2" } as Entity) : e]), {});
+    expect(dxf).toContain("SHEET B2");
+    expect(dxf).not.toContain("SHEET A1");
+    expect(apart(FILE, dxf)).toBeLessThanOrEqual(2);
+    expect(texts(importDxf(dxf).doc)).toContain("SHEET B2");
+  });
+
+  test("moved words come back where they were put", () => {
+    const doc = change(open(), (e) => [isTitle(e) ? translateEntity(e, { x: 25.4, y: -50.8 }) : e]);
+    const want = doc.layouts![0].entities!.find(isTitle)!;
+    const back = importDxf(exportDxf(doc, {})).doc.layouts![0].entities!.find(isTitle)!;
+    if (want.kind !== "text" || back.kind !== "text") throw new Error("no text");
+    expect(back.position.x).toBeCloseTo(want.position.x, 4);
+    expect(back.position.y).toBeCloseTo(want.position.y, 4);
+    expect(back.height).toBeCloseTo(want.height, 4);
+  });
+
+  test("deleted words are gone, and the rest stays", () => {
+    const dxf = exportDxf(change(open(), (e) => (isTitle(e) ? [] : [e])), {});
+    expect(dxf).not.toContain("SHEET A1");
+    expect(onSheet(importDxf(dxf).doc.layouts![0]).length).toBe(onSheet(open().layouts![0]).length - 1);
+  });
+
+  test("a note typed on the sheet comes back as a note, in the same place and as wide", () => {
+    const doc = open();
+    const note: TextEntity = { id: "n1", layerId: doc.layers[0].id, kind: "text", position: { x: 30, y: 60 }, text: "1. ALL PANELS ARE TO BE MEASURED ON SITE\n2. SEAL ALL JOINTS", height: 2.5, rotation: 0, align: "left", wrap: 40, hang: true };
+    const again = importDxf(exportDxf({ ...doc, layouts: doc.layouts!.map((l) => ({ ...l, notes: [note] })) }, {})).doc;
+    const [back] = again.layouts![0].notes!;
+    expect({ text: back.text, hang: back.hang, align: back.align }).toEqual({ text: note.text, hang: true, align: "left" });
+    for (const [a, b] of [[back.position.x, 30], [back.position.y, 60], [back.height, 2.5], [back.wrap!, 40]]) expect(a).toBeCloseTo(b, 3);
+    expect(again.layouts![0].entities!.length).toBe(doc.layouts![0].entities!.length);
+  });
+
+  test("words with a place in the file survive saving, and can be found and replaced", () => {
+    const doc = open();
+    const r = replaceText(doc, "sheet a1", "Cover", {}, () => "x");
+    expect(r.count).toBe(1);
+    const patched = r.patch.ops.reduce<CadDocument>((d, o) => (o.op === "docProps" ? { ...d, ...o.after } : d), doc);
+    expect(texts(importDxf(exportDxf(parseDocument(serializeDocument(patched)).doc, {})).doc)).toContain("Cover");
   });
 });

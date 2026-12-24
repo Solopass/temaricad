@@ -8,7 +8,7 @@ import type { PrimContext } from "../kernel/prims";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
 import { buildDisplayList, type DisplayList, type Mark } from "./plot";
-import { layoutPaper, paperLayers } from "../state/sheetModel";
+import { layoutPaper, onSheet, paperLayers } from "../state/sheetModel";
 
 interface Rect {
   minX: number;
@@ -175,7 +175,8 @@ export function layoutDisplayList(doc: CadDocument, ctx: PrimContext, layout: La
     }
     return viewportMarks(own.marks, vp);
   });
-  if (layout.entities?.length) marks.push(...buildDisplayList({ ...doc, entities: layout.entities, layers: paperLayers(doc.layers) }, sheetContext(ctx), tol).marks);
+  const sheet = onSheet(layout);
+  if (sheet.length) marks.push(...buildDisplayList({ ...doc, entities: sheet, layers: paperLayers(doc.layers) }, sheetContext(ctx), tol).marks);
   const paper = layoutPaper(doc, layout);
   return { marks, bbox: { minX: 0, minY: 0, maxX: paper.w, maxY: paper.h } };
 }
