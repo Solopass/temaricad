@@ -51,6 +51,7 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
+    if (!textOf(a.text)) throw new CommandError("bad_args", '"text" must say what changed.', { argument: "text" });
     const row = { no: textOf(a.no) ?? nextRevision(s.doc), date: textOf(a.date) ?? today(), text: textOf(a.text)! };
     s.commit(reading("no", () => startRevision(s.doc, row, newId)));
     return row;

@@ -225,7 +225,7 @@ export interface MarkPlace {
 export function markRevision(doc: CadDocument, index: EntityIndex, no: string, place: MarkPlace, newId: (prefix?: string) => Id): { patch: Patch; shapes: Entity[]; group: Id } {
   if (editingSymbol(doc)) throw new Error("Finish editing the symbol first: revision marks go on the drawing.");
   const made = place.outline ? cloudOn(doc, place.outline, place.arc) : null;
-  if (place.outline && !made) throw new Error("There is no room for a cloud here: its outline has no inside, or is too small.");
+  if (place.outline && !made) throw new Error("There is no room for a cloud here: its outline has no inside, or is too small, or is far too large for a drawing.");
   if (!made && !place.at) throw new Error("Give an outline or a place.");
   const k = made?.k ?? windowOver(doc, place.at!)?.scale ?? activeScale(doc);
   const layers = layersFor(doc, newId, k);

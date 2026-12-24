@@ -13,8 +13,13 @@ export const arcFor = (w: number, h: number) => Math.min(10, Math.max(4, Math.mi
 
 const area = (ring: Vec2[]) => ring.reduce((s, p, i) => s + p.x * ring[(i + 1) % ring.length].y - ring[(i + 1) % ring.length].x * p.y, 0) / 2;
 
-/** A ring of equal arcs along an outline, all bulging outwards. Null when the outline has no inside. */
+/** No drawing needs a cloud with more arcs than this, and many more would stop the program. */
+const MAX_ARCS = 50_000;
+const lengthOf = (ring: Vec2[]) => ring.reduce((s, p, i) => s + dist(p, ring[(i + 1) % ring.length]), 0);
+
+/** A ring of equal arcs along an outline, all bulging outwards. Null when the outline has no inside, or is far too large for its arcs. */
 export function cloudAlong(outline: Vec2[], arc: number): Pick<PolylineEntity, "points" | "bulges" | "closed"> | null {
+  if (!(lengthOf(outline) / arc <= MAX_ARCS)) return null;
   // Corners closer together than part of an arc (a freehand outline) count as one.
   const ring: Vec2[] = [];
   for (const p of outline) if (!ring.length || dist(ring[ring.length - 1], p) > arc * 0.3) ring.push(p);

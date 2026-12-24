@@ -1,11 +1,12 @@
 // Compact, deterministic spatial facts for a blind (text-only) AI model.
 // Returned by view_drawing so the model can catch overlapping labels, off-sheet
 // coverage, misplaced titles, and room-to-room flow without seeing the picture.
+import { wordsOverlap } from "../api/commands/check";
 import { dimGeometry, dimStyleOf, textBox } from "../kernel/dimensions";
-import { bandOffsets, entityBBox, type PrimContext } from "../kernel/prims";
+import { bandOffsets, entityBBox, textCorners, type PrimContext } from "../kernel/prims";
 import { pointInRings } from "../kernel/regionOps";
 import type { BBox, CadDocument, DimensionEntity, Entity, Layout, TextEntity, WallEntity } from "../kernel/types";
-import { dist } from "../kernel/vec";
+import { type Vec2, dist } from "../kernel/vec";
 import { isWindow } from "../state/doorSwing";
 import { isRoomTag, roomBoundaries, roomRings } from "../state/roomTags";
 import { layoutPaper, setOnSheet } from "../state/sheetModel";
@@ -39,19 +40,26 @@ const union = (boxes: BBox[]): BBox | null =>
 /** Two shapes, whichever comes first. */
 export const pairKey = (a: string, b: string) => [a, b].sort().join(" ");
 
-/** Pairs of visible text entities whose bounding boxes overlap (excluding buffered copies). `told`: pairs that a warning already names. */
+/** Where words stand: their corners, and the box around those for a quick look. */
+const wordsAt = (corners: Vec2[]) => {
+  const [xs, ys] = [corners.map((p) => p.x), corners.map((p) => p.y)];
+  return { corners, box: { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) } };
+};
+type Words = ReturnType<typeof wordsAt>;
+const wordsHit = (a: Words, b: Words) => overlaps(a.box, b.box) && wordsOverlap(a.corners, b.corners);
+
+/** Pairs of visible texts whose words overlap, by the measure of `check` (excluding buffered copies). The arrow of a callout may cross other words. `told`: pairs that a warning already names. */
 export function textOverlaps(doc: CadDocument, ctx?: PrimContext, told?: Set<string>): string[] {
   const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
   const texts = doc.entities.flatMap((e) => {
     if (e.kind !== "text" || e.bufferOf || hidden.has(e.layerId) || !e.text.trim()) return [];
-    const b = entityBBox(e, ctx);
-    return b ? [{ e, b }] : [];
+    return [{ e, b: wordsAt(textCorners(e, ctx)) }];
   });
   const out: string[] = [];
   for (let i = 0; i < texts.length && out.length < MAX_COLLISIONS; i++) {
     for (let j = i + 1; j < texts.length && out.length < MAX_COLLISIONS; j++) {
       const [a, b] = [texts[i], texts[j]];
-      if (overlaps(a.b, b.b, 0.1) && !told?.has(pairKey(a.e.id, b.e.id))) {
+      if (wordsHit(a.b, b.b) && !told?.has(pairKey(a.e.id, b.e.id))) {
         out.push(`"${shortText(a.e)}" (${labelOf(a.e)}) overlaps "${shortText(b.e)}" (${labelOf(b.e)})`);
       }
     }
@@ -109,11 +117,13 @@ export function relativeLabels(doc: CadDocument, ctx?: PrimContext): string[] {
   });
   const main = union(shapes);
   if (!main) return [];
+  // The title and notes of a panel layout stand where the program puts them, and moving one would break the set.
+  const drawn = new Set(doc.entities.flatMap((e) => (e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats || e.panelView || e.view3d) ? (e.groups?.slice(-1) ?? []) : [])));
   const mainCx = (main.minX + main.maxX) / 2;
   const out: string[] = [];
   for (const e of doc.entities) {
     if (out.length >= MAX_LABELS) break;
-    if (e.kind !== "text" || e.bufferOf || hidden.has(e.layerId) || isRoomTag(e) || e.table || e.callout || !e.text.trim()) continue;
+    if (e.kind !== "text" || e.bufferOf || hidden.has(e.layerId) || isRoomTag(e) || e.table || e.callout || drawn.has(e.groups?.at(-1) ?? "") || !e.text.trim()) continue;
     const b = entityBBox(e, ctx);
     if (!b || overlaps(b, main, 0)) continue;
     const cx = (b.minX + b.maxX) / 2;
@@ -176,13 +186,6 @@ export function roomAdjacency(doc: CadDocument, ctx?: PrimContext): string[] {
   return [...links].map(([name, to]) => `${name} -> ${[...to].join(", ")}`);
 }
 
-const cornersBox = (pts: { x: number; y: number }[]): BBox => ({
-  minX: Math.min(...pts.map((p) => p.x)),
-  minY: Math.min(...pts.map((p) => p.y)),
-  maxX: Math.max(...pts.map((p) => p.x)),
-  maxY: Math.max(...pts.map((p) => p.y)),
-});
-
 const shortLabel = (s: string) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > 32 ? `${t.slice(0, 31)}…` : t;
@@ -232,18 +235,17 @@ export function dimensionOverlaps(doc: CadDocument, ctx?: PrimContext, told?: Se
   const scales = new Map(doc.layers.map((l) => [l.id, l.scale]));
   const effCtx: PrimContext = ctx?.layerScale ? ctx : { ...ctx, layerScale: (id) => scales.get(id) ?? 1 };
   const style = dimStyleOf(doc);
-  const dims: { e: DimensionEntity; text: string; b: BBox }[] = [];
-  const texts: { e: TextEntity; b: BBox }[] = [];
+  const dims: { e: DimensionEntity; text: string; b: Words }[] = [];
+  const texts: { e: TextEntity; b: Words }[] = [];
   for (const e of doc.entities) {
     if (e.bufferOf || hidden.has(e.layerId)) continue;
     if (e.kind === "dimension") {
       const k = effCtx.layerScale!(e.layerId);
       const g = dimGeometry(e, k, style, doc.units);
       if (!g.text || !g.text.str.trim()) continue;
-      dims.push({ e, text: g.text.str, b: cornersBox(textBox(g.text)) });
+      dims.push({ e, text: g.text.str, b: wordsAt(textBox(g.text)) });
     } else if (e.kind === "text" && e.text.trim()) {
-      const b = entityBBox(e, effCtx);
-      if (b) texts.push({ e, b });
+      texts.push({ e, b: wordsAt(textCorners(e, effCtx)) });
     }
   }
   const out: string[] = [];
@@ -251,13 +253,13 @@ export function dimensionOverlaps(doc: CadDocument, ctx?: PrimContext, told?: Se
     const a = dims[i];
     for (let j = i + 1; j < dims.length && out.length < MAX_COLLISIONS; j++) {
       const b = dims[j];
-      if (overlaps(a.b, b.b, 0.1) && !told?.has(pairKey(a.e.id, b.e.id))) {
+      if (wordsHit(a.b, b.b) && !told?.has(pairKey(a.e.id, b.e.id))) {
         out.push(`dim "${shortLabel(a.text)}" (${labelOf(a.e)}) overlaps dim "${shortLabel(b.text)}" (${labelOf(b.e)})`);
       }
     }
     for (let j = 0; j < texts.length && out.length < MAX_COLLISIONS; j++) {
       const t = texts[j];
-      if (overlaps(a.b, t.b, 0.1) && !told?.has(pairKey(a.e.id, t.e.id))) {
+      if (wordsHit(a.b, t.b) && !told?.has(pairKey(a.e.id, t.e.id))) {
         out.push(`dim "${shortLabel(a.text)}" (${labelOf(a.e)}) overlaps "${shortText(t.e)}" (${labelOf(t.e)})`);
       }
     }

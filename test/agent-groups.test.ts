@@ -70,6 +70,29 @@ describe("toolGroupsFor", () => {
   });
 });
 
+describe("a task about two things keeps the tools for both", () => {
+  for (const [task, tool] of [
+    ["Draw a room with four chairs and two tables", "draw_solids"],
+    ["Put a composite panel layout next to the house", "add_walls"],
+    ["Draw a wall with a shelf on it", "add_walls"],
+    ["Draw a bracket and two doors", "insert_symbols"],
+    ["Trim the wall at the door", "trim"],
+    ["Cut a round hole in the panel", "boolean"],
+    ["Put a revision cloud around the window", "draw_revision"],
+    ["Add a note about the door in the corner of the page", "add_sheet_text"],
+  ])
+    test(task, () => {
+      const groups = toolGroupsFor(task);
+      expect(groups).toBeDefined();
+      expect(filterToolsByGroups(AGENT_TOOLS, groups).map((t) => t.name)).toContain(tool);
+    });
+
+  test("the writing rules too", () => {
+    expect(writingRulesFor("Draw a room with four chairs")).toContain("- draw_solids");
+    expect(writingRulesFor("Draw a room and save it as room.tcad")).toContain("- set_sheet");
+  });
+});
+
 describe("toolGroupsFor looks at the open drawing", () => {
   const draw = async (tool: string, args: Record<string, unknown>) => {
     useDocumentStore.getState().load(newDocument());
@@ -96,6 +119,11 @@ describe("toolGroupsFor looks at the open drawing", () => {
     expect(toolsFor("Leave the window out", wall)).toContain("edit_wall_view");
     const plan = await draw("add_rooms", { thickness: 150, rooms: [{ name: "Living", x: 0, y: 0, width: 5000, height: 4000 }] });
     expect(toolsFor("Put a chair in the corner", plan)).toContain("insert_symbols");
+  });
+
+  test("sheets and revisions that are there keep their tools", async () => {
+    const doc = await draw("add_layout", { name: "S1" });
+    expect(toolsFor("Make the window larger", doc)).toContain("edit_viewports");
   });
 
   test("an empty drawing adds nothing", () => {
