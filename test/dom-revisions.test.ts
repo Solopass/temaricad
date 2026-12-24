@@ -1,5 +1,6 @@
 // Layout ▸ Revisions: start one, change its words and what shows.
 import { afterAll, expect, test } from "bun:test";
+import type { PointerInfo, ToolContext } from "../src/tools/runtime";
 import { installDom, uninstallDom } from "./dom/setup";
 
 installDom();
@@ -7,12 +8,14 @@ afterAll(uninstallDom);
 
 const { createRoot } = await import("react-dom/client");
 const { act, createElement } = await import("react");
-const { newDocument, useDocumentStore } = await import("../src/state/useDocumentStore");
+const { newDocument, newId, useDocumentStore } = await import("../src/state/useDocumentStore");
 const { useToolStore } = await import("../src/state/useToolStore");
 const { RevisionsDialog } = await import("../src/components/RevisionsDialog");
 const { cloudSelection } = await import("../src/state/revisionCommands");
 const { marksOf, revisionShow } = await import("../src/state/revisionMarks");
-const { revisionRows } = await import("../src/state/revisions");
+const { revisionRows, startRevision } = await import("../src/state/revisions");
+const { methodDef } = await import("../src/tools/defs");
+const { DrawTool } = await import("../src/tools/runtime");
 const S = () => useDocumentStore.getState();
 
 const mount = async () => {
@@ -36,12 +39,16 @@ const mount = async () => {
 test("start a revision, cloud the selection, start the next one, show the first again", async () => {
   S().load(newDocument());
   S().commit({ label: "r", ops: [{ op: "add", index: 0, entity: { id: "r", layerId: S().doc.activeLayerId, kind: "rect", center: { x: 3000, y: 3000 }, width: 1000, height: 1000, rotation: 0, cornerRadius: 0 } }] });
+  // The tool was last used another way, and pressing its key would go on to the next.
+  useToolStore.getState().setMethod("revision", "triangle");
   let m = await mount();
   await m.type("What changed", "Window wider");
   await m.press("Start Revision");
   await m.done();
   expect(useToolStore.getState().tool).toBe("revision");
+  expect(useToolStore.getState().methods.revision).toBe("box");
   S().setSelection(["r"]);
+  cloudSelection();
   cloudSelection();
   expect(marksOf(S().doc)).toHaveLength(1);
 
@@ -55,4 +62,29 @@ test("start a revision, cloud the selection, start the next one, show the first 
   expect(revisionShow(S().doc, "1")).toBe("cloud");
   await m.done();
   useToolStore.getState().setTool("select");
+});
+
+test("a double-click makes one mark, so one undo takes it away", () => {
+  S().load(newDocument());
+  S().commit({ label: "r", ops: [{ op: "add", index: 0, entity: { id: "r", layerId: S().doc.activeLayerId, kind: "rect", center: { x: 3000, y: 3000 }, width: 1000, height: 1000, rotation: 0, cornerRadius: 0 } }] });
+  S().commit(startRevision(S().doc, { no: "1", date: "2026-01-01", text: "Window wider" }, newId));
+  const ctx: ToolContext = { doc: () => S().doc, index: () => S().index, commit: (p) => S().commit(p), selection: () => S().selection, setSelection: (ids) => S().setSelection(ids), settings: () => useToolStore.getState().settings, tolerance: () => 10, newId: () => newId(), openText: () => {} };
+  for (const [method, x] of [["object", 2500], ["triangle", 6000]] as const) {
+    const t = new DrawTool(methodDef("revision", method), ctx);
+    const click = (dx: number) => {
+      const p = { x: x + dx, y: 3000 };
+      const e = { p, raw: p, screen: p, shift: false, alt: false, ctrl: false } as PointerInfo;
+      t.down(e);
+      t.up(e);
+    };
+    click(0);
+    click(1);
+    expect(marksOf(S().doc)).toHaveLength(1);
+    S().undo();
+    expect(marksOf(S().doc)).toHaveLength(0);
+  }
+  // A mark somewhere else is another mark.
+  const t = new DrawTool(methodDef("revision", "triangle"), ctx);
+  for (const x of [6000, 7000]) t.down({ p: { x, y: 3000 }, raw: { x, y: 3000 }, screen: { x, y: 3000 } } as PointerInfo);
+  expect(marksOf(S().doc)).toHaveLength(2);
 });
