@@ -2,7 +2,7 @@
 // rest go to the app. Arguments starting with "_" are ours, never the model's.
 import { AGENT_TOOLS } from "../src/agent/toolDefs";
 import { type Hub, ToolCallError } from "./hub";
-import { agentFileExists, fileStamp, keepCopy, listAgentFiles, readAgentFile, resolveInAgentDir, retireAgentFile, writeAgentFile } from "./files";
+import { agentFileExists, fileStamp, keepCopy, dirOf, listAllAgentFiles, type AgentDirs, readAgentFile, resolveInAgentDir, retireAgentFile, writeAgentFile } from "./files";
 
 const DEFS = new Map(AGENT_TOOLS.map((t) => [t.name, t]));
 const EXPORT_FORMATS = ["dxf", "svg", "png", "pdf"];
@@ -14,14 +14,16 @@ export interface RouteResult {
 
 const fromBase64 = (b64: string) => new Uint8Array(Buffer.from(b64, "base64"));
 
-export async function routeCall(hub: Pick<Hub, "call">, root: string, name: string, rawArgs: unknown): Promise<RouteResult> {
+export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDirs, name: string, rawArgs: unknown): Promise<RouteResult> {
   const def = DEFS.get(name);
   if (!def) throw new ToolCallError(`Unknown tool '${name}'`);
   const args: Record<string, unknown> = {};
   if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs))
     for (const [k, v] of Object.entries(rawArgs)) if (!k.startsWith("_")) args[k] = v;
 
-  if (def.file === "list") return { text: JSON.stringify(listAgentFiles(root)) };
+  const dirs = typeof where === "string" ? { dir: where } : where;
+  if (def.file === "list") return { text: JSON.stringify(listAllAgentFiles(dirs)) };
+  const root = def.file ? dirOf(dirs, args.path) : dirs.dir;
   if (def.file === "read") {
     const f = readAgentFile(root, args.path, ["tcad", "dxf"]);
     const r = await hub.call(name, { ...args, path: f.name, _full: resolveInAgentDir(root, args.path), _stamp: fileStamp(resolveInAgentDir(root, args.path)), _file: { base64: Buffer.from(f.bytes).toString("base64") } });
