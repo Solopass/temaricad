@@ -687,6 +687,7 @@ export function drawUnderlay(ctx: CanvasRenderingContext2D, cam: Camera, doc: Ca
   const p = worldToScreen(cam, { x: u.at.x, y: u.at.y + u.h * u.size });
   ctx.save();
   ctx.globalAlpha = 1 - u.fade;
+  ctx.imageSmoothingQuality = "high"; // thin lines of a large sheet would break up
   ctx.drawImage(img, p.x, p.y, u.w * u.size * cam.zoom, u.h * u.size * cam.zoom);
   ctx.restore();
 }

@@ -19,6 +19,7 @@
     "@tauri-apps/plugin-fs": "^2",
     "@tauri-apps/plugin-notification": "^2",
     "fflate": "^0.8.4",
+    "pdfjs-dist": "^6.5.438",
     "rbush": "^4.0.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -26,8 +27,9 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
-    "@resvg/resvg-js": "^2.6.2",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@napi-rs/canvas": "^1.0.13",
+    "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.0.0",
     "@tauri-apps/cli": "^2.0.0",
     "@types/bun": "^1.1.0",

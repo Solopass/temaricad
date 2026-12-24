@@ -1,7 +1,7 @@
 // A picture behind the drawing to trace over, and turning a 3D view to match one.
 import { boxCorners, matchView } from "../../kernel/matchView";
 import { viewSpace } from "../../kernel/solidItems";
-import { MAX_FADE, type Underlay, imageSize, scaleUnderlay, underlayBox } from "../../kernel/underlay";
+import { MAX_FADE, type Underlay, imageSize, printedAt, scaleUnderlay, underlayBox } from "../../kernel/underlay";
 import type { Op } from "../../state/ops";
 import { CommandError, editableEntities, lengthArg, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
@@ -9,7 +9,7 @@ import { ID, reading, redrawView, viewArg } from "./solids";
 
 const POINT = { description: '[x, y], "x,y" or {x, y}.' };
 const r = (v: number) => Math.round(v * 1000) / 1000;
-const about = (u: Underlay) => ({ at: [r(u.at.x), r(u.at.y)], width: r(u.w * u.size), height: r(u.h * u.size), pixels: [u.w, u.h], mmPerPixel: u.size, fade: u.fade, hidden: !!u.hidden });
+const about = (u: Underlay) => ({ at: [r(u.at.x), r(u.at.y)], width: r(u.w * u.size), height: r(u.h * u.size), pixels: [u.w, u.h], mmPerPixel: u.size, ...(u.paper ? { printed: r(printedAt(u)!) } : {}), fade: u.fade, hidden: !!u.hidden });
 const put = (s: SessionLike, label: string, next: Underlay | undefined, image?: string) => {
   const { underlay, underlayImage } = s.doc;
   const swap = image !== undefined || !next;
@@ -20,12 +20,15 @@ const put = (s: SessionLike, label: string, next: Underlay | undefined, image?: 
 register({
   name: "underlay.set",
   summary:
-    "Put a picture behind the drawing to trace over, or change the one that is there. It is saved in the drawing and never plotted; export.svg and export.png show it with underlay: true. scale sets its true size from two points in it (model mm, as it lies now) and the real length between them.",
+    "Put a picture or a page of a PDF behind the drawing to trace over, or change the one that is there. It is saved in the drawing and never plotted; export.svg and export.png show it with underlay: true. scale sets its true size from two points in it (model mm, as it lies now) and the real length between them. A PDF page has its true size as soon as printed is right: check one known dimension.",
   mutates: true,
   args: {
     type: "object",
     properties: {
-      image: { type: "string", description: "PNG or JPEG as a data URL (data:image/png;base64,...). With the CLI: a file name." },
+      image: { type: "string", description: "PNG or JPEG as a data URL (data:image/png;base64,...). With the CLI: a file name, also of a PDF." },
+      page: { type: "integer", minimum: 1, description: "Which page of a PDF file. Needed when it has more than one." },
+      printed: { type: "number", exclusiveMinimum: 0, description: "The scale the PDF page was printed at: model mm per mm of paper (48 = 1/4\" = 1'-0\", 100 = 1:100). Default: the scale written on the page if there is just one, else the scale of the active layer." },
+      paper: { type: "number", exclusiveMinimum: 0, description: "Mm of paper per pixel. Filled in when image is a PDF file; leave it out otherwise." },
       at: { ...POINT, description: `Where its lower left corner goes. ${POINT.description}` },
       width: { description: "How wide it is on the drawing (a length)." },
       scale: { type: "object", properties: { from: POINT, to: POINT, length: { description: "The real length between them." } }, required: ["from", "to", "length"], additionalProperties: false },
@@ -35,18 +38,27 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
-    if (!Object.keys(a).length) throw new CommandError("bad_args", "Give image, at, width, scale, fade or hidden.");
-    if (a.width !== undefined && a.scale !== undefined) throw new CommandError("bad_args", "Give width or scale, not both.", { argument: "scale" });
+    if (!Object.keys(a).length) throw new CommandError("bad_args", "Give image, at, width, scale, printed, fade or hidden.");
+    if ([a.width, a.scale, a.printed].filter((v) => v !== undefined).length > 1) throw new CommandError("bad_args", "Give only one of width, scale and printed.", { argument: "scale" });
+    if (a.page !== undefined) throw new CommandError("bad_args", "page needs image to be a PDF file, given by name on the command line.", { argument: "page" });
+    if (a.paper !== undefined && a.image === undefined) throw new CommandError("bad_args", "paper goes with image.", { argument: "paper" });
     const units = s.doc.units;
     let u = s.doc.underlay;
     if (a.image !== undefined) {
       const size = imageSize(String(a.image));
       if (!size) throw new CommandError("bad_args", '"image" must be a PNG or JPEG picture of at most 15 MB, as a data URL.', { argument: "image" });
       // Another picture starts where the last one was, as wide as that; the first one is a page wide.
-      const wide = u ? u.w * u.size : 280 * (s.doc.layers.find((l) => l.id === s.doc.activeLayerId)?.scale || 1);
-      u = { at: u?.at ?? { x: 0, y: 0 }, size: wide / size.w, ...size, fade: u?.fade ?? 0.5 };
+      // A page of a PDF keeps the scale of the page before it, so that the sheets of one set lie on each other.
+      const drawn = s.doc.layers.find((l) => l.id === s.doc.activeLayerId)?.scale || 1;
+      const wide = u ? u.w * u.size : 280 * drawn;
+      const paper = a.paper as number | undefined;
+      u = { at: u?.at ?? { x: 0, y: 0 }, size: paper ? paper * ((u && printedAt(u)) ?? drawn) : wide / size.w, ...size, ...(paper ? { paper } : {}), fade: u?.fade ?? 0.5 };
     }
     if (!u) throw new CommandError("not_found", "There is no picture behind this drawing. Give image.", { argument: "image" });
+    if (a.printed !== undefined) {
+      if (!u.paper) throw new CommandError("bad_args", "Only a page of a PDF knows its size on paper. Give width or scale.", { argument: "printed" });
+      u = { ...u, size: u.paper * (a.printed as number) };
+    }
     if (a.width !== undefined) {
       const w = lengthArg(a.width, units, "width");
       if (!(w > 0)) throw new CommandError("bad_args", '"width" must be above zero.', { argument: "width" });
