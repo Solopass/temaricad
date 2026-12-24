@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type PageCanvas, type PdfPicture, pageAsPicture, pdfProblem } from "../io/pdfPage";
 
@@ -25,7 +25,8 @@ async function draw(path: string, page?: number): Promise<PdfPicture | { problem
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const { createCanvas } = await import("@napi-rs/canvas");
   const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
-  const folder = (name: string) => join(root, name) + sep;
+  // pdf.js wants a / at the end, on Windows too.
+  const folder = (name: string) => `${join(root, name)}/`;
   let pdf;
   try {
     pdf = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), cMapUrl: folder("cmaps"), cMapPacked: true, standardFontDataUrl: folder("standard_fonts"), wasmUrl: folder("wasm"), verbosity: 0 }).promise;
