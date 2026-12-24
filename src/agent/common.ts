@@ -108,7 +108,7 @@ export function findLayer(doc: CadDocument, ref: string): Layer | undefined {
 export function layoutArg(doc: CadDocument, ref: unknown): Layout {
   const all = doc.layouts ?? [];
   const l = all.find((x) => x.id === ref) ?? all.find((x) => x.name === ref);
-  return l ?? fail(`No layout ${JSON.stringify(ref)}. ${all.length ? `The layouts are: ${all.map((x) => x.name).join(", ")}.` : "There are no layouts; make one with add_layout."}`);
+  return l ?? fail(`${ref === undefined ? "Give 'layout', the name of a sheet" : `No layout ${JSON.stringify(ref)}`}. ${all.length ? `The layouts are: ${all.map((x) => x.name).join(", ")}.` : "There are no layouts; make one with add_layout."}`);
 }
 
 export function sheetInfo(doc: CadDocument, layout?: Layout) {

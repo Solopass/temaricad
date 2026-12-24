@@ -564,7 +564,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         text: { type: "string", minLength: 1 },
         at: { ...point, description: "Baseline anchor of the first line, paper mm from the lower left corner of the sheet." },
         height: { ...positive, description: "Letter height in paper mm." },
-        width: { ...positive, description: "Wrap width in paper mm." },
+        width: { type: "number", minimum: 0, description: "Wrap width in paper mm. 0: lines break only at \\n." },
         align: { type: "string", enum: ["left", "center", "right"] },
         rotation: { type: "number", description: "Degrees CCW." },
         layer: { type: "string", description: "Layer name or id." },
@@ -584,7 +584,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         text: { type: "string", minLength: 1 },
         at: point,
         height: { ...positive, description: "Letter height in paper mm." },
-        width: { ...positive, description: "Wrap width in paper mm." },
+        width: { type: "number", minimum: 0, description: "Wrap width in paper mm. 0: lines break only at \\n." },
         align: { type: "string", enum: ["left", "center", "right"] },
         rotation: { type: "number", description: "Degrees CCW." },
         layer: { type: "string", description: "Layer name or id." },
@@ -594,6 +594,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       },
       ["layout"],
     ),
+    destructive: true,
   },
   {
     name: "find_replace_text",
@@ -607,6 +608,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       },
       ["find"],
     ),
+    destructive: true,
   },
   {
     name: "edit_underlay",
@@ -631,6 +633,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       },
       [],
     ),
+    destructive: true,
   },
   {
     name: "add_table",

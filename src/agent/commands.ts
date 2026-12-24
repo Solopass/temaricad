@@ -18,11 +18,13 @@ import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { lookOfFinish } from "./finishColor";
 import { keepUnsaved } from "./fileTools";
 import { revisionRows } from "../state/revisions";
+import { type FindOptions, findText, finder, replaceWords } from "../state/findText";
+import { layoutPaper, onSheet } from "../state/sheetModel";
 import { isPartCallout } from "../state/viewNotes";
 import { layerName } from "../kernel/wallBuild";
 import { PAPER_SIZES } from "../io/plot";
-import type { CadDocument, PaperViewport } from "../kernel/types";
-import { bboxOf, nameTag, idsFor, ownObjects, ownProp, type AgentHost, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
+import type { CadDocument, Entity, PaperViewport } from "../kernel/types";
+import { bboxOf, nameTag, idsFor, ownObjects, ownProp, type AgentHost, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, styleArgs, scaleList, sheetInfo, viewportInfo } from "./common";
 import { AGENT_LABEL, DETAILS, PANELS, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
@@ -88,7 +90,7 @@ const TOOL_OF: Record<string, string> = {
   "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
   "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
 };
-export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+\.[a-z0-9]+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
+export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+(?:\.[a-z0-9]+)+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
 
 /** Run `fn`'s commands as one undo step called `label`. If it fails, nothing is done. */
 function oneStep<T>(label: string, fn: (run: RunCommand) => T): T {
@@ -131,6 +133,38 @@ function asOneStep<T>(a: Args, key: string, max: number, label: string, fn: (ite
       }
     }),
   );
+}
+
+/** The number of a revision, as the commands read it: a model also sends 1 for "1", or a space with it. */
+const revisionNo = (a: Args): Args => (typeof a.no === "string" || typeof a.no === "number" ? { ...a, no: String(a.no).trim() } : a);
+
+/** Marks of a revision that the user locked are not the agent's to change. A layer that is only hidden is where earlier clouds are kept. */
+function refuseLockedMarks(marks: Entity[]) {
+  const { layers } = store().doc;
+  const locked = marks.filter((e) => e.locked || layers.find((l) => l.id === e.layerId)?.locked);
+  if (locked.length) fail(`Marks of this revision are locked, so it can't be changed: ${locked.slice(0, 5).map((e) => e.id).join(", ")}. Only the user can unlock them.`);
+}
+
+/** Did the agent put this text on the sheet itself? */
+const ownNote = (sheet: string, id: string) => ownProp((p) => p.layouts?.find((l) => l.id === sheet)?.notes?.find((e) => e.id === id));
+
+/** Letters taller than this on paper are a size of the building or part, sent by mistake. */
+const MAX_LETTER = 100;
+/** Places and sizes on a sheet are paper mm. A model that sends those of the drawing gets the size of the sheet back. */
+function refuseOffPaper(a: Args, layout: ReturnType<typeof layoutArg>) {
+  if (typeof a.height === "number" && a.height > MAX_LETTER) fail(`'height' ${round(a.height)} is too tall: on a sheet it is in paper mm, usually 2.5 to 10.`);
+  if (a.at === undefined) return;
+  const at = pointArg(a, "at")!;
+  const { w, h } = layoutPaper(store().doc, layout);
+  if (at.x < 0 || at.y < 0 || at.x > w || at.y > h) fail(`'at' (${round(at.x)}, ${round(at.y)}) is not on the sheet, which is ${round(w)} x ${round(h)} mm. Give paper mm from its lower left corner, not a place in the drawing.`);
+}
+
+/** The arguments of the sheet text tools as the commands take them. */
+function sheetWords({ color, bold, rotation, ...rest }: Args): Args {
+  // The commands take any text as a color. An empty one takes the color off.
+  styleArgs({ color });
+  const style = { ...(color === undefined ? {} : { color: color || undefined }), ...(bold === undefined ? {} : { bold }) };
+  return { ...rest, ...(rotation === undefined ? {} : { rotationDeg: rotation }), ...(Object.keys(style).length ? { style } : {}) };
 }
 
 const TITLE_KEYS = ["title", "drawnBy", "date", "scale", "sheetNo"];
@@ -518,21 +552,24 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   add_revision(a) {
     onlyKeys(a, ["text", "no", "date"], "add_revision");
-    return oneStep("revision", (run) => run("revisions.add", a));
+    return oneStep("revision", (run) => run("revisions.add", revisionNo(a)));
   },
 
-  async edit_revision(a, host) {
+  async edit_revision(given, host) {
+    const a = revisionNo(given);
     onlyKeys(a, ["no", "to", "date", "text", "show", "remove"], "edit_revision");
     if (typeof a.no !== "string" || !a.no) return fail("'no' must be the number or letter of a revision");
+    const no = a.no;
+    if ([a.remove, a.to, a.show].some((v) => v !== undefined)) refuseLockedMarks(store().doc.entities.filter((e) => e.revision === no));
     if (a.remove === true) {
       if (Object.keys(a).length > 2) return fail("'remove' can't be used with other changes");
-      const no = a.no;
       const s = store();
       const row = revisionRows(s.doc).find((r) => r.no === no);
       const own = ownObjects();
       const marks = s.doc.entities.filter((e) => e.revision === no);
-      const mine = marks.every((e) => own.has(e.id)) && ownProp((p) => p.titleBlock?.revisions?.find((r) => r.no === no));
-      const kept = row && !mine ? await okToRemove(host, `remove revision ${no} ("${row.text}") with all its marks`) : {};
+      const mine = marks.every((e) => own.has(e.id)) && (!row || ownProp((p) => p.titleBlock?.revisions?.find((r) => r.no === no)));
+      // Marks can be left without a line in the list, and are the user's all the same.
+      const kept = (row || marks.length) && !mine ? await okToRemove(host, `remove revision ${no}${row ? ` ("${row.text}")` : ""} with all its marks`) : {};
       const r = oneStep("remove revision", (run) => run("revisions.remove", { no }));
       return { ...(r as object), ...kept };
     }
@@ -540,7 +577,8 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return oneStep("revision", (run) => run("revisions.edit", change));
   },
 
-  draw_revision(a) {
+  draw_revision(given) {
+    const a = revisionNo(given);
     onlyKeys(a, ["around", "box", "points", "at", "no", "arc"], "draw_revision");
     const rest = a.around !== undefined ? { ...a, around: [...new Set(idsArg({ ids: a.around }).flatMap(idsFor))] } : a;
     return oneStep("revision mark", (run) => run("draw.revision", rest));
@@ -548,44 +586,46 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   add_sheet_text(a) {
     onlyKeys(a, ["layout", "text", "at", "height", "width", "align", "rotation", "layer", "color", "bold"], "add_sheet_text");
-    const { color, bold, ...rest } = a;
-    const style = color !== undefined || bold !== undefined ? { style: { ...(color !== undefined ? { color } : {}), ...(bold !== undefined ? { bold } : {}) } } : {};
-    return oneStep("sheet text", (run) => run("sheet.text", { ...rest, ...style }));
+    const sheet = layoutArg(store().doc, a.layout);
+    refuseOffPaper(a, sheet);
+    return oneStep("sheet text", (run) => run("sheet.text", sheetWords({ ...a, layout: sheet.id })));
   },
 
   async edit_sheet_text(a, host) {
     onlyKeys(a, ["layout", "id", "text", "at", "height", "width", "align", "rotation", "layer", "color", "bold", "remove"], "edit_sheet_text");
-    if (typeof a.layout !== "string" || !a.layout) return fail("'layout' must be the name or id of a layout");
+    const sheet = layoutArg(store().doc, a.layout);
     if (a.id === undefined) {
       if (Object.keys(a).length > 1) return fail("Give 'id' to edit or remove a sheet text, or only 'layout' to list them.");
-      const r = execute(agentSession, "sheet.texts", { layout: a.layout });
+      const r = execute(agentSession, "sheet.texts", { layout: sheet.id });
       if (!r.ok) return fail(toolWords(r.error.message));
       return r.data;
     }
     if (a.remove === true) {
       if (Object.keys(a).length > 3) return fail("'remove' can't be used with other changes");
-      const { layout: on, id } = a;
-      const sheet = store().doc.layouts?.find((l) => l.id === on || l.name === on);
-      const note = sheet?.notes?.find((e) => e.id === id);
-      const mine = ownProp((p) => p.layouts?.find((l) => l.id === sheet?.id)?.notes?.find((e) => e.id === id));
+      const { id } = a;
+      // Also words that came with another program's sheet.
+      const note = onSheet(sheet).find((e) => e.id === id);
+      const mine = ownNote(sheet.id, String(id));
       const words = note?.kind === "text" ? note.text.replace(/\s+/g, " ").trim().slice(0, 60) : "";
-      const kept = note && !mine ? await okToRemove(host, `delete the text "${words}" from sheet "${sheet!.name}"`) : {};
-      const r = oneStep("delete sheet text", (run) => run("sheet.text.delete", { layout: on, id }));
+      const kept = note && !mine ? await okToRemove(host, `delete the text "${words}" from sheet "${sheet.name}"`) : {};
+      const r = oneStep("delete sheet text", (run) => run("sheet.text.delete", { layout: sheet.id, id }));
       return { ...(r as object), ...kept };
     }
-    const { color, bold, remove: _r, ...rest } = a;
-    const style = color !== undefined || bold !== undefined ? { style: { ...(color !== undefined ? { color } : {}), ...(bold !== undefined ? { bold } : {}) } } : {};
-    return oneStep("sheet text", (run) => run("sheet.text.edit", { ...rest, ...style }));
+    refuseOffPaper(a, sheet);
+    const { remove: _r, ...change } = a;
+    return oneStep("sheet text", (run) => run("sheet.text.edit", sheetWords({ ...change, layout: sheet.id })));
   },
 
-  find_replace_text(a) {
+  async find_replace_text(a, host) {
     onlyKeys(a, ["find", "replace", "matchCase", "wholeWords"], "find_replace_text");
     if (a.replace === undefined) {
       const r = execute(agentSession, "text.find", a);
       if (!r.ok) return fail(toolWords(r.error.message));
       return r.data;
     }
-    return oneStep("replace text", (run) => run("text.replace", a));
+    const gone = emptied(a);
+    const kept = gone.length ? await okToRemove(host, `take out ${gone.length === 1 ? "a text" : `${gone.length} texts`} it didn't write ("${gone[0].slice(0, 60)}"${gone.length > 1 ? ", ..." : ""}), because nothing is left of ${gone.length === 1 ? "it" : "them"}`) : {};
+    return { ...(oneStep("replace text", (run) => run("text.replace", a)) as object), ...kept };
   },
 
   async edit_underlay(a, host) {
@@ -603,7 +643,11 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       return { ...(r as object), ...kept };
     }
     const { remove: _r, ...change } = a;
-    return oneStep("underlay", (run) => run("underlay.set", change));
+    return oneStep("underlay", (run) => {
+      const r = run("underlay.set", change) as { width: number; height: number };
+      if (Math.max(r.width, r.height) > MAX_PICTURE) fail(`The picture would be ${round(r.width / 1e6)} km wide. Sizes are mm of the drawing: check 'width' or 'scale'.`);
+      return r;
+    });
   },
 
   add_table(a) {
@@ -767,6 +811,27 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)), ...(cut.length ? { warnings: cut } : {}) };
   },
 };
+
+/** 10 km, mm. */
+const MAX_PICTURE = 1e7;
+
+/** Texts the agent didn't write that a replacement would leave without any words, which removes them. */
+function emptied(a: Args): string[] {
+  const { doc } = store();
+  if (typeof a.find !== "string" || typeof a.replace !== "string" || a.replace.trim()) return [];
+  const by = a.replace;
+  const o: FindOptions = { matchCase: a.matchCase === true, wholeWords: a.wholeWords === true };
+  const re = finder(a.find, o);
+  if (!re) return [];
+  const own = ownObjects();
+  const texts = new Set(doc.entities.flatMap((e) => (e.kind === "text" && !e.room && !e.table ? [e.id] : [])));
+  return findText(doc, a.find, o).flatMap((h) => {
+    if (h.locked || !h.entity || replaceWords(h.text, re, by).trim()) return [];
+    const note = h.sheet && onSheet(doc.layouts!.find((l) => l.id === h.sheet)!).some((e) => e.id === h.entity);
+    if (note ? ownNote(h.sheet!, h.entity) : !texts.has(h.entity) || own.has(h.entity)) return [];
+    return [h.text.replace(/\s+/g, " ").trim()];
+  });
+}
 
 /** Grain without a material has nothing to run in: leave it out rather than refuse the whole view. */
 const plainSolids = (raw: unknown) => (Array.isArray(raw) ? raw.map((x) => { if (!x || typeof x !== "object" || !("grain" in x) || "material" in x) return x; const { grain: _g, ...rest } = x as Args; return rest; }) : raw);

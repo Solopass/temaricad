@@ -61,6 +61,11 @@ function sharedArea(a: Vec2[], b: Vec2[]): number {
   return out.length >= 3 ? Math.abs(ringArea(out)) : 0;
 }
 
+/** Words whose boxes only touch, such as lines set close together, can still be read. */
+export function wordsOverlap(a: Vec2[], b: Vec2[]): boolean {
+  return meets(boxOfPoints(a), boxOfPoints(b)) && sharedArea(a, b) >= Math.min(Math.abs(ringArea(a)), Math.abs(ringArea(b))) * 0.05;
+}
+
 export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: string } {
   const { doc, index } = s;
   const ctx = index.ctx;
@@ -102,7 +107,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   const wordsAt = locate(words.map((w) => ({ w, box: w.tbox })));
   words.forEach((a, i) => {
     for (const { w: b } of wordsAt(a.tbox)) {
-      if (place.get(b)! <= i || !meets(a.tbox, b.tbox) || sharedArea(a.corners, b.corners) < Math.min(a.area, b.area) * 0.05) continue;
+      if (place.get(b)! <= i || !wordsOverlap(a.corners, b.corners)) continue;
       out.push({ type: "text-overlap", ids: [a.e.id, b.e.id], message: `${wordName(a)} and ${wordName(b)} overlap. Move one of them.` });
     }
   });

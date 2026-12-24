@@ -110,8 +110,10 @@ register({
     editableEntities(s, t.members.map((e) => e.id));
     const old = t.spec.rows;
     const row = (n: unknown, arg: string) => (old[n as number] ? (n as number) : (() => { throw new CommandError("not_found", `${arg}: no row ${String(n)}. It has rows 0 to ${old.length - 1}.`, { argument: arg }); })());
+    // Checked before the row is filled up to there.
+    const column = (n: number, arg: string) => (n >= 0 && n < MAX_COLUMNS ? n : (() => { throw new CommandError("bad_args", `${arg}: no column ${n}. Columns count from 0, and a table has at most ${MAX_COLUMNS}.`, { argument: arg }); })());
     const kept: (unknown[] | null)[] = old.map((r) => [...r]);
-    for (const [i, c] of ((set ?? []) as { row: number; column: number; text: unknown }[]).entries()) kept[row(c.row, `set[${i}]`)]![c.column] = cell(c.text);
+    for (const [i, c] of ((set ?? []) as { row: number; column: number; text: unknown }[]).entries()) kept[row(c.row, `set[${i}]`)]![column(c.column, `set[${i}]`)] = cell(c.text);
     const added = ((add ?? []) as { cells: unknown[]; before?: number }[]).map((r, i) => ({ at: r.before === undefined ? old.length : row(r.before, `add[${i}].before`), cells: r.cells.map(cell) }));
     for (const [i, n] of ((remove ?? []) as unknown[]).entries()) kept[row(n, `remove[${i}]`)] = null;
     const rows = [...kept, null].flatMap((r, i) => [...added.filter((x) => x.at === i).map((x) => x.cells), ...(r ? [Array.from(r, (c) => c ?? "")] : [])]);

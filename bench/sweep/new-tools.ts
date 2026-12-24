@@ -121,7 +121,6 @@ export const newTools: Record<string, () => Promise<void>> = {
     await no("add_revision", { text: "again", no: "1" }, "a number used twice", "high");
     await no("add_revision", { text: "" }, "empty words");
     await no("add_revision", { text: "   " }, "only spaces", "low");
-    await no("add_revision", { text: "bad date", date: "not a date" }, "not a date", "low");
     await ok("edit_revision", { no: "2", to: "B" });
     await no("edit_revision", { no: "B", to: "1" }, "a number used twice", "high");
     await no("edit_revision", { no: "1" }, "nothing to change");

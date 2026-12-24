@@ -29,7 +29,7 @@ const builders: Record<string, () => Promise<void>> = {
   "plate with notes and a sheet": async () => {
     await must("add_shapes", { shapes: [{ kind: "rect", name: "plate", from: { x: 0, y: 0 }, to: { x: 200, y: 100 } }, { kind: "circle", name: "hole", center: { x: 50, y: 50 }, r: 10 }, { kind: "line", name: "edge", a: { x: 0, y: 130 }, b: { x: 200, y: 130 } }, { kind: "text", name: "note", text: "PLATE A - 6 mm steel", position: { x: 0, y: 150 }, size: 5 }] });
     await must("add_layout", { name: "S1" });
-    await must("add_sheet_text", { layout: "S1", text: "GENERAL NOTES\n1. All steel.", at: { x: 15, y: 250 } });
+    await must("add_sheet_text", { layout: "S1", text: "GENERAL NOTES\n1. All steel.", at: { x: 15, y: 190 } });
     await must("add_revision", { text: "First issue" });
   },
   "rooms": async () => {

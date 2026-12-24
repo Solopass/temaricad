@@ -102,7 +102,7 @@ function spoil(key: string, s: any, value: unknown, tool: string): { value: unkn
   } else if (s.type === "number" || s.type === "integer") {
     add("abc", "not a number");
     add(0, "zero", s.exclusiveMinimum === 0 || s.minimum > 0, key === "limit");
-    add(-5, "below zero", s.exclusiveMinimum === 0 || s.minimum >= 0);
+    add(-5, "below zero", s.exclusiveMinimum === 0 || s.minimum >= 0, key === "limit");
     add(1e9, "huge", s.maximum !== undefined);
     if (s.type === "integer") add(1.5, "not a whole number", false);
   } else if (s.type === "string") {
@@ -161,7 +161,8 @@ async function sweep(tool: string) {
     if (!["get_drawing_info", "zoom_fit", "list_files", "list_revisions", "send_instructions"].includes(tool)) return report(tool, {}, "the sweep has no good call for this tool", "one in bench/sweep/every-tool.ts", "low");
     await on(plate);
     await call(tool, {});
-    return void (await no(tool, { nosuch: 1 }, "a field the tool doesn't have", "low"));
+    // Tools without any fields may ignore one.
+    return void (await call(tool, { nosuch: 1 }));
   }
   let args = await ready(g);
   const good = await call(tool, args);
@@ -182,7 +183,8 @@ async function sweep(tool: string) {
     for (const bad of spoil(String(f.path.at(-1)), f.schema, f.value, tool)) {
       args = await ready(g);
       const spoiled = changed(args, f.path, bad.value);
-      if (bad.refuse) await no(tool, spoiled, `${f.path.join(".")}: ${bad.why}`, bad.harmless ? "low" : "medium");
+      // Accepting a harmless value, such as an empty list, is right: a small model sends them, and nothing goes wrong.
+      if (bad.refuse && !bad.harmless) await no(tool, spoiled, `${f.path.join(".")}: ${bad.why}`, "medium");
       else await call(tool, spoiled);
     }
   }

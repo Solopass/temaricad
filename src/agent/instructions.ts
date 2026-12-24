@@ -47,6 +47,23 @@ function taskDomains(task: string) {
 }
 
 /**
+ * Words that are too general to narrow a task to one kind of drawing, but that need its tools once it is narrowed by
+ * another word: "a room with chairs", "trim the wall at the door", "a cloud around the window".
+ */
+function alsoNeeds(task: string) {
+  const text = task.toLowerCase();
+  return {
+    // The wall of a panel task is what the panels go on, drawn by draw_panels itself.
+    building: (!taskDomains(task).wantPanels && /\bwalls?\b/.test(text)) || /\b(doors|windows|kitchens|bedrooms|bathrooms|halls|houses?|homes?|apartments?|offices?|garages?|closets?|hallways?|corridors?|toilets?)\b/.test(text),
+    panels: /\b(claddings|soffits|gables|fascias|joints|flat\s+patterns|composites|phenolics|facades?|façades?|rainscreens?|cutting\s+files?|fastening|fasteners|rivets?|wall\s+sections?)\b/.test(text),
+    solids: /\b(shelves|bookshel(f|ves)|boxes|cylinders|cutaways|studs|girts|chairs|tables|desks|cabinets|brackets|beds?|sofas?|couch(es)?|benches|bench|stools?|3-d)\b/.test(text),
+    part: /\b(offset|fillet\w*|chamfer\w*|bevel\w*|round(ed)?|trim\w*|extend\w*|split\w*|merge\w*|union|subtract\w*|intersect\w*|cut|cuts|cutting|holes?|notch\w*)\b/.test(text),
+    sheet: /\b(sheets|layouts|viewports|title\s*blocks|pdfs|paper|pages?|plot\w*|revis\w+|clouds?|notes?)\b/.test(text),
+    files: /\b(save\w*|files?|dxf|svg|png|excel|find|replace|rename|exports|exported|prints|printed)\b/.test(text),
+  };
+}
+
+/**
  * Pick only the domain rule lines relevant to `task` so planning prompts stay
  * focused and short. Searches only the task text (never the open drawing description),
  * and falls back to the full WRITING_RULES unless building, panels or 3D is requested.
@@ -54,24 +71,28 @@ function taskDomains(task: string) {
 export function writingRulesFor(task: string, _drawing = ""): string {
   const { wantBuilding, wantPanels, wantSolids, wantSheet } = taskDomains(task);
   if (!wantBuilding && !wantPanels && !wantSolids) return WRITING_RULES;
+  const also = alsoNeeds(task);
   return WRITING_RULES.split("\n")
     .filter((line) => {
-      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms")) return wantBuilding;
-      if (line.startsWith("- draw_panels")) return wantPanels;
-      if (line.startsWith("- draw_solids") || line.startsWith("- draw_wall_view")) return wantSolids;
-      if (line.startsWith("- set_sheet")) return wantSheet;
+      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms")) return wantBuilding || also.building;
+      if (line.startsWith("- draw_panels")) return wantPanels || also.panels;
+      if (line.startsWith("- draw_solids") || line.startsWith("- draw_wall_view")) return wantSolids || also.solids;
+      if (line.startsWith("- set_sheet")) return wantSheet || also.sheet || also.files;
       return true;
     })
     .join("\n");
 }
 
+type OpenDrawing = Pick<CadDocument, "entities" | "layouts" | "titleBlock">;
+
 /** What the drawing already holds. A task that changes it seldom names it: "move the window" may mean one in a panel layout. */
-function drawingDomains(doc?: Pick<CadDocument, "entities">) {
+function drawingDomains(doc?: OpenDrawing) {
   const has = (test: (e: Entity) => boolean) => !!doc?.entities.some((e) => !e.bufferOf && test(e));
   return {
     hasBuilding: has((e) => e.kind === "wall" || (e.kind === "text" && !!e.room)),
     hasPanels: has((e) => e.kind === "polyline" && !!(e.panels || e.panelDetails || e.panelFlats)),
     hasSolids: has((e) => e.kind === "polyline" && !!e.view3d),
+    hasSheet: !!doc?.layouts?.length || !!doc?.titleBlock?.revisions?.length,
   };
 }
 
@@ -80,15 +101,18 @@ function drawingDomains(doc?: Pick<CadDocument, "entities">) {
  * keep all tool groups enabled (when no specific domain matches). What is in the open
  * drawing always keeps the tools that change it.
  */
-export function toolGroupsFor(task: string, doc?: Pick<CadDocument, "entities">): string | undefined {
+export function toolGroupsFor(task: string, doc?: OpenDrawing): string | undefined {
   const { wantBuilding, wantPanels, wantSolids, wantSheet } = taskDomains(task);
   if (!wantBuilding && !wantPanels && !wantSolids) return undefined;
-  const { hasBuilding, hasPanels, hasSolids } = drawingDomains(doc);
+  const { hasBuilding, hasPanels, hasSolids, hasSheet } = drawingDomains(doc);
+  const also = alsoNeeds(task);
   const groups: string[] = [];
-  if (wantBuilding || hasBuilding) groups.push("building");
-  if (wantPanels || hasPanels) groups.push("panels");
-  if (wantSolids || hasSolids) groups.push("solids", "part");
-  if (wantSheet) groups.push("sheet");
+  if (wantBuilding || also.building || hasBuilding) groups.push("building");
+  if (wantPanels || also.panels || hasPanels) groups.push("panels");
+  const solids = wantSolids || also.solids || hasSolids;
+  if (solids) groups.push("solids");
+  if (solids || also.part) groups.push("part");
+  if (wantSheet || also.sheet || hasSheet) groups.push("sheet");
   return groups.join(",");
 }
 

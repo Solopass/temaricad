@@ -1,6 +1,7 @@
 // What the Agent Bridge asks before it removes something, names that stay, and overlaps told once.
 import { beforeEach, describe, expect, test } from "bun:test";
 import { runAgentTool } from "../src/agent/tools";
+import { AGENT_TOOLS } from "../src/agent/toolDefs";
 import { execute } from "../src/api/commands";
 import { storeSession } from "../src/state/storeSession";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
@@ -140,4 +141,92 @@ test("view_drawing of a sheet tells when words typed on it hit the drawing or th
   expect((await go("view_drawing", { layout: "S1" })).spatial.sheetOverlaps.join()).toContain("title block");
   sheet([line]);
   expect((await go("view_drawing", { layout: "S1" })).spatial?.sheetOverlaps?.join() ?? "").not.toContain("title block");
+});
+
+describe("removals that slipped past the question", () => {
+  test("a revision number with a space, as a number, and marks that lost their line in the list", async () => {
+    yes = false;
+    user("revisions.add", { no: "1", text: "WINDOW MOVED" });
+    user("draw.revision", { box: [[0, 0], [900, 900]] });
+    for (const no of [" 1 ", 1]) await expect(go("edit_revision", { no, remove: true })).rejects.toThrow(/did not allow/);
+    const { titleBlock: _t, ...doc } = st().doc;
+    st().load(doc);
+    await expect(go("edit_revision", { no: "1", remove: true })).rejects.toThrow(/did not allow/);
+    expect(st().doc.entities).toHaveLength(3);
+  });
+
+  test("locked marks stay", async () => {
+    await go("add_revision", { text: "A" });
+    await go("draw_revision", { box: [{ x: 0, y: 0 }, { x: 900, y: 900 }] });
+    const { doc } = st();
+    st().load({ ...doc, entities: doc.entities.map((e) => ({ ...e, locked: true })) });
+    for (const change of [{ remove: true }, { to: "B" }, { show: "none" }]) await expect(go("edit_revision", { no: "1", ...change }, { unattended: true })).rejects.toThrow(/locked/);
+    await go("edit_revision", { no: "1", text: "OTHER" });
+  });
+
+  test("words that came with another program's sheet", async () => {
+    await go("add_layout", { name: "S1" });
+    const { doc } = st();
+    const l = doc.layouts![0];
+    const words = { id: "dxf1", layerId: doc.layers[0].id, kind: "text" as const, position: { x: 40, y: 40 }, text: "THEIR NOTE", height: 3, rotation: 0, align: "left" as const };
+    st().load({ ...doc, layouts: [{ ...l, entities: [words] }] });
+    yes = false;
+    await expect(go("edit_sheet_text", { layout: "S1", id: "dxf1", remove: true })).rejects.toThrow(/did not allow/);
+    expect(asked[0]).toContain("THEIR NOTE");
+  });
+
+  test("replacing all the words of a text with nothing", async () => {
+    await go("add_shapes", { shapes: [{ kind: "text", position: { x: 0, y: 0 }, text: "MINE", height: 100 }] });
+    user("draw.text", { text: "KEEP ME", at: [0, 500] });
+    yes = false;
+    await go("find_replace_text", { find: "MINE", replace: "" });
+    await go("find_replace_text", { find: "KEEP", replace: "HOLD" });
+    expect(asked).toHaveLength(0);
+    await expect(go("find_replace_text", { find: "hold me", replace: " " })).rejects.toThrow(/did not allow/);
+    expect(asked[0]).toContain("HOLD ME");
+    expect(st().doc.entities).toHaveLength(1);
+    const r = await go("find_replace_text", { find: "hold me", replace: "" }, { unattended: true });
+    expect(atob(r.__keep.base64)).toContain("HOLD ME");
+    expect(st().doc.entities).toHaveLength(0);
+  });
+
+  test("tools that may ask wait for the answer", () => {
+    for (const n of ["edit_revision", "edit_sheet_text", "edit_underlay", "find_replace_text"]) expect(AGENT_TOOLS.find((t) => t.name === n)?.destructive).toBe(true);
+  });
+});
+
+describe("odd calls", () => {
+  test("text on a sheet turns, and places of the drawing are refused", async () => {
+    await go("add_layout", { name: "S1" });
+    const { id } = await go("add_sheet_text", { layout: "S1", text: "UP", at: { x: 20, y: 40 }, rotation: 90 });
+    const note = () => st().doc.layouts![0].notes!.find((e) => e.id === id)!;
+    expect(note().rotation).toBeCloseTo(Math.PI / 2);
+    await expect(go("edit_sheet_text", { layout: "S1", id, color: "reddish" })).rejects.toThrow(/#rrggbb/);
+    await go("edit_sheet_text", { layout: "S1", id, color: "#ff0000" });
+    expect(note().style?.color).toBe("#ff0000");
+    await go("edit_sheet_text", { layout: "S1", id, color: "" });
+    expect(note().style?.color).toBeUndefined();
+    await go("edit_sheet_text", { layout: "S1", id, rotation: 0 });
+    expect(note().rotation).toBe(0);
+    await expect(go("add_sheet_text", { layout: "S1", text: "x", at: { x: 5000, y: 40 } })).rejects.toThrow(/not on the sheet, which is/);
+    await expect(go("edit_sheet_text", { layout: "S1", id, height: 250 })).rejects.toThrow(/paper mm/);
+    await expect(go("edit_viewports", { viewports: [] })).rejects.toThrow(/Give 'layout'/);
+  });
+
+  test("a far too large column, cloud or picture is refused at once", async () => {
+    await go("add_table", { name: "tab", at: { x: 0, y: 0 }, rows: [["A", "B"]] });
+    await expect(go("edit_table", { name: "tab", set: [{ row: 0, column: 1e9, text: "9" }] })).rejects.toThrow(/at most 40/);
+    await expect(go("edit_table", { name: "tab", set: [{ row: 0, column: -1, text: "9" }] })).rejects.toThrow(/no column -1/);
+    await expect(go("add_revision", { text: "  " })).rejects.toThrow(/what changed/);
+    await go("add_revision", { text: "A" });
+    await expect(go("draw_revision", { box: [{ x: -1e9, y: -1e9 }, { x: 1e9, y: 1e9 }] })).rejects.toThrow(/far too large/);
+  });
+});
+
+test("callouts whose arrows pass other words are not overlaps", async () => {
+  await go("draw_panels", { name: "north", width: 6000, height: 3000, panelWidth: 1200, panelHeight: 1500, system: "phenolic" });
+  await go("draw_panel_details", { panels: "north" });
+  const { spatial } = await go("view_drawing");
+  expect(spatial?.textOverlaps).toBeUndefined();
+  expect(spatial?.labels).toBeUndefined();
 });
