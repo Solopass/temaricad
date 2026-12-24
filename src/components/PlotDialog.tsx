@@ -7,7 +7,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { activeLayout } from "../state/layouts";
 import { exportPdfFile, exportSvgFile, plotExtent, plotLayout } from "../state/fileCommands";
 import { normalizeSheet, ownPage } from "../state/sheetModel";
-import { sheetList } from "../state/titleBlock";
+import { plottedScale, sheetList } from "../state/titleBlock";
 import { MAX_SHEETS } from "../io/pdfPlotter";
 import { PagePreview } from "./PagePreview";
 import { TitleFields } from "./TitleBlockDialog";
@@ -78,12 +78,14 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
     }
   }, [o.paper, o.landscape, o.scale, o.fit, layoutName, docVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const at = layoutName || info.error ? undefined : { scale: info.scale, fit: o.fit };
+
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/10 pt-20" onPointerDown={onClose}>
       <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Plot" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex w-[680px] gap-3 p-3">
           <div className="w-[320px] shrink-0">
-            <PagePreview height={280} plotOnly />
+            <PagePreview height={280} plotOnly at={at} />
           </div>
           <div className="flex w-[280px] shrink-0 flex-col gap-2">
           <b>Plot</b>
@@ -145,7 +147,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
               ? "1 sheet"
               : info.error
                 ? info.error
-                : `${info.pages} sheet${info.pages === 1 ? "" : "s"}${o.fit ? ` at 1:${+info.scale.toFixed(2)}` : ""}${info.pages > 1 ? " (tiled, with sheet labels)" : ""}`}
+                : `${info.pages} sheet${info.pages === 1 ? "" : "s"}${o.fit ? ` at 1:${+info.scale.toFixed(2)}. The title block will say: ${plottedScale(useDocumentStore.getState().doc, at)}` : ""}${info.pages > 1 ? " (tiled, with sheet labels)" : ""}`}
           </p>
           <div className="mt-2 flex justify-end gap-3">
             <button className="mac-btn" onClick={onClose}>
@@ -158,7 +160,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
                 flushTitle.current?.();
                 onClose();
                 try {
-                  await exportSvgFile({ scale: o.fit ? info.scale : o.scale, monochrome: o.monochrome, penByColor: o.penByColor });
+                  await exportSvgFile({ scale: o.fit ? info.scale : o.scale, fit: o.fit, monochrome: o.monochrome, penByColor: o.penByColor });
                 } catch (e) {
                   await showMessage(`The SVG could not be saved: ${(e as Error).message}`);
                 }

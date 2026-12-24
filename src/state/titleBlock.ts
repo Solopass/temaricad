@@ -6,7 +6,7 @@ import { isImperial, sizeText } from "../kernel/panels";
 import { textWidth, wrapText } from "../kernel/textMetrics";
 import { STRIP_TEXTS } from "../kernel/titleBlock";
 import { activeScale, layoutPaper, normalizeSheet, paperMm, setOnSheet } from "./sheetModel";
-import { scaleLabel } from "./scales";
+import { PRINT_SCALES, scaleLabel } from "./scales";
 import { useDocumentStore } from "./useDocumentStore";
 
 export interface TitleMark {
@@ -47,6 +47,30 @@ export const scaleWords = (doc: CadDocument, k: number) => {
   if (isImperial(doc.units) && Math.abs(inch * 32 - Math.round(inch * 32)) < 1e-6) return `${sizeText(inch * 25.4, doc.units)} = 1'-0"`;
   return `1:${+k.toFixed(4)}`;
 };
+
+/** How the model is plotted: model mm per paper mm, and whether that came from fitting it to the paper. */
+export interface PlottedAt {
+  scale: number;
+  fit?: boolean;
+}
+
+/** Words that name a scale (1:50, 1/4" = 1'-0", full size), and not "As noted" or "NTS". */
+const NAMES_SCALE = /\d[^\d:=]*[:=]|\d\s*\/\s*\d|\d\s+to\s+\d|\b(full|half)\b/i;
+
+/**
+ * The scale in the title block of a plot of the model. At the drawing's own scale it is what was typed, if anything.
+ * At another one a typed scale would be wrong, so it gives way to the real one. A drawing fitted to the paper is
+ * "Not to scale", as on professional sheets, unless it happens to land on a scale that a ruler has.
+ */
+export function plottedScale(doc: CadDocument, at: PlottedAt = { scale: activeScale(doc) }): string {
+  const typed = titleBlockOf(doc).scale;
+  const own = activeScale(doc);
+  const near = (k: number) => Math.abs(k - at.scale) < 1e-3 * at.scale;
+  if (typed && (near(own) || !NAMES_SCALE.test(typed))) return typed;
+  if (!at.fit) return scaleWords(doc, at.scale);
+  const known = [own, ...PRINT_SCALES.map(([, k]) => k)].find(near);
+  return known ? scaleWords(doc, known) : "Not to scale";
+}
 
 /**
  * The number of a sheet. The one filled in is that of the first sheet, and the next ones count on from it: 1, 2, 3 or
@@ -91,11 +115,11 @@ export function sheetRoom(doc: CadDocument, paper: { w: number; h: number }): { 
 
 /**
  * The block's lines and words, independent of where on the page it sits. `layout` is the sheet it is drawn on, if any.
- * `corner`: the small block, for a drawing without a page around it.
+ * `corner`: the small block, for a drawing without a page around it. `at`: how the model is plotted, when not as it stands on its page.
  */
-export function titleBlockLocal(doc: CadDocument, layout?: Layout | null, corner = false): TitleMark {
+export function titleBlockLocal(doc: CadDocument, layout?: Layout | null, corner = false, at?: PlottedAt): TitleMark {
   const tb = titleBlockOf(doc);
-  const scale = tb.scale || (layout && layoutScale(doc, layout)) || scaleWords(doc, activeScale(doc));
+  const scale = (layout && (tb.scale || layoutScale(doc, layout))) || plottedScale(doc, at);
   const paper = layout ? layoutPaper(doc, layout) : paperMm(normalizeSheet(doc.sheet));
   if (!corner && stripOn(doc, paper)) return strip(doc, tb, layout, scale, paper);
   const { w, h } = CORNER;

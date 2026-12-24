@@ -18,7 +18,7 @@ import { type PictureEntity, pictureBox, pictureRings } from "../kernel/picture"
 import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { effectiveDash, effectivePen } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
-import { layoutTitle, titleBlockLocal } from "../state/titleBlock";
+import { type PlottedAt, layoutTitle, titleBlockLocal } from "../state/titleBlock";
 import { activeScale, layoutPaper, paperLayers, sheetPages } from "../state/sheetModel";
 
 export const DASH_PATTERNS: Record<string, number[]> = {
@@ -692,8 +692,8 @@ export function drawUnderlay(ctx: CanvasRenderingContext2D, cam: Camera, doc: Ca
   ctx.restore();
 }
 
-export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, layout?: Layout) {
-  const local = layout ? layoutTitle(doc, layout) : titleBlockLocal(doc);
+export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: CadDocument, layout?: Layout, at?: PlottedAt) {
+  const local = layout ? layoutTitle(doc, layout) : titleBlockLocal(doc, null, false, at);
   if (!local) return;
   const paperSpace = !!layout;
   const k = paperSpace ? 1 : activeScale(doc);
