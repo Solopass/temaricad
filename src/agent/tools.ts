@@ -41,6 +41,8 @@ import {
 import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS } from "./commands";
 import { FILE_HANDLERS, toBase64 } from "./fileTools";
+import { lengthsInMm } from "./lengths";
+import { madeSets, setsAmong } from "./madeSets";
 
 export { AgentToolError, type AgentHost } from "./common";
 
@@ -56,6 +58,7 @@ const handlers: Record<string, Handler> = {
     const byKind: Record<string, number> = {};
     for (const e of doc.entities) if (!e.bufferOf) byKind[e.kind] = (byKind[e.kind] ?? 0) + 1;
     const box = bboxOf(doc.entities.filter((e) => e.kind !== "guide"));
+    const sets = madeSets(doc);
     return {
       units: "mm (display units: " + doc.units + ")",
       layers: doc.layers.map((l) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, ...(l.frozen ? { frozen: true } : {}), scale: `1:${+l.scale.toFixed(4)}` })),
@@ -63,6 +66,7 @@ const handlers: Record<string, Handler> = {
       defaultTextHeightMm: round(defaultTextPaperMm() * layerScaleOf(doc, doc.activeLayerId)),
       entityCount: doc.entities.length,
       byKind,
+      ...(sets.length ? { sets: sets.slice(0, 40), ...(sets.length > 40 ? { moreSets: sets.length - 40 } : {}), setsNote: "To change one of these, call its changeWith tool with its name. With only the name that tool returns all its settings. Don't change or draw its shapes one by one." } : {}),
       sheet: sheetInfo(doc),
       titleBlock: titleBlockOf(doc),
       layouts: (doc.layouts ?? []).map((l) => ({ id: l.id, name: l.name, viewports: l.viewports.map((v) => viewportInfo(doc, v)) })),
@@ -92,7 +96,9 @@ const handlers: Record<string, Handler> = {
         return !!eb && eb.minX <= q.maxX && eb.maxX >= q.minX && eb.minY <= q.maxY && eb.maxY >= q.minY;
       });
     }
-    return { total: ents.length, entities: ents.slice(0, limit).map((e) => summarize(e, doc)) };
+    const shown = ents.slice(0, limit);
+    const sets = setsAmong(doc, shown).slice(0, 20);
+    return { total: ents.length, ...(sets.length ? { sets, setsNote: "Shapes with one of these names belong together: change them with its changeWith tool, not one by one." } : {}), entities: shown.map((e) => summarize(e, doc)) };
   },
 
   add_shapes(a) {
@@ -233,7 +239,7 @@ const KNOWN = new Set([...AGENT_TOOLS.map((t) => t.name), "_mark_done"]);
 export async function runAgentTool(name: string, args: unknown, host: AgentHost): Promise<unknown> {
   if (!KNOWN.has(name) || !handlers[name]) fail(`Unknown tool '${name}'`);
   if (host.readOnly && !READ_ONLY_TOOLS.has(name)) fail("Nothing may be drawn or changed now. Only write the instructions, as your answer.");
-  const a = args === undefined || args === null ? {} : obj(args, "arguments");
+  const a = lengthsInMm(name, args === undefined || args === null ? {} : obj(args, "arguments"));
   // A viewport or file is not an object of the drawing, so its id is left alone.
   return handlers[name](name === "edit_viewports" ? a : (withIds(a) as Args), host);
 }

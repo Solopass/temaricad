@@ -15,7 +15,7 @@ import { type Placement, place, viewOf } from "./solidViews";
 
 type PartCallout = TextEntity & { callout: { points: Vec2[]; on: PartAnchor } };
 type ViewDim = DimensionEntity & { solid: SolidDim };
-const isPartCallout = (e: Entity): e is PartCallout => e.kind === "text" && !!e.callout?.on;
+export const isPartCallout = (e: Entity): e is PartCallout => e.kind === "text" && !!e.callout?.on;
 const isViewDim = (e: Entity): e is ViewDim => e.kind === "dimension" && !!e.solid;
 /** Follows a 3D view by itself. */
 export const isViewNote = (e: Entity): boolean => isPartCallout(e) || isViewDim(e);

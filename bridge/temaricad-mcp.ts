@@ -24,7 +24,7 @@ const server = new Server(
   {
     capabilities: { tools: {} },
     instructions:
-      "Tools act on the drawing open in the user's TemariCAD window. All lengths are millimetres, y grows up, angles in degrees CCW. " +
+      "Tools act on the drawing open in the user's TemariCAD window. Numbers are millimetres; sizes in feet or inches go in as text with the unit, such as \"30 ft\" or \"5/8 in\". y grows up, angles in degrees CCW. " +
       "Call get_drawing_info first, or new_drawing for a new one (type part or building, units as the user wrote them). Every layer shares the drawing's scale. " +
       "Use few, big calls: give many shapes, walls, symbols or dimensions at once, with colours and fills set as you draw. " +
       "Give things a name as you draw them and use the name instead of an id. Let the app do the arithmetic: arrange lines things up and spaces them evenly, copy_entities with mirrorX makes the other half of something symmetrical, path draws curved outlines, and draw_solids makes a 3D-looking view of furniture or parts from real sizes. " +
