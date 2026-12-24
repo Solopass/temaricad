@@ -96,6 +96,8 @@ Every file starts with a comment that says what it is for. The main parts of the
   on the changed objects to the same patch.
 - **One command registry** (`src/api/`) serves the in-app command line, `tcad`, live mode and `tcad mcp`. The Agent Bridge
   has its own, smaller set of tools for local models; many of them run registry commands through `src/agent/commands.ts`.
+  A local model can write only fields that the tool's schema names, so every object there lists all of them (a test checks it).
+  Sizes may be text with a unit; `src/agent/lengths.ts` turns them into mm and refuses walls that must be inches sent as mm.
 - **Drawn from a recipe.** 3D views, 3D walls, tables, panel layouts, their details, flat patterns, sections and fastening
   layouts are plain shapes in one group. One shape carries the settings (`view3d`, `table`, `panels`, ...), so the group can be
   opened and drawn again in place. The views of a panel layout name its group and follow it. A group that was changed

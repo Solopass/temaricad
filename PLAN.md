@@ -25,7 +25,9 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 - **No professional has reviewed the wall panel drawings.** They follow published guides and sample sets, but an engineer and the
   panel shop must check every job. The cutting files have not been opened in a cutting shop's software.
 - **DXF files were never opened in AutoCAD itself.** They are checked with ezdxf, and one was looked at in Autodesk's online viewer.
-- The local agent has not been tested on 3D walls and panel layouts from plain requests.
+- The local agent drew 3D walls and panel layouts from plain requests in one night of tests; about half passed. What went
+  wrong was changed afterwards (sizes in feet and inches, changing a wall's layers, finding what is in the drawing), but the
+  tests have not been run again since.
 - The macOS app has only been built by the workflow. Without the owner's Apple Developer secrets (listed at the top of
   `release-macos.yml`) it is unsigned.
 

@@ -12,6 +12,8 @@ import { useToolStore } from "../state/useToolStore";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { titleBlockOf } from "../state/titleBlock";
 import { viewOf } from "../state/solidViews";
+import { isPartCallout } from "../state/viewNotes";
+import { layerName } from "../kernel/wallBuild";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
 import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
@@ -246,12 +248,20 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   draw_wall_view(a) {
     onlyKeys(a, ["at", "name", "from", "layers", "width", "height", "view", "scale", "notes"], "draw_wall_view");
     const { at: _a, name: _n, scale: _s, view: _v, ...wall } = a;
-    return drawnView("draw.wall3d", "3D wall", a, wall);
+    const told = drawnView("draw.wall3d", "3D wall", a, { ...wall, ...(Array.isArray(a.layers) ? { layers: namedLayers(a.layers, []) } : {}) });
+    return { ...told, ...(a.notes === true ? { labels: labelsOf(told.name) } : {}) };
   },
 
   edit_wall_view(a) {
     onlyKeys(a, ["name", "change", "remove", "add", "width", "height", "view"], "edit_wall_view");
-    return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
+    if (!Array.isArray(a.add)) return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
+    const id = viewId(a.name);
+    const info = execute(agentSession, "wall3d.info", { id });
+    if (!info.ok) return fail(info.error.message);
+    const { group, layers } = info.data as { group: string; layers: { name?: string }[] };
+    const labelled = store().doc.entities.some((e) => isPartCallout(e) && e.callout.on.view === group);
+    // The new layers get a label too when the others have one.
+    return editedView({ ...a, add: namedLayers(a.add, layers) }, "wall3d", (d) => d, labelled ? (run) => run("wall3d.notes", { id: group }) : undefined);
   },
 
   draw_panels(a) {
@@ -455,6 +465,25 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   },
 };
 
+/** Callouts name only layers that have a name, so give every new one a name. */
+function namedLayers(raw: unknown[], old: { name?: string }[]): unknown[] {
+  const taken = new Set([...old, ...raw].flatMap((l) => (l && typeof l === "object" && "name" in l && typeof l.name === "string" ? [l.name] : [])));
+  return raw.map((l) => {
+    if (!l || typeof l !== "object" || Array.isArray(l) || (l as Args).name !== undefined) return l;
+    const name = layerName(l, taken);
+    taken.add(name);
+    return { ...l, name };
+  });
+}
+
+/** What the callouts on a 3D view say. */
+function labelsOf(name: string): string[] {
+  const { doc } = store();
+  const hits = new Set(idsFor(name));
+  const groups = new Set(doc.entities.filter((e) => hits.has(e.id)).map((e) => e.groups?.at(-1)));
+  return doc.entities.flatMap((e) => (isPartCallout(e) && groups.has(e.callout.on.view) ? [e.text] : []));
+}
+
 /** Draws a view and names all of it. */
 function drawnView(command: string, label: string, a: Args, what: Record<string, unknown>) {
   const { doc } = store();
@@ -530,11 +559,15 @@ function viewId(name: unknown): string {
 }
 
 /** Changes a view that goes by a name; with only the name, tells what it is made from. */
-function editedView(a: Args, commands: "solids" | "wall3d", tell: (info: Record<string, unknown>) => Record<string, unknown>) {
+function editedView(a: Args, commands: "solids" | "wall3d", tell: (info: Record<string, unknown>) => Record<string, unknown>, after?: (run: RunCommand) => unknown) {
   const id = viewId(a.name);
   const { name: _n, ...change } = a;
   if (Object.keys(change).length) {
-    const r = oneStep("3D view", (run) => run(`${commands}.edit`, { id, ...change })) as { created: string[]; bbox: number[]; solids: number; wall?: object };
+    const r = oneStep("3D view", (run) => {
+      const done = run(`${commands}.edit`, { id, ...change });
+      after?.(run);
+      return done;
+    }) as { created: string[]; bbox: number[]; solids: number; wall?: object };
     const [minX, minY, maxX, maxY] = r.bbox.map(round);
     return { name: a.name, ...(r.wall ? { wall: r.wall } : { solids: r.solids }), shapes: r.created.length, bbox: { minX, minY, maxX, maxY } };
   }

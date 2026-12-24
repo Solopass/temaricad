@@ -107,7 +107,7 @@ describe("add_shapes", () => {
   test("bad arguments are refused with a readable error and change nothing", async () => {
     await expect(run("add_shapes", { shapes: [{ kind: "circle", center: { x: 0, y: 0 }, r: -1 }] })).rejects.toThrow(/shapes\[0\] \(circle\): 'r' must be greater than 0/);
     await expect(run("add_shapes", { shapes: [{ kind: "blob" }] })).rejects.toThrow(AgentToolError);
-    await expect(run("add_shapes", { shapes: [{ kind: "line", a: { x: 0, y: 0 }, b: { x: "1", y: 0 } }] })).rejects.toThrow(/finite number/);
+    await expect(run("add_shapes", { shapes: [{ kind: "line", a: { x: 0, y: 0 }, b: { x: "wide", y: 0 } }] })).rejects.toThrow(/not a size/);
     await expect(run("add_shapes", { shapes: [{ kind: "circle", center: { x: 0, y: 0 }, r: 1, radius: 2 }] })).rejects.toThrow(/unknown field 'radius'/);
     await expect(run("add_shapes", { shapes: [] })).rejects.toThrow(/1 to 100/);
     expect(store().doc.entities.length).toBe(0);

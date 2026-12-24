@@ -96,7 +96,7 @@ bun run tcad panels.cut wall.tcad --id north --out panels.zip
 
 ## Agent panel (desktop app)
 
-**Window > Agent** runs an AI agent program of your choice and shows its thinking and steps while it draws. TemariCad does not include one: you name it in `~/.temaricad/agent.json`. It uses a separate, smaller MCP server, the Agent Bridge (`bun bridge/temaricad-mcp.ts`), whose tools take batches, work in millimetres, answer with warnings in words, and ask before anything destructive. See "Agent Bridge" in the in-app guide.
+**Window > Agent** runs an AI agent program of your choice and shows its thinking and steps while it draws. TemariCad does not include one: you name it in `~/.temaricad/agent.json`. It uses a separate, smaller MCP server, the Agent Bridge (`bun bridge/temaricad-mcp.ts`), whose tools take batches, take sizes in millimetres or as text (`30 ft`, `5/8 in`), answer with warnings in words, and ask before anything destructive. See "Agent Bridge" in the in-app guide.
 
 There are two ways for an AI to draw:
 

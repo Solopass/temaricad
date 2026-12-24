@@ -80,6 +80,24 @@ const CHOICES: Partial<Record<Field, readonly string[]>> = { runs: ["up", "acros
 const PANEL = 24 * IN;
 export const MAX_WALL_LAYERS = 30;
 
+const BAR_NAMES: Record<BarShape, string> = { c: "studs", z: "z-girts", hat: "hat channels", angle: "angles", channel: "channels", tube: "tubes", flat: "straps" };
+/** What to call a layer that came without a name, so that a callout can name it. `taken` are the names already in the wall. */
+export function layerName(raw: { kind?: unknown; shape?: unknown; runs?: unknown; material?: unknown }, taken: ReadonlySet<string>): string {
+  const sheet = raw.material === "rockwool" ? "insulation" : raw.material === "sheathing" || raw.material === "membrane" ? raw.material : "sheet";
+  const plain: Partial<Record<string, string>> = {
+    sheet,
+    panels: "panels",
+    ribs: "ribbed panel",
+    bars: raw.runs === "across" && (raw.shape === undefined || raw.shape === "c") ? "girts" : BAR_NAMES[(raw.shape as BarShape) ?? "c"],
+    clips: "clips",
+    gap: "air gap",
+  };
+  const name = plain[String(raw.kind)] ?? "layer";
+  let n = 1;
+  while (taken.has(n === 1 ? name : `${name} ${n}`)) n++;
+  return n === 1 ? name : `${name} ${n}`;
+}
+
 /** Check one layer and turn its lengths into mm. Throws with what is wrong. */
 export function readPart(raw: unknown, length: ReadLength = plainLength, layer: (ref: unknown) => string = String): WallPart {
   if (!isObj(raw)) return fail("must be an object.");
