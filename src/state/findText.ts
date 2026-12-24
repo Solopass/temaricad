@@ -118,7 +118,7 @@ export function placesOf(doc: CadDocument): Place[] {
           return { ...now, room, text: roomLabel(room, room.area, doc.units) };
         }),
       });
-    } else if (e.text) out.push({ text: e.text, where: e.callout ? "a callout" : "the drawing", entity: e.id, locked: group && drawn.has(group) ? DRAWN : locked, put: set(e, words) });
+    } else if (e.text) out.push({ text: e.text, where: e.callout ? "a callout" : "the drawing", entity: e.id, locked: e.revision || (group && drawn.has(group)) ? DRAWN : locked, put: set(e, words) });
   }
 
   for (const l of doc.layouts ?? []) {

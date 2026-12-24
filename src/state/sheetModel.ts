@@ -2,6 +2,7 @@
 // normalised while the store is still loading.
 import type { BBox, CadDocument, Entity, Id, Layer, Layout, PolylineEntity, Sheet } from "../kernel/types";
 import { DEFAULT_SHEET } from "../kernel/types";
+import type { Vec2 } from "../kernel/vec";
 import { PAPER_SIZES } from "../io/plot";
 
 function clampCount(n: unknown): number {
@@ -49,6 +50,12 @@ export function besidePage(doc: CadDocument): (e: Entity) => boolean {
     const set = setOnSheet(doc, l);
     const group = set?.groups?.at(-1);
     if (group && !set!.points.some((q) => q.x > page.minX && q.x < page.maxX && q.y > page.minY && q.y < page.maxY)) groups.add(group);
+  }
+  // The revision marks on them stand there with them.
+  if (groups.size && doc.entities.some((e) => e.revision !== undefined)) {
+    const frames = doc.entities.filter((e): e is PolylineEntity => e.kind === "polyline" && !!(e.panelDetails || e.panelFlats || e.panelView) && groups.has(e.groups?.at(-1) ?? "")).map((e) => e.points);
+    const within = (p: Vec2) => frames.some((f) => p.x >= Math.min(...f.map((q) => q.x)) && p.x <= Math.max(...f.map((q) => q.x)) && p.y >= Math.min(...f.map((q) => q.y)) && p.y <= Math.max(...f.map((q) => q.y)));
+    for (const e of doc.entities) if (e.revision !== undefined && e.groups?.length && (e.kind === "polyline" || e.kind === "polygon") && e.points.some(within)) groups.add(e.groups.at(-1)!);
   }
   const beside = (e: Entity) => groups.has(e.groups?.at(-1) ?? "");
   // A drawing of nothing else plots them after all.

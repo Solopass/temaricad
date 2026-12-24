@@ -1,8 +1,9 @@
 // Right-click canvas context menu (shown when no multi-point command is finishing).
 import { openPanelDetails } from "../state/panelDetails";
 import { drawFlatPatterns } from "../state/flatCommands";
-import { exportPanelList } from "../state/fileCommands";
+import { exportCuttingFiles, exportPanelList } from "../state/fileCommands";
 import { openPanels } from "../state/panels";
+import { cloudSelection } from "../state/revisionCommands";
 import { openTable } from "../state/tables";
 import { openSolidView } from "../state/solidViewEdit";
 import { useEffect, useState } from "react";
@@ -74,10 +75,11 @@ export function ContextMenu() {
             ] as (MenuItem | "-")[]
           : []),
         ...(sel.some((e) => e.kind === "polyline" && e.view3d) ? [{ label: sel.some((e) => e.kind === "polyline" && e.view3d?.wall) ? "Change 3D Wall…" : "Change 3D View…", run: openSolidView }] : []),
-        ...(sel.some((e) => e.kind === "polyline" && e.panels) ? [{ label: "Change Panel Layout…", run: openPanels }, { label: "Panel Details…", run: openPanelDetails }, { label: "Panel Flat Patterns", run: drawFlatPatterns }, { label: "Export Panel List (Excel)…", run: () => void exportPanelList() }] : []),
+        ...(sel.some((e) => e.kind === "polyline" && e.panels) ? [{ label: "Change Panel Layout…", run: openPanels }, { label: "Panel Details…", run: openPanelDetails }, { label: "Panel Flat Patterns", run: drawFlatPatterns }, { label: "Export Panel List (Excel)…", run: () => void exportPanelList() }, { label: "Export Cutting Files (DXF)…", run: () => void exportCuttingFiles() }] : []),
         ...(sel.some((e) => e.kind === "polyline" && e.panelDetails) ? [{ label: "Change Panel Details…", run: openPanelDetails }] : []),
         ...(sel.some((e) => e.kind === "text" && e.table) ? [{ label: "Change Table…", run: openTable }] : []),
         ...(sel.some((e) => e.groups?.length) ? [{ label: "Ungroup", run: ungroupSelection }] : []),
+        ...(sel.some((e) => e.revision === undefined) ? [{ label: "Revision Cloud Around This", run: cloudSelection }] : []),
         { label: "Bring to Front", run: () => reorder("front") },
         { label: "Send to Back", run: () => reorder("back") },
         { label: "Flip Horizontal", run: () => flipSelection("horizontal", center()) },

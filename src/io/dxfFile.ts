@@ -1,4 +1,4 @@
-// The parts of an AutoCAD 2004 file that hold no drawing of their own but that other programs look for:
+// The parts of an AutoCAD 2000 or 2004 file that hold no drawing of their own but that other programs look for:
 // handles, owners, subclass markers, the fixed tables, and the paper-space sheets with their LAYOUT objects.
 // `dxfCodec.ts` writes plain records; `structureDxf` turns them into a complete file.
 import { type TextLook, fontFile } from "../kernel/fonts";
@@ -273,7 +273,9 @@ export function structureDxf(lines: string[], o: DxfStructureOptions): string[] 
   p(0, "ENDSEC");
 
   p(0, "SECTION", 2, "CLASSES");
-  for (const [type, cls] of [["ACDBDICTIONARYWDFLT", "AcDbDictionaryWithDefault"], ["ACDBPLACEHOLDER", "AcDbPlaceHolder"], ["LAYOUT", "AcDbLayout"]]) p(0, "CLASS", 1, type, 2, cls, 3, "ObjectDBX Classes", 90, 0, 91, 1, 280, 0, 281, 0);
+  // The count of objects came with 2004.
+  const old = header.some(([, v]) => v === "AC1015");
+  for (const [type, cls] of [["ACDBDICTIONARYWDFLT", "AcDbDictionaryWithDefault"], ["ACDBPLACEHOLDER", "AcDbPlaceHolder"], ["LAYOUT", "AcDbLayout"]]) p(0, "CLASS", 1, type, 2, cls, 3, "ObjectDBX Classes", 90, 0, ...(old ? [] : [91, 1]), 280, 0, 281, 0);
   if ([model, ...blocks.map((b) => b.body), ...sheets.map((s) => recordsOf(s.body))].some((recs) => recs.some((r) => r.type === "IMAGE"))) for (const c of IMAGE_CLASSES) p(0, "CLASS", ...c.flat());
   p(0, "ENDSEC");
 

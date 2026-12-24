@@ -67,6 +67,11 @@ interface EntityBase {
   /** Free-form semantic labels ("exterior-wall", "bedroom"); the agent CLI filters `list` by them. */
   tags?: string[];
   /**
+   * On the shapes of a revision mark: which revision of the title block's list they belong to. The cloud is a
+   * polyline, the triangle a polygon with a text in it, all in one group. They are notes: they never bound a room.
+   */
+  revision?: string;
+  /**
    * Set on the temporary copies shown while a symbol is edited in place.
    * `bufferOf` is the symbol definition; `bufferInst` is the instance they stand in for.
    * Stripped on save.

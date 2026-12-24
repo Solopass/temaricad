@@ -360,7 +360,7 @@ register({
     if (a.scale !== undefined && !(typeof a.scale === "number" && Number.isFinite(a.scale) && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
     const layers = new Map(s.doc.layers.map((l) => [l.id, l]));
     const editing = new Set(s.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-    const visible = s.doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
+    const visible = s.doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && e.revision === undefined && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
     const rings = findEnclosedRegionWithHoles(pointArg(a.at, s.doc.units, "at"), visible, s.index.ctx);
     if (!rings) throw new CommandError("no_result", "That point is not inside a closed region. Close the gaps in the boundary or pick another point.", { argument: "at" });
     const [outer, ...holes] = rings;

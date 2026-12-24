@@ -9,7 +9,7 @@ import { Dialog, type DialogField } from "./Dialog";
 import { PlotDialog } from "./PlotDialog";
 import { FIND_PICTURES, findPictures } from "../state/pictureLoad";
 import { drawFlatPatterns, drawPanelView } from "../state/flatCommands";
-import { exportDxfFile, exportPanelList, exportPngFile, importDxfIntoDrawing, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
+import { exportCuttingFiles, exportDxfFile, exportPanelList, exportPngFile, importDxfIntoDrawing, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
 import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
 import { explodeSelection, makeSymbol } from "../state/symbols";
@@ -26,6 +26,7 @@ import { describeSelection } from "../state/inspect";
 import { openPicture } from "../state/picture";
 import { openPanelDetails } from "../state/panelDetails";
 import { openPanels } from "../state/panels";
+import { openRevisions } from "../state/revisions";
 import { openTable } from "../state/tables";
 import { openSolidView, openWallView, selectedView } from "../state/solidViewEdit";
 import { SheetDialog } from "./SheetDialog";
@@ -201,6 +202,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         { label: FIND_PICTURES, run: () => void findPictures() },
         { label: "Export DXF…", shortcut: sc("file.dxf"), run: () => void exportDxfFile() },
         { label: "Export Panel List (Excel)…", run: () => void exportPanelList() },
+        { label: "Export Cutting Files (DXF)…", run: () => void exportCuttingFiles() },
         { label: "Export PNG…", shortcut: sc("file.png"), run: () => void exportPngFile() },
         { label: "Plot (PDF / SVG)…", shortcut: sc("file.plot"), run: () => setPlotOpen(true) },
       ],
@@ -274,7 +276,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         ...(ds.doc.views ?? []).map((v) => ({ label: `Delete View: ${v.name}`, run: () => ds.deleteView(v.id) })),
         "-",
         { label: "Show Grid", shortcut: sc("view.grid"), checked: settings.gridVisible, run: () => setSetting("gridVisible", !settings.gridVisible) },
-        { label: "Picture Behind Drawing…", run: openPicture },
+        { label: "Picture or PDF Behind Drawing…", run: openPicture },
         { label: "Show Line Weights", shortcut: sc("view.weights"), checked: settings.showWeights, run: () => setSetting("showWeights", !settings.showWeights) },
       ],
     },
@@ -413,6 +415,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
       items: [
         { label: "Rulers & Drawing Size…", shortcut: sc("layout.sheet"), run: () => setSheetOpen(true) },
         { label: "Title Block…", shortcut: sc("layout.title"), run: () => setTitleOpen(true) },
+        { label: "Revisions…", run: openRevisions },
         { label: "Dimension Settings…", run: () => setDimStyleOpen(true) },
         { label: "New Layout", run: () => useLayoutStore.getState().setActive(addLayout().id) },
         { label: "Insert Sheet Index", disabled: !ds.doc.layouts?.length, run: insertSheetIndex },
