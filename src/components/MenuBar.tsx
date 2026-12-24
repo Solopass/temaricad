@@ -10,6 +10,7 @@ import { PlotDialog } from "./PlotDialog";
 import { FIND_PICTURES, findPictures } from "../state/pictureLoad";
 import { drawFlatPatterns, drawPanelView } from "../state/flatCommands";
 import { exportCuttingFiles, exportDxfFile, exportPanelList, exportPngFile, importDxfIntoDrawing, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
+import { asksWhere, setAsksWhere } from "../state/askWhere";
 import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
 import { explodeSelection, makeSymbol } from "../state/symbols";
@@ -193,17 +194,18 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         { label: "New", shortcut: sc("file.new"), run: newDrawing },
         { label: "New from Template…", shortcut: sc("file.template"), run: () => setTemplateOpen(true) },
         { label: "Open…", shortcut: sc("file.open"), run: () => void openDrawing() },
-        ...(recent.length ? (["-", ...recent.map((r) => ({ label: `Recent: ${r.name}`, run: () => reopenRecent(r.name, r.text) }))] as (Item | "-")[]) : []),
+        ...(recent.length ? (["-", ...recent.map((r) => ({ label: `Recent: ${r.name}`, run: () => reopenRecent(r.name, r.text, r.path) }))] as (Item | "-")[]) : []),
         "-",
         { label: "Save", shortcut: sc("file.save"), run: () => void saveDrawing() },
         { label: "Save As…", shortcut: sc("file.saveAs"), run: () => void saveDrawingAs() },
+        { label: "Ask Where to Save Each Time", checked: asksWhere(), run: () => setAsksWhere(!asksWhere()) },
         "-",
         { label: "Import DXF into Drawing…", run: () => void importDxfIntoDrawing() },
         { label: FIND_PICTURES, run: () => void findPictures() },
-        { label: "Export DXF…", shortcut: sc("file.dxf"), run: () => void exportDxfFile() },
-        { label: "Export Panel List (Excel)…", run: () => void exportPanelList() },
-        { label: "Export Cutting Files (DXF)…", run: () => void exportCuttingFiles() },
-        { label: "Export PNG…", shortcut: sc("file.png"), run: () => void exportPngFile() },
+        { label: "Export DXF", shortcut: sc("file.dxf"), run: () => void exportDxfFile() },
+        { label: "Export Panel List (Excel)", run: () => void exportPanelList() },
+        { label: "Export Cutting Files (DXF)", run: () => void exportCuttingFiles() },
+        { label: "Export PNG", shortcut: sc("file.png"), run: () => void exportPngFile() },
         { label: "Plot (PDF / SVG)…", shortcut: sc("file.plot"), run: () => setPlotOpen(true) },
       ],
     },

@@ -11,7 +11,7 @@ import { exportSvg } from "../io/svgExporter";
 import { PAPER_SIZES } from "../io/plot";
 import { clearRecovery } from "../io/recovery";
 import { pdfBytes } from "../io/pdfWriter";
-import { displayList, forgetFileHandle, previewPdf } from "../state/fileCommands";
+import { displayList, forgetFileHandle, previewPdf, rememberPlace } from "../state/fileCommands";
 import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocumentStore";
 import type { Patch } from "../state/ops";
 import { type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, drawingWarnings, store, viewportInfo } from "./common";
@@ -149,7 +149,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   },
 
   async open_drawing(a, host) {
-    onlyKeys(a, ["path", "_file", "_stamp"], "open_drawing");
+    onlyKeys(a, ["path", "_file", "_full", "_stamp"], "open_drawing");
     const path = pathArg(a, [FILE_EXT, "dxf"]);
     const f = obj(a._file, "file (the bridge didn't send it)");
     if (typeof f.base64 !== "string") fail("The bridge sent no file data");
@@ -172,6 +172,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     }
     store().load(r.doc, { name, path: null });
     forgetFileHandle();
+    if (typeof a._full === "string") rememberPlace(a._full);
     current = { path: norm(path), stamp: String(a._stamp ?? ""), loads: store().loadSeq };
     return { opened: name, entities: r.doc.entities.length, warnings: r.warnings.slice(0, 20) };
   },
@@ -196,10 +197,11 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     else if (p.own) made.set(p.path, stamp);
     if (p.loads !== store().loadSeq) return { ok: true }; // another drawing was opened meanwhile
     if (p.what === "save") {
-      // Saved over the file the user opened: File > Save keeps going there. Anywhere else, it asks.
       const filePath = p.wasOpen ? store().filePath : null;
       useDocumentStore.setState({ fileName: baseName(String(a.name ?? p.path)), filePath, savedTop: p.top });
       forgetFileHandle();
+      // File > Save goes on in the same file.
+      if (!filePath && typeof a.full === "string") rememberPlace(a.full);
       current = { path: p.path, stamp, loads: p.loads };
       // Like File > Save: the autosaved copy is only needed for what is not on disk yet.
       if (!store().isDirty()) void clearRecovery();

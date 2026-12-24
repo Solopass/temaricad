@@ -2,7 +2,7 @@
 // protection, and the File shortcuts (Ctrl/⌘ N, O, S, Shift+S, P).
 import { useEffect, useRef } from "react";
 import { useDocumentStore } from "../state/useDocumentStore";
-import { forgetFileHandle } from "../state/fileCommands";
+import { drawingPlace, forgetFileHandle, rememberPlace } from "../state/fileCommands";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { clearRecovery, readRecovery, writeRecovery } from "../io/recovery";
 import { postNotice } from "../state/notices";
@@ -53,6 +53,7 @@ export function useAppLifecycle() {
             if (replace) {
               forgetFileHandle();
               useDocumentStore.getState().load(doc, { name: r.fileName, dirty: true });
+              if (r.filePath) rememberPlace(r.filePath);
               // Keep the recovery copy until this drawing is saved.
               return;
             }
@@ -79,7 +80,7 @@ export function useAppLifecycle() {
       const s = useDocumentStore.getState();
       const version = s.version;
       if (!s.isDirty() || version === last) return;
-      void writeRecovery({ savedAt: new Date().toISOString(), fileName: s.fileName, text: serializeDocument(s.doc) }).then((ok) => {
+      void writeRecovery({ savedAt: new Date().toISOString(), fileName: s.fileName, filePath: drawingPlace(), text: serializeDocument(s.doc) }).then((ok) => {
         if (ok) {
           warned = false;
           last = version;

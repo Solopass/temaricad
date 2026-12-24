@@ -9,6 +9,8 @@ export interface RecentFile {
   name: string;
   savedAt: string;
   text: string;
+  /** Desktop: where the file is. */
+  path?: string | null;
 }
 
 export interface RecentStorage {

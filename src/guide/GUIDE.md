@@ -152,6 +152,8 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 
 ### Native `.tcad` Files & Auto-Recovery
 - `File ▸ New` (`Ctrl+N`), `Open` (`Ctrl+O`), `Save` (`Ctrl+S`), `Save As` (`Ctrl+Shift+S`).
+- **Desktop app: no file window when saving.** The first **Save** of a new drawing puts it in **Documents\TemariCAD**, named after the title in its title block, or `Untitled`. After that, Save goes to the same file, also when an agent saved it. Exports (DXF, PDF, SVG, PNG, Excel list, cutting files) go beside the drawing. A file that is already there is never replaced: the new one becomes `Plan (2).pdf`. A note on the drawing says where each file went. Use **Save As** to choose the place yourself, or turn on `File ▸ Ask Where to Save Each Time`.
+- **In a browser**: exports go to your downloads. The first Save of a drawing asks for a file, because a browser only lets a page save again to a file you picked.
 - **Desktop app**: a `.tcad` file linked to TemariCad opens with a double-click, in the window that is already open if there is one. Unsaved changes are only discarded if you say so, and nothing is replaced while an agent is drawing.
 - Unsaved changes show a `•` in the title bar and trigger an automatic crash-recovery backup every 30 seconds.
 

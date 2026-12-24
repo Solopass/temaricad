@@ -16,6 +16,7 @@ const { Session } = await import("../src/api/session");
 let saved: { name: string; data: Uint8Array } | null = null;
 beforeEach(() => {
   saved = null;
+  localStorage.setItem("temaricad.askWhere", "1");
   (window as any).showSaveFilePicker = async (o: any) => ({
     name: o.suggestedName,
     createWritable: async () => ({ write: async (b: Blob) => void (saved = { name: o.suggestedName, data: new Uint8Array(await b.arrayBuffer()) }), close: async () => {} }),

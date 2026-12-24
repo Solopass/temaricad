@@ -78,8 +78,8 @@ describe("PlotDialog", () => {
       ops: [{ op: "add", index: 0, entity: { id: "l", layerId: useDocumentStore.getState().doc.activeLayerId, kind: "line", a: { x: 0, y: 0 }, b: { x: 1e7, y: 1e7 } } as never }],
     });
     await render(createElement(PlotDialog, { onClose() {} }));
-    expect(btn("Save PDF…").disabled).toBe(true);
-    expect(btn("Save SVG…").disabled).toBe(true);
+    expect(btn("Save PDF").disabled).toBe(true);
+    expect(btn("Save SVG").disabled).toBe(true);
     await render(null);
   });
   test("Cancel discards an uncommitted title edit", async () => {

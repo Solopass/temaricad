@@ -55,8 +55,8 @@ describe("dialogs are modals", () => {
 
 describe("PlotDialog title flush", () => {
   for (const [button, ext] of [
-    ["Save SVG…", "svg"],
-    ["Save PDF…", "pdf"],
+    ["Save SVG", "svg"],
+    ["Save PDF", "pdf"],
   ] as const) {
     test(`${button} exports an unblurred title edit`, async () => {
       const doc = newDocument();
@@ -65,6 +65,8 @@ describe("PlotDialog title flush", () => {
       // Another test file may leave a fake Tauri bridge on the window; this one wants the browser save path.
       delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
       const saved: { name: string; text: string }[] = [];
+      // The picker, so that the test can read what is written.
+      localStorage.setItem("temaricad.askWhere", "1");
       (window as unknown as Record<string, unknown>).showSaveFilePicker = async (o: { suggestedName: string }) => ({
         name: o.suggestedName,
         createWritable: async () => ({
