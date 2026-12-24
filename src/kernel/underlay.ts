@@ -10,6 +10,8 @@ export interface Underlay {
   /** Pixels. */
   w: number;
   h: number;
+  /** Mm of paper per pixel, when it is a page of a PDF. */
+  paper?: number;
   /** How much of it is faded away: 0 as it is, 1 gone. */
   fade: number;
   hidden?: true;
@@ -29,8 +31,11 @@ export function readUnderlay(raw: unknown): Underlay | null {
   const u = raw as Partial<Underlay> | null;
   if (!u || typeof u !== "object" || !Number.isFinite(u.at?.x) || !Number.isFinite(u.at?.y) || !pos(u.size) || !pos(u.w) || !pos(u.h)) return null;
   const fade = typeof u.fade === "number" && u.fade >= 0 ? Math.min(MAX_FADE, u.fade) : 0;
-  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(u.hidden ? { hidden: true } : {}) };
+  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(u.hidden ? { hidden: true } : {}) };
 }
+
+/** The scale a PDF page was printed at: model mm per mm of paper. */
+export const printedAt = (u: Underlay): number | undefined => u.paper && u.size / u.paper;
 
 /** Width and height in pixels, from the first bytes of a PNG or JPEG. Null for anything else. */
 export function imageSize(url: string): { w: number; h: number } | null {
