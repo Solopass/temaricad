@@ -542,10 +542,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "draw_revision",
-    description: "Mark what a revision changed with a revision cloud and numbered triangle. Give around (ids or names), box (two opposite corners), points (outline corners), or at alone (triangle without a cloud). Uses the latest revision unless no is given.",
+    description: "Mark what a revision changed with a revision cloud and numbered triangle. Give around (names or ids of what changed; a door or window of a panel layout goes by its own name, such as W1), box (two opposite corners), points (outline corners), or at alone (triangle without a cloud). Uses the latest revision unless no is given.",
     inputSchema: obj(
       {
-        around: ids,
+        around: { type: "array", minItems: 1, items: { type: "string" }, description: 'Ids or names, such as ["W1"]. When two walls have a W1: "north/W1", with the name of the panel layout.' },
         box: { type: "array", minItems: 2, maxItems: 2, items: point, description: "Two opposite corners of the cloud." },
         points: { type: "array", minItems: 3, items: point, description: "Outline corners around the change." },
         at: { ...point, description: "Center of the triangle. Leave out to place it beside the cloud." },
@@ -835,7 +835,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "add_layout",
     description:
-      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50: leave it out and the tool picks one that fills the sheet; one that leaves the whole drawing small is replaced. show: names of what the sheet is for, such as a panel layout: it is then shown whole, at the largest usual scale that fits. Or center: the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the largest viewport's scale unless set_sheet gives titleBlock.scale.",
+      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50: leave it out and the tool picks one that fills the sheet; one that leaves the whole drawing small or cuts it off is replaced. show: names of what the sheet is for, such as a panel layout: it is then shown whole, at the largest usual scale that fits. Or center: the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the largest viewport's scale unless set_sheet gives titleBlock.scale.",
     inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, show: { type: "array", minItems: 1, items: { type: "string" }, description: "Names or ids." }, scale: positive, center: point }, []),
   },
   {
