@@ -1786,6 +1786,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     }
   }
 
+  // Every DXF has at least one section. Anything else would read as an empty drawing, and replace the one that is open.
+  if (!sections.size) throw new DxfFormatError("This is not a DXF file, or it is damaged: it has no DXF sections. A DWG has to be converted to DXF first.");
+
   // Units.
   const header = sections.get("HEADER")?.ps ?? [];
   const hv = (name: string) => {

@@ -111,7 +111,7 @@ register({
     const old = t.spec.rows;
     const row = (n: unknown, arg: string) => (old[n as number] ? (n as number) : (() => { throw new CommandError("not_found", `${arg}: no row ${String(n)}. It has rows 0 to ${old.length - 1}.`, { argument: arg }); })());
     // Checked before the row is filled up to there.
-    const column = (n: number, arg: string) => (n >= 0 && n < MAX_COLUMNS ? n : (() => { throw new CommandError("bad_args", `${arg}: no column ${n}. Columns count from 0, and a table has at most ${MAX_COLUMNS}.`, { argument: arg }); })());
+    const column = (n: number, arg: string) => (Number.isInteger(n) && n >= 0 && n < MAX_COLUMNS ? n : (() => { throw new CommandError("bad_args", `${arg}: no column ${n}. Columns count from 0, and a table has at most ${MAX_COLUMNS}.`, { argument: arg }); })());
     const kept: (unknown[] | null)[] = old.map((r) => [...r]);
     for (const [i, c] of ((set ?? []) as { row: number; column: number; text: unknown }[]).entries()) kept[row(c.row, `set[${i}]`)]![column(c.column, `set[${i}]`)] = cell(c.text);
     const added = ((add ?? []) as { cells: unknown[]; before?: number }[]).map((r, i) => ({ at: r.before === undefined ? old.length : row(r.before, `add[${i}].before`), cells: r.cells.map(cell) }));

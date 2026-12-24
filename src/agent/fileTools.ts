@@ -4,7 +4,7 @@
 // return. Paths never reach the browser's own file APIs.
 import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { missingPictures } from "../io/pictureFiles";
-import { decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
+import { DxfFormatError, decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
 import { layoutTitle } from "../state/titleBlock";
 import { toBase64 } from "../io/base64";
 import { exportSvg } from "../io/svgExporter";
@@ -167,10 +167,16 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (typeof f.base64 !== "string") fail("The bridge sent no file data");
     const bytes = fromBase64(f.base64 as string);
     if (bytes.length > MAX_OPEN_BYTES) fail("That file is too big (over 20 MB)");
-    await okToDiscard(host, `open "${path}"`);
     const name = baseName(path);
     if (/\.dxf$/i.test(name)) {
-      const r = importDxf(decodeDxf(bytes), { keep: true });
+      let r;
+      try {
+        r = importDxf(decodeDxf(bytes), { keep: true });
+      } catch (e) {
+        if (e instanceof DxfFormatError) return fail(e.message);
+        throw e;
+      }
+      await okToDiscard(host, `open "${path}"`);
       store().load(r.doc, { name: `${stem(name)}.${FILE_EXT}`, path: null, dirty: true });
       forgetFileHandle();
       const missing = missingPictures(r.doc);
@@ -182,6 +188,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     } catch (e) {
       return fail(`Not a TemariCad drawing: ${(e as Error).message}`);
     }
+    await okToDiscard(host, `open "${path}"`);
     store().load(r.doc, { name, path: null });
     forgetFileHandle();
     if (typeof a._full === "string") rememberPlace(a._full);

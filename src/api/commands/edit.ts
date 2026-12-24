@@ -25,7 +25,7 @@ const u = (s: SessionLike) => s.doc.units;
 const nextId = () => newId();
 
 function one(s: SessionLike, id: unknown, name: string): Entity {
-  const [e] = editableEntities(s, [String(id)], name);
+  const [e] = editableEntities(s, typeof id === "string" ? [id] : null, name);
   return e;
 }
 
