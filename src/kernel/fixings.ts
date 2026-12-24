@@ -273,8 +273,13 @@ export function fixings(p: PanelLayout, s: FixingSettings, units: UnitSystem): F
   return { bars, panels, holds: panels.reduce((n, q) => n + q.holds.length, 0), length: bars.reduce((n, b) => n + b.b.y - b.a.y, 0), warnings };
 }
 
+const longBoard = (q: Pick<Panel, "width" | "height">) => Math.max(q.width, q.height) > 9 * 12 * IN;
 /** Fundermax: 6 mm for the fixed point; 8 mm for the others in boards up to 9' long, 9.5 mm in longer ones. */
-export const slideHole = (q: Pick<Panel, "width" | "height">, units: UnitSystem) => (Math.max(q.width, q.height) > 9 * 12 * IN ? (isImperial(units) ? '3/8"' : "9.5") : isImperial(units) ? '5/16"' : "8");
+export const slideHole = (q: Pick<Panel, "width" | "height">, units: UnitSystem) => (longBoard(q) ? (isImperial(units) ? '3/8"' : "9.5") : isImperial(units) ? '5/16"' : "8");
+
+/** The same holes as numbers, mm. */
+export const rivetHole = (q: Pick<Panel, "width" | "height">, fixed: boolean, units: UnitSystem): number =>
+  isImperial(units) ? (fixed ? 1 / 4 : longBoard(q) ? 3 / 8 : 5 / 16) * IN : fixed ? 6 : longBoard(q) ? 9.5 : 8;
 
 /** The drill patterns of the boards, equal ones together. */
 export function drillRows(f: Fixings, units: UnitSystem): string[][] {
