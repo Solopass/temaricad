@@ -69,8 +69,9 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
     const { doc, commit, setSelection } = useDocumentStore.getState();
     try {
       if (found) {
-        const { patch, shapes } = redrawPanels(doc, found, read.p, newId, table);
+        const { patch, shapes, off } = redrawPanels(doc, found, read.p, newId, table);
         commit(patch);
+        if (off) postNotice(OFF_SHEET);
         setSelection(shapes.map((e) => e.id));
         return onClose();
       }

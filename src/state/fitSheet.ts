@@ -2,6 +2,7 @@
 // drawing that is still empty the paper may grow, or the scale get smaller, until all of it fits.
 import { PAPER_SIZES } from "../io/plot";
 import type { BBox, CadDocument, Entity, Sheet } from "../kernel/types";
+import { dimGeometry, dimStyleOf, geometryPrims } from "../kernel/dimensions";
 import { type PrimContext, entityBBox } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
 import type { Op } from "./ops";
@@ -27,7 +28,7 @@ export interface SheetFit<T> {
   k: number;
 }
 
-const over = (a: BBox, b: BBox, gap: number) => a.minX < b.maxX + gap && b.minX < a.maxX + gap && a.minY < b.maxY + gap && b.minY < a.maxY + gap;
+export const over = (a: BBox, b: BBox, gap: number) => a.minX < b.maxX + gap && b.minX < a.maxX + gap && a.minY < b.maxY + gap && b.minY < a.maxY + gap;
 export const around = (boxes: BBox[]): BBox => ({ minX: Math.min(...boxes.map((b) => b.minX)), minY: Math.min(...boxes.map((b) => b.minY)), maxX: Math.max(...boxes.map((b) => b.maxX)), maxY: Math.max(...boxes.map((b) => b.maxY)) });
 const moved = (b: BBox, by: Vec2): BBox => ({ minX: b.minX + by.x, minY: b.minY + by.y, maxX: b.maxX + by.x, maxY: b.maxY + by.y });
 
@@ -113,6 +114,12 @@ export function fitOnSheet<T>(doc: CadDocument, k: number, imperial: boolean, ta
   }
   return null;
 }
+
+/** For the size of shapes that may not be in the drawing yet, with the words of their dimensions. */
+export const measuring = (doc: Pick<CadDocument, "units" | "standard" | "dimStyle">, scale: number | ((layerId: string) => number)): PrimContext => {
+  const layerScale = typeof scale === "number" ? () => scale : scale;
+  return { layerScale, dimPrims: (e) => geometryPrims(dimGeometry(e, layerScale(e.layerId), dimStyleOf(doc), doc.units)) };
+};
 
 /** What is drawn already, as boxes to stay clear of. */
 export const takenBy = (ents: Entity[], ctx?: PrimContext): BBox[] => ents.flatMap((e) => (e.kind === "guide" ? [] : (entityBBox(e, ctx) ?? [])));

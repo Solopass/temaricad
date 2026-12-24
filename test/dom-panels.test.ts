@@ -11,6 +11,7 @@ const { newDocument, useDocumentStore } = await import("../src/state/useDocument
 const { PanelsDialog } = await import("../src/components/PanelsDialog");
 const { selectedPanels } = await import("../src/state/panels");
 const { addPatch } = await import("../src/state/ops");
+const { entityBBox } = await import("../src/kernel/prims");
 const S = () => useDocumentStore.getState();
 const IN = 25.4;
 
@@ -154,4 +155,22 @@ test("a gable is typed as places and heights, and a soffit gets a joint at its e
   await e.done();
   expect(made()).toMatchObject({ face: "soffit", tilt: 3, edge: made().joint });
   expect(made().outline).toBeUndefined();
+});
+
+test("a wall made longer in the window doesn't grow over its list", async () => {
+  let m = await mount();
+  await m.type("Wall width", "36'");
+  await m.type("Wall height", "14'");
+  await m.press("OK");
+  await m.done();
+  m = await mount();
+  await m.type("Wall width", "60'");
+  await m.press("OK");
+  await m.done();
+  const { doc, index } = S();
+  const wall = doc.entities.find((e) => e.kind === "polyline" && e.panels)!;
+  const list = doc.entities.filter((e) => e.groups?.at(-1) === doc.entities.find((x) => x.kind === "text" && x.table)!.groups!.at(-1));
+  const [w, ...rest] = [wall, ...list].map((e) => entityBBox(e, index.ctx)!);
+  expect(w.maxX - w.minX).toBeCloseTo(60 * 12 * IN, 3);
+  expect(rest.filter((b) => b.minX < w.maxX && b.maxX > w.minX && b.minY < w.maxY && b.maxY > w.minY)).toEqual([]);
 });

@@ -7,7 +7,8 @@ import { textBox, dimGeometry, dimStyleOf } from "../src/kernel/dimensions";
 import { flatPattern } from "../src/kernel/flatPattern";
 import { layoutPanels, readPanels } from "../src/kernel/panels";
 import { entityBBox } from "../src/kernel/prims";
-import type { BBox, CadDocument, DimensionEntity, Entity } from "../src/kernel/types";
+import type { BBox, CadDocument, DimensionEntity, Entity, TextEntity } from "../src/kernel/types";
+import { setOnSheet } from "../src/state/sheetModel";
 import { sheetNumber, titleBlockLocal } from "../src/state/titleBlock";
 
 function start() {
@@ -207,4 +208,61 @@ test("metric dimensions are bare millimetres and a note says so, unless the draw
   own.run("doc.dimStyle", { decimals: 1, unitLabel: true });
   own.run("draw.panels", METRIC);
   expect(own.s.doc.entities.some((e) => e.kind === "dimension" && e.textOverride === "12000")).toBe(false);
+});
+
+/** Pairs of a layout, its list and its sets that lie over each other. */
+function covered(s: Session, ids: string[]): string[] {
+  const box = (id: string) => s.doc.entities.filter((e) => e.groups?.at(-1) === id).flatMap((e) => entityBBox(e, s.index.ctx) ?? []);
+  const all = ids.map((id) => {
+    const parts = box(id);
+    const whole = { minX: Math.min(...parts.map((b) => b.minX)), maxX: Math.max(...parts.map((b) => b.maxX)), minY: Math.min(...parts.map((b) => b.minY)), maxY: Math.max(...parts.map((b) => b.maxY)) };
+    return { id, parts, whole };
+  });
+  // Lists and sets are full rectangles; the wall is what it is made of, so a list may stand beside its notes.
+  return all.flatMap((a, i) => all.slice(i + 1).flatMap((b) => (a.parts.some((p) => p.minX < b.whole.maxX && p.maxX > b.whole.minX && p.minY < b.whole.maxY && p.maxY > b.whole.minY) ? [`${a.id} over ${b.id}`] : [])));
+}
+
+test("a wall that grows moves its list, details and flat patterns out of its way", () => {
+  const imperial = { width: "36'", height: "9'", panelWidth: "4'", panelHeight: "7'", name: "South", openings: [{ x: "6'", y: "3'", width: "5'", height: "4'", name: "W1" }] };
+  const metric = { width: 11000, height: 2700, panelWidth: 1200, panelHeight: 2100, name: "South", openings: [{ x: 1800, y: 900, width: 1500, height: 1200, name: "W1" }] };
+  for (const [units, wall] of [["architectural", imperial], ["mm", metric]] as const)
+    for (const paper of ["letter", "archD"])
+      for (const at of [undefined, [2000, 6000]])
+        for (const sets of [false, true])
+          for (const change of [{ width: units === "mm" ? 12800 : "42'" }, { width: units === "mm" ? 30000 : "100'" }, { height: units === "mm" ? 9000 : "30'" }, { name: "South", finish: "M1 ALZINC JADE, ".repeat(6) }]) {
+            const { s, run } = start();
+            run("doc.set", { units });
+            run("doc.sheet", { paper });
+            run("draw.panels", { group: "p", ...wall, ...(at ? { at } : {}) });
+            if (sets) {
+              run("draw.details", { layout: "p", group: "d" });
+              run("draw.flats", { layout: "p", group: "f" });
+            }
+            const ids = ["p", s.doc.entities.flatMap((e) => (e.kind === "text" && e.table?.panels ? [e.groups!.at(-1)!] : []))[0], ...(sets ? ["d", "f"] : [])];
+            const before = JSON.stringify(s.doc.entities);
+            expect(covered(s, ids)).toEqual([]);
+            run("panels.edit", { id: "p", ...change });
+            expect({ units, paper, at, sets, change, hits: covered(s, ids) }).toEqual({ units, paper, at, sets, change, hits: [] });
+            // Every sheet still shows its set in the middle.
+            for (const l of s.doc.layouts ?? []) expect(setOnSheet(s.doc, l)).toBeDefined();
+            run("undo");
+            expect(JSON.stringify(s.doc.entities)).toBe(before);
+          }
+});
+
+test("a list that is not in the way stays where it was put, also on the wall", () => {
+  const { s, run } = start();
+  run("draw.panels", WALL);
+  const list = () => s.doc.entities.filter((e) => e.kind === "text" && !e.groups?.includes("p"));
+  const first = () => (list()[0] as TextEntity).position;
+  const was = first();
+  run("panels.edit", { id: "p", width: "39'" });
+  run("panels.edit", { id: "p", finish: "M1" });
+  expect(first()).toEqual(was);
+  // Put on the wall by hand: that is where it belongs.
+  run("move", { ids: s.doc.entities.filter((e) => !e.groups?.includes("p")).map((e) => e.id), by: [-6000, 0] });
+  const on = first();
+  run("panels.edit", { id: "p", width: "60'" });
+  expect(first().x).toBeCloseTo(on.x, 6);
+  expect(first().y).toBeCloseTo(on.y, 6);
 });

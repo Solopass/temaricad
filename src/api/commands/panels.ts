@@ -146,7 +146,7 @@ register({
 
 register({
   name: "panels.edit",
-  summary: "Change a panel layout made by draw.panels and draw it again where it stands, with its table. Give only what changes, as in draw.panels; null takes a setting off. openings, columns and rows replace the whole list. Panels are numbered again. Words typed into the table by hand are replaced; its place and look stay.",
+  summary: "Change a panel layout made by draw.panels and draw it again where it stands, with its table. Give only what changes, as in draw.panels; null takes a setting off. openings, columns and rows replace the whole list. Panels are numbered again. Words typed into the table by hand are replaced; its look stays, and its place too unless the wall grows over it: then the table, details and flat patterns move out of the way.",
   mutates: true,
   args: {
     type: "object",
@@ -170,7 +170,9 @@ register({
     editableEntities(s, [...v.members, ...panelTables(s.doc, groupOf(v)).flatMap((t) => t.members)].map((e) => e.id));
     const r = reading("panels", () => redrawPanels(s.doc, v, p, newId, a.table as boolean | undefined));
     s.commit(r.patch);
-    return { group: groupOf(v), created: r.shapes.map((e) => e.id), tables: r.tables, ...told(s, r.pic, p) };
+    const list = told(s, r.pic, p);
+    const warnings = [...(list.warnings ?? []), ...(r.off ? [OFF_SHEET] : [])];
+    return { group: groupOf(v), created: r.shapes.map((e) => e.id), tables: r.tables, ...list, ...(warnings.length ? { warnings } : {}) };
   },
 });
 

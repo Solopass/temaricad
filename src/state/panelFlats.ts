@@ -333,7 +333,7 @@ export function flatsFor(doc: CadDocument, layout: Id): FoundFlats[] {
 }
 
 /** The set drawn again for a changed layout, and the sheets that show it. */
-export const flatsAgain = (doc: CadDocument, v: FoundFlats, set: PanelFlats, newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } => setAgain(doc, v, (T, look) => flatShapes(doc, set, T, look), newId);
+export const flatsAgain = (doc: CadDocument, v: FoundFlats, set: PanelFlats, newId: () => Id, was?: CadDocument): { shapes: Entity[]; layouts?: Layout[] } => setAgain(doc, v, (T, look) => flatShapes(doc, set, T, look), newId, was);
 
 /** A new set of flat patterns, as one step after `before`, on the sheet or on one of its own. */
 export function placeFlats(doc: CadDocument, ctx: PrimContext | undefined, layout: PanelLayout, id: Id, at: Vec2 | null, look: DetailsLook, columns: number | undefined, before: Op[] = []): PlacedDetails {
