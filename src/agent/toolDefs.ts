@@ -617,9 +617,9 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "insert_symbols",
     description:
       "Place one or more symbols in a single call: door-single, door-double, window, north, section, or a library symbol id. " +
-      `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing). Without wallId it is only drawn on top. Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
+      `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing). Without wallId it is only drawn on top. To move a door or window or turn it round, give replace with the old position: the new one takes its place. A door that would hit a wall is hinged on the other side or moved a little (movedTo). Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
     inputSchema: obj(
-      { symbols: { type: "array", minItems: 1, maxItems: 100, items: obj({ symbol: { type: "string" }, position: point, wallId: { type: "string" }, rotationDeg: num, scale: positive }, ["symbol", "position"]) } },
+      { symbols: { type: "array", minItems: 1, maxItems: 100, items: obj({ symbol: { type: "string" }, position: point, wallId: { type: "string" }, replace: point, rotationDeg: num, scale: positive }, ["symbol", "position"]) } },
       ["symbols"],
     ),
   },
@@ -653,7 +653,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "view_drawing",
-    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm), or with layout, of that paper sheet and its viewports. Its warnings say in words what looks wrong: rooms without a door, overlapping text, hidden or doubled objects, uneven spacing. Fix those that are not meant; no warnings means nothing was found. Use it to check the result before saving or exporting.",
+    description: "Look at the drawing: returns a picture of everything (white background, with the drawing's bounding box in mm), or with layout, of that paper sheet and its viewports. Its warnings say in words what looks wrong: rooms without a door or reached only through a bathroom, doors that hit a wall, overlapping text, hidden or doubled objects, uneven spacing. Fix those that are not meant; no warnings means nothing was found. Use it to check the result before saving or exporting.",
     inputSchema: obj({ maxSize: { type: "integer", minimum: 256, maximum: 1600, description: "Longest side in pixels (default 1024)." }, layout: layoutRef }, []),
     image: true,
   },

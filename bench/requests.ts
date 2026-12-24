@@ -5,6 +5,7 @@
 import { bandPrims, entityBBox, unionBox } from "../src/kernel/prims";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, WallEntity } from "../src/kernel/types";
 import type { Vec2 } from "../src/kernel/vec";
+import { doorProblems } from "../src/state/doorSwing";
 import { roomProblems } from "../src/state/roomCheck";
 
 export type Check = [what: string, ok: boolean];
@@ -151,6 +152,8 @@ export const REQUESTS: BenchRequest[] = [
         ["every room closed by walls", named.length > 0 && named.every((r) => (r.area ?? 0) > 1e6)],
         ["a wall between all named rooms", !!wrong && !wrong.some((p) => p.problem === "shared_space")],
         ["a door in every room", !!wrong && walls.length > 0 && !wrong.some((p) => p.problem === "no_door")],
+        ["no room only reached through the bathroom", !!wrong && !wrong.some((p) => p.problem === "through_bathroom" || p.problem === "cut_off")],
+        ["no door that hits a wall", walls.length > 0 && !doorProblems(d).length],
         ["outside walls insulated", edge.length >= 4 && edge.every((w) => w.assembly?.layers.some((l) => l.fill === "insulation"))],
         ["at least one door", openings(d, "door").length > 0],
         ["A3 paper", d.sheet?.paperId === "a3"],

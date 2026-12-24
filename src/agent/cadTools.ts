@@ -1,7 +1,7 @@
 // Agent tools for drafting edits: copies/arrays, style, offset, fillet, chamfer,
 // trim, extend, split, boolean, dimensions, walls, symbols, measure, document.
 // Each change is one commit labelled "Agent: <tool>".
-import type { DimRef, DimensionEntity, DraftingStandard, Entity, Id, UnitSystem, WallEntity } from "../kernel/types";
+import type { DimRef, DimensionEntity, DraftingStandard, Entity, Id, UnitSystem, WallEntity, WallOpening } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
 import { mirrorAcross, rotateAbout, scaleAbout } from "../kernel/edit";
@@ -10,10 +10,12 @@ import { booleanPolygons, entityAreaAndPerimeter, entityToRings, groupLoops, rin
 import { entityBBox, flattenPrim, primsOf } from "../kernel/prims";
 import { DIM_SETTING_KEYS, DIM_SETTING_RULES } from "../kernel/dimensions";
 import { handleAt } from "../kernel/handles";
+import { wallParam } from "../kernel/wallSolver";
 import { copyEntities } from "../state/arrange";
 import { type DimChanges, dimStyleOp } from "../state/dimSettings";
+import { hangClear } from "../state/doorSwing";
 import { type Op, addPatch, editPatch, replacePatch } from "../state/ops";
-import { placeSymbolPatch } from "../state/symbols";
+import { findSymbol, placeSymbolPatch } from "../state/symbols";
 import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { newStyle } from "../tools/runtime";
@@ -49,6 +51,8 @@ import {
   withStyle,
 } from "./common";
 
+/** How far along its wall a door may be moved to keep it off another wall, mm. Further is for the model to decide. */
+const NUDGE = 150;
 const label = (what: string) => `${AGENT_LABEL}${what}`;
 
 function oneId(a: Args, k: string): Entity {
@@ -416,7 +420,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     const ops: Op[] = [];
     const failed: { item: number; error: string }[] = [];
     const place = (s: Args) => {
-      onlyKeys(s, ["symbol", "position", "rotationDeg", "scale", "wallId"], "symbol");
+      onlyKeys(s, ["symbol", "position", "rotationDeg", "scale", "wallId", "replace"], "symbol");
       if (typeof s.symbol !== "string" || !s.symbol) fail("'symbol' must be a symbol name or id");
       const symId = SYMBOL_ALIASES[s.symbol as string] ?? (s.symbol as string);
       let wall: WallEntity | null = null;
@@ -434,10 +438,30 @@ export const CAD_HANDLERS: Record<string, Handler> = {
           fail(`position is ${round(off)} mm away from wall ${w.id}. The wall nearest to that position is ${near.id}, from (${round(near.a.x)}, ${round(near.a.y)}) to (${round(near.b.x)}, ${round(near.b.y)})`);
         }
       }
-      const p = placeSymbolPatch(doc, symId, pointArg(s, "position")!, s.scale === undefined ? 1 : numArg(s, "scale", { pos: true }), numArg(s, "rotationDeg"), wall, layer.id);
+      let old: WallOpening | undefined;
+      const before = wall;
+      if (s.replace !== undefined) {
+        if (!wall || !findSymbol(doc, symId)?.opening) return fail("'replace' needs a door or window as symbol, and the wallId of the wall with the door or window it takes the place of");
+        const spot = wallParam(wall, pointArg(s, "replace")!);
+        old = [...(wall.openings ?? [])].sort((x, y) => Math.abs(x.at - spot) - Math.abs(y.at - spot))[0];
+        if (!old || Math.abs(old.at - spot) > old.width / 2) return fail(`there is no door or window at 'replace' in wall ${wall.id}`);
+        wall = { ...wall, openings: wall.openings!.filter((o) => o !== old) };
+      }
+      // A door keeps the size of the one it replaces.
+      const sized = old && s.scale === undefined ? old.width / (findSymbol(doc, symId)?.opening?.width ?? old.width) : 1;
+      const p = placeSymbolPatch(doc, symId, pointArg(s, "position")!, s.scale === undefined ? sized : numArg(s, "scale", { pos: true }), numArg(s, "rotationDeg"), wall, layer.id);
       if (!p) return fail(wall ? "that opening doesn't fit in the wall there (too close to a wall end or another opening)" : `no symbol '${s.symbol}' (built in: door-single, door-double, window, north, section)`);
       let added: Id | null = null;
+      let moved: Vec2 | undefined;
       for (const o of p.ops) {
+        if (o.op === "replace" && wall && before && o.after.kind === "wall") {
+          // The model can't choose the hinge, so a door that would hit a wall gets the other one, or moves a little.
+          const made = o.after.openings!.at(-1)!;
+          const hung = hangClear(doc, o.after, made, NUDGE);
+          o.before = before;
+          o.after = { ...o.after, openings: [...o.after.openings!.slice(0, -1), hung] };
+          if (hung.at !== made.at) { const k = hung.at / dist(before.a, before.b); moved = { x: before.a.x + (before.b.x - before.a.x) * k, y: before.a.y + (before.b.y - before.a.y) * k }; }
+        }
         if (o.op === "add") {
           added = o.entity.id;
           doc = { ...doc, entities: [...doc.entities, o.entity] };
@@ -445,7 +469,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
         else if (o.op === "symbolDef" && o.after) doc = { ...doc, symbols: [...doc.symbols, o.after] };
       }
       ops.push(...p.ops);
-      return { symbol: s.symbol, ...(added ? { id: added } : { openingIn: wall!.id }) };
+      return { symbol: s.symbol, ...(added ? { id: added } : { openingIn: wall!.id }), ...(moved ? { movedTo: rp(moved) } : {}) };
     };
     // Place what fits and report the rest: one window too many shouldn't cost a resend of them all.
     let item = -1;

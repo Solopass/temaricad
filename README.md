@@ -53,7 +53,7 @@ bun run tcad schema            # every command with its JSON Schema
 
 ### Drawing and checking
 
-- **Rooms:** `room.add` builds rooms from their inside size and places the walls; `room.check` finds rooms without a door and two names in one space.
+- **Rooms:** `room.add` builds rooms from their inside size and places the walls; `room.check` finds rooms without a door, two names in one space, rooms only reached through a bathroom (going by the English room names) and doors that would swing into a wall.
 - **Less arithmetic for agents:** `arrange` lines things up and spaces them evenly, `draw.solids` draws boxes, cylinders and swept outlines as a 3D-looking view from their real sizes (isometric or in perspective, and `solids.edit` changes them later), and `check` lists in words what is probably wrong with a drawing (overlapping text, hidden or doubled objects, near misses, uneven spacing). `audit` is the one for broken data.
 - **Walls in 3D:** `draw.wall3d` draws a wall from its layers, outside to inside, each cut back behind the next (`--from aluminum-composite`, `phenolic`, `corrugated` or `screenwall` for a ready one); `wall3d.edit` changes a layer and redraws it in place. It is enlarged on small-scale layers so it can be read; `--scale 1` draws it at its real size. `--notes` adds callouts and real thicknesses that follow the wall; `draw.callout` and `draw.dim3d` add single ones to any 3D view.
 - **Tables and spec blocks:** `draw.table` lays out rows of text in columns (`--lines grid` for a sheet index or schedule), wraps long text and places the rows (`--rows` is a JSON list of rows); `table.edit` changes cells and lays it out again. `--style '{"bold":true}'` makes any text bold.

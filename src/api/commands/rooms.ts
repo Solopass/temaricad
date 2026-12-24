@@ -4,6 +4,7 @@ import type { RoomTag, TextEntity, WallEntity } from "../../kernel/types";
 import { formatRoomArea } from "../../kernel/units";
 import { wallStyleRef } from "../../kernel/wallStyles";
 import { addPatch, replacePatch } from "../../state/ops";
+import { doorProblems } from "../../state/doorSwing";
 import { roomProblems } from "../../state/roomCheck";
 import { isRoomTag, roomArea, roomBoundaries, roomLabel, roomSize } from "../../state/roomTags";
 import { type RoomBox, RoomPlanError, SIDES, planRoomWalls } from "../../state/roomWalls";
@@ -183,11 +184,11 @@ register({
 register({
   name: "room.check",
   summary:
-    "Check the named rooms: two names in one space (`shared_space`: a wall is missing, or an open space has two tags) and closed rooms with no door or other way in (`no_door`, with a spot for one when the room is next to another named room). Only openings cut into a wall count; a door symbol lying on top of a wall doesn't.",
+    "Check the named rooms and the doors. Rooms: two names in one space (`shared_space`: a wall is missing, or an open space has two tags), closed rooms with no door or other way in (`no_door`), rooms whose doors only lead to each other (`cut_off`) and rooms such as a kitchen that are only reached through a bathroom (`through_bathroom`; a closet, store or laundry may be). `doorSpot` is a spot for a door that solves it, when there is one. Doors, in any wall: one that would swing into a wall (`door_hits_wall`), with the nearest way to hang it that is clear in `fix`. Only openings cut into a wall count; a door symbol lying on top of a wall doesn't.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
   run(s) {
-    const problems = roomProblems(s.doc, s.index.ctx);
+    const problems = [...roomProblems(s.doc, s.index.ctx), ...doorProblems(s.doc)];
     return { problems, ok: !problems.length };
   },
 });

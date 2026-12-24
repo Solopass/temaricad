@@ -6,6 +6,7 @@ import { entityBBox, unionBox } from "../kernel/prims";
 import { canSelect } from "../state/selection";
 import { PAPER_SIZES } from "../io/plot";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
+import { doorProblems } from "../state/doorSwing";
 import { roomProblems } from "../state/roomCheck";
 import { editingSymbol } from "../state/symbolEditOps";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -330,25 +331,45 @@ export function sizeWarnings(): { warnings?: string[] } {
   return out.length ? { warnings: [...new Set(out)] } : {};
 }
 
-/** Rooms without a door and spaces with two names, in words that say how to fix them. `doors: false` leaves doors out, for before they are placed. */
+/** Rooms without a door or without a good way to them and spaces with two names, in words that say how to fix them. `doors: false` leaves doors out, for before they are placed. */
 export function roomWarnings(doors = true): string[] {
   const { doc, index } = store();
-  return roomProblems(doc, index.ctx).flatMap((p) => {
+  const problems = roomProblems(doc, index.ctx);
+  // While rooms still wait for their door, rooms that aren't joined yet are nothing to report.
+  const placing = problems.some((p) => p.problem === "no_door");
+  return problems.flatMap((p) => {
     const names = p.names.map((n) => `"${n}"`).join(" and ");
     if (p.problem === "shared_space")
       return [`${names} are in one space: there is no wall between them. Add the missing wall with add_walls. If it is meant to be one open space, keep one label: rename ${p.ids[0]} with tag_rooms, e.g. "${p.names.join(" / ")}", and delete ${p.ids.slice(1).join(", ")}.`];
     if (!doors) return [];
     const s = p.doorSpot;
+    const add = s && `insert_symbols {"symbols": [{"symbol": "door-single", "position": ${JSON.stringify(rp(s.position))}, "wallId": "${s.wall}"}]}.`;
+    const way = s ? `For a door from "${s.from ?? p.names[0]}" to "${s.to}": ${add}` : "No living room or hall lies next to it where a door fits, so the rooms have to be placed differently: put it against the living room or a hall.";
+    if (p.problem === "cut_off") return placing ? [] : [`${names} can't be reached from the other rooms: no door leads there. ${way}`];
+    if (p.problem === "through_bathroom") return [`${names} can only be reached through ${p.through!.map((n) => `"${n}"`).join(" and ")}. Nobody should have to walk through a bathroom to get to another room. ${way}`];
     const how = s
-      ? `For a door to "${s.to}": insert_symbols {"symbols": [{"symbol": "door-single", "position": ${JSON.stringify(rp(s.position))}, "wallId": "${s.wall}"}]}.`
+      ? `For a door to "${s.to}": ${add}`
       : "Put one in a wall of the room with insert_symbols, with the wallId of that wall.";
     return [`${names} ${p.names.length > 1 ? "have" : "has"} no door yet. ${how}`];
   });
 }
 
-/** Everything worth telling the model about the drawing: wrong text sizes and room problems. */
+/** Doors that run into a wall, with the call that puts them right. */
+export function doorWarnings(): string[] {
+  const { doc } = store();
+  return doorProblems(doc).map((p) => {
+    const symbolId = doc.entities.flatMap((e) => (e.kind === "wall" && e.id === p.wall ? (e.openings ?? []) : [])).find((o) => o.id === p.opening)?.symbolId ?? "";
+    const at = JSON.stringify(rp(p.position));
+    const how = p.fix
+      ? `This place is free: insert_symbols {"symbols": [{"symbol": ${JSON.stringify(symbolId.replace(/^builtin:/, ""))}, "position": ${JSON.stringify(rp(p.fix.position))}, "wallId": "${p.wall}", "replace": ${at}}]}.`
+      : "There is no free place for it in this wall. Put a door in another wall of the room, or make the room larger.";
+    return `The door at ${at} in wall ${p.wall} can't open: it runs into wall ${p.hits.join(" and ")}. ${how}`;
+  });
+}
+
+/** Everything worth telling the model about the drawing: wrong text sizes, room problems and doors that can't open. */
 export function drawingWarnings(doors = true, more: string[] = []): { warnings?: string[] } {
-  const all = [...more, ...(sizeWarnings().warnings ?? []), ...crossedLabels(), ...roomWarnings(doors)];
+  const all = [...more, ...(sizeWarnings().warnings ?? []), ...crossedLabels(), ...roomWarnings(doors), ...doorWarnings()];
   return all.length ? { warnings: all } : {};
 }
 
