@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { ToolCallError } from "./hub";
 
-export const FILE_TYPES = ["tcad", "dxf", "svg", "pdf", "png"];
+export const FILE_TYPES = ["tcad", "dxf", "svg", "pdf", "png", "xlsx", "zip"];
 export const MAX_READ_BYTES = 20 * 1024 * 1024;
 
 /** Runs a PowerShell line and returns what it prints. */

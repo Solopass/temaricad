@@ -382,7 +382,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "edit_panels",
-    description: `Change a panel layout made by draw_panels; panels, numbers and table are made again in their place. name: its name. With only the name it returns the settings and the list of panels. Give only what changes; openings replaces all of them. ${SIZES}`,
+    description: `Change a panel layout made by draw_panels; panels, numbers and table are made again in their place. name: its name. With only the name it returns the settings and the list of panels. Give only what changes; openings replaces all of them, and one that comes without its name keeps it. ${SIZES}`,
     inputSchema: obj({ name: nameArg, ...PANELS }, ["name"]),
   },
   {

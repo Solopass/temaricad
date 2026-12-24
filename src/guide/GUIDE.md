@@ -332,9 +332,9 @@ While an agent works, the badge in the top-right corner says what it is doing an
 ### Safety
 - It is off until you turn it on, and it only talks to a bridge on this computer (`127.0.0.1`, port 5190).
 - Every agent action is one **Undo** step named `Agent: ...`. The agent's own undo can only undo its own steps.
-- Deleting something the agent didn't draw itself, deleting a file, opening a drawing or starting a new one over unsaved work, and saving over an existing file ask you first (**Allow / Deny**), unless you ticked **Allow save & delete without asking** in Agent Settings.
+- Deleting something the agent didn't draw itself, removing a revision, a text on a sheet or the picture behind the drawing that isn't its own, deleting a file, opening a drawing or starting a new one over unsaved work, and saving over an existing file ask you first (**Allow / Deny**), unless you ticked **Allow save & delete without asking** in Agent Settings.
 - If you change a file the agent made, it is yours from then on.
-- Files the agent replaces or deletes, and unsaved drawings it deletes your objects from without asking, are kept in a folder named `.old` inside the agent folder, with the time in their name. Empty it yourself when you like.
+- Files the agent replaces or deletes, and unsaved drawings it removes your work from without asking, are kept in a folder named `.old` inside the agent folder, with the time in their name. Empty it yourself when you like.
 - Locked objects, hidden or locked layers, and a symbol being edited are off limits.
 - The bridge refuses web pages from other sites. Programs on your own computer could still connect to it, so only run agents you trust.
 

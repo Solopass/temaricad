@@ -20,7 +20,7 @@ import { execute } from "../api/commands";
 import { checkDrawing } from "../api/commands/check";
 import { storeSession } from "../state/storeSession";
 import { plotDefaults, untitled } from "./sheetFill";
-import { buildSpatialReport } from "./spatialReport";
+import { buildSpatialReport, pairKey } from "./spatialReport";
 import { panelsId, toolWords } from "./commands";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
@@ -77,6 +77,9 @@ function isOpenFile(path: string, a: Args): boolean {
 }
 
 /** No shapes, and nothing else someone would have to make again: title block, layouts, views, own symbols. */
+/** A copy of the drawing as it is now, for the bridge to keep: nobody is asked, and undo ends when another drawing is opened. */
+export const keepUnsaved = () => ({ __keep: { name: `${store().fileName.replace(/\.[^.]+$/, "")} before delete`, base64: toBase64(new TextEncoder().encode(serializeDocument(store().doc))) } });
+
 const nothingToLose = (d: CadDocument) => !d.entities.length && !d.symbols.length && !d.titleBlock && !d.layouts?.length && !d.views?.length;
 
 /** Ask before throwing away unsaved work. */
@@ -128,13 +131,16 @@ function handOver(what: PendingFile["what"], path: string, a: Args): string {
 }
 
 /** The warnings of every tool, plus the check of the drawing: a local model often can't see the picture. */
-function allWarnings(): { warnings?: string[] } {
+function allWarnings(): { warnings: { warnings?: string[] }; told: Set<string> } {
   const { problems, skipped } = checkDrawing(storeSession);
-  const found = problems.slice(0, 12).map((p) => p.message);
+  const shown = problems.slice(0, 12);
+  const found = shown.map((p) => p.message);
   if (problems.length > found.length) found.push(`... and ${problems.length - found.length} more`);
   if (skipped) found.push(skipped);
   const all = [...(drawingWarnings().warnings ?? []), ...found];
-  return all.length ? { warnings: all } : {};
+  // Overlaps that these warnings name are left out of the spatial report.
+  const told = new Set(shown.flatMap((p) => (p.type === "text-overlap" ? [pairKey(p.ids[0], p.ids[1])] : [])));
+  return { warnings: all.length ? { warnings: all } : {}, told };
 }
 
 export const FILE_HANDLERS: Record<string, Handler> = {
@@ -345,12 +351,13 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     const r = await host.renderPng(max);
     const b = r.bbox;
     const { doc, index } = store();
-    const spatial = buildSpatialReport(doc, index.ctx, null);
+    const { warnings, told } = allWarnings();
+    const spatial = buildSpatialReport(doc, index.ctx, null, told);
     return {
       shows: b ? { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } : "empty drawing (the sheet)",
       entities: doc.entities.length,
       ...(spatial ? { spatial } : {}),
-      ...allWarnings(),
+      ...warnings,
       __image: { base64: toBase64(r.png), mimeType: "image/png" },
     };
   },

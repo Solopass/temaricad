@@ -4,9 +4,10 @@ import { create } from "zustand";
 import { isTauri } from "../io/platform";
 import { WAITING_FOR_MODEL, describeStep } from "./agentStatus";
 import { describeDrawing, useAgentPlan } from "./agentPlan";
-import { cleanInstructions, localPrompt, runPrompt } from "./instructions";
+import { cleanInstructions, localPrompt, runPrompt, toolGroupsFor } from "./instructions";
 import { noteRun } from "./agentHistory";
 import { useAgentBridge } from "./bridgeClient";
+import { useDocumentStore } from "../state/useDocumentStore";
 
 interface TextEntry {
   id: number;
@@ -300,7 +301,8 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
         });
         if (planText !== null) useAgentPlan.getState().show({ task: text, text: planText, from: "local" });
       };
-      await invoke("agent_start", { prompt: full ?? text, think: get().think, resume: !full && get().canResume, mode, run: get().runToken, onEvent });
+      const toolGroups = !full && !get().canResume ? toolGroupsFor(text, useDocumentStore.getState().doc) : undefined;
+      await invoke("agent_start", { prompt: full ?? text, think: get().think, resume: !full && get().canResume, mode, run: get().runToken, toolGroups, onEvent });
     } catch (e) {
       finish();
       set((s) => ({ ...add(s, { kind: "error", text: String(e) }), writing: false, phase: "idle", doing: "", outcome: "failed" }));

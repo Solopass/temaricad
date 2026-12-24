@@ -217,3 +217,20 @@ describe("3D walls and views", () => {
     expect(store().doc.entities.at(-1)).toMatchObject({ text: "A\nB" });
   });
 });
+
+describe("revisions", () => {
+  test("draw_revision accepts a name, an entity id, and a box", async () => {
+    await run("add_shapes", { shapes: [{ kind: "rect", from: { x: 0, y: 0 }, to: { x: 1000, y: 800 }, name: "front" }] });
+    const id = store().doc.entities.at(-1)!.id;
+    await run("add_revision", { text: "SHIFT FRONT" });
+
+    const byName = await run("draw_revision", { around: ["front"] });
+    expect(byName.created.length).toBeGreaterThan(0);
+
+    const byId = await run("draw_revision", { around: [id] });
+    expect(byId.created.length).toBeGreaterThan(0);
+
+    const byBox = await run("draw_revision", { box: [{ x: 2000, y: 0 }, { x: 2800, y: 600 }] });
+    expect(byBox.created.length).toBeGreaterThan(0);
+  });
+});

@@ -72,3 +72,37 @@ test("a folder in the present folder hides an older file of the same name instea
   expect(list.files.map((f: any) => f.path)).toEqual(["keep.tcad"]);
   expect(list.note).toContain("shadow.tcad");
 });
+
+test("xlsx and zip files in the older agent folder are listed, exported and deleted", async () => {
+  writeFileSync(join(dirs.old, "panels.xlsx"), "old xlsx");
+  writeFileSync(join(dirs.old, "cuts.zip"), "old zip");
+
+  const list = await go("list_files");
+  expect(list.files.map((f: any) => [f.path, f.folder]).sort()).toEqual([
+    ["cuts.zip", dirs.old],
+    ["panels.xlsx", dirs.old],
+  ]);
+
+  const exportHub = {
+    call: async (name: string, args: any) => {
+      sent.push({ name, args });
+      if (name === "export_panel_list") return { exported: args.path, format: "xlsx", __file: { base64: btoa("new xlsx") }, __token: "t1" };
+      if (name === "export_panel_cuts") return { exported: args.path, format: "zip", __file: { base64: btoa("new zip") }, __token: "t2" };
+      return { ok: true };
+    },
+  } as any;
+  const goExp = async (name: string, args = {}) => JSON.parse((await routeCall(exportHub, dirs, name, args)).text);
+
+  const xl = await goExp("export_panel_list", { panels: "north", path: "panels.xlsx" });
+  expect(xl.file).toBe(join(dirs.old, "panels.xlsx"));
+  expect(readFileSync(join(dirs.old, "panels.xlsx"), "utf8")).toBe("new xlsx");
+
+  const zp = await goExp("export_panel_cuts", { panels: "north", path: "cuts.zip" });
+  expect(zp.file).toBe(join(dirs.old, "cuts.zip"));
+  expect(readFileSync(join(dirs.old, "cuts.zip"), "utf8")).toBe("new zip");
+
+  await go("delete_file", { path: "panels.xlsx" });
+  await go("delete_file", { path: "cuts.zip" });
+  expect(existsSync(join(dirs.old, "panels.xlsx"))).toBe(false);
+  expect(existsSync(join(dirs.old, "cuts.zip"))).toBe(false);
+});

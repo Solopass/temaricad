@@ -1,12 +1,15 @@
 // Compact, deterministic spatial facts for a blind (text-only) AI model.
 // Returned by view_drawing so the model can catch overlapping labels, off-sheet
 // coverage, misplaced titles, and room-to-room flow without seeing the picture.
+import { dimGeometry, dimStyleOf, textBox } from "../kernel/dimensions";
 import { bandOffsets, entityBBox, type PrimContext } from "../kernel/prims";
 import { pointInRings } from "../kernel/regionOps";
-import type { BBox, CadDocument, Entity, Layout, TextEntity, WallEntity } from "../kernel/types";
+import type { BBox, CadDocument, DimensionEntity, Entity, Layout, TextEntity, WallEntity } from "../kernel/types";
 import { dist } from "../kernel/vec";
 import { isWindow } from "../state/doorSwing";
 import { isRoomTag, roomBoundaries, roomRings } from "../state/roomTags";
+import { layoutPaper, setOnSheet } from "../state/sheetModel";
+import { TITLE_AT, layoutTitle } from "../state/titleBlock";
 import { round } from "./common";
 
 const MAX_COLLISIONS = 8;
@@ -33,8 +36,11 @@ const union = (boxes: BBox[]): BBox | null =>
       }))
     : null;
 
-/** Pairs of visible text entities whose bounding boxes overlap (excluding buffered copies). */
-export function textOverlaps(doc: CadDocument, ctx?: PrimContext): string[] {
+/** Two shapes, whichever comes first. */
+export const pairKey = (a: string, b: string) => [a, b].sort().join(" ");
+
+/** Pairs of visible text entities whose bounding boxes overlap (excluding buffered copies). `told`: pairs that a warning already names. */
+export function textOverlaps(doc: CadDocument, ctx?: PrimContext, told?: Set<string>): string[] {
   const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
   const texts = doc.entities.flatMap((e) => {
     if (e.kind !== "text" || e.bufferOf || hidden.has(e.layerId) || !e.text.trim()) return [];
@@ -45,7 +51,7 @@ export function textOverlaps(doc: CadDocument, ctx?: PrimContext): string[] {
   for (let i = 0; i < texts.length && out.length < MAX_COLLISIONS; i++) {
     for (let j = i + 1; j < texts.length && out.length < MAX_COLLISIONS; j++) {
       const [a, b] = [texts[i], texts[j]];
-      if (overlaps(a.b, b.b, 0.1)) {
+      if (overlaps(a.b, b.b, 0.1) && !told?.has(pairKey(a.e.id, b.e.id))) {
         out.push(`"${shortText(a.e)}" (${labelOf(a.e)}) overlaps "${shortText(b.e)}" (${labelOf(b.e)})`);
       }
     }
@@ -53,16 +59,27 @@ export function textOverlaps(doc: CadDocument, ctx?: PrimContext): string[] {
   return out;
 }
 
-/** How well the drawing fills the first viewport of a layout, plus any clipped entities. */
+/** How well the drawing fills each viewport of a layout, plus any clipped entities. */
 export function viewportCoverage(doc: CadDocument, layout: Layout, ctx?: PrimContext): string[] {
   const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
   if (!layout.viewports.length) return [];
+  const ownSet = setOnSheet(doc, layout);
+  const ownGroup = ownSet?.groups?.at(-1);
+  const otherGroups = ownGroup
+    ? null
+    : new Set((doc.layouts ?? []).flatMap((l) => setOnSheet(doc, l)?.groups?.at(-1) ?? []));
   const out: string[] = [];
   for (const v of layout.viewports) {
     const vpHidden = v.layerOverrides
       ? new Set([...hidden, ...Object.entries(v.layerOverrides).filter(([, ov]) => ov.frozen).map(([id]) => id)])
       : hidden;
-    const ents = doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf && !vpHidden.has(e.layerId));
+    const base = doc.entities.filter((e) => e.kind !== "guide" && !e.bufferOf && !vpHidden.has(e.layerId));
+    const scoped = ownGroup
+      ? base.filter((e) => e.groups?.at(-1) === ownGroup)
+      : otherGroups && otherGroups.size
+        ? base.filter((e) => !otherGroups.has(e.groups?.at(-1) ?? ""))
+        : base;
+    const ents = scoped.length ? scoped : base;
     const full = union(ents.map((e) => entityBBox(e, ctx)).filter((b): b is BBox => b !== null));
     if (!full) continue;
     const hw = (v.w * v.scale) / 2;
@@ -76,7 +93,8 @@ export function viewportCoverage(doc: CadDocument, layout: Layout, ctx?: PrimCon
       full.maxX > win.maxX + v.scale * 0.5 ||
       full.minY < win.minY - v.scale * 0.5 ||
       full.maxY > win.maxY + v.scale * 0.5;
-    out.push(`Viewport ${v.id} (1:${+v.scale.toFixed(4)}): drawing covers ${pct}%${clipped ? " (partly outside viewport)" : ""}`);
+    const note = clipped ? (v.locked && !ownGroup && pct > 120 ? " (cropped detail view)" : " (partly outside viewport)") : "";
+    out.push(`Viewport ${v.id} (1:${+v.scale.toFixed(4)}): drawing covers ${pct}%${note}`);
   }
   return out;
 }
@@ -158,22 +176,117 @@ export function roomAdjacency(doc: CadDocument, ctx?: PrimContext): string[] {
   return [...links].map(([name, to]) => `${name} -> ${[...to].join(", ")}`);
 }
 
+const cornersBox = (pts: { x: number; y: number }[]): BBox => ({
+  minX: Math.min(...pts.map((p) => p.x)),
+  minY: Math.min(...pts.map((p) => p.y)),
+  maxX: Math.max(...pts.map((p) => p.x)),
+  maxY: Math.max(...pts.map((p) => p.y)),
+});
+
+const shortLabel = (s: string) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > 32 ? `${t.slice(0, 31)}…` : t;
+};
+
+/** Words typed on a sheet that hit a viewport frame or the title block, or run off the paper. What came with another program's sheet can't be changed here, so it isn't told. */
+export function sheetOverlaps(doc: CadDocument, layout: Layout, ctx?: PrimContext): string[] {
+  const ents = layout.notes ?? [];
+  if (!ents.length) return [];
+  const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
+  const paper = layoutPaper(doc, layout);
+  const paperCtx: PrimContext = { ...ctx, layerScale: () => 1 };
+  const mark = layoutTitle(doc, layout);
+  const tbBox: BBox | null = mark ? {
+    minX: paper.w - TITLE_AT - mark.w,
+    minY: TITLE_AT,
+    maxX: paper.w - TITLE_AT,
+    maxY: TITLE_AT + mark.h,
+  } : null;
+  const out: string[] = [];
+  for (const e of ents) {
+    if (out.length >= MAX_COLLISIONS) break;
+    if (hidden.has(e.layerId) || !e.text.trim()) continue;
+    const b = entityBBox(e, paperCtx);
+    if (!b) continue;
+    const name = `"${shortText(e)}" (${labelOf(e)})`;
+    if (b.minX < -0.1 || b.minY < -0.1 || b.maxX > paper.w + 0.1 || b.maxY > paper.h + 0.1) {
+      out.push(`${name} runs off sheet (${round(paper.w)}×${round(paper.h)} mm)`);
+    }
+    if (out.length < MAX_COLLISIONS && tbBox && overlaps(b, tbBox, 0.1)) {
+      out.push(`${name} overlaps title block`);
+    }
+    for (const v of layout.viewports) {
+      if (out.length >= MAX_COLLISIONS) break;
+      const vpBox: BBox = { minX: v.x, minY: v.y, maxX: v.x + v.w, maxY: v.y + v.h };
+      if (overlaps(b, vpBox, 0.1)) {
+        out.push(`${name} overlaps viewport ${v.id}`);
+      }
+    }
+  }
+  return out;
+}
+
+/** Visible dimension text boxes overlapping a visible text entity or another dimension's text box. `told`: pairs that a warning already names. */
+export function dimensionOverlaps(doc: CadDocument, ctx?: PrimContext, told?: Set<string>): string[] {
+  const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
+  const scales = new Map(doc.layers.map((l) => [l.id, l.scale]));
+  const effCtx: PrimContext = ctx?.layerScale ? ctx : { ...ctx, layerScale: (id) => scales.get(id) ?? 1 };
+  const style = dimStyleOf(doc);
+  const dims: { e: DimensionEntity; text: string; b: BBox }[] = [];
+  const texts: { e: TextEntity; b: BBox }[] = [];
+  for (const e of doc.entities) {
+    if (e.bufferOf || hidden.has(e.layerId)) continue;
+    if (e.kind === "dimension") {
+      const k = effCtx.layerScale!(e.layerId);
+      const g = dimGeometry(e, k, style, doc.units);
+      if (!g.text || !g.text.str.trim()) continue;
+      dims.push({ e, text: g.text.str, b: cornersBox(textBox(g.text)) });
+    } else if (e.kind === "text" && e.text.trim()) {
+      const b = entityBBox(e, effCtx);
+      if (b) texts.push({ e, b });
+    }
+  }
+  const out: string[] = [];
+  for (let i = 0; i < dims.length && out.length < MAX_COLLISIONS; i++) {
+    const a = dims[i];
+    for (let j = i + 1; j < dims.length && out.length < MAX_COLLISIONS; j++) {
+      const b = dims[j];
+      if (overlaps(a.b, b.b, 0.1) && !told?.has(pairKey(a.e.id, b.e.id))) {
+        out.push(`dim "${shortLabel(a.text)}" (${labelOf(a.e)}) overlaps dim "${shortLabel(b.text)}" (${labelOf(b.e)})`);
+      }
+    }
+    for (let j = 0; j < texts.length && out.length < MAX_COLLISIONS; j++) {
+      const t = texts[j];
+      if (overlaps(a.b, t.b, 0.1) && !told?.has(pairKey(a.e.id, t.e.id))) {
+        out.push(`dim "${shortLabel(a.text)}" (${labelOf(a.e)}) overlaps "${shortText(t.e)}" (${labelOf(t.e)})`);
+      }
+    }
+  }
+  return out;
+}
+
 export interface SpatialReport {
   textOverlaps?: string[];
+  dimensionOverlaps?: string[];
+  sheetOverlaps?: string[];
   coverage?: string[];
   labels?: string[];
   roomConnections?: string[];
 }
 
 /** Combined compact spatial report for view_drawing. Omits empty sections to save tokens. */
-export function buildSpatialReport(doc: CadDocument, ctx?: PrimContext, layout?: Layout | null): SpatialReport | null {
-  const overlapsFound = textOverlaps(doc, ctx);
+export function buildSpatialReport(doc: CadDocument, ctx?: PrimContext, layout?: Layout | null, told?: Set<string>): SpatialReport | null {
+  const overlapsFound = textOverlaps(doc, ctx, told);
+  const dimOverlaps = dimensionOverlaps(doc, ctx, told);
+  const sheetHits = layout ? sheetOverlaps(doc, layout, ctx) : [];
   const coverage = layout ? viewportCoverage(doc, layout, ctx) : [];
   const labels = layout ? [] : relativeLabels(doc, ctx);
   const roomConnections = layout ? [] : roomAdjacency(doc, ctx);
-  if (!overlapsFound.length && !coverage.length && !labels.length && !roomConnections.length) return null;
+  if (!overlapsFound.length && !dimOverlaps.length && !sheetHits.length && !coverage.length && !labels.length && !roomConnections.length) return null;
   return {
     ...(overlapsFound.length ? { textOverlaps: overlapsFound } : {}),
+    ...(dimOverlaps.length ? { dimensionOverlaps: dimOverlaps } : {}),
+    ...(sheetHits.length ? { sheetOverlaps: sheetHits } : {}),
     ...(coverage.length ? { coverage } : {}),
     ...(labels.length ? { labels } : {}),
     ...(roomConnections.length ? { roomConnections } : {}),

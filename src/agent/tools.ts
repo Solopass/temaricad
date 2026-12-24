@@ -1,7 +1,6 @@
 // Runs Agent Bridge tools against the open drawing. No DOM: the host passes in
 // the things that need the UI (asking the user, zooming the view, rendering).
 // Every change is one commit labelled "Agent: <tool>", so it is one undo step.
-import { serializeDocument } from "../io/nativeJson";
 import type { CadDocument, Entity, Layer } from "../kernel/types";
 import { transformEntity } from "../kernel/edit";
 import { entityBBox } from "../kernel/prims";
@@ -40,7 +39,7 @@ import {
   nameTag, withIds, withStyle, ownObjects, sheetInfo, viewportInfo } from "./common";
 import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS } from "./commands";
-import { FILE_HANDLERS, toBase64 } from "./fileTools";
+import { FILE_HANDLERS, keepUnsaved } from "./fileTools";
 import { lengthsInMm } from "./lengths";
 import { drawnOnPanels, refusePartial } from "./guards";
 import { madeSets, setsAmong } from "./madeSets";
@@ -186,7 +185,7 @@ const handlers: Record<string, Handler> = {
     // Nobody is asked, and undo ends when another drawing is opened: keep a copy of work that is not on disk.
     const copy =
       host.unattended && store().isDirty() && ents.some((e) => !own.has(e.id))
-        ? { __keep: { name: `${store().fileName.replace(/\.[^.]+$/, "")} before delete`, base64: toBase64(new TextEncoder().encode(serializeDocument(now))) } }
+        ? keepUnsaved()
         : {};
     const still = editable(now, ents.map((e) => e.id));
     store().commit(removePatch(now, `${AGENT_LABEL}delete`, still.map((e) => e.id)));

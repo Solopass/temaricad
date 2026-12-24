@@ -3,6 +3,7 @@ import { fillProblem } from "../kernel/materials";
 import type { CadDocument, Entity, Id, Layer, Layout, PaperViewport } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { entityBBox, unionBox } from "../kernel/prims";
+import type { DocProps } from "../state/ops";
 import { canSelect } from "../state/selection";
 import { PAPER_SIZES } from "../io/plot";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
@@ -522,6 +523,20 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
     throw e;
   }
   return fail("unreachable");
+}
+
+/** Did the agent put this in the drawing's properties (a revision, a text on a sheet), with nobody else changing it since? Read from the undo steps, as ownObjects does. */
+export function ownProp(pick: (p: DocProps) => unknown): boolean {
+  let own = false;
+  for (const { label, ops } of store().undoStack)
+    for (const o of ops) {
+      if (o.op !== "docProps") continue;
+      const [was, now] = [pick(o.before), pick(o.after)];
+      if (JSON.stringify(was) === JSON.stringify(now)) continue;
+      const agent = label.startsWith(AGENT_LABEL);
+      own = agent && (was === undefined || own);
+    }
+  return own;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { MATERIAL_IDS } from "../kernel/materials";
+import type { CadDocument, Entity } from "../kernel/types";
 import { WALL_PRESETS } from "../kernel/wallBuild";
 // "Instructions first": the words that ask an AI to write instructions, and the words that hand
 // them to the local agent. Pure text with no imports, so the bridge can load it too.
@@ -35,17 +36,24 @@ export const WRITING_RULES = [
   "- Plain text, no code, under 1500 words.",
 ].join("\n");
 
+function taskDomains(task: string) {
+  const text = task.toLowerCase();
+  return {
+    wantBuilding: /\b(room|rooms|floor\s*plan|bedroom|bathroom|kitchen|living|hall|door|window|wall\s+style|insulated\s+wall)\b/.test(text),
+    wantPanels: /\b(panel|panels|cladding|soffit|gable|fascia|joint|flat\s+pattern|composite|phenolic)\b/.test(text),
+    wantSolids: /\b(3d|solid|solids|shelf|box|cylinder|iso|isometric|perspective|cutaway|wall\s+view|stud|girt|chair|table|desk|cabinet|furniture|bracket)\b/.test(text),
+    wantSheet: /\b(sheet|layout|viewport|pdf|title\s*block|a0|a1|a2|a3|a4|letter|tabloid|arch|ansi|export|print)\b/.test(text),
+  };
+}
+
 /**
- * Pick only the domain rule lines relevant to `task` and `drawing` so planning prompts stay
- * focused and short. Falls back to the full WRITING_RULES when the domain is broad or unclear.
+ * Pick only the domain rule lines relevant to `task` so planning prompts stay
+ * focused and short. Searches only the task text (never the open drawing description),
+ * and falls back to the full WRITING_RULES unless building, panels or 3D is requested.
  */
-export function writingRulesFor(task: string, drawing = ""): string {
-  const text = `${task}\n${drawing}`.toLowerCase();
-  const wantBuilding = /\b(room|rooms|floor\s*plan|bedroom|bathroom|kitchen|living|hall|door|window|wall\s+style|insulated\s+wall)\b/.test(text);
-  const wantPanels = /\b(panel|panels|cladding|soffit|gable|fascia|joint|flat\s+pattern|composite|phenolic)\b/.test(text);
-  const wantSolids = /\b(3d|solid|solids|shelf|box|cylinder|iso|isometric|perspective|cutaway|wall\s+view|stud|girt)\b/.test(text);
-  const wantSheet = /\b(sheet|layout|viewport|pdf|title\s*block|a0|a1|a2|a3|a4|letter|tabloid|arch|ansi|export|print)\b/.test(text);
-  if (!wantBuilding && !wantPanels && !wantSolids && !wantSheet) return WRITING_RULES;
+export function writingRulesFor(task: string, _drawing = ""): string {
+  const { wantBuilding, wantPanels, wantSolids, wantSheet } = taskDomains(task);
+  if (!wantBuilding && !wantPanels && !wantSolids) return WRITING_RULES;
   return WRITING_RULES.split("\n")
     .filter((line) => {
       if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms")) return wantBuilding;
@@ -55,6 +63,33 @@ export function writingRulesFor(task: string, drawing = ""): string {
       return true;
     })
     .join("\n");
+}
+
+/** What the drawing already holds. A task that changes it seldom names it: "move the window" may mean one in a panel layout. */
+function drawingDomains(doc?: Pick<CadDocument, "entities">) {
+  const has = (test: (e: Entity) => boolean) => !!doc?.entities.some((e) => !e.bufferOf && test(e));
+  return {
+    hasBuilding: has((e) => e.kind === "wall" || (e.kind === "text" && !!e.room)),
+    hasPanels: has((e) => e.kind === "polyline" && !!(e.panels || e.panelDetails || e.panelFlats)),
+    hasSolids: has((e) => e.kind === "polyline" && !!e.view3d),
+  };
+}
+
+/**
+ * Comma-separated TEMARICAD_TOOL_GROUPS value for a fresh task, or undefined to
+ * keep all tool groups enabled (when no specific domain matches). What is in the open
+ * drawing always keeps the tools that change it.
+ */
+export function toolGroupsFor(task: string, doc?: Pick<CadDocument, "entities">): string | undefined {
+  const { wantBuilding, wantPanels, wantSolids, wantSheet } = taskDomains(task);
+  if (!wantBuilding && !wantPanels && !wantSolids) return undefined;
+  const { hasBuilding, hasPanels, hasSolids } = drawingDomains(doc);
+  const groups: string[] = [];
+  if (wantBuilding || hasBuilding) groups.push("building");
+  if (wantPanels || hasPanels) groups.push("panels");
+  if (wantSolids || hasSolids) groups.push("solids", "part");
+  if (wantSheet) groups.push("sheet");
+  return groups.join(",");
 }
 
 /** Asks a web AI for instructions. `drawing` describes the open drawing. */
