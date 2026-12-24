@@ -8,6 +8,9 @@ import { type CornerAt, type ViewMatch, boxCorners, matchView } from "../kernel/
 import { pictureOf, viewSpace } from "../kernel/solidItems";
 import { type OrbitView, PERSPECTIVE_VIEWS } from "../kernel/solidViews";
 import { MAX_FADE, type Underlay, printedAt, scaleUnderlay } from "../kernel/underlay";
+import { EntityIndex } from "../kernel/spatialIndex";
+import { snap } from "../kernel/snapEngine";
+import { type PackedLines, linesNear } from "../kernel/underlayLines";
 import type { Vec2 } from "../kernel/vec";
 import { isPdf } from "../io/pdfPage";
 import type { Op } from "../state/ops";
@@ -23,6 +26,7 @@ const W = 720;
 const H = 440;
 const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
 const FRONT = [0, 1, 5, 4];
+const NOTHING = new EntityIndex([]);
 
 export function PictureDialog({ view, onClose }: { view: FoundView | null; onClose(): void }) {
   useEscape(onClose);
@@ -91,7 +95,7 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
     };
   }, []);
 
-  const putIn = (p: { image: string; w: number; h: number; paper?: number }, printed?: number) => {
+  const putIn = (p: { image: string; w: number; h: number; paper?: number; lines?: PackedLines }, printed?: number) => {
     const u = now.current;
     const drawn = doc.layers.find((l) => l.id === doc.activeLayerId)?.scale || 1;
     const wide = viewportRef.current?.currentView();
@@ -100,7 +104,7 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
     const mm = p.w * size;
     // Until a place or size has been settled, it lies in the middle of the view.
     const kept = doc.underlay || sized.current ? u?.at : undefined;
-    setU({ at: kept ?? { x: (wide?.cx ?? 0) - mm / 2, y: (wide?.cy ?? 0) - (p.h * size) / 2 }, size, w: p.w, h: p.h, ...(p.paper ? { paper: p.paper } : {}), fade: u?.fade ?? 0.5 });
+    setU({ at: kept ?? { x: (wide?.cx ?? 0) - mm / 2, y: (wide?.cy ?? 0) - (p.h * size) / 2 }, size, w: p.w, h: p.h, ...(p.paper ? { paper: p.paper } : {}), ...(p.lines ? { lines: p.lines } : {}), ...(u?.noSnap ? { noSnap: true as const } : {}), fade: u?.fade ?? 0.5 });
     setImage(p.image);
     setCam(fit(p));
     setEnds([]);
@@ -190,12 +194,14 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
     setPins(next);
     follow(next, false);
   };
+  /** A click beside a corner of the PDF's lines means the corner. */
+  const onLine = (p: Vec2): Vec2 => snap(p, NOTHING, { modifiers: { endpoint: true, intersection: true }, tolerance: (8 / cam.k) * u!.size }, { under: linesNear({ ...u!, hidden: undefined, noSnap: undefined }) }).point;
   const onUp = (e: ReactPointerEvent) => {
     const d = drag.current;
     drag.current = null;
     if (!d || !u) return;
     if (d.corner !== undefined && d.moved) follow(pins, true);
-    else if (!d.moved && mode === "scale") setEnds((old) => [...(old.length > 1 ? [] : old), toModel(e)]);
+    else if (!d.moved && mode === "scale") setEnds((old) => [...(old.length > 1 ? [] : old), onLine(toModel(e))]);
   };
   const onWheel = (e: React.WheelEvent) => {
     const r = svg.current!.getBoundingClientRect();
@@ -349,6 +355,12 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
                 <input type="checkbox" aria-label="Show it" checked={!u.hidden} onChange={(e) => { const { hidden: _h, ...rest } = u; setU(e.target.checked ? rest : { ...rest, hidden: true }); }} />
                 Show it
               </label>
+              {u.lines && (
+                <label className="flex items-center gap-1">
+                  <input type="checkbox" aria-label="Snap to its lines" checked={!u.noSnap} onChange={(e) => { const { noSnap: _n, ...rest } = u; setU(e.target.checked ? rest : { ...rest, noSnap: true }); }} />
+                  Snap to its lines
+                </label>
+              )}
               {mode === "scale" ? (
                 <span className="flex items-center gap-2">
                   <LengthField label="Real distance" value={length} min={0.001} onChange={setLength} />

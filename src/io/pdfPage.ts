@@ -1,6 +1,8 @@
 // One page of a PDF as a picture to trace over. The app and the command line both use this; each gives pdf.js its own files and canvas.
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { MAX_IMAGE } from "../kernel/underlay";
+import { type PackedLines, packLines } from "../kernel/underlayLines";
+import { type Ops, pageLines } from "./pdfLines";
 import { PRINT_SCALES } from "../state/scales";
 
 /** PDF points are 1/72 inch. */
@@ -19,6 +21,8 @@ export interface PdfPicture {
   paper: number;
   /** The scales written on the page, model mm per paper mm. */
   scales: number[];
+  /** What to snap to. A scan has none. */
+  lines?: PackedLines;
 }
 export interface PageCanvas {
   width: number;
@@ -66,8 +70,8 @@ async function textOf(page: PDFPageProxy): Promise<string> {
   }
 }
 
-/** Draws page `n` (from 1). `make` gives an empty canvas of that size. */
-export async function pageAsPicture(pdf: PDFDocumentProxy, n: number, make: (w: number, h: number) => PageCanvas): Promise<PdfPicture> {
+/** Draws page `n` (from 1). `OPS` is the table of pdf.js; `make` gives an empty canvas of that size. */
+export async function pageAsPicture(pdf: PDFDocumentProxy, n: number, OPS: Ops, make: (w: number, h: number) => PageCanvas): Promise<PdfPicture> {
   const page = await pdf.getPage(n);
   const full = page.getViewport({ scale: 1 });
   const { k, w, h, paper } = pagePixels(full.width, full.height);
@@ -80,7 +84,8 @@ export async function pageAsPicture(pdf: PDFDocumentProxy, n: number, make: (w: 
       image = canvas.toDataURL("image/jpeg", q);
     }
     if (image.length > MAX_IMAGE || !image.startsWith("data:image/")) throw new Error("That page is too large to put behind the drawing.");
-    return { image, w, h, paper, scales: scalesIn(await textOf(page)) };
+    const lines = packLines(await pageLines(pdf, page, OPS, k, w, h));
+    return { image, w, h, paper, scales: scalesIn(await textOf(page)), ...(lines ? { lines } : {}) };
   } finally {
     canvas.width = canvas.height = 0; // gives the memory back at once
     page.cleanup();
