@@ -232,7 +232,7 @@ describe("agent folder (bridge)", () => {
     await routeCall(hub, root, "open_drawing", { path: "r.tcad", _file: { base64: "evil" } });
     expect(text(calls[4].args._file.base64)).toBe("drawing");
     expect(calls.map((c) => c.name)).toEqual(["save_drawing", "_mark_done", "save_drawing", "_mark_done", "open_drawing"]);
-    expect(calls[1].args).toEqual({ token: "t1", name: "r.tcad", stamp: expect.stringMatching(/^[\d.]+:7$/) });
+    expect(calls[1].args).toEqual({ token: "t1", name: "r.tcad", full: join(root, "r.tcad"), stamp: expect.stringMatching(/^[\d.]+:7$/) });
     const img = await routeCall(hub, root, "view_drawing", {});
     expect(img.image).toEqual({ data: "AAAA", mimeType: "image/png" });
     expect(JSON.parse((await routeCall(hub, root, "list_files", {})).text).files.length).toBeGreaterThan(0);

@@ -24,7 +24,7 @@ export async function routeCall(hub: Pick<Hub, "call">, root: string, name: stri
   if (def.file === "list") return { text: JSON.stringify(listAgentFiles(root)) };
   if (def.file === "read") {
     const f = readAgentFile(root, args.path, ["tcad", "dxf"]);
-    const r = await hub.call(name, { ...args, path: f.name, _stamp: fileStamp(resolveInAgentDir(root, args.path)), _file: { base64: Buffer.from(f.bytes).toString("base64") } });
+    const r = await hub.call(name, { ...args, path: f.name, _full: resolveInAgentDir(root, args.path), _stamp: fileStamp(resolveInAgentDir(root, args.path)), _file: { base64: Buffer.from(f.bytes).toString("base64") } });
     return { text: JSON.stringify(r) };
   }
   if (def.file === "delete") {
@@ -50,7 +50,7 @@ export async function routeCall(hub: Pick<Hub, "call">, root: string, name: stri
     // The app marks the drawing saved only now that the file is really on disk.
     if (token) {
       try {
-        await hub.call("_mark_done", { token, stamp: fileStamp(full), name: String(args.path) });
+        await hub.call("_mark_done", { token, stamp: fileStamp(full), name: String(args.path), full });
       } catch (e) {
         if (name !== "save_drawing") return { text: JSON.stringify({ ...rest, file: full }) };
         const note = `The file was written, but TemariCAD could not mark the drawing as saved (${(e as Error).message}); it still shows unsaved changes.`;

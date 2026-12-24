@@ -2,6 +2,7 @@ mod agent;
 mod bridge;
 mod opened;
 mod pictures;
+mod saving;
 
 use bridge::Bridge;
 use serde_json::Value;
@@ -48,7 +49,7 @@ pub fn run() {
     // Native Open/Save dialogs; files the user picks there become readable/writable.
     .plugin(tauri_plugin_dialog::init())
     // File access, scoped in capabilities/default.json to the app's own data folder
-    // (recovery copies) plus whatever the user picks in a dialog.
+    // (recovery copies), Documents/TemariCAD (see saving.rs) and whatever the user picks in a dialog.
     .plugin(tauri_plugin_fs::init())
     // Says when the agent is done or needs an answer.
     .plugin(tauri_plugin_notification::init())
@@ -56,7 +57,7 @@ pub fn run() {
     // The Agent panel: run the user's own agent program (see agent.rs).
     .manage(agent::AgentState::default())
     .manage(opened::OpenedFiles::default())
-    .invoke_handler(tauri::generate_handler![tcad_hello, tcad_respond, agent::agent_problem, agent::agent_start, agent::agent_stop, opened::take_opened_files, pictures::read_picture])
+    .invoke_handler(tauri::generate_handler![tcad_hello, tcad_respond, agent::agent_problem, agent::agent_start, agent::agent_stop, opened::take_opened_files, pictures::read_picture, saving::new_file])
     .setup(move |app| {
       opened::add(app.handle(), std::env::args_os().skip(1), &std::env::current_dir().unwrap_or_default());
       if cfg!(debug_assertions) {

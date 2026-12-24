@@ -9,6 +9,8 @@ export interface Recovery {
   savedAt: string;
   fileName: string;
   text: string;
+  /** Desktop: the drawing's own file, if it has one. */
+  filePath?: string | null;
 }
 
 async function tauriPaths() {

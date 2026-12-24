@@ -81,8 +81,23 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
 }
 
 /**
+ * Desktop: a new empty file called `name`, or "name (2)" and so on when that is taken, beside the file `beside` or
+ * else in Documents/TemariCAD (see src-tauri/src/saving.rs). Null when no file can be made there.
+ */
+async function newFile(name: string, beside: string | null): Promise<string | null> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return (await invoke<string | null>("new_file", { name, beside })) || null;
+  } catch (e) {
+    console.warn("no new file without asking", e);
+    return null;
+  }
+}
+
+/**
  * Save data. With `path` (desktop) or a remembered handle (browser) and `ask` false,
- * writes straight back; otherwise asks where. Returns the chosen name/path, or null if cancelled.
+ * writes straight back. With `beside` it goes to a new file without asking (browser: a download).
+ * Otherwise, or when that can't be done, asks where. Returns the chosen name/path, or null if cancelled.
  */
 export async function saveFile(opts: {
   suggestedName: string;
@@ -92,12 +107,16 @@ export async function saveFile(opts: {
   /** Browser handle of the document's own file (from open or an earlier save). */
   handle?: unknown;
   ask?: boolean;
-}): Promise<{ name: string; path: string | null; handle?: unknown } | null> {
+  /** Don't ask: a new file beside this one, or in the app's own folder when null. */
+  beside?: string | null;
+}): Promise<{ name: string; path: string | null; handle?: unknown; placed?: boolean } | null> {
   const { data } = opts;
   if (isTauri()) {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const { writeFile, writeTextFile } = await import("@tauri-apps/plugin-fs");
     let path = opts.ask === false ? opts.path : null;
+    const placed = !path && opts.beside !== undefined ? await newFile(opts.suggestedName, opts.beside) : null;
+    path ||= placed;
     if (!path) path = await save({ defaultPath: opts.suggestedName, filters: opts.filters });
     if (!path) return null;
     // Write beside the target, then rename over it, so a failed write can't truncate the existing file.
@@ -114,16 +133,22 @@ export async function saveFile(opts: {
         /* nothing to clean up */
       }
       // The fs scope may only cover the picked path itself, not its ".tmp" sibling.
-      if (!/forbidden|scope|not allowed|permission/i.test(String((err as Error)?.message ?? err))) throw err;
-      if (typeof data === "string") await writeTextFile(path, data);
-      else await writeFile(path, data);
+      try {
+        if (!/forbidden|scope|not allowed|permission/i.test(String((err as Error)?.message ?? err))) throw err;
+        if (typeof data === "string") await writeTextFile(path, data);
+        else await writeFile(path, data);
+      } catch (e) {
+        // Don't leave the empty file that only held the name.
+        if (placed) await remove(placed).catch(() => undefined);
+        throw e;
+      }
     }
-    return { name: baseName(path), path };
+    return { name: baseName(path), path, ...(placed ? { placed: true } : {}) };
   }
   const w = fsa();
   const blob = new Blob([typeof data === "string" ? data : (data as BlobPart)]);
   let h = opts.ask === false ? (opts.handle as Handle | undefined) : undefined;
-  if (!h && w.showSaveFilePicker) {
+  if (!h && opts.beside === undefined && w.showSaveFilePicker) {
     try {
       h = await w.showSaveFilePicker({ suggestedName: opts.suggestedName, ...typesOption(opts.filters) });
     } catch (err) {

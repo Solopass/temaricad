@@ -26,10 +26,11 @@ import { besidePage, layoutPaper, ownPage, plottedModel, sheetBounds } from "./s
 import { drawingSet } from "./drawingSet";
 import { layoutTitle, titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
-import { isTauri, openFile, saveFile, type OpenedFile } from "../io/platform";
+import { isTauri, openFile, readPath, saveFile, type OpenedFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
 import { host } from "../api/host";
 import type { Layout } from "../kernel/types";
+import { asksWhere } from "./askWhere";
 import { postNotice } from "./notices";
 import { storeRecent } from "./recentFiles";
 import { templateById } from "./templates";
@@ -47,6 +48,29 @@ const currentHandle = () => (docHandle && docHandle.seq === store().loadSeq ? do
 export const forgetFileHandle = () => {
   docHandle = null;
 };
+
+/**
+ * Desktop: the file of a drawing that came in another way than File > Open (recovered, from the recent list, or saved
+ * by an agent), so Save goes back there instead of making a second copy. `path` null: it has a file, but not known where.
+ */
+let place: { path: string | null; seq: number } | null = null;
+export const rememberPlace = (path: string | null) => {
+  place = { path, seq: store().loadSeq };
+};
+const currentPlace = () => (place && place.seq === store().loadSeq ? place : null);
+/** The file of the open drawing, if it has one. */
+export const drawingPlace = (): string | null => store().filePath ?? currentPlace()?.path ?? null;
+
+const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, "");
+
+/** Save an export or another new file without asking where, unless the user wants to be asked. Says where it went. */
+export async function saveNew(opts: { suggestedName: string; filters: { name: string; extensions: string[] }[]; data: string | Uint8Array }, note?: string) {
+  const r = await saveFile({ ...opts, ...(asksWhere() ? {} : { beside: drawingPlace() }) });
+  if (!r) return null;
+  const where = r.placed && r.path ? `Saved as "${r.name}" in ${folderOf(r.path)}.` : "";
+  if (where || note) postNotice([note, where].filter(Boolean).join(" "));
+  return r;
+}
 
 /** OK to throw away the current drawing? */
 export async function confirmDiscard(action = "continue"): Promise<boolean> {
@@ -86,19 +110,23 @@ export async function startFromTemplate(id: string): Promise<boolean> {
   return true;
 }
 
-function rememberOpenFile(name: string, text: string) {
-  storeRecent({ name, savedAt: new Date().toISOString(), text });
+function rememberOpenFile(name: string, text: string, path: string | null = null) {
+  storeRecent({ name, savedAt: new Date().toISOString(), text, ...(path ? { path } : {}) });
 }
 
 /** Open a drawing kept in the recent list. False when the user keeps the current one. */
-export async function reopenRecent(name: string, text: string): Promise<boolean> {
+export async function reopenRecent(name: string, text: string, path: string | null = null): Promise<boolean> {
+  // The file itself, when it may be read: it can be newer than the copy in the list.
+  const file = path && isTauri() ? await readPath(path).catch(() => null) : null;
   if (!(await confirmDiscardCurrent("open another drawing"))) return false;
   try {
+    if (file) return await loadDrawing(file, async () => true);
     const r = parseDocument(text);
     store().load(r.doc, { name });
     docHandle = null;
+    rememberPlace(path);
     void clearRecovery();
-    rememberOpenFile(name, text);
+    rememberOpenFile(name, text, path);
     if (r.warnings.length) postNotice(r.warnings.join(" "), "error");
     return true;
   } catch (e) {
@@ -163,7 +191,7 @@ export async function loadDrawing(f: OpenedFile, ok: () => Promise<boolean>): Pr
   if (!(await ok())) return false;
   store().load(r.doc, { name: f.name, path: f.path });
   docHandle = f.handle ? { handle: f.handle, seq: store().loadSeq } : null;
-  rememberOpenFile(f.name, text);
+  rememberOpenFile(f.name, text, f.path);
   if (r.warnings.length) postNotice(r.warnings.join(" "), "error");
   void clearRecovery();
   return true;
@@ -209,17 +237,35 @@ export async function openDrawing() {
   }
 }
 
-async function writeDrawing(ask: boolean) {
+/** What to call the drawing's file. One nobody has named yet takes the title in its title block. */
+function drawingFileName(): string {
+  const { fileName, doc } = store();
+  const title = /^untitled(\.tcad)?$/i.test(fileName) ? fileSafe((doc.titleBlock?.title ?? "").replace(/\s+/g, " ").slice(0, 80)) : "";
+  if (title) return `${title}.${FILE_EXT}`;
+  return /\.tcad$/i.test(fileName) ? fileName : `${stem(fileName)}.${FILE_EXT}`;
+}
+
+/** `ask`: open the file window. `new`: a new file without asking. Otherwise back to `path`, or the browser's handle. */
+async function writeDrawing(how: "ask" | "new" | "back", path: string | null = store().filePath) {
   const s = store();
-  const name = /\.tcad$/i.test(s.fileName) ? s.fileName : `${stem(s.fileName)}.${FILE_EXT}`;
   const savedTop = s.undoStack.at(-1) ?? null;
   const startVersion = s.version;
   const savedDoc = s.doc;
   const seq = s.loadSeq;
   const text = serializeDocument(savedDoc);
-  const r = await saveFile({ suggestedName: name, filters: [DRAWING], data: text, path: s.filePath, handle: currentHandle(), ask });
+  const r = await saveFile({
+    // Starts the window in the folder of a file that is known but couldn't be written to.
+    suggestedName: (how === "ask" && !s.filePath && currentPlace()?.path) || drawingFileName(),
+    filters: [DRAWING],
+    data: text,
+    path: how === "back" ? path : null,
+    handle: currentHandle(),
+    ask: how === "ask",
+    ...(how === "new" ? { beside: null } : {}),
+  });
   if (!r) return false;
-  rememberOpenFile(r.name, text);
+  rememberOpenFile(r.name, text, r.path);
+  if (r.placed && r.path) postNotice(`Saved as "${r.name}" in ${folderOf(r.path)}. Use Save As to put it somewhere else.`);
   // Another drawing was loaded while the picker was open: the file was written, but it is not that drawing's file.
   if (store().loadSeq !== seq) return true;
   if (r.handle) docHandle = { handle: r.handle, seq };
@@ -242,19 +288,39 @@ async function reported<T>(what: string, fn: () => Promise<T>): Promise<T | unde
   }
 }
 
-/** Save to the current file (asks where the first time). */
-export const saveDrawing = async (): Promise<boolean> => {
-  const s = store();
-  // Ask where unless this drawing has its own file (desktop: a path; browser: a handle).
-  const ask = isTauri() ? !s.filePath : !currentHandle();
-  return (await reported("Save", () => writeDrawing(ask))) ?? false;
+async function saveInPlace(): Promise<boolean> {
+  // Browser: only the picker gives a file that later saves can go back to, so the first save asks.
+  if (!isTauri()) return writeDrawing(currentHandle() ? "back" : "ask");
+  if (store().filePath) return writeDrawing("back");
+  const known = currentPlace();
+  if (!known) return writeDrawing(asksWhere() ? "ask" : "new");
+  if (known.path) {
+    try {
+      return await writeDrawing("back", known.path);
+    } catch (e) {
+      // Not a file this run of the app may write to, or its folder is gone. The user has to point at it.
+      console.warn(`cannot save to ${known.path}`, e);
+    }
+  }
+  return writeDrawing("ask");
+}
+
+let saving: Promise<unknown> = Promise.resolve();
+/**
+ * Save to the drawing's own file. A new drawing gets one in Documents/TemariCAD without asking (see askWhere.ts).
+ * One save at a time: a second Ctrl+S must find the file the first one made, not make another.
+ */
+export const saveDrawing = (): Promise<boolean> => {
+  const next = saving.then(async () => (await reported("Save", saveInPlace)) ?? false);
+  saving = next;
+  return next;
 };
-export const saveDrawingAs = async (): Promise<boolean> => (await reported("Save As", () => writeDrawing(true))) ?? false;
+export const saveDrawingAs = async (): Promise<boolean> => (await reported("Save As", () => writeDrawing("ask"))) ?? false;
 
 export const exportDxfFile = () => reported("Export DXF", exportDxfFileRaw);
 async function exportDxfFileRaw() {
   const s = store();
-  await saveFile({ suggestedName: `${stem(s.fileName)}.dxf`, filters: [DXF], data: exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => layoutTitle(s.doc, l) }) });
+  await saveNew({ suggestedName: `${stem(drawingFileName())}.dxf`, filters: [DXF], data: exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => layoutTitle(s.doc, l) }) });
 }
 
 /**
@@ -356,7 +422,7 @@ export const exportPanelList = () =>
     if (!found) return;
     const { layout } = found;
     const { doc, fileName } = store();
-    await saveFile({
+    await saveNew({
       suggestedName: `${layout.name ? layout.name.replace(/[\\/:*?"<>|]/g, " ") : stem(fileName)} panel list.xlsx`,
       filters: [{ name: "Excel", extensions: ["xlsx"] }],
       data: writeXlsx(panelWorkbook(layout, layoutPanels(layout, doc.units), doc.units)),
@@ -373,24 +439,23 @@ export const exportCuttingFiles = () =>
     const set = cuttingFiles(layout, layoutPanels(layout, doc.units), doc.units, { fixing: fixingFor(doc, found.carrier.groups!.at(-1)!, layout) });
     const left = set.left.length ? ` Left out, because their folded edges run into each other: ${set.left.join(", ")}.` : "";
     if (!set.files.length) return postNotice(`There is nothing to cut.${left}`);
-    const saved = await saveFile({
+    const large = set.tooLarge.length ? ` Larger than the sheet: ${set.tooLarge.join(", ")}.` : "";
+    const note = `${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${large}${layout.system === "phenolic" ? ` ${set.fasteners}` : ""}${layout.verified ? "" : " The wall is not marked as measured on site, so the files say not to cut yet."}`;
+    await saveNew({
       suggestedName: `${layout.name ? fileSafe(layout.name) : stem(fileName)} cutting files.zip`,
       filters: [{ name: "Zip", extensions: ["zip"] }],
       data: set.zip,
-    });
-    if (!saved) return;
-    const large = set.tooLarge.length ? ` Larger than the sheet: ${set.tooLarge.join(", ")}.` : "";
-    postNotice(`${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${large}${layout.system === "phenolic" ? ` ${set.fasteners}` : ""}${layout.verified ? "" : " The wall is not marked as measured on site, so the files say not to cut yet."}`);
+    }, note);
   });
 
 export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
 async function exportPngFileRaw() {
-  const { doc, fileName } = store();
+  const { doc } = store();
   const layout = activeLayout(doc);
   const png = layout ? await renderLayoutPng(layout) : ((await renderDrawingPng(3200))?.png ?? null);
   if (!png) return;
-  await saveFile({
-    suggestedName: `${stem(fileName)}.png`,
+  await saveNew({
+    suggestedName: `${stem(drawingFileName())}.png`,
     filters: [{ name: "PNG", extensions: ["png"] }],
     data: png,
   });
@@ -409,7 +474,7 @@ export async function exportSvgFile({ fit, ...st }: PlotStyle & { fit?: boolean 
   const data = laid
     ? exportSvg(laid.dl, { ...st, scale: 1, sheet: laid.paper, titleBlock: laid.title })
     : exportSvg(displayList(st.scale), { ...st, titleBlock: titleBlockLocal(s.doc, null, true, { scale: st.scale, fit }) });
-  await saveFile({ suggestedName: `${stem(s.fileName)}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data });
+  await saveNew({ suggestedName: `${stem(drawingFileName())}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data });
 }
 
 /** Extent of what plots (visible, non-guide entities). Without `all`, details and flat patterns that have their own sheet are left out. */
@@ -451,6 +516,6 @@ export function previewPdf(o: PdfOptions, layout: Layout | null = activeLayout(s
 export async function exportPdfFile(o: PdfOptions, all = false) {
   const { doc, index } = store();
   const r = all ? plotSheets(drawingSet(doc, index.ctx ?? {}), { ...o, title: stem(store().fileName), compress: true }) : previewPdf({ ...o, compress: true });
-  await saveFile({ suggestedName: `${stem(store().fileName)}.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }], data: pdfBytes(r.pdf) });
+  await saveNew({ suggestedName: `${stem(drawingFileName())}.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }], data: pdfBytes(r.pdf) });
   return r;
 }

@@ -166,7 +166,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
                 }
               }}
             >
-              Save SVG…
+              Save SVG
             </button>
             <button
               className="mac-btn"
@@ -182,7 +182,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
                 }
               }}
             >
-              Save PDF…
+              Save PDF
             </button>
           </div>
           </div>
