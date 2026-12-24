@@ -8,7 +8,7 @@ import { execute } from "../src/api/registry";
 import { Session } from "../src/api/session";
 import { run as cli } from "../src/cli/run";
 import { readPdfPage } from "../src/cli/pdfPage";
-import { pagePixels, scalesIn } from "../src/io/pdfPage";
+import { pagePixels, pdfProblem, scalesIn } from "../src/io/pdfPage";
 import { parseDocument, serializeDocument } from "../src/io/nativeJson";
 import { newDocument } from "../src/state/useDocumentStore";
 
@@ -83,6 +83,8 @@ test("damaged files and wrong arguments are refused with a reason", () => {
   const bad = join(dir, "bad.pdf");
   writeFileSync(bad, "%PDF-1.7 and then nothing");
   expect(set("--image", bad).error.message).toContain("could not be read");
+  // Only a damaged file is called damaged.
+  expect(pdfProblem(new Error("Invalid factory url"))).toBe("That PDF could not be opened: Invalid factory url");
   const s = new Session(newDocument());
   const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAADklEQVR4nGP4z8AARwwAIeYD/Y1eJu8AAAAASUVORK5CYII=";
   expect(execute(s, "underlay.set", { image: PNG, printed: 48 })).toMatchObject({ ok: false });

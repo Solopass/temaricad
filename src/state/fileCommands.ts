@@ -11,6 +11,7 @@ import { cuttingFiles, fileSafe } from "../io/cutFiles";
 import { writeXlsx } from "../io/xlsx";
 import { layoutPanels } from "../kernel/panels";
 import { panelWorkbook } from "../kernel/panelList";
+import { fixingFor } from "./panelViews";
 import { selectedPanels } from "./panels";
 import { exportSvg, type PlotStyle } from "../io/svgExporter";
 import { layoutDisplayList } from "../io/layoutPlot";
@@ -343,7 +344,7 @@ function chosenPanels() {
   const { doc, selection } = store();
   const all = doc.entities.filter((e) => e.kind === "polyline" && e.panels);
   const found = selectedPanels(doc, selection) ?? (all.length === 1 ? selectedPanels(doc, new Set([all[0].id])) : null);
-  if (found && typeof found !== "string") return found.layout;
+  if (found && typeof found !== "string") return found;
   postNotice(found ?? (all.length ? "Select the panel layout first." : "There is no panel layout in this drawing. Make one with Arrange ▸ Panel Layout."));
   return null;
 }
@@ -351,8 +352,9 @@ function chosenPanels() {
 /** The list of a panel layout as an Excel workbook. */
 export const exportPanelList = () =>
   reported("Panel list", async () => {
-    const layout = chosenPanels();
-    if (!layout) return;
+    const found = chosenPanels();
+    if (!found) return;
+    const { layout } = found;
     const { doc, fileName } = store();
     await saveFile({
       suggestedName: `${layout.name ? layout.name.replace(/[\\/:*?"<>|]/g, " ") : stem(fileName)} panel list.xlsx`,
@@ -364,10 +366,11 @@ export const exportPanelList = () =>
 /** A full-size DXF of every panel for the shop that cuts them, in one zip. */
 export const exportCuttingFiles = () =>
   reported("Cutting files", async () => {
-    const layout = chosenPanels();
-    if (!layout) return;
+    const found = chosenPanels();
+    if (!found) return;
+    const { layout } = found;
     const { doc, fileName } = store();
-    const set = cuttingFiles(layout, layoutPanels(layout, doc.units), doc.units);
+    const set = cuttingFiles(layout, layoutPanels(layout, doc.units), doc.units, { fixing: fixingFor(doc, found.carrier.groups!.at(-1)!, layout) });
     const left = set.left.length ? ` Left out, because their folded edges run into each other: ${set.left.join(", ")}.` : "";
     if (!set.files.length) return postNotice(`There is nothing to cut.${left}`);
     const saved = await saveFile({
@@ -377,7 +380,7 @@ export const exportCuttingFiles = () =>
     });
     if (!saved) return;
     const large = set.tooLarge.length ? ` Larger than the sheet: ${set.tooLarge.join(", ")}.` : "";
-    postNotice(`${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${large}${layout.verified ? "" : ` The ${layout.face ?? "wall"} is not marked as measured on site, so the files say not to cut yet.`}`);
+    postNotice(`${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${large}${layout.system === "phenolic" ? ` ${set.fasteners}` : ""}${layout.verified ? "" : ` The ${layout.face ?? "wall"} is not marked as measured on site, so the files say not to cut yet.`}`);
   });
 
 export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
