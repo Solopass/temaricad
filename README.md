@@ -112,6 +112,8 @@ There are two ways for an AI to draw:
 
 **Bug sweep:** `bun run sweep` calls the Agent Bridge tools about 2,000 times with good and odd arguments, without a model, and prints only what looks wrong: crashes, refused calls that still change the drawing, undo or reopening that gives another drawing, internal words in messages. It takes a few minutes and needs about 2 GB of free memory or more. `bun run sweep new` or `bun run sweep add_table` runs a part. It is not part of `bun test`; a finding is a lead to check, not a proven bug. Cases are in `bench/sweep/`.
 
+The same command also tries every `tcad` command with good and odd values (`bun run sweep tcad`) and the files going out and in: DXF and back, SVG, PDF, PNG, Excel, cutting files and damaged files (`bun run sweep files`). `bun run sweep:window` drives the real app in a hidden Chrome or Edge through every menu item, dialog and tool method (about six minutes).
+
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how it is built, the data model and decisions

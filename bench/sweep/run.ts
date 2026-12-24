@@ -1,25 +1,32 @@
-// `bun run sweep` tries the Agent Bridge tools with good and odd calls, without a model, and prints only
-// what looks wrong. It uses no AI and touches neither the open window nor the agent folder.
+// `bun run sweep` tries the Agent Bridge tools, every `tcad` command and the files going out and in, with good
+// and odd input, without a model, and prints only what looks wrong. It uses no AI and touches neither the
+// open window nor the agent folder. The app's window has its own: `bun run sweep:window` (window.ts).
 //
 //   bun run sweep                 everything (a few minutes)
+//   bun run sweep tcad            every `tcad` command (commands.ts), under a minute
+//   bun run sweep files           DXF, SVG, PDF, PNG, Excel, cutting files, .tcad files (files.ts)
 //   bun run sweep new             only the scripted checks of the wall, sheet and revision tools
-//   bun run sweep add_table boolean   only these tools or groups
+//   bun run sweep add_table tcad:move   only these tools, commands or groups
 //   bun run sweep --all           every failing call, not one per kind
 //
 // Exit code 1 when something was found. A finding is a lead, not a proven bug: read "expected".
 import type { Failure } from "./world";
 import { newTools } from "./new-tools";
+import { commandGroups } from "./commands";
+import { fileGroups } from "./files";
 import { AGENT_TOOLS } from "../../src/agent/toolDefs";
 
 const GROUP_TIME_MS = 180_000;
-const groups = [...Object.keys(newTools), ...AGENT_TOOLS.map((t) => t.name)];
+const groups = [...Object.keys(newTools), ...AGENT_TOOLS.map((t) => t.name), ...Object.keys(commandGroups), ...Object.keys(fileGroups)];
 
 if (process.argv[2] === "--child") {
   const name = process.argv[3];
   const { cleanUp } = await import("./world");
   const { everyTool, knownFields } = await import("./every-tool");
   try {
-    if (newTools[name]) await newTools[name]();
+    if (commandGroups[name]) await commandGroups[name]();
+    else if (fileGroups[name]) await fileGroups[name]();
+    else if (newTools[name]) await newTools[name]();
     else {
       await everyTool[name]();
       await knownFields(name);
@@ -32,10 +39,10 @@ if (process.argv[2] === "--child") {
 
 const flags = process.argv.slice(2).filter((a) => a.startsWith("--"));
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-const picked = !wanted.length ? groups : wanted.flatMap((w) => (w === "new" ? Object.keys(newTools) : [w]));
+const picked = !wanted.length ? groups : wanted.flatMap((w) => (w === "new" ? Object.keys(newTools) : w === "tcad" ? Object.keys(commandGroups) : w === "files" ? Object.keys(fileGroups) : [w]));
 const unknown = picked.filter((g) => !groups.includes(g));
 if (unknown.length) {
-  console.error(`Unknown: ${unknown.join(", ")}. Groups: ${Object.keys(newTools).join(", ")}, or a tool name.`);
+  console.error(`Unknown: ${unknown.join(", ")}. Groups: tcad, files, new, ${[...Object.keys(newTools), ...Object.keys(fileGroups)].join(", ")}, a tool name or tcad:<command>.`);
   process.exit(2);
 }
 
