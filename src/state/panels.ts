@@ -3,7 +3,8 @@
 // ordinary table that knows which layout it belongs to, so it can stand anywhere on the sheet.
 import { dimGeometry, dimStyleOf, textBox } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
-import { ENDS, type PanelLayout, type PanelOpening, type PanelPicture, isDoor, isImperial, layoutPanels, panelTable, panelNotes, sizeText } from "../kernel/panels";
+import { ENDS, type PanelLayout, type PanelOpening, type PanelPicture, isDoor, isImperial, layoutPanels, panelTable, panelNotes, sizeText, upTheFace, uprightOnly } from "../kernel/panels";
+import { boxOn, cutCell, isSlanted, outlineSpans } from "../kernel/panelShape";
 import { type PrimContext, entityBBox } from "../kernel/prims";
 import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
@@ -36,6 +37,11 @@ const DIM_NEXT = 9;
 const TABLE_AWAY = 12;
 const NOTES_AWAY = 9;
 const NOTES_WIDE = 150;
+
+/** Does something inside the wall need dimensions of its own, above and at the right: openings, or the corners of its outline? */
+const inner = (p: PanelLayout) => p.openings.length > 0 || !!p.outline;
+/** The corners of the wall. */
+const cornersOf = (p: PanelLayout): Vec2[] => p.outline ?? [{ x: 0, y: 0 }, { x: p.width, y: 0 }, { x: p.width, y: p.height }, { x: 0, y: p.height }];
 
 /** A size in finer fractions than the drawing's own, where it needs them. */
 export const fine = (doc: Doc, mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatDimension(mm, doc.units, { denominator: 64 }) : undefined);
@@ -101,15 +107,22 @@ export function readable(run: DimensionEntity[], doc: Doc, k: number, out: Vec2,
   });
 }
 
+/** How steep an edge is: 4:12, as roofs have it, or in degrees. */
+function slopeText(a: Vec2, b: Vec2, doc: Doc, p: PanelLayout): string {
+  const [run, rise] = [Math.abs(b.x - a.x), Math.abs(b.y - a.y)];
+  if (!p.face && isImperial(doc.units) && rise <= 2 * run) return `${+((12 * rise) / run).toFixed(2)}:12`;
+  return `${+((Math.atan2(rise, run) * 180) / Math.PI).toFixed(1)}°`;
+}
+
 /** Paper mm from the wall to the dimensions between gridlines, and to the middle of their circles. */
 const GRID_R = 4.5;
-const gridDims = (p: PanelLayout) => (p.dims !== false && p.openings.length ? DIM_FIRST : 0) + DIM_NEXT;
+const gridDims = (p: PanelLayout) => (p.dims !== false && inner(p) ? DIM_FIRST : 0) + DIM_NEXT;
 const gridTop = (p: PanelLayout) => (p.dims === false ? 4 : gridDims(p) + 5) + GRID_R;
 /** The circles of sections, above those of the gridlines. */
 const CUT_R = 4.5;
-const cutHeight = (p: PanelLayout, grids: number) => (p.grids ? grids + GRID_R + 2 : p.dims !== false && p.openings.length ? DIM_FIRST + 6 : 5) + 1.42 * CUT_R;
+const cutHeight = (p: PanelLayout, grids: number) => (p.grids ? grids + GRID_R + 2 : p.dims !== false && inner(p) ? DIM_FIRST + 6 : 5) + 1.42 * CUT_R;
 /** Paper mm from the wall to the words of a floor level. */
-const levelStart = (p: PanelLayout) => (p.dims !== false && p.openings.length ? DIM_FIRST + 4 : 5);
+const levelStart = (p: PanelLayout) => (p.dims !== false && inner(p) ? DIM_FIRST + 4 : 5);
 const levelText = (doc: Doc, p: PanelLayout, l: { name: string; y: number }) => `${l.name.toUpperCase()}   EL. ${formatLength((p.elevation ?? 0) + l.y, doc.units, dimStyleOf(doc).format)}`;
 const levelWide = (doc: Doc, p: PanelLayout) => Math.max(0, ...(p.levels ?? []).map((l) => textWidth(levelText(doc, p, l), 2.5, true)));
 
@@ -137,7 +150,11 @@ function markPlaces(p: PanelLayout, pic: PanelPicture, k: number, words: BBox[],
   };
   const steps = (first: number) => [first, 0.25, 0.75, 0.15, 0.85, 0.35, 0.65, 0.08, 0.92, 0.5];
   const along = (spans: [number, number][], first: number) => steps(first).flatMap((t) => spans.map(([a, b]) => a + (b - a) * t));
+  // The bottom and the top of the wall over x, and the heights at which one of its ends is.
+  const rim = (x: number, top: boolean) => { const s = p.outline ? outlineSpans(p.outline, x, true) : []; return s.length ? (top ? s.at(-1)![1] : s[0][0]) : top ? p.height : 0; };
   const cross = (xs: number[], ys: number[], flat: boolean) => (flat ? ys.flatMap((y) => xs.map((x) => ({ x, y }))) : xs.flatMap((x) => ys.map((y) => ({ x, y }))));
+  /** Those that lie on the wall; `by` looks a little to the side of them. */
+  const on = (list: Vec2[], by = 0) => (p.outline ? list.filter((q) => boxOn(p.outline!, { x0: q.x + by - 0.5, y0: q.y - r, x1: q.x + by + 0.5, y1: q.y + r }) === "in") : list);
   const alongX = along(pic.columns, 0.25);
   const alongY = along([...pic.rows].reverse(), 0.75);
   const window = p.openings.find((o) => !isDoor(o)) ?? p.openings.find((o) => o.y > 1) ?? p.openings[0];
@@ -147,12 +164,12 @@ function markPlaces(p: PanelLayout, pic: PanelPicture, k: number, words: BBox[],
   const outside = ENDS.find((e) => ["wraps", "covered"].includes(p.corners?.[e]?.kind ?? "")) ?? (p.corners?.right ? (p.corners.left ? undefined : "left") : "right");
   const other = ENDS.find((e) => p.corners?.[e]?.kind === "meets");
   const inside = ENDS.find((e) => p.corners?.[e]?.kind === "inside");
-  const end = (e: "left" | "right" | undefined) => (e ? best(cross([e === "left" ? 0 : p.width], alongY, false)) : undefined);
+  const end = (e: "left" | "right" | undefined) => (e ? best(on(cross([e === "left" ? 0 : p.width], alongY, false), e === "left" ? 1 : -1)) : undefined);
   const at: Record<string, () => Vec2 | undefined> = {
-    A: () => best(cross(alongX, between(pic.rows).reverse(), true)),
-    B: () => best(cross(between(pic.columns), alongY, false)),
-    C: () => best(cross(alongX, [0], true)),
-    D: () => best(cross(alongX, [p.height], true)),
+    A: () => best(on(cross(alongX, between(pic.rows).reverse(), true))),
+    B: () => best(on(cross(between(pic.columns), alongY, false))),
+    C: () => best(alongX.map((x) => ({ x, y: rim(x, false) }))),
+    D: () => best(alongX.map((x) => ({ x, y: rim(x, true) }))),
     E: () => end(outside),
     F: () => over(window, 1),
     G: () => (window && window.y > 1 ? over(window, 0) : undefined),
@@ -175,7 +192,7 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
   const base = () => ({ id: look.newId(), layerId: look.layerId, groups: look.groups, ...(look.tags?.length ? { tags: look.tags } : {}) });
   const box = (x: number, y: number, w: number, h: number): Vec2[] => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
   const fill: StyleRef = p.material ? { fill: p.material, ...(p.direction === "up" ? { fillAngle: 90 } : {}), ...(p.color ? { fillColor: p.color } : {}) } : p.color ? { fill: "solid", fillColor: p.color } : {};
-  const out: Entity[] = [{ ...base(), kind: "polyline", closed: true, points: box(0, 0, p.width, p.height), style: { penWeight: 0.35 } }];
+  const out: Entity[] = [{ ...base(), kind: "polyline", closed: true, points: cornersOf(p), style: { penWeight: 0.35 } }];
   for (const q of pic.panels) out.push({ ...base(), kind: "polyline", closed: true, points: q.outer, ...(q.holes.length ? { holes: q.holes } : {}), style: { ...fill, penWeight: 0.25 } });
 
   const h = p.textHeight ?? 3;
@@ -197,10 +214,13 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     const c = p.corners?.[end];
     if (c?.kind !== "covered") continue;
     const x = end === "left" ? 0 : p.width - c.size;
-    out.push({ ...base(), kind: "polyline", closed: true, points: box(x, 0, c.size, p.height), style: { dash: "dashed", penWeight: 0.18 } });
+    const strip = { x0: x, y0: 0, x1: x + c.size, y1: p.height };
+    const [part] = p.outline ? cutCell(strip, p.outline, []) : [];
+    const room = part?.label ?? strip;
+    out.push({ ...base(), kind: "polyline", closed: true, points: part?.outer ?? box(x, 0, c.size, p.height), style: { dash: "dashed", penWeight: 0.18 } });
     const text = "PANELS OF THE NEXT WALL";
-    const size = Math.min(2.5, (0.6 * c.size) / k, (0.8 * p.height) / k / textWidth(text, 1));
-    if (size > 0.8) out.push(...words({ x: x + c.size / 2, y: p.height / 2 }, [text], size, true, false));
+    const size = Math.min(2.5, (0.6 * c.size) / k, (0.8 * (room.y1 - room.y0)) / k / textWidth(text, 1));
+    if (size > 0.8) out.push(...words({ x: x + c.size / 2, y: (room.y0 + room.y1) / 2 }, [text], size, true, false));
   }
   /** Where words stand on the wall: gridlines and floors leave them free. */
   const arrows: BBox[] = [];
@@ -244,17 +264,27 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
   }
 
   const sized: DimensionEntity[] = [];
-  if (p.dims !== false && p.openings.length) {
-    // Where the openings are: along the top, and up the right side.
+  if (p.dims !== false && inner(p)) {
+    // Where the openings and the corners of the wall are: along the top, and up the right side.
     const edges = (list: number[], total: number) => [0, ...list, total].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.5);
     const dim = (a: Vec2, b: Vec2, linePoint: Vec2, mm: number): DimensionEntity => {
       const text = fine(doc, mm);
       return { ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, ...(text ? { textOverride: text } : {}) };
     };
-    const xs = edges(p.openings.flatMap((o) => [o.x, o.x + o.width]), p.width);
-    const ys = edges(p.openings.flatMap((o) => [o.y, o.y + o.height]), p.height);
+    const xs = edges([...p.openings.flatMap((o) => [o.x, o.x + o.width]), ...cornersOf(p).map((q) => q.x)], p.width);
+    const ys = edges([...p.openings.flatMap((o) => [o.y, o.y + o.height]), ...cornersOf(p).map((q) => q.y)], p.height);
     sized.push(...readable(xs.slice(1).map((b, i) => dim({ x: xs[i], y: p.height }, { x: b, y: p.height }, { x: (xs[i] + b) / 2, y: p.height + DIM_FIRST * k }, b - xs[i])), doc, k, { x: 0, y: 1 }));
     sized.push(...readable(ys.slice(1).map((b, i) => dim({ x: p.width, y: ys[i] }, { x: p.width, y: b }, { x: p.width + DIM_FIRST * k, y: (ys[i] + b) / 2 }, b - ys[i])), doc, k, { x: 1, y: 0 }));
+    // How long the slanted edges are, and how steep.
+    cornersOf(p).forEach((a, i, all) => {
+      const b = all[(i + 1) % all.length];
+      if (!isSlanted(a, b)) return;
+      const long = dist(a, b);
+      const out = { x: (b.y - a.y) / long, y: (a.x - b.x) / long };
+      const at = { x: (a.x + b.x) / 2 + out.x * 5 * k, y: (a.y + b.y) / 2 + out.y * 5 * k };
+      const words = `${fine(doc, long) ?? formatDimension(long, doc.units, dimStyleOf(doc).format)} (${slopeText(a, b, doc, p)})`;
+      sized.push({ ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint: at, textOverride: words });
+    });
   }
   out.push(...sized);
   for (const d of sized) {
@@ -268,7 +298,7 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     const xs = [0, ...p.grids.map((g) => g.x), p.width].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.5);
     const y = p.height + gridDims(p) * k;
     // Above the dimensions of the openings, so that no line runs through their words.
-    const foot = p.height + (p.openings.length ? (DIM_FIRST + 1) * k : 0);
+    const foot = p.height + (inner(p) ? (DIM_FIRST + 1) * k : 0);
     const wallEnd = (x: number) => !p.grids!.some((g) => Math.abs(g.x - x) <= 0.5);
     between.push(...readable(xs.slice(1).map((b, i) => {
       const text = fine(doc, b - xs[i]);
@@ -322,8 +352,9 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
   }
   for (const l of p.levels ?? []) {
     const x = p.width + levelStart(p) * k;
-    through(l.y, -3 * k, x + levelWide(doc, p) * k, false);
-    out.push({ ...base(), kind: "text", text: levelText(doc, p, l), height: 2.5, align: "left", rotation: 0, position: { x, y: l.y + 1 * k }, style: { bold: true } });
+    const y = upTheFace(p, l.y);
+    through(y, -3 * k, x + levelWide(doc, p) * k, false);
+    out.push({ ...base(), kind: "text", text: levelText(doc, p, l), height: 2.5, align: "left", rotation: 0, position: { x, y: y + 1 * k }, style: { bold: true } });
   }
 
   for (const [letter, at] of markPlaces(p, pic, k, written, arrows)) {
@@ -391,12 +422,15 @@ export function panelsOf(doc: CadDocument, e: Entity | undefined): FoundPanels |
   if (!carriers.length) return null;
   const [carrier] = carriers;
   const { shapes, ...layout } = carrier.panels!;
-  if (carriers.length > 1 || members.length !== shapes || carrier.points.length !== 4) return "changed";
-  const [o, r] = carrier.points;
-  const [c, s] = [(r.x - o.x) / layout.width, (r.y - o.y) / layout.width];
-  const place: Transform2D = { a: c, b: s, c: -s, d: c, e: o.x, f: o.y };
+  if (carriers.length > 1 || members.length !== shapes) return "changed";
+  const corners = cornersOf(layout);
+  if (carrier.points.length !== corners.length) return "changed";
+  // How its first edge was turned and moved.
+  const [[o, r], [m, n]] = [carrier.points, corners];
+  const [ux, uy, vx, vy] = [n.x - m.x, n.y - m.y, r.x - o.x, r.y - o.y];
+  const [c, s] = [(ux * vx + uy * vy) / (ux * ux + uy * uy), (ux * vy - uy * vx) / (ux * ux + uy * uy)];
+  const place: Transform2D = { a: c, b: s, c: -s, d: c, e: o.x - c * m.x + s * m.y, f: o.y - s * m.x - c * m.y };
   const size = layout.width + layout.height;
-  const corners = [{ x: 0, y: 0 }, { x: layout.width, y: 0 }, { x: layout.width, y: layout.height }, { x: 0, y: layout.height }];
   if (Math.abs(Math.hypot(c, s) - 1) > 1e-6 || corners.some((q, i) => !close(apply(place, q), carrier.points[i], size))) return "changed";
   // A panel that was stretched or moved by itself. Equal panels are rounded to the units the drawing had then.
   const outlines = members.filter((x): x is PolylineEntity => x.kind === "polyline" && x !== carrier);
@@ -421,7 +455,7 @@ export function panelTables(doc: CadDocument, group: Id): FoundTable[] {
   });
 }
 
-const right = (doc: Doc, p: PanelLayout) => TABLE_AWAY + (p.levels ? levelStart(p) + levelWide(doc, p) : p.dims !== false && p.openings.length ? DIM_FIRST : 0);
+const right = (doc: Doc, p: PanelLayout) => TABLE_AWAY + (p.levels ? levelStart(p) + levelWide(doc, p) : p.dims !== false && inner(p) ? DIM_FIRST : 0);
 
 /** A new list of panels, to the right of the wall. */
 function newTable(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, group: Id, look: Omit<PanelLook, "groups">): Entity[] {
@@ -444,13 +478,13 @@ function boxesOf(doc: Doc, p: PanelLayout, shapes: Entity[], table: Entity[], k:
   const ctx: PrimContext = { layerScale: () => k };
   const dims = p.dims === false ? 0 : 1;
   const out = (DIM_FIRST + DIM_NEXT + 4) * k * dims;
-  const near = (p.openings.length ? DIM_FIRST + 4 : 1) * k * dims;
+  const near = (inner(p) ? DIM_FIRST + 4 : 1) * k * dims;
   // Everything that isn't a dimension and lies below the wall is its title and notes.
   const words = shapes.flatMap((e) => (e.kind === "text" && e.position.y < -1 ? (entityBBox(e, ctx) ?? []) : []));
   const list = table.flatMap((e) => entityBBox(e, ctx) ?? []);
   // Gridlines and floors reach further, and may stand beside the wall.
   const xs = (p.grids ?? []).map((g) => g.x);
-  const ys = (p.levels ?? []).map((l) => l.y);
+  const ys = (p.levels ?? []).map((l) => upTheFace(p, l.y));
   const [r, side] = [GRID_R * k + 1, p.levels ? (levelStart(p) + levelWide(doc, p) + 1) * k : 0];
   const wall = {
     minX: Math.min(-out, -3 * k, ...xs.map((x) => x - r)),
@@ -540,6 +574,8 @@ export function placePanels(doc: CadDocument, ctx: PrimContext | undefined, p: P
 export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, newId: () => Id, table?: boolean): { patch: Patch; pic: PanelPicture; shapes: Entity[]; tables: number } {
   const { carrier } = v;
   const group = carrier.groups!.at(-1)!;
+  const only = uprightOnly(p);
+  if (only && (detailsFor(doc, group).length || viewsFor(doc, group, "sections").length)) throw new Error(`${only} Delete the ones this layout has first.`);
   const pic = layoutPanels(p, doc.units);
   const look = { newId, layerId: carrier.layerId, k: doc.layers.find((l) => l.id === carrier.layerId)?.scale || 1, tags: carrier.tags };
   const shapes = panelShapes(doc, p, pic, v.place, { ...look, groups: carrier.groups! });
@@ -582,7 +618,7 @@ export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, n
 }
 
 /** A wall and its openings from shapes already drawn: the largest is the wall, the ones inside it are openings. */
-export function wallFromShapes(ents: Entity[], ctx?: PrimContext): { at: Vec2; width: number; height: number; openings: PanelOpening[] } {
+export function wallFromShapes(ents: Entity[], ctx?: PrimContext): { at: Vec2; width: number; height: number; outline?: Vec2[]; openings: PanelOpening[] } {
   const things = new Map<Id, Entity[]>();
   for (const e of ents) {
     if (e.kind === "text" || e.kind === "dimension" || e.kind === "guide") continue;
@@ -600,14 +636,21 @@ export function wallFromShapes(ents: Entity[], ctx?: PrimContext): { at: Vec2; w
   if (!wall) throw new Error("Select the outline of a wall first, with its windows and doors.");
   const [only] = wall.list;
   const ring = only.kind === "polyline" || only.kind === "polygon" ? only.points : null;
+  const bent = only.kind === "polyline" && (!!only.holes?.length || !!only.bulges?.some((b) => b));
   const square = (pts: Vec2[]) => pts.length >= 4 && Math.abs(Math.abs(pts.reduce((s, p, i) => s + p.x * pts[(i + 1) % pts.length].y - pts[(i + 1) % pts.length].x * p.y, 0)) / 2 - wall.area) < 1e-6 * wall.area;
-  if (wall.list.length === 1 && ((ring && !square(ring)) || (only.kind === "rect" && Math.abs(Math.sin(2 * only.rotation)) > 1e-6) || !["polyline", "polygon", "rect"].includes(only.kind)))
-    throw new Error("The wall must be a rectangle that isn't turned. Sloped and stepped walls can't be laid out yet.");
+  // Four square corners that aren't upright: a rectangle that was turned, and not a wall with a slope.
+  const turned = (pts: Vec2[]) => pts.length === 4 && pts.every((q, i) => { const [a, b] = [pts[(i + 3) % 4], pts[(i + 1) % 4]]; return Math.abs((q.x - a.x) * (b.x - q.x) + (q.y - a.y) * (b.y - q.y)) < 1e-6 * wall.area; });
+  let outline: Vec2[] | undefined;
+  if (wall.list.length === 1) {
+    if ((only.kind === "rect" && Math.abs(Math.sin(2 * only.rotation)) > 1e-6) || (ring && !square(ring) && turned(ring))) throw new Error("The wall is a rectangle that was turned. Turn it back first, so that its bottom is level.");
+    if (!["polyline", "polygon", "rect"].includes(only.kind) || bent || (only.kind === "polyline" && !only.closed && !square(only.points))) throw new Error("The wall must be a closed outline with straight sides.");
+    if (ring && !square(ring)) outline = ring.map((q) => ({ x: Math.max(0, q.x - wall.minX), y: Math.max(0, q.y - wall.minY) }));
+  }
   const inside = (a: (typeof boxes)[number], b: (typeof boxes)[number]) => a.minX >= b.minX - 1e-6 && a.maxX <= b.maxX + 1e-6 && a.minY >= b.minY - 1e-6 && a.maxY <= b.maxY + 1e-6;
   // Glass and frames drawn inside a window belong to it.
   const holes = rest.filter((o, i) => !rest.slice(0, i).some((b) => inside(o, b)));
   if (holes.some((o) => !inside(o, wall))) throw new Error("One of the shapes sticks out of the wall. Select the wall and what is inside it.");
-  return { at: { x: wall.minX, y: wall.minY }, width: wall.maxX - wall.minX, height: wall.maxY - wall.minY, openings: holes.sort((a, b) => a.minX - b.minX || b.minY - a.minY).map((o) => ({ x: Math.max(0, o.minX - wall.minX), y: Math.max(0, o.minY - wall.minY), width: o.maxX - o.minX, height: o.maxY - o.minY })) };
+  return { at: { x: wall.minX, y: wall.minY }, width: wall.maxX - wall.minX, height: wall.maxY - wall.minY, ...(outline ? { outline } : {}), openings: holes.sort((a, b) => a.minX - b.minX || b.minY - a.minY).map((o) => ({ x: Math.max(0, o.minX - wall.minX), y: Math.max(0, o.minY - wall.minY), width: o.maxX - o.minX, height: o.maxY - o.minY })) };
 }
 
 /** Shows the Panel Layout window: for the selected layout, or for a new one. */

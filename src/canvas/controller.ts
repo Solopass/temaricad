@@ -6,6 +6,7 @@ import { openPanels, panelsOf } from "../state/panels";
 import { openTable, tableOf } from "../state/tables";
 import type { Entity, Id, PaperViewport, TextEntity } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
+import { linesNear } from "../kernel/underlayLines";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { dimStyleOf } from "../kernel/dimensions";
 import { layersForViewport } from "../kernel/viewportLayers";
@@ -645,6 +646,7 @@ export class ViewportController {
     const snapped = snap(raw, sheet?.index ?? ds.index, { modifiers, tolerance: PICK_PX / placed.tolZoom, grid: { spacing: sheet ? PAPER_STEP : ts.settings.gridSpacing }, angleStep }, {
       from,
       anchors: this.anchors,
+      under: layout ? undefined : linesNear(ds.doc.underlay), // it doesn't show on sheets
       exclude: tool.snapExclude() as Set<Id> | undefined,
       filter: (e) => {
         const layer = layers.get(e.layerId);

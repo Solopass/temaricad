@@ -24,6 +24,7 @@ import { TableDialog } from "./components/TableDialog";
 import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
 import { PanelsDialog } from "./components/PanelsDialog";
 import { type FoundDetails, detailsFor, selectedDetails } from "./state/panelDetails";
+import { uprightOnly } from "./kernel/panels";
 import { type FoundPanels, selectedPanels } from "./state/panels";
 import { type FoundTable, selectedTable } from "./state/tables";
 import type { SolidsRecipe } from "./kernel/solidItems";
@@ -158,6 +159,7 @@ export default function App() {
         if (typeof found === "string") postNotice(found);
         else if (typeof layout === "string") postNotice(layout);
         else if (layout && !own && !["composite", "phenolic"].includes(layout.layout.system ?? "")) postNotice("Details are drawn for composite and phenolic panels. Choose the kind of panel in Panel Layout first.");
+        else if (layout && !own && uprightOnly(layout.layout)) postNotice(uprightOnly(layout.layout)!);
         else setDetails({ found: found ?? own, layout: own ? null : layout });
       }
       if (id === "table.open") {

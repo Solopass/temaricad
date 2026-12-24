@@ -40,10 +40,10 @@ function readUnderlayFile(file: string, args: Record<string, unknown>, cwd: stri
   if (statSync(path).size > MAX_PDF) throw new Error(`"${file}" is larger than 200 MB.`);
   const { page } = args;
   if (page !== undefined && !(Number.isInteger(page) && (page as number) >= 1)) throw new Error('"page" must be a whole number from 1.');
-  const { image, paper, scales } = readPdfPage(path, page as number | undefined);
+  const { image, paper, scales, lines } = readPdfPage(path, page as number | undefined);
   // The scale the page itself names is used unless a size is given.
   const sized = ["printed", "width", "scale"].some((k) => args[k] !== undefined);
-  return { image, paper, page: undefined, ...(!sized && scales.length === 1 ? { printed: scales[0] } : {}) };
+  return { image, paper, page: undefined, ...(lines ? { lines } : {}), ...(!sized && scales.length === 1 ? { printed: scales[0] } : {}) };
 }
 
 function readImage(file: string, cwd: string): string {

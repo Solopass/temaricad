@@ -5,6 +5,7 @@
 import type { Entity, Id } from "./types";
 import { type Prim, closestOnPrim, primDeriv, primEnds, primPoint, primRange, primsOf } from "./prims";
 import { intersectPrims, lineLine } from "./intersections";
+import type { LinesNear } from "./underlayLines";
 import type { EntityIndex } from "./spatialIndex";
 import {
   type Vec2,
@@ -96,6 +97,8 @@ export interface SnapContext {
   exclude?: Set<Id>;
   /** Entity filter (hidden/locked layers, etc.). */
   filter?: (e: Entity) => boolean;
+  /** The lines of a PDF behind the drawing. They belong to no entity; the drawing itself wins where both are near. */
+  under?: LinesNear;
   /** Search radius for apparent intersections (default 40 × tolerance). */
   apparentRange?: number;
 }
@@ -119,6 +122,7 @@ interface Candidate {
   kind: SnapKind;
   ids: Id[];
   guides?: SnapGuide[];
+  under?: true;
 }
 
 interface EntityPrims {
@@ -233,6 +237,7 @@ function better(a: Candidate, b: Candidate, cursor: Vec2): boolean {
   const pa = PRIORITY[a.kind] ?? 9;
   const pb = PRIORITY[b.kind] ?? 9;
   if (pa !== pb) return pa < pb;
+  if (!a.under !== !b.under) return !a.under;
   const da = dist(a.point, cursor);
   const db = dist(b.point, cursor);
   // Alignment and tracking share a rank; where a bare guide and a ray land on the same point, the ray wins.
@@ -258,8 +263,24 @@ export function snap(cursor: Vec2, index: EntityIndex, settings: SnapSettings, c
     }
   }
 
+  const under = ctx.under?.(cursor, tol) ?? [];
+  for (const { prim, soft } of under) {
+    const own: Candidate[] = [];
+    primCandidates(prim, "", soft ? { tangent: m.tangent, perpendicular: m.perpendicular } : m, ctx, own);
+    if (m.nearest) own.push({ point: closestOnPrim(prim, cursor).point, kind: "nearest", ids: [] });
+    for (const c of own) cands.push({ ...c, ids: [], under: true });
+  }
+
   if (m.intersection) {
     const flat = near.flatMap(({ entity, prims }) => prims.map((p) => ({ id: entity.id, p })));
+    for (let i = 0; i < under.length; i++) {
+      for (const { id, p } of flat)
+        for (const h of intersectPrims(under[i].prim, p)) if (dist(h.point, cursor) <= tol) cands.push({ point: h.point, kind: "intersection", ids: [id], under: true });
+      for (let j = i + 1; j < under.length; j++)
+        // Two pieces of one curve only touch.
+        if (!under[i].soft || !under[j].soft)
+          for (const h of intersectPrims(under[i].prim, under[j].prim)) if (dist(h.point, cursor) <= tol) cands.push({ point: h.point, kind: "intersection", ids: [], under: true });
+    }
     for (let i = 0; i < flat.length; i++)
       for (let j = i + 1; j < flat.length; j++)
         for (const h of intersectPrims(flat[i].p, flat[j].p))

@@ -36,7 +36,7 @@ async function draw(path: string, page?: number): Promise<PdfPicture | { problem
   if (page === undefined && n > 1) return { problem: `"${basename(path)}" has ${n} pages. Say which with page.` };
   if (page !== undefined && page > n) return { problem: `"${basename(path)}" has only ${n} page${n === 1 ? "" : "s"}.` };
   try {
-    return await pageAsPicture(pdf, page ?? 1, (w, h) => createCanvas(w, h) as unknown as PageCanvas);
+    return await pageAsPicture(pdf, page ?? 1, pdfjs.OPS, (w, h) => createCanvas(w, h) as unknown as PageCanvas);
   } catch (e) {
     return { problem: (e as Error).message };
   }

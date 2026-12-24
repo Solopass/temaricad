@@ -181,13 +181,14 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
     const on: Record<string, boolean> = { CUT: true, SLIT: slits, VGROOVE: grooves, DRILL: holes };
     const text = [
       `CUTTING FILES${p.name ? `: ${p.name}` : ""}`,
-      ...(p.verified ? [] : ["DO NOT CUT YET: the wall has not been measured on site, so the sizes can still change."]),
+      ...(p.verified ? [] : [`DO NOT CUT YET: the ${p.face ?? "wall"} has not been measured on site, so the sizes can still change.`]),
       ...(left.length ? [`NOT INCLUDED: ${left.join(", ")}. Their folded edges run into each other, so the drawing has to change first.`] : []),
       ...(tooLarge.length ? [`LARGER THAN THE SHEET: ${tooLarge.join(", ")}.`] : []),
       `Every DXF is one panel, unfolded, at full size (1:1). One drawing unit is one ${o.unit === "in" ? "inch" : "millimeter"}. The lower left corner of the blank is at 0,0. Compare the overall size with the cutting list before you cut.`,
       side === "back"
         ? "The files show the BACK of the panel, as it lies on the router with its finished face down. They are already mirrored: do not mirror them again."
         : `The files show the FINISHED FACE of the panel.${grooves ? " The grooves go in the back, so mirror the files if the finished face lies down on the router." : " Mirror them if you cut with the finished face down."}`,
+      ...(p.face ? ["The drawing shows this soffit as a reflected plan, so its panels look turned over there. The files are right as they are."] : []),
       `Layers:\r\n${LAYERS.filter((l) => on[l.name]).map((l) => `  ${l.name.padEnd(8)} ${l.what}`).join("\r\n")}`,
       ...(grooves ? [`Shape and depth of the grooves: as the maker of the sheet asks. Fold all edges back 90 degrees. The sizes have ${size(p.fold ?? 0)} ${o.unit} taken off for each fold. Make a test bend with your own tools before you cut the rest, and tell us if yours differs.`] : []),
       ...(holes ? [`The holes are drawn ${size(hole)} ${o.unit} wide. Use the size you normally drill.`] : []),

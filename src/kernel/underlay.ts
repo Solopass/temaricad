@@ -1,5 +1,6 @@
 // A picture that lies behind the drawing to trace over. It is saved in the drawing, but never plotted.
 import type { BBox } from "./types";
+import { type PackedLines, readPacked } from "./underlayLines";
 import type { Vec2 } from "./vec";
 
 export interface Underlay {
@@ -15,6 +16,10 @@ export interface Underlay {
   /** How much of it is faded away: 0 as it is, 1 gone. */
   fade: number;
   hidden?: true;
+  /** The lines of a PDF page, to snap to. */
+  lines?: PackedLines;
+  /** Don't snap to them. */
+  noSnap?: true;
 }
 
 export const MAX_FADE = 0.95;
@@ -30,8 +35,9 @@ export const underlayBox = (u: Underlay): BBox => ({ minX: u.at.x, minY: u.at.y,
 export function readUnderlay(raw: unknown): Underlay | null {
   const u = raw as Partial<Underlay> | null;
   if (!u || typeof u !== "object" || !Number.isFinite(u.at?.x) || !Number.isFinite(u.at?.y) || !pos(u.size) || !pos(u.w) || !pos(u.h)) return null;
+  const lines = readPacked(u.lines);
   const fade = typeof u.fade === "number" && u.fade >= 0 ? Math.min(MAX_FADE, u.fade) : 0;
-  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(u.hidden ? { hidden: true } : {}) };
+  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(u.hidden ? { hidden: true } : {}), ...(lines ? { lines } : {}), ...(u.noSnap ? { noSnap: true } : {}) };
 }
 
 /** The scale a PDF page was printed at: model mm per mm of paper. */

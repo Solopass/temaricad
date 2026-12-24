@@ -2,6 +2,7 @@
 import { boxCorners, matchView } from "../../kernel/matchView";
 import { viewSpace } from "../../kernel/solidItems";
 import { MAX_FADE, type Underlay, imageSize, printedAt, scaleUnderlay, underlayBox } from "../../kernel/underlay";
+import { linesNear, readPacked } from "../../kernel/underlayLines";
 import type { Op } from "../../state/ops";
 import { CommandError, editableEntities, lengthArg, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
@@ -9,7 +10,7 @@ import { ID, reading, redrawView, viewArg } from "./solids";
 
 const POINT = { description: '[x, y], "x,y" or {x, y}.' };
 const r = (v: number) => Math.round(v * 1000) / 1000;
-const about = (u: Underlay) => ({ at: [r(u.at.x), r(u.at.y)], width: r(u.w * u.size), height: r(u.h * u.size), pixels: [u.w, u.h], mmPerPixel: u.size, ...(u.paper ? { printed: r(printedAt(u)!) } : {}), fade: u.fade, hidden: !!u.hidden });
+const about = (u: Underlay) => ({ at: [r(u.at.x), r(u.at.y)], width: r(u.w * u.size), height: r(u.h * u.size), pixels: [u.w, u.h], mmPerPixel: u.size, ...(u.paper ? { printed: r(printedAt(u)!) } : {}), fade: u.fade, hidden: !!u.hidden, ...(u.lines ? { snaps: !!linesNear(u) } : {}) });
 const put = (s: SessionLike, label: string, next: Underlay | undefined, image?: string) => {
   const { underlay, underlayImage } = s.doc;
   const swap = image !== undefined || !next;
@@ -29,6 +30,8 @@ register({
       page: { type: "integer", minimum: 1, description: "Which page of a PDF file. Needed when it has more than one." },
       printed: { type: "number", exclusiveMinimum: 0, description: "The scale the PDF page was printed at: model mm per mm of paper (48 = 1/4\" = 1'-0\", 100 = 1:100). Default: the scale written on the page if there is just one, else the scale of the active layer." },
       paper: { type: "number", exclusiveMinimum: 0, description: "Mm of paper per pixel. Filled in when image is a PDF file; leave it out otherwise." },
+      lines: { type: "object", description: "The lines of the page, for the cursor to snap to in the app. Filled in when image is a PDF file; leave it out otherwise." },
+      snap: { type: "boolean", description: "Whether the cursor snaps to the lines of a PDF page in the app. Default true." },
       at: { ...POINT, description: `Where its lower left corner goes. ${POINT.description}` },
       width: { description: "How wide it is on the drawing (a length)." },
       scale: { type: "object", properties: { from: POINT, to: POINT, length: { description: "The real length between them." } }, required: ["from", "to", "length"], additionalProperties: false },
@@ -38,10 +41,10 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
-    if (!Object.keys(a).length) throw new CommandError("bad_args", "Give image, at, width, scale, printed, fade or hidden.");
+    if (!Object.keys(a).length) throw new CommandError("bad_args", "Give image, at, width, scale, printed, fade, snap or hidden.");
     if ([a.width, a.scale, a.printed].filter((v) => v !== undefined).length > 1) throw new CommandError("bad_args", "Give only one of width, scale and printed.", { argument: "scale" });
     if (a.page !== undefined) throw new CommandError("bad_args", "page needs image to be a PDF file, given by name on the command line.", { argument: "page" });
-    if (a.paper !== undefined && a.image === undefined) throw new CommandError("bad_args", "paper goes with image.", { argument: "paper" });
+    if ((a.paper !== undefined || a.lines !== undefined) && a.image === undefined) throw new CommandError("bad_args", "paper and lines go with image.", { argument: "paper" });
     const units = s.doc.units;
     let u = s.doc.underlay;
     if (a.image !== undefined) {
@@ -52,7 +55,8 @@ register({
       const drawn = s.doc.layers.find((l) => l.id === s.doc.activeLayerId)?.scale || 1;
       const wide = u ? u.w * u.size : 280 * drawn;
       const paper = a.paper as number | undefined;
-      u = { at: u?.at ?? { x: 0, y: 0 }, size: paper ? paper * ((u && printedAt(u)) ?? drawn) : wide / size.w, ...size, ...(paper ? { paper } : {}), fade: u?.fade ?? 0.5 };
+      const lines = readPacked(a.lines);
+      u = { at: u?.at ?? { x: 0, y: 0 }, size: paper ? paper * ((u && printedAt(u)) ?? drawn) : wide / size.w, ...size, ...(paper ? { paper } : {}), ...(lines ? { lines } : {}), ...(u?.noSnap ? { noSnap: true } : {}), fade: u?.fade ?? 0.5 };
     }
     if (!u) throw new CommandError("not_found", "There is no picture behind this drawing. Give image.", { argument: "image" });
     if (a.printed !== undefined) {
@@ -72,6 +76,10 @@ register({
     }
     if (a.at !== undefined) u = { ...u, at: pointArg(a.at, units, "at") };
     if (a.fade !== undefined) u = { ...u, fade: a.fade as number };
+    if (a.snap !== undefined) {
+      const { noSnap: _n, ...rest } = u;
+      u = a.snap ? rest : { ...rest, noSnap: true };
+    }
     if (a.hidden !== undefined) {
       const { hidden: _h, ...shown } = u;
       u = a.hidden ? { ...shown, hidden: true } : shown;

@@ -71,10 +71,13 @@ const VIEW = {
 const CORNER = obj({ kind: { type: "string", enum: [...CORNER_KINDS] }, size: positive }, ["kind"]);
 /** Settings of a panel layout. */
 export const PANELS = {
-  width: { ...positive, description: "Width of the wall." },
-  height: { ...positive, description: "Height of the wall." },
   panelWidth: { ...positive, description: "Width of a full panel, without the joint." },
   panelHeight: { ...positive, description: "Height of a full panel." },
+  width: { ...positive, description: "Width of the wall." },
+  height: { ...positive, description: "Height of the wall." },
+  outline: { type: "array", minItems: 3, maxItems: 60, items: obj({ x: num, y: num }, ["x", "y"]), description: "Only for a wall that isn't a rectangle (gable, sloping or stepped top): its corners in order around it, from the left end and the bottom. It gives the width and height." },
+  face: { type: "string", enum: ["wall", "soffit"], description: "soffit: the underside of an overhang, drawn the way the floor plan lies. Default wall." },
+  tilt: { type: "number", minimum: -60, maximum: 60, description: "Degrees a wall leans (positive: outwards at the top) or a soffit slopes. Give sizes along the face." },
   joint: { type: "number", minimum: 0, description: "Space between panels. Default: usual for the system." },
   edge: { type: "number", minimum: 0, description: "Space at the edges of the wall. Default 0." },
   gap: { type: "number", minimum: 0, description: "Space around openings. Default: the joint." },
@@ -357,9 +360,9 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "draw_panels",
     description:
-      "Lay out panels on a wall face seen flat, as on a shop drawing for metal, composite or phenolic wall panels. Give the sizes in mm; the app places the panels, cuts them at the edges and around windows and doors, numbers them, and adds a table with the count and size of each. Never draw the panels or their table yourself. " +
+      "Lay out panels on a wall face seen flat, as on a shop drawing for metal, composite or phenolic wall panels. Give the sizes in mm: width and height, or outline for a wall that isn't a rectangle; the app places the panels, cuts them at the edges and around windows and doors, numbers them, and adds a table with the count and size of each. Never draw the panels or their table yourself. " +
       "openings: x and y of the lower left corner, from the lower left corner of the wall. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For a wall seen in 3D with its layers use draw_wall_view.",
-    inputSchema: obj({ ...PANELS, name: nameArg, at: { ...point, description: "Lower left corner of the wall. Leave it out: the app then sets everything out on the sheet, clear of the title block." } }, ["width", "height", "panelWidth", "panelHeight"]),
+    inputSchema: obj({ ...PANELS, name: nameArg, at: { ...point, description: "Lower left corner of the wall. Leave it out: the app then sets everything out on the sheet, clear of the title block." } }, ["panelWidth", "panelHeight"]),
   },
   {
     name: "edit_panels",
