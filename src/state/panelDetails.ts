@@ -256,6 +256,13 @@ const windowOn = (doc: CadDocument, paper: { w: number; h: number }, w: number, 
   return { x: room.x + (room.w - w) / 2, y: Math.max(room.y, room.y + (room.h - h) / 2), w, h };
 };
 
+/** A sheet with one window on a set, with that window clear of the title block, on larger paper when it has to be. */
+export function refitWindow(doc: CadDocument, l: Layout): Layout {
+  const [vp] = l.viewports;
+  const { paper } = ownSheet(doc, [{ columns: 1, w: vp.w, h: vp.h }]);
+  return { ...l, paper, viewports: [{ ...vp, ...windowOn(doc, paper, vp.w, vp.h) }] };
+}
+
 /** A set drawn again where it stands, and the sheets that show it. Its upper left corner stays. */
 export function setAgain(doc: CadDocument, v: { carrier: PolylineEntity; place: Transform2D }, draw: (T: Transform2D, look: DetailsLook) => Entity[], newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } {
   const k = doc.layers.find((l) => l.id === v.carrier.layerId)?.scale || 1;

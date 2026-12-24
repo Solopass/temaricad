@@ -18,6 +18,7 @@ import { type PictureEntity, pictureBox, pictureRings } from "../kernel/picture"
 import { endingKind, endingOutline, pathEnds, endingSize } from "../kernel/endings";
 import { effectiveDash, effectivePen } from "../kernel/linetype";
 import { type Camera, viewBox, worldToScreen } from "./camera";
+import { scaleLinesAt } from "../state/scaleLines";
 import { type PlottedAt, layoutTitle, titleBlockLocal } from "../state/titleBlock";
 import { activeScale, layoutPaper, onSheet, paperLayers, sheetPages } from "../state/sheetModel";
 
@@ -743,7 +744,7 @@ export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, 
     ctx.translate(origin.x, origin.y);
     const cam: Camera = { cx: vp.cx, cy: vp.cy, zoom: paperCam.zoom / vp.scale, width: sw, height: sh };
     const layers = hasLayerOverrides(vp) ? new Map(layersForViewport([...base.layers.values()], vp).map((l) => [l.id, l] as const)) : base.layers;
-    drawEntities(ctx, entities, { ...base, layers, cam, paperZoom: paperCam.zoom });
+    drawEntities(ctx, scaleLinesAt(doc, entities, { scale: vp.scale }), { ...base, layers, cam, paperZoom: paperCam.zoom });
     ctx.restore();
   }
   ctx.save();
