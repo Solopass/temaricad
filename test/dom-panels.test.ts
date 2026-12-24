@@ -131,3 +131,24 @@ test("a typed value is never dropped without a word", async () => {
   const mm = (v: any): any => JSON.parse(JSON.stringify(v), (_, x) => (typeof x === "number" ? +x.toFixed(6) : x));
   expect(mm(made())).toMatchObject({ panelWidth: 914.4, panelHeight: 1828.8, grids: [{ name: "1", x: 609.6 }], levels: [{ name: "Level 1", y: 0 }], corners: { left: { kind: "inside" }, right: { kind: "inside" } }, returns: [31.75, 19.05] });
 });
+
+test("a gable is typed as places and heights, and a soffit gets a joint at its edges", async () => {
+  const d = await mount();
+  await d.type("Top of wall", "0: 10', 20': 16', 40': 10'");
+  expect(d.el.textContent).toContain("40'-0\" x 16'-0\", from its outline");
+  await d.type("Top of wall", "nonsense");
+  expect(d.el.querySelector('[role="alert"]')!.textContent).toContain("Top of wall");
+  await d.type("Top of wall", "0: 10', 20': 15', 40': 10'");
+  await d.press("OK");
+  await d.done();
+  expect(made().outline.map((q: any) => [q.x / 304.8, q.y / 304.8].map((v) => +v.toFixed(6)))).toEqual([[0, 0], [40, 0], [40, 10], [20, 15], [0, 10]]);
+  const e = await mount();
+  expect(e.get("Top of wall").value).toContain("20'-0\": 15'-0\"");
+  await e.type("Top of wall", "");
+  await e.type("Panels on", "soffit");
+  await e.type("Degrees it leans", "3");
+  await e.press("OK");
+  await e.done();
+  expect(made()).toMatchObject({ face: "soffit", tilt: 3, edge: made().joint });
+  expect(made().outline).toBeUndefined();
+});

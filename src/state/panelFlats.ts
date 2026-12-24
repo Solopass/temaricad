@@ -1,7 +1,7 @@
 // Flat patterns in the drawing: the pieces of a panel layout as the shop cuts them, before their edges are folded. One
 // group of plain shapes in a frame, which carries the layout it was made from, so it follows its layout.
-import { type FlatPattern, SKIN, flatPattern } from "../kernel/flatPattern";
-import { ENDS, type PanelLayout, type PanelType, edgeExtra, flatText, isImperial, layoutPanels, sizeText } from "../kernel/panels";
+import { type FlatPattern, SKIN, flatPattern, fromFace } from "../kernel/flatPattern";
+import { ENDS, type PanelLayout, type PanelType, edgeExtra, flatText, shapeText, isImperial, layoutPanels, sizeText } from "../kernel/panels";
 import type { PrimContext } from "../kernel/prims";
 import { transformEntity } from "../kernel/edit";
 import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
@@ -31,30 +31,35 @@ const CUT: StyleRef = { penWeight: 0.35 };
 const SCALES = { inch: [4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192], mm: [5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 200] };
 /** The corners drawn larger. */
 const CLOSE = { inch: 2, mm: 2 };
+/** Most corners that aren't square drawn larger. */
+const MOST_ANGLES = 6;
 
-/** The panels that need a drawing: all with a cut-out, a notch or a corner to go around, and one plain one for the rest. */
+/** The panels that need a drawing: all with a cut-out, a notch, a slanted side or a corner to go around, and one plain one for the rest. */
 export function flatTypes(p: PanelLayout, units: UnitSystem): { types: PanelType[]; plain: PanelType | undefined; left: PanelType[] } {
   const { types } = layoutPanels(p, units);
-  const plain = types.filter((t) => t.panel.outer.length === 4 && !t.panel.holes.length && !t.wrap).sort((a, b) => b.count - a.count)[0];
-  const own = types.filter((t) => t.panel.outer.length !== 4 || t.panel.holes.length || t.wrap);
+  const simple = (t: PanelType) => t.panel.outer.length === 4 && !t.panel.shaped && !t.panel.holes.length && !t.wrap;
+  const plain = types.filter(simple).sort((a, b) => b.count - a.count)[0];
+  const own = types.filter((t) => !simple(t));
   const most = MAX_FLATS - (plain ? 1 : 0);
   return { types: [...own.slice(0, most), ...(plain ? [plain] : [])], plain, left: own.slice(most) };
 }
 
 /** The notes under the patterns. The last one is a warning. */
-function flatNotes(p: PanelLayout, doc: Doc, left: PanelType[], clash: PanelType[], like: string | null, inside: boolean): string[] {
+function flatNotes(p: PanelLayout, doc: Doc, left: PanelType[], clash: PanelType[], like: string | null, inside: boolean, odd: boolean): string[] {
   const f = (mm: number) => `${flatText(mm, doc.units)}${isImperial(doc.units) ? "" : " MM"}`;
   const D = p.fold ?? 0;
   const slits = `INSIDE CORNERS: DRILL FIRST, THEN CUT AT 45 DEGREES TO THE HOLE. HOLE SIZE BY THE SHOP.`;
   const ends = ENDS.flatMap((e) => (p.corners?.[e]?.kind === "wraps" ? [e] : []));
   return [
+    ...(p.face ? ["THE SOFFIT IS DRAWN AS A REFLECTED PLAN, SO THESE PANELS ARE TURNED OVER, LEFT TO RIGHT, FROM THE WAY THEY LIE ON THE LAYOUT."] : []),
     "SEEN FROM THE FINISHED FACE. CUT ON THE SOLID LINES. SIZES ARE OF THE FLAT PIECE.",
     ...(p.returns
       ? [
           `BLUE DASHED LINES: MIDDLE OF THE GROOVES, CUT IN THE BACK. FOLD ALL OF THEM BACK 90 DEGREES. THE FIRST IS ${f(p.returns[0] - D / 2)} IN FROM THE END OF ITS EDGE${p.returns[1] ? `, NOT COUNTING THE SECOND FOLD, WHICH IS ${f(p.returns[1] - D / 2)} FROM THE EDGE` : ""}.`,
           `DRAWN FOR SHEETS OF ${SKIN} MM, WITH ${f(D)} TAKEN OFF FOR EACH FOLD. MAKE A TEST BEND WITH THE SHOP'S OWN TOOLS, THEN SET THE FOLD IN THE LAYOUT.`,
           "OUTSIDE CORNERS: CUT OUT AS SHOWN, SO THE EDGES MEET WITHOUT OVERLAPPING. JOIN THEM BEHIND WITH RIVETED CORNER ANGLES.",
-          ...(inside ? [slits] : []),
+          ...(odd ? ["CORNERS THAT AREN'T SQUARE: BOTH FOLDED EDGES STOP SHORT OF THE CORNER, SO THEIR BACKS JUST CLEAR EACH OTHER. THE ANGLES AND DISTANCES ARE WITH THE LARGER PICTURES. BEND THE CORNER ANGLES TO SUIT."] : []),
+          ...(inside ? [odd ? slits.replace("AT 45 DEGREES", "HALF WAY BETWEEN THE EDGES") : slits] : []),
         ]
       : inside
         ? ["INSIDE CORNERS: DRILL FIRST, THEN CUT TO THE HOLE, SO THAT THEY STAY ROUND. SHARP ONES CRACK. RADIUS AS THE MAKER ASKS."]
@@ -64,7 +69,7 @@ function flatNotes(p: PanelLayout, doc: Doc, left: PanelType[], clash: PanelType
     ...(like ? [`PANELS NOT DRAWN HERE ARE PLAIN RECTANGLES LIKE PANEL ${like}. THEIR FLAT SIZES ARE IN THE PANEL SCHEDULE.`] : []),
     ...(left.length ? [`NOT DRAWN, TOO MANY FOR ONE SHEET: ${left.map((x) => x.mark).join(", ")}. LAY THE WALL OUT IN PARTS.`] : []),
     ...(clash.length ? [`THE FOLDED EDGES OF ${clash.map((x) => x.mark).join(", ")} RUN INTO EACH OTHER. MAKE THE EDGES SHALLOWER THERE OR MOVE A JOINT.`] : []),
-    `DO NOT CUT UNTIL ${p.returns ? "A TEST BEND AND " : ""}THE SIZES ON SITE ARE CONFIRMED.${p.verified ? "" : ` THE WALL HAS NOT BEEN MEASURED YET.`}`,
+    `DO NOT CUT UNTIL ${p.returns ? "A TEST BEND AND " : ""}THE SIZES ON SITE ARE CONFIRMED.${p.verified ? "" : ` THE ${p.face ? "SOFFIT" : "WALL"} HAS NOT BEEN MEASURED YET.`}`,
   ];
 }
 
@@ -125,7 +130,7 @@ export function flatShapes(doc: Doc, set: PanelFlats, T: Transform2D, look: Deta
   ];
   const cells: Cell[] = made.map(({ t, f }) => ({
     title: `${t.count > 1 && p.numbers === "each" ? "PANELS" : "PANEL"} ${set.short ? few(t.mark) : t.mark}`,
-    under: `QTY ${t.count}   FACE ${sizeText(t.width, doc.units)} x ${sizeText(t.height, doc.units)}${t.wrap ? ` AND ${ENDS.flatMap((e) => (t.wrap![e] ? [sizeText(t.wrap![e]!, doc.units)] : [])).join(", ")} AROUND THE CORNER` : ""}`,
+    under: `QTY ${t.count}   FACE ${sizeText(t.width, doc.units)} x ${sizeText(t.height, doc.units)}${t.wrap ? ` AND ${ENDS.flatMap((e) => (t.wrap![e] ? [sizeText(t.wrap![e]!, doc.units)] : [])).join(", ")} AROUND THE CORNER` : ""}${t.panel.shaped ? `   ${shapeText(fromFace(p, t.panel), doc.units).toUpperCase()}` : ""}`,
     scale,
     box: f.box,
     draw(at) {
@@ -139,7 +144,7 @@ export function flatShapes(doc: Doc, set: PanelFlats, T: Transform2D, look: Deta
       out.push(...run(at, [box.y0, box.y1], false, box.x0, ys.length > 2 ? -2 * DIM : -DIM));
       const bends = f.folds.filter((c) => c.corner).map((c) => c.a.x);
       if (bends.length) out.push(...run(at, near([box.x0, ...bends, box.x1]), true, box.y1, DIM));
-      const { label } = t.panel;
+      const { label } = fromFace(p, t.panel);
       const mid = at({ x: (label.x0 + label.x1) / 2 - t.panel.x, y: (label.y0 + label.y1) / 2 - t.panel.y });
       const [w, h] = [(label.x1 - label.x0) / scale, (label.y1 - label.y0) / scale];
       const name = firstOf(t.mark);
@@ -168,11 +173,20 @@ export function flatShapes(doc: Doc, set: PanelFlats, T: Transform2D, look: Deta
       cells.push({ title, under, scale: s, box, draw: (at) => [...seen.areas.map((r) => line(r.map(at), { fill: "solid", fillColor: "#eef1f0", noOutline: true }, true)), ...seen.cuts.map((l) => line(l.map(at), CUT)), ...f.reliefs.filter((q) => Math.abs(q.x - c.x) < reach && Math.abs(q.y - c.y) < reach).map((q): Entity => ({ ...base(), kind: "circle", center: at(q), r: (3 / s) * k, style: { penWeight: 0.25, fill: "solid", fillColor: "#ffffff" } })), ...seen.folds.map((l) => line(l.map(at), FOLD)), ...dims(at)] });
     };
     const one = flatPattern(p, { x: 0, y: 0, width: big, outer: square(big), holes: [] });
-    part(one, { x: 0, y: big }, "OUTSIDE CORNER", "OF EVERY PANEL. THE OTHERS ARE MIRRORED", (at) => [
+    part(one, { x: 0, y: big }, "OUTSIDE CORNER", made.some(({ f }) => f.odd.length) ? "OF EVERY SQUARE CORNER. THE OTHERS ARE MIRRORED" : "OF EVERY PANEL. THE OTHERS ARE MIRRORED", (at) => [
       ...run(at, near([-e, D / 2, SKIN]), true, big + e, DIM),
       ...run(at, near([big - D / 2, big + e]), false, -e, -DIM),
     ]);
-    if (made.some(({ f }) => f.slits.length)) {
+    // One picture for every angle; a panel and its mirror image have the same ones.
+    const seen = new Set<string>();
+    for (const { t, f } of made)
+      for (const c of f.odd) {
+        const key = c.angle.toFixed(1);
+        if (seen.has(key) || seen.size >= MOST_ANGLES) continue;
+        seen.add(key);
+        part(f, c.at, `CORNER OF ${+key} DEGREES`, c.angle < 180 ? `AS ON PANEL ${firstOf(t.mark)}. BOTH EDGES STOP ${flatText(c.stop, doc.units)} SHORT` : `AS ON PANEL ${firstOf(t.mark)}. DRILL, THEN CUT TO THE HOLE`, () => []);
+      }
+    if (made.some(({ f }) => f.slits.length > f.odd.filter((c) => c.angle > 180).length)) {
       const hole = [{ x: 3 * reach, y: 3 * reach }, { x: 3 * reach, y: 7 * reach }, { x: 7 * reach, y: 7 * reach }, { x: 7 * reach, y: 3 * reach }];
       const two = flatPattern(p, { x: 0, y: 0, width: big, outer: square(big), holes: [hole] });
       const o = 3 * reach;
@@ -196,7 +210,7 @@ export function flatShapes(doc: Doc, set: PanelFlats, T: Transform2D, look: Deta
   const wide = Math.max(82, ...sized.map((c) => c.w), ...cells.map((c) => Math.max(textWidth(c.title, 4, true), textWidth(c.under, TEXT)) + 2 * PAD));
   const rows = Array.from({ length: Math.ceil(cells.length / columns) }, (_, i) => sized.slice(i * columns, (i + 1) * columns));
   const talls = rows.map((r) => Math.max(...r.map((c) => c.h)) + PAD);
-  const notes = flatNotes(p, doc, left, made.filter(({ f }) => f.clash).map(({ t }) => t), others ? firstOf(plain!.mark) : null, made.some(({ f }) => f.reliefs.length > 0)).map((n, i, all) => wrapText(n, TEXT, Math.min(260, columns * wide - 2 * PAD - 8), i === all.length - 1));
+  const notes = flatNotes(p, doc, left, made.filter(({ f }) => f.clash).map(({ t }) => t), others ? firstOf(plain!.mark) : null, made.some(({ f }) => f.reliefs.length > 0), made.some(({ f }) => f.odd.length > 0)).map((n, i, all) => wrapText(n, TEXT, Math.min(260, columns * wide - 2 * PAD - 8), i === all.length - 1));
   const notesTall = 14 + notes.reduce((v, l) => v + l.length * TEXT * LINE_HEIGHT + 1, 0) + PAD;
   const [W, H] = [columns * wide, talls.reduce((a, b) => a + b, 0) + notesTall];
   const page = (x: number, y: number): Vec2 => ({ x: x * k, y: y * k });

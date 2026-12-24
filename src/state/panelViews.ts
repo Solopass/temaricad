@@ -5,6 +5,7 @@ import { transformEntity } from "../kernel/edit";
 import { clipLong, clipRows, drillRows, fixingDefaults, fixingNotes, fixings } from "../kernel/fixings";
 import { type PanelDetails, detailDefaults } from "../kernel/panelDetails";
 import { type PanelLayout, layoutPanels } from "../kernel/panels";
+import { outlineSpans } from "../kernel/panelShape";
 import type { PrimContext } from "../kernel/prims";
 import { layoutTable } from "../kernel/table";
 import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
@@ -186,7 +187,7 @@ function fixingShapes(doc: Doc, set: PanelView, look: DetailsLook): Entity[] {
   const [x0, y0] = [left + (W - left - w - PAD - 4) / 2, H - above - h];
   const on = (q: Vec2): Vec2 => page(x0 + q.x / k, y0 + q.y / k);
   const box = (x: number, y: number, bw: number, bh: number) => [{ x, y }, { x: x + bw, y }, { x: x + bw, y: y + bh }, { x, y: y + bh }].map(on);
-  out.push(line(box(0, 0, p.width, p.height), { penWeight: 0.35 }, true));
+  out.push(line(p.outline ? p.outline.map(on) : box(0, 0, p.width, p.height), { penWeight: 0.35 }, true));
   for (const { panel } of f.panels) out.push({ ...line(panel.outer.map(on), { penWeight: 0.18, fill: "solid", fillColor: "#f3f4f2" }, true), ...(panel.holes.length ? { holes: panel.holes.map((r) => r.map(on)) } : {}) } as Entity);
   for (const o of p.openings) {
     const b = box(o.x, o.y, o.width, o.height);
@@ -218,6 +219,11 @@ function fixingShapes(doc: Doc, set: PanelView, look: DetailsLook): Entity[] {
       if (boards) out.push(pn.circle(c, 0.9, { penWeight: 0.18, fill: "solid", fillColor: o.fixed ? black : "#ffffff" }));
       else {
         const [a, b] = [clipLong(doc.units) / 2, 0.5 * k];
+        if (o.dir) {
+          const [d, n] = [o.dir, { x: -o.dir.y, y: o.dir.x }];
+          out.push(line([[-a, -b], [a, -b], [a, b], [-a, b]].map(([u, v]) => ({ x: c.x + d.x * u + n.x * v, y: c.y + d.y * u + n.y * v })), { fill: "solid", fillColor: black, penWeight: 0.13 }, true));
+          continue;
+        }
         const [dx, dy] = o.up ? [b, a] : [a, b];
         // On the far edge of a folded panel: beside the corner, and open.
         if (o.beyond) c.x += (o.beyond === "left" ? -1.8 : 1.8) * k;
@@ -246,7 +252,7 @@ function fixingShapes(doc: Doc, set: PanelView, look: DetailsLook): Entity[] {
 
   let y = y0 - below - 6;
   out.push(text(page(PAD, y), `FASTENING LAYOUT${p.name ? `: ${p.name.toUpperCase()}` : ""}`, 5, { bold: true }));
-  out.push(text(page(PAD, y - 6), `SCALE: ${detailScale(k, doc)}   ${boards ? "RAILS AND RIVETS" : "GIRTS AND CLIPS"}, SEEN FROM OUTSIDE *`, TEXT));
+  out.push(text(page(PAD, y - 6), `SCALE: ${detailScale(k, doc)}   ${boards ? "RAILS AND RIVETS" : p.face ? "SUPPORTS AND CLIPS" : "GIRTS AND CLIPS"}, ${p.face ? "REFLECTED PLAN" : "SEEN FROM OUTSIDE"} *`, TEXT));
   y -= 11;
   for (const t of list.texts) out.push(text(page(PAD + t.at.x, y + t.at.y), t.text, t.height, { align: t.align, ...(t.bold ? { bold: true } : {}) }));
   for (const [a, b] of list.lines) out.push(pn.seg(page(PAD + a.x, y + a.y), page(PAD + b.x, y + b.y), { penWeight: 0.18 }));
@@ -312,7 +318,7 @@ export function sectionStart(doc: CadDocument, layout: PanelLayout, id: Id): Sec
   const from: PanelDetails = detailsFor(doc, id)[0]?.spec ?? detailDefaults(layout.system === "phenolic" ? "phenolic" : "composite", doc.units);
   return sectionDefaults(doc.units, from);
 }
-export const viewStart = (doc: CadDocument, kind: PanelView["kind"], layout: PanelLayout, id: Id): PanelView => ({ kind, of: layout, layout: id, columns: 1, ...(kind === "sections" ? { section: sectionStart(doc, layout, id) } : { fixing: fixingDefaults(doc.units) }) });
+export const viewStart = (doc: CadDocument, kind: PanelView["kind"], layout: PanelLayout, id: Id): PanelView => ({ kind, of: layout, layout: id, columns: 1, ...(kind === "sections" ? { section: sectionStart(doc, layout, id) } : { fixing: fixingDefaults(doc.units, layout) }) });
 
 /** The next free numbers for sections, counted through the whole set of drawings. */
 export function cutNames(doc: CadDocument, count: number): string[] {
@@ -331,7 +337,7 @@ export function usualCuts(p: PanelLayout, units: UnitSystem): number[] {
   // As near the middle as it can be without running along a joint or beside one.
   const place = ([a, b]: [number, number]) => {
     const tries = [0.4, 0.45, 0.35, 0.55, 0.3, 0.6, 0.25, 0.7, 0.2, 0.8].map((t) => a + t * (b - a));
-    const clear = (x: number) => panels.some((q) => x > q.x && x < q.x + q.width) && !panels.some((q) => Math.min(Math.abs(x - q.x), Math.abs(x - q.x - q.width)) < 50);
+    const clear = (x: number) => panels.some((q) => x > q.x && x < q.x + q.width) && (!p.outline || outlineSpans(p.outline, x, true).length === 1) && !panels.some((q) => Math.min(Math.abs(x - q.x), Math.abs(x - q.x - q.width)) < 50);
     return tries.find(clear) ?? tries[0];
   };
   const spans = [wide(false), wide(true)].flatMap((o): [number, number][] => (o ? [[o.x, o.x + o.width]] : []));
