@@ -1,4 +1,4 @@
-// What the drawing holds that one tool draws and another changes: panel layouts, 3D walls and views, tables.
+// What the drawing holds that one tool draws and another changes: panel layouts, their details, sections and fastening layouts, 3D walls and views, tables.
 // A model that sees only lines and counts tries to change these line by line, or draws them again.
 import type { CadDocument, Entity } from "../kernel/types";
 import { wallThickness } from "../kernel/wallBuild";
@@ -7,7 +7,7 @@ import { round } from "./common";
 type Told = Record<string, unknown>;
 
 /** The tool that changes what this shape is part of, by the shape that carries its settings. */
-function carried(e: Entity): { tool: string; tell: () => Told } | null {
+function carried(e: Entity): { tool: string; tell: (doc?: CadDocument) => Told } | null {
   if (e.kind === "text" && e.table) {
     // The list of a panel layout follows the layout and goes by its name.
     if (e.table.panels) return null;
@@ -39,6 +39,12 @@ function carried(e: Entity): { tool: string; tell: () => Told } | null {
   }
   if (e.view3d) return { tool: "edit_solids", tell: () => ({ what: "3D view" }) };
   if (e.panelDetails) return { tool: "edit_panel_details", tell: () => ({ what: "panel details" }) };
+  if (e.panelView) {
+    const { kind, of, layout } = e.panelView;
+    const wall = (doc?: CadDocument) => { const c = doc?.entities.find((x) => x.kind === "polyline" && x.panels && x.groups?.at(-1) === layout); return c ? { panels: nameOf(c) } : {}; };
+    if (kind === "fixings") return { tool: "edit_panel_fixings", tell: (doc) => ({ what: "fastening layout", ...wall(doc) }) };
+    return { tool: "edit_panel_sections", tell: (doc) => ({ what: "wall sections", ...wall(doc), cuts: (of.cuts ?? []).map((c) => ({ name: c.name, x: round(c.x) })) }) };
+  }
   return null;
 }
 
@@ -50,9 +56,15 @@ export function madeSets(doc: CadDocument) {
   const all = doc.entities.flatMap((e) => {
     const c = e.bufferOf ? null : carried(e);
     // Two copies can share a name; then only the id says which one.
-    return c ? [{ e, name: nameOf(e), changeWith: c.tool, ...(c.tell() as { what: string }) }] : [];
+    return c ? [{ e, name: nameOf(e), changeWith: c.tool, ...(c.tell(doc) as { what: string }) }] : [];
   });
   return all.map(({ e, ...s }) => ({ ...s, name: all.filter((x) => x.name === s.name).length > 1 ? e.id : s.name }));
+}
+
+/** The end of a message about a wrong name: the sets this tool changes. */
+export function namesFor(doc: CadDocument, tool: string): string {
+  const names = madeSets(doc).flatMap((s) => (s.changeWith === tool ? [JSON.stringify(s.name)] : []));
+  return names.length ? ` The drawing has ${names.slice(0, 20).join(", ")}.` : "";
 }
 
 /** What else belongs to a panel layout and has no settings of its own to tell. */
