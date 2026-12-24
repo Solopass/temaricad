@@ -42,6 +42,8 @@ Wall panels:
 
 Sheets, text and revisions:
 
+- Changing a layer's scale under a panel layout or a table makes its words lie over each other until it is drawn again, and
+  the list may then still lie on the notes. The local agent is not allowed to; the app and `tcad` don't warn.
 - Only words can be typed on a sheet: no lines, tables or clouds.
 - Revision clouds don't follow objects that move later, and can't be reshaped.
 - Changing the paper or the scale doesn't check again whether the full title block has room.

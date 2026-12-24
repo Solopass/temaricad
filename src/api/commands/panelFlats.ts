@@ -2,6 +2,7 @@
 import type { PolylineEntity } from "../../kernel/types";
 import { MAX_FLATS, flatTypes, flatsFor, placeFlats } from "../../state/panelFlats";
 import { flatPattern } from "../../kernel/flatPattern";
+import { layoutPanels } from "../../kernel/panels";
 import { CommandError, assertLayerWritable, layerByRef, pointArg, register } from "../registry";
 import { newId } from "../session";
 import { groupOf, panelsArg } from "./panels";
@@ -46,7 +47,10 @@ register({
       const ring = (r: { x: number; y: number }[]) => r.map((q) => [round(q.x), round(q.y)]);
       return { panel: t.mark, count: t.count, width: round(f.box.x1 - f.box.x0), height: round(f.box.y1 - f.box.y0), outline: ring(f.outer), ...(f.holes.length ? { holes: f.holes.map(ring) } : {}), folds: f.folds.map((l) => [...ring([l.a]), ...ring([l.b])]), ...(f.clash ? { clash: true } : {}) };
     });
-    const warnings = [...(left.length ? [`Not drawn, too many for one set: ${left.map((t) => t.mark).join(", ")}. Lay the wall out in parts.`] : []), ...(patterns.some((p) => p.clash) ? [`Folded edges run into each other: ${patterns.filter((p) => p.clash).map((p) => p.panel).join(", ")}. Make the folded edges shallower or move a joint.`] : [])];
+    const deep = (of.layout.returns ?? []).reduce((t, r) => t + r, 0);
+    // Between two folds there must be some face left to hold in the brake.
+    const slivers = deep ? layoutPanels(of.layout, s.doc.units).types.filter((t) => Math.min(t.width, t.height) < 3 * deep) : [];
+    const warnings = [...(slivers.length ? [`Too narrow to fold: ${slivers.slice(0, 8).map((t) => `${t.mark} (${round(t.width)} x ${round(t.height)} mm)`).join(", ")}${slivers.length > 8 ? " and more" : ""}, with edges folded back ${round(deep)} mm. Change the panel size or move the opening, so that no such strip is left.`] : []), ...(left.length ? [`Not drawn, too many for one set: ${left.map((t) => t.mark).join(", ")}. Lay the wall out in parts.`] : []), ...(patterns.some((p) => p.clash) ? [`Folded edges run into each other: ${patterns.filter((p) => p.clash).map((p) => p.panel).join(", ")}. Make the folded edges shallower or move a joint.`] : [])];
     return { group, at: [corner.x, corner.y], ...(made.sheet ? { sheet: made.sheet } : {}), created: made.shapes.map((e) => e.id), patterns, ...(warnings.length ? { warnings } : {}) };
   },
 });

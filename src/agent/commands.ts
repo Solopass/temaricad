@@ -12,11 +12,13 @@ import { useToolStore } from "../state/useToolStore";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { titleBlockOf } from "../state/titleBlock";
 import { viewOf } from "../state/solidViews";
+import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
+import { lookOfFinish } from "./finishColor";
 import { isPartCallout } from "../state/viewNotes";
 import { layerName } from "../kernel/wallBuild";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
-import { nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
+import { bboxOf, nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
 import { AGENT_LABEL, DETAILS, PANELS, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
@@ -26,6 +28,14 @@ const agentSession: SessionLike = Object.create(storeSession, {
 
 type RunCommand = (command: string, args: Args) => unknown;
 
+/** What the commands are called for the agent. A message that names one it doesn't have sends it in circles. */
+const TOOL_OF: Record<string, string> = {
+  "solids.edit": "edit_solids", "solids.info": "edit_solids", "draw.solids": "draw_solids", "wall3d.edit": "edit_wall_view", "wall3d.info": "edit_wall_view", "draw.wall3d": "draw_wall_view",
+  "panels.edit": "edit_panels", "panels.info": "edit_panels", "draw.panels": "draw_panels", "details.edit": "edit_panel_details", "draw.details": "draw_panel_details", "draw.flats": "draw_panel_flats",
+  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
+};
+export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+\.[a-z0-9]+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
+
 /** Run `fn`'s commands as one undo step called `label`. If it fails, nothing is done. */
 function oneStep<T>(label: string, fn: (run: RunCommand) => T): T {
   guardEditable(store().doc);
@@ -33,7 +43,7 @@ function oneStep<T>(label: string, fn: (run: RunCommand) => T): T {
   const restore = snapshotStore();
   const run: RunCommand = (command, args) => {
     const r = execute(agentSession, command, args);
-    return r.ok ? r.data : fail(r.error.message);
+    return r.ok ? r.data : fail(toolWords(r.error.message));
   };
   let out: T;
   try {
@@ -102,6 +112,14 @@ function fitWarning(layout: string, v: PaperViewport): string[] {
   return [`The drawing is ${round(w)} x ${round(h)} mm, but the viewport shows only ${round(v.w * v.scale)} x ${round(v.h * v.scale)} mm at 1:${+v.scale.toFixed(4)}. ${advice}`];
 }
 
+/** The groups that names or ids stand for, for a sheet that shows them. */
+function showGroups(raw: unknown): string[] {
+  const names = typeof raw === "string" ? [raw] : raw;
+  if (!Array.isArray(names) || !names.length || names.some((n) => typeof n !== "string")) return fail("'show' must be a list of names or ids");
+  const ents = editable(store().doc, (names as string[]).flatMap(idsFor));
+  return [...new Set(ents.map((e) => e.groups?.at(-1) ?? e.id))];
+}
+
 /** One `layers` entry of a viewport, as viewport.layer arguments. */
 function layerOverrideArgs(raw: unknown): Args {
   const o = obj(raw, "layer entry");
@@ -158,7 +176,8 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       return { ...box, ...(name ? { name } : {}) };
     });
     const thickness = a.thickness === undefined ? useToolStore.getState().settings.wallThickness : numArg(a, "thickness", { pos: true });
-    const made = oneStep(rooms.length === 1 ? "room" : `${rooms.length} rooms`, (run) => run("room.add", { rooms, thickness, ...(a.style === undefined ? {} : { style: a.style }) }) as AddedRooms);
+    refuseRoomInRoom(rooms);
+    const { done: made, warnings } = watchRooms(() => oneStep(rooms.length === 1 ? "room" : `${rooms.length} rooms`, (run) => run("room.add", { rooms, thickness, ...(a.style === undefined ? {} : { style: a.style }) }) as AddedRooms));
     const info = new Map(listRooms().map((r) => [r.id, roomInfo(r)]));
     return {
       rooms: made.rooms.map((r, i) => ({
@@ -167,7 +186,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
         walls: Object.fromEntries(Object.entries(r.walls).map(([side, ids]) => [side, ids.length === 1 ? ids[0] : ids])),
       })),
       walls: made.walls.map((w) => ({ id: w.id, a: rp({ x: w.a[0], y: w.a[1] }), b: rp({ x: w.b[0], y: w.b[1] }), thickness: round(w.thickness), outside: w.outside })),
-      ...drawingWarnings(false),
+      ...drawingWarnings(false, warnings),
     };
   },
 
@@ -183,7 +202,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       if (changing) {
         if (!Object.keys(args).length) fail("Give name, at or showArea to change");
         const [e] = editable(doc, idsArg({ ids: [r.id] }));
-        done = run("room.update", { id: e.id, ...args }) as RoomResult;
+        done = run("room.update", { id: e.id, ...args, ...(at ? { labelAt: at } : {}) }) as RoomResult;
         // The command would keep the name and drop the area.
         if (at && done.area === null) fail("'at' is not inside a closed room. Close the gaps in the walls or pick another point.");
       } else {
@@ -237,23 +256,24 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   draw_solids(a) {
     onlyKeys(a, ["solids", "at", "name", "view", "scale"], "draw_solids");
-    return drawnView("draw.solids", "3D view", a, { solids: a.solids });
+    return drawnView("draw.solids", "3D view", a, { solids: plainSolids(a.solids) });
   },
 
   edit_solids(a) {
     onlyKeys(a, ["name", "change", "remove", "add", "view"], "edit_solids");
-    return editedView(a, "solids", (d) => ({ view: d.view, solids: d.solids }));
+    return editedView(a.add === undefined ? a : { ...a, add: plainSolids(a.add) }, "solids", (d) => ({ view: d.view, solids: d.solids }));
   },
 
   draw_wall_view(a) {
     onlyKeys(a, ["at", "name", "from", "layers", "width", "height", "view", "scale", "notes"], "draw_wall_view");
     const { at: _a, name: _n, scale: _s, view: _v, ...wall } = a;
-    const told = drawnView("draw.wall3d", "3D wall", a, { ...wall, ...(Array.isArray(a.layers) ? { layers: namedLayers(a.layers, []) } : {}) });
+    const told = drawnView("draw.wall3d", "3D wall", a, { ...wall, ...(Array.isArray(a.layers) ? { layers: namedLayers(readyLayers(a.layers, true), []) } : {}) });
     return { ...told, ...(a.notes === true ? { labels: labelsOf(told.name) } : {}) };
   },
 
   edit_wall_view(a) {
     onlyKeys(a, ["name", "change", "remove", "add", "width", "height", "view"], "edit_wall_view");
+    a = whichLayers(a);
     if (!Array.isArray(a.add)) return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
     const id = viewId(a.name);
     const info = execute(agentSession, "wall3d.info", { id });
@@ -261,7 +281,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const { group, layers } = info.data as { group: string; layers: { name?: string }[] };
     const labelled = store().doc.entities.some((e) => isPartCallout(e) && e.callout.on.view === group);
     // The new layers get a label too when the others have one.
-    return editedView({ ...a, add: namedLayers(a.add, layers) }, "wall3d", (d) => d, labelled ? (run) => run("wall3d.notes", { id: group }) : undefined);
+    return editedView({ ...a, add: namedLayers(readyLayers(a.add, false), layers) }, "wall3d", (d) => d, labelled ? (run) => run("wall3d.notes", { id: group }) : undefined);
   },
 
   draw_panels(a) {
@@ -273,9 +293,16 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     let n = 1;
     while (idsFor(`panels-${n}`)[0] !== `panels-${n}`) n++;
     const name = nameTag(a).tags?.[0] ?? `panels-${n}`;
+    if (idsFor(name)[0] !== name) fail(`Something in the drawing is called '${name}' already. To change it use edit_panels {"name": ${JSON.stringify(name)}, ...what changes}; for a second wall give another name.`);
+    noZeroJoint(a, (a.system as string | undefined) ?? "composite");
     const { name: _n, title, ...rest } = a;
-    const r = oneStep("panel layout", (run) => run("draw.panels", { ...rest, ...(title === undefined ? {} : { name: title }), ...(at ? { at } : {}), layer: layer.id, tags: [name] })) as PanelsResult & { at: [number, number]; sheet?: string };
-    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...panelsTold(r), note: "The table of panels stands beside or below the wall and goes by the same name." };
+    const look = lookFor(a, undefined);
+    const r = oneStep("panel layout", (run) => {
+      const made = run("draw.panels", { ...rest, ...look, ...(title === undefined ? {} : { name: title }), ...(at ? { at } : {}), layer: layer.id, tags: [name] }) as PanelsResult & { group: string; at: [number, number]; sheet?: string };
+      refuseStacked(made.group);
+      return made;
+    });
+    return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...panelsTold(r), note: "The table of panels stands beside or below the wall and goes by the same name." };
   },
 
   edit_panels(a) {
@@ -283,9 +310,14 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a panel layout");
     const id = panelsId(a.name);
     const { name, title, ...change } = a;
-    if (Object.keys(a).length > 1) return { name, ...panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...(title === undefined ? {} : { name: title }) })) as PanelsResult) };
+    const now = store().doc.entities.find((e) => e.id === id);
+    const old = now ? panelsOf(store().doc, now) : null;
+    const was = old && old !== "changed" ? old.layout : undefined;
+    noZeroJoint(a, (a.system as string | undefined) ?? was?.system ?? "plain");
+    const look = lookFor(a, was);
+    if (Object.keys(a).length > 1) return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), ...panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...look, ...(title === undefined ? {} : { name: title }) })) as PanelsResult) };
     const r = execute(agentSession, "panels.info", { id });
-    if (!r.ok) return fail(r.error.message);
+    if (!r.ok) return fail(toolWords(r.error.message));
     const info = r.data as PanelsResult & { layout: object };
     const { name: wall, ...layout } = info.layout as { name?: string };
     return { name, ...(wall ? { title: wall } : {}), ...layout, ...panelsTold(info) };
@@ -328,7 +360,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const { name, ...change } = a;
     if (Object.keys(change).length) return { name, details: (oneStep("panel details", (run) => run("details.edit", { id, ...change })) as DetailsResult).details };
     const r = execute(agentSession, "details.info", { id });
-    if (!r.ok) return fail(r.error.message);
+    if (!r.ok) return fail(toolWords(r.error.message));
     const { layout: _l, name: wall, details: _d, ...settings } = (r.data as { settings: Record<string, unknown> }).settings;
     return { name, ...(wall ? { title: wall } : {}), ...settings, details: (r.data as DetailsResult).details };
   },
@@ -362,7 +394,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       return { name, rows: r.rows, width: round(r.width), height: round(r.height) };
     }
     const r = execute(agentSession, "table.info", { id: hit.id });
-    if (!r.ok) return fail(r.error.message);
+    if (!r.ok) return fail(toolWords(r.error.message));
     const { group: _g, at: _at, height, widths: w, ...info } = r.data as { group: string; at: number[]; height: number; widths?: number[] };
     return { name, ...info, size: round(height * k), ...(w ? { widths: w.map((v) => round(v * k)) } : {}) };
   },
@@ -410,13 +442,29 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   },
 
   add_layout(a) {
-    onlyKeys(a, ["name", "scale", "center"], "add_layout");
+    onlyKeys(a, ["name", "show", "scale", "center"], "add_layout");
     if (a.name !== undefined && (typeof a.name !== "string" || !a.name.trim() || a.name.length > 80)) fail("'name' must be a layout name (1-80 characters)");
     const scale = a.scale === undefined ? undefined : numArg(a, "scale", { pos: true });
     const center = pointArg(a, "center", false);
-    const args: Args = { ...(a.name === undefined ? {} : { name: a.name }), ...(scale === undefined ? {} : { scale }), ...(center ? { center } : {}) };
-    const made = oneStep("new layout", (run) => run("layout.add", args) as { layout: string; name: string; viewport: PaperViewport });
-    const warnings = fitWarning(made.name, made.viewport);
+    const show = a.show === undefined ? null : showGroups(a.show);
+    if (show && center) fail("Give show or center, not both: show finds the middle itself");
+    const args: Args = { ...(a.name === undefined ? {} : { name: a.name }), ...(show ? { show } : {}), ...(scale === undefined ? {} : { scale }), ...(center ? { center } : {}) };
+    const made = oneStep("new layout", (run) => {
+      type Made = { layout: string; name: string; viewport: PaperViewport };
+      const first = run("layout.add", args) as Made;
+      if (!show || scale !== undefined) return first;
+      // The largest usual scale that shows all of it.
+      const ids = new Set(show);
+      const box = bboxOf(store().doc.entities.filter((e) => ids.has(e.id) || e.groups?.some((g) => ids.has(g))));
+      if (!box) return first;
+      const [w, h] = [box.maxX - box.minX, box.maxY - box.minY];
+      const fit = scaleList(Math.max(w, h), isImperial(store().doc)).find((k) => w / k <= first.viewport.w - 4 && h / k <= first.viewport.h - 4);
+      if (fit === undefined || fit === first.viewport.scale) return first;
+      const { viewport } = run("viewport.set", { layout: first.layout, viewport: first.viewport.id, scale: fit }) as { viewport: PaperViewport };
+      return { ...first, viewport };
+    });
+    const cut = cutOff({ name: made.name, viewports: [made.viewport] });
+    const warnings = show || cut.length ? cut : fitWarning(made.name, made.viewport);
     return { layout: made.layout, name: made.name, sheet: sheetInfo(store().doc), viewport: viewportInfo(store().doc, made.viewport), ...(warnings.length ? { warnings } : {}) };
   },
 
@@ -461,9 +509,51 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const { doc } = store();
     const l = layoutArg(doc, layout);
     const ids = new Set(touched);
-    return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)) };
+    const cut = cutOff(l);
+    return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)), ...(cut.length ? { warnings: cut } : {}) };
   },
 };
+
+/** Grain without a material has nothing to run in: leave it out rather than refuse the whole view. */
+const plainSolids = (raw: unknown) => (Array.isArray(raw) ? raw.map((x) => { if (!x || typeof x !== "object" || !("grain" in x) || "material" in x) return x; const { grain: _g, ...rest } = x as Args; return rest; }) : raw);
+
+/** Framing narrower than this, seen from the front, is usual; a larger "size" was meant as the depth. */
+const WIDE_BAR = 60;
+/** What a model means by layers that would be refused: studs with their depth in "size", or a first layer inside nothing. */
+function readyLayers(raw: unknown[], first: boolean): unknown[] {
+  return raw.map((x, i) => {
+    if (!x || typeof x !== "object" || Array.isArray(x)) return x;
+    const l = { ...(x as Args) };
+    if (first && i === 0) delete l.within;
+    if (l.kind === "bars" && l.thickness === undefined && l.within !== true && typeof l.size === "number" && l.size > WIDE_BAR) {
+      l.thickness = l.size;
+      delete l.size;
+    }
+    return l;
+  });
+}
+
+/** "4" for layer 4, and "before" the place after the last one for the inside. */
+function whichLayers(a: Args): Args {
+  const info = execute(agentSession, "wall3d.info", { id: viewId(a.name) });
+  if (!info.ok) return a;
+  const { layers } = info.data as { layers: { name?: string; kind: string }[] };
+  const ref = (v: unknown) => {
+    if (typeof v !== "string" || layers.some((l) => l.name === v)) return v;
+    if (/^\d+$/.test(v)) return Number(v);
+    // By its kind, or without minding capitals, when only one layer fits.
+    const low = v.trim().toLowerCase();
+    const hits = layers.flatMap((l, i) => (l.name?.toLowerCase() === low || l.kind === low ? [i] : []));
+    return hits.length === 1 ? hits[0] : v;
+  };
+  const each = (k: string, fn: (x: Args) => Args) => (Array.isArray(a[k]) ? { [k]: (a[k] as unknown[]).map((x) => (x && typeof x === "object" && !Array.isArray(x) ? fn(x as Args) : x)) } : {});
+  return {
+    ...a,
+    ...each("change", (c) => ({ ...c, layer: ref(c.layer) })),
+    ...each("add", ({ before, ...l }) => { const at = ref(before); return at === undefined || at === layers.length ? l : { ...l, before: at }; }),
+    ...(Array.isArray(a.remove) ? { remove: a.remove.map(ref) } : {}),
+  };
+}
 
 /** Callouts name only layers that have a name, so give every new one a name. */
 function namedLayers(raw: unknown[], old: { name?: string }[]): unknown[] {
@@ -524,6 +614,17 @@ function panelsId(name: string): string {
   return id;
 }
 
+/** Panels without joints can't be put up: a model takes the joint off to get panels of exactly 3 feet. */
+function noZeroJoint(a: Args, system: string) {
+  if (a.joint === 0 && system !== "plain")
+    fail(`A joint of 0 can't be built: ${system} panels grow in the heat and need room between them. Leave joint out and the usual one is used. panelWidth and panelHeight are the largest size a panel may get; a wall of "3 ft panels" has 3 ft from joint to joint or a little less.`);
+}
+/** The colour or wood named in the finish, when nothing else says how the panels look. */
+function lookFor(a: Args, was: { color?: string; material?: string } | undefined) {
+  if (typeof a.finish !== "string" || a.color !== undefined || a.material !== undefined || was?.color || was?.material) return null;
+  return lookOfFinish(a.finish);
+}
+
 interface PanelsResult {
   count: number;
   panels: { number: string; count: number; width: number; height: number; flat: [number, number]; cutOuts?: { x: number; y: number; width: number; height: number }[]; shape?: string }[];
@@ -572,6 +673,6 @@ function editedView(a: Args, commands: "solids" | "wall3d", tell: (info: Record<
     return { name: a.name, ...(r.wall ? { wall: r.wall } : { solids: r.solids }), shapes: r.created.length, bbox: { minX, minY, maxX, maxY } };
   }
   const r = execute(agentSession, `${commands}.info`, { id });
-  if (!r.ok) return fail(r.error.message);
+  if (!r.ok) return fail(toolWords(r.error.message));
   return { name: a.name, ...tell(r.data as Record<string, unknown>) };
 }

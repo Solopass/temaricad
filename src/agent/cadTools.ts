@@ -17,6 +17,7 @@ import { placeSymbolPatch } from "../state/symbols";
 import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { newStyle } from "../tools/runtime";
+import { refuseRescale, watchRooms } from "./guards";
 import { AGENT_LABEL } from "./toolDefs";
 import {
   AgentToolError,
@@ -391,7 +392,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     const layer = activeLayerOk();
     const s = useToolStore.getState().settings;
     const walls = eachItem(a, "walls", 200, (w) => {
-      onlyKeys(w, ["a", "b", "name", "thickness", "justify", "color", "fill"], "wall");
+      onlyKeys(w, ["a", "b", "name", "thickness", "justify", "color", "fill", "fillColor", "fillTo", "fillAngle"], "wall");
       const pa = pointArg(w, "a")!;
       const pb = pointArg(w, "b")!;
       if (dist(pa, pb) < 1e-6) fail("a and b are the same point");
@@ -401,8 +402,8 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       const e: Entity = { id: newId(), layerId: layer.id, ...shape, style: newStyle(s, shape), ...nameTag(w) };
       return withStyle(e, styleArgs(w), []) as WallEntity;
     });
-    store().commit(addPatch(doc, label(walls.length === 1 ? "wall" : `${walls.length} walls`), walls));
-    return { added: walls.map((w) => ({ id: w.id, ...(w.tags ? { name: w.tags[0] } : {}), a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness), ...drawingWarnings(false) };
+    const { warnings } = watchRooms(() => store().commit(addPatch(doc, label(walls.length === 1 ? "wall" : `${walls.length} walls`), walls)));
+    return { added: walls.map((w) => ({ id: w.id, ...(w.tags ? { name: w.tags[0] } : {}), a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness), ...drawingWarnings(false, warnings) };
   },
 
   insert_symbols(a) {
@@ -515,6 +516,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     if (a.scale !== undefined) {
       const scale = numArg(a, "scale", { pos: true });
       if (scale > 10000) fail("'scale' must be at most 10000");
+      refuseRescale(doc, scale);
       doc.layers.forEach((l, index) => {
         if (!l.locked && !l.frozen && l.scale !== scale) ops.push({ op: "layer", before: l, after: { ...l, scale }, index });
       });

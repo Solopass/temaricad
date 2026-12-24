@@ -99,7 +99,8 @@ describe("what is already in the drawing", () => {
   test("two sets with one name are told apart by id, and plain drawings say nothing", async () => {
     await run("add_shapes", { shapes: [{ kind: "line", a: at, b: { x: 100, y: 0 } }] });
     expect(await run("get_drawing_info")).not.toHaveProperty("sets");
-    for (const x of [0, 30000]) await run("draw_panels", { name: "wall", at: { x, y: 0 }, panelWidth: 1200, panelHeight: 2400, width: 6000, height: 4800 });
+    await run("draw_panels", { name: "wall", at, panelWidth: 1200, panelHeight: 2400, width: 6000, height: 4800 });
+    await run("copy_entities", { ids: ["wall"], dx: 30000 });
     const { sets } = await run("get_drawing_info");
     const names = sets.filter((s: any) => s.changeWith === "edit_panels").map((s: any) => s.name);
     expect(new Set(names).size).toBe(2);

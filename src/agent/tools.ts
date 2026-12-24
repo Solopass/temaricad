@@ -2,7 +2,7 @@
 // the things that need the UI (asking the user, zooming the view, rendering).
 // Every change is one commit labelled "Agent: <tool>", so it is one undo step.
 import { serializeDocument } from "../io/nativeJson";
-import type { Entity, Layer } from "../kernel/types";
+import type { CadDocument, Entity, Layer } from "../kernel/types";
 import { transformEntity } from "../kernel/edit";
 import { entityBBox } from "../kernel/prims";
 import { addPatch, removePatch, replacePatch } from "../state/ops";
@@ -42,11 +42,20 @@ import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS } from "./commands";
 import { FILE_HANDLERS, toBase64 } from "./fileTools";
 import { lengthsInMm } from "./lengths";
+import { drawnOnPanels, refusePartial } from "./guards";
 import { madeSets, setsAmong } from "./madeSets";
 
 export { AgentToolError, type AgentHost } from "./common";
 
 // ---------------------------------------------------------------- tools
+
+const told = (warnings: string[]) => (warnings.length ? { warnings } : {});
+
+/** Panel layouts and 3D walls are what a model looks for as "panel", "window" or "table". */
+function setsHint(doc: CadDocument): string {
+  const sets = madeSets(doc);
+  return sets.length ? ` This drawing holds ${sets.slice(0, 12).map((s) => `the ${s.what} "${s.name}" (change it with ${s.changeWith})`).join(", ")}: windows, doors, panels and layers in these are changed with that tool.` : "";
+}
 
 
 const handlers: Record<string, Handler> = {
@@ -81,7 +90,7 @@ const handlers: Record<string, Handler> = {
     const { doc, index } = store();
     const limit = Math.min(200, Math.max(1, Math.floor(numArg(a, "limit", { def: 50 }))));
     let ents = doc.entities.filter((e) => !e.bufferOf);
-    if (a.kind !== undefined && !ENTITY_KINDS.includes(a.kind as string)) fail(`There is no kind ${JSON.stringify(a.kind)}. The kinds are ${ENTITY_KINDS.join(", ")}. Doors and windows are part of a wall: list kind wall and look at its openings.`);
+    if (a.kind !== undefined && !ENTITY_KINDS.includes(a.kind as string)) fail(`There is no kind ${JSON.stringify(a.kind)}. The kinds are ${ENTITY_KINDS.join(", ")}. Doors and windows are part of a wall: list kind wall and look at its openings.${setsHint(doc)}`);
     if (a.kind !== undefined) ents = ents.filter((e) => e.kind === a.kind);
     if (a.layer !== undefined) {
       const l = typeof a.layer === "string" ? findLayer(doc, a.layer) : undefined;
@@ -97,7 +106,7 @@ const handlers: Record<string, Handler> = {
       });
     }
     const shown = ents.slice(0, limit);
-    const sets = setsAmong(doc, shown).slice(0, 20);
+    const sets = setsAmong(doc, shown).slice(0, 20).map(({ name, changeWith }) => ({ name, changeWith }));
     return { total: ents.length, ...(sets.length ? { sets, setsNote: "Shapes with one of these names belong together: change them with its changeWith tool, not one by one." } : {}), entities: shown.map((e) => summarize(e, doc)) };
   },
 
@@ -125,7 +134,7 @@ const handlers: Record<string, Handler> = {
     return {
       added: entities.map((e, i) => ({ id: e.id, kind: String((a.shapes as Args[])[i].kind), ...(e.tags ? { name: e.tags[0] } : {}) })),
       ...(skipped.length ? { fillSkippedOpenShapes: skipped } : {}),
-      ...(entities.some((e) => e.kind === "text") ? sizeWarnings() : {}),
+      ...told([...(entities.some((e) => e.kind === "text") ? (sizeWarnings().warnings ?? []) : []), ...drawnOnPanels(entities)]),
     };
   },
 
@@ -160,6 +169,7 @@ const handlers: Record<string, Handler> = {
     guardEditable(doc);
     const ents = editable(doc, idsArg(a));
     if (!ents.length) fail("'ids' is empty");
+    refusePartial(doc, ents);
     const own = ownObjects();
     const others = host.unattended ? [] : ents.filter((e) => !own.has(e.id));
     if (others.length) {

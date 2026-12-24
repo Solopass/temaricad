@@ -15,6 +15,7 @@ import { displayList, forgetFileHandle, previewPdf, rememberPlace } from "../sta
 import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocumentStore";
 import type { Patch } from "../state/ops";
 import { type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, drawingWarnings, store, viewportInfo } from "./common";
+import { cutOff } from "./guards";
 import { execute } from "../api/commands";
 import { checkDrawing } from "../api/commands/check";
 import { storeSession } from "../state/storeSession";
@@ -137,6 +138,8 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   async new_drawing(a, host) {
     onlyKeys(a, ["type", "units"], "new_drawing");
     if (a.type !== "part" && a.type !== "building") fail("'type' must be part or building");
+    const names: Record<string, UnitSystem> = { imperial: "architectural", "feet and inches": "architectural", metric: "mm", millimeters: "mm", millimetres: "mm" };
+    if (typeof a.units === "string" && Object.hasOwn(names, a.units)) a = { ...a, units: names[a.units] };
     if (!UNIT_NAMES.includes(a.units as string)) fail(`'units' must be one of ${UNIT_NAMES.join(", ")}`);
     const units = a.units as UnitSystem;
     const metric = ["mm", "cm", "m"].includes(units);
@@ -237,6 +240,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (format !== "pdf") for (const k of ["paper", "landscape", "fit"]) if (a[k] !== undefined) fail(`'${k}' is only for pdf`);
     let data: Uint8Array;
     let extra: Record<string, unknown> = {};
+    let split: string[] = [];
     if (format === "dxf") data = utf8(exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => layoutTitle(s.doc, l) }));
     else if (format === "png") {
       if (a.scale !== undefined) fail("'scale' is not used for png");
@@ -259,9 +263,10 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       const r = previewPdf({ compress: true, paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) }, null);
       data = pdfBytes(r.pdf);
       extra = { pages: r.pages, scale: `1:${round(r.scale)}` };
+      if (r.pages > 1) split = [`At 1:${round(r.scale)} the drawing doesn't fit on ${paper.id} paper, so it is cut into ${r.pages} pages. Leave out scale to fit it on one page, or use larger paper.`];
     }
     await okToOverwrite(a, host, path);
-    return { exported: path, format, ...(layout ? { layout: layout.name } : {}), bytes: data.length, ...extra, ...drawingWarnings(), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
+    return { exported: path, format, ...(layout ? { layout: layout.name } : {}), bytes: data.length, ...extra, ...drawingWarnings(true, [...(layout ? cutOff(layout) : []), ...split]), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
   },
 
   async view_drawing(a, host) {
@@ -273,7 +278,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (layout) {
       const { png } = await host.renderPng(max, layout);
       const { doc } = store();
-      return { layout: layout.name, sheet: sheetInfo(doc, layout), viewports: layout.viewports.map((v) => viewportInfo(doc, v)), ...drawingWarnings(), __image: { base64: toBase64(png), mimeType: "image/png" } };
+      return { layout: layout.name, sheet: sheetInfo(doc, layout), viewports: layout.viewports.map((v) => viewportInfo(doc, v)), ...drawingWarnings(true, cutOff(layout)), __image: { base64: toBase64(png), mimeType: "image/png" } };
     }
     const r = await host.renderPng(max);
     const b = r.bbox;

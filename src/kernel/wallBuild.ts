@@ -108,7 +108,7 @@ export function readPart(raw: unknown, length: ReadLength = plainLength, layer: 
     const n = length(v, k);
     return n > 0 ? n : fail(`"${k}" must be greater than zero.`);
   };
-  if (raw.thickness === undefined && raw.within !== true) fail('missing "thickness".');
+  if (raw.thickness === undefined && raw.within !== true) fail(`missing "thickness": how deep the ${kind === "bars" ? "studs or girts are" : "layer is"}, front to back.${kind === "bars" ? ' "size" is only how wide each one is, seen from the front.' : ""}`);
   const out: Obj = { kind, ...(raw.thickness === undefined ? {} : { thickness: positive(raw.thickness, "thickness") }) };
   if (raw.name !== undefined) out.name = typeof raw.name === "string" && raw.name.trim() && !/[,\r\n]/.test(raw.name) ? raw.name.trim() : fail('"name" must be text without commas or line breaks.');
   if (raw.material !== undefined) out.material = materialById(raw.material) ? raw.material : fail(`"material" must be ${MATERIAL_IDS.join(", ")}.`);
