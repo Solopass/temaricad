@@ -399,12 +399,13 @@ export function displayList(scale: number) {
   return buildDisplayList(plottedModel(s.doc), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
 }
 
-export async function exportSvgFile(st: PlotStyle) {
+/** `fit`: the scale came from fitting the drawing to the paper. */
+export async function exportSvgFile({ fit, ...st }: PlotStyle & { fit?: boolean }) {
   const s = store();
   const laid = layoutSheet();
   const data = laid
     ? exportSvg(laid.dl, { ...st, scale: 1, sheet: laid.paper, titleBlock: laid.title })
-    : exportSvg(displayList(st.scale), { ...st, titleBlock: titleBlockLocal(s.doc, null, true) });
+    : exportSvg(displayList(st.scale), { ...st, titleBlock: titleBlockLocal(s.doc, null, true, { scale: st.scale, fit }) });
   await saveFile({ suggestedName: `${stem(s.fileName)}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data });
 }
 
@@ -439,8 +440,8 @@ export function previewPdf(o: PdfOptions, layout: Layout | null = activeLayout(s
   const laid = layoutSheet(layout);
   if (laid) return plotPaper(laid.dl, laid.paper, { ...o, title: stem(store().fileName), titleBlock: laid.title });
   const used = plotLayout(o).scale;
-  const page = ownPage(store().doc, plotExtent(), o);
-  return plotPdf(displayList(used), { ...o, page, title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc, null, !page) });
+  const page = o.fit ? undefined : ownPage(store().doc, plotExtent(), o);
+  return plotPdf(displayList(used), { ...o, page, title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc, null, !page, { scale: used, fit: o.fit }) });
 }
 
 /** `all`: every sheet of the set in one file. */

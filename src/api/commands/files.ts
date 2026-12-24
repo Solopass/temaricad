@@ -132,7 +132,7 @@ register({
       if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
       const dl: DisplayList = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
       if (under) dl.bbox = ext;
-      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(under ? { underlay: under } : {}), ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc, null, true) } : {}) });
+      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(under ? { underlay: under } : {}), ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc, null, true, { scale, fit: a.scale === undefined }) } : {}) });
     }
     return { format: "svg", scale, bytes: bytesOf(content), content };
   },
@@ -158,7 +158,7 @@ register({
 
 register({
   name: "export.pdf",
-  summary: "PDF plot. Returns base64 in `base64`. Fits to one sheet unless `scale` is given. At the scale and on the paper of the drawing's own page it plots as it stands there. Panel details and flat patterns with a sheet of their own are left out: plot them with `layout`.",
+  summary: "PDF plot. Returns base64 in `base64`. Fits to one sheet unless `scale` is given; the title block then says Not to scale. At the scale and on the paper of the drawing's own page it plots as it stands there. Panel details and flat patterns with a sheet of their own are left out: plot them with `layout`.",
   mutates: false,
   args: {
     type: "object",
@@ -203,7 +203,7 @@ register({
     let r: ReturnType<typeof plotPdf>;
     try {
       const page = fit ? undefined : ownPage(s.doc, ext, { paper, landscape, scale });
-      r = plotPdf(dl, { paper, landscape, fit, scale, ...(page ? { page } : {}), monochrome: a.monochrome === true, title: "drawing", compress, ...(titleBlock ? { titleBlock: titleBlockLocal(s.doc, null, !page) } : {}) });
+      r = plotPdf(dl, { paper, landscape, fit, scale, ...(page ? { page } : {}), monochrome: a.monochrome === true, title: "drawing", compress, ...(titleBlock ? { titleBlock: titleBlockLocal(s.doc, null, !page, { scale: fit ? fitScale : scale, fit }) } : {}) });
     } catch (e) {
       throw new CommandError("bad_args", (e as Error).message);
     }
