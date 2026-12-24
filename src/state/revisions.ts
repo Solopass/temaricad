@@ -252,13 +252,15 @@ export function markRevision(doc: CadDocument, index: EntityIndex, no: string, p
 export function isMarked(doc: CadDocument, [made]: Entity[]): boolean {
   const b = entityBBox(made);
   if (!b) return false;
-  // A hand that isn't quite still, not a mark beside it.
-  const near = 0.05 * Math.min(b.maxX - b.minX, b.maxY - b.minY);
+  // A cloud: a hand that isn't quite still, not a cloud beside it. A triangle: the second click can also snap to
+  // the middle or a corner of the first one, half its size away, and two that overlap that much can't be read.
+  const [w, h] = [b.maxX - b.minX, b.maxY - b.minY];
+  const [nearX, nearY] = made.kind === "polygon" ? [0.6 * w, 0.6 * h] : [0.05 * Math.min(w, h), 0.05 * Math.min(w, h)];
   return marksOf(doc).some((m) =>
     m.no === made.revision &&
     m.members.some((e) => {
       const o = e.kind === made.kind && e.layerId === made.layerId ? entityBBox(e) : null;
-      return !!o && Math.abs(o.minX - b.minX) <= near && Math.abs(o.maxX - b.maxX) <= near && Math.abs(o.minY - b.minY) <= near && Math.abs(o.maxY - b.maxY) <= near;
+      return !!o && Math.abs(o.minX - b.minX) <= nearX && Math.abs(o.maxX - b.maxX) <= nearX && Math.abs(o.minY - b.minY) <= nearY && Math.abs(o.maxY - b.maxY) <= nearY;
     }),
   );
 }
