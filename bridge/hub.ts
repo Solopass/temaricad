@@ -81,7 +81,7 @@ export function startHub(opts: HubOptions): Hub {
     const until = Date.now() + (opts.yieldMs ?? 180_000);
     let taken = false;
     const look = async () => {
-      const busy = await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false);
+      const busy = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false);
       taken ||= busy;
       if (!away) return; // stopped meanwhile
       if (!busy && (taken || Date.now() >= until)) {

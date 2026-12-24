@@ -152,7 +152,11 @@ const handlers: Record<string, Handler> = {
     const T = buildTransform(a, about) ?? fail("Nothing to do: give dx/dy, angleDeg, scale, mirrorX or mirrorY");
     const moved = inRange(ents.map((e) => transformEntity(e, T)));
     store().commit(replacePatch(`${AGENT_LABEL}transform`, ents.map((e, i) => [e, moved[i]]), { transform: T }));
-    return { changed: ents.length };
+    const nextBox = bboxOf(moved);
+    return {
+      changed: ents.length,
+      ...(nextBox ? { bbox: { minX: round(nextBox.minX), minY: round(nextBox.minY), maxX: round(nextBox.maxX), maxY: round(nextBox.maxY) } } : {}),
+    };
   },
 
   select(a) {

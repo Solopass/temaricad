@@ -91,6 +91,7 @@ export function refuseRoomInRoom(rooms: RoomBox[]) {
 }
 
 function besideRoom(b: RoomBox, r: Known, there: Known[], others: RoomBox[]): Vec2 | null {
+  if (!r.rings[0]?.length) return null;
   const xs = r.rings[0].map((p) => p.x), ys = r.rings[0].map((p) => p.y);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const walls = store().doc.entities.filter((e): e is WallEntity => e.kind === "wall");

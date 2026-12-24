@@ -27,21 +27,43 @@ export const WRITING_RULES = [
   "- arrange: items (names, in order), direction row or column, then gap, or inside (the name of a shape to spread them in evenly) with margin; alignX left, center or right; alignY bottom, middle or top.",
   "- draw_solids: at (lower left corner of the picture), view iso-right, iso-left, front-right, front-left, perspective-right or perspective-left, scale, name, and solids: box x, y, z, w, d, h; cylinder x, y, z, r, length, axis; profile points (x, z), y, d; slab points (x, y), z, h; rail points (y, z), x, w, for things that run left to right. x is right, y is back, z is up. box and profile take board (thickness, makes it hollow and open at the front) and back (colour of a back panel); all take color, material (rockwool, wood-light and so on, as for fill), grain (x, y or z) and repeat (count, dx, dy, dz).",
   `- draw_wall_view, for a building wall in 3D cut away layer by layer: at, name, and either from (${WALL_PRESETS.map((w) => w.id).join(", ")}) or width, height and layers from outside to inside, each with kind (sheet, panels, ribs, bars, clips or gap), name and thickness. bars take shape (c, z, hat, angle, channel, tube, flat), runs (up or across) and spacing; within: true puts them inside the layer before them. notes: true adds a callout for each layer and the thicknesses; a layer's note is what its callout says.`,
-  "- draw_panels, for a wall face seen flat and divided into panels: name, width, height, panelWidth, panelHeight, joint, openings (each x, y from the lower left corner of the wall, width, height, name), title, finish and system (composite, phenolic or plain). The usual ways of shop drawings are the defaults, so give grids and levels when the task names gridlines or floors, and give joint, across, up and around only when the user asks for them, and leave out at: the program then places it on the sheet. For a gable, a sloping or a stepped top give outline instead of width and height, and for the underside of an overhang face soffit. The program places, cuts and numbers the panels and makes the table of sizes, so never work these out yourself. draw_panel_details, with panels (its name), then draws the close-ups of how the panels attach, and draw_panel_flats the flat pieces with their fold lines. Give corners when the task names a corner of the building.",
+  "- draw_panels, for a wall face seen flat and divided into panels: name, width, height, panelWidth, panelHeight, joint, openings (each x, y from the lower left corner of the wall, width, height, name), title, finish and system (composite, phenolic or plain). The usual ways of shop drawings are the defaults, so give grids and levels when the task names gridlines or floors, and give joint, across, up and around only when the user asks for them, and leave out at: the program then places it on the sheet. For a gable, a sloping or a stepped top give outline instead of width and height, and for the underside of an overhang face soffit. The program places, cuts and numbers the panels and makes the table of sizes, so never work these out yourself. draw_panel_details, with panels (its name), then draws the close-ups of how the panels attach, draw_panel_flats the flat pieces with their fold lines, draw_panel_sections vertical wall sections through openings and a solid bay, and draw_panel_fixings the fastening layout (girts/clips or rails/rivets). Export shop deliverables with export_panel_list (.xlsx) or export_panel_cuts (.zip). Give corners when the task names a corner of the building.",
   "- add_table, for a spec block, numbered notes, a schedule or a sheet index: at (top left corner), rows (each a list of cells), widths of the columns, size (letter height), lines (none, rows or grid), title, header. Long text wraps by itself.",
   "- add_callouts, for texts with an arrow: text, then view and part to point at a part of a 3D view by name, or tip and at (where the text starts). add_view_dimensions, for real sizes on a 3D view: view, and for each measure (thickness, width or height) and part.",
-  "- set_sheet and add_layout for a printed sheet, save_drawing and export for files: only if the task asks for them.",
+  "- set_sheet and add_layout for a printed sheet, add_sheet_text/edit_sheet_text for notes on a sheet, list_revisions/add_revision/edit_revision/draw_revision for revision rows and clouds, find_replace_text to search or replace text across the drawing, save_drawing and export for files: only if the task asks for them.",
   "- Last step: view_drawing, which also gives warnings in words, with a short list of what to check.",
   "- Plain text, no code, under 1500 words.",
 ].join("\n");
 
+/**
+ * Pick only the domain rule lines relevant to `task` and `drawing` so planning prompts stay
+ * focused and short. Falls back to the full WRITING_RULES when the domain is broad or unclear.
+ */
+export function writingRulesFor(task: string, drawing = ""): string {
+  const text = `${task}\n${drawing}`.toLowerCase();
+  const wantBuilding = /\b(room|rooms|floor\s*plan|bedroom|bathroom|kitchen|living|hall|door|window|wall\s+style|insulated\s+wall)\b/.test(text);
+  const wantPanels = /\b(panel|panels|cladding|soffit|gable|fascia|joint|flat\s+pattern|composite|phenolic)\b/.test(text);
+  const wantSolids = /\b(3d|solid|solids|shelf|box|cylinder|iso|isometric|perspective|cutaway|wall\s+view|stud|girt)\b/.test(text);
+  const wantSheet = /\b(sheet|layout|viewport|pdf|title\s*block|a0|a1|a2|a3|a4|letter|tabloid|arch|ansi|export|print)\b/.test(text);
+  if (!wantBuilding && !wantPanels && !wantSolids && !wantSheet) return WRITING_RULES;
+  return WRITING_RULES.split("\n")
+    .filter((line) => {
+      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms")) return wantBuilding;
+      if (line.startsWith("- draw_panels")) return wantPanels;
+      if (line.startsWith("- draw_solids") || line.startsWith("- draw_wall_view")) return wantSolids;
+      if (line.startsWith("- set_sheet")) return wantSheet;
+      return true;
+    })
+    .join("\n");
+}
+
 /** Asks a web AI for instructions. `drawing` describes the open drawing. */
 export const webPrompt = (task: string, drawing: string) =>
-  `Write drawing instructions for the task below. ${WRITING_RULES}\n\nThe task:\n${task}\n\nThe drawing that is open now:\n${drawing}\n\nIf something important is unclear, ask me before you write. Otherwise answer with the instructions only.`;
+  `Write drawing instructions for the task below. ${writingRulesFor(task, drawing)}\n\nThe task:\n${task}\n\nThe drawing that is open now:\n${drawing}\n\nIf something important is unclear, ask me before you write. Otherwise answer with the instructions only.`;
 
 /** Asks the local model for instructions, which it follows in a second run. */
 export const localPrompt = (task: string, drawing: string) =>
-  `Do not draw or change anything now. Only write drawing instructions for the task below; they are followed later. ${WRITING_RULES}\n\nThe task:\n${task}\n\nThe drawing that is open now:\n${drawing}\n\nDecide quickly, keep the design simple, and don't try out alternatives. Answer with the instructions only.`;
+  `Do not draw or change anything now. Only write drawing instructions for the task below; they are followed later. ${writingRulesFor(task, drawing)}\n\nThe task:\n${task}\n\nThe drawing that is open now:\n${drawing}\n\nDecide quickly, keep the design simple, and don't try out alternatives. Answer with the instructions only.`;
 
 /** What the local agent gets once the user has checked the instructions. */
 export const runPrompt = (task: string, instructions: string) =>

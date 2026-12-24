@@ -195,21 +195,31 @@ export function LayersPalette({ onClose }: { onClose(): void }) {
                 value={String(l.scale)}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
+                  const applyScale = (n: number) => {
+                    const doc = useDocumentStore.getState().doc;
+                    const cur = doc.layers.find((x) => x.id === l.id);
+                    if (!cur || !(n > 0) || n === cur.scale) return;
+                    const hasScaled = doc.entities.some(
+                      (en) => !en.bufferOf && en.layerId === cur.id && ((en.kind === "polyline" && en.panels) || (en.kind === "text" && en.table)),
+                    );
+                    updateLayer(cur.id, { scale: n }, "Layer Scale");
+                    if (hasScaled) {
+                      postNotice(`Layer "${cur.name}" has a panel layout or table laid out for 1:${+cur.scale.toFixed(4)}; its text may overlap at 1:${+n.toFixed(4)} until redrawn.`);
+                    }
+                  };
                   if (e.target.value === "custom") {
                     const seq = useDocumentStore.getState().loadSeq;
                     void askText("Drawing scale as 1:N — enter N", String(l.scale)).then((t) => {
                       if (!t || useDocumentStore.getState().loadSeq !== seq) return;
                       try {
-                        const n = parseNumber(t);
-                        if (n > 0) updateLayer(l.id, { scale: n }, "Layer Scale");
+                        applyScale(parseNumber(t));
                       } catch {
                         /* not a number: leave the scale alone */
                       }
                     });
                     return;
                   }
-                  const v = Number(e.target.value);
-                  if (v > 0) updateLayer(l.id, { scale: v }, "Layer Scale");
+                  applyScale(Number(e.target.value));
                 }}
               >
                 {SCALE_PRESETS.map(([label, v]) => (

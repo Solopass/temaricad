@@ -200,6 +200,16 @@ describe("agent folder (bridge)", () => {
     expect(() => resolveInAgentDir(root, "link/x.tcad")).toThrow(/outside/);
   });
 
+  test("refuses to write through a dangling symlink", () => {
+    const link = join(root, "dangling.tcad");
+    try {
+      symlinkSync(join(outside, "missing.tcad"), link, "file");
+    } catch {
+      return; // no permission to make file links here: nothing to test
+    }
+    expect(() => writeAgentFile(root, "dangling.tcad", new TextEncoder().encode("{}"))).toThrow(/link/);
+  });
+
   test("write, exists, read and list", () => {
     const full = writeAgentFile(root, "parts/plate.tcad", new TextEncoder().encode("{}"));
     expect(readFileSync(full, "utf8")).toBe("{}");

@@ -83,7 +83,11 @@ function refuseTiny(tool: string, a: Args, schema: Schema) {
     const outline = list(a.outline);
     for (const k of ["x", "y"]) {
       const all = outline.map((p) => bare(p[k]));
-      if (all.length && all.every((v) => v !== null) && Math.max(...(all as number[])) < 600) found.push({ at: `outline ${k}`, value: Math.max(...(all as number[])) });
+      if (all.length && all.every((v) => v !== null)) {
+        const nums = all as number[];
+        const span = Math.max(...nums) - Math.min(...nums);
+        if (span > 0 && span < 600) found.push({ at: `outline ${k}`, value: span });
+      }
     }
     list(a.openings).forEach((o, i) => ["width", "height"].forEach((k) => under(o, k, 100, `openings[${i}].`)));
   } else if (tool === "draw_wall_view" || tool === "edit_wall_view") {
