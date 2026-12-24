@@ -3,7 +3,8 @@
 // ordinary table that knows which layout it belongs to, so it can stand anywhere on the sheet.
 import { dimGeometry, dimStyleOf, textBox } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
-import { ENDS, type PanelLayout, type PanelOpening, type PanelPicture, isDoor, isImperial, layoutPanels, panelTable, panelNotes, sizeText, upTheFace, uprightOnly } from "../kernel/panels";
+import { ENDS, type Panel, type PanelLayout, type PanelOpening, type PanelPicture, isDoor, isImperial, layoutPanels, panelTable, panelNotes, sizeText, upTheFace, uprightOnly } from "../kernel/panels";
+import { type LeaderScene, placeLeaders } from "../kernel/numberLeaders";
 import { boxOn, cutCell, isSlanted, outlineSpans } from "../kernel/panelShape";
 import { type PrimContext, entityBBox } from "../kernel/prims";
 import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
@@ -201,8 +202,39 @@ export function besideLines(at: number, half: number, lo: number, hi: number, li
   return spots.sort((a, b) => Math.abs(a - at) - Math.abs(b - at) > e ? 1 : Math.abs(b - at) - Math.abs(a - at) > e ? -1 : b - a)[0] ?? at;
 }
 
-/** The shapes of a layout. `T` takes the lower left corner of the wall to its place. */
-export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, look: PanelLook): Entity[] {
+/** Capitals lower than this can't be read on paper (the lowest of ISO 3098), mm. */
+export const READABLE = 1.8;
+
+/** What numbers beside their panels have to leave free, from the shapes drawn so far, upright at zero. */
+function leaderScene(doc: Doc, p: PanelLayout, pic: PanelPicture, k: number, shapes: Entity[]): LeaderScene {
+  const ctx = measuring(doc, k);
+  const ring = (pts: Vec2[], closed = true) => pts.flatMap((a, i): [Vec2, Vec2][] => (i || closed ? [[pts.at(i - 1)!, a]] : []));
+  const words: BBox[] = [];
+  const edges: [Vec2, Vec2][] = [];
+  const lines: [Vec2, Vec2][] = [];
+  for (const e of shapes) {
+    if (e.kind === "polyline") edges.push(...[e.points, ...(e.holes ?? [])].flatMap((q) => ring(q, e.closed)));
+    else if (e.kind === "line") lines.push([e.a, e.b]);
+    else if (e.kind === "dimension") {
+      const g = dimGeometry(e, k, dimStyleOf(doc), doc.units);
+      lines.push(...g.lines, ...g.arrows.flatMap((q) => ring(q)));
+      if (g.text) words.push(around(textBox(g.text).map((q) => ({ minX: q.x, maxX: q.x, minY: q.y, maxY: q.y }))));
+    } else {
+      const b = entityBBox(e, ctx);
+      if (b) words.push(b);
+    }
+  }
+  return {
+    words,
+    edges,
+    lines,
+    panels: pic.panels.map((q) => ({ minX: q.x, maxX: q.x + q.width, minY: q.y, maxY: q.y + q.height })),
+    openings: p.openings.map((o) => ({ minX: o.x, maxX: o.x + o.width, minY: o.y, maxY: o.y + o.height })),
+  };
+}
+
+/** The shapes of a layout. `T` takes the lower left corner of the wall to its place. Panels in `inside` keep their number however small it gets. */
+export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, look: PanelLook, inside: ReadonlySet<Panel> = new Set()): Entity[] {
   const { k } = look;
   const base = () => ({ id: look.newId(), layerId: look.layerId, groups: look.groups, ...(look.tags?.length ? { tags: look.tags } : {}) });
   const box = (x: number, y: number, w: number, h: number): Vec2[] => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
@@ -253,6 +285,9 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     if (size > 0.8) out.push(...words({ x: x + c.size / 2, y: (room.y0 + room.y1) / 2 }, [text], size, true, false));
   }
   const arrows: BBox[] = [];
+  const thin: Panel[] = [];
+  // Strips of one width are treated alike, whether their number has one digit or three.
+  const widest = pic.panels.reduce((m, q) => (textWidth(q.mark, h, true) > textWidth(m, h, true) ? q.mark : m), "");
   for (const q of pic.panels) {
     const [w, t] = [q.label.x1 - q.label.x0, q.label.y1 - q.label.y0];
     // Numbers turn and shrink to stay inside their panel. The size is left out where it could no longer be read.
@@ -270,8 +305,12 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     const tall = ((lines.length > 1 ? 1.35 : 0.5) * h * fit + 0.6) * k;
     const [a, b] = turned ? [tall, wide] : [wide, tall];
     const mid = beside(q.label, a, b);
-    out.push(...words(mid, lines, h * fit, turned, true));
-    written.push({ minX: mid.x - a, maxX: mid.x + a, minY: mid.y - b, maxY: mid.y + b });
+    // Too small to read, also where the numbers of the other panels are larger: it goes beside the panel, once everything else has its place.
+    if (h * fitted([widest]).fit < Math.min(READABLE, h) - 1e-9 && !inside.has(q)) thin.push(q);
+    else {
+      out.push(...words(mid, lines, h * fit, turned, true));
+      written.push({ minX: mid.x - a, maxX: mid.x + a, minY: mid.y - b, maxY: mid.y + b });
+    }
     if (p.direction) {
       // Which way the finish runs: an arrow in the lower right corner, where it stays clear of the words.
       const up = p.direction === "up";
@@ -383,7 +422,12 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     out.push({ ...base(), kind: "text", text: levelText(doc, p, l), height: 2.5, align: "left", rotation: 0, position: { x, y: y + 1 * k }, style: { bold: true } });
   }
 
-  for (const [letter, at] of markPlaces(p, pic, k, written, arrows)) {
+  // The lines of numbers beside their panels end in the middle of those, so the letters leave that free too.
+  const ends = thin.map(({ label: l }) => {
+    const [x, y] = [(l.x0 + l.x1) / 2, (l.y0 + l.y1) / 2];
+    return { minX: x - k, maxX: x + k, minY: y - k, maxY: y + k };
+  });
+  for (const [letter, at] of markPlaces(p, pic, k, [...written, ...ends], arrows)) {
     const r = markSize(p);
     const word = (text: string, height: number, y: number): TextEntity => ({ ...base(), kind: "text", text, height, align: "center", rotation: 0, position: { x: at.x, y: at.y + y * k }, style: { bold: true } });
     out.push({ ...base(), kind: "circle", center: at, r: r * k, style: { penWeight: 0.35, fill: "solid", fillColor: "#ffffff" } });
@@ -422,6 +466,16 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
       const lines = wrapText(note, 2.5, NOTES_WIDE, warn);
       out.push(left(`${i + 1}.  ${lines.join("\n      ")}`, y, 2.5, warn, warn ? "#b00018" : undefined));
       y -= (lines.length * 2.5 * LINE_HEIGHT + 1) * k;
+    });
+  }
+  if (thin.length) {
+    const spots = placeLeaders(thin.map((q) => ({ room: q.label, wide: textWidth(q.mark, h, true) })), leaderScene(doc, p, pic, k, out), h, k);
+    const none = thin.filter((_, i) => !spots[i]);
+    // No room around them either: those stay inside, and the lines make gaps for them.
+    if (none.length) return panelShapes(doc, p, pic, T, look, new Set([...inside, ...none]));
+    spots.forEach((s, i) => {
+      out.push({ ...base(), kind: "polyline", closed: false, points: s!.points, style: { penWeight: 0.18, startEnding: "dot", endingSize: 1.6 } });
+      out.push({ ...base(), kind: "text", text: thin[i].mark, height: h, align: s!.side > 0 ? "left" : "right", rotation: 0, position: { x: s!.at.x, y: s!.at.y - 0.36 * h * k }, style: { bold: true } });
     });
   }
   const placed = out.map((e) => transformEntity(e, T));

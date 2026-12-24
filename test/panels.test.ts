@@ -458,3 +458,61 @@ test("a title block nobody filled in takes the title of the wall", () => {
   run("doc.titleBlock", { title: "Shop" });
   expect(drawingTitle(s.doc, s.doc.layouts![0])).toBe("Shop");
 });
+
+/** The numbers beside their panels, each with its line: the one after the other in the drawing. */
+const outsideNumbers = (s: Pick<Session, "doc">) => s.doc.entities.flatMap((e, i) => (e.kind === "polyline" && e.style?.startEnding === "dot" ? [{ line: e, text: s.doc.entities[i + 1] as TextEntity }] : []));
+/** Strips of 4 and 3 inches between panels, beside a window, at the top and at the right end. */
+const STRIPS = { width: "30'", height: "16'", columns: ["4'", '4"', "4'", "6'", '3"', '3"', "4'"], rows: ["4'", "5'", "6'"], panelWidth: "4'", panelHeight: "5'", sizes: true, group: "p", at: [0, 0], openings: [{ x: "14'", y: "6'", width: "5'", height: "4'", name: "W1" }], levels: [{ name: "Level 2", y: "8'2\"" }], grids: [{ name: "A", x: "4'2\"" }], marks: "ABCD" };
+
+test("the number of a panel too thin for it stands beside the panel, with a line to a dot on it", () => {
+  const { s, run } = start();
+  run("draw.panels", STRIPS);
+  const panels = layoutPanels(readPanels((execute(s, "panels.info", { id: "p" }) as any).data.layout), s.doc.units).panels;
+  const k = s.doc.layers[0].scale;
+  const ctx = { layerScale: () => k } as any;
+  const outside = outsideNumbers(s);
+  // Every strip, also those whose number has one digit.
+  expect(outside.map((o) => o.text.text)).toEqual(panels.filter((q) => Math.min(q.width, q.height) < 5 * IN).map((q) => q.mark));
+  expect(outside.length).toBeGreaterThan(8);
+  const others = s.doc.entities.filter((e): e is TextEntity => e.kind === "text" && !e.table && !outside.some((o) => o.text === e)).map((e) => entityBBox(e, ctx)!);
+  const meets = (a: any, b: any) => a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
+  outside.forEach(({ line, text }, i) => {
+    expect(text.height).toBe(3);
+    const own = panels.find((q) => q.mark === text.text)!;
+    expect(pointInRings(line.points[0], [own.outer])).toBe(true);
+    const w = entityBBox(text, ctx)!;
+    // Capitals, without the room for letters like g.
+    const b = { ...w, minY: text.position.y, maxY: text.position.y + 0.72 * 3 * k };
+    expect(others.some((o) => meets(o, b))).toBe(false);
+    expect(outside.some((o, j) => j !== i && meets(entityBBox(o.text, ctx), b))).toBe(false);
+    // Clear of every joint: all of it in one panel or opening, or off the wall.
+    for (const q of panels) {
+      const xs = q.outer.map((v) => v.x);
+      const ys = q.outer.map((v) => v.y);
+      for (const x of xs) expect(x > b.minX && x < b.maxX && b.maxY > Math.min(...ys) && b.minY < Math.max(...ys) && q.outer.length === 4).toBe(false);
+      for (const y of ys) expect(y > b.minY && y < b.maxY && b.maxX > Math.min(...xs) && b.minX < Math.max(...xs) && q.outer.length === 4).toBe(false);
+    }
+  });
+});
+
+test("a layout with numbers beside its panels can still be changed, saved and exported", () => {
+  const { s, run } = start();
+  run("draw.panels", STRIPS);
+  const marks = outsideNumbers(s).map((o) => o.text.text);
+  run("panels.edit", { id: "p", name: "North" });
+  expect(outsideNumbers(s).map((o) => o.text.text)).toEqual(marks);
+  expect(outsideNumbers({ doc: parseDocument(serializeDocument(s.doc)).doc }).length).toBe(marks.length);
+  // Lines, dots and numbers come back from the DXF.
+  const back = importDxf(exportDxf(s.doc, s.index.ctx!)).doc;
+  expect(outsideNumbers({ doc: back }).map((o) => o.text.text)).toEqual(marks);
+  // Wide enough again: the numbers go back inside.
+  run("panels.edit", { id: "p", columns: [], rows: [] });
+  expect(outsideNumbers(s).length).toBe(0);
+});
+
+test("a wall of nothing but thin strips doesn't fill up with lines", () => {
+  const { s, run } = start();
+  run("draw.panels", { width: "20'", height: "10'", panelWidth: '2"', panelHeight: "10'", group: "p", at: [0, 0] });
+  expect(outsideNumbers(s).length).toBeLessThan(10);
+  expect((execute(s, "panels.info", { id: "p" }) as any).ok).toBe(true);
+});
