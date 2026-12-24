@@ -5,10 +5,11 @@ import { dimStyleOf } from "../kernel/dimensions";
 import { fitBox } from "../canvas/camera";
 import { CLASSIC, drawEntities, drawGrid, drawTitleBlock } from "../canvas/render";
 import { sheetBounds, sheetPages } from "../state/sheetModel";
+import type { PlottedAt } from "../state/titleBlock";
 import { useDocumentStore } from "../state/useDocumentStore";
 
-/** `plotOnly` leaves out what plotting omits: guides and layers marked not to plot. */
-export function PagePreview({ height = 220, plotOnly = false }: { height?: number; plotOnly?: boolean }) {
+/** `plotOnly` leaves out what plotting omits: guides and layers marked not to plot. `at`: the scale it will be plotted at, for the title block. */
+export function PagePreview({ height = 220, plotOnly = false, at }: { height?: number; plotOnly?: boolean; at?: PlottedAt }) {
   const doc = useDocumentStore((s) => s.doc);
   const version = useDocumentStore((s) => s.version);
   const ref = useRef<HTMLCanvasElement>(null);
@@ -39,8 +40,8 @@ export function PagePreview({ height = 220, plotOnly = false }: { height?: numbe
       units: doc.units,
       hideLocks: true, // a page preview shows what prints: no editor padlocks
     });
-    drawTitleBlock(ctx, cam, doc);
-  }, [doc, version, height, plotOnly]);
+    drawTitleBlock(ctx, cam, doc, undefined, at);
+  }, [doc, version, height, plotOnly, at?.scale, at?.fit]);
 
   return <canvas ref={ref} className="block w-full border border-black bg-[#c0c0c0]" style={{ height }} aria-label="Page preview" />;
 }
