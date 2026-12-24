@@ -96,8 +96,25 @@ export function sheetNumber(doc: CadDocument, layout?: Layout | null): string {
   return first.slice(0, -digits.length) + String(+digits + n).padStart(digits.length, "0");
 }
 
+/** Names that say nothing about what a sheet shows: Layout 1, sheet-a1. */
+const PLAIN_NAME = /^(layout|sheet)?[\s_-]*[a-z]?[\s_-]*[\d.]*$/i;
+/**
+ * The drawing's title. One that was not filled in is the title of the wall whose panels the sheet shows, or the name of
+ * the sheet; with several walls or none there is no title.
+ */
+export function drawingTitle(doc: CadDocument, layout?: Layout | null): string {
+  const typed = titleBlockOf(doc).title.trim();
+  if (typed) return typed;
+  const walls = doc.entities.flatMap((e) => (e.kind === "polyline" && e.panels && !e.bufferOf ? [{ name: e.panels.name?.trim() ?? "", points: e.points }] : []));
+  const main = layout ? [...layout.viewports].sort((a, b) => b.w * b.h - a.w * a.h)[0] : undefined;
+  const seen = main && !setOnSheet(doc, layout!) ? walls.filter((w) => w.points.some((p) => Math.abs(p.x - main.cx) <= (main.w * main.scale) / 2 && Math.abs(p.y - main.cy) <= (main.h * main.scale) / 2)) : walls;
+  const names = new Set((seen.length ? seen : walls).map((w) => w.name));
+  if (names.size === 1 && !names.has("")) return [...names][0];
+  return layout && !layout.title && !PLAIN_NAME.test(layout.name) ? layout.name : "";
+}
+
 /** What the sheet shows: its own title, or the name of its tab. The model has the drawing's title. */
-export const sheetTitle = (doc: CadDocument, layout?: Layout | null): string => (layout ? layout.title || layout.name : titleBlockOf(doc).title || "Untitled");
+export const sheetTitle = (doc: CadDocument, layout?: Layout | null): string => (layout ? layout.title || layout.name : drawingTitle(doc) || "Untitled");
 
 /** Every sheet of the set with its number and title, in order: the model too when the other sheets were made for its details. */
 export function sheetList(doc: CadDocument): { number: string; title: string; layout?: string }[] {
@@ -141,7 +158,7 @@ export function titleBlockLocal(doc: CadDocument, layout?: Layout | null, corner
     [{ x: 112, y: 0 }, { x: 112, y: 11 }],
   ];
   const revision = revisionsOnSheet(doc, tb.revisions ?? [], layout).at(-1)?.no;
-  const title = [tb.title, layout?.title].filter(Boolean).join(": ") || "Untitled";
+  const title = [...new Set([drawingTitle(doc, layout), layout?.title])].filter(Boolean).join(": ") || "Untitled";
   return {
     w,
     h,
@@ -214,7 +231,7 @@ function strip(doc: CadDocument, tb: TitleBlock, layout: Layout | null | undefin
   // From the top down.
   let top = h - 5;
   label(top, "PROJECT");
-  top = block(top - 7, (tb.project || tb.title || "Untitled").toUpperCase(), 5.4, 3, true);
+  top = block(top - 7, (tb.project || drawingTitle(doc, layout) || "Untitled").toUpperCase(), 5.4, 3, true);
   if (tb.address) top = block(top, tb.address, 2.8, 3);
   top -= 1;
   across(top);

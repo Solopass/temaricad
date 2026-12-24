@@ -25,7 +25,7 @@ import { missingNote, withPictures } from "./pictureLoad";
 import { besidePage, layoutPaper, ownPage, plottedModel, sheetBounds } from "./sheetModel";
 import { drawingSet } from "./drawingSet";
 import { withScaleLines } from "./scaleLines";
-import { type PlottedAt, layoutTitle, titleBlockLocal } from "./titleBlock";
+import { type PlottedAt, drawingTitle, layoutTitle, titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, readPath, saveFile, type OpenedFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
@@ -241,7 +241,7 @@ export async function openDrawing() {
 /** What to call the drawing's file. One nobody has named yet takes the title in its title block. */
 function drawingFileName(): string {
   const { fileName, doc } = store();
-  const title = /^untitled(\.tcad)?$/i.test(fileName) ? fileSafe((doc.titleBlock?.title ?? "").replace(/\s+/g, " ").slice(0, 80)) : "";
+  const title = /^untitled(\.tcad)?$/i.test(fileName) ? fileSafe(drawingTitle(doc).replace(/\s+/g, " ").slice(0, 80)) : "";
   if (title) return `${title}.${FILE_EXT}`;
   return /\.tcad$/i.test(fileName) ? fileName : `${stem(fileName)}.${FILE_EXT}`;
 }

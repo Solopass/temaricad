@@ -5,12 +5,13 @@ import { tableOf } from "../state/tables";
 import { detailsOf } from "../state/panelDetails";
 import { panelsOf } from "../state/panels";
 import { execute } from "../api/commands";
-import { plotExtent } from "../api/commands/files";
 import { NEVER_SAVED, UNDO_LIMIT, type SessionLike } from "../api/session";
 import { snapshotStore, storeSession } from "../state/storeSession";
 import { useToolStore } from "../state/useToolStore";
 import { useDocumentStore } from "../state/useDocumentStore";
-import { titleBlockOf } from "../state/titleBlock";
+import { sheetRoom, titleBlockOf } from "../state/titleBlock";
+import { normalizeSheet, paperMm } from "../state/sheetModel";
+import { bestScale, fillingWindows, fuller, mainExtent, refilled, share, smallWarning, untitled, windowAround } from "./sheetFill";
 import { viewOf } from "../state/solidViews";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { lookOfFinish } from "./finishColor";
@@ -99,7 +100,7 @@ function offSheetWarnings(doc: CadDocument): string[] {
 
 /** A warning when the drawing is larger than the viewport shows, naming the smallest usual scale that fits. */
 function fitWarning(layout: string, v: PaperViewport): string[] {
-  const box = plotExtent(storeSession);
+  const box = mainExtent();
   if (!box) return [];
   const w = box.maxX - box.minX;
   const h = box.maxY - box.minY;
@@ -433,8 +434,13 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       for (const [k, v] of Object.entries(title)) if (typeof v !== "string" || v.length > 200) fail(`'${k}' must be text (max 200 characters)`);
     }
     oneStep("sheet", (run) => {
+      const windows = resized ? fillingWindows(store().doc) : [];
       if (resized) run("doc.sheet", { ...(a.paper === undefined ? {} : { paper: a.paper }), ...(a.landscape === undefined ? {} : { landscape: a.landscape }) });
       if (title) run("doc.titleBlock", title);
+      for (const { layout, v } of windows) {
+        const { x, y, w, h } = sheetRoom(store().doc, paperMm(normalizeSheet(store().doc.sheet)));
+        run("viewport.set", { layout, viewport: v.id, x, y, w, h, ...refilled(v, { w, h }) });
+      }
     });
     const { doc } = store();
     const warnings = resized ? offSheetWarnings(doc) : [];
@@ -452,20 +458,28 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const made = oneStep("new layout", (run) => {
       type Made = { layout: string; name: string; viewport: PaperViewport };
       const first = run("layout.add", args) as Made;
-      if (!show || scale !== undefined) return first;
-      // The largest usual scale that shows all of it.
-      const ids = new Set(show);
-      const box = bboxOf(store().doc.entities.filter((e) => ids.has(e.id) || e.groups?.some((g) => ids.has(g))));
+      let v = first.viewport;
+      const set = (change: Args | null | undefined) => { if (change) v = (run("viewport.set", { layout: first.layout, viewport: v.id, ...change }) as { viewport: PaperViewport }).viewport; };
+      const ids = new Set(show ?? []);
+      const box = show ? bboxOf(store().doc.entities.filter((e) => ids.has(e.id) || e.groups?.some((g) => ids.has(g)))) : mainExtent();
       if (!box) return first;
-      const [w, h] = [box.maxX - box.minX, box.maxY - box.minY];
-      const fit = scaleList(Math.max(w, h), isImperial(store().doc)).find((k) => w / k <= first.viewport.w - 4 && h / k <= first.viewport.h - 4);
-      if (fit === undefined || fit === first.viewport.scale) return first;
-      const { viewport } = run("viewport.set", { layout: first.layout, viewport: first.viewport.id, scale: fit }) as { viewport: PaperViewport };
-      return { ...first, viewport };
+      const middle = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+      // A scale nobody gave: the largest usual one that shows all of it. A given one stays, unless it leaves the whole drawing small.
+      const best = scale === undefined && !center && (show || share(v, box, v.scale) > 1) ? bestScale(v, box) : undefined;
+      if (best !== undefined) set({ scale: best, center: middle });
+      else {
+        if (!center && Math.hypot(v.cx - middle.x, v.cy - middle.y) > 0.01 * v.scale) set({ center: middle });
+        set(fuller(v, box));
+      }
+      const aimed = center && (Math.abs(v.cx - middle.x) > v.scale || Math.abs(v.cy - middle.y) > v.scale);
+      if (!aimed) set(windowAround(v, box));
+      return { ...first, viewport: v };
     });
     const cut = cutOff({ name: made.name, viewports: [made.viewport] });
-    const warnings = show || cut.length ? cut : fitWarning(made.name, made.viewport);
-    return { layout: made.layout, name: made.name, sheet: sheetInfo(store().doc), viewport: viewportInfo(store().doc, made.viewport), ...(warnings.length ? { warnings } : {}) };
+    const changed = scale !== undefined && made.viewport.scale !== scale;
+    const layout = store().doc.layouts!.find((l) => l.id === made.layout)!;
+    const warnings = [...(show || cut.length ? cut : fitWarning(made.name, made.viewport)), ...untitled(layout)];
+    return { layout: made.layout, name: made.name, sheet: sheetInfo(store().doc), viewport: viewportInfo(store().doc, made.viewport), ...(changed ? { note: `At 1:${scale} the drawing would be small on this sheet, so the sheet shows it at 1:${made.viewport.scale}. Only if the user asked for 1:${scale}, set that scale with edit_viewports.` } : {}), ...(warnings.length ? { warnings } : {}) };
   },
 
   edit_viewports(a) {
@@ -509,7 +523,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const { doc } = store();
     const l = layoutArg(doc, layout);
     const ids = new Set(touched);
-    const cut = cutOff(l);
+    const cut = [...cutOff(l), ...smallWarning(l)];
     return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)), ...(cut.length ? { warnings: cut } : {}) };
   },
 };

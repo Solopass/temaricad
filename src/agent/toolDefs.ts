@@ -588,7 +588,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "set_sheet",
     description:
-      "Set the paper size, orientation and title block used by every layout and PDF export. Lengths are paper mm. Set the sheet before adding layouts: changing the paper does not resize viewports. titleBlock: only the fields you give change; scale is the words shown, e.g. 1:50 (blank shows the layout's scale (its largest viewport's), or the active layer's in model space).",
+      "Set the paper size, orientation and title block used by every layout and PDF export. Lengths are paper mm. Changing the paper takes along layouts whose one viewport fills the sheet; other viewports stay as they are. titleBlock: only the fields you give change; give it a title, or the block shows the title of the panel layout, else \"Untitled\"; scale is the words shown, e.g. 1:50 (blank shows the layout's scale (its largest viewport's), or the active layer's in model space).",
     inputSchema: obj(
       {
         paper: { type: "string", enum: PAPERS },
@@ -601,7 +601,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "add_layout",
     description:
-      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50 (default: the active layer's). show: names of what the sheet is for, such as a panel layout: it is then shown whole, at the largest usual scale that fits. Or center: the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the largest viewport's scale unless set_sheet gives titleBlock.scale.",
+      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50: leave it out and the tool picks one that fills the sheet; one that leaves the whole drawing small is replaced. show: names of what the sheet is for, such as a panel layout: it is then shown whole, at the largest usual scale that fits. Or center: the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the largest viewport's scale unless set_sheet gives titleBlock.scale.",
     inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, show: { type: "array", minItems: 1, items: { type: "string" }, description: "Names or ids." }, scale: positive, center: point }, []),
   },
   {
@@ -679,8 +679,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export",
     description:
-      "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, ansiE, archA to archE, archE1, a4, a3, a2, a1, a0; default letter), landscape (default true), " +
-      "and either fit (default true: fit one sheet) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). Without layout these show model space. layout (pdf, svg or png) exports that paper sheet instead; the sheet decides size and scale, so give no paper, landscape, fit or scale. Overwriting may ask the user first.",
+      "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, ansiE, archA to archE, archE1, a4, a3, a2, a1, a0; default: the drawing's own sheet, and leave it out unless the user names a size), landscape, " +
+      "and either fit (as large as the paper allows) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). With neither it plots at the drawing's own scale when it fills its sheet, and fits otherwise. Without layout these show model space. layout (pdf, svg or png) exports that paper sheet instead; the sheet decides size and scale, so give no paper, landscape, fit or scale. Overwriting may ask the user first.",
     inputSchema: obj(
       {
         path: relPath(".pdf"),

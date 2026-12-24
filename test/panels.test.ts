@@ -11,6 +11,8 @@ import { entityBBox } from "../src/kernel/prims";
 import { pointInRings } from "../src/kernel/regionOps";
 import type { DimensionEntity, PolylineEntity, TextEntity } from "../src/kernel/types";
 import { activeScale, sheetPages } from "../src/state/sheetModel";
+import { besideLines } from "../src/state/panels";
+import { drawingTitle } from "../src/state/titleBlock";
 import { newDocument } from "../src/state/useDocumentStore";
 
 const IN = 25.4;
@@ -402,4 +404,57 @@ test("the starting wall grows a letter sheet; chosen paper stays; a second layou
   // Put somewhere by hand it stays there, and says when it is off the sheet.
   const e = make("letter");
   expect(execute(e, "draw.panels", { ...WIDE, at: [0, 0] })).toMatchObject({ ok: true, data: { at: [0, 0], warnings: [expect.stringContaining("off the sheet")] } });
+});
+
+test("words stand beside a line that would run through them, the nearest place first", () => {
+  expect(besideLines(50, 5, 0, 100, [])).toBe(50);
+  expect(besideLines(50, 5, 0, 100, [44])).toBe(50);
+  expect(besideLines(50, 5, 0, 100, [50])).toBe(55);
+  expect(besideLines(50, 5, 0, 100, [52])).toBe(47);
+  expect(besideLines(50, 5, 0, 100, [48, 57])).toBe(43);
+  // No room: it stays, and the line makes a gap.
+  expect(besideLines(50, 5, 43, 57, [50])).toBe(50);
+});
+
+test("numbers stay inside their own panel and off gridlines and floors, also in low panels", () => {
+  const { s, run } = start();
+  // Rows of 12 inches between windows at different heights, as in a wall that a local model made.
+  run("draw.panels", { width: "40'", height: "20'", panelWidth: "4'", panelHeight: "10'", textHeight: 6, sizes: true, group: "p", at: [0, 0], openings: [{ x: "8'", y: "5'", width: "4'", height: "4'" }, { x: "20'", y: "6'", width: "4'", height: "4'" }, { x: "28'", y: "4'", width: "4'", height: "4'" }], levels: [{ name: "Level 1", y: 0 }, { name: "Level 2", y: "15'" }], grids: [{ name: "A", x: "2'" }] });
+  const { layout } = (execute(s, "panels.info", { id: "p" }) as any).data;
+  const panels = layoutPanels(readPanels(layout), s.doc.units).panels;
+  const k = s.doc.layers[0].scale;
+  const texts = s.doc.entities.filter((e): e is TextEntity => e.kind === "text" && !e.table);
+  const boxes = panels.map((q) => {
+    const t = texts.find((e) => e.text === q.mark && e.style?.bold)!;
+    const b = entityBBox(t, { layerScale: () => k } as any)!;
+    const [w, h] = [q.outer.map((p) => p.x), q.outer.map((p) => p.y)];
+    expect(b.minX).toBeGreaterThanOrEqual(Math.min(...w));
+    expect(b.maxX).toBeLessThanOrEqual(Math.max(...w));
+    // A box has room for letters like g and for accents; capitals are lower.
+    const mid = (b.minY + b.maxY) / 2;
+    expect(mid).toBeGreaterThan(Math.min(...h));
+    expect(mid).toBeLessThan(Math.max(...h));
+    // Sideways only in a panel that is higher than wide.
+    if (t.rotation) expect(Math.max(...h) - Math.min(...h)).toBeGreaterThan(Math.max(...w) - Math.min(...w));
+    return { b, q, t };
+  });
+  // Level 2 runs through the middle of the top row: every upright number there stands above it.
+  const y = 15 * FT;
+  const top = boxes.filter(({ q }) => q.outer.some((p) => p.y > y) && q.outer.some((p) => p.y < y) && !texts.some((t) => t.rotation && t.text === q.mark));
+  expect(top.length).toBeGreaterThan(2);
+  for (const { t } of top) expect(t.position.y).toBeGreaterThan(y);
+});
+
+test("a title block nobody filled in takes the title of the wall", () => {
+  const { s, run } = start();
+  expect(drawingTitle(s.doc)).toBe("");
+  run("draw.panels", { ...WALL, name: "North wall" });
+  expect(drawingTitle(s.doc)).toBe("North wall");
+  run("draw.panels", { ...WALL, name: "South wall", at: [90000, 0] });
+  expect(drawingTitle(s.doc)).toBe("");
+  run("layout.add", { name: "Layout 1", scale: 48, center: [93000, 1000] });
+  run("layout.add", { name: "Site plan", scale: 48, center: [0, 90000] });
+  expect(s.doc.layouts!.map((l) => drawingTitle(s.doc, l))).toEqual(["South wall", "Site plan"]);
+  run("doc.titleBlock", { title: "Shop" });
+  expect(drawingTitle(s.doc, s.doc.layouts![0])).toBe("Shop");
 });
