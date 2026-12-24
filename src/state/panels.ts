@@ -1,7 +1,7 @@
 // Panel layouts in the drawing: a group of flat shapes. The outline of the wall carries what the layout is
 // made from, so it can be opened, changed and drawn again where it stands. The list of panels is an
 // ordinary table that knows which layout it belongs to, so it can stand anywhere on the sheet.
-import { dimGeometry, dimStyleOf, textBox } from "../kernel/dimensions";
+import { dimGeometry, dimStyleOf, geometryPrims, textBox } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
 import { ENDS, type PanelLayout, type PanelOpening, type PanelPicture, isDoor, isImperial, layoutPanels, panelTable, panelNotes, sizeText, upTheFace, uprightOnly } from "../kernel/panels";
 import { boxOn, cutCell, isSlanted, outlineSpans } from "../kernel/panelShape";
@@ -35,6 +35,8 @@ type Doc = Pick<CadDocument, "units" | "standard" | "dimStyle">;
 const DIM_FIRST = 9;
 const DIM_NEXT = 9;
 const TABLE_AWAY = 12;
+/** Between the list and words that reach past the end of the wall. */
+const TABLE_CLEAR = 6;
 const NOTES_AWAY = 9;
 const NOTES_WIDE = 150;
 
@@ -43,8 +45,11 @@ const inner = (p: PanelLayout) => p.openings.length > 0 || !!p.outline;
 /** The corners of the wall. */
 const cornersOf = (p: PanelLayout): Vec2[] => p.outline ?? [{ x: 0, y: 0 }, { x: p.width, y: 0 }, { x: p.width, y: p.height }, { x: 0, y: p.height }];
 
-/** A size in finer fractions than the drawing's own, where it needs them. */
-export const fine = (doc: Doc, mm: number) => (doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatDimension(mm, doc.units, { denominator: 64 }) : undefined);
+/**
+ * The words of a dimension where the drawing's own way doesn't suit: finer fractions where a size needs them, and
+ * bare millimetres, as metric drawings have them (a note says the unit). A chosen dimension style stays.
+ */
+export const fine = (doc: Doc, mm: number) => (doc.units === "mm" && !doc.dimStyle ? `${+mm.toFixed(2)}` : doc.units === "architectural" && [32, 64].some((d) => sizeText(mm, doc.units).endsWith(`/${d}"`)) ? formatDimension(mm, doc.units, { denominator: 64 }) : undefined);
 
 /** Dimensions of a row of sizes: joint to joint, or runs of equal ones together when they are too close for their words. */
 function chain(spans: [number, number][], total: number, doc: Doc, k: number): { a: number; b: number; text?: string }[] {
@@ -370,7 +375,7 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
   }
 
   if (p.dims !== false) {
-    const dim = (a: Vec2, b: Vec2, linePoint: Vec2, text?: string): DimensionEntity => ({ ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, ...(text ? { textOverride: text } : {}) });
+    const dim = (a: Vec2, b: Vec2, linePoint: Vec2, text?: string): DimensionEntity => ({ ...base(), kind: "dimension", dimType: "aligned", points: [a, b], refs: [null, null], linePoint, ...((text ??= fine(doc, dist(a, b))) ? { textOverride: text } : {}) });
     // What the next wall's panels cover counts as a panel of its own.
     const [l, r] = [p.corners?.left, p.corners?.right];
     const across = chain([...(l?.kind === "covered" ? [[0, l.size] as [number, number]] : []), ...pic.columns, ...(r?.kind === "covered" ? [[p.width - r.size, p.width] as [number, number]] : [])], p.width, doc, k);
@@ -457,10 +462,22 @@ export function panelTables(doc: CadDocument, group: Id): FoundTable[] {
 
 const right = (doc: Doc, p: PanelLayout) => TABLE_AWAY + (p.levels ? levelStart(p) + levelWide(doc, p) : p.dims !== false && inner(p) ? DIM_FIRST : 0);
 
-/** A new list of panels, to the right of the wall. */
+/** For the size of shapes that aren't in the drawing yet, with the words of their dimensions. */
+const measuring = (doc: Doc, k: number): PrimContext => ({ layerScale: () => k, dimPrims: (e) => geometryPrims(dimGeometry(e, k, dimStyleOf(doc), doc.units)) });
+
+/** A new list of panels, to the right of the wall, past the dimensions and notes that reach further than the wall. */
 function newTable(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, group: Id, look: Omit<PanelLook, "groups">): Entity[] {
-  const at = apply(T, { x: p.width + right(doc, p) * look.k, y: p.height });
-  return tableShapes({ ...panelTable(pic, doc.units, p), panels: group }, at, { ...look, groups: [look.newId()], rotation: Math.atan2(T.b, T.a) });
+  const { k } = look;
+  const ctx = measuring(doc, k);
+  const spec = { ...panelTable(pic, doc.units, p), panels: group };
+  // Measured where the wall stands upright at zero.
+  const flat = { ...look, newId: () => "", groups: [] };
+  const list = around(tableShapes(spec, { x: 0, y: p.height }, { ...flat, rotation: 0 }).flatMap((e) => entityBBox(e, ctx) ?? []));
+  const beside = panelShapes(doc, p, pic, { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, flat)
+    .flatMap((e) => entityBBox(e, ctx) ?? [])
+    .filter((b) => b.minY < list.maxY + TABLE_CLEAR * k && b.maxY > list.minY - TABLE_CLEAR * k);
+  const x = Math.max(p.width + right(doc, p) * k, ...beside.map((b) => b.maxX + TABLE_CLEAR * k));
+  return tableShapes(spec, apply(T, { x, y: p.height }), { ...look, groups: [look.newId()], rotation: Math.atan2(T.b, T.a) });
 }
 
 export const OFF_SHEET = "Part of the panel layout lies off the sheet or on its title block. Larger paper or a smaller scale makes room: Layout ▸ Rulers & Drawing Size.";
@@ -475,7 +492,7 @@ export function newPanels(doc: Doc, p: PanelLayout, at: Vec2, look: PanelLook, t
 
 /** The boxes a layout covers: the wall with its dimensions, its words below, its table. */
 function boxesOf(doc: Doc, p: PanelLayout, shapes: Entity[], table: Entity[], k: number): BBox[] {
-  const ctx: PrimContext = { layerScale: () => k };
+  const ctx = measuring(doc, k);
   const dims = p.dims === false ? 0 : 1;
   const out = (DIM_FIRST + DIM_NEXT + 4) * k * dims;
   const near = (inner(p) ? DIM_FIRST + 4 : 1) * k * dims;
@@ -486,12 +503,14 @@ function boxesOf(doc: Doc, p: PanelLayout, shapes: Entity[], table: Entity[], k:
   const xs = (p.grids ?? []).map((g) => g.x);
   const ys = (p.levels ?? []).map((l) => upTheFace(p, l.y));
   const [r, side] = [GRID_R * k + 1, p.levels ? (levelStart(p) + levelWide(doc, p) + 1) * k : 0];
-  const wall = {
+  const usual = {
     minX: Math.min(-out, -3 * k, ...xs.map((x) => x - r)),
     minY: Math.min(-out, ...ys.map((y) => y - 1 * k)),
     maxX: Math.max(p.width + near, p.width + side, ...xs.map((x) => x + r)),
     maxY: Math.max(p.height + near, p.cuts ? p.height + (cutHeight(p, gridTop(p)) + 1.42 * CUT_R + 1) * k : 0, xs.length ? p.height + (gridTop(p) + GRID_R + 1) * k : 0, ...ys.map((y) => y + 5 * k)),
   };
+  // Words that don't fit between their lines reach further than usual.
+  const wall = around([usual, ...shapes.flatMap((e) => (e.kind === "text" && e.position.y < -1 ? [] : (entityBBox(e, ctx) ?? [])))]);
   return [wall, ...(words.length ? [around(words)] : []), ...(list.length ? [around(list)] : [])];
 }
 
