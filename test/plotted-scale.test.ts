@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { execute } from "../src/api/commands";
 import { PAPER_SIZES } from "../src/io/plot";
 import { previewPdf } from "../src/state/fileCommands";
+import { withScaleLines } from "../src/state/scaleLines";
 import { storeSession } from "../src/state/storeSession";
 import { plottedScale } from "../src/state/titleBlock";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
@@ -66,5 +67,46 @@ describe("plotted scale", () => {
     expect(plottedScale(doc(), { scale: 48, fit: true })).toBe(QUARTER);
     expect(plottedScale(doc(), { scale: 96.00001, fit: true })).toBe(`1/8" = 1'-0"`);
     expect(plottedScale(doc(), { scale: 47.5, fit: true })).toBe("Not to scale");
+  });
+});
+
+describe("the scale line under a drawing", () => {
+  const WALL = { group: "p", width: "20'", height: "10'", panelWidth: "4'", panelHeight: "5'", name: "South" };
+  const lines = (text: string) => [...text.matchAll(/(?:NOT TO SCALE|SCALE: [^)<\n]*)/g)].map((m) => m[0].replace(/&quot;/g, '"').trim());
+
+  test("follows the plot, as the title block does", () => {
+    useDocumentStore.getState().load(newDocument());
+    run("doc.sheet", { paper: "archD", landscape: true });
+    run("draw.panels", WALL);
+    const kept = doc().entities;
+    expect(lines(pdf({ scale: 48 }))).toEqual([`SCALE: ${QUARTER}`]);
+    expect(lines(pdf({ scale: 96 }))).toEqual([`SCALE: 1/8" = 1'-0"`]);
+    expect(lines(pdf({ paper: "letter" }))).toEqual(["NOT TO SCALE"]);
+    expect(lines(svg({ scale: 50 }))).toEqual(["SCALE: 1:50"]);
+    const paper = PAPER_SIZES.find((p) => p.id === "letter")!;
+    expect(lines(previewPdf({ paper, landscape: true, fit: true, scale: 48 }, null).pdf)).toEqual(["NOT TO SCALE"]);
+    run("layout.add", { name: "Half", scale: 96 });
+    expect(lines(svg({ layout: "Half" }))).toEqual([`SCALE: 1/8" = 1'-0"`]);
+    expect(doc().entities).toBe(kept);
+  });
+
+  test("enlarged details keep their proportion to it", () => {
+    useDocumentStore.getState().load(newDocument());
+    run("doc.sheet", { paper: "archE", landscape: true });
+    run("draw.panels", WALL);
+    run("draw.details", { layout: "p", scale: 4 });
+    const said = (at: { scale: number; fit?: boolean }) => new Set(withScaleLines(doc(), at).entities.flatMap((e) => (e.kind === "text" ? lines(e.text) : [])));
+    expect(said({ scale: 48 })).toEqual(new Set([`SCALE: ${QUARTER}`, `SCALE: 3" = 1'-0"`]));
+    expect(said({ scale: 96 })).toEqual(new Set([`SCALE: 1/8" = 1'-0"`, `SCALE: 1 1/2" = 1'-0"`]));
+    expect(said({ scale: 37, fit: true })).toEqual(new Set(["NOT TO SCALE"]));
+  });
+
+  test("typed lines count when they name the drawing's scale; slopes and other scales stay", () => {
+    for (const text of [QUARTER, `Scale: ${QUARTER}`, "SCALE 1:48", "1:48", "ROOF 1:12", `SCALE: 3" = 1'-0"`, `SCALE: 1 1/2" = 1'-0"`]) run("draw.text", { at: [0, 0], text });
+    const said = (at: { scale: number; fit?: boolean }) => withScaleLines(doc(), at).entities.flatMap((e) => (e.kind === "text" ? [e.text] : []));
+    const rest = ["1:48", "ROOF 1:12", `SCALE: 3" = 1'-0"`, `SCALE: 1 1/2" = 1'-0"`];
+    expect(said({ scale: 96 })).toEqual([`1/8" = 1'-0"`, `Scale: 1/8" = 1'-0"`, `SCALE 1/8" = 1'-0"`, ...rest]);
+    expect(said({ scale: 37, fit: true })).toEqual(["NOT TO SCALE", "NOT TO SCALE", "NOT TO SCALE", ...rest]);
+    expect(withScaleLines(doc(), { scale: 48 })).toBe(doc());
   });
 });

@@ -5,6 +5,7 @@ import { dimStyleOf } from "../kernel/dimensions";
 import { fitBox } from "../canvas/camera";
 import { CLASSIC, drawEntities, drawGrid, drawTitleBlock } from "../canvas/render";
 import { sheetBounds, sheetPages } from "../state/sheetModel";
+import { scaleLinesAt } from "../state/scaleLines";
 import type { PlottedAt } from "../state/titleBlock";
 import { useDocumentStore } from "../state/useDocumentStore";
 
@@ -30,7 +31,7 @@ export function PagePreview({ height = 220, plotOnly = false, at }: { height?: n
     drawGrid(ctx, cam, CLASSIC, 25.4, false, sheetPages(doc));
     const layers = new Map(doc.layers.map((l) => [l.id, l]));
     const shown = doc.entities.filter((e) => !e.bufferOf && !(plotOnly && (e.kind === "guide" || layers.get(e.layerId)?.plot === false)));
-    drawEntities(ctx, shown, {
+    drawEntities(ctx, at ? scaleLinesAt(doc, shown, at) : shown, {
       cam,
       theme: CLASSIC,
       layers,

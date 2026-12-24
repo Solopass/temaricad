@@ -61,6 +61,14 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
       /* ignore */
     }
   };
+  // A full title block chosen here may need larger paper: the plot goes along.
+  const paperNow = useDocumentStore((s) => normalizeSheet(s.doc.sheet).paperId);
+  const landscapeNow = useDocumentStore((s) => normalizeSheet(s.doc.sheet).landscape);
+  const [seen, setSeen] = useState({ paperNow, landscapeNow });
+  if (seen.paperNow !== paperNow || seen.landscapeNow !== landscapeNow) {
+    setSeen({ paperNow, landscapeNow });
+    setO({ ...o, paper: paperNow, landscape: landscapeNow });
+  }
   const sheets = useDocumentStore((s) => (s.doc.layouts?.length ? sheetList(s.doc).length : 0));
   // From a layout the rest of its set usually goes along.
   const [all, setAll] = useState(!!layoutName && sheets > 1);

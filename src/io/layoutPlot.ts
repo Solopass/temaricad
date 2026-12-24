@@ -8,6 +8,7 @@ import type { PrimContext } from "../kernel/prims";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
 import { buildDisplayList, type DisplayList, type Mark } from "./plot";
+import { withScaleLines } from "../state/scaleLines";
 import { layoutPaper, onSheet, paperLayers } from "../state/sheetModel";
 
 interface Rect {
@@ -165,12 +166,12 @@ export function layoutDisplayList(doc: CadDocument, ctx: PrimContext, layout: La
   const cache = new Map<string, DisplayList>();
   const marks = layout.viewports.flatMap((vp) => {
     const modelTol = Math.max(1e-4, tol * vp.scale);
-    // A viewport with layer overrides is drawn from its own layer table; the rest share one pass per tolerance.
+    // A viewport with layer overrides is drawn from its own layer table; the rest share one pass per scale.
     const overrides = hasLayerOverrides(vp);
-    const key = `${overrides ? vp.id : "base"}:${modelTol}`;
+    const key = `${overrides ? vp.id : "base"}:${vp.scale}`;
     let own = cache.get(key);
     if (!own) {
-      own = buildDisplayList(overrides ? { ...doc, layers: [...layersForViewport(doc.layers, vp)] } : doc, ctx, modelTol);
+      own = buildDisplayList(withScaleLines(overrides ? { ...doc, layers: [...layersForViewport(doc.layers, vp)] } : doc, { scale: vp.scale }), ctx, modelTol);
       cache.set(key, own);
     }
     return viewportMarks(own.marks, vp);

@@ -52,8 +52,14 @@ export function onSheet(doc: CadDocument, boxes: BBox[], k: number, sheet = norm
   return b.minX >= area.minX - e && b.minY >= area.minY - e && b.maxX <= area.maxX + e && b.maxY <= area.maxY + e && !boxes.some((x) => blocks.some((t) => over(x, t, CLEAR * k)));
 }
 
+/** Does one of these boxes lie on a title block? */
+export const onTitle = (doc: CadDocument, boxes: BBox[], k: number, sheet: Sheet): boolean => {
+  const { blocks } = room(doc, sheet, k);
+  return boxes.some((x) => blocks.some((t) => over(x, t, 0)));
+};
+
 /** A place for one arrangement on one sheet: in the middle when that is free, or towards the top and the left. */
-function seat(doc: CadDocument, sheet: Sheet, k: number, boxes: BBox[], taken: BBox[]): Vec2 | null {
+export function seat(doc: CadDocument, sheet: Sheet, k: number, boxes: BBox[], taken: BBox[]): Vec2 | null {
   const { area } = room(doc, sheet, k);
   const b = around(boxes);
   const [freeX, freeY] = [area.maxX - area.minX - (b.maxX - b.minX), area.maxY - area.minY - (b.maxY - b.minY)];
