@@ -7,6 +7,7 @@ import { askDxfUnits } from "./dialogs";
 import { mergeDxfPatch } from "./dxfMerge";
 import { editingSymbol } from "./symbolEditOps";
 import { buildDisplayList } from "../io/plot";
+import { cuttingFiles, fileSafe } from "../io/cutFiles";
 import { writeXlsx } from "../io/xlsx";
 import { layoutPanels } from "../kernel/panels";
 import { panelWorkbook } from "../kernel/panelList";
@@ -337,20 +338,46 @@ export async function renderLayoutPng(layout: Layout, maxPx = 3200): Promise<Uin
   return lblob && new Uint8Array(await lblob.arrayBuffer());
 }
 
-/** The list of the selected panel layout, or of the only one there is, as an Excel workbook. */
+/** The selected panel layout, or the only one there is. Says so when there is none. */
+function chosenPanels() {
+  const { doc, selection } = store();
+  const all = doc.entities.filter((e) => e.kind === "polyline" && e.panels);
+  const found = selectedPanels(doc, selection) ?? (all.length === 1 ? selectedPanels(doc, new Set([all[0].id])) : null);
+  if (found && typeof found !== "string") return found.layout;
+  postNotice(found ?? (all.length ? "Select the panel layout first." : "There is no panel layout in this drawing. Make one with Arrange ▸ Panel Layout."));
+  return null;
+}
+
+/** The list of a panel layout as an Excel workbook. */
 export const exportPanelList = () =>
   reported("Panel list", async () => {
-    const { doc, selection, fileName } = store();
-    const all = doc.entities.filter((e) => e.kind === "polyline" && e.panels);
-    const found = selectedPanels(doc, selection) ?? (all.length === 1 ? selectedPanels(doc, new Set([all[0].id])) : null);
-    if (typeof found === "string") return postNotice(found);
-    if (!found) return postNotice(all.length ? "Select the panel layout first." : "There is no panel layout in this drawing. Make one with Arrange ▸ Panel Layout.");
-    const { layout } = found;
+    const layout = chosenPanels();
+    if (!layout) return;
+    const { doc, fileName } = store();
     await saveFile({
       suggestedName: `${layout.name ? layout.name.replace(/[\\/:*?"<>|]/g, " ") : stem(fileName)} panel list.xlsx`,
       filters: [{ name: "Excel", extensions: ["xlsx"] }],
       data: writeXlsx(panelWorkbook(layout, layoutPanels(layout, doc.units), doc.units)),
     });
+  });
+
+/** A full-size DXF of every panel for the shop that cuts them, in one zip. */
+export const exportCuttingFiles = () =>
+  reported("Cutting files", async () => {
+    const layout = chosenPanels();
+    if (!layout) return;
+    const { doc, fileName } = store();
+    const set = cuttingFiles(layout, layoutPanels(layout, doc.units), doc.units);
+    const left = set.left.length ? ` Left out, because their folded edges run into each other: ${set.left.join(", ")}.` : "";
+    if (!set.files.length) return postNotice(`There is nothing to cut.${left}`);
+    const saved = await saveFile({
+      suggestedName: `${layout.name ? fileSafe(layout.name) : stem(fileName)} cutting files.zip`,
+      filters: [{ name: "Zip", extensions: ["zip"] }],
+      data: set.zip,
+    });
+    if (!saved) return;
+    const large = set.tooLarge.length ? ` Larger than the sheet: ${set.tooLarge.join(", ")}.` : "";
+    postNotice(`${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${large}${layout.verified ? "" : " The wall is not marked as measured on site, so the files say not to cut yet."}`);
   });
 
 export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);
