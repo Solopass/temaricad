@@ -125,6 +125,47 @@ describe("sheets that would cut the drawing off", () => {
   });
 });
 
+describe("moving and resizing the window of a sheet", () => {
+  test("a move changes nothing else; another size keeps the scale while the drawing still fits", async () => {
+    await run("draw_panels", { ...wall, width: 20000, name: "north", at: { x: 0, y: 0 } });
+    await run("set_sheet", { paper: "a1" });
+    const { viewport } = await run("add_layout", { name: "A" });
+    const edit = (change: object) => run("edit_viewports", { layout: "A", viewports: [{ id: viewport.id, ...change }] });
+    const view = ({ scale, center }: any) => ({ scale, center });
+    // Off the middle and small on purpose, so that every correction would have something to do.
+    for (const scale of [viewport.scale, 4 * viewport.scale]) {
+      const { viewports: [v] } = await edit({ w: 500, h: 300, x: 20, y: 60, scale, center: { x: viewport.center.x + 200, y: viewport.center.y } });
+      for (const move of [{ x: 60 }, { x: 30, y: 90 }, { x: 40, y: 70, w: v.w, h: v.h }, { x: 50, w: v.w, h: v.h, scale: v.scale, center: v.center }]) {
+        const r = await edit(move);
+        expect(view(r.viewports[0])).toEqual(view(v));
+        expect(r.viewports[0]).toMatchObject(move);
+        expect(r.note).toBeUndefined();
+      }
+      const wider = await edit({ w: 540 });
+      expect(view(wider.viewports[0])).toEqual(view(v));
+      expect(wider.note).toBeUndefined();
+    }
+  });
+});
+
+describe("clip layouts and wall sections by name", () => {
+  test("get_drawing_info lists them with their wall, a wrong name is answered with the right ones, and they aren't taken apart", async () => {
+    await run("draw_panels", { ...wall, name: "north" });
+    await run("draw_panel_fixings", { panels: "north", name: "clips" });
+    await run("draw_panel_sections", { panels: "north", name: "cuts" });
+    const { sets } = await run("get_drawing_info");
+    expect(sets).toContainEqual({ name: "clips", changeWith: "edit_panel_fixings", what: "fastening layout", panels: "north" });
+    const cuts = sets.find((s: any) => s.name === "cuts");
+    expect(cuts).toMatchObject({ changeWith: "edit_panel_sections", what: "wall sections", panels: "north" });
+    expect(cuts.cuts.length).toBeGreaterThan(0);
+    for (const s of [sets.find((x: any) => x.name === "clips"), cuts]) expect((await run(s.changeWith, { name: s.name })).name).toBe(s.name);
+    await expect(run("edit_panel_fixings", { name: "north clips" })).rejects.toThrow(/The drawing has "clips"/);
+    await expect(run("edit_panel_sections", { name: "sections" })).rejects.toThrow(/The drawing has "cuts"/);
+    const one = store().doc.entities.find((e) => e.tags?.[0] === "clips")!;
+    await expect(run("delete_entities", { ids: [one.id] })).rejects.toThrow(/part of "clips"/);
+  });
+});
+
 describe("section cuts on a joint", () => {
   test("the message names the nearest place for every cut, and those work", async () => {
     await run("new_drawing", { type: "building", units: "architectural" });

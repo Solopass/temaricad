@@ -17,6 +17,7 @@ import { normalizeSheet, paperMm, setOnSheet } from "../state/sheetModel";
 import { bestScale, fillingWindows, fuller, mainExtent, onOneThing, refilled, share, smallWarning, uncut, untitled, windowAround } from "./sheetFill";
 import { viewOf } from "../state/solidViews";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
+import { namesFor } from "./madeSets";
 import { lookOfFinish } from "./finishColor";
 import { placesNamed } from "./openingNames";
 import { keepUnsaved } from "./fileTools";
@@ -521,7 +522,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       if (v === "changed") { sawChanged = true; continue; }
       if (v && v.set.kind === "sections") { found = v; break; }
     }
-    if (!found) return fail(sawChanged ? VIEW_CHANGED : `There are no panel sections called '${a.name}'.`);
+    if (!found) return fail(sawChanged ? VIEW_CHANGED : `There are no panel sections called '${a.name}'.${namesFor(doc, "edit_panel_sections")}`);
     const { name, ...change } = a;
     if (!Object.keys(change).length) {
       const { section, columns, of } = found.set;
@@ -545,7 +546,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       if (v === "changed") { sawChanged = true; continue; }
       if (v && v.set.kind === "fixings") { found = v; break; }
     }
-    if (!found) return fail(sawChanged ? VIEW_CHANGED : `There is no fastening layout called '${a.name}'.`);
+    if (!found) return fail(sawChanged ? VIEW_CHANGED : `There is no fastening layout called '${a.name}'.${namesFor(doc, "edit_panel_fixings")}`);
     const { name, ...change } = a;
     if (!Object.keys(change).length) {
       const f = fixings(found.set.of, found.set.fixing!, doc.units);
@@ -825,14 +826,16 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       const [v] = l.viewports;
       if (l.viewports.length !== 1 || v.id !== id || v.locked || setOnSheet(store().doc, l) || !VP_KEYS.some((k) => given[k] !== undefined)) return;
       const before = old.viewports.find((x) => x.id === id);
-      const resized = before && given.scale === undefined && given.center === undefined;
-      // Another size of window: only one that showed the whole drawing goes on doing so.
-      const better = resized ? refilled(before, v) : onOneThing(v) ? null : uncut(v, mainExtent(), true);
-      const sameCenter = !!better && Math.hypot(better.center.x - v.cx, better.center.y - v.cy) <= 0.01 * v.scale;
-      if (!better || (resized && better.scale === v.scale && sameCenter) || (!resized && "scale" in better && given.scale !== undefined)) return;
+      const same = (...keys: ("w" | "h" | "cx" | "cy" | "scale")[]) => !!before && keys.every((k) => Math.abs(before[k] - v[k]) < (k === "scale" ? 1e-6 : 0.01));
+      const sameView = same("cx", "cy", "scale");
+      // Only moved on the paper: it shows what it showed before.
+      if (sameView && same("w", "h")) return;
+      // Another size of window: one that showed the whole drawing goes on doing so. It keeps its scale while that is enough.
+      const better = sameView ? (uncut(v, mainExtent(), false) ? refilled(before!, v) : null) : onOneThing(v) ? null : uncut(v, mainExtent(), true);
+      if (!better || (!sameView && "scale" in better && given.scale !== undefined)) return;
       run("viewport.set", { layout, viewport: id, ...better });
       const { scale } = layoutArg(store().doc, layout).viewports[0];
-      note = `The sheet would have cut the drawing off or shown it small, so it now shows the middle of the drawing${scale === v.scale ? "" : ` at 1:${scale}`}.`;
+      note = `The sheet would have cut the drawing off, so it now shows the middle of the drawing${scale === v.scale ? "" : ` at 1:${scale}`}.`;
     };
     const touched = asOneStep(a, "viewports", 20, "viewports", (v, run) => {
       const changing = v.id !== undefined;

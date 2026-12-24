@@ -206,7 +206,7 @@ const UNITS = "Numbers are millimetres; other units go in as text, such as \"30 
 export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "get_drawing_info",
-    description: "Overview of the open TemariCAD drawing: layers (id, name, visible, locked, scale), active layer, default text height (mm), entity count by kind, bounding box (mm), selected ids, the paper sheet, title block and paper layouts with their viewports. sets lists the panel layouts, 3D walls, 3D views and tables, each with the tool that changes it.",
+    description: "Overview of the open TemariCAD drawing: layers (id, name, visible, locked, scale), active layer, default text height (mm), entity count by kind, bounding box (mm), selected ids, the paper sheet, title block and paper layouts with their viewports. sets lists the panel layouts, their details, wall sections and fastening layouts, 3D walls, 3D views and tables, each with the tool that changes it.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
