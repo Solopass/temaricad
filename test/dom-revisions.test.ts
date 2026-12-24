@@ -1,5 +1,6 @@
 // Layout ▸ Revisions: start one, change its words and what shows.
 import { afterAll, expect, test } from "bun:test";
+import { snap } from "../src/kernel/snapEngine";
 import type { PointerInfo, ToolContext } from "../src/tools/runtime";
 import { installDom, uninstallDom } from "./dom/setup";
 
@@ -82,6 +83,18 @@ test("a double-click makes one mark, so one undo takes it away", () => {
     expect(marksOf(S().doc)).toHaveLength(1);
     S().undo();
     expect(marksOf(S().doc)).toHaveLength(0);
+  }
+  // The second click snaps to the first triangle: to its middle, or, zoomed out, to what is nearest.
+  for (const [modifiers, tolerance] of [[{ center: true }, 200], [{ endpoint: true }, 1000], [{ midpoint: true }, 1000]] as const) {
+    const t = new DrawTool(methodDef("revision", "triangle"), ctx);
+    const raw = { x: 6000, y: 3000 };
+    t.down({ p: raw, raw, screen: raw } as PointerInfo);
+    t.up({ p: raw, raw, screen: raw } as PointerInfo);
+    const { point: p } = snap(raw, S().index, { tolerance, modifiers });
+    expect(Math.hypot(p.x - raw.x, p.y - raw.y)).toBeGreaterThan(10);
+    t.down({ p, raw, screen: raw } as PointerInfo);
+    expect(marksOf(S().doc)).toHaveLength(1);
+    S().undo();
   }
   // A mark somewhere else is another mark.
   const t = new DrawTool(methodDef("revision", "triangle"), ctx);
