@@ -23,7 +23,8 @@ export function notesLook(s: SessionLike, layer: unknown, height: unknown): Note
 
 function partArg(s: SessionLike, view: string, part: unknown, arg = "part"): string {
   const names = partNames(s.doc, view);
-  if (typeof part !== "string" || !names.has(part)) throw new CommandError("not_found", `No part ${JSON.stringify(part)} in this 3D view. ${names.size ? `It has ${[...names].join(", ")}.` : "None of its parts has a name; give them names with solids.edit."}`, { argument: arg });
+  const isWall = s.doc.entities.some((e) => e.kind === "polyline" && e.view3d?.wall && e.groups?.at(-1) === view);
+  if (typeof part !== "string" || !names.has(part)) throw new CommandError("not_found", `No part ${JSON.stringify(part)} in this 3D view. ${names.size ? `It has ${[...names].join(", ")}.` : `None of its parts has a name; give them names with ${isWall ? "wall3d.edit" : "solids.edit"}.`}`, { argument: arg });
   return part;
 }
 

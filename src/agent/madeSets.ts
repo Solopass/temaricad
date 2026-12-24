@@ -50,17 +50,41 @@ export function madeSets(doc: CadDocument) {
   const all = doc.entities.flatMap((e) => {
     const c = e.bufferOf ? null : carried(e);
     // Two copies can share a name; then only the id says which one.
-    return c ? [{ e, name: nameOf(e), changeWith: c.tool, ...c.tell() }] : [];
+    return c ? [{ e, name: nameOf(e), changeWith: c.tool, ...(c.tell() as { what: string }) }] : [];
   });
   return all.map(({ e, ...s }) => ({ ...s, name: all.filter((x) => x.name === s.name).length > 1 ? e.id : s.name }));
 }
 
-/** The sets that these shapes belong to, with the tool for each. */
-export function setsAmong(doc: CadDocument, shown: Entity[]) {
+/** What else belongs to a panel layout and has no settings of its own to tell. */
+function following(e: Entity): { tool: string; what: string } | null {
+  if (e.kind === "text" && e.table?.panels) return { tool: "edit_panels", what: "panel list" };
+  if (e.kind === "polyline" && e.panelFlats) return { tool: "edit_panels", what: "flat patterns" };
+  return null;
+}
+
+export interface SetRef {
+  name: string;
+  changeWith: string;
+  what: string;
+  group: string;
+}
+
+/** The set that this shape carries the settings of. */
+export function setOf(e: Entity): SetRef | null {
+  const c = e.bufferOf ? null : carried(e);
+  const f = c || e.bufferOf ? null : following(e);
+  const group = e.groups?.at(-1);
+  if (group === undefined || !(c || f)) return null;
+  return { name: nameOf(e), group, ...(c ? { changeWith: c.tool, what: String(c.tell().what) } : { changeWith: f!.tool, what: f!.what }) };
+}
+
+/** The sets that these shapes belong to, with the tool for each. `all`: lists and flat patterns too, which go by the layout. */
+export function setsAmong(doc: CadDocument, shown: Entity[], all = false): SetRef[] {
   const groups = new Set(shown.map((e) => e.groups?.at(-1)).filter((g) => g !== undefined));
   if (!groups.size) return [];
   return doc.entities.flatMap((e) => {
-    const c = groups.has(e.groups?.at(-1) as string) && !e.bufferOf ? carried(e) : null;
-    return c ? [{ name: nameOf(e), changeWith: c.tool }] : [];
+    if (!groups.has(e.groups?.at(-1) as string) || !(all || carried(e))) return [];
+    const s = setOf(e);
+    return s ? [s] : [];
   });
 }

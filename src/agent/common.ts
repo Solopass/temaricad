@@ -12,6 +12,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { dimStyleOf } from "../kernel/dimensions";
 import { pathOutline } from "../kernel/outline";
+import { crossedLabels } from "./guards";
 import { AGENT_LABEL, DASHES, FILLS } from "./toolDefs";
 
 export interface AgentHost {
@@ -346,8 +347,8 @@ export function roomWarnings(doors = true): string[] {
 }
 
 /** Everything worth telling the model about the drawing: wrong text sizes and room problems. */
-export function drawingWarnings(doors = true): { warnings?: string[] } {
-  const all = [...(sizeWarnings().warnings ?? []), ...roomWarnings(doors)];
+export function drawingWarnings(doors = true, more: string[] = []): { warnings?: string[] } {
+  const all = [...more, ...(sizeWarnings().warnings ?? []), ...crossedLabels(), ...roomWarnings(doors)];
   return all.length ? { warnings: all } : {};
 }
 
@@ -484,7 +485,8 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
         return {
           kind: "text",
           position: pointArg(s, "position"),
-          text: s.text,
+          // Models write a line break as backslash and n.
+          text: (s.text as string).replace(/\\n/g, "\n"),
           // Entities store paper mm (× layer scale in the model); the agent works in model mm.
           // `height` is accepted as another name for `size`. No silent default: at an architectural
           // layer scale the app's usual text is ~144 mm, far too big for a small part.

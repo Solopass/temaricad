@@ -81,7 +81,7 @@ export const PANELS = {
   outline: { type: "array", minItems: 3, maxItems: 60, items: obj({ x: len, y: len }, ["x", "y"]), description: "Only for a wall that isn't a rectangle (gable, sloping or stepped top): its corners in order around it, from the left end and the bottom. It gives the width and height." },
   face: { type: "string", enum: ["wall", "soffit"], description: "soffit: the underside of an overhang, drawn the way the floor plan lies. Default wall." },
   tilt: { type: "number", minimum: -60, maximum: 60, description: "Degrees a wall leans (positive: outwards at the top) or a soffit slopes. Give sizes along the face." },
-  joint: { ...len, minimum: 0, description: "Space between panels. Default: usual for the system." },
+  joint: { ...len, minimum: 0, description: "Space between panels. Leave it out for the usual one of the system; panels can't be built without." },
   edge: { ...len, minimum: 0, description: "Space at the edges of the wall. Default 0." },
   gap: { ...len, minimum: 0, description: "Space around openings. Default: the joint." },
   openings: { type: "array", maxItems: 200, items: obj({ x: len, y: len, width: size, height: size, name: nameArg, kind: { type: "string", enum: ["window", "door"] } }, ["x", "y", "width", "height"]) },
@@ -98,7 +98,7 @@ export const PANELS = {
   color: { type: "string", description: "#rrggbb" },
   material: { type: "string", enum: MATERIAL_IDS },
   title: { type: "string", description: "Name of the wall, written under the drawing, e.g. North elevation." },
-  finish: { type: "string", description: "Finish in words, e.g. M1 Alzinc Jade." },
+  finish: { type: "string", description: "Finish in words for the notes, e.g. M1 Alzinc Jade. Give color or material too: they are what the panels look like." },
   system: { type: "string", enum: SYSTEM_IDS, description: "composite (default): aluminum composite, edges folded back 25 mm. phenolic: flat boards. plain: anything else." },
   direction: { type: "string", enum: ["up", "across"], description: "Which way the finish runs." },
 };
@@ -185,8 +185,9 @@ const WALL_LAYERS = [
   shape("sheet", [THICK], [["edge", { type: "string", enum: ["straight", "wavy"] }], ...PART]),
   shape("panels", [THICK], [["w", size], ["h", size], ["joint", size], ["face", size], ["lip", size], ["screws", size], ...PART]),
   shape("ribs", [THICK], [["pitch", size], RUNS, ...PART]),
-  shape("bars", [], [THICK, ["shape", { type: "string", enum: [...BAR_SHAPES] }], RUNS, ["spacing", size], ["size", size], ["gauge", size], ["offset", len], ...PART]),
-  shape("clips", [], [THICK, ["w", size], ["h", size], ["spacing", size], ["rows", size], ...PART]),
+  // The app can do without this thickness, but a model that may leave it out does, and then has studs without a depth.
+  shape("bars", [THICK], [["shape", { type: "string", enum: [...BAR_SHAPES] }], RUNS, ["spacing", size], ["size", size], ["gauge", size], ["offset", len], ...PART]),
+  shape("clips", [THICK], [["w", size], ["h", size], ["spacing", size], ["rows", size], ...PART]),
   shape("gap", [THICK], [NAME]),
 ];
 
@@ -319,7 +320,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "draw_solids",
     description:
-      `Draw a 3D-looking view of furniture or parts from simple solids. ${SIZES} x goes right, y goes back, z goes up from the floor. The app works out the perspective, what hides what, shading and edges, so never work out slanted outlines yourself. Solids may touch or cross, in any order. ` +
+      `Draw a 3D-looking view of furniture or parts from simple solids. ${SIZES} x goes right, y goes back, z goes up from the floor. The app works out the perspective, what hides what, shading and edges, so never work out slanted outlines yourself. Solids may touch or cross, in any order. The viewer stands in front, so a larger y is further back: what stands at a smaller y hides what is behind it. Lights, beams, signs and trees of the scene are solids too: flat shapes from add_shapes lie on the paper, not in the picture. ` +
       "box: x, y, z = its left front bottom corner, w (width), d (depth), h (height). cylinder: x, y, z = middle of its bottom, r, length; axis x or y lays it down (then x, y, z = middle of its left or front end). " +
       "profile: an outline seen from the front (x, z), from y, d deep. slab: an outline seen from above (x, y), from z, h high, such as a table top. rail: an outline seen from the right (y, z), from x, w long, such as a girt or a ribbed panel. Their points take via for curved sides, as path does. " +
       "board (thickness) makes a box or profile hollow and open at the front, like a shelf box; back is the colour of its back panel. color is that of the front; tops are made lighter and sides darker. repeat {count, dx, dy, dz} makes count of them in all, each that much further along. " +
@@ -355,7 +356,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "draw_wall_view",
     description:
       `Draw a building wall in 3D with its layers cut back one behind the other, as on shop drawings. List the layers from outside to inside with their name and thickness; the app does the rest. ${SIZES} Or start from a ready wall: from. ` +
-      "Kinds: sheet (boards, insulation, membranes), panels (with joints; face and lip fold their edges back; screws: distance between them), ribs (corrugated metal), bars (studs, girts, channels: shape c, z, hat, angle, channel, tube or flat; runs up or across; spacing), clips, gap (air). " +
+      "Kinds: sheet (boards, insulation, membranes), panels (with joints; face and lip fold their edges back; screws: distance between them), ribs (corrugated metal), bars (studs, girts, channels: shape c, z, hat, angle, channel, tube or flat; runs up or across; spacing; thickness is how deep they are, front to back, such as 6 in for 6 inch studs), clips, gap (air). " +
       "within: true puts bars or clips inside the layer before them, such as girts in insulation. cut is only for a layer that should not step back by itself. For a floor plan use add_walls instead. Change it later with edit_wall_view.",
     inputSchema: obj(
       {
@@ -566,7 +567,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "tag_rooms",
     description:
-      `Label rooms with their name and net floor area, all in one call. The area is measured from the walls and follows them. New: name and at (a point inside the room, which must be closed by walls or lines), optional labelAt (centre of the label, default at), size (letter height in mm) and showArea (default true). Change one: id plus name, at or showArea. Use this rather than text for room names. Returns the size between the walls too. One label per closed space: a warning tells you when two names share one, or a room has no door. ${UNITS}`,
+      `Label rooms with their name and net floor area, all in one call. The area is measured from the walls and follows them. New: name and at (a point inside the room, which must be closed by walls or lines), optional labelAt (centre of the label, default at), size (letter height in mm) and showArea (default true). Change one: id plus name, at (moves the label there) or showArea. Use this rather than text for room names. Returns the size between the walls too. One label per closed space: a warning tells you when two names share one, or a room has no door. ${UNITS}`,
     inputSchema: obj(
       {
         rooms: {
@@ -600,8 +601,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "add_layout",
     description:
-      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50 (default: the active layer's). center is the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the largest viewport's scale unless set_sheet gives titleBlock.scale.",
-    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, scale: positive, center: point }, []),
+      "Make a paper layout: a sheet with one viewport on the drawing, above the title block. scale is model mm per paper mm, e.g. 50 for 1:50 (default: the active layer's). show: names of what the sheet is for, such as a panel layout: it is then shown whole, at the largest usual scale that fits. Or center: the model point, in model mm, shown in the middle (default: the middle of the drawing). The returned viewport is in paper mm. The title block shows the largest viewport's scale unless set_sheet gives titleBlock.scale.",
+    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, show: { type: "array", minItems: 1, items: { type: "string" }, description: "Names or ids." }, scale: positive, center: point }, []),
   },
   {
     name: "edit_viewports",
@@ -631,7 +632,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "set_document",
     description:
       "Settings for the whole drawing: display units, drafting standard for dimensions, and scale. Tool numbers stay in mm either way. " +
-      "scale = model mm per paper mm, for every unlocked layer: 1 for parts drawn full size, 48 (1/4\" = 1'-0\") or 100 for buildings. Dimension text, arrows and text already drawn grow and shrink with it. " +
+      "scale = model mm per paper mm, for every unlocked layer: 1 for parts drawn full size, 48 (1/4\" = 1'-0\") or 100 for buildings. Set it before drawing: text already drawn grows and shrinks with it, and it can't change under a panel layout or a table. " +
       "dimensions = how every dimension reads and looks, e.g. {\"decimals\": 0, \"unitLabel\": false} for 8000 instead of 8000.00 mm.",
     inputSchema: obj(
       { units: { type: "string", enum: UNIT_NAMES }, standard: { type: "string", enum: ["ANSI", "ISO", "DIN", "JIS", "BS308"] }, scale: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
@@ -660,7 +661,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "new_drawing",
     description:
       "Start a new, empty drawing. type sets the scale: part = full size (1:1), building = 1:48 for feet and inches, 1:100 for metric. " +
-      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches). If the current drawing has unsaved changes the user may be asked first.",
+      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches such as 12'-6\", the usual choice for buildings in feet; feet and inches alone show decimals). If the current drawing has unsaved changes the user may be asked first.",
     inputSchema: obj({ type: { type: "string", enum: ["part", "building"] }, units: { type: "string", enum: UNIT_NAMES } }, ["type", "units"]),
   },
   {

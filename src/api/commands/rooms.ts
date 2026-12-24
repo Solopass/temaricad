@@ -74,7 +74,7 @@ register({
   name: "room.update",
   summary: "Change a room tag's name, whether it shows the area, or the point its region is traced from.",
   mutates: true,
-  args: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, showArea: { type: "boolean" }, at: POINT }, required: ["id"], additionalProperties: false },
+  args: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, showArea: { type: "boolean" }, at: POINT, labelAt: { ...POINT, description: "Where the label goes. It stays where it is when left out." } }, required: ["id"], additionalProperties: false },
   run(s, a) {
     const [e] = editableEntities(s, [String(a.id)], "id");
     if (!isRoomTag(e)) throw new CommandError("bad_args", `"${e.id}" is not a room tag.`, { id: e.id });
@@ -85,8 +85,8 @@ register({
       room.showArea = a.showArea;
     }
     if (a.at !== undefined) room.seed = pointArg(a.at, s.doc.units, "at");
-    const after = { ...e, room, text: roomLabel(room, room.area, s.doc.units) };
-    if (JSON.stringify(e.room) !== JSON.stringify(room) || e.text !== after.text) s.commit(replacePatch("Room Tag", [[e, after]]));
+    const after = { ...e, room, text: roomLabel(room, room.area, s.doc.units), ...(a.labelAt === undefined ? {} : { position: pointArg(a.labelAt, s.doc.units, "labelAt") }) };
+    if (after.position.x !== e.position.x || after.position.y !== e.position.y || JSON.stringify(e.room) !== JSON.stringify(room) || e.text !== after.text) s.commit(replacePatch("Room Tag", [[e, after]]));
     return describe(s, e.id);
   },
 });
