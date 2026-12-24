@@ -76,7 +76,7 @@ export function report(tool: string, args: unknown, what: string, expected: stri
   send({ tool, what: short(what).slice(0, 260), expected, sure, call: call.length > 300 ? call.slice(0, 300) + "…" : call, setup });
 }
 
-function nonFinite(v: unknown, path: string, seen = new Set<unknown>()): string | null {
+export function nonFinite(v: unknown, path: string, seen = new Set<unknown>()): string | null {
   if (typeof v === "number") return Number.isFinite(v) ? null : path;
   if (!v || typeof v !== "object" || seen.has(v)) return null;
   seen.add(v);
@@ -96,7 +96,7 @@ const firstDifference = (a: string, b: string) => {
 const exportsChecked = new Set<string>();
 
 /** After a change: it saves, reopens the same, exports, and one undo and redo are exact. */
-function checkChange(tool: string, args: unknown, before: string, after: string, steps: number) {
+export function checkChange(tool: string, args: unknown, before: string, after: string, steps: number) {
   const doc = store().doc;
   const bad = nonFinite(doc, "doc");
   if (bad) report(tool, args, `a number that is not finite in the drawing: ${bad}`, "only finite numbers", "high");
@@ -133,7 +133,7 @@ function checkChange(tool: string, args: unknown, before: string, after: string,
 const LEAKS = /Unexpected error|\bundefined\b|\bNaN\b|\bInfinity\b|\[object |Cannot read|is not a function|is not iterable|Maximum call stack|\b(panels|draw|sheet|sheet\.text|underlay|revisions|sections|fixings|details|room|view|table|layout)\.(add|edit|delete|remove|set|info|list|cut|export|text|panels|sections|fixings|revision|details|flats)\b/;
 
 /** Calls that ended an earlier try of this group (no memory, no end), so the rest can still run. */
-const skip = new Set<string>(JSON.parse(process.env.SWEEP_SKIP ?? "[]"));
+export const skip = new Set<string>(JSON.parse(process.env.SWEEP_SKIP ?? "[]"));
 
 /** One tool call with the standing checks. */
 export async function call(tool: string, args: unknown = {}): Promise<Outcome> {
