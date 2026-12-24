@@ -1,0 +1,200 @@
+// Files for the shop that cuts the panels: one full-size DXF for each panel number, zipped with a cutting list and
+// a page of instructions. Cutting shops ask for closed outlines at 1:1 in model space, one layer for each kind of
+// work, one part in a file and nothing else: no text, dimensions or frames (SendCutSend, Xometry, lasercut.parts,
+// CutPro). So what a person has to know stands in the file name, the list and the instructions.
+import { strToU8, zipSync } from "fflate";
+import { flatPattern } from "../kernel/flatPattern";
+import { type Panel, type PanelLayout, type PanelPicture, isImperial, samePanel } from "../kernel/panels";
+import { sheetOrder } from "../kernel/panelOrder";
+import type { UnitSystem } from "../kernel/types";
+import { MM_PER } from "../kernel/units";
+import type { Vec2 } from "../kernel/vec";
+import { structureDxf } from "./dxfFile";
+import { type Cell, writeXlsx } from "./xlsx";
+
+/** back: as the panel lies on the router with its finished face down, which is how the grooves are cut. */
+export const SIDES = ["back", "face"] as const;
+export type Side = (typeof SIDES)[number];
+
+export interface CutOptions {
+  /** Missing: back for panels with folded edges, face for flat ones. */
+  side?: Side;
+  /** Units of the files. */
+  unit: "in" | "mm";
+  /** mm: the hole drilled in the inside corners of folded panels. Flat ones get inside corners as round as this hole. */
+  hole?: number;
+}
+/** A point of a closed outline. `bulge`: the edge that starts here is an arc, as DXF has it. */
+export interface CutPoint extends Vec2 {
+  bulge?: number;
+}
+/** What is cut from one blank, in mm from the lower left corner of the blank, as seen from `side`. */
+export interface CutPart {
+  width: number;
+  height: number;
+  /** Closed: the outside, then the windows. */
+  cut: CutPoint[][];
+  slits: [Vec2, Vec2][];
+  grooves: [Vec2, Vec2][];
+  drill: { c: Vec2; r: number }[];
+  clash?: true;
+}
+
+export const LAYERS = [
+  { name: "CUT", color: 1, what: "Cut through. The lines are the edges of the finished piece: run the cutter on the waste side, outside the outline and inside the windows." },
+  { name: "SLIT", color: 6, what: "Cut through along the line, from the drilled hole to the edge." },
+  { name: "VGROOVE", color: 5, what: "Middle of the fold grooves. Cut them in the back; do not cut through the finished face." },
+  { name: "DRILL", color: 3, what: "Holes in the inside corners. Drill them first." },
+] as const;
+
+/** FunderMax asks for a radius of at least 5 mm in inside corners; 1/4" is the next inch size. The hole in folded panels is our own start: no maker gives one. */
+export const defaultHole = (p: PanelLayout, unit: "in" | "mm") => (p.returns ? (unit === "in" ? 0.25 * MM_PER.in : 6) : unit === "in" ? 0.5 * MM_PER.in : 10);
+export const defaultSide = (p: PanelLayout): Side => (p.returns ? "back" : "face");
+
+/** An outline whose corners that point into the piece are arcs. The piece lies at the left of the outline. */
+function rounded(ring: Vec2[], r: number): CutPoint[] {
+  const n = ring.length;
+  return ring.flatMap((b, i): CutPoint[] => {
+    const [a, c] = [ring[(i + n - 1) % n], ring[(i + 1) % n]];
+    const [la, lc] = [Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(c.x - b.x, c.y - b.y)];
+    const [u, v] = [{ x: (b.x - a.x) / la, y: (b.y - a.y) / la }, { x: (c.x - b.x) / lc, y: (c.y - b.y) / lc }];
+    const turn = Math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
+    if (turn > -1e-6) return [b];
+    // Two corners can share an edge, so each takes less than half of it.
+    const t = Math.min(r * Math.tan(-turn / 2), 0.49 * la, 0.49 * lc);
+    return [{ x: b.x - u.x * t, y: b.y - u.y * t, bulge: Math.tan(turn / 4) }, { x: b.x + v.x * t, y: b.y + v.y * t }];
+  });
+}
+
+export function cutPart(p: PanelLayout, q: Panel, o: CutOptions): CutPart {
+  const f = flatPattern(p, q);
+  const { x0, y0, x1, y1 } = f.box;
+  const back = (o.side ?? defaultSide(p)) === "back";
+  const r = (o.hole ?? defaultHole(p, o.unit)) / 2;
+  const at = (v: Vec2): Vec2 => ({ x: back ? x1 - v.x : v.x - x0, y: v.y - y0 });
+  const line = (a: Vec2, b: Vec2): [Vec2, Vec2] => [at(a), at(b)];
+  // Turned over, an outline runs the other way round.
+  const rings = [f.outer, ...f.holes].map((ring) => (back ? ring.map(at).reverse() : ring.map(at)));
+  return {
+    width: x1 - x0,
+    height: y1 - y0,
+    cut: p.returns ? rings : rings.map((ring) => rounded(ring, r)),
+    slits: f.slits.map(([a, b]) => line(a, b)),
+    grooves: f.folds.map(({ a, b }) => line(a, b)),
+    drill: p.returns ? f.reliefs.map((c) => ({ c: at(c), r })) : [],
+    ...(f.clash ? { clash: true as const } : {}),
+  };
+}
+
+/** One part as an AutoCAD 2000 file, the oldest kind that says which units it is in. */
+export function cutDxf(part: CutPart, unit: "in" | "mm"): string {
+  const k = unit === "in" ? 1 / MM_PER.in : 1;
+  const n = (mm: number) => {
+    const s = String(Math.round(mm * k * 1e6) / 1e6 + 0);
+    return /[.e]/.test(s) ? s : `${s}.0`;
+  };
+  const out: string[] = [];
+  const g = (...items: (string | number)[]) => out.push(...items.map(String));
+  const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill][i].length);
+  g(0, "SECTION", 2, "HEADER", 9, "$ACADVER", 1, "AC1015", 9, "$DWGCODEPAGE", 3, "ANSI_1252", 9, "$INSUNITS", 70, unit === "in" ? 1 : 4, 9, "$LUNITS", 70, 2, 9, "$MEASUREMENT", 70, unit === "in" ? 0 : 1, 0, "ENDSEC");
+  g(0, "SECTION", 2, "TABLES", 0, "LTYPE", 2, "CONTINUOUS", 70, 0, 3, "Solid line", 72, 65, 73, 0, 40, "0.0");
+  for (const l of [{ name: "0", color: 7 }, ...used]) g(0, "LAYER", 2, l.name, 70, 0, 62, l.color, 6, "CONTINUOUS");
+  g(0, "ENDSEC", 0, "SECTION", 2, "ENTITIES");
+  const line = (layer: string, [a, b]: [Vec2, Vec2]) => g(0, "LINE", 8, layer, 10, n(a.x), 20, n(a.y), 30, "0.0", 11, n(b.x), 21, n(b.y), 31, "0.0");
+  // In the order the shop works: the piece comes loose last.
+  for (const { c, r } of part.drill) g(0, "CIRCLE", 8, "DRILL", 10, n(c.x), 20, n(c.y), 30, "0.0", 40, n(r));
+  for (const l of part.grooves) line("VGROOVE", l);
+  for (const l of part.slits) line("SLIT", l);
+  for (const ring of [...part.cut.slice(1), part.cut[0]]) {
+    g(0, "LWPOLYLINE", 8, "CUT", 90, ring.length, 70, 1);
+    for (const v of ring) g(10, n(v.x), 20, n(v.y), ...(v.bulge ? [42, String(+v.bulge.toFixed(9))] : []));
+  }
+  g(0, "ENDSEC");
+  return `${structureDxf(out, { sheets: [], page: { paper: { w: 420, h: 297 }, tags: [] }, imperial: unit === "in", dimVars: [], safe: (t) => t, comment: "" }).join("\r\n")}\r\n`;
+}
+
+/** Without the signs that Windows doesn't allow in the name of a file. */
+export const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/^[. ]+|[. ]+$/g, "");
+
+export interface CutFile {
+  name: string;
+  panel: string;
+  count: number;
+  /** Size of the blank, mm. */
+  width: number;
+  height: number;
+}
+export interface CutSet {
+  zip: Uint8Array;
+  files: CutFile[];
+  side: Side;
+  hole: number;
+  /** Numbers of the panels without a file, because their folded edges run into each other. */
+  left: string[];
+  /** Numbers of the panels that don't fit on a sheet. They do have a file. */
+  tooLarge: string[];
+}
+
+export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSystem, options: Partial<CutOptions> = {}): CutSet {
+  const o = { unit: isImperial(units) ? ("in" as const) : ("mm" as const), ...options };
+  const side = o.side ?? defaultSide(p);
+  const hole = o.hole ?? defaultHole(p, o.unit);
+  const size = (mm: number) => +(o.unit === "in" ? mm / MM_PER.in : mm).toFixed(o.unit === "in" ? 4 : 2);
+  // Every number gets its own file. Panels that share a number are one part, cut several times.
+  const parts = p.numbers === "same" ? pic.types.map((t) => ({ q: t.panel, mark: t.mark, count: t.count })) : pic.panels.map((q) => ({ q, mark: q.mark, count: 1 }));
+  const zip: Record<string, Uint8Array> = {};
+  const taken = new Set<string>();
+  const files: CutFile[] = [];
+  const left: string[] = [];
+  const firsts: { q: Panel; mark: string }[] = [];
+  const rows: Cell[][] = [];
+  let holes = false;
+  let grooves = false;
+  let slits = false;
+  let round = false;
+  for (const { q, mark, count } of parts) {
+    const part = cutPart(p, q, { ...o, side, hole });
+    if (part.clash) {
+      left.push(mark);
+      continue;
+    }
+    const base = `${fileSafe(mark) || "panel"}_${side}`;
+    let name = base;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base}_${i}`;
+    taken.add(name.toLowerCase());
+    name += ".dxf";
+    zip[name] = strToU8(cutDxf(part, o.unit));
+    files.push({ name, panel: mark, count, width: part.width, height: part.height });
+    const like = firsts.find((f) => samePanel(f.q, q));
+    if (!like) firsts.push({ q, mark });
+    grooves ||= part.grooves.length > 0;
+    slits ||= part.slits.length > 0;
+    holes ||= part.drill.length > 0;
+    round ||= part.cut.some((r) => r.some((v) => v.bulge));
+    rows.push([name, mark, count, size(part.width), size(part.height), size(q.width), size(q.height), part.cut.length - 1, like?.mark ?? null, ...(p.direction ? [p.direction === "up" ? "Up and down (Y)" : "Left to right (X)"] : []), ...(p.finish ? [p.finish] : [])]);
+  }
+  const tooLarge = sheetOrder(p, pic)?.tooLarge ?? [];
+  if (files.length) {
+    const heads = ["File", "Panel", "Quantity", `Blank width (${o.unit})`, `Blank height (${o.unit})`, `Face width (${o.unit})`, `Face height (${o.unit})`, "Windows cut out", "Same shape as panel", ...(p.direction ? ["Finish runs"] : []), ...(p.finish ? ["Finish"] : [])];
+    const total: Cell[] = heads.map((_, i) => (i === 0 ? `Total: ${files.length} files` : i === 2 ? { sum: [2, rows.length + 1], value: files.reduce((s, f) => s + f.count, 0) } : null));
+    zip["Cutting list.xlsx"] = writeXlsx([{ name: "Cutting list", rows: [heads, ...rows, total], widths: heads.map((h, i) => (i === 0 || h === "Finish" ? 24 : 16)), total: true }]);
+    const on: Record<string, boolean> = { CUT: true, SLIT: slits, VGROOVE: grooves, DRILL: holes };
+    const text = [
+      `CUTTING FILES${p.name ? `: ${p.name}` : ""}`,
+      ...(p.verified ? [] : ["DO NOT CUT YET: the wall has not been measured on site, so the sizes can still change."]),
+      ...(left.length ? [`NOT INCLUDED: ${left.join(", ")}. Their folded edges run into each other, so the drawing has to change first.`] : []),
+      ...(tooLarge.length ? [`LARGER THAN THE SHEET: ${tooLarge.join(", ")}.`] : []),
+      `Every DXF is one panel, unfolded, at full size (1:1). One drawing unit is one ${o.unit === "in" ? "inch" : "millimeter"}. The lower left corner of the blank is at 0,0. Compare the overall size with the cutting list before you cut.`,
+      side === "back"
+        ? "The files show the BACK of the panel, as it lies on the router with its finished face down. They are already mirrored: do not mirror them again."
+        : `The files show the FINISHED FACE of the panel.${grooves ? " The grooves go in the back, so mirror the files if the finished face lies down on the router." : " Mirror them if you cut with the finished face down."}`,
+      `Layers:\r\n${LAYERS.filter((l) => on[l.name]).map((l) => `  ${l.name.padEnd(8)} ${l.what}`).join("\r\n")}`,
+      ...(grooves ? [`Shape and depth of the grooves: as the maker of the sheet asks. Fold all edges back 90 degrees. The sizes have ${size(p.fold ?? 0)} ${o.unit} taken off for each fold. Make a test bend with your own tools before you cut the rest, and tell us if yours differs.`] : []),
+      ...(holes ? [`The holes are drawn ${size(hole)} ${o.unit} wide. Use the size you normally drill.`] : []),
+      ...(round ? [`Inside corners have a radius of ${size(hole / 2)} ${o.unit}, or less where an edge is too short for it. Do not cut them sharp: they crack.`] : []),
+      ...(p.direction ? ["Keep the direction of the finish as in the cutting list. Do not turn parts to save material."] : []),
+    ];
+    zip["READ ME FIRST.txt"] = strToU8(`${text.join("\r\n\r\n")}\r\n`);
+  }
+  return { zip: zipSync(zip), files, side, hole, left, tooLarge };
+}

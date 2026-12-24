@@ -640,7 +640,7 @@ export interface PanelPicture {
 const SAME = 0.05;
 const near = (a: number, b: number) => Math.abs(a - b) < SAME;
 /** Same outline, not turned or mirrored: the face and the grain have a direction. */
-function same(a: Panel, b: Panel): boolean {
+export function samePanel(a: Panel, b: Panel): boolean {
   if (!near(a.width, b.width) || !near(a.height, b.height) || a.outer.length !== b.outer.length || a.holes.length !== b.holes.length) return false;
   if (ENDS.some((e) => !near(a.wrap?.[e] ?? 0, b.wrap?.[e] ?? 0))) return false;
   const rings = (p: Panel) => [p.outer, ...p.holes].map((r) => r.map((q) => ({ x: q.x - p.x, y: q.y - p.y })));
@@ -693,7 +693,7 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   const firsts: Panel[] = [];
   const places: number[][] = [];
   panels.forEach((q, n) => {
-    let i = firsts.findIndex((f) => same(f, q));
+    let i = firsts.findIndex((f) => samePanel(f, q));
     if (i < 0) {
       i = types.length;
       firsts.push(q);
