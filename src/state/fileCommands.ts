@@ -377,7 +377,7 @@ export const exportCuttingFiles = () =>
     });
     if (!saved) return;
     const large = set.tooLarge.length ? ` Larger than the sheet: ${set.tooLarge.join(", ")}.` : "";
-    postNotice(`${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${large}${layout.verified ? "" : " The wall is not marked as measured on site, so the files say not to cut yet."}`);
+    postNotice(`${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${large}${layout.verified ? "" : ` The ${layout.face ?? "wall"} is not marked as measured on site, so the files say not to cut yet.`}`);
   });
 
 export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);

@@ -211,7 +211,7 @@ register({
     const warnings = [
       ...(r.left.length ? [`Left out, because their folded edges run into each other: ${r.left.join(", ")}. Make the edges shallower or move a joint.`] : []),
       ...(r.tooLarge.length ? [`Larger than the sheet: ${r.tooLarge.join(", ")}.`] : []),
-      ...(v.layout.verified ? [] : ["The wall is not marked as measured on site, so the instructions say not to cut yet."]),
+      ...(v.layout.verified ? [] : [`The ${v.layout.face ?? "wall"} is not marked as measured on site, so the instructions say not to cut yet.`]),
     ];
     if (!r.files.length) throw new CommandError("bad_args", `There is nothing to cut. ${warnings[0]}`);
     return { format: "zip", side: r.side, files: r.files.map((f) => ({ ...f, width: +f.width.toFixed(2), height: +f.height.toFixed(2) })), ...(warnings.length ? { warnings } : {}), bytes: r.zip.length, base64: toBase64(r.zip) };

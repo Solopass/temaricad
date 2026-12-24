@@ -67,7 +67,7 @@ function flatNotes(p: PanelLayout, doc: Doc, left: PanelType[], clash: PanelType
     ...(ends.length ? [`THE DASHED LINE FROM TOP TO BOTTOM IS THE FOLD AROUND THE CORNER OF THE BUILDING.`] : []),
     ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH."] : []),
     ...(like ? [`PANELS NOT DRAWN HERE ARE PLAIN RECTANGLES LIKE PANEL ${like}. THEIR FLAT SIZES ARE IN THE PANEL SCHEDULE.`] : []),
-    ...(left.length ? [`NOT DRAWN, TOO MANY FOR ONE SHEET: ${left.map((x) => x.mark).join(", ")}. LAY THE WALL OUT IN PARTS.`] : []),
+    ...(left.length ? [`NOT DRAWN, TOO MANY FOR ONE SHEET: ${left.map((x) => x.mark).join(", ")}. LAY THE ${p.face ? "SOFFIT" : "WALL"} OUT IN PARTS.`] : []),
     ...(clash.length ? [`THE FOLDED EDGES OF ${clash.map((x) => x.mark).join(", ")} RUN INTO EACH OTHER. MAKE THE EDGES SHALLOWER THERE OR MOVE A JOINT.`] : []),
     `DO NOT CUT UNTIL ${p.returns ? "A TEST BEND AND " : ""}THE SIZES ON SITE ARE CONFIRMED.${p.verified ? "" : ` THE ${p.face ? "SOFFIT" : "WALL"} HAS NOT BEEN MEASURED YET.`}`,
   ];
