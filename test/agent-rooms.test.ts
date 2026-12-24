@@ -4,6 +4,7 @@ import { runAgentTool } from "../src/agent/tools";
 import { execute } from "../src/api/commands";
 import type { WallEntity } from "../src/kernel/types";
 import { roomProblems } from "../src/state/roomCheck";
+import { doorProblems } from "../src/state/doorSwing";
 import { roomArea, roomSize } from "../src/state/roomTags";
 import { storeSession } from "../src/state/storeSession";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
@@ -150,5 +151,141 @@ describe("room warnings", () => {
   test("rooms sketched with lines need no doors", async () => {
     await run("add_shapes", { shapes: [{ kind: "rect", center: { x: 2000, y: 1500 }, width: 4000, height: 3000 }] });
     expect((await run("tag_rooms", { rooms: [{ name: "Stage", at: { x: 2000, y: 1500 } }] })).warnings).toBeUndefined();
+  });
+});
+
+const door = (x: number, y: number, wallId: string, more: object = {}) => ({ symbol: "door-single", position: { x, y }, wallId, ...more });
+const said = (r: any) => (r.warnings ?? []).join("\n") as string;
+/** The call a warning gives, ready to send. */
+const call = (r: any, about: RegExp) => JSON.parse(r.warnings.find((w: string) => about.test(w)).match(/insert_symbols (\{.*\})\.$/)[1]);
+
+describe("ways through a plan", () => {
+  // Living and Kitchen below, Bath above both: the plan the local model drew on 2026-12-23.
+  const plan = async (kitchen = "Kitchen") => {
+    const r = await run("add_rooms", { rooms: [room("Living", 0, 0, 4000, 3500), room(kitchen, 4200, 0, 2800, 3500), room("Bath", 0, 3700, 7000, 2000)], thickness: 200 });
+    const [living, k, bath] = r.rooms;
+    return { living: living.walls, kitchen: k.walls, bath: bath.walls };
+  };
+  const wallAt = (side: string | string[]) => [side].flat()[0];
+
+  test("a kitchen behind the bathroom, with a door that solves it", async () => {
+    const w = await plan();
+    const r = await run("insert_symbols", { symbols: [door(2000, 0, wallAt(w.living.bottom)), door(2000, 3600, wallAt(w.living.top)), door(5600, 3600, wallAt(w.kitchen.top))] });
+    expect(r.warnings).toHaveLength(1);
+    expect(said(r)).toMatch(/"Kitchen" can only be reached through "Bath".*For a door from "Kitchen" to "Living"/);
+    expect((await run("insert_symbols", call(r, /Kitchen/))).warnings).toBeUndefined();
+    expect(roomProblems(doc())).toEqual([]);
+  });
+
+  test("a closet or laundry may be behind the bathroom, and Hall / Bath is a way through", async () => {
+    for (const name of ["Walk-in Closet", "Laundry"]) {
+      useDocumentStore.getState().load(newDocument());
+      await run("new_drawing", { type: "building", units: "mm" });
+      const w = await plan(name);
+      expect((await run("insert_symbols", { symbols: [door(2000, 0, wallAt(w.living.bottom)), door(2000, 3600, wallAt(w.living.top)), door(5600, 3600, wallAt(w.kitchen.top))] })).warnings).toBeUndefined();
+    }
+    const bath = doc().entities.find((e) => e.kind === "text" && e.room?.name === "Bath")!;
+    const laundry = doc().entities.find((e) => e.kind === "text" && e.room?.name === "Laundry")!;
+    await run("tag_rooms", { rooms: [{ id: laundry.id, name: "Kitchen" }] });
+    expect(roomProblems(doc()).map((p) => p.problem)).toEqual(["through_bathroom"]);
+    await run("tag_rooms", { rooms: [{ id: bath.id, name: "Hall / Bath" }] });
+    expect(roomProblems(doc())).toEqual([]);
+  });
+
+  test("a second way round, a garden door doesn't count as one", async () => {
+    const w = await plan();
+    await run("insert_symbols", { symbols: [door(2000, 0, wallAt(w.living.bottom)), door(2000, 3600, wallAt(w.living.top)), door(5600, 3600, wallAt(w.kitchen.top)), door(5600, 0, wallAt(w.kitchen.bottom))] });
+    expect(roomProblems(doc())).toMatchObject([{ problem: "through_bathroom", names: ["Kitchen"], through: ["Bath"] }]);
+  });
+
+  test("a hall without a name is a way through", async () => {
+    const r = await run("add_rooms", { rooms: [room("Living", 0, 0, 4000, 3000), room("", 0, 3100, 8100, 1200), room("Bedroom", 4100, 0, 4000, 3000), room("Bath", 0, 4400, 8100, 2000)], thickness: 200 });
+    const top = (i: number) => wallAt(r.rooms[i].walls.top);
+    expect((await run("insert_symbols", { symbols: [door(2000, 0, wallAt(r.rooms[0].walls.bottom)), door(2000, 3050, top(0)), door(6000, 3050, top(2)), door(4000, 4350, top(1))] })).warnings).toBeUndefined();
+  });
+
+  test("rooms whose doors only lead to each other, once every room has a door", async () => {
+    const w = await plan("Bedroom");
+    const first = await run("insert_symbols", { symbols: [door(5600, 3600, wallAt(w.kitchen.top))] });
+    expect(said(first)).toMatch(/"Living" has no door yet/);
+    expect(said(first)).not.toMatch(/can't be reached/);
+    const r = await run("insert_symbols", { symbols: [door(2000, 0, wallAt(w.living.bottom))] });
+    expect(said(r)).toMatch(/"Bedroom" and "Bath" can't be reached from the other rooms/);
+    expect(roomProblems(doc()).map((p) => p.problem)).toEqual(["cut_off"]);
+    expect((await run("insert_symbols", call(r, /Bedroom/))).warnings).toBeUndefined();
+  });
+
+  test("two flats, each with a front door, are not cut off", async () => {
+    const r = await run("add_rooms", { rooms: [room("Flat 1", 0, 0, 4000, 3000), room("Flat 2", 4200, 0, 4000, 3000)], thickness: 200 });
+    expect((await run("insert_symbols", { symbols: [door(2000, 0, wallAt(r.rooms[0].walls.bottom)), door(6000, 0, wallAt(r.rooms[1].walls.bottom))] })).warnings).toBeUndefined();
+  });
+
+  test("a missing door is put to the living room before the bathroom, and never from a bedroom to the bathroom only", async () => {
+    await run("add_rooms", { rooms: [room("Bedroom", 0, 0, 3000, 3000), room("Bath", 3100, 0, 6000, 3000), room("Living", 0, 3100, 3000, 3000)], thickness: 200 });
+    const to = Object.fromEntries(roomProblems(doc()).map((p) => [p.names[0], p.doorSpot?.to]));
+    expect(to).toEqual({ Bedroom: "Living", Bath: "Bedroom", Living: "Bedroom" });
+  });
+});
+
+describe("doors that hit a wall", () => {
+  // One long wall along y = 3000 with another wall standing on it at x = 4000.
+  const setup = async () => {
+    const r = await run("add_walls", { walls: [[0, 0, 8000, 0], [8000, 0, 8000, 6000], [8000, 6000, 0, 6000], [0, 6000, 0, 0], [0, 3000, 8000, 3000], [4000, 3000, 4000, 0]].map(([x, y, u, v]) => ({ a: { x, y }, b: { x: u, y: v }, thickness: 100 })) });
+    return { long: r.added[4].id as string, cross: r.added[5].id as string };
+  };
+
+  test("a doorway with the end of a wall in it: the warning's call moves the door", async () => {
+    const { long, cross } = await setup();
+    const r = await run("insert_symbols", { symbols: [door(4100, 2950, long)] });
+    expect(said(r)).toMatch(new RegExp(`The door at .* in wall ${long} can't open: it runs into wall ${cross}\\. This place is free`));
+    expect(execute(storeSession, "room.check")).toMatchObject({ data: { ok: false, problems: [{ problem: "door_hits_wall", wall: long, hits: [cross] }] } });
+    const steps = undoSteps();
+    expect((await run("insert_symbols", call(r, /can't open/))).warnings).toBeUndefined();
+    expect(undoSteps()).toBe(steps + 1);
+    expect(walls().find((w) => w.id === long)!.openings).toHaveLength(1);
+    expect(doorProblems(doc())).toEqual([]);
+    await run("undo", {});
+    expect(walls().find((w) => w.id === long)!.openings![0].at).toBeCloseTo(4100, 3);
+  });
+
+  test("a door just over a wall is moved, and the answer says where to", async () => {
+    const { long } = await setup();
+    const r = await run("insert_symbols", { symbols: [door(4450, 2950, long)] });
+    expect(r.warnings).toBeUndefined();
+    expect(r.placed[0].movedTo.x).toBeGreaterThan(4450);
+    expect(r.placed[0].movedTo.x).toBeLessThanOrEqual(4600);
+  });
+
+  test("a door beside a wall, or one that swings to the free side, is fine", async () => {
+    const { long } = await setup();
+    const r = await run("insert_symbols", { symbols: [door(3450, 2950, long), door(4550, 2950, long)] });
+    expect(r.warnings).toBeUndefined();
+    expect(r.placed.every((p: any) => !p.movedTo)).toBe(true);
+  });
+
+  test("too narrow a room: the door is turned to the other side", async () => {
+    await run("add_walls", { walls: [[0, 0, 5000, 0], [0, 800, 5000, 800]].map(([x, y, u, v]) => ({ a: { x, y }, b: { x: u, y: v }, thickness: 100 })) });
+    const [w] = walls();
+    const r = await run("insert_symbols", { symbols: [door(2500, 50, w.id)] });
+    expect(said(r)).toMatch(/can't open/);
+    expect(call(r, /can't open/).symbols[0].position).toEqual({ x: 2500, y: -50 });
+    // Windows and walls added later.
+    await run("insert_symbols", call(r, /can't open/));
+    expect(doorProblems(doc())).toEqual([]);
+    const later = await run("add_walls", { walls: [{ a: { x: 0, y: -600 }, b: { x: 5000, y: -600 }, thickness: 100 }] });
+    expect(said(later)).toMatch(/can't open.*There is no free place/);
+    await run("insert_symbols", { symbols: [{ symbol: "window", position: { x: 1000, y: 0 }, wallId: w.id }] });
+    expect(doorProblems(doc())).toHaveLength(1);
+  });
+
+  test("replace needs a door or window at that place, keeps its size and can change its kind", async () => {
+    const { long } = await setup();
+    await run("insert_symbols", { symbols: [door(2000, 2950, long, { scale: 0.8 })] });
+    await expect(run("insert_symbols", { symbols: [door(1500, 2950, long, { replace: { x: 6000, y: 3000 } })] })).rejects.toThrow(/no door or window at 'replace'/);
+    await expect(run("insert_symbols", { symbols: [{ symbol: "north", position: { x: 0, y: 0 }, replace: { x: 2000, y: 3000 } }] })).rejects.toThrow(/'replace' needs/);
+    await run("insert_symbols", { symbols: [door(1500, 2950, long, { replace: { x: 2000, y: 3000 } })] });
+    expect(walls().find((w) => w.id === long)!.openings).toMatchObject([{ at: 1500, width: 914.4 * 0.8 }]);
+    await run("insert_symbols", { symbols: [{ symbol: "window", position: { x: 1500, y: 3000 }, wallId: long, replace: { x: 1500, y: 3000 } }] });
+    expect(walls().find((w) => w.id === long)!.openings).toMatchObject([{ symbolId: "builtin:window" }]);
   });
 });
