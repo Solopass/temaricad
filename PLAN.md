@@ -10,8 +10,8 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Drafting | All tools of the blueprint, smart walls, associative dimensions, hatches, symbols, layers, five drafting standards | Nov 2026 |
 | Files | `.tcad` with crash recovery, DXF, PDF, SVG, PNG, desktop app, web version | Nov to Dec 2026 |
 | Command line | One command registry for the in-app command line, `tcad`, live mode and MCP; undo between runs | Dec 2026 |
-| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, room checks | Dec 2026 |
-| Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, domain tool groups (`TEMARICAD_TOOL_GROUPS`), text spatial report in `view_drawing`, panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
+| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, room checks (doors, passages through a bathroom, doors that hit a wall) | Dec 2026 |
+| Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, sizes with units, refusals and warnings for what a model can't see, sheets that fill the page, domain tool groups (`TEMARICAD_TOOL_GROUPS`), text spatial report in `view_drawing`, panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
 | DXF fidelity | Exact export, the original file kept and only changes put in, sheets, tables, pictures and fonts shown, comparison tool | Dec 2026 |
 | 3D views | Boxes, cylinders and outlines in isometric or perspective, walls cut away layer by layer, materials, callouts, real sizes, matching a view to a picture | Dec 2026 |
 | Wall panels | Layouts with numbers and tables, corners, gridlines and floors, sheets to order, Excel list, details, wall sections, fastening layouts, flat patterns, cutting files, gables, stepped and leaning walls, soffits | Dec 2026 |
@@ -26,8 +26,9 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
   panel shop must check every job. The cutting files have not been opened in a cutting shop's software.
 - **DXF files were never opened in AutoCAD itself.** They are checked with ezdxf, and one was looked at in Autodesk's online viewer.
 - The local agent drew 3D walls and panel layouts from plain requests in one night of tests; about half passed. What went
-  wrong was changed afterwards (sizes in feet and inches, changing a wall's layers, finding what is in the drawing), but the
-  tests have not been run again since.
+  wrong was changed afterwards (sizes in feet and inches, changing a wall's layers, finding what is in the drawing, layouts
+  and rooms on top of each other, floor plan checks, panel numbers, small or cut-off sheets), but the tests have not been run
+  again since.
 - The macOS app has only been built by the workflow. Without the owner's Apple Developer secrets (listed at the top of
   `release-macos.yml`) it is unsigned.
 
@@ -55,10 +56,13 @@ Files:
 - From a DXF, not shown: multilines, 3D solids and meshes, arc dimensions, PDF underlays that aren't clipped. They stay in the kept file.
 - Linked drawings (xrefs), and comparing two versions in the program.
 
-Local agent (Agent Bridge). Wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and adjusting an existing underlay are now exposed as Agent Bridge tools. Uploading a brand-new base64 picture or PDF underlay remains CLI/app-only.
+Local agent (Agent Bridge). Wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and adjusting an existing underlay are now exposed as Agent Bridge tools. Uploading a brand-new base64 picture or PDF underlay remains CLI/app-only. So does wrapping text.
+When a model guesses both the middle and the scale of a sheet and that cuts the drawing off, it only gets a warning.
 
 Drafting:
 
+- The room check goes by English room names, and doesn't see two doors that hit each other or a bedroom reached only through
+  another bedroom.
 - Symbols with labels to fill in or sizes to adjust; hiding or isolating objects; saved layer states.
 - One-shot modifier keys in the middle of a command.
 
