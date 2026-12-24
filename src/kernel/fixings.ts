@@ -281,6 +281,8 @@ export const slideHole = (q: Pick<Panel, "width" | "height">, units: UnitSystem)
 export const rivetHole = (q: Pick<Panel, "width" | "height">, fixed: boolean, units: UnitSystem): number =>
   isImperial(units) ? (fixed ? 1 / 4 : longBoard(q) ? 3 / 8 : 5 / 16) * IN : fixed ? 6 : longBoard(q) ? 9.5 : 8;
 
+/** Equal sizes differ in their last decimals: 47 1/4" is 1200.15 mm, where that alone would decide which way it rounds. */
+const tenths = (mm: number) => Math.round(mm * 10 + 1e-4);
 /** The drill patterns of the boards, equal ones together. */
 export function drillRows(f: Fixings, units: UnitSystem): string[][] {
   const t = (n: number) => sizeText(n, units);
@@ -293,7 +295,7 @@ export function drillRows(f: Fixings, units: UnitSystem): string[][] {
   };
   const kinds = new Map<string, { marks: string[]; q: HeldPanel }>();
   for (const q of f.panels) {
-    const key = [q.panel.width.toFixed(1), q.panel.height.toFixed(1), q.holds.length, q.panel.outer.length, q.panel.holes.length, ...(q.each ? [q.xs, q.each].flat(2).map((v) => v.toFixed(1)) : [])].join();
+    const key = [tenths(q.panel.width), tenths(q.panel.height), q.holds.length, q.panel.outer.length, q.panel.holes.length, ...(q.each ? [q.xs, q.each].flat(2).map(tenths) : [])].join();
     const k = kinds.get(key);
     if (k) k.marks.push(q.panel.mark);
     else kinds.set(key, { marks: [q.panel.mark], q });
@@ -304,7 +306,7 @@ export function drillRows(f: Fixings, units: UnitSystem): string[][] {
 export function clipRows(f: Fixings, units: UnitSystem): string[][] {
   const kinds = new Map<string, { marks: string[]; q: HeldPanel }>();
   for (const q of f.panels) {
-    const key = [q.panel.width.toFixed(1), q.panel.height.toFixed(1), q.holds.length, !!q.panel.shaped].join();
+    const key = [tenths(q.panel.width), tenths(q.panel.height), q.holds.length, !!q.panel.shaped].join();
     const k = kinds.get(key);
     if (k) k.marks.push(q.panel.mark);
     else kinds.set(key, { marks: [q.panel.mark], q });
@@ -322,7 +324,7 @@ export function fixingNotes(p: PanelLayout, s: FixingSettings, f: Fixings, units
           p.face
             ? `BLUE DASHED LINES: SUPPORTS ABOVE THE SOFFIT, ${long} IN ALL, BEHIND EVERY JOINT THAT RUNS ACROSS THIS PLAN AND NO MORE THAN ${t(s.spacing)} APART. OTHERS CLOSE THE SIDES OF OPENINGS${p.outline ? " AND OF THE SOFFIT" : ""}. THEIR PLACES ARE FROM THE BOTTOM OF THIS PLAN.`
             : `BLUE DASHED LINES: GIRTS, ${long} IN ALL, BEHIND EVERY LEVEL JOINT AND NO MORE THAN ${t(s.spacing)} APART. THE UPRIGHT ONES CLOSE THE SIDES OF OPENINGS${p.outline ? ", AND OTHERS FOLLOW THE SLOPES AND STEPS OF THE WALL" : ""}. HEIGHTS ARE FROM THE BOTTOM OF THE WALL${p.tilt ? ", ALONG ITS FACE" : ""}.`,
-          `BLACK MARKS: ${f.holds} CLIPS OF ${t(clipLong(units))}, NO MORE THAN ${t(s.spacing)} APART, EACH WITH ONE STAINLESS SCREW INTO A GIRT.`,
+          `BLACK MARKS: ${f.holds} CLIPS OF ${t(clipLong(units))}, NO MORE THAN ${t(s.spacing)} APART, EACH WITH ONE STAINLESS SCREW INTO A ${p.face ? "SUPPORT" : "GIRT"}.`,
           ...(beyond ? [`OPEN MARKS: ${beyond} OF THESE CLIPS HOLD THE FAR EDGE OF THE PANELS FOLDED AROUND THE CORNER. THEY ARE ON THE NEXT WALL, SO ITS GIRTS MUST BE AT THESE HEIGHTS AND RUN TO THE CORNER.`] : []),
           ...(Object.values(p.corners ?? {}).some((c) => c.kind === "covered") ? ["AT A COVERED CORNER THE GIRTS RUN TO THE END OF THE WALL. THEY HOLD THE FOLDED PANELS OF THE NEXT WALL TOO."] : []),
         ]

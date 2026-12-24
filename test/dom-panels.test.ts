@@ -146,6 +146,9 @@ test("a gable is typed as places and heights, and a soffit gets a joint at its e
   expect(e.get("Top of wall").value).toContain("20'-0\": 15'-0\"");
   await e.type("Top of wall", "");
   await e.type("Panels on", "soffit");
+  expect(e.el.textContent).toContain("Soffit edge");
+  expect(e.el.textContent).toContain("Lights and other openings");
+  expect(e.el.textContent).not.toMatch(/Wall edge|Windows and doors|next wall/);
   await e.type("Degrees it leans", "3");
   await e.press("OK");
   await e.done();

@@ -320,7 +320,7 @@ export function readPanels(raw: unknown, len: (v: unknown, name: string) => numb
       const name = typeof g.name === "number" ? String(g.name) : g.name;
       if (typeof name !== "string" || !name.trim() || name.trim().length > longest) return fail(`${k}[${i}].name must be a text of at most ${longest} letters.`);
       const n = len(g[at], `${k}[${i}].${at}`);
-      if (!Number.isFinite(n) || n < -0.5 * total || n > 1.5 * total) return fail(`${k === "grids" ? "Gridline " : /^level\b/i.test(name.trim()) ? "" : "Level "}${name.trim()} is too far from the wall. Give its distance from the ${at === "x" ? "left end" : "bottom"} of the wall.`);
+      if (!Number.isFinite(n) || n < -0.5 * total || n > 1.5 * total) return fail(`${k === "grids" ? "Gridline " : /^level\b/i.test(name.trim()) ? "" : "Level "}${name.trim()} is too far from the ${p.face ?? "wall"}. Give its distance from the ${at === "x" ? "left end" : "bottom"} of the ${p.face ?? "wall"}.`);
       return { name: name.trim(), at: n };
     });
     out.sort((a, b) => a.at - b.at);
@@ -734,7 +734,7 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   const fitX = ({ left: "start", center: "center", right: "end", even: "even" } as const)[p.across];
   const fitY = ({ bottom: "start", center: "center", top: "end", even: "even" } as const)[p.up];
   const least = (n: number, panel: number) => Math.floor(n / (panel + p.joint));
-  if (least(p.width, p.panelWidth) * least(p.height, p.panelHeight) > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the wall in parts.`);
+  if (least(p.width, p.panelWidth) * least(p.height, p.panelHeight) > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the ${p.face ?? "wall"} in parts.`);
   const steps = p.outline ? stepJoints(p.outline, p) : { across: [], up: [] };
   const x = axis(wallEnds(p), p.panelWidth, fitX, p, p.columns, p.openings.map((o) => [o.x, o.x + o.width]), step, steps.across);
   const y = axis([p.edge ?? 0, p.height - (p.edge ?? 0)], p.panelHeight, fitY, p, p.rows, p.openings.map((o) => [o.y, o.y + o.height]), step, steps.up);
@@ -745,7 +745,7 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
     if (p.up === "even") lineUp(y, [...p.openings.flatMap((o) => [o.y - off, o.y + o.height + off]), ...steps.up.flat()], p.panelHeight, step);
   }
   const joints = { across: jointsOf(x.spans), up: jointsOf(y.spans) };
-  if (x.spans.length * y.spans.length > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the wall in parts.`);
+  if (x.spans.length * y.spans.length > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the ${p.face ?? "wall"} in parts.`);
   const gap = p.gap ?? p.joint;
   const holes = p.openings.map((o) => ({ x0: o.x - gap, y0: o.y - gap, x1: o.x + o.width + gap, y1: o.y + o.height + gap }));
   const outline = p.outline && inset(p.outline, p.edge ?? 0);
@@ -777,7 +777,7 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
       panels.push(made);
     }
   if (!panels.length) fail("The openings leave no room for panels.");
-  if (panels.length > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the wall in parts.`);
+  if (panels.length > MAX_PANELS) fail(`That makes more than ${MAX_PANELS} panels. Use larger panels, or lay out the ${p.face ?? "wall"} in parts.`);
 
   for (const end of ENDS) {
     const c = p.corners?.[end];
