@@ -193,7 +193,7 @@ The agent can name what it draws and use that name later. The name is kept as a 
 A 3D-looking view is made of flat filled shapes in one group. It doesn't turn: to see the other side, the agent draws it again from there.
 
 ### The agent folder
-The agent can only open, save and export files inside one folder: **Documents\TemariCAD** unless the bridge is started with `TEMARICAD_AGENT_DIR` set to another folder. It can't reach anything outside it, and it can only use `.tcad`, `.dxf`, `.svg`, `.png` and `.pdf` files.
+The agent can only open, save and export files inside one folder: **Documents\TemariCAD**, the same one **Save** uses for a new drawing, also when OneDrive has moved your Documents. Start the bridge with `TEMARICAD_AGENT_DIR` set to use another folder. Its files from before Documents was moved, in `Documents\TemariCAD` of your user folder, stay within reach where they are. It can't reach anything else, and it can only use `.tcad`, `.dxf`, `.svg`, `.png` and `.pdf` files.
 
 ### The Agent panel (desktop app)
 **Window > Agent** (`Alt+5`) opens a small terminal under the drawing. Type what you want and press `Enter`; the agent's thinking, its steps and its answer appear as it works. Click a step to see exactly what it did. Drag the top edge to resize the panel.

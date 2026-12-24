@@ -3,21 +3,21 @@
 // Then in TemariCAD turn on Window > Agent Bridge.
 // Env: TEMARICAD_BRIDGE_PORT (default 5190), TEMARICAD_BRIDGE_ORIGINS (comma list, replaces the defaults),
 // TEMARICAD_RUN (set by the desktop app for the agent it starts),
-// TEMARICAD_AGENT_DIR (where file tools read and write; default ~/Documents/TemariCAD).
+// TEMARICAD_AGENT_DIR (where file tools read and write; default TemariCAD in the Documents folder).
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { AGENT_TOOLS, BRIDGE_PORT, READ_ONLY_TOOLS, SEND_INSTRUCTIONS } from "../src/agent/toolDefs";
 import { DEFAULT_ORIGINS, ToolCallError, startHub } from "./hub";
-import { defaultAgentDir } from "./files";
+import { agentDirs } from "./files";
 import { routeCall } from "./route";
 
 const port = Number(process.env.TEMARICAD_BRIDGE_PORT) || BRIDGE_PORT;
 const origins = process.env.TEMARICAD_BRIDGE_ORIGINS?.split(",").map((s) => s.trim()).filter(Boolean) ?? DEFAULT_ORIGINS;
 
 const hub = startHub({ port, origins, run: process.env.TEMARICAD_RUN, connectWaitMs: Number(process.env.TEMARICAD_CONNECT_WAIT_MS) || 8000 });
-const agentDir = defaultAgentDir();
-console.error(`[temaricad-bridge] waiting for TemariCAD on ws://127.0.0.1:${hub.port}/temaricad; agent folder ${agentDir}`);
+const dirs = agentDirs();
+console.error(`[temaricad-bridge] waiting for TemariCAD on ws://127.0.0.1:${hub.port}/temaricad; agent folder ${dirs.dir}${dirs.old ? `, older files in ${dirs.old}` : ""}`);
 
 const server = new Server(
   { name: "temaricad", version: "0.1.0" },
@@ -45,7 +45,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   try {
-    const r = await routeCall(hub, agentDir, req.params.name, req.params.arguments ?? {});
+    const r = await routeCall(hub, dirs, req.params.name, req.params.arguments ?? {});
     return { content: r.image ? [{ type: "text", text: r.text }, { type: "image", data: r.image.data, mimeType: r.image.mimeType }] : [{ type: "text", text: r.text }] };
   } catch (e) {
     const msg = e instanceof ToolCallError ? e.message : `Bridge error: ${(e as Error).message}`;

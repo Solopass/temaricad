@@ -1,16 +1,45 @@
 // The agent folder: every file the agent reads or writes lives inside one
-// directory (TEMARICAD_AGENT_DIR, default ~/Documents/TemariCAD). Paths are
+// directory (TEMARICAD_AGENT_DIR, default TemariCAD in the Documents folder). Paths are
 // relative to it; absolute paths, "..", and links that lead outside are refused.
+import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { ToolCallError } from "./hub";
 
 export const FILE_TYPES = ["tcad", "dxf", "svg", "pdf", "png"];
 export const MAX_READ_BYTES = 20 * 1024 * 1024;
 
-export function defaultAgentDir(): string {
-  return process.env.TEMARICAD_AGENT_DIR || join(homedir(), "Documents", "TemariCAD");
+/** Runs a PowerShell line and returns what it prints. */
+function powershell(line: string): string {
+  const exe = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return execFileSync(exe, ["-NoProfile", "-NonInteractive", "-Command", line], { encoding: "utf8", timeout: 10_000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+}
+
+/** Where Windows keeps Documents, which OneDrive or the user may have moved out of the home folder. Null if it doesn't say. */
+export function windowsDocuments(run = powershell): string | null {
+  try {
+    // UTF-8, or a name with accents comes back garbled.
+    const dir = run("[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; [Environment]::GetFolderPath('MyDocuments')").trim();
+    return win32.isAbsolute(dir) ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface AgentDirs {
+  dir: string;
+  /** Where the agent's files were kept before the bridge looked up a moved Documents folder. */
+  old?: string;
+}
+
+/** The agent folder: the same one the app's Save uses (src-tauri/src/saving.rs), unless TEMARICAD_AGENT_DIR names another. */
+export function agentDirs(documents = process.platform === "win32" ? windowsDocuments : () => null): AgentDirs {
+  if (process.env.TEMARICAD_AGENT_DIR) return { dir: process.env.TEMARICAD_AGENT_DIR };
+  const plain = join(homedir(), "Documents", "TemariCAD");
+  const real = documents();
+  const dir = real ? join(real, "TemariCAD") : plain;
+  return relative(plain, dir) === "" || !existsSync(plain) ? { dir } : { dir, old: plain };
 }
 
 const fail = (msg: string): never => {
@@ -58,6 +87,11 @@ export function agentFileExists(root: string, name: unknown, exts?: string[]): b
   const full = resolveInAgentDir(root, name, exts);
   if (existsSync(full) && !statSync(full).isFile()) fail(`'${name}' is a folder`);
   return existsSync(full);
+}
+
+/** The folder that holds the file `name`: the old one only for a file that is there and not in the present one. */
+export function dirOf({ dir, old }: AgentDirs, name: unknown): string {
+  return old && !agentFileExists(dir, name) && agentFileExists(old, name) ? old : dir;
 }
 
 /** Write via a temp file and rename, so a crash never leaves half a drawing. Returns the full path. */
@@ -138,4 +172,17 @@ export function listAgentFiles(root: string): { folder: string; files: { path: s
   if (existsSync(base)) walk(base, 0);
   files.sort((a, b) => a.path.localeCompare(b.path));
   return { folder: base, files };
+}
+
+/** The files of the agent folder, then those still in the old one, under the names that reach them. */
+export function listAllAgentFiles({ dir, old }: AgentDirs) {
+  const now = listAgentFiles(dir);
+  if (!old) return now;
+  const left = listAgentFiles(old).files;
+  const hidden = left.filter((f) => agentFileExists(dir, f.path)).map((f) => f.path);
+  return {
+    ...now,
+    files: [...now.files, ...left.filter((f) => !hidden.includes(f.path)).map((f) => ({ ...f, folder: old }))],
+    ...(hidden.length ? { note: `Older files with the same names as files above are out of reach in ${old}: ${hidden.slice(0, 20).join(", ")}` } : {}),
+  };
 }
