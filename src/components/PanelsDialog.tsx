@@ -182,7 +182,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
           <div className="flex flex-col gap-2" style={{ width: WIDE }}>
             <b>{found ? "Change Panel Layout" : "New Panel Layout"}</b>
             <div className="flex gap-2">
-              <input className="mac-field min-w-0 flex-1" aria-label="Name of the wall" placeholder="Name of the wall, e.g. North elevation" value={layout.name ?? ""} onChange={(e) => set({ name: e.target.value || undefined })} />
+              <input className="mac-field min-w-0 flex-1" aria-label={layout.face ? "Name of the soffit" : "Name of the wall"} placeholder={layout.face ? "Name of the soffit, e.g. Entry canopy" : "Name of the wall, e.g. North elevation"} value={layout.name ?? ""} onChange={(e) => set({ name: e.target.value || undefined })} />
               <input className="mac-field min-w-0 flex-1" aria-label="Finish" placeholder="Finish, e.g. M1 Alzinc Jade" value={layout.finish ?? ""} onChange={(e) => set({ finish: e.target.value || undefined })} />
             </div>
             <svg width={WIDE} height={TALL} viewBox={`-2 -2 ${WIDE} ${TALL}`} className="border border-black bg-white" aria-label="Preview">
@@ -265,7 +265,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
               {length("Panel width", layout.panelWidth, (panelWidth) => set({ panelWidth }))}
               {length("Panel height", layout.panelHeight, (panelHeight) => set({ panelHeight }))}
               {length("Joint", layout.joint, (joint) => set({ joint }))}
-              {length("Wall edge", layout.edge ?? 0, (edge) => set({ edge: edge || undefined }))}
+              {length(layout.face ? "Soffit edge" : "Wall edge", layout.edge ?? 0, (edge) => set({ edge: edge || undefined }))}
               {length("At openings", layout.gap ?? layout.joint, (gap) => set({ gap: gap === layout.joint ? undefined : gap }))}
             </div>
             {choice("Panels on", layout.face ?? "wall", [["wall", "A wall"], ["soffit", "A soffit, under an overhang"]], (face) =>
@@ -344,7 +344,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
             {sizes("First columns", "columns", "e.g. 2', 3'-6\"", offColumns)}
             {sizes("First rows", "rows", "from the bottom", offRows)}
             <div className="flex items-center justify-between">
-              <b>Windows and doors</b>
+              <b>{layout.face ? "Lights and other openings" : "Windows and doors"}</b>
               <button
                 className="mac-btn"
                 onClick={() => {
@@ -361,10 +361,12 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
               {layout.openings.map((o, i) => (
                 <div key={i} className="mb-1 flex flex-col gap-1 border-b border-[#bbb] pb-1">
                   <div className="flex gap-1">
-                    <select className="mac-field" aria-label={`Kind of opening ${i + 1}`} value={isDoor(o) ? "door" : "window"} onChange={(e) => opening(i, { kind: e.target.value as "door" })}>
-                      <option value="window">Window</option>
-                      <option value="door">Door</option>
-                    </select>
+                    {!layout.face && (
+                      <select className="mac-field" aria-label={`Kind of opening ${i + 1}`} value={isDoor(o) ? "door" : "window"} onChange={(e) => opening(i, { kind: e.target.value as "door" })}>
+                        <option value="window">Window</option>
+                        <option value="door">Door</option>
+                      </select>
+                    )}
                     <input className="mac-field min-w-0 flex-1" aria-label={`Name of opening ${i + 1}`} placeholder={`Opening ${i + 1} (name)`} value={o.name ?? ""} onChange={(e) => opening(i, { name: e.target.value })} />
                     <button className="mac-btn px-1" aria-label={`Remove opening ${i + 1}`} onClick={() => change((l) => ({ openings: l.openings.filter((_, j) => j !== i) }))}>
                       ×
@@ -390,7 +392,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
               const usual = now && "size" in now ? now.size : isImperial(units) ? 152.4 : 150;
               return (
                 <div key={end} className="flex flex-col gap-1">
-                  {choice(end === "left" ? "Left end" : "Right end", now?.kind ?? "end", [["end", "Panels stop there"], ["wraps", "Folds around the corner"], ["covered", "Covered by next wall"], ["inside", "Inside corner"], ["meets", "Another kind of panel goes on"]] as ["end" | PanelCorner["kind"], string][], (kind) => put(kind === "end" ? undefined : kind === "inside" || kind === "meets" ? { kind } : { kind, size: usual }))}
+                  {choice(end === "left" ? "Left end" : "Right end", now?.kind ?? "end", [["end", "Panels stop there"], ...(layout.face ? [] : [["wraps", "Folds around the corner"]]), ["covered", layout.face ? "Covered by the wall" : "Covered by next wall"], ["inside", "Inside corner"], ["meets", "Another kind of panel goes on"]] as ["end" | PanelCorner["kind"], string][], (kind) => put(kind === "end" ? undefined : kind === "inside" || kind === "meets" ? { kind } : { kind, size: usual }))}
                   {now && "size" in now && length(end === "left" ? "Around the left corner" : "Around the right corner", now.size, (size) => put({ kind: now.kind, size }))}
                 </div>
               );

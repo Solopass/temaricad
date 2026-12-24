@@ -9,7 +9,7 @@ import { cutPart, cuttingFiles } from "../src/io/cutFiles";
 import { exportDxf, importDxf } from "../src/io/dxfCodec";
 import { parseDocument, serializeDocument } from "../src/io/nativeJson";
 import { SKIN, flatPattern } from "../src/kernel/flatPattern";
-import { drillRows, fixingDefaults, fixingNotes, fixings } from "../src/kernel/fixings";
+import { clipRows, drillRows, fixingDefaults, fixingNotes, fixings } from "../src/kernel/fixings";
 import { detailDefaults } from "../src/kernel/panelDetails";
 import { panelWorkbook, whereabouts } from "../src/kernel/panelList";
 import { sheetOrder } from "../src/kernel/panelOrder";
@@ -315,4 +315,25 @@ test("flat patterns and the fastening layout follow a gable; a soffit says that 
   run("draw.fixings", { layout: "u" });
   run("draw.flats", { layout: "u", group: "uf" });
   expect(words("uf")).toContain("TURNED OVER");
+});
+
+test("equal panels share a row of the fastening tables, also at 47 1/4\" (1200.15 mm)", () => {
+  for (const [system, rows] of [["composite", clipRows], ["phenolic", drillRows]] as const)
+    for (const [w, h, pw, ph] of [[20, 6, 4, 6], [24, 6, 4, 3], [30, 8, 5, 4]]) {
+      const ft = 304.8;
+      const p = readPanels({ ...newLayoutSettings({ face: "soffit" }, "architectural", system), face: "soffit", width: w * ft, height: h * ft, panelWidth: pw * ft, panelHeight: ph * ft });
+      const list = rows(fixings(p, fixingDefaults("architectural", p), "architectural"), "architectural").slice(1);
+      const same = list.map((r) => (system === "composite" ? r.slice(1, 3) : r.slice(1)).join("|"));
+      expect(new Set(same).size).toBe(same.length);
+    }
+});
+
+test("a soffit is called a soffit in the fastening notes and by the cutting files", () => {
+  const { s, run } = open();
+  run("draw.panels", { group: "u", face: "soffit", width: 6000, height: 2000, panelWidth: 1200, panelHeight: 1000 });
+  run("draw.fixings", { layout: "u", group: "x" });
+  const words = s.doc.entities.flatMap((e) => (e.kind === "text" && e.groups?.includes("x") ? [e.text] : [])).join(" ");
+  expect(words).toContain("SCREW INTO A SUPPORT");
+  expect(words).not.toMatch(/GIRT|WALL/);
+  expect(run("panels.cut", { id: "u" }).warnings.join()).toContain("The soffit is not marked as measured");
 });
