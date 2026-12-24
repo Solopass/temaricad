@@ -22,7 +22,7 @@ export async function openPdf(data: Uint8Array): Promise<OpenPdf> {
     const pdf = await task.promise;
     return {
       pages: pdf.numPages,
-      read: (n) => pageAsPicture(pdf, n, (width, height) => Object.assign(document.createElement("canvas"), { width, height })),
+      read: (n) => pageAsPicture(pdf, n, pdfjs.OPS, (width, height) => Object.assign(document.createElement("canvas"), { width, height })),
       close: () => void task.destroy().finally(close),
     };
   } catch (e) {
