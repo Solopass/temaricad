@@ -19,6 +19,7 @@ import { cutOff } from "./guards";
 import { execute } from "../api/commands";
 import { checkDrawing } from "../api/commands/check";
 import { storeSession } from "../state/storeSession";
+import { plotDefaults, untitled } from "./sheetFill";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
 
@@ -255,18 +256,20 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       const scale = numArg(a, "scale", { pos: true, def: 1 });
       data = utf8(exportSvg(displayList(scale), { scale }));
     } else {
-      const paper = PAPER_SIZES.find((p) => p.id === (a.paper ?? "letter"));
+      const open = plotDefaults(a);
+      const paper = PAPER_SIZES.find((p) => p.id === open.paper);
       if (!paper) return fail(`'paper' must be one of ${PAPER_SIZES.map((p) => p.id).join(", ")}`);
       if (a.landscape !== undefined && typeof a.landscape !== "boolean") fail("'landscape' must be true or false");
       if (a.fit !== undefined && typeof a.fit !== "boolean") fail("'fit' must be true or false");
-      const fit = a.scale === undefined ? a.fit !== false : a.fit === true;
-      const r = previewPdf({ compress: true, paper, landscape: a.landscape !== false, fit, scale: numArg(a, "scale", { pos: true, def: 1 }) }, null);
+      const scale = numArg(a, "scale", { pos: true, def: open.scale ?? 1 });
+      const fit = a.scale === undefined && open.scale === undefined ? a.fit !== false : a.fit === true;
+      const r = previewPdf({ compress: true, paper, landscape: open.landscape, fit, scale }, null);
       data = pdfBytes(r.pdf);
-      extra = { pages: r.pages, scale: `1:${round(r.scale)}` };
+      extra = { pages: r.pages, paper: paper.id, scale: `1:${round(r.scale)}` };
       if (r.pages > 1) split = [`At 1:${round(r.scale)} the drawing doesn't fit on ${paper.id} paper, so it is cut into ${r.pages} pages. Leave out scale to fit it on one page, or use larger paper.`];
     }
     await okToOverwrite(a, host, path);
-    return { exported: path, format, ...(layout ? { layout: layout.name } : {}), bytes: data.length, ...extra, ...drawingWarnings(true, [...(layout ? cutOff(layout) : []), ...split]), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
+    return { exported: path, format, ...(layout ? { layout: layout.name } : {}), bytes: data.length, ...extra, ...drawingWarnings(true, [...(layout ? cutOff(layout) : []), ...split, ...(format === "pdf" ? untitled(layout) : [])]), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
   },
 
   async view_drawing(a, host) {

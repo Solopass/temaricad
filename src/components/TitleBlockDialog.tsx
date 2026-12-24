@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useEscape } from "./useEscape";
 import type { TitleBlock } from "../kernel/types";
 import { STRIP_TEXTS, TITLE_TEXTS, partiesFrom, partiesText, readTitleBlock, revisionsFrom, revisionsText } from "../kernel/titleBlock";
-import { titleBlockOf } from "../state/titleBlock";
+import { drawingTitle, titleBlockOf } from "../state/titleBlock";
 import { setTitleBlock } from "../state/titleBlockChange";
 import { useDocumentStore } from "../state/useDocumentStore";
 
@@ -131,7 +131,7 @@ export function TitleFields({ compact = false, flushRef, flushOnUnmount = true }
             ) : (
               <input
                 className={`mac-field ${wide}`}
-                placeholder={k === "scale" ? "automatic" : k === "title" ? "Untitled" : k === "status" ? "Not for construction" : ""}
+                placeholder={k === "scale" ? "automatic" : k === "title" ? drawingTitle(doc) || "Untitled" : k === "status" ? "Not for construction" : ""}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") commit(k, e.currentTarget.value);
                 }}

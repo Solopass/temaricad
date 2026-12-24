@@ -191,6 +191,16 @@ function markPlaces(p: PanelLayout, pic: PanelPicture, k: number, words: BBox[],
   });
 }
 
+/** The place nearest to `at` for something that reaches `half` to both sides, between `lo` and `hi`, that none of the lines crosses. `at` when there is none. */
+export function besideLines(at: number, half: number, lo: number, hi: number, lines: number[]): number {
+  const e = 1e-6 * (1 + Math.abs(hi - lo));
+  const free = (v: number) => lines.every((l) => Math.abs(l - v) >= half - e);
+  if (free(at)) return at;
+  // The higher one of two that are as near: the arrow of the finish is at the bottom.
+  const spots = lines.flatMap((l) => [l + half, l - half]).filter((v) => v - half >= lo - e && v + half <= hi + e && free(v));
+  return spots.sort((a, b) => Math.abs(a - at) - Math.abs(b - at) > e ? 1 : Math.abs(b - at) - Math.abs(a - at) > e ? -1 : b - a)[0] ?? at;
+}
+
 /** The shapes of a layout. `T` takes the lower left corner of the wall to its place. */
 export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, look: PanelLook): Entity[] {
   const { k } = look;
@@ -209,10 +219,25 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
       const move = (down - (i ? 0.09 * size : 0)) * k;
       return { ...base(), kind: "text", text, height: s, align: "center", rotation: turned ? Math.PI / 2 : 0, position: turned ? { x: at.x + move, y: at.y } : { x: at.x, y: at.y - move }, ...(bold && !i ? { style: { bold: true as const } } : {}) };
     });
+  // Lines that cross the wall: words stand beside them where their panel or opening has room for that.
+  const upright = [...(p.grids ?? []), ...(p.cuts ?? [])].map((g) => g.x);
+  const level = (p.levels ?? []).map((l) => upTheFace(p, l.y));
+  const beside = (b: { x0: number; y0: number; x1: number; y1: number }, halfW: number, halfH: number): Vec2 => ({
+    x: besideLines((b.x0 + b.x1) / 2, halfW + 0.5 * k, b.x0, b.x1, upright),
+    y: besideLines((b.y0 + b.y1) / 2, halfH + 0.5 * k, b.y0, b.y1, level),
+  });
+  /** Where words stand on the wall: gridlines and floors leave them free. */
+  const written: BBox[] = [];
   for (const o of p.openings) {
     const [a, b, c, d] = box(o.x, o.y, o.width, o.height);
     out.push({ ...base(), kind: "polyline", closed: true, points: [a, b, c, d], style: { penWeight: 0.35 } });
-    if (o.name) out.push(...words({ x: o.x + o.width / 2, y: o.y + o.height / 2 }, [o.name], Math.min(h, (0.85 * o.width * h) / k / textWidth(o.name, h, true), (0.7 * o.height) / k), false, false));
+    if (o.name) {
+      const size = Math.min(h, (0.85 * o.width * h) / k / textWidth(o.name, h, true), (0.7 * o.height) / k);
+      const [halfW, halfH] = [(textWidth(o.name, size, true) / 2 + 0.6) * k, (0.5 * size + 0.6) * k];
+      const at = beside({ x0: o.x, y0: o.y, x1: o.x + o.width, y1: o.y + o.height }, halfW, halfH);
+      out.push(...words(at, [o.name], size, false, false));
+      written.push({ minX: at.x - halfW, maxX: at.x + halfW, minY: at.y - halfH, maxY: at.y + halfH });
+    }
     else for (const [s, e] of [[a, c], [b, d]]) out.push({ ...base(), kind: "line", a: s, b: e, style: { penWeight: 0.13 } });
   }
   for (const end of ENDS) {
@@ -227,43 +252,39 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
     const size = Math.min(2.5, (0.6 * c.size) / k, (0.8 * (room.y1 - room.y0)) / k / textWidth(text, 1));
     if (size > 0.8) out.push(...words({ x: x + c.size / 2, y: (room.y0 + room.y1) / 2 }, [text], size, true, false));
   }
-  /** Where words stand on the wall: gridlines and floors leave them free. */
   const arrows: BBox[] = [];
-  const written: BBox[] = p.openings.flatMap((o) => (o.name ? [{ minX: o.x + 0.05 * o.width, maxX: o.x + 0.95 * o.width, minY: o.y + o.height / 2 - 0.7 * h * k, maxY: o.y + o.height / 2 + 0.7 * h * k }] : []));
   for (const q of pic.panels) {
     const [w, t] = [q.label.x1 - q.label.x0, q.label.y1 - q.label.y0];
     // Numbers turn and shrink to stay inside their panel. The size is left out where it could no longer be read.
-    const fitted = (lines: string[]) => {
+    const fitted = (lines: string[], share = 0.9) => {
       const need = Math.max(textWidth(lines[0], h, true), lines[1] ? textWidth(lines[1], 0.75 * h) : 0);
-      const fit = (along: number, up: number) => Math.min(1, (0.9 * along) / k / need, up / k / (lines.length > 1 ? 2.8 * h : 1.5 * h));
-      // A little smaller reads better than sideways.
-      const turned = fit(w, t) < 0.8 && fit(t, w) > fit(w, t) + 1e-9;
+      const fit = (along: number, up: number) => Math.min(1, (share * along) / k / need, up / k / (lines.length > 1 ? 2.8 * h : 1.5 * h));
+      // A little smaller reads better than sideways. In a low panel, sideways numbers would run into those above and below.
+      const turned = t > w && fit(w, t) < (lines.length > 1 ? 0.75 : 0.8) && fit(t, w) > fit(w, t) + 1e-9;
       return { lines, turned, fit: turned ? fit(t, w) : fit(w, t) };
     };
-    const both = p.sizes ? fitted([q.mark, `${sizeText(q.width, doc.units)} x ${sizeText(q.height, doc.units)}`]) : null;
-    const { lines, turned, fit } = both && both.fit >= 0.6 ? both : fitted([q.mark]);
-    const mid = { x: (q.label.x0 + q.label.x1) / 2, y: (q.label.y0 + q.label.y1) / 2 };
+    const both = p.sizes ? fitted([q.mark, `${sizeText(q.width, doc.units)} x ${sizeText(q.height, doc.units)}`], 0.84) : null;
+    const { lines, turned, fit } = both && both.fit >= 0.75 ? both : fitted([q.mark]);
+    const long = Math.max(textWidth(lines[0], h * fit, true), lines[1] ? textWidth(lines[1], 0.75 * h * fit) : 0);
+    const wide = (long / 2 + 0.6) * k;
+    const tall = ((lines.length > 1 ? 1.35 : 0.5) * h * fit + 0.6) * k;
+    const [a, b] = turned ? [tall, wide] : [wide, tall];
+    const mid = beside(q.label, a, b);
     out.push(...words(mid, lines, h * fit, turned, true));
-    {
-      const wide = (Math.max(textWidth(lines[0], h * fit, true), lines[1] ? textWidth(lines[1], 0.75 * h * fit) : 0) / 2 + 0.6) * k;
-      const tall = ((lines.length > 1 ? 1.35 : 0.5) * h * fit + 0.6) * k;
-      const [a, b] = turned ? [tall, wide] : [wide, tall];
-      written.push({ minX: mid.x - a, maxX: mid.x + a, minY: mid.y - b, maxY: mid.y + b });
-    }
+    written.push({ minX: mid.x - a, maxX: mid.x + a, minY: mid.y - b, maxY: mid.y + b });
     if (p.direction) {
       // Which way the finish runs: an arrow in the lower right corner, where it stays clear of the words.
       const up = p.direction === "up";
       const size = 1.4 * h * k;
-      const [long, side] = up ? [size, 0.6 * h * k] : [0.6 * h * k, size];
+      const [high, side] = up ? [size, 0.6 * h * k] : [0.6 * h * k, size];
       const edge = 0.5 * h * k;
-      const wide = Math.max(textWidth(lines[0], h * fit, true), lines[1] ? textWidth(lines[1], 0.75 * h * fit) : 0) * k;
-      const tall = (lines.length > 1 ? 2.7 : 0.9) * h * fit * k;
-      const [halfW, halfH] = turned ? [tall / 2, wide / 2] : [wide / 2, tall / 2];
-      if (w > side + 2 * edge && t > long + 2 * edge && (w / 2 - edge - side > halfW || t / 2 - edge - long > halfH)) {
-        const [x1, y0] = [q.label.x1 - edge, q.label.y0 + edge];
-        const [a, b] = up ? [{ x: x1 - side / 2, y: y0 }, { x: x1 - side / 2, y: y0 + size }] : [{ x: x1 - size, y: y0 + long / 2 }, { x: x1, y: y0 + long / 2 }];
-        arrows.push({ minX: x1 - side, maxX: x1, minY: y0, maxY: y0 + long });
-        out.push({ ...base(), kind: "line", a, b, style: { penWeight: 0.18, endEnding: "arrow", endingSize: 0.6 * h } });
+      const [x1, y0] = [q.label.x1 - edge, q.label.y0 + edge];
+      // The words, without the room kept around them for lines.
+      const clear = x1 - side > mid.x + a - 0.6 * k || y0 + high < mid.y - b + 0.6 * k;
+      if (w > side + 2 * edge && t > high + 2 * edge && clear) {
+        const [from, to] = up ? [{ x: x1 - side / 2, y: y0 }, { x: x1 - side / 2, y: y0 + size }] : [{ x: x1 - size, y: y0 + high / 2 }, { x: x1, y: y0 + high / 2 }];
+        arrows.push({ minX: x1 - side, maxX: x1, minY: y0, maxY: y0 + high });
+        out.push({ ...base(), kind: "line", a: from, b: to, style: { penWeight: 0.18, endEnding: "arrow", endingSize: 0.6 * h } });
       }
     }
   }

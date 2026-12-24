@@ -129,6 +129,7 @@ A 3D view here is a flat picture that knows what it is made of. It can be change
 - **Gridlines and Floors**: A name, a colon and a distance, with commas between them, such as `1: 2', 2: 26'`.
 - **Slopes and overhangs**: **Top of wall** takes a gable or a stepped top as places with their heights, such as `0: 10', 20': 16', 40': 10'`. **Leans, degrees** is for a leaning wall. **Panels on** a soffit lays out the underside of an overhang, lying the way the floor plan does.
 - **Measured on site**: Tick it only when the wall has been measured. Without it, the cutting files say not to cut yet.
+- **Numbers**: They shrink to fit a low panel and stand sideways only in a panel that is higher than wide. Sizes under the number are left out where they would be too small to read; the table has them. Where a gridline or floor would run through a number, it stands beside the line.
 - **Sheets to order**: The window and the notes say how many sheets the panels take, keeping the direction of the finish. Order spares as well.
 
 ### Drawings That Go with a Layout
@@ -216,7 +217,7 @@ A layout is a sheet of paper with one or more windows (viewports) on the drawing
 - Words can be typed on the sheet itself: see **Words on a sheet** under Dimensions, Text & Measure.
 
 ### Drawing Sets
-- **Sheet**, beside the tabs, gives the sheet a title and number for its title block, and its place in the set. Sheets without a number count on from the first one.
+- **Sheet**, beside the tabs, gives the sheet a title and number for its title block, and its place in the set. Sheets without a number count on from the first one. A title block without a title shows the title of the wall whose panels are on the sheet, if there is one wall.
 - `Layout ▸ Insert Sheet Index` puts a table of all sheets on the open sheet, for the cover. After adding, renaming or moving sheets, choose `Layout ▸ Update Sheet References`: it renews the index and the sheet numbers that point to details.
 - **All sheets in one PDF** in the Plot window writes the whole set.
 
@@ -234,7 +235,7 @@ A layout is a sheet of paper with one or more windows (viewports) on the drawing
 
 ### Native `.tcad` Files & Auto-Recovery
 - `File ▸ New` (`Ctrl+N`), `Open` (`Ctrl+O`), `Save` (`Ctrl+S`), `Save As` (`Ctrl+Shift+S`).
-- **Desktop app: no file window when saving.** The first **Save** of a new drawing puts it in **Documents\TemariCAD**, named after the title in its title block, or `Untitled`. After that, Save goes to the same file, also when an agent saved it. Exports (DXF, PDF, SVG, PNG, Excel list, cutting files) go beside the drawing. A file that is already there is never replaced: the new one becomes `Plan (2).pdf`. A note on the drawing says where each file went. Use **Save As** to choose the place yourself, or turn on `File ▸ Ask Where to Save Each Time`.
+- **Desktop app: no file window when saving.** The first **Save** of a new drawing puts it in **Documents\TemariCAD**, named after the title in its title block, else after its panel layout if it has one, else `Untitled`. After that, Save goes to the same file, also when an agent saved it. Exports (DXF, PDF, SVG, PNG, Excel list, cutting files) go beside the drawing. A file that is already there is never replaced: the new one becomes `Plan (2).pdf`. A note on the drawing says where each file went. Use **Save As** to choose the place yourself, or turn on `File ▸ Ask Where to Save Each Time`.
 - **In a browser**: exports go to your downloads. The first Save of a drawing asks for a file, because a browser only lets a page save again to a file you picked.
 - **Desktop app**: a `.tcad` file linked to TemariCad opens with a double-click, in the window that is already open if there is one. Unsaved changes are only discarded if you say so, and nothing is replaced while an agent is drawing.
 - Unsaved changes show a `•` in the title bar and trigger an automatic crash-recovery backup every 30 seconds.

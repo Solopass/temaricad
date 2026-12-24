@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
 import { runAgentTool, type AgentHost } from "../src/agent/tools";
 import { lookOfFinish } from "../src/agent/finishColor";
+import { mainExtent, share } from "../src/agent/sheetFill";
 import { toolWords } from "../src/agent/commands";
 
 const host: AgentHost = { confirm: async () => true, zoomFit: () => {} };
@@ -109,7 +110,7 @@ describe("rooms", () => {
 
 describe("sheets", () => {
   test("a sheet that cuts the layout off says so; show makes one that doesn't", async () => {
-    await run("draw_panels", { ...wall, width: 20000, name: "front", at });
+    await run("draw_panels", { ...wall, width: 20000, name: "front", title: "Front", at });
     const bad = await run("add_layout", { name: "A", scale: 20 });
     expect(said(bad)).toMatch(/cuts off.*panel layout "front".*"show": \["front"\]/);
     const good = await run("add_layout", { name: "B", show: ["front"] });
@@ -117,6 +118,54 @@ describe("sheets", () => {
     expect(said(await run("export", { path: "a.pdf", format: "pdf", layout: "A" }))).toMatch(/cuts off/);
     expect(said(await run("export", { path: "b.pdf", format: "pdf", layout: "B" }))).not.toMatch(/cuts off/);
     expect(said(await run("export", { path: "c.pdf", format: "pdf", scale: 20 }))).toMatch(/cut into \d+ pages/);
+  });
+
+  test("a drawing that a guessed scale leaves small fills its sheet, also after the paper changes", async () => {
+    await run("draw_panels", { ...wall, name: "front", title: "North wall", at });
+    await run("set_sheet", { paper: "a1" });
+    const r = await run("add_layout", { name: "layout-a1", scale: 200, center: { x: 9000, y: 2000 } });
+    expect(r.viewport.scale).toBeLessThan(200);
+    expect(r.note).toMatch(/At 1:200 the drawing would be small/);
+    // The wall names the sheet, so nothing is untitled.
+    expect(r.warnings).toBeUndefined();
+    const box = mainExtent()!;
+    const fill = () => { const v = store().doc.layouts!.at(-1)!.viewports[0]; return share(v, box, v.scale); };
+    const words = store().doc.layers[0].scale / 2;
+    expect(fill() > 0.5 || r.viewport.scale <= words * 1.5).toBe(true);
+    await run("set_sheet", { paper: "a3" });
+    const v = store().doc.layouts!.at(-1)!.viewports[0];
+    expect([v.w, v.h]).toEqual([400, 251]);
+    expect(fill()).toBeGreaterThan(0.5);
+    expect(fill()).toBeLessThanOrEqual(1);
+    // Only a warning when the scale is set on purpose.
+    const back = await run("edit_viewports", { layout: "layout-a1", viewports: [{ id: v.id, scale: 500 }] });
+    expect(back.viewports[0].scale).toBe(500);
+    expect(said(back)).toMatch(/small on the sheet "layout-a1"/);
+  });
+
+  test("a sheet that looks at a part keeps its scale", async () => {
+    await run("draw_panels", { ...wall, width: 20000, name: "front", at });
+    const r = await run("add_layout", { name: "Part", scale: 10, center: { x: 1000, y: 1000 } });
+    expect(r.viewport).toMatchObject({ scale: 10, center: { x: 1000, y: 1000 } });
+    expect(r.note).toBeUndefined();
+  });
+
+  test("what stands beside the thing a sheet shows stays out of it", async () => {
+    await run("draw_panels", { ...wall, name: "front", at });
+    await run("add_shapes", { shapes: [{ kind: "rect", from: { x: -9000, y: 0 }, to: { x: -5000, y: 3000 } }] });
+    const { viewport: v } = await run("add_layout", { name: "Front", show: ["front"] });
+    expect(v.center.x - (v.w * v.scale) / 2).toBeGreaterThan(-5000);
+  });
+
+  test("a pdf goes on the drawing's own sheet, and one without a title says so", async () => {
+    await run("draw_panels", { ...wall, name: "front", title: "North wall" });
+    const { sheet } = await run("get_drawing_info");
+    const r = await run("export", { path: "a.pdf", format: "pdf" });
+    expect(r).toMatchObject({ paper: sheet.paper, scale: `1:${store().doc.layers[0].scale}`, pages: 1 });
+    expect(r.warnings).toBeUndefined();
+    store().load(newDocument());
+    await run("add_shapes", { shapes: [{ kind: "rect", from: at, to: { x: 100, y: 80 } }] });
+    expect(said(await run("export", { path: "b.pdf", format: "pdf" }))).toMatch(/says "Untitled".*set_sheet/);
   });
 
   test("the app's own sheets for details and flat patterns pass", async () => {

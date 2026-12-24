@@ -198,6 +198,7 @@ describe("add_layout", () => {
   });
 
   test("warns when the drawing doesn't fit, naming the smallest usual scale that does", async () => {
+    await run("set_sheet", { titleBlock: { title: "Flat" } });
     const r = await run("add_layout", { scale: 20 });
     // 8.1 x 3.1 m on a letter viewport 259.4 x 169.9 mm, in feet and inches: 1:48 is the first usual scale that fits.
     expect(r.warnings).toEqual([expect.stringMatching(/8100 x 3100 mm.*1:48 is the smallest usual scale/)]);
