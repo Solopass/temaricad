@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { execute } from "../src/api/commands";
 import { Session, newDocument } from "../src/api/session";
-import { finder, replaceWords } from "../src/state/findText";
+import { findText, finder, foundWords, replaceWords } from "../src/state/findText";
 
 const session = () => {
   const s = new Session({ ...newDocument(), units: "mm" });
@@ -78,6 +78,10 @@ describe("replacing words everywhere", () => {
     expect(r.replaced).toBe(0);
     expect(r.skipped).toMatchObject([{ id, text: "zinc", count: 1 }]);
     expect(texts(s)).toEqual(["zinc"]);
+    expect(foundWords(findText(s.doc, "zinc"))).toBe("Found 1 time. It can't be replaced: 1 locked, or on a locked or hidden layer.");
+    run("draw.text", { text: "zinc zinc", at: [0, 0] });
+    expect(foundWords(findText(s.doc, "zinc"))).toBe("Found 3 times in 2 places. 1 of them can't be replaced: 1 locked, or on a locked or hidden layer.");
+    expect(foundWords(findText(s.doc, "tin"))).toBe("Not found.");
   });
   test("words that end up empty are taken away", () => {
     const { s, run } = session();
@@ -112,6 +116,8 @@ describe("replacing words everywhere", () => {
     expect(r.replaced).toBe(0);
     expect(r.skipped.length).toBeGreaterThan(0);
     expect(texts(s)).toEqual(words);
+    // Said before anything is replaced.
+    expect(foundWords(findText(s.doc, label))).toMatch(/^Found .* can('t)? be replaced: \d+ drawn by the program .*Panel Layout\.$/);
   });
 });
 
