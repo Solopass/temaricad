@@ -127,6 +127,7 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
     if (t.length) e.tags = t;
     else delete any.tags;
   }
+  if (any.revision !== undefined && (typeof any.revision !== "string" || !any.revision.trim())) delete any.revision;
   if (e.kind !== "dimension" && typeof any.groupId === "string") {
     e.groups = [any.groupId as string, ...(Array.isArray(e.groups) ? e.groups : [])];
     delete any.groupId;

@@ -3,8 +3,10 @@
 import type { CadDocument, Layout, TitleBlock } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { isImperial, sizeText } from "../kernel/panels";
+import { triangleAt } from "../kernel/revisionCloud";
 import { textWidth, wrapText } from "../kernel/textMetrics";
 import { STRIP_TEXTS } from "../kernel/titleBlock";
+import { revisionsOnSheet } from "./revisionMarks";
 import { activeScale, layoutPaper, normalizeSheet, paperMm, setOnSheet } from "./sheetModel";
 import { scaleLabel } from "./scales";
 import { useDocumentStore } from "./useDocumentStore";
@@ -109,6 +111,7 @@ export function titleBlockLocal(doc: CadDocument, layout?: Layout | null, corner
     [{ x: 56, y: 0 }, { x: 56, y: 11 }],
     [{ x: 112, y: 0 }, { x: 112, y: 11 }],
   ];
+  const revision = revisionsOnSheet(doc, tb.revisions ?? [], layout).at(-1)?.no;
   const title = [tb.title, layout?.title].filter(Boolean).join(": ") || "Untitled";
   return {
     w,
@@ -120,6 +123,7 @@ export function titleBlockLocal(doc: CadDocument, layout?: Layout | null, corner
       { pos: { x: 58, y: 3.4 }, str: tb.date || "Date", h: 2.6, align: "left" },
       { pos: { x: 114, y: 3.4 }, str: scale, h: 2.6, align: "left" },
       { pos: { x: w - 14, y: 8 }, str: sheetNumber(doc, layout), h: 4, align: "center" },
+      ...(revision ? [{ pos: { x: w - 14, y: 2.6 }, str: `REV ${revision}`, h: Math.min(2.6, (2.6 * 24) / textWidth(`REV ${revision}`, 2.6)), align: "center" as const }] : []),
     ],
   };
 }
@@ -186,7 +190,7 @@ function strip(doc: CadDocument, tb: TitleBlock, layout: Layout | null | undefin
   top -= 1;
   across(top);
   // A line for each revision, the last one at the top; the oldest go when there is no more room.
-  const rows = tb.revisions ?? [];
+  const rows = revisionsOnSheet(doc, tb.revisions ?? [], layout);
   const parties = tb.parties ?? [];
   for (const p of parties) {
     if (top - 12 < y + 24) break;
@@ -200,7 +204,12 @@ function strip(doc: CadDocument, tb: TitleBlock, layout: Layout | null | undefin
   for (let i = 0; i < cells; i++) {
     const r = shown[cells - 1 - i];
     if (r) {
-      text(2, y + 2, r.no, 2.4);
+      if (r.marked) {
+        // The same triangle as on the drawing.
+        const t = triangleAt({ x: 4.25, y: y + 0.6 }, r.no, 0.56);
+        t.points.forEach((p, j) => line(p.x, p.y, t.points[(j + 1) % 3].x, t.points[(j + 1) % 3].y));
+        text(t.text.x, t.text.y, r.no, t.textHeight * 0.56, { align: "center" });
+      } else text(2, y + 2, r.no, 2.4);
       text(10, y + 2, r.date, 2.4);
       text(31, y + 2, r.text, Math.min(2.4, (2.4 * (w - 33)) / Math.max(1, textWidth(r.text, 2.4))));
     }
