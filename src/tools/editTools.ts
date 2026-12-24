@@ -20,7 +20,7 @@ import { postNotice } from "../state/notices";
 import type { BuildCtx, MethodDef, Shape, ToolDef } from "./defs";
 import { boxOf as boxOfThese } from "../state/sheetIndex";
 import { showMessage } from "../state/dialogs";
-import { type MarkPlace, cloudOn, latestRevision, markRevision, openRevisions, outlineAround } from "../state/revisions";
+import { type MarkPlace, cloudOn, isMarked, latestRevision, markRevision, openRevisions, outlineAround } from "../state/revisions";
 import { viewOf } from "../state/solidViews";
 import { partAt, viewDimNear, viewDimShape } from "../state/viewNotes";
 
@@ -1017,7 +1017,9 @@ function revisionPatch(ctx: BuildCtx, place: MarkPlace): Patch | null {
     return null;
   }
   try {
-    return markRevision(doc, ctx.index(), row.no, place, (prefix) => (prefix ? newId(prefix) : ctx.newId())).patch;
+    const { patch, shapes } = markRevision(doc, ctx.index(), row.no, place, (prefix) => (prefix ? newId(prefix) : ctx.newId()));
+    // A second mark on top of the first can't be seen, and undo would seem to do nothing.
+    return isMarked(doc, shapes) ? null : patch;
   } catch (e) {
     postNotice((e as Error).message, "error");
     return null;

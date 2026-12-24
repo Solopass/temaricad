@@ -1,7 +1,7 @@
 // Revision clouds from the menus, for the open drawing.
 import { postNotice } from "./notices";
 import type { Patch } from "./ops";
-import { latestRevision, markRevision, openRevisions, outlineAround } from "./revisions";
+import { isMarked, latestRevision, markRevision, openRevisions, outlineAround } from "./revisions";
 import { boxOf } from "./sheetIndex";
 import { newId, useDocumentStore } from "./useDocumentStore";
 
@@ -24,5 +24,9 @@ export function cloudSelection() {
   const row = latestRevision(doc);
   // The cloud needs a number: say what changed first.
   if (!row) return openRevisions();
-  tryPatch(() => markRevision(doc, index, row.no, { outline: outlineAround(doc, b) }, newId).patch);
+  tryPatch(() => {
+    const { patch, shapes } = markRevision(doc, index, row.no, { outline: outlineAround(doc, b) }, newId);
+    if (isMarked(doc, shapes)) throw new Error(`This has a cloud for revision ${row.no} already.`);
+    return patch;
+  });
 }

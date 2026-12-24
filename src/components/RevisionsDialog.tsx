@@ -45,8 +45,8 @@ export function RevisionsDialog({ onClose }: { onClose(): void }) {
   const start = () => {
     const row = { no: (draft.no ?? next).trim(), date: draft.date.trim(), text: draft.text.trim() };
     if (!tryPatch(() => startRevision(useDocumentStore.getState().doc, row, newId))) return;
-    // What comes next is drawing the clouds.
-    useToolStore.getState().setTool("revision");
+    // What comes next is drawing the clouds, by two corners as the window says.
+    useToolStore.getState().setMethod("revision", "box");
     onClose();
   };
   return (
@@ -102,7 +102,7 @@ export function RevisionsDialog({ onClose }: { onClose(): void }) {
               Start Revision
             </button>
           </div>
-          <p>Starting a revision puts the clouds of the earlier ones away; their triangles stay. Then draw clouds around what changed with the Revision Cloud tool (3).</p>
+          <p>Starting a revision puts the clouds of the earlier ones away; their triangles stay. The Revision Cloud tool is then ready: click two corners around each change.</p>
           <div className="flex justify-end">
             <button className="mac-btn" onClick={onClose}>
               Done

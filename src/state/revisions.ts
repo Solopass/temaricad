@@ -248,6 +248,21 @@ export function markRevision(doc: CadDocument, index: EntityIndex, no: string, p
   return { patch: { label: made ? "Revision Cloud" : "Revision Triangle", ops: [...layers.ops, ...moves, ...shapes.map((entity, i): Op => ({ op: "add", entity, index: doc.entities.length + i }))] }, shapes, group };
 }
 
+/** The same mark is there already, as the second click of a double-click would make it. */
+export function isMarked(doc: CadDocument, [made]: Entity[]): boolean {
+  const b = entityBBox(made);
+  if (!b) return false;
+  // A hand that isn't quite still, not a mark beside it.
+  const near = 0.05 * Math.min(b.maxX - b.minX, b.maxY - b.minY);
+  return marksOf(doc).some((m) =>
+    m.no === made.revision &&
+    m.members.some((e) => {
+      const o = e.kind === made.kind && e.layerId === made.layerId ? entityBBox(e) : null;
+      return !!o && Math.abs(o.minX - b.minX) <= near && Math.abs(o.maxX - b.maxX) <= near && Math.abs(o.minY - b.minY) <= near && Math.abs(o.maxY - b.maxY) <= near;
+    }),
+  );
+}
+
 /** Shows the Revisions window. */
 export function openRevisions() {
   window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "revisions.open" }));
