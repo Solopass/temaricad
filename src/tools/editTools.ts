@@ -10,15 +10,17 @@ import { findEnclosedRegionWithHoles, ringArea, ringPerimeter } from "../kernel/
 import { formatAngle, formatArea, formatLength } from "../kernel/units";
 import { lengthenArc, lengthenLine, lengthenPolyline, lengthenSpline, nearestArcEnd, nearestLineEnd, nearestPolylineEnd, nearestSplineEnd, type LengthenMode } from "../kernel/lengthen";
 import { type Vec2, add, angleOf, dist, normalize, perp, scale, sub } from "../kernel/vec";
-import { addPatch, editPatch, replacePatch } from "../state/ops";
+import { type Patch, addPatch, editPatch, replacePatch } from "../state/ops";
 import { boxOf, copyPatch, mirrorPatch, movePatch, stretchPatch } from "../state/modify";
 import { applyMatch } from "../state/match";
 import { findSymbol, placeSymbolPatch, placesInsideItself } from "../state/symbols";
-import { useDocumentStore } from "../state/useDocumentStore";
+import { newId, useDocumentStore } from "../state/useDocumentStore";
 import { canEditLayer, canSelect } from "../state/selection";
 import { postNotice } from "../state/notices";
 import type { BuildCtx, MethodDef, Shape, ToolDef } from "./defs";
+import { boxOf as boxOfThese } from "../state/sheetIndex";
 import { showMessage } from "../state/dialogs";
+import { type MarkPlace, cloudOn, latestRevision, markRevision, openRevisions, outlineAround } from "../state/revisions";
 import { viewOf } from "../state/solidViews";
 import { partAt, viewDimNear, viewDimShape } from "../state/viewNotes";
 
@@ -73,7 +75,7 @@ function allVisible(ctx: BuildCtx): Entity[] {
 function boundaryEntities(ctx: BuildCtx): Entity[] {
   const layers = new Map(ctx.doc().layers.map((l) => [l.id, l]));
   const editing = activeEditingInstances(ctx.doc());
-  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !e.bufferOf && !editing.has(e.id) && usableLayer(layers, e, ctx));
+  return ctx.doc().entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && e.revision === undefined && !e.bufferOf && !editing.has(e.id) && usableLayer(layers, e, ctx));
 }
 
 // A loop, not Math.min(...): a dense entity can have more prims than the call-stack argument limit.
@@ -973,5 +975,76 @@ const LENGTHEN: ToolDef = {
   methods: [lengthenOne("delta"), lengthenOne("percent"), lengthenOne("total"), lengthenOne("dynamic")],
 };
 
-export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY, LENGTHEN];
+/** The mark for the newest revision. Without one in the list there is nothing to number it by. */
+function revisionPatch(ctx: BuildCtx, place: MarkPlace): Patch | null {
+  const doc = ctx.doc();
+  const row = latestRevision(doc);
+  if (!row) {
+    openRevisions();
+    return null;
+  }
+  try {
+    return markRevision(doc, ctx.index(), row.no, place, (prefix) => (prefix ? newId(prefix) : ctx.newId())).patch;
+  } catch (e) {
+    postNotice((e as Error).message, "error");
+    return null;
+  }
+}
+const cloudPreview = (outline: Vec2[], ctx: BuildCtx): { shapes?: Shape[] } => {
+  const made = cloudOn(ctx.doc(), outline);
+  return made ? { shapes: [{ kind: "polyline", ...made.shape }] } : {};
+};
+const cornersOf = ([a, b]: Vec2[]): Vec2[] => [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }];
+/** Around the object at a point, with everything grouped with it. */
+const outlineOfPick = (p: Vec2, ctx: BuildCtx): Vec2[] | null => {
+  const e = ctx.entityAt(p);
+  if (!e || e.revision !== undefined) return null;
+  const doc = ctx.doc();
+  const b = boxOfThese(doc, ctx.index().ctx, [e.groups?.[0] ?? e.id]);
+  return b && outlineAround(doc, b);
+};
+
+const REVISION: ToolDef = {
+  id: "revision",
+  label: "Revision Cloud",
+  key: "3",
+  methods: [
+    {
+      id: "box",
+      label: "Cloud, Two Corners",
+      points: 2,
+      prompts: ["Click a corner of what changed", "Click the opposite corner"],
+      preview: (pts, ctx) => (pts.length > 1 ? cloudPreview(cornersOf(pts), ctx) : {}),
+      edit: (pts, ctx) => revisionPatch(ctx, { outline: cornersOf(pts) }),
+    },
+    {
+      id: "outline",
+      label: "Cloud, Many Corners",
+      points: "many",
+      min: 3,
+      closes: true,
+      prompts: ["Click the first corner around what changed", "Next corner (Enter or double-click to finish)"],
+      preview: (pts, ctx) => (pts.length > 2 ? cloudPreview(pts, ctx) : { shapes: pts.length > 1 ? [{ kind: "polyline", points: pts, closed: false }] : [] }),
+      edit: (pts, ctx) => revisionPatch(ctx, { outline: pts }),
+    },
+    {
+      id: "object",
+      label: "Cloud Around Object",
+      points: 1,
+      rawPicks: [0],
+      prompts: ["Click the object or group that changed"],
+      preview: ([p], ctx) => {
+        const outline = outlineOfPick(p, ctx);
+        return outline ? cloudPreview(outline, ctx) : {};
+      },
+      edit: ([p], ctx) => {
+        const outline = outlineOfPick(p, ctx);
+        return outline && revisionPatch(ctx, { outline });
+      },
+    },
+    { id: "triangle", label: "Triangle Alone", points: 1, prompts: ["Click where the triangle goes"], edit: ([at], ctx) => revisionPatch(ctx, { at }) },
+  ],
+};
+
+export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY, LENGTHEN, REVISION];
 

@@ -30,7 +30,8 @@ export type ToolId =
   | "measure"
   | "hatch"
   | "modify"
-  | "lengthen";
+  | "lengthen"
+  | "revision";
 
 export type TrimModeSetting = "both" | "first" | "none";
 
@@ -133,6 +134,7 @@ const DEFAULT_METHODS: Record<ToolId, string> = {
   hatch: "region",
   modify: "move",
   lengthen: "delta",
+  revision: "box",
 };
 
 const DEFAULT_MODIFIERS: Modifiers = {

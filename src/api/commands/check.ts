@@ -7,11 +7,12 @@ import { entityBBox, primEnds, primsOf, textCorners, unionBox } from "../../kern
 import { entityToRings, pointInRings, ringArea } from "../../kernel/regionOps";
 import type { BBox, Entity, Id } from "../../kernel/types";
 import { type Vec2, cross, dist, sub } from "../../kernel/vec";
+import { marksOf } from "../../state/revisionMarks";
 import { register } from "../registry";
 import type { SessionLike } from "../session";
 
 export interface Problem {
-  type: "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away";
+  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away";
   ids: Id[];
   message: string;
 }
@@ -80,7 +81,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
 
   // Closed shapes, with their outline worked out once.
   const closed = solidItems.flatMap((x) => {
-    if (x.e.kind === "wall") return [];
+    if (x.e.kind === "wall" || x.e.revision !== undefined) return [];
     const rings = entityToRings(x.e, ctx);
     return rings ? [{ ...x, rings, area: Math.abs(ringArea(rings[0])) }] : [];
   });
@@ -114,7 +115,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   // Text that sticks out of the shape it labels.
   const closedAt = locate(closed);
   for (const w of words) {
-    if (w.e.kind !== "text" || w.e.room || ours.has(w.e.groups?.at(-1) ?? "")) continue;
+    if (w.e.kind !== "text" || w.e.room || w.e.revision !== undefined || ours.has(w.e.groups?.at(-1) ?? "")) continue;
     const mid = centre(w.tbox);
     const holder = closedAt(spot(mid)).filter((c) => c.area > w.area * 0.5 && pointInRings(mid, c.rings)).sort((a, b) => a.area - b.area)[0];
     if (!holder || w.corners.every((p) => pointInRings(p, holder.rings) || onEdge(p, holder.box))) continue;
@@ -183,6 +184,9 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
       if (away > span) out.push({ type: "far-away", ids: [x.e.id], message: `${name(x.e)} at ${pt(centre(x.box))} is ${r(away)} mm away from everything else, which is only ${r(span)} mm across. Check its position.` });
     }
   }
+  const listed = new Set(doc.titleBlock?.revisions?.map((r) => r.no));
+  for (const no of new Set(marksOf(doc).map((m) => m.no)))
+    if (!listed.has(no)) out.push({ type: "revision", ids: marksOf(doc).filter((m) => m.no === no).flatMap((m) => m.members.map((e) => e.id)), message: `The marks of revision ${no} have no line in the title block's list. Add it with revisions.add, or give them another number with revisions.edit.` });
   return { problems: out };
 }
 

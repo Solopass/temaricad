@@ -18,6 +18,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { SolidViewDialog } from "./components/SolidViewDialog";
 import { WallViewDialog } from "./components/WallViewDialog";
 import { PictureDialog } from "./components/PictureDialog";
+import { RevisionsDialog } from "./components/RevisionsDialog";
 import { TableDialog } from "./components/TableDialog";
 import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
 import { PanelsDialog } from "./components/PanelsDialog";
@@ -80,6 +81,7 @@ export default function App() {
   const [panels, setPanels] = useState<{ found: FoundPanels | null } | null>(null);
   const [details, setDetails] = useState<{ found: FoundDetails | null; layout: FoundPanels | null } | null>(null);
   const [solidView, setSolidView] = useState<{ view: FoundView | null; wall: boolean; pieces?: SolidsRecipe } | null>(null);
+  const [revisions, setRevisions] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
@@ -125,6 +127,7 @@ export default function App() {
       if (id === "window.shortcuts") updateKeys((v) => !v);
       if (id === "window.agent") updateAgent((v) => !v);
       if (id === "agent.settings") setAgentSettings(true);
+      if (id === "revisions.open") setRevisions(true);
       if (id === "view3d.open" || id === "wall3d.open") {
         const view = selectedView();
         if (typeof view === "string") postNotice(view);
@@ -200,6 +203,7 @@ export default function App() {
       {details && <PanelDetailsDialog found={details.found} layout={details.layout} onClose={() => setDetails(null)} />}
       {panels && <PanelsDialog found={panels.found} onClose={() => setPanels(null)} />}
       {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
+      {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>
   );
