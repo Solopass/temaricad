@@ -2,7 +2,7 @@
 // Each is one group of plain shapes in a frame, which carries what it was made from, so it follows its layout.
 import { dimStyleOf } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
-import { clipLong, clipRows, drillRows, fixingDefaults, fixingNotes, fixings } from "../kernel/fixings";
+import { type FixingSettings, clipLong, clipRows, drillRows, fixingDefaults, fixingNotes, fixings } from "../kernel/fixings";
 import { type PanelDetails, detailDefaults } from "../kernel/panelDetails";
 import { type PanelLayout, layoutPanels } from "../kernel/panels";
 import { outlineSpans } from "../kernel/panelShape";
@@ -309,6 +309,13 @@ export function viewsFor(doc: CadDocument, layout: Id, kind?: PanelView["kind"])
     const v = e.kind === "polyline" && e.panelView?.layout === layout && (!kind || e.panelView.kind === kind) ? viewOfPanels(doc, e) : null;
     return v && v !== "changed" ? [v] : [];
   });
+}
+
+/** The fastening layout that goes with a panel layout: its settings, "changed" when it was altered by hand, or null when there is none. */
+export function fixingFor(doc: CadDocument, layout: Id, p: PanelLayout): FixingSettings | "changed" | null {
+  const [found] = viewsFor(doc, layout, "fixings");
+  if (found) return found.set.fixing ?? fixingDefaults(doc.units, p);
+  return doc.entities.some((e) => e.kind === "polyline" && e.panelView?.kind === "fixings" && e.panelView.layout === layout) ? "changed" : null;
 }
 
 export const viewAgain = (doc: CadDocument, v: FoundView, set: PanelView, newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } => setAgain(doc, v, (T, look) => viewShapes(doc, set, T, look), newId);

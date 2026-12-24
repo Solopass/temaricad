@@ -7,6 +7,7 @@ import { execute } from "../src/api/registry";
 import { Session } from "../src/api/session";
 import { cutPart, cuttingFiles } from "../src/io/cutFiles";
 import { pairs } from "../src/io/dxfCodec";
+import { fixings } from "../src/kernel/fixings";
 import { flatPattern } from "../src/kernel/flatPattern";
 import { layoutPanels, readPanels } from "../src/kernel/panels";
 import { newDocument } from "../src/state/useDocumentStore";
@@ -109,4 +110,85 @@ test("panels whose folded edges run into each other get no file, and it is said"
   expect(String((r.data!.warnings as string[])[0])).toStartWith("Left out");
   expect(r.data!.base64).toBeString();
   expect(run("panels.cut", { id: "p", hole: 0 }).ok).toBe(false);
+});
+
+const board = (o: object = {}) => readPanels({ width: 1000, height: 3000, panelWidth: 1000, panelHeight: 3000, joint: 0, system: "phenolic", ...o });
+
+test("a board gets the rivet holes of the fastening layout: one fixed, the others wider", () => {
+  const p = board({ height: 2000, panelHeight: 2000 });
+  const r = make(p, { fixing: { spacing: 600 } });
+  const on = (l: string) => shapes(r.text("1_face.dxf")).filter((e) => e.layer === l);
+  // 38 from the edges, no more than 600 apart: 3 lines across, 5 up.
+  const [fixed, slide] = [on("RIVET_FIXED"), on("RIVET_SLIDE")];
+  expect([fixed.length, slide.length, r.rivets]).toEqual([1, 14, 15]);
+  expect([fixed[0].r, slide[0].r]).toEqual([3, 4]);
+  expect(slide.some((e) => e.pts[0].x === 38 && e.pts[0].y === 38)).toBe(true);
+  expect(slide.some((e) => e.pts[0].x === 962 && e.pts[0].y === 1962)).toBe(true);
+  expect(r.text("READ ME FIRST.txt")).toContain("Do not drill until the project engineer has approved it");
+  // Longer than 9 feet.
+  expect(shapes(make(board(), { fixing: { spacing: 600 } }).text("1_face.dxf")).find((e) => e.layer === "RIVET_SLIDE")!.r).toBe(4.75);
+  const inch = shapes(make(p, { fixing: { spacing: 600 } }, "architectural").text("1_face.dxf"));
+  expect(["RIVET_FIXED", "RIVET_SLIDE"].map((l) => inch.find((e) => e.layer === l)!.r)).toEqual([0.125, 0.15625]);
+});
+
+test("without a fastening layout the instructions say that the holes are missing", () => {
+  for (const [fixing, why] of [[null, "has no fastening layout"], ["changed", "changed by hand"]]) {
+    const r = make(board(), { fixing });
+    expect(r.rivets).toBe(0);
+    expect(r.text("READ ME FIRST.txt")).toContain("NO RIVET HOLES");
+    expect(r.text("READ ME FIRST.txt")).toContain(why!);
+  }
+  expect(make(folded(), { fixing: { spacing: 600 } }).text("READ ME FIRST.txt")).toContain("Holes for clips, corner angles and other fasteners are not in the files");
+});
+
+test("holes keep clear of the cuts, on walls and on soffits, from either side", () => {
+  const inRing = (r: { x: number; y: number }[], q: { x: number; y: number }) => r.reduce((on, a, i) => { const b = r[(i + 1) % r.length]; return a.y > q.y !== b.y > q.y && q.x < ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x ? !on : on; }, false);
+  const far = (r: { x: number; y: number }[], q: { x: number; y: number }) => Math.min(...r.map((a, i) => { const b = r[(i + 1) % r.length]; const [x, y] = [b.x - a.x, b.y - a.y]; const t = Math.max(0, Math.min(1, ((q.x - a.x) * x + (q.y - a.y) * y) / (x * x + y * y))); return Math.hypot(a.x + t * x - q.x, a.y + t * y - q.y); }));
+  for (const face of ["wall", "soffit"])
+    for (const side of ["face", "back"])
+      for (const shape of [{ around: "notch" }, { around: "joints" }, { around: "notch", outline: [[0, 0], [5000, 0], [5000, 2000], [0, 4000]].map(([x, y]) => ({ x, y })) }]) {
+        const p = board({ width: 5000, height: 4000, panelWidth: 1500, panelHeight: 1300, joint: 8, edge: 8, face, numbers: "each", openings: [{ x: 700, y: 900, width: 900, height: 1100 }], ...shape });
+        const r = make(p, { side, fixing: { spacing: 450 } });
+        let holes = 0;
+        for (const f of r.files) {
+          const all = shapes(r.text(f.name));
+          const cuts = all.filter((e) => e.layer === "CUT").map((e) => e.pts);
+          for (const h of all.filter((e) => e.type === "CIRCLE")) {
+            holes++;
+            const [q] = h.pts;
+            expect(cuts.reduce((on, c) => (inRing(c, q) ? !on : on), false)).toBe(true);
+            // The middle of the narrowest strips is all there is; everywhere else 38 mm.
+            if (Math.min(f.width, f.height) > 100) expect(Math.min(...cuts.map((c) => far(c, q)))).toBeGreaterThan(30);
+          }
+        }
+        expect(holes).toBe(fixings(p, { spacing: 450 }, "mm").holds);
+      }
+});
+
+test("panels that share a number have the same holes", () => {
+  const p = board({ width: 9000, height: 6000, panelWidth: 1500, panelHeight: 1300, joint: 8, around: "joints", numbers: "same", openings: [{ x: 700, y: 900, width: 900, height: 1100 }, { x: 4000, y: 0, width: 1000, height: 2200 }] });
+  const seen = new Map<string, string>();
+  for (const { panel, holds } of fixings(p, { spacing: 450 }, "mm").panels) {
+    const now = holds.map((h) => `${(h.at.x - panel.x).toFixed(1)},${(h.at.y - panel.y).toFixed(1)},${!!h.fixed}`).join(" ");
+    expect(seen.get(panel.mark) ?? now).toBe(now);
+    seen.set(panel.mark, now);
+  }
+  expect(seen.size).toBeGreaterThan(2);
+});
+
+test("panels.cut finds the fastening layout of the drawing by itself", () => {
+  const s = new Session(newDocument());
+  const run = (name: string, args: Record<string, unknown>) => execute(s, name, args) as { ok: boolean; data?: Record<string, unknown> };
+  run("draw.panels", { group: "p", width: 3000, height: 2000, panelWidth: 1000, panelHeight: 2000, system: "phenolic" });
+  const without = run("panels.cut", { id: "p" }).data!;
+  expect(without.rivetHoles).toBeUndefined();
+  expect(String((without.warnings as string[])[0])).toContain("NO RIVET HOLES");
+  expect(run("draw.fixings", { layout: "p", spacing: 500 }).ok).toBe(true);
+  const r = run("panels.cut", { id: "p" }).data!;
+  expect(r.rivetHoles).toBeGreaterThan(10);
+  expect((r.warnings as string[]).join()).not.toContain("NO RIVET HOLES");
+  // Changed by hand: nothing is guessed.
+  const [shape] = s.doc.entities.filter((e) => e.kind === "polyline" && e.panelView);
+  expect(run("move", { ids: [s.doc.entities.filter((e) => e.groups?.at(-1) === shape.groups!.at(-1) && e !== shape && e.kind === "polyline")[0].id], by: [50, 0] }).ok).toBe(true);
+  expect(String((run("panels.cut", { id: "p" }).data!.warnings as string[])[0])).toContain("changed by hand");
 });

@@ -3,6 +3,7 @@
 // work, one part in a file and nothing else: no text, dimensions or frames (SendCutSend, Xometry, lasercut.parts,
 // CutPro). So what a person has to know stands in the file name, the list and the instructions.
 import { strToU8, zipSync } from "fflate";
+import { type FixingSettings, type Hold, fixings, rivetHole } from "../kernel/fixings";
 import { flatPattern } from "../kernel/flatPattern";
 import { type Panel, type PanelLayout, type PanelPicture, isImperial, samePanel } from "../kernel/panels";
 import { sheetOrder } from "../kernel/panelOrder";
@@ -23,6 +24,8 @@ export interface CutOptions {
   unit: "in" | "mm";
   /** mm: the hole drilled in the inside corners of folded panels. Flat ones get inside corners as round as this hole. */
   hole?: number;
+  /** The fastening layout in the drawing, for the rivet holes of boards. "changed": it was altered by hand, so it can't be read. Null or missing: there is none. */
+  fixing?: FixingSettings | "changed" | null;
 }
 /** A point of a closed outline. `bulge`: the edge that starts here is an arc, as DXF has it. */
 export interface CutPoint extends Vec2 {
@@ -37,6 +40,9 @@ export interface CutPart {
   slits: [Vec2, Vec2][];
   grooves: [Vec2, Vec2][];
   drill: { c: Vec2; r: number }[];
+  /** Rivet holes of boards. */
+  fixed: { c: Vec2; r: number }[];
+  slide: { c: Vec2; r: number }[];
   clash?: true;
 }
 
@@ -45,6 +51,8 @@ export const LAYERS = [
   { name: "SLIT", color: 6, what: "Cut through along the line, from the drilled hole to the edge." },
   { name: "VGROOVE", color: 5, what: "Middle of the fold grooves. Cut them in the back; do not cut through the finished face." },
   { name: "DRILL", color: 3, what: "Holes in the inside corners. Drill them first." },
+  { name: "RIVET_FIXED", color: 4, what: "Hole for the one rivet that keeps the board in place. Drill through, at the size drawn." },
+  { name: "RIVET_SLIDE", color: 30, what: "Holes for the other rivets. They are wider, so that the board can move. Drill through, at the size drawn." },
 ] as const;
 
 /** FunderMax asks for a radius of at least 5 mm in inside corners; 1/4" is the next inch size. The hole in folded panels is our own start: no maker gives one. */
@@ -66,13 +74,17 @@ function rounded(ring: Vec2[], r: number): CutPoint[] {
   });
 }
 
-export function cutPart(p: PanelLayout, q: Panel, o: CutOptions): CutPart {
+/** `rivets`: where the board is held, on the drawing of the wall or soffit, with the radius of each hole. */
+export function cutPart(p: PanelLayout, q: Panel, o: CutOptions, rivets: { at: Vec2; fixed?: true; r: number }[] = []): CutPart {
   const f = flatPattern(p, q);
   const { x0, y0, x1, y1 } = f.box;
   const back = (o.side ?? defaultSide(p)) === "back";
   const r = (o.hole ?? defaultHole(p, o.unit)) / 2;
   const at = (v: Vec2): Vec2 => ({ x: back ? x1 - v.x : v.x - x0, y: v.y - y0 });
   const line = (a: Vec2, b: Vec2): [Vec2, Vec2] => [at(a), at(b)];
+  // A soffit is drawn as a mirror on the floor shows it; the flat pattern is already turned over.
+  const held = rivets.map(({ at: v, fixed, r }) => ({ c: at({ x: p.face ? q.x + q.width - v.x : v.x - q.x, y: v.y - q.y }), r, fixed }));
+  const holes = (fixed: boolean) => held.filter((h) => !!h.fixed === fixed).map(({ c, r }) => ({ c, r }));
   // Turned over, an outline runs the other way round.
   const rings = [f.outer, ...f.holes].map((ring) => (back ? ring.map(at).reverse() : ring.map(at)));
   return {
@@ -82,6 +94,8 @@ export function cutPart(p: PanelLayout, q: Panel, o: CutOptions): CutPart {
     slits: f.slits.map(([a, b]) => line(a, b)),
     grooves: f.folds.map(({ a, b }) => line(a, b)),
     drill: p.returns ? f.reliefs.map((c) => ({ c: at(c), r })) : [],
+    fixed: holes(true),
+    slide: holes(false),
     ...(f.clash ? { clash: true as const } : {}),
   };
 }
@@ -95,14 +109,14 @@ export function cutDxf(part: CutPart, unit: "in" | "mm"): string {
   };
   const out: string[] = [];
   const g = (...items: (string | number)[]) => out.push(...items.map(String));
-  const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill][i].length);
+  const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide][i].length);
   g(0, "SECTION", 2, "HEADER", 9, "$ACADVER", 1, "AC1015", 9, "$DWGCODEPAGE", 3, "ANSI_1252", 9, "$INSUNITS", 70, unit === "in" ? 1 : 4, 9, "$LUNITS", 70, 2, 9, "$MEASUREMENT", 70, unit === "in" ? 0 : 1, 0, "ENDSEC");
   g(0, "SECTION", 2, "TABLES", 0, "LTYPE", 2, "CONTINUOUS", 70, 0, 3, "Solid line", 72, 65, 73, 0, 40, "0.0");
   for (const l of [{ name: "0", color: 7 }, ...used]) g(0, "LAYER", 2, l.name, 70, 0, 62, l.color, 6, "CONTINUOUS");
   g(0, "ENDSEC", 0, "SECTION", 2, "ENTITIES");
   const line = (layer: string, [a, b]: [Vec2, Vec2]) => g(0, "LINE", 8, layer, 10, n(a.x), 20, n(a.y), 30, "0.0", 11, n(b.x), 21, n(b.y), 31, "0.0");
   // In the order the shop works: the piece comes loose last.
-  for (const { c, r } of part.drill) g(0, "CIRCLE", 8, "DRILL", 10, n(c.x), 20, n(c.y), 30, "0.0", 40, n(r));
+  for (const [layer, list] of [["DRILL", part.drill], ["RIVET_FIXED", part.fixed], ["RIVET_SLIDE", part.slide]] as const) for (const { c, r } of list) g(0, "CIRCLE", 8, layer, 10, n(c.x), 20, n(c.y), 30, "0.0", 40, n(r));
   for (const l of part.grooves) line("VGROOVE", l);
   for (const l of part.slits) line("SLIT", l);
   for (const ring of [...part.cut.slice(1), part.cut[0]]) {
@@ -133,6 +147,10 @@ export interface CutSet {
   left: string[];
   /** Numbers of the panels that don't fit on a sheet. They do have a file. */
   tooLarge: string[];
+  /** Rivet holes in one of every file, all together. */
+  rivets: number;
+  /** What to know about the holes for fasteners, in a sentence or more. */
+  fasteners: string;
 }
 
 export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSystem, options: Partial<CutOptions> = {}): CutSet {
@@ -142,6 +160,11 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
   const size = (mm: number) => +(o.unit === "in" ? mm / MM_PER.in : mm).toFixed(o.unit === "in" ? 4 : 2);
   // Every number gets its own file. Panels that share a number are one part, cut several times.
   const parts = p.numbers === "same" ? pic.types.map((t) => ({ q: t.panel, mark: t.mark, count: t.count })) : pic.panels.map((q) => ({ q, mark: q.mark, count: 1 }));
+  const boards = p.system === "phenolic";
+  const plan = boards && o.fixing && o.fixing !== "changed" ? fixings(p, o.fixing, units) : null;
+  // The same panels in the same order as in the picture.
+  const holds = new Map<Panel, Hold[]>(plan?.panels.map((h, i) => [pic.panels[i], h.holds]));
+  let rivets = 0;
   const zip: Record<string, Uint8Array> = {};
   const taken = new Set<string>();
   const files: CutFile[] = [];
@@ -153,7 +176,7 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
   let slits = false;
   let round = false;
   for (const { q, mark, count } of parts) {
-    const part = cutPart(p, q, { ...o, side, hole });
+    const part = cutPart(p, q, { ...o, side, hole }, holds.get(q)?.map((h) => ({ at: h.at, fixed: h.fixed, r: rivetHole(q, !!h.fixed, units) / 2 })));
     if (part.clash) {
       left.push(mark);
       continue;
@@ -167,18 +190,24 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
     files.push({ name, panel: mark, count, width: part.width, height: part.height });
     const like = firsts.find((f) => samePanel(f.q, q));
     if (!like) firsts.push({ q, mark });
+    rivets += part.fixed.length + part.slide.length;
     grooves ||= part.grooves.length > 0;
     slits ||= part.slits.length > 0;
     holes ||= part.drill.length > 0;
     round ||= part.cut.some((r) => r.some((v) => v.bulge));
-    rows.push([name, mark, count, size(part.width), size(part.height), size(q.width), size(q.height), part.cut.length - 1, like?.mark ?? null, ...(p.direction ? [p.direction === "up" ? "Up and down (Y)" : "Left to right (X)"] : []), ...(p.finish ? [p.finish] : [])]);
+    rows.push([name, mark, count, size(part.width), size(part.height), size(q.width), size(q.height), part.cut.length - 1, like?.mark ?? null, ...(plan ? [part.fixed.length, part.slide.length] : []), ...(p.direction ? [p.direction === "up" ? "Up and down (Y)" : "Left to right (X)"] : []), ...(p.finish ? [p.finish] : [])]);
   }
   const tooLarge = sheetOrder(p, pic)?.tooLarge ?? [];
+  const fasteners = !boards
+    ? "Holes for clips, corner angles and other fasteners are not in the files."
+    : plan
+      ? `The rivet holes come from the fastening layout, which is a proposal. Do not drill until the project engineer has approved it.${plan.warnings.length ? ` ${plan.warnings.join(" ")}` : ""}`
+      : `The files have NO RIVET HOLES, because ${o.fixing === "changed" ? "the fastening layout in the drawing was changed by hand" : "the drawing has no fastening layout"}. The boards still have to be drilled.`;
   if (files.length) {
-    const heads = ["File", "Panel", "Quantity", `Blank width (${o.unit})`, `Blank height (${o.unit})`, `Face width (${o.unit})`, `Face height (${o.unit})`, "Windows cut out", "Same shape as panel", ...(p.direction ? ["Finish runs"] : []), ...(p.finish ? ["Finish"] : [])];
+    const heads = ["File", "Panel", "Quantity", `Blank width (${o.unit})`, `Blank height (${o.unit})`, `Face width (${o.unit})`, `Face height (${o.unit})`, "Windows cut out", "Same shape as panel", ...(plan ? ["Fixed rivet holes", "Sliding rivet holes"] : []), ...(p.direction ? ["Finish runs"] : []), ...(p.finish ? ["Finish"] : [])];
     const total: Cell[] = heads.map((_, i) => (i === 0 ? `Total: ${files.length} files` : i === 2 ? { sum: [2, rows.length + 1], value: files.reduce((s, f) => s + f.count, 0) } : null));
     zip["Cutting list.xlsx"] = writeXlsx([{ name: "Cutting list", rows: [heads, ...rows, total], widths: heads.map((h, i) => (i === 0 || h === "Finish" ? 24 : 16)), total: true }]);
-    const on: Record<string, boolean> = { CUT: true, SLIT: slits, VGROOVE: grooves, DRILL: holes };
+    const on: Record<string, boolean> = { CUT: true, SLIT: slits, VGROOVE: grooves, DRILL: holes, RIVET_FIXED: rivets > 0, RIVET_SLIDE: rivets > 0 };
     const text = [
       `CUTTING FILES${p.name ? `: ${p.name}` : ""}`,
       ...(p.verified ? [] : [`DO NOT CUT YET: the ${p.face ?? "wall"} has not been measured on site, so the sizes can still change.`]),
@@ -189,7 +218,8 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
         ? "The files show the BACK of the panel, as it lies on the router with its finished face down. They are already mirrored: do not mirror them again."
         : `The files show the FINISHED FACE of the panel.${grooves ? " The grooves go in the back, so mirror the files if the finished face lies down on the router." : " Mirror them if you cut with the finished face down."}`,
       ...(p.face ? ["The drawing shows this soffit as a reflected plan, so its panels look turned over there. The files are right as they are."] : []),
-      `Layers:\r\n${LAYERS.filter((l) => on[l.name]).map((l) => `  ${l.name.padEnd(8)} ${l.what}`).join("\r\n")}`,
+      `Layers:\r\n${LAYERS.filter((l) => on[l.name]).map((l) => `  ${l.name.padEnd(11)} ${l.what}`).join("\r\n")}`,
+      fasteners,
       ...(grooves ? [`Shape and depth of the grooves: as the maker of the sheet asks. Fold all edges back 90 degrees. The sizes have ${size(p.fold ?? 0)} ${o.unit} taken off for each fold. Make a test bend with your own tools before you cut the rest, and tell us if yours differs.`] : []),
       ...(holes ? [`The holes are drawn ${size(hole)} ${o.unit} wide. Use the size you normally drill.`] : []),
       ...(round ? [`Inside corners have a radius of ${size(hole / 2)} ${o.unit}, or less where an edge is too short for it. Do not cut them sharp: they crack.`] : []),
@@ -197,5 +227,5 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
     ];
     zip["READ ME FIRST.txt"] = strToU8(`${text.join("\r\n\r\n")}\r\n`);
   }
-  return { zip: zipSync(zip), files, side, hole, left, tooLarge };
+  return { zip: zipSync(zip), files, side, hole, left, tooLarge, rivets, fasteners };
 }
