@@ -7,6 +7,7 @@ import { sheetOrder } from "../../kernel/panelOrder";
 import type { PolylineEntity } from "../../kernel/types";
 import { CHANGED, type FoundPanels, OFF_SHEET, newPanels, panelTables, panelsOf, placePanels, redrawPanels, wallFromShapes } from "../../state/panels";
 import { toBase64 } from "../../io/base64";
+import { SIDES, type Side, cuttingFiles } from "../../io/cutFiles";
 import { writeXlsx } from "../../io/xlsx";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { type SessionLike, newId } from "../session";
@@ -176,5 +177,37 @@ register({
     const sheets = panelWorkbook(v.layout, layoutPanels(v.layout, s.doc.units), s.doc.units);
     const data = writeXlsx(sheets);
     return { format: "xlsx", sheets: sheets.map((x) => x.name), bytes: data.length, base64: toBase64(data) };
+  },
+});
+
+register({
+  name: "panels.cut",
+  summary:
+    "Files for the shop that cuts the panels, as one .zip: a full-size DXF of every panel, unfolded, with a cutting list (Excel) and instructions. Each kind of work has its own layer: CUT, SLIT, VGROOVE (middle of the fold grooves) and DRILL. Folded panels are shown from the back, already mirrored, because the grooves are cut from there. " +
+    "Panels that share a number are one file. Returns base64 in `base64`; on the command line use --out panels.zip.",
+  mutates: false,
+  args: {
+    type: "object",
+    properties: {
+      id: ID,
+      side: { enum: [...SIDES], description: "Which side the files show. Default: back for panels with folded edges, face for flat ones." },
+      units: { enum: ["in", "mm"], description: "Units of the files. Default: inches in a drawing in feet or inches, else mm." },
+      hole: L("Width of the hole drilled in inside corners of folded panels; flat panels get inside corners as round as this hole. Default 1/4\" or 6 mm for folded, 1/2\" or 10 mm for flat panels."),
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const v = panelsArg(s, a.id);
+    const hole = a.hole === undefined ? undefined : lengthArg(a.hole, s.doc.units, "hole");
+    if (hole !== undefined && !(hole > 0 && hole <= 50)) throw new CommandError("bad_args", '"hole" must be greater than zero and at most 50 mm.');
+    const r = cuttingFiles(v.layout, layoutPanels(v.layout, s.doc.units), s.doc.units, { ...(a.side ? { side: a.side as Side } : {}), ...(a.units ? { unit: a.units as "in" | "mm" } : {}), ...(hole ? { hole } : {}) });
+    const warnings = [
+      ...(r.left.length ? [`Left out, because their folded edges run into each other: ${r.left.join(", ")}. Make the edges shallower or move a joint.`] : []),
+      ...(r.tooLarge.length ? [`Larger than the sheet: ${r.tooLarge.join(", ")}.`] : []),
+      ...(v.layout.verified ? [] : ["The wall is not marked as measured on site, so the instructions say not to cut yet."]),
+    ];
+    if (!r.files.length) throw new CommandError("bad_args", `There is nothing to cut. ${warnings[0]}`);
+    return { format: "zip", side: r.side, files: r.files.map((f) => ({ ...f, width: +f.width.toFixed(2), height: +f.height.toFixed(2) })), ...(warnings.length ? { warnings } : {}), bytes: r.zip.length, base64: toBase64(r.zip) };
   },
 });

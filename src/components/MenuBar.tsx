@@ -9,7 +9,7 @@ import { Dialog, type DialogField } from "./Dialog";
 import { PlotDialog } from "./PlotDialog";
 import { FIND_PICTURES, findPictures } from "../state/pictureLoad";
 import { drawFlatPatterns, drawPanelView } from "../state/flatCommands";
-import { exportDxfFile, exportPanelList, exportPngFile, importDxfIntoDrawing, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
+import { exportCuttingFiles, exportDxfFile, exportPanelList, exportPngFile, importDxfIntoDrawing, newDrawing, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
 import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
 import { explodeSelection, makeSymbol } from "../state/symbols";
@@ -198,6 +198,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         { label: FIND_PICTURES, run: () => void findPictures() },
         { label: "Export DXF…", shortcut: sc("file.dxf"), run: () => void exportDxfFile() },
         { label: "Export Panel List (Excel)…", run: () => void exportPanelList() },
+        { label: "Export Cutting Files (DXF)…", run: () => void exportCuttingFiles() },
         { label: "Export PNG…", shortcut: sc("file.png"), run: () => void exportPngFile() },
         { label: "Plot (PDF / SVG)…", shortcut: sc("file.plot"), run: () => setPlotOpen(true) },
       ],
