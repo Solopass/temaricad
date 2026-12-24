@@ -81,7 +81,8 @@ function place(s: SessionLike, a: Record<string, unknown>, kind: PanelView["kind
 const toldSections = (s: SessionLike, set: PanelView) => ({ sections: (set.of.cuts ?? []).map((c) => ({ name: c.name, x: c.x, details: wallSection(set.of, set.section!, c.x, s.doc.units).marks.map((m) => m.letter) })) });
 const toldFixings = (s: SessionLike, set: PanelView) => {
   const f = fixings(set.of, set.fixing!, s.doc.units);
-  return { fasteners: f.holds, length: Math.round(f.length), panels: f.panels.map((q) => ({ number: q.panel.mark, fasteners: q.holds.length })), ...(f.warnings.length ? { warnings: f.warnings } : {}) };
+  const kind = set.of.system === "phenolic" ? "rivets" : "clips";
+  return { fasteners: f.holds, kind, length: Math.round(f.length), panels: f.panels.map((q) => ({ number: q.panel.mark, fasteners: q.holds.length })), ...(f.warnings.length ? { warnings: f.warnings } : {}) };
 };
 
 register({
@@ -135,7 +136,14 @@ for (const [kind, fields, words] of [["sections", SECTION, "Change sections made
     args: { type: "object", properties: { id: { type: "string", description: "The group id, or the id of any shape in it." }, ...fields, ...(kind === "sections" ? { columns: { type: "integer", minimum: 1, maximum: 12 } } : {}) }, required: ["id"], additionalProperties: false },
     run(s, a) {
       const v = viewArg(s, a.id, kind);
-      if (Object.keys(a).length < 2) throw new CommandError("bad_args", "Give something to change.");
+      if (Object.keys(a).length < 2) {
+        return {
+          group: v.carrier.groups!.at(-1),
+          ...(kind === "sections"
+            ? { ...v.set.section, ...(v.set.columns ? { columns: v.set.columns } : {}), ...toldSections(s, v.set) }
+            : { ...v.set.fixing, ...toldFixings(s, v.set) }),
+        };
+      }
       const set = { ...settings(s, a, v.set), ...(a.columns ? { columns: a.columns as number } : {}) };
       editableEntities(s, v.members.map((e) => e.id));
       const { shapes, layouts } = reading("settings", () => viewAgain(s.doc, v, set, newId));

@@ -236,7 +236,7 @@ function leaderScene(doc: Doc, p: PanelLayout, pic: PanelPicture, k: number, sha
 /** The shapes of a layout. `T` takes the lower left corner of the wall to its place. Panels in `inside` keep their number however small it gets. */
 export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, look: PanelLook, inside: ReadonlySet<Panel> = new Set()): Entity[] {
   const { k } = look;
-  const base = () => ({ id: look.newId(), layerId: look.layerId, groups: look.groups, ...(look.tags?.length ? { tags: look.tags } : {}) });
+  const base = () => ({ id: "", layerId: look.layerId, groups: look.groups, ...(look.tags?.length ? { tags: look.tags } : {}) });
   const box = (x: number, y: number, w: number, h: number): Vec2[] => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
   const fill: StyleRef = p.material ? { fill: p.material, ...(p.direction === "up" ? { fillAngle: 90 } : {}), ...(p.color ? { fillColor: p.color } : {}) } : p.color ? { fill: "solid", fillColor: p.color } : {};
   const out: Entity[] = [{ ...base(), kind: "polyline", closed: true, points: cornersOf(p), style: { penWeight: 0.35 } }];
@@ -478,7 +478,7 @@ export function panelShapes(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Tran
       out.push({ ...base(), kind: "text", text: thin[i].mark, height: h, align: s!.side > 0 ? "left" : "right", rotation: 0, position: { x: s!.at.x, y: s!.at.y - 0.36 * h * k }, style: { bold: true } });
     });
   }
-  const placed = out.map((e) => transformEntity(e, T));
+  const placed = out.map((e) => ({ ...transformEntity(e, T), id: e.id || look.newId() }));
   placed[0] = { ...(placed[0] as PolylineEntity), panels: { ...p, shapes: placed.length } };
   return placed;
 }

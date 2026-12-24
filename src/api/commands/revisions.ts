@@ -70,7 +70,7 @@ register({
   },
   run(s, a) {
     const no = known(s, a.no);
-    if (Object.keys(a).length < 2) throw new CommandError("bad_args", "Give something to change.");
+    if (Object.keys(a).length < 2) return { ...revisionRows(s.doc).find((r) => r.no === no), no, ...told(s, no) };
     if (a.show !== undefined && !marksOf(s.doc).some((m) => m.no === no)) throw new CommandError("bad_args", `Revision ${no} has no marks to show.`, { argument: "show" });
     const change = { to: textOf(a.to), date: textOf(a.date), text: textOf(a.text), show: a.show as RevisionShow | undefined };
     s.commit(reading("no", () => changeRevision(s.doc, no, change, newId)));

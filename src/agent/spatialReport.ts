@@ -48,12 +48,19 @@ const wordsAt = (corners: Vec2[]) => {
 type Words = ReturnType<typeof wordsAt>;
 const wordsHit = (a: Words, b: Words) => overlaps(a.box, b.box) && wordsOverlap(a.corners, b.corners);
 
+const modelCtx = (doc: CadDocument, ctx?: PrimContext): PrimContext => {
+  if (ctx?.layerScale) return ctx;
+  const scales = new Map(doc.layers.map((l) => [l.id, l.scale]));
+  return { ...ctx, layerScale: (id) => scales.get(id) ?? 1 };
+};
+
 /** Pairs of visible texts whose words overlap, by the measure of `check` (excluding buffered copies). The arrow of a callout may cross other words. `told`: pairs that a warning already names. */
 export function textOverlaps(doc: CadDocument, ctx?: PrimContext, told?: Set<string>): string[] {
   const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
+  const effCtx = modelCtx(doc, ctx);
   const texts = doc.entities.flatMap((e) => {
     if (e.kind !== "text" || e.bufferOf || hidden.has(e.layerId) || !e.text.trim()) return [];
-    return [{ e, b: wordsAt(textCorners(e, ctx)) }];
+    return [{ e, b: wordsAt(textCorners(e, effCtx)) }];
   });
   const out: string[] = [];
   for (let i = 0; i < texts.length && out.length < MAX_COLLISIONS; i++) {
@@ -232,8 +239,7 @@ export function sheetOverlaps(doc: CadDocument, layout: Layout, ctx?: PrimContex
 /** Visible dimension text boxes overlapping a visible text entity or another dimension's text box. `told`: pairs that a warning already names. */
 export function dimensionOverlaps(doc: CadDocument, ctx?: PrimContext, told?: Set<string>): string[] {
   const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen).map((l) => l.id));
-  const scales = new Map(doc.layers.map((l) => [l.id, l.scale]));
-  const effCtx: PrimContext = ctx?.layerScale ? ctx : { ...ctx, layerScale: (id) => scales.get(id) ?? 1 };
+  const effCtx = modelCtx(doc, ctx);
   const style = dimStyleOf(doc);
   const dims: { e: DimensionEntity; text: string; b: Words }[] = [];
   const texts: { e: TextEntity; b: Words }[] = [];

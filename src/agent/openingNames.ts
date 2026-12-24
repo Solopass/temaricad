@@ -24,7 +24,7 @@ function namedOpenings(doc: CadDocument): Named[] {
   const hidden = hiddenLayers(doc);
   const carriers = doc.entities.flatMap((e) => (e.kind === "polyline" && e.panels && !e.bufferOf && !hidden.has(e.layerId) ? [{ e, name: e.tags?.[0] ?? e.id, openings: e.panels.openings ?? [] }] : []));
   return carriers.flatMap(({ e, name, openings }) => {
-    const wall = carriers.filter((c) => c.name === name).length > 1 ? e.id : name;
+    const wall = carriers.filter((c) => same(c.name, name)).length > 1 ? e.id : name;
     return openings.flatMap((o) => (o.name ? [{ wall, carrier: e, o }] : []));
   });
 }
@@ -44,7 +44,7 @@ function meant(doc: CadDocument, ref: string): Id[] | Named {
   if (doc.entities.some((e) => e.id === ref || e.groups?.includes(ref))) return [ref];
   const all = namedOpenings(doc);
   const objects = idsFor(ref).filter((id) => id !== ref);
-  const byWall = (n: Named) => same(full(n), ref) || (ref.endsWith(`/${n.o.name}`) && idsFor(ref.slice(0, -n.o.name!.length - 1)).includes(n.carrier.id));
+  const byWall = (n: Named) => same(full(n), ref) || (same(ref.slice(-n.o.name!.length - 1), `/${n.o.name}`) && idsFor(ref.slice(0, -n.o.name!.length - 1)).includes(n.carrier.id));
   const exact = all.filter((n) => n.o.name === ref);
   const hits = exact.length ? exact : all.filter((n) => same(n.o.name!, ref) || byWall(n));
   if (!hits.length) {
