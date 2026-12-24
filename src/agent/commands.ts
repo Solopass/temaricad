@@ -5,6 +5,8 @@ import { tableOf } from "../state/tables";
 import { detailsOf } from "../state/panelDetails";
 import { VIEW_CHANGED, viewOfPanels } from "../state/panelViews";
 import { panelsOf } from "../state/panels";
+import { fixings } from "../kernel/fixings";
+import { wallSection } from "../kernel/wallSection";
 import { execute } from "../api/commands";
 import { NEVER_SAVED, UNDO_LIMIT, type SessionLike } from "../api/session";
 import { snapshotStore, storeSession } from "../state/storeSession";
@@ -473,17 +475,20 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       at: [number, number];
       sheet?: string;
       fasteners: number;
+      kind: "clips" | "rivets";
       length: number;
       panels: { number: string; fasteners: number }[];
       warnings?: string[];
     };
+    const word = r.kind;
     return {
       name,
       at: { x: round(r.at[0]), y: round(r.at[1]) },
       ...(r.sheet ? { sheet: r.sheet } : {}),
-      fasteners: r.fasteners,
+      [word]: r.fasteners,
       length: r.length,
-      panels: r.panels,
+      lengthUnit: "mm",
+      panels: r.panels.map((p) => ({ number: p.number, [word]: p.fasteners })),
       ...(r.warnings ? { warnings: r.warnings } : {}),
     };
   },
@@ -509,15 +514,21 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const { doc } = store();
     const hits = new Set(idsFor(a.name));
     let sawChanged = false;
-    const hit = doc.entities.find((e) => {
-      if (!hits.has(e.id)) return false;
+    let found: Exclude<ReturnType<typeof viewOfPanels>, null | "changed"> | null = null;
+    for (const e of doc.entities) {
+      if (!hits.has(e.id)) continue;
       const v = viewOfPanels(doc, e);
-      if (v === "changed") { sawChanged = true; return false; }
-      return !!v && v.set.kind === "sections";
-    });
-    if (!hit) return fail(sawChanged ? VIEW_CHANGED : `There are no panel sections called '${a.name}'.`);
+      if (v === "changed") { sawChanged = true; continue; }
+      if (v && v.set.kind === "sections") { found = v; break; }
+    }
+    if (!found) return fail(sawChanged ? VIEW_CHANGED : `There are no panel sections called '${a.name}'.`);
     const { name, ...change } = a;
-    const r = oneStep("panel sections", (run) => run("sections.edit", { id: hit.id, ...change })) as { sections: { name: string; x: number; details: string[] }[] };
+    if (!Object.keys(change).length) {
+      const { section, columns, of } = found.set;
+      const sections = (of.cuts ?? []).map((c) => ({ name: c.name, x: c.x, details: wallSection(of, section!, c.x, doc.units).marks.map((m) => m.letter) }));
+      return { name, ...section, ...(columns ? { columns } : {}), sections };
+    }
+    const r = oneStep("panel sections", (run) => run("sections.edit", { id: found.carrier.id, ...change })) as { sections: { name: string; x: number; details: string[] }[] };
     return { name, sections: r.sections };
   },
 
@@ -527,21 +538,44 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const { doc } = store();
     const hits = new Set(idsFor(a.name));
     let sawChanged = false;
-    const hit = doc.entities.find((e) => {
-      if (!hits.has(e.id)) return false;
+    let found: Exclude<ReturnType<typeof viewOfPanels>, null | "changed"> | null = null;
+    for (const e of doc.entities) {
+      if (!hits.has(e.id)) continue;
       const v = viewOfPanels(doc, e);
-      if (v === "changed") { sawChanged = true; return false; }
-      return !!v && v.set.kind === "fixings";
-    });
-    if (!hit) return fail(sawChanged ? VIEW_CHANGED : `There is no fastening layout called '${a.name}'.`);
+      if (v === "changed") { sawChanged = true; continue; }
+      if (v && v.set.kind === "fixings") { found = v; break; }
+    }
+    if (!found) return fail(sawChanged ? VIEW_CHANGED : `There is no fastening layout called '${a.name}'.`);
     const { name, ...change } = a;
-    const r = oneStep("fastening layout", (run) => run("fixings.edit", { id: hit.id, ...change })) as {
+    if (!Object.keys(change).length) {
+      const f = fixings(found.set.of, found.set.fixing!, doc.units);
+      const word = found.set.of.system === "phenolic" ? "rivets" : "clips";
+      return {
+        name,
+        ...found.set.fixing,
+        [word]: f.holds,
+        length: Math.round(f.length),
+        lengthUnit: "mm",
+        panels: f.panels.map((q) => ({ number: q.panel.mark, [word]: q.holds.length })),
+        ...(f.warnings.length ? { warnings: f.warnings } : {}),
+      };
+    }
+    const r = oneStep("fastening layout", (run) => run("fixings.edit", { id: found.carrier.id, ...change })) as {
       fasteners: number;
+      kind: "clips" | "rivets";
       length: number;
       panels: { number: string; fasteners: number }[];
       warnings?: string[];
     };
-    return { name, fasteners: r.fasteners, length: r.length, panels: r.panels, ...(r.warnings ? { warnings: r.warnings } : {}) };
+    const word = r.kind;
+    return {
+      name,
+      [word]: r.fasteners,
+      length: r.length,
+      lengthUnit: "mm",
+      panels: r.panels.map((p) => ({ number: p.number, [word]: p.fasteners })),
+      ...(r.warnings ? { warnings: r.warnings } : {}),
+    };
   },
 
   list_revisions(a) {
@@ -762,7 +796,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
         if (!center && Math.hypot(v.cx - middle.x, v.cy - middle.y) > 0.01 * v.scale) set({ center: middle });
         // A guess that cuts the drawing off is put right too; a sheet for a part of it is not.
         const whole = center && onOneThing(v) ? null : uncut(v, box, !!center);
-        if (whole) was = { cut: true, moved: !!center };
+        if (whole) was = { cut: true, moved: !!center || (!("scale" in whole) && Math.hypot(v.cx - whole.center.x, v.cy - whole.center.y) > 0.01 * v.scale) };
         set(whole);
         set(fuller(v, box));
       }
@@ -794,7 +828,8 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       const resized = before && given.scale === undefined && given.center === undefined;
       // Another size of window: only one that showed the whole drawing goes on doing so.
       const better = resized ? refilled(before, v) : onOneThing(v) ? null : uncut(v, mainExtent(), true);
-      if (!better || (resized && better.scale === v.scale) || (!resized && "scale" in better && given.scale !== undefined)) return;
+      const sameCenter = !!better && Math.hypot(better.center.x - v.cx, better.center.y - v.cy) <= 0.01 * v.scale;
+      if (!better || (resized && better.scale === v.scale && sameCenter) || (!resized && "scale" in better && given.scale !== undefined)) return;
       run("viewport.set", { layout, viewport: id, ...better });
       const { scale } = layoutArg(store().doc, layout).viewports[0];
       note = `The sheet would have cut the drawing off or shown it small, so it now shows the middle of the drawing${scale === v.scale ? "" : ` at 1:${scale}`}.`;

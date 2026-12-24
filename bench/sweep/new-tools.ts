@@ -21,7 +21,9 @@ export const newTools: Record<string, () => Promise<void>> = {
       const n = await panelCount(panels);
       const made = await ok("draw_panel_fixings", { panels, name: "fix" }, "high");
       check(!made || made.panels.length === n, "draw_panel_fixings", { panels }, `lists ${made?.panels?.length} panels, the layout has ${n}`, "every panel");
-      check(!made || made.fasteners > 0, "draw_panel_fixings", { panels }, `${made?.fasteners} fasteners`, "more than none");
+      const count = made?.clips ?? made?.rivets;
+      const word = wall.startsWith("composite") ? "clips" : "rivets";
+      check(!made || count > 0, "draw_panel_fixings", { panels }, `${count} ${word}`, "more than none");
       for (const spacing of ["12 in", "4 ft", "1000 ft", 1, 0, -100]) {
         if (typeof spacing === "number" && spacing <= 0) await no("edit_panel_fixings", { name: "fix", spacing }, "a spacing must be above zero", "high");
         else await call("edit_panel_fixings", { name: "fix", spacing });
@@ -123,7 +125,7 @@ export const newTools: Record<string, () => Promise<void>> = {
     await no("add_revision", { text: "   " }, "only spaces", "low");
     await ok("edit_revision", { no: "2", to: "B" });
     await no("edit_revision", { no: "B", to: "1" }, "a number used twice", "high");
-    await no("edit_revision", { no: "1" }, "nothing to change");
+    await ok("edit_revision", { no: "1" }); // with only the number: what it is now
     await no("edit_revision", { no: "9", text: "x" }, "no such revision", "high");
     await no("edit_revision", { no: "1", remove: true, text: "x" }, "remove and change at once");
 

@@ -244,3 +244,76 @@ test("wrong places for a section are refused in words", () => {
   expect(() => run("draw.sections", { layout: "p", layer: "d", cuts: [{ x: "50'" }] })).toThrow("is not on the wall");
   expect(() => run("draw.sections", { layout: "p", layer: "d", cuts: [{ name: "A", x: "2'" }, { name: "A", x: "4'" }] })).toThrow("twice");
 });
+
+test("agent fixings name clips or rivets, and name-only edits return current settings", async () => {
+  const { runAgentTool } = await import("../src/agent/tools");
+  const { useDocumentStore } = await import("../src/state/useDocumentStore");
+  const host = { confirm: async () => true, zoomFit: () => {} };
+
+  for (const [system, word] of [["composite", "clips"], ["phenolic", "rivets"]] as const) {
+    useDocumentStore.getState().load(newDocument());
+    const call = async (name: string, args: Record<string, unknown> = {}) =>
+      (await runAgentTool(name, args, host)) as Record<string, unknown>;
+
+    await call("draw_panels", {
+      name: "north",
+      width: 6000,
+      height: 3000,
+      panelWidth: 1200,
+      panelHeight: 1500,
+      system,
+      openings: [{ x: 1200, y: 900, width: 1200, height: 1200, name: "W1", kind: "window" }],
+    });
+
+    const drawn = await call("draw_panel_fixings", { panels: "north", name: "fix" });
+    expect(drawn.fasteners).toBeUndefined();
+    expect(typeof drawn[word]).toBe("number");
+    expect((drawn[word] as number)).toBeGreaterThan(0);
+    expect(drawn.lengthUnit).toBe("mm");
+    const drawnPanels = drawn.panels as Record<string, unknown>[];
+    expect(drawnPanels.length).toBeGreaterThan(0);
+    expect(drawnPanels[0].fasteners).toBeUndefined();
+    expect(typeof drawnPanels[0][word]).toBe("number");
+
+    const infoFix = await call("edit_panel_fixings", { name: "fix" });
+    expect(infoFix.fasteners).toBeUndefined();
+    expect(infoFix[word]).toBe(drawn[word]);
+    expect(typeof infoFix.spacing).toBe("number");
+    expect(infoFix.lengthUnit).toBe("mm");
+
+    const editedFix = await call("edit_panel_fixings", { name: "fix", spacing: 450 });
+    expect(editedFix.fasteners).toBeUndefined();
+    expect(typeof editedFix[word]).toBe("number");
+    expect(editedFix.lengthUnit).toBe("mm");
+    expect((editedFix.panels as Record<string, unknown>[])[0].fasteners).toBeUndefined();
+
+    await call("draw_panel_sections", { panels: "north", name: "sec" });
+    const infoSec = await call("edit_panel_sections", { name: "sec" });
+    expect(infoSec.name).toBe("sec");
+    expect(typeof infoSec.scale).toBe("number");
+    expect(typeof infoSec.spacing).toBe("number");
+    expect(Array.isArray(infoSec.sections)).toBe(true);
+  }
+});
+
+test("sections.edit and fixings.edit with only id return current settings without changing undo", () => {
+  for (const [system, kind] of [["composite", "clips"], ["phenolic", "rivets"]] as const) {
+    const { s, run } = open(system);
+    run("draw.sections", { layout: "p", group: "x", layer: "d" });
+    run("draw.fixings", { layout: "p", group: "f", layer: "d" });
+    const depth = s.state.undoStack.length;
+
+    const sec = run("sections.edit", { id: "x" });
+    expect(sec.group).toBe("x");
+    expect(typeof sec.scale).toBe("number");
+    expect(typeof sec.spacing).toBe("number");
+    expect(Array.isArray(sec.sections)).toBe(true);
+
+    const fix = run("fixings.edit", { id: "f" });
+    expect(fix.group).toBe("f");
+    expect(fix.kind).toBe(kind);
+    expect(typeof fix.fasteners).toBe("number");
+    expect(typeof fix.spacing).toBe("number");
+    expect(s.state.undoStack).toHaveLength(depth);
+  }
+});

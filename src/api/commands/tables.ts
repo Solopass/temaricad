@@ -109,7 +109,7 @@ register({
     if (lists && rest.rows !== undefined) throw new CommandError("bad_args", '"rows" replaces all rows: don\'t give set, add or remove with it.', { argument: "rows" });
     editableEntities(s, t.members.map((e) => e.id));
     const old = t.spec.rows;
-    const row = (n: unknown, arg: string) => (old[n as number] ? (n as number) : (() => { throw new CommandError("not_found", `${arg}: no row ${String(n)}. It has rows 0 to ${old.length - 1}.`, { argument: arg }); })());
+    const row = (n: unknown, arg: string) => (typeof n === "number" && Number.isInteger(n) && old[n] ? n : (() => { throw new CommandError("not_found", `${arg}: no row ${String(n)}. It has rows 0 to ${old.length - 1}.`, { argument: arg }); })());
     // Checked before the row is filled up to there.
     const column = (n: number, arg: string) => (Number.isInteger(n) && n >= 0 && n < MAX_COLUMNS ? n : (() => { throw new CommandError("bad_args", `${arg}: no column ${n}. Columns count from 0, and a table has at most ${MAX_COLUMNS}.`, { argument: arg }); })());
     const kept: (unknown[] | null)[] = old.map((r) => [...r]);

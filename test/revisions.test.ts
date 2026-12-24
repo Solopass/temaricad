@@ -175,3 +175,13 @@ test("what can't be marked says why", () => {
   run("layer.set", { layer: "Revisions", locked: true });
   expect(() => run("draw.revision", { at: [0, 0] })).toThrow("locked");
 });
+
+test("revisions.edit with only no returns the current row without changing undo", () => {
+  const { s, run } = set();
+  run("revisions.add", { text: "Wall moved", no: "A" });
+  run("draw.revision", { around: ["wall"] });
+  const depth = s.state.undoStack.length;
+  const info = run("revisions.edit", { no: "A" });
+  expect(info).toMatchObject({ no: "A", text: "Wall moved", show: "cloud", marks: 1 });
+  expect(s.state.undoStack).toHaveLength(depth);
+});

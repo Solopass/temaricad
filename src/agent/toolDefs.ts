@@ -478,7 +478,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "edit_panel_sections",
-    description: "Change wall sections made by draw_panel_sections. They are drawn again in place. Give only what changes. Where the wall is cut belongs to the layout: change cuts with edit_panels.",
+    description: "Change wall sections made by draw_panel_sections. They are drawn again in place. Give only what changes; with only the name, returns the current settings. Where the wall is cut belongs to the layout: change cuts with edit_panels.",
     inputSchema: obj(
       {
         name: nameArg,
@@ -498,7 +498,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "edit_panel_fixings",
-    description: "Change a fastening layout made by draw_panel_fixings. It is drawn again in place.",
+    description: "Change a fastening layout made by draw_panel_fixings. It is drawn again in place. With only the name, returns the current settings.",
     inputSchema: obj(
       {
         name: nameArg,
