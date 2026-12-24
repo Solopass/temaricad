@@ -25,6 +25,7 @@ import { describeSelection } from "../state/inspect";
 import { openPicture } from "../state/picture";
 import { openPanelDetails } from "../state/panelDetails";
 import { openPanels } from "../state/panels";
+import { openRevisions } from "../state/revisions";
 import { openTable } from "../state/tables";
 import { openSolidView, openWallView, selectedView } from "../state/solidViewEdit";
 import { SheetDialog } from "./SheetDialog";
@@ -408,6 +409,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
       items: [
         { label: "Rulers & Drawing Size…", shortcut: sc("layout.sheet"), run: () => setSheetOpen(true) },
         { label: "Title Block…", shortcut: sc("layout.title"), run: () => setTitleOpen(true) },
+        { label: "Revisions…", run: openRevisions },
         { label: "Dimension Settings…", run: () => setDimStyleOpen(true) },
         { label: "New Layout", run: () => useLayoutStore.getState().setActive(addLayout().id) },
         { label: "Insert Sheet Index", disabled: !ds.doc.layouts?.length, run: insertSheetIndex },
