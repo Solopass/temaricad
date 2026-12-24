@@ -8,7 +8,7 @@ import { LINE_HEIGHT, textLines, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, Layout, PolylineEntity, StyleRef, TextEntity, UnitSystem } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
-import { fitOnSheet, larger, sheetOps, sheetWords, takenBy } from "./fitSheet";
+import { fitOnSheet, larger, sheetOps, sheetWords, measuring, onSheet, over, takenBy } from "./fitSheet";
 import type { Op, Patch } from "./ops";
 import { canSelect } from "./selection";
 import { normalizeSheet, paperMm, sheetBounds } from "./sheetModel";
@@ -263,23 +263,35 @@ export function refitWindow(doc: CadDocument, l: Layout): Layout {
   return { ...l, paper, viewports: [{ ...vp, ...windowOn(doc, paper, vp.w, vp.h) }] };
 }
 
-/** A set drawn again where it stands, and the sheets that show it. Its upper left corner stays. */
-export function setAgain(doc: CadDocument, v: { carrier: PolylineEntity; place: Transform2D }, draw: (T: Transform2D, look: DetailsLook) => Entity[], newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } {
+/**
+ * A set drawn again where it stands, and the sheets that show it. Its upper left corner stays, unless it now meets
+ * something it was clear of. `before`: the drawing before the layout it belongs to was drawn again.
+ */
+export function setAgain(doc: CadDocument, v: { carrier: PolylineEntity; place: Transform2D }, draw: (T: Transform2D, look: DetailsLook) => Entity[], newId: () => Id, before = doc): { shapes: Entity[]; layouts?: Layout[] } {
   const k = doc.layers.find((l) => l.id === v.carrier.layerId)?.scale || 1;
   const look = { newId, layerId: v.carrier.layerId, k, groups: v.carrier.groups!, tags: v.carrier.tags };
   const corner = apply(v.place, { x: 0, y: sizeOf([v.carrier])[1] - sizeOf(draw(v.place, look))[1] });
   let shapes = draw({ ...v.place, e: corner.x, f: corner.y }, look);
-  // A set with a sheet of its own that has grown into its neighbour would show it there too: it moves clear of everything.
+  // What has grown over its neighbour, or was grown over, moves clear of everything.
   const shown = (l: Layout) => l.viewports.length === 1 && !!l.paper && dist({ x: l.viewports[0].cx, y: l.viewports[0].cy }, middleOf([v.carrier])) <= 1e-3 * k;
-  if (doc.layouts?.some(shown)) {
-    const group = v.carrier.groups!.at(-1);
-    const others = takenBy(doc.entities.filter((e) => e.groups?.at(-1) !== group), undefined);
-    const hits = (b: BBox, o: BBox) => b.minX - 2 * k < o.maxX && b.maxX + 2 * k > o.minX && b.minY - 2 * k < o.maxY && b.maxY + 2 * k > o.minY;
-    const [old, grown] = [boxOfFrame([v.carrier]), boxOfFrame(shapes)];
-    if (others.some((o) => hits(grown, o) && !hits(old, o))) {
-      const right = Math.max(sheetBounds(doc).maxX, ...others.map((o) => o.maxX)) + 20 * k;
-      shapes = draw({ ...v.place, e: corner.x + right - grown.minX, f: corner.y }, look);
-    }
+  const group = v.carrier.groups!.at(-1);
+  const ctx = measuring(doc, (id) => doc.layers.find((l) => l.id === id)?.scale || 1);
+  const besides = (d: CadDocument) => d.entities.filter((e) => e.groups?.at(-1) !== group);
+  const [others, had] = [besides(doc), new Set(before.entities.map((e) => e.id))];
+  const [old, grown] = [boxOfFrame([v.carrier]), boxOfFrame(shapes)];
+  const meets = (b: BBox, ents: Entity[]) => takenBy(ents, ctx).some((o) => over(b, o, 2 * k));
+  const left = new Set(others.map((e) => e.id));
+  // Things drawn again have other ids: it was clear of them when it was clear of the ones before.
+  const [same, again, gone] = [others.filter((e) => had.has(e.id)), others.filter((e) => !had.has(e.id)), besides(before).filter((e) => !left.has(e.id))];
+  if ((meets(grown, same) && !meets(old, same)) || (meets(grown, again) && !meets(old, gone))) {
+    const boxes = takenBy(others, ctx);
+    const own = !!doc.layouts?.some(shown);
+    const spots = [
+      // Next to what is in the way, on the sheet where it stands.
+      ...(own ? [] : [{ x: Math.max(...boxes.filter((b) => b.minY < grown.maxY && b.maxY > grown.minY).map((b) => b.maxX)) + 8 * k - grown.minX, y: 0 }, { x: 0, y: Math.min(...boxes.filter((b) => b.minX < grown.maxX && b.maxX > grown.minX).map((b) => b.minY)) - 8 * k - grown.maxY }]).filter((by) => onSheet(doc, [{ minX: grown.minX + by.x, maxX: grown.maxX + by.x, minY: grown.minY + by.y, maxY: grown.maxY + by.y }], k)),
+      { x: Math.max(sheetBounds(doc).maxX, ...boxes.map((o) => o.maxX)) + 20 * k - grown.minX, y: 0 },
+    ];
+    shapes = draw({ ...v.place, e: corner.x + spots[0].x, f: corner.y + spots[0].y }, look);
   }
   // A window that showed just this set goes on showing all of it.
   const was = middleOf([v.carrier]);
@@ -296,7 +308,7 @@ export function setAgain(doc: CadDocument, v: { carrier: PolylineEntity; place: 
   return { shapes, ...(changed ? { layouts } : {}) };
 }
 
-export const detailsAgain = (doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id) => setAgain(doc, v, (T, look) => detailShapes(doc, p, T, look), newId);
+export const detailsAgain = (doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id, was?: CadDocument) => setAgain(doc, v, (T, look) => detailShapes(doc, p, T, look), newId, was);
 
 /** Draws a changed set where the old one stands, as one step. */
 export function redrawDetails(doc: CadDocument, v: FoundDetails, p: PanelDetails, newId: () => Id): { patch: Patch; shapes: Entity[] } {

@@ -1,7 +1,7 @@
 // Panel layouts in the drawing: a group of flat shapes. The outline of the wall carries what the layout is
 // made from, so it can be opened, changed and drawn again where it stands. The list of panels is an
 // ordinary table that knows which layout it belongs to, so it can stand anywhere on the sheet.
-import { dimGeometry, dimStyleOf, geometryPrims, textBox } from "../kernel/dimensions";
+import { dimGeometry, dimStyleOf, textBox } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
 import { ENDS, type PanelLayout, type PanelOpening, type PanelPicture, isDoor, isImperial, layoutPanels, panelTable, panelNotes, sizeText, upTheFace, uprightOnly } from "../kernel/panels";
 import { boxOn, cutCell, isSlanted, outlineSpans } from "../kernel/panelShape";
@@ -11,7 +11,7 @@ import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimLook, DimensionEntity, Entity, Id, PolylineEntity, StyleRef, TextEntity } from "../kernel/types";
 import { formatDimension, formatLength } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
-import { type Arrangement, type SheetFit, around, fitOnSheet, larger, onSheet, sheetOps, sheetWords, takenBy } from "./fitSheet";
+import { type Arrangement, type SheetFit, around, fitOnSheet, larger, measuring, onSheet, over, sheetOps, sheetWords, takenBy } from "./fitSheet";
 import { detailsAgain, detailsFor, detailsOfLayout } from "./panelDetails";
 import { flatsAgain, flatsFor } from "./panelFlats";
 import { viewAgain, viewsFor } from "./panelViews";
@@ -462,9 +462,6 @@ export function panelTables(doc: CadDocument, group: Id): FoundTable[] {
 
 const right = (doc: Doc, p: PanelLayout) => TABLE_AWAY + (p.levels ? levelStart(p) + levelWide(doc, p) : p.dims !== false && inner(p) ? DIM_FIRST : 0);
 
-/** For the size of shapes that aren't in the drawing yet, with the words of their dimensions. */
-const measuring = (doc: Doc, k: number): PrimContext => ({ layerScale: () => k, dimPrims: (e) => geometryPrims(dimGeometry(e, k, dimStyleOf(doc), doc.units)) });
-
 /** A new list of panels, to the right of the wall, past the dimensions and notes that reach further than the wall. */
 function newTable(doc: Doc, p: PanelLayout, pic: PanelPicture, T: Transform2D, group: Id, look: Omit<PanelLook, "groups">): Entity[] {
   const { k } = look;
@@ -589,8 +586,42 @@ export function placePanels(doc: CadDocument, ctx: PrimContext | undefined, p: P
   return { ...step(first.made, { x: from + 20 * look.k - b.minX, y: page.minY + 10 * look.k - b.minY }), off: true };
 }
 
-/** Draws a changed layout where the old one stands, and its tables again with it, as one step. `table`: whether it should have one. */
-export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, newId: () => Id, table?: boolean): { patch: Patch; pic: PanelPicture; shapes: Entity[]; tables: number } {
+const pushed = (list: Entity[], by: Vec2) => (by.x || by.y ? list.map((e) => transformEntity(e, { a: 1, b: 0, c: 0, d: 1, e: by.x, f: by.y })) : list);
+
+/**
+ * The list where it stood, or out of the way of a layout that has grown over it: as far from the end of the wall as it
+ * was, or above or below, wherever it stays on the sheet and clear of `others`. One that already lay on the layout stays.
+ */
+function clearList(doc: CadDocument, v: FoundPanels, p: PanelLayout, shapes: Entity[], list: Entity[], was: Entity[] | null, others: BBox[], k: number): Entity[] {
+  const ctx = measuring(doc, k);
+  const { a: c, b: s, e, f } = v.place;
+  // As if the wall stood upright at zero.
+  const back: Transform2D = { a: c, b: -s, c: s, d: c, e: -(c * e + s * f), f: s * e - c * f };
+  const boxes = (ents: Entity[]) => ents.flatMap((x) => entityBBox(transformEntity(x, back), ctx) ?? []);
+  const own = boxes(shapes);
+  const now = around(boxes(list));
+  const old = was && around(boxes(was));
+  const onIt = (l: BBox, layout: BBox[]) => layout.some((b) => over(l, b, 2 * k));
+  const there = (moved: Entity[]) => moved.flatMap((x) => entityBBox(x, ctx) ?? []);
+  const free = (moved: Entity[]) => !there(moved).some((b) => others.some((o) => over(b, o, 0)));
+  if (old ? onIt(old, boxes(v.members)) || !onIt(now, own) : !onIt(now, own) && free(list)) return list;
+  const [wide, away] = [now.maxX - now.minX, TABLE_CLEAR * k];
+  const beside = own.filter((b) => b.minY < now.maxY + away && b.maxY > now.minY - away);
+  const inWay = (x: number) => own.filter((b) => b.minX < x + wide + away && b.maxX > x - away);
+  const stood = old ?? now;
+  const right = { x: Math.max(old && old.minX >= v.layout.width ? p.width + old.minX - v.layout.width : now.minX, ...beside.map((b) => b.maxX + away)) - now.minX, y: 0 };
+  const under = (x: number) => ({ x: x - now.minX, y: Math.min(now.maxY, ...inWay(x).map((b) => b.minY - away)) - now.maxY });
+  const above = { x: 0, y: Math.max(now.minY, ...inWay(now.minX).map((b) => b.maxY + away)) - now.minY };
+  const low = [under(now.minX), right, under(0), above];
+  const spots = stood.maxY <= 0 ? low : stood.minY >= v.layout.height ? [above, right, ...low] : [right, ...low];
+  const tries = spots.map((q) => pushed(list, { x: c * q.x - s * q.y, y: s * q.x + c * q.y }));
+  const paged = v.carrier.layerId === doc.activeLayerId;
+  const clear = tries.filter(free);
+  return (paged && clear.find((t) => onSheet(doc, there(t), k))) || clear[0] || tries[0];
+}
+
+/** Draws a changed layout where the old one stands, and its tables again with it, as one step. `table`: whether it should have one. What the layout has grown over moves out of its way. */
+export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, newId: () => Id, table?: boolean): { patch: Patch; pic: PanelPicture; shapes: Entity[]; tables: number; off?: true } {
   const { carrier } = v;
   const group = carrier.groups!.at(-1)!;
   const only = uprightOnly(p);
@@ -610,30 +641,48 @@ export function redrawPanels(doc: CadDocument, v: FoundPanels, p: PanelLayout, n
   };
   swap(v.members, shapes);
   const tables = panelTables(doc, group);
-  for (const t of tables) swap(t.members, table === false ? [] : redrawTable(now, t, panelTable(pic, doc.units, p, t.spec), newId).shapes);
-  if (table && !tables.length) swap([], newTable(doc, p, pic, v.place, group, look));
+  // The list goes first, and its details then stay clear of it.
+  const sets = [...detailsFor(doc, group), ...flatsFor(doc, group), ...viewsFor(doc, group)];
+  const ctx = measuring(doc, (id) => doc.layers.find((l) => l.id === id)?.scale || 1);
+  const others = (own: Entity[]) => {
+    const ids = new Set([...own, ...shapes, ...sets.flatMap((x) => x.members)].map((e) => e.id));
+    return takenBy(now.entities.filter((e) => !ids.has(e.id)), ctx);
+  };
+  const lists: Entity[] = [];
+  for (const t of tables) {
+    const again = table === false ? [] : clearList(doc, v, p, shapes, redrawTable(now, t, panelTable(pic, doc.units, p, t.spec), newId).shapes, t.members, others(t.members), look.k);
+    lists.push(...again);
+    swap(t.members, again);
+  }
+  if (table && !tables.length) {
+    const added = clearList(doc, v, p, shapes, newTable(doc, p, pic, v.place, group, look), null, others([]), look.k);
+    lists.push(...added);
+    swap([], added);
+  }
+  const lies = (ents: Entity[]) => onSheet(doc, takenBy(ents, ctx), look.k);
+  const off = carrier.layerId === doc.activeLayerId && lies([...v.members, ...tables.flatMap((t) => t.members)]) && !lies([...shapes, ...lists]);
   // Its details follow too.
   let layouts = doc.layouts;
   for (const d of detailsFor(doc, group)) {
     const spec = detailsOfLayout(p, group, doc.units, d.spec, v.layout);
     if (!spec) continue;
-    const again = detailsAgain({ ...now, layouts }, d, spec, newId);
+    const again = detailsAgain({ ...now, layouts }, d, spec, newId, doc);
     swap(d.members, again.shapes);
     layouts = again.layouts ?? layouts;
   }
   for (const f of flatsFor(doc, group)) {
-    const again = flatsAgain({ ...now, layouts }, f, { ...f.set, of: p }, newId);
+    const again = flatsAgain({ ...now, layouts }, f, { ...f.set, of: p }, newId, doc);
     swap(f.members, again.shapes);
     layouts = again.layouts ?? layouts;
   }
   for (const w of viewsFor(doc, group)) {
     // Without a cut there is nothing left to show.
-    const again = w.set.kind === "sections" && !p.cuts?.length ? { shapes: [] } : viewAgain({ ...now, layouts }, w, { ...w.set, of: p }, newId);
+    const again = w.set.kind === "sections" && !p.cuts?.length ? { shapes: [] } : viewAgain({ ...now, layouts }, w, { ...w.set, of: p }, newId, doc);
     swap(w.members, again.shapes);
     layouts = ("layouts" in again && again.layouts) || layouts;
   }
   if (layouts !== doc.layouts) ops.push({ op: "docProps", before: { layouts: doc.layouts }, after: { layouts } });
-  return { patch: { label: "Change Panels", ops }, pic, shapes, tables: table === false ? 0 : tables.length || (table ? 1 : 0) };
+  return { patch: { label: "Change Panels", ops }, pic, shapes, tables: table === false ? 0 : tables.length || (table ? 1 : 0), ...(off ? { off } : {}) };
 }
 
 /** A wall and its openings from shapes already drawn: the largest is the wall, the ones inside it are openings. */

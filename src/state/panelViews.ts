@@ -318,7 +318,7 @@ export function fixingFor(doc: CadDocument, layout: Id, p: PanelLayout): FixingS
   return doc.entities.some((e) => e.kind === "polyline" && e.panelView?.kind === "fixings" && e.panelView.layout === layout) ? "changed" : null;
 }
 
-export const viewAgain = (doc: CadDocument, v: FoundView, set: PanelView, newId: () => Id): { shapes: Entity[]; layouts?: Layout[] } => setAgain(doc, v, (T, look) => viewShapes(doc, set, T, look), newId);
+export const viewAgain = (doc: CadDocument, v: FoundView, set: PanelView, newId: () => Id, was?: CadDocument): { shapes: Entity[]; layouts?: Layout[] } => setAgain(doc, v, (T, look) => viewShapes(doc, set, T, look), newId, was);
 
 /** What sections start with: the wall as the details of this layout show it, when it has them. */
 export function sectionStart(doc: CadDocument, layout: PanelLayout, id: Id): SectionSettings {
