@@ -245,6 +245,10 @@ register({
     for (const k of ["form", "parties", "revisions"] as const) {
       if (a[k] === undefined) continue;
       if (k === "form" ? !TITLE_FORMS.includes(a[k] as "strip") : !Array.isArray(a[k])) throw new CommandError("bad_args", k === "form" ? '"form" must be corner or strip.' : `"${k}" must be a list.`, { argument: k });
+      if (k !== "form")
+        for (const [i, row] of (a[k] as unknown[]).entries())
+          for (const f of k === "parties" ? ["role", "name"] : ["no", "date", "text"])
+            if (typeof (row as Record<string, unknown> | null)?.[f] !== "string") throw new CommandError("bad_args", `"${k}[${i}].${f}" must be text.`, { argument: k });
       next = { ...next, [k]: a[k] };
       given++;
     }

@@ -12,7 +12,7 @@ const { ViewportController } = await import("../src/canvas/controller");
 const { SymbolsPalette } = await import("../src/components/SymbolsPalette");
 const { runCommand } = await import("../src/input/runCommand");
 const { saveFile } = await import("../src/io/platform");
-const { exportPngFile, importDxfIntoDrawing } = await import("../src/state/fileCommands");
+const { exportPngFile, importDxfIntoDrawing, openDrawing } = await import("../src/state/fileCommands");
 const { useDialogStore } = await import("../src/state/dialogs");
 const { describeSelection } = await import("../src/state/inspect");
 const { makeLayout, useLayoutStore } = await import("../src/state/layouts");
@@ -104,6 +104,20 @@ describe("another drawing opened while a dialog or picker was up", () => {
     await importDxfIntoDrawing();
     await Promise.resolve();
     expect(S().doc.entities.length).toBeGreaterThan(0);
+  });
+
+  test("File > Open of a wrong file keeps the open drawing", async () => {
+    const d = newDocument();
+    S().load({ ...d, entities: [line("a", [0, 0], [10, 0], d.layers[0].id)] });
+    const seq = S().loadSeq;
+    for (const name of ["a.dxf", "a.tcad", "a.txt"])
+      for (const text of ["", "not a drawing", "{}", "AC1032\0\0"]) {
+        W.showOpenFilePicker = async () => [{ name, getFile: async () => new File([text], name) }];
+        await openDrawing();
+        await importDxfIntoDrawing();
+        expect(S().loadSeq).toBe(seq);
+        expect(S().doc.entities.map((e) => e.id)).toEqual(["a"]);
+      }
   });
 
   const withLine = () => {
