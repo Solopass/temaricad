@@ -1,7 +1,7 @@
 // draw.sections and draw.fixings: a wall of a panel layout cut from top to bottom, and what holds its panels.
 import { fixings, readFixing } from "../../kernel/fixings";
 import { FRAMINGS } from "../../kernel/panelDetails";
-import { type PanelCut, type PanelLayout, readPanels } from "../../kernel/panels";
+import { type PanelCut, type PanelLayout, readPanels, uprightOnly } from "../../kernel/panels";
 import type { PanelView, PolylineEntity } from "../../kernel/types";
 import { SECTION_FIELDS, readSection, wallSection } from "../../kernel/wallSection";
 import { type FoundView, VIEW_CHANGED, cutNames, placeView, usualCuts, viewAgain, viewOfPanels, viewStart, viewsFor } from "../../state/panelViews";
@@ -26,7 +26,7 @@ const SECTION = {
   ground: L("How far the ground lies below the panels. Default 8\"."),
   spacing: L("Most from one girt or bracket to the next. Default 24\"."),
 };
-const FIXING = { spacing: L("Most from one clip, girt, rail or rivet to the next. Default 24\".") };
+const FIXING = { spacing: L("Most from one clip, girt, rail or rivet to the next. Default 24\"; on a soffit 16\" for composite panels and 17 1/2\" for boards.") };
 const PLACE = {
   at: { description: "Lower left corner: [x, y], \"x,y\" or {x, y}. Best left out." },
   group: { type: "string", description: "Id for the group (generated when omitted)." },
@@ -46,6 +46,8 @@ function place(s: SessionLike, a: Record<string, unknown>, kind: PanelView["kind
   const of = panelsArg(s, a.layout);
   const id = groupOf(of);
   if (of.layout.system !== "composite" && of.layout.system !== "phenolic") throw new CommandError("bad_args", "This is drawn for composite and phenolic panels. Set the layout's system first, with panels.edit.", { layout: id });
+  const only = kind === "sections" ? uprightOnly(of.layout) : null;
+  if (only) throw new CommandError("bad_args", only, { layout: id });
   if (viewsFor(s.doc, id, kind).length) throw new CommandError("bad_args", `This layout has ${kind === "sections" ? "sections" : "a fastening layout"} already. They follow it: change the layout with panels.edit${kind === "sections" ? " (cuts says where the sections are)" : ""}, or the view with ${kind}.edit.`, { layout: id });
   const group = typeof a.group === "string" && a.group ? a.group : newId("g");
   if (s.doc.entities.some((e) => e.groups?.includes(group))) throw new CommandError("bad_args", `A group with id "${group}" already exists.`, { id: group });
@@ -105,7 +107,7 @@ register({
 register({
   name: "draw.fixings",
   summary:
-    "The fastening layout of a panel layout: the wall seen flat with what holds every panel. Composite: girts and clips. Phenolic: upright rails and rivets, with the one fixed point of every board, and a drill pattern for each size of board. With counts and lengths. It is a proposal from the makers' usual limits, for an engineer to check. It follows the layout.",
+    "The fastening layout of a panel layout: the wall seen flat with what holds every panel. Composite: girts and clips. Phenolic: upright rails and rivets, with the one fixed point of every board, and a drill pattern for each size of board. With counts and lengths. It covers slanted sides and soffits too. It is a proposal from the makers' usual limits, for an engineer to check. It follows the layout.",
   mutates: true,
   args: { type: "object", properties: { layout: LAYOUT, ...FIXING, ...PLACE }, required: ["layout"], additionalProperties: false },
   run(s, a) {

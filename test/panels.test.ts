@@ -261,8 +261,12 @@ test("a wall and windows already drawn", () => {
   expect(d.panels.length).toBeGreaterThan(1);
   const i = run("panels.info", { id: "p" });
   expect(i).toMatchObject({ at: [100, 100], layout: { width: 6096, height: 3048, openings: [{ x: 1000, y: 900, width: 1000, height: 1000 }] } });
+  // A wall that isn't a rectangle is taken with its outline; one that was turned is refused.
   run("draw.polygon", { points: [[0, 5000], [4000, 5000], [2000, 8000]], id: "gable" });
-  expect(execute(s, "draw.panels", { from: ["gable"], panelWidth: 1200, panelHeight: 2400 })).toMatchObject({ ok: false, error: { message: expect.stringContaining("rectangle") } });
+  run("draw.panels", { from: ["gable"], panelWidth: 1200, panelHeight: 2400, group: "q" });
+  expect(run("panels.info", { id: "q" })).toMatchObject({ at: [0, 5000], layout: { width: 4000, height: 3000, outline: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 2000, y: 3000 }] } });
+  run("draw.polygon", { points: [[10000, 0], [13000, 3000], [11000, 5000], [8000, 2000]], id: "turned" });
+  expect(execute(s, "draw.panels", { from: ["turned"], panelWidth: 1200, panelHeight: 2400 })).toMatchObject({ ok: false, error: { message: expect.stringContaining("turned") } });
 });
 
 // ------------------------------------------------------------- what a shop needs

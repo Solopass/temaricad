@@ -3,8 +3,9 @@
 import { useMemo, useState } from "react";
 import { host } from "../api/host";
 import { MATERIALS, materialById } from "../kernel/materials";
-import { ENDS, type PanelCorner, type PanelLayout, type PanelOpening, type PanelSystem, flatText, isDoor, isImperial, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../kernel/panels";
+import { ENDS, type PanelCorner, type PanelLayout, type PanelOpening, type PanelSystem, flatText, isDoor, isImperial, layoutPanels, newLayoutSettings, readPanels, shapeText, sizeText, upTheFace, systemSettings } from "../kernel/panels";
 import { sheetOrder } from "../kernel/panelOrder";
+import { outlineOfTop, topOf } from "../kernel/panelShape";
 import { textWidth } from "../kernel/textMetrics";
 import { formatLength, parseLength } from "../kernel/units";
 import type { Vec2 } from "../kernel/vec";
@@ -31,7 +32,7 @@ function fresh(): { layout: PanelLayout; at: Vec2 | null; note: string | null } 
   if (!chosen.length) return { layout: start, at: null, note: null };
   try {
     const { at, ...wall } = wallFromShapes(chosen, index.ctx);
-    return { layout: { ...start, ...wall }, at, note: `Taken from the selection: a wall with ${wall.openings.length === 1 ? "1 opening" : `${wall.openings.length} openings`}.` };
+    return { layout: { ...start, ...wall }, at, note: `Taken from the selection: ${wall.outline ? "a wall with its own outline and" : "a wall with"} ${wall.openings.length === 1 ? "1 opening" : `${wall.openings.length} openings`}.` };
   } catch (e) {
     return { layout: start, at: null, note: `The selection isn't used: ${(e as Error).message}` };
   }
@@ -167,6 +168,9 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
   );
 
   const { p, pic } = read;
+  // A top that slopes or steps over a level bottom can be typed; any other outline comes from the drawing.
+  const top = layout.outline ? topOf(layout.outline) : [];
+  const topWords = (top ?? []).map((q) => `${formatLength(q.x, units)}: ${formatLength(q.y, units)}`).join(", ");
   const scale = p ? Math.min((WIDE - 4) / p.width, (TALL - 4) / p.height) : 1;
   const color = layout.color ?? materialById(layout.material)?.color ?? "#ffffff";
   const ring = (r: Vec2[]) => `M${r.map((q) => `${(q.x * scale).toFixed(2)} ${((p!.height - q.y) * scale).toFixed(2)}`).join("L")}Z`;
@@ -184,7 +188,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
             <svg width={WIDE} height={TALL} viewBox={`-2 -2 ${WIDE} ${TALL}`} className="border border-black bg-white" aria-label="Preview">
               {p && pic && (
                 <>
-                  <rect width={p.width * scale} height={p.height * scale} fill="#fff" stroke="#000" />
+                  {p.outline ? <path d={ring(p.outline)} fill="#fff" stroke="#000" /> : <rect width={p.width * scale} height={p.height * scale} fill="#fff" stroke="#000" />}
                   {pic.panels.map((q, i) => {
                     const [w, h] = [(q.label.x1 - q.label.x0) * scale, (q.label.y1 - q.label.y0) * scale];
                     const size = Math.min(12, h / 1.4, (0.9 * w) / textWidth(q.mark, 1, true));
@@ -204,7 +208,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                     return c?.kind === "covered" ? <rect key={end} x={(end === "left" ? 0 : p.width - c.size) * scale} width={c.size * scale} height={p.height * scale} fill="#eee" stroke="#666" strokeDasharray="4 3" /> : null;
                   })}
                   {p.grids?.map((g) => <line key={`g${g.name}`} x1={g.x * scale} x2={g.x * scale} y1={0} y2={p.height * scale} stroke="#06c" strokeDasharray="8 2 2 2" />)}
-                  {p.levels?.map((l) => <line key={`l${l.name}`} x1={0} x2={p.width * scale} y1={(p.height - l.y) * scale} y2={(p.height - l.y) * scale} stroke="#06c" strokeDasharray="8 2 2 2" />)}
+                  {p.levels?.map((l) => <line key={`l${l.name}`} x1={0} x2={p.width * scale} y1={(p.height - upTheFace(p, l.y)) * scale} y2={(p.height - upTheFace(p, l.y)) * scale} stroke="#06c" strokeDasharray="8 2 2 2" />)}
                   {p.openings.map((o, i) => (
                     <rect key={i} x={o.x * scale} y={(p.height - o.y - o.height) * scale} width={o.width * scale} height={o.height * scale} fill="none" stroke="#000" strokeWidth={1.2} />
                   ))}
@@ -233,7 +237,7 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
                         <td>{sizeText(t.width, units)}</td>
                         <td>{sizeText(t.height, units)}</td>
                         {layout.returns && <td>{`${flatText(t.flat[0], units)} x ${flatText(t.flat[1], units)}`}</td>}
-                        <td>{t.cuts?.length === 0 ? "" : t.cuts ? "cut-out" : "see drawing"}</td>
+                        <td>{t.panel.shaped ? shapeText(t.panel, units) : t.cuts?.length === 0 ? "" : t.cuts ? "cut-out" : "see drawing"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -250,14 +254,77 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
 
           <div className="flex w-[330px] flex-col gap-2">
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-              {length("Wall width", layout.width, (width) => set({ width }))}
-              {length("Wall height", layout.height, (height) => set({ height }))}
+              {layout.outline ? (
+                <span className="col-span-2">{`${layout.face ? "Soffit" : "Wall"}: ${formatLength(p?.width ?? layout.width, units)} x ${formatLength(p?.height ?? layout.height, units)}, from its outline`}</span>
+              ) : (
+                <>
+                  {length(layout.face ? "Soffit width" : "Wall width", layout.width, (width) => set({ width }), 84, "Wall width")}
+                  {length(layout.face ? "Soffit depth" : "Wall height", layout.height, (height) => set({ height }), 84, "Wall height")}
+                </>
+              )}
               {length("Panel width", layout.panelWidth, (panelWidth) => set({ panelWidth }))}
               {length("Panel height", layout.panelHeight, (panelHeight) => set({ panelHeight }))}
               {length("Joint", layout.joint, (joint) => set({ joint }))}
               {length("Wall edge", layout.edge ?? 0, (edge) => set({ edge: edge || undefined }))}
               {length("At openings", layout.gap ?? layout.joint, (gap) => set({ gap: gap === layout.joint ? undefined : gap }))}
             </div>
+            {choice("Panels on", layout.face ?? "wall", [["wall", "A wall"], ["soffit", "A soffit, under an overhang"]], (face) =>
+              change((l) => ({
+                face: face === "soffit" ? "soffit" : undefined,
+                // A soffit has a joint along its sides, and no floors, sections or close-ups.
+                edge: face === "soffit" ? (l.edge ?? l.joint) : l.edge === l.joint ? undefined : l.edge,
+                ...(face === "soffit" ? { levels: undefined, tilt: l.tilt && l.tilt > 0 ? l.tilt : undefined } : {}),
+              })),
+            )}
+            {top !== null && (
+              <label className="flex items-center justify-between gap-1">
+                {layout.face ? "Upper edge" : "Top of wall"}
+                <input
+                  key={topWords}
+                  className="mac-field w-[220px]"
+                  aria-label="Top of wall"
+                  title="For a top that slopes or steps: places from the left end, each with its height"
+                  placeholder={isImperial(units) ? "level, or 0: 10', 20': 16', 40': 10'" : "level, or 0: 3000, 6000: 5000, 12000: 3000"}
+                  defaultValue={topWords}
+                  onBlur={(e) => {
+                    if (e.target.value === topWords) return mark("Top of wall", null);
+                    try {
+                      const points = e.target.value.split(",").filter((w) => w.trim()).map((w) => {
+                        const [x, y, more] = w.split(":");
+                        if (y === undefined || more !== undefined) throw new Error();
+                        return { x: parseLength(x, units), y: parseLength(y, units) };
+                      });
+                      mark("Top of wall", points.length === 1 ? "Top of wall: give at least two places, from the left end to the right end." : null);
+                      if (points.length !== 1) set({ outline: points.length ? outlineOfTop(points) : undefined });
+                    } catch {
+                      mark("Top of wall", `Top of wall: write a place and its height with a colon, and commas between them, e.g. ${isImperial(units) ? "0: 10', 20': 16', 40': 10'" : "0: 3000, 6000: 5000, 12000: 3000"}`);
+                    }
+                  }}
+                />
+              </label>
+            )}
+            {layout.outline && top === null && (
+              <div className="flex items-center justify-between">
+                Outline from the drawing
+                <button className="mac-btn" onClick={() => set({ outline: undefined })}>
+                  Make it a rectangle
+                </button>
+              </div>
+            )}
+            <label className="flex items-center justify-between gap-1">
+              {layout.face ? "Slopes, degrees" : "Leans, degrees"}
+              <input
+                className="mac-field w-[84px]"
+                aria-label="Degrees it leans"
+                title={layout.face ? "How far the soffit is from level. Sizes are then along it." : "Positive: the top leans outwards. Sizes are then along the face."}
+                defaultValue={layout.tilt ?? 0}
+                onBlur={(e) => {
+                  const v = Number(e.target.value.trim() || 0);
+                  mark("Leans", Number.isFinite(v) ? null : "Leans: this isn't a number of degrees.");
+                  if (Number.isFinite(v)) set({ tilt: v || undefined });
+                }}
+              />
+            </label>
             {choice("Kind of panel", layout.system ?? "plain", [["composite", "Aluminum composite"], ["phenolic", "Phenolic boards"], ["plain", "Other: face sizes only"]] as [PanelSystem, string][], (system) => {
               const next = Object.fromEntries(Object.entries(systemSettings(system, units)).map(([k, v]) => [k, v ?? undefined]));
               setLayout((l) => Object.fromEntries(Object.entries({ ...l, ...next, gap: undefined, ...(system === "plain" ? { direction: undefined } : { direction: l.direction ?? "up" }) }).filter(([, v]) => v !== undefined)) as unknown as PanelLayout);
@@ -329,8 +396,8 @@ export function PanelsDialog({ found, onClose }: { found: FoundPanels | null; on
               );
             })}
             {places("Gridlines", isImperial(units) ? "1: 2', 2: 26'" : "1: 600, 2: 8000", layout.grids, (g) => g.x, (v) => set({ grids: v.length ? v.map((g) => ({ name: g.name, x: g.at })) : undefined }))}
-            {places("Floors", isImperial(units) ? "Level 1: 0, Level 2: 14'" : "Level 1: 0, Level 2: 4000", layout.levels, (l) => l.y, (v) => set({ levels: v.length ? v.map((l) => ({ name: l.name, y: l.at })) : undefined }))}
-            {!!layout.levels?.length && length("Bottom of wall is at", layout.elevation ?? 0, (elevation) => set({ elevation: elevation || undefined }))}
+            {!layout.face && places("Floors", isImperial(units) ? "Level 1: 0, Level 2: 14'" : "Level 1: 0, Level 2: 4000", layout.levels, (l) => l.y, (v) => set({ levels: v.length ? v.map((l) => ({ name: l.name, y: l.at })) : undefined }))}
+            {(!!layout.levels?.length || !!layout.face) && length(layout.face ? "Underside is at" : "Bottom of wall is at", layout.elevation ?? 0, (elevation) => set({ elevation: elevation || undefined }))}
             {choice("Numbers", layout.numbers, [["same", "Same panel, same number"], ["each", "Every panel its own"]], (numbers) => set({ numbers }))}
             <div className="flex items-center justify-between gap-2">
               <label className="flex items-center gap-1">

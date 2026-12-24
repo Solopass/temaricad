@@ -1,6 +1,6 @@
 // The panel list as a workbook: one row for every panel with where it goes on the building, and the sheets to order.
 import type { Cell, Sheet } from "../io/xlsx";
-import { type Panel, type PanelLayout, type PanelPicture, cutText, faceArea, flatSize, isImperial, panelWeight, wrapText } from "./panels";
+import { type Panel, type PanelLayout, type PanelPicture, cutText, faceArea, flatSize, isImperial, panelWeight, shapeText, upTheFace, wrapText } from "./panels";
 import { CUTTER, sheetOrder } from "./panelOrder";
 import type { UnitSystem } from "./types";
 import { MM_PER } from "./units";
@@ -13,7 +13,7 @@ export function whereabouts(p: PanelLayout, q: Pick<Panel, "x" | "y" | "width" |
   const g = p.grids ?? [];
   const l = p.levels ?? [];
   const next = g.findIndex((v) => v.x > x);
-  const below = l.filter((v) => v.y <= y).at(-1);
+  const below = l.filter((v) => upTheFace(p, v.y) <= y).at(-1);
   return {
     ...(g.length ? { grid: next < 0 ? `right of ${g.at(-1)!.name}` : next === 0 ? `left of ${g[0].name}` : `${g[next - 1].name} to ${g[next].name}` } : {}),
     ...(l.length ? { level: below ? below.name : `below ${l[0].name}` } : {}),
@@ -33,13 +33,14 @@ export function panelWorkbook(p: PanelLayout, pic: PanelPicture, units: UnitSyst
     [`Width (${unit})`, 11, (q) => size(q.width)],
     [`Height (${unit})`, 11, (q) => size(q.height)],
     ...(pic.panels.some((q) => q.wrap) ? ([["Around the corner", 18, (q) => wrapText(q.wrap, units) || null]] as [string, number, (q: Panel) => Cell][]) : []),
+    ...(pic.panels.some((q) => q.shaped) ? ([["Shape", 46, (q) => shapeText(q, units) || null]] as [string, number, (q: Panel) => Cell][]) : []),
     ...(p.returns ? ([[`Flat width (${unit})`, 11, (q) => size(flat(q)[0])], [`Flat height (${unit})`, 11, (q) => size(flat(q)[1])]] as [string, number, (q: Panel) => Cell][]) : []),
     [inch ? "Area (sq ft)" : "Area (m²)", 11, (q) => area(faceArea(q)), "sum"],
     ...(p.weight ? ([[inch ? "Weight (lb)" : "Weight (kg)", 11, (q) => kilos(panelWeight(p, q)), "sum"]] as [string, number, (q: Panel) => Cell, "sum"][]) : []),
     ...(p.grids?.length ? ([["Gridlines", 13, (q) => whereabouts(p, q).grid!]] as [string, number, (q: Panel) => Cell][]) : []),
     ...(p.levels?.length ? ([["Floor", 16, (q) => whereabouts(p, q).level!]] as [string, number, (q: Panel) => Cell][]) : []),
-    [`From left of wall (${unit})`, 12, (q) => size(q.x)],
-    [`From bottom of wall (${unit})`, 12, (q) => size(q.y)],
+    [`From left of ${p.face ?? "wall"} (${unit})`, 12, (q) => size(q.x)],
+    [`From bottom of ${p.face ? "plan" : "wall"} (${unit})`, 12, (q) => size(q.y)],
     ...(cuts ? ([["Cut-outs (width x height)", 52, (q) => (q.cuts ? q.cuts.map((c) => cutText(c, units)).join("\n") : "See drawing")]] as [string, number, (q: Panel) => Cell][]) : []),
     ...(p.finish ? ([["Finish", 24, () => p.finish!]] as [string, number, (q: Panel) => Cell][]) : []),
   ];
