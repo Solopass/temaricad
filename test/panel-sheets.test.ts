@@ -6,7 +6,8 @@ import { Session, newDocument } from "../src/api/session";
 import { textBox, dimGeometry, dimStyleOf } from "../src/kernel/dimensions";
 import { flatPattern } from "../src/kernel/flatPattern";
 import { layoutPanels, readPanels } from "../src/kernel/panels";
-import type { CadDocument, DimensionEntity, Entity } from "../src/kernel/types";
+import { entityBBox } from "../src/kernel/prims";
+import type { BBox, CadDocument, DimensionEntity, Entity } from "../src/kernel/types";
 import { sheetNumber, titleBlockLocal } from "../src/state/titleBlock";
 
 function start() {
@@ -161,4 +162,49 @@ test("notes and title blocks say only what is so", () => {
   expect(said).not.toContain("1'-0");
   expect(say("draw.panels", { ...METRIC, levels: [{ name: "Level 1", y: 90000 }] })).toStartWith("Level 1 is too far");
   expect(say("draw.panels", { ...METRIC, levels: [{ name: "Roof", y: 90000 }] })).toStartWith("Level Roof is too far");
+});
+
+test("dimensions and notes stay clear of the panel list, also where they reach past the wall", () => {
+  const door = { x: 1500, y: 0, width: 1000, height: 2100, name: "D1" };
+  const window = { x: 6000, y: 900, width: 3000, height: 1500, name: "W1" };
+  for (const units of ["mm", "architectural"])
+    for (const scale of [50, 100, 200])
+      for (const [width, height] of [[4000, 2700], [7000, 2700], [12000, 4200]])
+        for (const at of [undefined, [2000, 3000]]) {
+          const { s, run } = start();
+          run("doc.set", { units });
+          run("layer.set", { layer: s.doc.activeLayerId, scale });
+          run("draw.panels", { group: "p", name: "North wall", width, height, panelWidth: 1200, panelHeight: 2100, openings: width > 9000 ? [door, window] : [door], ...(at ? { at } : {}) });
+          const boxes = (own: boolean): BBox[] => s.doc.entities.filter((e) => !!e.groups?.includes("p") === own).flatMap((e) => entityBBox(e, s.index.ctx) ?? []);
+          const list = boxes(false);
+          const all = { minX: Math.min(...list.map((b) => b.minX)), maxX: Math.max(...list.map((b) => b.maxX)), minY: Math.min(...list.map((b) => b.minY)), maxY: Math.max(...list.map((b) => b.maxY)) };
+          const hits = boxes(true).filter((b) => b.minX < all.maxX && b.maxX > all.minX && b.minY < all.maxY && b.maxY > all.minY);
+          expect({ units, scale, width, at, hits }).toEqual({ units, scale, width, at, hits: [] });
+        }
+});
+
+test("a list added later stands clear of the notes too", () => {
+  const { s, run } = start();
+  run("doc.set", { units: "mm" });
+  run("layer.set", { layer: s.doc.activeLayerId, scale: 100 });
+  run("draw.panels", { group: "p", width: 12000, height: 4200, panelWidth: 1200, panelHeight: 2100, table: false, openings: [{ x: 1500, y: 0, width: 1000, height: 2100 }, { x: 6000, y: 900, width: 3000, height: 1500 }] });
+  run("panels.edit", { id: "p", table: true });
+  const of = (own: boolean) => s.doc.entities.filter((e) => e.kind === "text" && !!e.groups?.includes("p") === own).flatMap((e) => entityBBox(e, s.index.ctx) ?? []);
+  expect(of(false).length).toBeGreaterThan(10);
+  expect(Math.min(...of(false).map((b) => b.minX))).toBeGreaterThan(Math.max(...of(true).map((b) => b.maxX)));
+});
+
+test("metric dimensions are bare millimetres and a note says so, unless the drawing has a style of its own", () => {
+  const { s, run } = start();
+  run("doc.set", { units: "mm" });
+  run("draw.panels", METRIC);
+  const dims = s.doc.entities.filter((e): e is DimensionEntity => e.kind === "dimension");
+  expect(dims.every((d) => /^(\d+ @ )?[\d.]+( = [\d.]+)?$/.test(d.textOverride ?? ""))).toBe(true);
+  expect(dims.some((d) => d.textOverride === "12000")).toBe(true);
+  expect(words(s.doc, "p").join(" ")).toContain("DIMENSIONS ARE IN MM");
+  const own = start();
+  own.run("doc.set", { units: "mm" });
+  own.run("doc.dimStyle", { decimals: 1, unitLabel: true });
+  own.run("draw.panels", METRIC);
+  expect(own.s.doc.entities.some((e) => e.kind === "dimension" && e.textOverride === "12000")).toBe(false);
 });

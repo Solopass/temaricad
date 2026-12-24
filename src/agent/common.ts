@@ -269,14 +269,45 @@ function usualScale(size: number, imperial: boolean): number {
 }
 
 /**
+ * What the size of the drawing is judged by, set by set. Details, flat patterns and sections of a panel layout have a
+ * sheet and a scale of their own, so they are left out. Every layout counts by itself, because walls can stand side by side.
+ */
+function sizedSets(ents: Entity[]): Entity[][] {
+  const own = new Set<string>();
+  /** The groups of layouts and their lists of panels, by layout. */
+  const walls = new Map<string, string>();
+  for (const e of ents) {
+    const group = e.groups?.at(-1);
+    if (!group) continue;
+    if (e.kind === "text" && e.table?.panels) walls.set(group, e.table.panels);
+    if (e.kind !== "polyline") continue;
+    if (e.panelDetails || e.panelFlats || e.panelView) own.add(group);
+    else if (e.panels) walls.set(group, group);
+  }
+  const sets = new Map<string, Entity[]>([["", []]]);
+  for (const e of ents) {
+    const group = e.groups?.at(-1) ?? "";
+    if (own.has(group)) continue;
+    const key = walls.get(group) ?? "";
+    const set = sets.get(key);
+    if (set) set.push(e);
+    else sets.set(key, [e]);
+  }
+  return [...sets.values()];
+}
+
+/**
  * Text and dimensions that are far too big or small for what is drawn, which happens when the
  * layer scale doesn't suit the drawing. Returned with tool results so the model can fix it.
  */
 export function sizeWarnings(): { warnings?: string[] } {
   const { doc } = store();
-  const ents = doc.entities.filter((e) => !e.bufferOf);
-  const box = bboxOf(ents.filter((e) => !["text", "dimension", "symbol", "guide"].includes(e.kind)));
-  const size = box ? Math.max(box.maxX - box.minX, box.maxY - box.minY) : 0;
+  const sets = sizedSets(doc.entities.filter((e) => !e.bufferOf));
+  const ents = sets.flat();
+  const size = Math.max(...sets.map((set) => {
+    const box = bboxOf(set.filter((e) => !["text", "dimension", "symbol", "guide"].includes(e.kind)));
+    return box ? Math.max(box.maxX - box.minX, box.maxY - box.minY) : 0;
+  }));
   if (!(size > 0)) return {};
   const out: string[] = [];
   const want = usualScale(size, isImperial(doc));

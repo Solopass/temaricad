@@ -969,7 +969,7 @@ export function panelNotes(p: PanelLayout, units: UnitSystem, pic?: PanelPicture
       if (c.kind === "inside") return [`INSIDE CORNER AT THE ${end}. THE PANELS STOP ${t(p.joint)} FROM THE FACE OF THE OTHER WALL.`];
       return [c.kind === "wraps" ? `AT THE ${end} THE PANELS GO ON ${t(c.size)} AROUND THE CORNER, IN ONE PIECE. THEIR WIDTH IS THE FACE ON THIS WALL.` : `THE FIRST ${t(c.size)} AT THE ${end} ARE COVERED BY THE PANELS OF THE NEXT WALL.`];
     }),
-    `${jointText(p, units, pic)}${gap === p.joint && !widened(p, pic) ? (p.openings.length ? ", ALSO AROUND OPENINGS" : "") : p.openings.length ? `. ${t(gap)} AROUND OPENINGS` : ""}${p.edge ? `, ${t(p.edge)} AT THE EDGES OF THE ${wall}` : ""}. DIMENSIONS RUN TO THE MIDDLE OF JOINTS.`,
+    `${jointText(p, units, pic)}${gap === p.joint && !widened(p, pic) ? (p.openings.length ? ", ALSO AROUND OPENINGS" : "") : p.openings.length ? `. ${t(gap)} AROUND OPENINGS` : ""}${p.edge ? `, ${t(p.edge)} AT THE EDGES OF THE ${wall}` : ""}. DIMENSIONS ${units === "mm" ? "ARE IN MM AND " : ""}RUN TO THE MIDDLE OF JOINTS.`,
     ...(p.direction ? ["ARROWS SHOW THE DIRECTION OF THE FINISH. KEEP IT THE SAME ON EVERY PANEL."] : []),
     ...(p.levels ? [p.elevation === undefined ? "HEIGHTS OF THE FLOORS COUNT FROM THE BOTTOM OF THE WALL." : `BOTTOM OF THE WALL: EL. ${formatLength(p.elevation, units)}.`] : []),
     ...(p.marks ? [p.detailSheet ? `CIRCLES: THE LETTER OF A DETAIL OVER THE NUMBER OF ITS SHEET, ${p.detailSheet}.` : "LETTERS IN CIRCLES: SEE THE PANEL DETAILS."] : []),
