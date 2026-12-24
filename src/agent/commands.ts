@@ -11,13 +11,14 @@ import { snapshotStore, storeSession } from "../state/storeSession";
 import { useToolStore } from "../state/useToolStore";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { sheetRoom, titleBlockOf } from "../state/titleBlock";
-import { normalizeSheet, paperMm } from "../state/sheetModel";
-import { bestScale, fillingWindows, fuller, mainExtent, refilled, share, smallWarning, untitled, windowAround } from "./sheetFill";
+import { normalizeSheet, paperMm, setOnSheet } from "../state/sheetModel";
+import { bestScale, fillingWindows, fuller, mainExtent, onOneThing, refilled, share, smallWarning, uncut, untitled, windowAround } from "./sheetFill";
 import { viewOf } from "../state/solidViews";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { lookOfFinish } from "./finishColor";
+import { placesNamed } from "./openingNames";
 import { keepUnsaved } from "./fileTools";
-import { revisionRows } from "../state/revisions";
+import { outlineAround, revisionRows } from "../state/revisions";
 import { type FindOptions, findText, finder, replaceWords } from "../state/findText";
 import { layoutPaper, onSheet } from "../state/sheetModel";
 import { isPartCallout } from "../state/viewNotes";
@@ -580,8 +581,13 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   draw_revision(given) {
     const a = revisionNo(given);
     onlyKeys(a, ["around", "box", "points", "at", "no", "arc"], "draw_revision");
-    const rest = a.around !== undefined ? { ...a, around: [...new Set(idsArg({ ids: a.around }).flatMap(idsFor))] } : a;
-    return oneStep("revision mark", (run) => run("draw.revision", rest));
+    if (a.around === undefined) return oneStep("revision mark", (run) => run("draw.revision", a));
+    const { around, ...rest } = a;
+    if (a.box !== undefined || a.points !== undefined) fail("Give one of around, box and points.");
+    const what = placesNamed(idsArg({ ids: around }));
+    if ("ids" in what) return oneStep("revision mark", (run) => run("draw.revision", { ...rest, around: what.ids }));
+    const done = oneStep("revision mark", (run) => run("draw.revision", { ...rest, points: outlineAround(store().doc, what.box) }));
+    return { around: what.openings, ...(done as object) };
   },
 
   add_sheet_text(a) {
@@ -739,6 +745,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const show = a.show === undefined ? null : showGroups(a.show);
     if (show && center) fail("Give show or center, not both: show finds the middle itself");
     const args: Args = { ...(a.name === undefined ? {} : { name: a.name }), ...(show ? { show } : {}), ...(scale === undefined ? {} : { scale }), ...(center ? { center } : {}) };
+    let was = { cut: false, moved: false };
     const made = oneStep("new layout", (run) => {
       type Made = { layout: string; name: string; viewport: PaperViewport };
       const first = run("layout.add", args) as Made;
@@ -753,6 +760,10 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       if (best !== undefined) set({ scale: best, center: middle });
       else {
         if (!center && Math.hypot(v.cx - middle.x, v.cy - middle.y) > 0.01 * v.scale) set({ center: middle });
+        // A guess that cuts the drawing off is put right too; a sheet for a part of it is not.
+        const whole = center && onOneThing(v) ? null : uncut(v, box, !!center);
+        if (whole) was = { cut: true, moved: !!center };
+        set(whole);
         set(fuller(v, box));
       }
       const aimed = center && (Math.abs(v.cx - middle.x) > v.scale || Math.abs(v.cy - middle.y) > v.scale);
@@ -763,12 +774,31 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const changed = scale !== undefined && made.viewport.scale !== scale;
     const layout = store().doc.layouts!.find((l) => l.id === made.layout)!;
     const warnings = [...(show || cut.length ? cut : fitWarning(made.name, made.viewport)), ...untitled(layout)];
-    return { layout: made.layout, name: made.name, sheet: sheetInfo(store().doc), viewport: viewportInfo(store().doc, made.viewport), ...(changed ? { note: `At 1:${scale} the drawing would be small on this sheet, so the sheet shows it at 1:${made.viewport.scale}. Only if the user asked for 1:${scale}, set that scale with edit_viewports.` } : {}), ...(warnings.length ? { warnings } : {}) };
+    const note = changed
+      ? `At 1:${scale} ${was.cut ? "this sheet would cut the drawing off" : "the drawing would be small on this sheet"}, so the sheet shows it at 1:${made.viewport.scale}. Only if the user asked for 1:${scale}, set that scale with edit_viewports.`
+      : was.moved ? "The sheet would have cut the drawing off there, so it shows the middle of the drawing." : "";
+    return { layout: made.layout, name: made.name, sheet: sheetInfo(store().doc), viewport: viewportInfo(store().doc, made.viewport), ...(note ? { note } : {}), ...(warnings.length ? { warnings } : {}) };
   },
 
   edit_viewports(a) {
     onlyKeys(a, ["layout", "viewports"], "edit_viewports");
-    const layout = layoutArg(store().doc, a.layout).id;
+    const old = layoutArg(store().doc, a.layout);
+    const layout = old.id;
+    let note = "";
+    /** The one window of a sheet, put right when the change leaves the drawing cut off. A scale given here stays: the user may have asked for it. */
+    const wholeAgain = (given: Args, id: string, run: RunCommand) => {
+      const l = layoutArg(store().doc, layout);
+      const [v] = l.viewports;
+      if (l.viewports.length !== 1 || v.id !== id || v.locked || setOnSheet(store().doc, l) || !VP_KEYS.some((k) => given[k] !== undefined)) return;
+      const before = old.viewports.find((x) => x.id === id);
+      const resized = before && given.scale === undefined && given.center === undefined;
+      // Another size of window: only one that showed the whole drawing goes on doing so.
+      const better = resized ? refilled(before, v) : onOneThing(v) ? null : uncut(v, mainExtent(), true);
+      if (!better || (resized && better.scale === v.scale) || (!resized && "scale" in better && given.scale !== undefined)) return;
+      run("viewport.set", { layout, viewport: id, ...better });
+      const { scale } = layoutArg(store().doc, layout).viewports[0];
+      note = `The sheet would have cut the drawing off or shown it small, so it now shows the middle of the drawing${scale === v.scale ? "" : ` at 1:${scale}`}.`;
+    };
     const touched = asOneStep(a, "viewports", 20, "viewports", (v, run) => {
       const changing = v.id !== undefined;
       onlyKeys(v, [...(changing ? ["id"] : []), ...VP_KEYS, "layers"], "viewport");
@@ -802,13 +832,14 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
           fail(`layers[${i}]: ${(e as Error).message}`);
         }
       }
+      wholeAgain(v, id, run);
       return id;
     });
     const { doc } = store();
     const l = layoutArg(doc, layout);
     const ids = new Set(touched);
     const cut = [...cutOff(l), ...smallWarning(l)];
-    return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)), ...(cut.length ? { warnings: cut } : {}) };
+    return { layout: l.id, name: l.name, viewports: l.viewports.filter((v) => ids.has(v.id)).map((v) => viewportInfo(doc, v)), ...(note ? { note } : {}), ...(cut.length ? { warnings: cut } : {}) };
   },
 };
 
@@ -903,7 +934,7 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
   while (idsFor(`3d-view-${n}`)[0] !== `3d-view-${n}`) n++;
   const name = nameTag(a).tags?.[0] ?? `3d-view-${n}`;
   const scale = a.scale === undefined ? {} : { scale: numArg(a, "scale", { pos: true }) };
-  const r = oneStep(label, (run) => run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin?: number[]; wall?: object; scale?: number };
+  const r = oneStep(label, (run) => run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin?: number[]; wall?: object; scale?: number; warnings?: string[] };
   const [minX, minY, maxX, maxY] = r.bbox.map(round);
   return {
     name,
@@ -911,6 +942,7 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
     ...(r.wall ? { wall: r.wall, scale: r.scale } : {}),
     bbox: { minX, minY, maxX, maxY },
     ...(r.origin ? { frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) } } : {}),
+    ...(r.warnings ? { warnings: r.warnings.map(toolWords) } : {}),
     note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.`,
   };
 }
@@ -987,9 +1019,9 @@ function editedView(a: Args, commands: "solids" | "wall3d", tell: (info: Record<
       const done = run(`${commands}.edit`, { id, ...change });
       after?.(run);
       return done;
-    }) as { created: string[]; bbox: number[]; solids: number; wall?: object };
+    }) as { created: string[]; bbox: number[]; solids: number; wall?: object; warnings?: string[] };
     const [minX, minY, maxX, maxY] = r.bbox.map(round);
-    return { name: a.name, ...(r.wall ? { wall: r.wall } : { solids: r.solids }), shapes: r.created.length, bbox: { minX, minY, maxX, maxY } };
+    return { name: a.name, ...(r.wall ? { wall: r.wall } : { solids: r.solids }), shapes: r.created.length, bbox: { minX, minY, maxX, maxY }, ...(r.warnings ? { warnings: r.warnings.map(toolWords) } : {}) };
   }
   const r = execute(agentSession, `${commands}.info`, { id });
   if (!r.ok) return fail(toolWords(r.error.message));

@@ -197,14 +197,16 @@ describe("add_layout", () => {
     expect(layouts()).toEqual([]);
   });
 
-  test("warns when the drawing doesn't fit, naming the smallest usual scale that does", async () => {
+  test("a scale that would cut the drawing off gives way to the largest usual one that shows all of it", async () => {
     await run("set_sheet", { titleBlock: { title: "Flat" } });
     const r = await run("add_layout", { scale: 20 });
-    // 8.1 x 3.1 m on a letter viewport 259.4 x 169.9 mm, in feet and inches: 1:48 is the first usual scale that fits.
-    expect(r.warnings).toEqual([expect.stringMatching(/8100 x 3100 mm.*1:48 is the smallest usual scale/)]);
-    expect((await run("add_layout", { scale: 48 })).warnings).toBeUndefined();
+    // 8.1 x 3.1 m on a letter viewport 259.4 x 169.9 mm, in feet and inches: 1:32 is the first usual scale that fits.
+    expect(r.viewport.scale).toBe(32);
+    expect(r.note).toMatch(/At 1:20 this sheet would cut the drawing off/);
+    expect(r.warnings).toBeUndefined();
+    expect((await run("add_layout", { scale: 48 })).viewport.scale).toBe(48);
     store().setUnits("mm");
-    expect((await run("add_layout", { scale: 20 })).warnings).toEqual([expect.stringMatching(/1:50 is the smallest usual scale/)]);
+    expect((await run("add_layout", { scale: 20 })).viewport.scale).toBe(50);
   });
 
   test("refuses a used name and a symbol being edited", async () => {

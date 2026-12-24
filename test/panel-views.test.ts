@@ -241,6 +241,6 @@ test("composite panels that meet boards stop a joint short, and get their own de
 
 test("wrong places for a section are refused in words", () => {
   const { run } = open("composite");
-  expect(() => run("draw.sections", { layout: "p", layer: "d", cuts: [{ x: "50'" }] })).toThrow("beyond the end");
-  expect(() => run("draw.sections", { layout: "p", layer: "d", cuts: [{ name: "A", x: "2'" }, { name: "A", x: "3'" }] })).toThrow("twice");
+  expect(() => run("draw.sections", { layout: "p", layer: "d", cuts: [{ x: "50'" }] })).toThrow("is not on the wall");
+  expect(() => run("draw.sections", { layout: "p", layer: "d", cuts: [{ name: "A", x: "2'" }, { name: "A", x: "4'" }] })).toThrow("twice");
 });

@@ -7,7 +7,8 @@ import { PAPER_SIZES } from "../io/plot";
 import { onTitle, takenBy } from "../state/fitSheet";
 import { ownPage, activeScale, normalizeSheet, paperMm, plottedModel, setOnSheet } from "../state/sheetModel";
 import { drawingTitle, scaleWords, sheetRoom } from "../state/titleBlock";
-import { type Args, isImperial, store } from "./common";
+import { type Args, bboxOf, isImperial, store } from "./common";
+import { setsAmong } from "./madeSets";
 import { storeSession } from "../state/storeSession";
 
 const q = (s: string) => JSON.stringify(s);
@@ -48,6 +49,36 @@ export function fuller(v: View, box = mainExtent()): { scale: number; center: { 
   if (!box || !holds(v, box) || share(v, box, v.scale) >= SMALL) return null;
   const scale = bestScale(v, box);
   return scale !== undefined && scale < v.scale - 1e-6 ? { scale, center: middle(box) } : null;
+}
+
+/** A part is shown on purpose when the sheet shows less of the drawing than this; a guessed scale is off by less. */
+const PART = 2;
+/** Off the middle of the drawing by this much of its size is still a guess at the middle. */
+const NEAR = 0.1;
+
+/**
+ * What to change so that a window that cuts the drawing off shows all of it. Null when nothing is cut off, when the
+ * window looks at a part on purpose, or when no usual scale is small enough. `aimed`: the call says where to look.
+ */
+export function uncut(v: View, box: BBox | null, aimed: boolean): { scale?: number; center: { x: number; y: number } } | null {
+  if (!box || holds(v, box)) return null;
+  const center = middle(box);
+  const over = share(v, box, v.scale);
+  // All of it fits at this scale: from the middle it shows whatever it showed before, and the rest.
+  if (over <= 1) return { center };
+  const near = Math.abs(v.cx - center.x) <= NEAR * (box.maxX - box.minX) && Math.abs(v.cy - center.y) <= NEAR * (box.maxY - box.minY);
+  if (aimed && !(near && over <= PART)) return null;
+  const scale = bestScale(v, box);
+  return scale === undefined ? null : { scale, center };
+}
+
+/** Is this the middle of one panel layout, 3D view or table, which the window then is for? */
+export function onOneThing(v: View): boolean {
+  const { doc } = store();
+  return setsAmong(doc, doc.entities).some((s) => {
+    const b = bboxOf(doc.entities.filter((e) => e.groups?.at(-1) === s.group));
+    return !!b && Math.hypot(v.cx - (b.minX + b.maxX) / 2, v.cy - (b.minY + b.maxY) / 2) <= Math.max(v.scale, 0.02 * Math.max(b.maxX - b.minX, b.maxY - b.minY)) && holds(v, b);
+  });
 }
 
 /** What to change so that a window that filled the old paper and showed the whole drawing does so on the new one. */

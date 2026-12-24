@@ -1,9 +1,9 @@
 // draw.sections and draw.fixings: a wall of a panel layout cut from top to bottom, and what holds its panels.
 import { fixings, readFixing } from "../../kernel/fixings";
 import { FRAMINGS } from "../../kernel/panelDetails";
-import { type PanelCut, type PanelLayout, readPanels, uprightOnly } from "../../kernel/panels";
+import { type PanelCut, type PanelLayout, layoutPanels, readPanels, uprightOnly } from "../../kernel/panels";
 import type { PanelView, PolylineEntity } from "../../kernel/types";
-import { SECTION_FIELDS, readSection, wallSection } from "../../kernel/wallSection";
+import { SECTION_FIELDS, missedCut, readSection, wallSection } from "../../kernel/wallSection";
 import { type FoundView, VIEW_CHANGED, cutNames, placeView, usualCuts, viewAgain, viewOfPanels, viewStart, viewsFor } from "../../state/panelViews";
 import type { Op } from "../../state/ops";
 import { after, sheetRefs } from "../../state/sheetIndex";
@@ -60,6 +60,10 @@ function place(s: SessionLike, a: Record<string, unknown>, kind: PanelView["kind
     // Without names of their own they are numbered from left to right.
     if (given && !given.some((c) => c.name)) xs.sort((a, b) => a - b);
     const cuts: PanelCut[] = given || !of.layout.cuts ? xs.map((x, i) => ({ name: given?.[i].name ?? free[i], x })) : of.layout.cuts;
+    // All of them at once, so that nobody has to come back for the next one.
+    const { panels } = layoutPanels(of.layout, s.doc.units);
+    const missed = cuts.flatMap((c) => missedCut(of.layout, panels, c.x, s.doc.units) ?? []);
+    if (missed.length) throw new CommandError("bad_args", missed.join(" "), { argument: "cuts" });
     layout = reading("cuts", () => readPanels({ ...of.layout, cuts }));
     editableEntities(s, of.members.map((e) => e.id));
     before = reading("cuts", () => redrawPanels(s.doc, of, layout, newId)).patch.ops;

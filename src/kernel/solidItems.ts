@@ -206,7 +206,8 @@ function sweepsOf(s: SolidItem): Sweep[] {
   return out;
 }
 
-function repeated(s: SolidItem): Sweep[] {
+/** A piece with its repeats as swept outlines, one copy after the other. */
+export function repeated(s: SolidItem): Sweep[] {
   const one = sweepsOf(s);
   const { count = 1, dx = 0, dy = 0, dz = 0 } = s.repeat ?? {};
   return Array.from({ length: count }, (_, i) =>

@@ -11,7 +11,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Files | `.tcad` with crash recovery, DXF, PDF, SVG, PNG, desktop app, web version | Nov to Dec 2026 |
 | Command line | One command registry for the in-app command line, `tcad`, live mode and MCP; undo between runs | Dec 2026 |
 | Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, room checks (doors, passages through a bathroom, doors that hit a wall) | Dec 2026 |
-| Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, sizes with units, refusals and warnings for what a model can't see, sheets that fill the page, tool groups picked from the task and the open drawing (`TEMARICAD_TOOL_GROUPS`), a spatial report in `view_drawing` (coverage, notes that hit the title block or a viewport, dimension numbers that overlap), panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
+| Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, sizes with units, refusals and warnings for what a model can't see, sheets that fill the page and don't cut the drawing off, revision clouds around a door or window by its name, the nearest place for a section cut on a joint, a warning that names pieces of a 3D view that hang in the air, tool groups picked from the task and the open drawing (`TEMARICAD_TOOL_GROUPS`), a spatial report in `view_drawing` (coverage, notes that hit the title block or a viewport, dimension numbers that overlap), panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
 | DXF fidelity | Exact export, the original file kept and only changes put in, sheets, tables, pictures and fonts shown, comparison tool | Dec 2026 |
 | 3D views | Boxes, cylinders and outlines in isometric or perspective, walls cut away layer by layer, materials, callouts, real sizes, matching a view to a picture | Dec 2026 |
 | Wall panels | Layouts with numbers and tables, corners, gridlines and floors, sheets to order, Excel list, details, wall sections, fastening layouts, flat patterns, cutting files, gables, stepped and leaning walls, soffits | Dec 2026 |
@@ -57,7 +57,7 @@ Files:
 - Linked drawings (xrefs), and comparing two versions in the program.
 
 Local agent (Agent Bridge). Wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and adjusting an existing underlay are now exposed as Agent Bridge tools. Uploading a brand-new base64 picture or PDF underlay remains CLI/app-only. So does wrapping text.
-When a model guesses both the middle and the scale of a sheet and that cuts the drawing off, it only gets a warning.
+A sheet whose middle lies away from the middle of the drawing, at a scale that can't show all of it, counts as meant for a part: it only gets a warning. So does a scale set with `edit_viewports`.
 
 Drafting:
 

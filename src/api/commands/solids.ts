@@ -1,6 +1,7 @@
 // draw.solids: a 3D-looking view of boxes, cylinders and swept outlines, as flat shapes.
 // solids.info and solids.edit read and change what a view is made from.
 import { MAX_SOLIDS, type SolidItem, type SolidsRecipe, countSolids, pictureOf, readColor, readSolid, readView } from "../../kernel/solidItems";
+import { hangingPieces } from "../../kernel/floating";
 import { wallRecipe } from "../../kernel/wallBuild";
 import { MATERIAL_IDS } from "../../kernel/materials";
 import type { Entity } from "../../kernel/types";
@@ -34,6 +35,19 @@ function readSolids(s: SessionLike, raw: unknown, arg = "solids"): SolidItem[] {
 function assertCount(solids: SolidItem[]) {
   const n = countSolids(solids);
   if (n > MAX_SOLIDS) throw new CommandError("bad_args", `At most ${MAX_SOLIDS} solids in one view, repeats and back panels included (this has ${n}).`, { argument: "solids" });
+}
+
+/** Names the pieces that hang in the air. Some are meant to, so it is only said. */
+function hanging({ solids }: SolidsRecipe): { warnings?: string[] } {
+  const loose = hangingPieces(solids);
+  if (!loose.length) return {};
+  const words = loose.slice(0, 12).map((h) => {
+    const s = solids[h.piece];
+    const what = s.name ? `"${s.name}" (solid ${h.piece})` : `solid ${h.piece} (${s.kind})`;
+    return `${what}${h.of > 1 ? `, ${h.copies === h.of ? `all ${h.of}` : `${h.copies} of its ${h.of}`}` : ""}, lowest at z ${+h.bottom.toFixed(1)}`;
+  });
+  const more = loose.length - words.length;
+  return { warnings: [`Hanging in the air, touching nothing that stands on the floor: ${words.join("; ")}${more ? `; and ${more} more` : ""}. If that isn't meant, as with a wall shelf or a lamp, move or lengthen them with solids.edit until they touch what holds them.`] };
 }
 
 function assertLayers(s: SessionLike, solids: SolidItem[]) {
@@ -70,11 +84,8 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
-    return drawView(s, a, "3D View", () => ({
-      solids: readSolids(s, a.solids),
-      view: reading("view", () => readView(a.view ?? "iso-right")),
-      ...edgeArg(a),
-    }));
+    const recipe: SolidsRecipe = { solids: readSolids(s, a.solids), view: reading("view", () => readView(a.view ?? "iso-right")), ...edgeArg(a) };
+    return { ...drawView(s, a, "3D View", () => recipe), ...hanging(recipe) };
   },
 });
 
@@ -174,6 +185,7 @@ register({
     };
     let solids: SolidItem[];
     if (a.solids !== undefined) solids = readSolids(s, a.solids);
+    else if (["change", "remove", "add"].every((k) => a[k] === undefined)) solids = old;
     else {
       const raw: (Record<string, unknown> | null)[] = old.map((x) => ({ ...x }));
       for (const [n, c] of ((a.change ?? []) as Record<string, unknown>[]).entries()) {
@@ -195,7 +207,8 @@ register({
     // A whole new list of solids makes a wall an ordinary view. Another viewpoint is all that may change otherwise.
     const { wall, ...plain } = v.recipe;
     const recipe: SolidsRecipe = wall && a.solids === undefined ? wallRecipe(wall, view, v.recipe.edgeColor) : { ...plain, solids, view };
-    return redrawView(s, v, { ...recipe, ...edgeArg(a) });
+    const done = redrawView(s, v, { ...recipe, ...edgeArg(a) });
+    return recipe.wall || recipe.solids === old ? done : { ...done, ...hanging(recipe) };
   },
 });
 

@@ -96,6 +96,44 @@ const INSIDE = 420;
 const BELOW = 610;
 const FRAME = 100;
 
+/** A cut keeps this far from joints and from the sides of openings, where there is room. */
+const CLEAR = 50;
+
+/** Does an upright line here go through a panel? */
+const cuts = (p: PanelLayout, panels: Panel[], x: number) => x > 0 && x < p.width && panels.some((q) => through(q, x).length > 0);
+
+/** The place nearest to `x` where a section can be drawn, in whole inches or centimetres where that fits. */
+export function nearestCut(p: PanelLayout, panels: Panel[], x: number, units: UnitSystem): number | null {
+  const step = isImperial(units) ? IN : 10;
+  const onFloor = (v: number) => {
+    if (!p.outline) return true;
+    const spans = outlineSpans(p.outline, v, true);
+    return spans.length === 1 && spans[0][0] <= 1;
+  };
+  const sides = [...panels, ...p.openings].flatMap((q) => [q.x, q.x + q.width]);
+  const places = panels
+    .flatMap((q) => {
+      const m = Math.min(CLEAR, q.width / 2);
+      const [lo, hi] = [q.x + m, q.x + q.width - m];
+      // Beside the other sides that fall inside this panel too: those of openings, and of panels in other rows.
+      const near = [x, lo, hi, ...sides.flatMap((s) => [s - CLEAR, s + CLEAR])].map((v) => Math.min(hi, Math.max(lo, v)));
+      return near.flatMap((v) => [Math.floor(v / step) * step, Math.ceil(v / step) * step, v].filter((r, i) => i === 2 || (r >= lo - EPS && r <= hi + EPS)));
+    })
+    .filter((v) => cuts(p, panels, v) && onFloor(v));
+  const clear = places.filter((v) => !sides.some((s) => Math.abs(v - s) < CLEAR - EPS));
+  const round = (v: number) => Math.abs(v / step - Math.round(v / step)) < 1e-6;
+  const best = (list: number[]) => [...list].sort((a, b) => Math.abs(a - x) + (round(a) ? 0 : step) - Math.abs(b - x) - (round(b) ? 0 : step))[0];
+  return best(clear) ?? best(places) ?? null;
+}
+
+/** Why no section can be drawn here, with the nearest place that works; null when one can. */
+export function missedCut(p: PanelLayout, panels: Panel[], x: number, units: UnitSystem): string | null {
+  if (cuts(p, panels, x)) return null;
+  const at = nearestCut(p, panels, x, units);
+  const why = x <= 0 || x >= p.width ? `is not on the wall, which goes from 0 to ${sizeText(p.width, units)}` : p.openings.some((o) => x > o.x && x < o.x + o.width) ? "doesn't go through a panel" : "runs along a joint and doesn't go through a panel";
+  return `A section at ${sizeText(x, units)} ${why}. ${at === null ? "Choose a place off the joints." : `The nearest place that works is ${sizeText(at, units)}.`}`;
+}
+
 export function wallSection(p: PanelLayout, s: SectionSettings, x: number, units: UnitSystem): WallSection {
   const composite = p.system !== "phenolic";
   const back = composite ? (p.returns?.[0] ?? IN) : s.panel;
@@ -108,15 +146,16 @@ export function wallSection(p: PanelLayout, s: SectionSettings, x: number, units
   const far = board + INSIDE;
   const only = uprightOnly(p);
   if (only) throw new Error(only);
+  const { panels, rows } = layoutPanels(p, units);
+  const missed = missedCut(p, panels, x, units);
+  if (missed) throw new Error(missed);
   // Where the wall ends here: it may slope or step.
   const wallHere = p.outline ? outlineSpans(p.outline, x, true) : [[0, p.height]];
   if (wallHere.length > 1 || (wallHere.length && wallHere[0][0] > 1)) throw new Error(`At ${sizeText(x, units)} the bottom of the wall isn't at its lowest level. Sections are drawn only where the wall stands on the floor.`);
   const H = wallHere[0]?.[1] ?? p.height;
-  const { panels, rows } = layoutPanels(p, units);
   const girts = (a: number, b: number) => (p.outline ? [a, ...girtRows(rows, p.height, s.spacing).filter((y) => y > a + 40 && y < b - 40), b] : girtHeights(cut, a, b, s.spacing));
   const cut = panels.flatMap((q) => through(q, x)).sort((a, b) => a[0] - b[0]);
   const holes = p.openings.filter((o) => x > o.x && x < o.x + o.width).sort((a, b) => a.y - b.y);
-  if (!(x > 0 && x < p.width) || !cut.length) throw new Error(`A section at ${sizeText(x, units)} doesn't go through a panel. Choose a place off the joints.`);
   const text = (mm: number) => sizeText(mm, units) + (isImperial(units) ? "" : " MM");
 
   const pieces: Piece[] = [];

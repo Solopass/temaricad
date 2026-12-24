@@ -129,7 +129,7 @@ export const newTools: Record<string, () => Promise<void>> = {
 
     await on("composite wall");
     await ok("add_revision", { text: "Window moved" });
-    for (const args of [{ around: ["north"] }, { box: [{ x: 0, y: 0 }, { x: "4 ft", y: "3 ft" }] }, { points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 500, y: 800 }] }, { at: { x: 100, y: 100 } }, { around: ["north"], arc: 50 }])
+    for (const args of [{ around: ["north"] }, { around: ["W1"] }, { around: ["north/W1", "north"] }, { box: [{ x: 0, y: 0 }, { x: "4 ft", y: "3 ft" }] }, { points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 500, y: 800 }] }, { at: { x: 100, y: 100 } }, { around: ["north"], arc: 50 }])
       await ok("draw_revision", args, "medium");
     await no("draw_revision", {}, "nowhere to draw");
     await no("draw_revision", { around: ["nosuch"] }, "wrong name", "high");

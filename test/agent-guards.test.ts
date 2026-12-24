@@ -122,7 +122,8 @@ describe("rooms", () => {
 describe("sheets", () => {
   test("a sheet that cuts the layout off says so; show makes one that doesn't", async () => {
     await run("draw_panels", { ...wall, width: 20000, name: "front", title: "Front", at });
-    const bad = await run("add_layout", { name: "A", scale: 20 });
+    const { viewport } = await run("add_layout", { name: "A" });
+    const bad = await run("edit_viewports", { layout: "A", viewports: [{ id: viewport.id, scale: 20 }] });
     expect(said(bad)).toMatch(/cuts off.*panel layout "front".*"show": \["front"\]/);
     const good = await run("add_layout", { name: "B", show: ["front"] });
     expect(good.warnings).toBeUndefined();
