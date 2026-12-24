@@ -7,7 +7,7 @@ import { Session } from "../src/api/session";
 import { exportDxf, importDxf } from "../src/io/dxfCodec";
 import { parseDocument, serializeDocument } from "../src/io/nativeJson";
 import { detailDefaults } from "../src/kernel/panelDetails";
-import { fixingDefaults, fixings, RAIL_LONG } from "../src/kernel/fixings";
+import { fixingDefaults, fixingNotes, fixings, RAIL_LONG } from "../src/kernel/fixings";
 import { layoutPanels, newLayoutSettings, readPanels } from "../src/kernel/panels";
 import type { PolylineEntity } from "../src/kernel/types";
 import { girtHeights, sectionDefaults, wallSection } from "../src/kernel/wallSection";
@@ -73,9 +73,6 @@ for (const system of ["composite", "phenolic"] as const) {
         expect(at.x).toBeGreaterThanOrEqual(q.x - 1e-6);
         expect(at.x).toBeLessThanOrEqual(q.x + q.width + 1e-6);
         expect(OPENINGS.some((o) => at.x > o.x && at.x < o.x + o.width && at.y > o.y && at.y < o.y + o.height)).toBe(false);
-        // Within a joint and the 1 1/2" of a rail's flange, or within a joint of a girt.
-        const near = system === "phenolic" ? 45 : 20;
-        expect(f.bars.some((b) => Math.min(b.a.x, b.b.x) - near <= at.x && Math.max(b.a.x, b.b.x) + near >= at.x && Math.min(b.a.y, b.b.y) - near <= at.y && Math.max(b.a.y, b.b.y) + near >= at.y)).toBe(true);
       }
       if (system === "phenolic") {
         expect(holds.filter((h) => h.fixed)).toHaveLength(1);
@@ -122,6 +119,108 @@ for (const system of ["composite", "phenolic"] as const) {
     expect(session.doc.entities).toEqual(before.entities);
   });
 }
+
+/** What is wrong with a fastening layout, in words. */
+function faults(p: ReturnType<typeof layout>, units: "architectural" | "mm" = "architectural"): string[] {
+  const f = fixings(p, fixingDefaults(units), units);
+  const out: string[] = [];
+  const boards = p.system === "phenolic";
+  for (const { panel, holds } of f.panels)
+    for (const { at, beyond } of holds) {
+      // Rails: their middle or the shared joint beside the rivet, at that height. Girts: at the edge or its joint, along that edge.
+      const held = f.bars.some((b) => {
+        const [x0, x1, y0, y1] = [Math.min(b.a.x, b.b.x), Math.max(b.a.x, b.b.x), Math.min(b.a.y, b.b.y), Math.max(b.a.y, b.b.y)];
+        return boards ? Math.abs(x0 - at.x) <= 38.2 + p.joint && y0 <= at.y && y1 >= at.y : x0 - 20 <= at.x && x1 + 20 >= at.x && y0 - 20 <= at.y && y1 + 20 >= at.y;
+      });
+      if (!held) out.push(`${panel.mark} has nothing behind (${at.x.toFixed()}, ${at.y.toFixed()})`);
+      if (beyond && !panel.wrap?.[beyond]) out.push(`${panel.mark} isn't folded`);
+    }
+  for (const b of f.bars) {
+    const mid = { x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 };
+    if (p.openings.some((o) => (boards ? mid.x > o.x - 5 && mid.x < o.x + o.width + 5 : mid.x > o.x + 1 && mid.x < o.x + o.width - 1) && b.a.y < o.y + o.height - 1 && b.b.y > o.y + 1)) out.push(`a bar crosses an opening at (${mid.x.toFixed()}, ${mid.y.toFixed()})`);
+    if (!boards && b.a.y < 1 && b.b.y < 1 && p.openings.some((o) => o.y <= 1 && mid.x > o.x && mid.x < o.x + o.width)) out.push("a girt crosses a door at the floor");
+    // Every rail holds something.
+    if (boards && !f.panels.some((q) => q.holds.some((h) => Math.abs(h.at.x - b.a.x) <= 38.2 + p.joint && h.at.y >= b.a.y && h.at.y <= b.b.y))) out.push(`nothing on the rail at ${b.a.x.toFixed()}`);
+  }
+  return out;
+}
+
+test("boards narrowed by a door have rails of their own, and no support crosses the doorway", () => {
+  for (const system of ["composite", "phenolic"] as const) expect(faults(layout(system, { height: 14 * FT, openings: [{ name: "D1", x: 30 * FT, y: 0, width: 3 * FT, height: 7 * FT, kind: "door" }] }))).toEqual([]);
+});
+
+test("whatever the wall, every fastener has a support behind it", () => {
+  let seed = 7;
+  const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  let made = 0;
+  for (let i = 0; i < 300; i++) {
+    const system = i % 2 ? "phenolic" : "composite";
+    const openings: typeof OPENINGS = [];
+    for (let x = 2 + rnd(8); x < 34; x += 5 + rnd(12)) {
+      const door = rnd(3) === 0;
+      openings.push({ name: `O${x}`, x: x * FT + rnd(12) * 25.4, y: door ? 0 : (1 + rnd(6)) * FT, width: (2 + rnd(3)) * FT, height: (3 + rnd(5)) * FT, kind: door ? "door" : "window" });
+    }
+    const corners = system === "composite" ? { left: { kind: "wraps", size: 152.4 }, right: { kind: "covered", size: 152.4 } } : undefined;
+    let p: ReturnType<typeof layout>;
+    try {
+      p = layout(system, { openings, panelWidth: (2 + rnd(4)) * FT, panelHeight: (3 + rnd(6)) * FT, around: rnd(2) ? "notch" : "joints", ...(corners ? { corners } : {}) });
+      layoutPanels(p, "architectural");
+    } catch {
+      continue;
+    }
+    made++;
+    expect(faults(p)).toEqual([]);
+    expect(faults(p, "mm")).toEqual([]);
+  }
+  expect(made).toBeGreaterThan(150);
+});
+
+test("rivets in millimeters: no step is longer than asked, and the sums end", () => {
+  for (let height = 1000; height < 3000; height += 7) {
+    const p = layout("phenolic", { openings: [], levels: [], height, panelHeight: height });
+    for (const { xs, ys } of fixings(p, fixingDefaults("mm"), "mm").panels) for (const v of [xs, ys]) for (let i = 1; i < v.length; i++) expect(v[i] - v[i - 1]).toBeLessThanOrEqual(600 + 1e-6);
+  }
+});
+
+test("a panel folded around a corner has clips on its far edge, drawn open beside the wall", () => {
+  const p = layout("composite", { openings: [], corners: { left: { kind: "wraps", size: 152.4 }, right: { kind: "covered", size: 152.4 } } });
+  const f = fixings(p, fixingDefaults("architectural"), "architectural");
+  const [end, next] = [f.panels[0], f.panels[1]];
+  expect(end.holds.filter((h) => h.beyond === "left").length).toBe(end.holds.filter((h) => h.up && !h.beyond).length);
+  expect(end.holds.length).toBe(next.holds.length);
+  // At the covered end the girts reach the corner.
+  expect(Math.max(...f.bars.map((b) => b.b.x))).toBeCloseTo(40 * FT, 6);
+  expect(fixingNotes(p, fixingDefaults("architectural"), f, "architectural").join()).toContain("OPEN MARKS: ");
+  expect(fixingNotes(p, fixingDefaults("mm"), f, "mm").join()).toContain("CLIPS OF 100 MM");
+});
+
+test("views that grow move clear of their neighbours, and marks name their sheet at once", () => {
+  const { s, run } = open("composite");
+  run("draw.sections", { layout: "p", group: "x", layer: "d" });
+  run("draw.fixings", { layout: "p", group: "f", layer: "d" });
+  run("draw.details", { layout: "p", group: "g", layer: "d" });
+  const carrier = (g: string) => s.doc.entities.find((e): e is PolylineEntity => e.kind === "polyline" && !!(e.panelView || e.panelDetails) && e.groups?.at(-1) === g)!;
+  const { cuts } = carrier("x").panelView!.of;
+  expect(cuts!.every((c) => c.sheet)).toBe(true);
+  // Numbered as they stand, from left to right.
+  expect(cuts!.map((c) => c.x)).toEqual(cuts!.map((c) => c.x).sort((a, b) => a - b));
+  const box = (g: string) => {
+    const { points } = carrier(g);
+    return { x0: points[0].x, x1: points[1].x, y0: points[0].y, y1: points[2].y };
+  };
+  const clear = () => {
+    const all = ["x", "f", "g"].map(box);
+    return all.every((a, i) => all.every((b, j) => i === j || a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0));
+  };
+  expect(clear()).toBe(true);
+  run("panels.edit", { id: "p", width: "60'", height: "24'", cuts: [{ name: "1", x: "8'" }, { name: "2", x: "19'-6\"" }, { name: "3", x: "35'" }, { name: "4", x: "50'" }, { name: "5", x: "55'" }] });
+  expect(clear()).toBe(true);
+  // Every window is still on its own set.
+  for (const g of ["x", "f", "g"]) {
+    const b = box(g);
+    expect(s.doc.layouts!.some((l) => l.viewports.some((v) => Math.abs(v.cx - (b.x0 + b.x1) / 2) < 1e-6 && Math.abs(v.cy - (b.y0 + b.y1) / 2) < 1e-6))).toBe(true);
+  }
+});
 
 test("girts stand at the joints and no further apart than asked", () => {
   const g = girtHeights([[0, 990], [1000, 3000]], 0, 3000, 600);

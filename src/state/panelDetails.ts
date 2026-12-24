@@ -6,7 +6,7 @@ import type { PrimContext } from "../kernel/prims";
 import { transformEntity } from "../kernel/edit";
 import { LINE_HEIGHT, textLines, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
-import type { CadDocument, DimensionEntity, Entity, Id, Layout, PolylineEntity, StyleRef, TextEntity, UnitSystem } from "../kernel/types";
+import type { BBox, CadDocument, DimensionEntity, Entity, Id, Layout, PolylineEntity, StyleRef, TextEntity, UnitSystem } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { fitOnSheet, larger, sheetOps, sheetWords, takenBy } from "./fitSheet";
 import type { Op, Patch } from "./ops";
@@ -233,6 +233,12 @@ const middleOf = (list: Entity[]): Vec2 => {
   return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
 };
 
+const boxOfFrame = (list: Entity[]): BBox => {
+  const { points } = list[0] as PolylineEntity;
+  const [xs, ys] = [points.map((q) => q.x), points.map((q) => q.y)];
+  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+};
+
 /** The smallest usual paper, and the details side by side on it, for a set on a sheet of its own. In a set with a full title block that is the paper of the other sheets when it fits there. */
 function ownSheet(doc: CadDocument, sizes: { columns: number; w: number; h: number }[]): { columns: number; w: number; h: number; paper: { w: number; h: number } } {
   const base = { paperId: isImperial(doc.units) ? "letter" : "a4", landscape: true, pagesX: 1, pagesY: 1 };
@@ -255,7 +261,19 @@ export function setAgain(doc: CadDocument, v: { carrier: PolylineEntity; place: 
   const k = doc.layers.find((l) => l.id === v.carrier.layerId)?.scale || 1;
   const look = { newId, layerId: v.carrier.layerId, k, groups: v.carrier.groups!, tags: v.carrier.tags };
   const corner = apply(v.place, { x: 0, y: sizeOf([v.carrier])[1] - sizeOf(draw(v.place, look))[1] });
-  const shapes = draw({ ...v.place, e: corner.x, f: corner.y }, look);
+  let shapes = draw({ ...v.place, e: corner.x, f: corner.y }, look);
+  // A set with a sheet of its own that has grown into its neighbour would show it there too: it moves clear of everything.
+  const shown = (l: Layout) => l.viewports.length === 1 && !!l.paper && dist({ x: l.viewports[0].cx, y: l.viewports[0].cy }, middleOf([v.carrier])) <= 1e-3 * k;
+  if (doc.layouts?.some(shown)) {
+    const group = v.carrier.groups!.at(-1);
+    const others = takenBy(doc.entities.filter((e) => e.groups?.at(-1) !== group), undefined);
+    const hits = (b: BBox, o: BBox) => b.minX - 2 * k < o.maxX && b.maxX + 2 * k > o.minX && b.minY - 2 * k < o.maxY && b.maxY + 2 * k > o.minY;
+    const [old, grown] = [boxOfFrame([v.carrier]), boxOfFrame(shapes)];
+    if (others.some((o) => hits(grown, o) && !hits(old, o))) {
+      const right = Math.max(sheetBounds(doc).maxX, ...others.map((o) => o.maxX)) + 20 * k;
+      shapes = draw({ ...v.place, e: corner.x + right - grown.minX, f: corner.y }, look);
+    }
+  }
   // A window that showed just this set goes on showing all of it.
   const was = middleOf([v.carrier]);
   const now = middleOf(shapes);

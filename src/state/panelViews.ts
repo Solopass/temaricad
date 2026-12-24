@@ -2,7 +2,7 @@
 // Each is one group of plain shapes in a frame, which carries what it was made from, so it follows its layout.
 import { dimStyleOf } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
-import { CLIP_LONG, clipRows, drillRows, fixingDefaults, fixingNotes, fixings } from "../kernel/fixings";
+import { clipLong, clipRows, drillRows, fixingDefaults, fixingNotes, fixings } from "../kernel/fixings";
 import { type PanelDetails, detailDefaults } from "../kernel/panelDetails";
 import { type PanelLayout, layoutPanels } from "../kernel/panels";
 import type { PrimContext } from "../kernel/prims";
@@ -27,6 +27,20 @@ const DIM = 9;
 const WORDS = 46;
 /** Room for the places of rails or girts, written beside the wall. */
 const ORDINATE = 22;
+/** Places in order, moved as little as it takes to be this far apart. */
+function apart(v: number[], least: number): number[] {
+  // Runs of neighbours that would touch stand around their own middle.
+  const runs: { middle: number; n: number }[] = [];
+  for (const x of v) {
+    let run = { middle: x, n: 1 };
+    for (let last = runs.at(-1); last && run.middle - last.middle < ((run.n + last.n) / 2) * least - 1e-9; last = runs.at(-1)) {
+      run = { middle: (run.middle * run.n + last.middle * last.n) / (run.n + last.n), n: run.n + last.n };
+      runs.pop();
+    }
+    runs.push(run);
+  }
+  return runs.flatMap(({ middle, n }) => Array.from({ length: n }, (_, i) => middle + (i - (n - 1) / 2) * least));
+}
 const WARN = "#b00018";
 const HOLD: StyleRef = { color: "#0a4fb0", dash: "dashed", penWeight: 0.35 };
 
@@ -162,7 +176,9 @@ function fixingShapes(doc: Doc, set: PanelView, look: DetailsLook): Entity[] {
   const listWide = Math.max(...list.lines.flat().map((q) => q.x));
   const listTall = -Math.min(...list.lines.flat().map((q) => q.y));
   const [w, h] = [p.width / k, p.height / k];
-  const [left, below, above] = [PAD + DIM + 6 + (boards ? 0 : ORDINATE), DIM + 6 + (boards ? ORDINATE : 0), 12];
+  // Room for the clips drawn beside a corner.
+  const beside = p.corners?.left?.kind === "wraps" ? 3 : 0;
+  const [left, below, above] = [PAD + DIM + 6 + (boards ? 0 : ORDINATE + beside), DIM + 6 + (boards ? ORDINATE : 0), 12];
   const W = Math.max(left + w + PAD + 4, listWide + 2 * PAD, 200);
   const words = noteLines([...f.warnings.map((x) => x.toUpperCase()), ...fixingNotes(p, s, f, doc.units)], W - 2 * PAD - 8);
   const H = words.tall + listTall + PAD + TITLE + below + h + above;
@@ -201,28 +217,32 @@ function fixingShapes(doc: Doc, set: PanelView, look: DetailsLook): Entity[] {
       const c = on(o.at);
       if (boards) out.push(pn.circle(c, 0.9, { penWeight: 0.18, fill: "solid", fillColor: o.fixed ? black : "#ffffff" }));
       else {
-        const [a, b] = [CLIP_LONG / 2, 0.5 * k];
+        const [a, b] = [clipLong(doc.units) / 2, 0.5 * k];
         const [dx, dy] = o.up ? [b, a] : [a, b];
-        out.push(line([{ x: c.x - dx, y: c.y - dy }, { x: c.x + dx, y: c.y - dy }, { x: c.x + dx, y: c.y + dy }, { x: c.x - dx, y: c.y + dy }], { fill: "solid", fillColor: black, penWeight: 0.13 }, true));
+        // On the far edge of a folded panel: beside the corner, and open.
+        if (o.beyond) c.x += (o.beyond === "left" ? -1.8 : 1.8) * k;
+        out.push(line([{ x: c.x - dx, y: c.y - dy }, { x: c.x + dx, y: c.y - dy }, { x: c.x + dx, y: c.y + dy }, { x: c.x - dx, y: c.y + dy }], { fill: "solid", fillColor: o.beyond ? "#ffffff" : black, penWeight: 0.13 }, true));
       }
     }
   }
   // Where the rails are from the left end, or the girts from the bottom: all from one point, so that no error adds up.
   const near = (v: number[]) => v.sort((a, b) => a - b).filter((n, i, all) => !i || n - all[i - 1] > 1);
   const size = 2.2;
-  for (const v of near(f.bars.filter((b) => !b.edge).map((b) => (boards ? b.a.x : b.a.y)))) {
-    // Its ends have the overall dimension.
-    if (v < 1 || v > (boards ? p.width : p.height) - 1) continue;
+  // The ends of the wall have the overall dimension.
+  const places = near(f.bars.filter((b) => !b.edge).map((b) => (boards ? b.a.x : b.a.y))).filter((v) => v >= 1 && v <= (boards ? p.width : p.height) - 1);
+  const spread = apart(places.map((v) => v / k), size * 1.3);
+  for (const [i, v] of places.entries()) {
     const words = sizeWords(doc, v);
-    const at = boards ? { x: x0 + v / k, y: y0 } : { x: x0, y: y0 + v / k };
+    const at = boards ? { x: x0 + v / k, y: y0 } : { x: x0 - beside, y: y0 + v / k };
+    const to = boards ? { x: x0 + spread[i], y: y0 } : { x: x0 - beside, y: y0 + spread[i] };
     const [dx, dy] = boards ? [0, -1] : [-1, 0];
-    out.push(pn.seg(page(at.x + 1 * dx, at.y + 1 * dy), page(at.x + 4 * dx, at.y + 4 * dy), { penWeight: 0.18 }));
-    const word = text(page(at.x + 5 * dx + (boards ? 0.36 * size : 0), at.y + 5 * dy - (boards ? 0 : 0.36 * size)), words, size, { align: "right" });
+    out.push(pn.seg(page(at.x + 1 * dx, at.y + 1 * dy), page(to.x + 4 * dx, to.y + 4 * dy), { penWeight: 0.18 }));
+    const word = text(page(to.x + 5 * dx + (boards ? 0.36 * size : 0), to.y + 5 * dy - (boards ? 0 : 0.36 * size)), words, size, { align: "right" });
     out.push(boards ? { ...word, rotation: Math.PI / 2 } : word);
   }
   const overall = (a: Vec2, b: Vec2, linePoint: Vec2, mm: number) => out.push(pn.dim(on(a), on(b), linePoint, mm, sizeWords(doc, mm)));
   overall({ x: 0, y: 0 }, { x: p.width, y: 0 }, page(x0 + w / 2, y0 - (boards ? ORDINATE : 0) - DIM), p.width);
-  overall({ x: 0, y: 0 }, { x: 0, y: p.height }, page(x0 - (boards ? 0 : ORDINATE) - DIM, y0 + h / 2), p.height);
+  overall({ x: 0, y: 0 }, { x: 0, y: p.height }, page(x0 - (boards ? 0 : ORDINATE + beside) - DIM, y0 + h / 2), p.height);
 
   let y = y0 - below - 6;
   out.push(text(page(PAD, y), `FASTENING LAYOUT${p.name ? `: ${p.name.toUpperCase()}` : ""}`, 5, { bold: true }));
@@ -315,7 +335,8 @@ export function usualCuts(p: PanelLayout, units: UnitSystem): number[] {
     return tries.find(clear) ?? tries[0];
   };
   const spans = [wide(false), wide(true)].flatMap((o): [number, number][] => (o ? [[o.x, o.x + o.width]] : []));
-  return [...spans, ...(solid ? [solid] : [])].map(place);
+  // Numbered from left to right, as they stand on the elevation.
+  return [...spans, ...(solid ? [solid] : [])].map(place).sort((a, b) => a - b);
 }
 
 /** A new view, as one step after `before`, on the sheet or on one of its own. */

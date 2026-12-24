@@ -6,6 +6,7 @@ import type { PanelView, PolylineEntity } from "../../kernel/types";
 import { SECTION_FIELDS, readSection, wallSection } from "../../kernel/wallSection";
 import { type FoundView, VIEW_CHANGED, cutNames, placeView, usualCuts, viewAgain, viewOfPanels, viewStart, viewsFor } from "../../state/panelViews";
 import type { Op } from "../../state/ops";
+import { after, sheetRefs } from "../../state/sheetIndex";
 import { redrawPanels } from "../../state/panels";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { type SessionLike, newId } from "../session";
@@ -54,6 +55,8 @@ function place(s: SessionLike, a: Record<string, unknown>, kind: PanelView["kind
     const given = cutsArg as { name?: string; x: unknown }[] | undefined;
     const xs = given?.map((c) => lengthArg(c.x, s.doc.units, "cuts.x")) ?? of.layout.cuts?.map((c) => c.x) ?? usualCuts(of.layout, s.doc.units);
     const free = cutNames(s.doc, xs.length);
+    // Without names of their own they are numbered from left to right.
+    if (given && !given.some((c) => c.name)) xs.sort((a, b) => a - b);
     const cuts: PanelCut[] = given || !of.layout.cuts ? xs.map((x, i) => ({ name: given?.[i].name ?? free[i], x })) : of.layout.cuts;
     layout = reading("cuts", () => readPanels({ ...of.layout, cuts }));
     editableEntities(s, of.members.map((e) => e.id));
@@ -62,9 +65,11 @@ function place(s: SessionLike, a: Record<string, unknown>, kind: PanelView["kind
   const set = settings(s, a, viewStart(s.doc, kind, layout, id));
   const at = a.at === undefined ? null : pointArg(a.at, s.doc.units, "at");
   const made = reading("layout", () => placeView(s.doc, s.index.ctx, set, at, { newId, layerId: layer.id, k: layer.scale || 1, groups: [group], tags: a.tags === undefined ? [] : tagsArg(a.tags) }, a.columns as number | undefined, before));
-  s.commit(made.patch);
+  // The marks on the elevation say at once on which sheet the sections are.
+  const refs = kind === "sections" ? sheetRefs(after(s.doc, made.patch), s.index.ctx, newId) : null;
+  s.commit(refs ? { ...made.patch, ops: [...made.patch.ops, ...refs.patch.ops] } : made.patch);
   const [corner] = (made.shapes[0] as PolylineEntity).points;
-  return { set, result: { group, at: [corner.x, corner.y], ...(made.sheet ? { sheet: made.sheet } : {}), created: made.shapes.map((e) => e.id) } };
+  return { set, result: { group, at: [corner.x, corner.y], ...(made.sheet ? { sheet: made.sheet } : {}), created: s.doc.entities.filter((e) => e.groups?.at(-1) === group).map((e) => e.id) } };
 }
 
 const toldSections = (s: SessionLike, set: PanelView) => ({ sections: (set.of.cuts ?? []).map((c) => ({ name: c.name, x: c.x, details: wallSection(set.of, set.section!, c.x, s.doc.units).marks.map((m) => m.letter) })) });

@@ -4,6 +4,7 @@ import { host } from "../api/host";
 import { execute } from "../api/registry";
 import { postNotice } from "./notices";
 import { flatsFor, placeFlats } from "./panelFlats";
+import { viewsFor } from "./panelViews";
 import { selectedPanels } from "./panels";
 import { canEditLayer } from "./selection";
 import { storeSession } from "./storeSession";
@@ -36,7 +37,9 @@ export function drawPanelView(kind: "sections" | "fixings") {
   const found = selectedPanels(doc, selection) ?? (all.length === 1 ? selectedPanels(doc, new Set([all[0].id])) : null);
   if (typeof found === "string") return postNotice(found);
   if (!found) return postNotice(all.length ? "Select the panel layout first." : "There is no panel layout in this drawing. Make one with Arrange ▸ Panel Layout.");
-  const r = execute(storeSession, `draw.${kind}`, { layout: found.carrier.groups!.at(-1)! });
+  const id = found.carrier.groups!.at(-1)!;
+  if (viewsFor(doc, id, kind).length) return postNotice(`This layout has ${kind === "sections" ? "wall sections" : "a fastening layout"} already. ${kind === "sections" ? "They follow" : "It follows"} it when you change the layout.`);
+  const r = execute(storeSession, `draw.${kind}`, { layout: id });
   if (!r.ok) return postNotice(r.error?.message ?? "That didn't work.", "error");
   const { sheet } = r.data as { sheet?: string };
   if (sheet) postNotice(sheet);
