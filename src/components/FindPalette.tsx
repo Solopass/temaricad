@@ -2,7 +2,7 @@
 // It stays open beside the drawing, so that what is found can be seen before it is replaced.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { viewportRef } from "../canvas/controller";
-import { type Hit, findText, replaceText, skippedWords } from "../state/findText";
+import { type Hit, findText, foundWords, replaceText, skippedWords } from "../state/findText";
 import { newId, useDocumentStore } from "../state/useDocumentStore";
 import { Palette } from "./Palette";
 
@@ -27,7 +27,6 @@ export function FindPalette({ asked, onClose }: { asked: number; onClose(): void
 
   const options = { matchCase, wholeWords };
   const hits = useMemo(() => findText(doc, find, { matchCase, wholeWords }), [doc, find, matchCase, wholeWords]);
-  const count = hits.reduce((n, h) => n + h.count, 0);
   const found = at ? hits.findIndex((h) => keyOf(h) === at.key) : -1;
   const free = hits.filter((h) => !h.locked).length;
 
@@ -62,7 +61,7 @@ export function FindPalette({ asked, onClose }: { asked: number; onClose(): void
   };
 
   const now = found >= 0 ? hits[found] : undefined;
-  const status = said || (!find.trim() ? "Looks through the drawing, every sheet, tables, symbols and the title block." : !hits.length ? "Not found." : now ? `${found + 1} of ${hits.length}: ${now.where}.${now.locked ? ` It is ${now.locked}.` : ""}` : `Found ${times(count)}${hits.length > 1 ? ` in ${hits.length} places` : ""}.`);
+  const status = said || (!find.trim() ? "Looks through the drawing, every sheet, tables, symbols and the title block." : now ? `${found + 1} of ${hits.length}: ${now.where}.${now.locked ? ` It is ${now.locked}.` : ""}` : foundWords(hits));
   const field = (label: string, value: string, set: (v: string) => void, enter: () => void, ref?: React.Ref<HTMLInputElement>) => (
     <label className="grid grid-cols-[76px_1fr] items-center gap-1">
       <span>{label}</span>
@@ -114,7 +113,7 @@ export function FindPalette({ asked, onClose }: { asked: number; onClose(): void
             <button className="mac-btn" disabled={!now || !!now.locked} onClick={() => replace(now)}>
               Replace
             </button>
-            <button className="mac-btn" disabled={!free} onClick={() => replace()}>
+            <button className="mac-btn" disabled={!free} title={hits.length && !free ? "None of these can be replaced" : undefined} onClick={() => replace()}>
               Replace All
             </button>
           </span>

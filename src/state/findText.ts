@@ -246,10 +246,21 @@ export function replaceText(doc: CadDocument, find: string, by: string, o: FindO
   return { patch: { label: "Replace Text", ops }, count: ops.length ? count : 0, skipped: hits.filter((h) => h.locked) };
 }
 
-/** What was left alone, in a sentence. Empty when nothing was. */
-export function skippedWords(skipped: Hit[]): string {
-  if (!skipped.length) return "";
+const reasons = (hits: Hit[]) => {
   const why = new Map<string, number>();
-  for (const h of skipped) why.set(h.locked!, (why.get(h.locked!) ?? 0) + h.count);
-  return `Left alone: ${[...why].map(([w, n]) => `${n} ${w}`).join("; ")}.`;
+  for (const h of hits) if (h.locked) why.set(h.locked, (why.get(h.locked) ?? 0) + h.count);
+  return [...why].map(([w, n]) => `${n} ${w}`).join("; ") + "." + (why.has(DRAWN) ? " Change those where they were set, such as a wall's name in Panel Layout." : "");
+};
+
+/** What was left alone, in a sentence. Empty when nothing was. */
+export const skippedWords = (skipped: Hit[]): string => (skipped.length ? `Left alone: ${reasons(skipped)}` : "");
+
+/** How many were found, and before anything is replaced, which of them can't be and why. */
+export function foundWords(hits: Hit[]): string {
+  const sum = (list: Hit[]) => list.reduce((n, h) => n + h.count, 0);
+  const [all, locked] = [sum(hits), sum(hits.filter((h) => h.locked))];
+  if (!all) return "Not found.";
+  const found = `Found ${all === 1 ? "1 time" : `${all} times`}${hits.length > 1 ? ` in ${hits.length} places` : ""}.`;
+  if (!locked) return found;
+  return `${found} ${locked < all ? `${locked} of them can't be replaced` : all === 1 ? "It can't be replaced" : "None can be replaced"}: ${reasons(hits)}`;
 }
