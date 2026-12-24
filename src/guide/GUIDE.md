@@ -112,8 +112,11 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 
 ### Text & Leader Callouts (`Q`)
 - **Click to Type**: Place single or multi-line text (use `\n` in text edits for multiple lines). Double-click any text entity to edit its contents; use the Methods bar for paper height, alignment, and rotation.
+- **Paragraph**: For long notes. Click two corners of the space the words should fill, then type; `Enter` starts a new line, and `Ctrl+Enter` or a click elsewhere finishes. Lines break at that width by themselves, and break anew whenever the words change. Drag the grip at the end of the first line to make any text narrower or wider, or set the width in **Get Info**. The lines of a numbered note ("1. ") line up under its words.
 - **Room Tag**: Switch the Text tool to **Room Tag**, click inside a closed room and type its name. The label shows the name and the net floor area inside the walls, and the area recomputes whenever the walls change (same undo step). A doorway counts only up to the face of the wall. CLI/MCP: `room.add`, `room.check`, `room.tag`, `room.update`, `room.list`.
 - **Leader Callout**: Switch the Text tool to **Leader Callout**, click what the arrow points at, click where the text goes (or corners of the line first), press `Enter` (or right-click), and type the words. Text, line and arrow are one object: move the text and the line follows, drag the arrow's handle to point elsewhere. An arrow on a named part of a 3D view stays on that part when the view changes.
+- **Words on a sheet**: On a layout tab, **Click to Type** and **Paragraph** put words on the sheet itself, at full size, and not in the drawing. So general notes stay where they are when a window is moved or gets another scale. Select, move, copy, restyle and delete them as in the drawing. A leader callout goes on the sheet when its arrow starts outside every window. Text on a sheet that came with another program's DXF can be changed too, and the rest of that file stays as it was.
+- **Find and Replace (`Ctrl+F`)**: Looks through the whole drawing: text, callouts, room names, dimension texts, tables, symbols, every sheet, sheet titles and the title block. **Next** goes to each place, **Replace All** changes them in one step that can be undone. Locked words, and words the program draws from its own settings such as panel numbers, are left alone and counted.
 
 ### Measure (`J`) & Get Info (`Ctrl+I`)
 - **Measure (`J`)**:
@@ -277,6 +280,6 @@ While an agent works, the badge in the top-right corner says what it is doing an
 6. **Check Area**: Press `Ctrl+I` (**Get Info**) to inspect exact area and perimeter.
 
 ### Tutorial 3: Multi-line Notes & Callouts
-1. **Leader Callout**: Press `Q` twice to switch to **Leader Callout**. Click the arrow tip on a part, click the shoulder point, press `Enter`, and type your note.
-2. **Multi-line Text**: Press `Q` (**Click to Type**), click on the drawing, type your first line, press `Shift+Enter` for a new line, and press `Enter` to finish.
+1. **Leader Callout**: Press `Q` until **Leader Callout** is chosen in the Methods bar. Click the arrow tip on a part, click the shoulder point, press `Enter`, and type your note.
+2. **Multi-line Text**: Press `Q` (**Click to Type**), click on the drawing, type your first line, press `Shift+Enter` for a new line, and press `Enter` to finish. For long notes choose **Paragraph** instead.
 

@@ -62,9 +62,9 @@ export function FindPalette({ asked, onClose }: { asked: number; onClose(): void
   };
 
   const now = found >= 0 ? hits[found] : undefined;
-  const status = said || (!find.trim() ? "Looks through the drawing, every sheet, tables, symbols and the title block." : !hits.length ? "Not found." : now ? `${found + 1} of ${hits.length} places: ${now.where}.${now.locked ? ` It is ${now.locked}.` : ""}` : `Found ${times(count)}${hits.length > 1 ? ` in ${hits.length} places` : ""}.`);
+  const status = said || (!find.trim() ? "Looks through the drawing, every sheet, tables, symbols and the title block." : !hits.length ? "Not found." : now ? `${found + 1} of ${hits.length}: ${now.where}.${now.locked ? ` It is ${now.locked}.` : ""}` : `Found ${times(count)}${hits.length > 1 ? ` in ${hits.length} places` : ""}.`);
   const field = (label: string, value: string, set: (v: string) => void, enter: () => void, ref?: React.Ref<HTMLInputElement>) => (
-    <label className="grid grid-cols-[64px_1fr] items-center gap-1">
+    <label className="grid grid-cols-[76px_1fr] items-center gap-1">
       <span>{label}</span>
       <input
         ref={ref}
@@ -87,7 +87,7 @@ export function FindPalette({ asked, onClose }: { asked: number; onClose(): void
     <Palette id="find" title="Find and Replace" initial={{ x: Math.max(100, Math.round(window.innerWidth / 2) - 150), y: 40 }} onClose={onClose}>
       <div className="flex w-[300px] flex-col gap-1.5 p-2">
         {field("Find", find, setFind, () => go(1), input)}
-        {field("Replace by", by, setBy, () => (now ? replace(now) : go(1)))}
+        {field("Replace with", by, setBy, () => (now ? replace(now) : go(1)))}
         <div className="flex gap-3">
           <label className="flex items-center gap-1">
             <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} />

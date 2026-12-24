@@ -19,6 +19,7 @@ import { type Vec2, dist } from "../kernel/vec";
 import { commitOnSheet, openSheet, selectOnSheet, useSheetSelection } from "../state/sheetText";
 import { useDocumentStore, newId } from "../state/useDocumentStore";
 import { gripsOf } from "../kernel/handles";
+import { shownText } from "../kernel/textMetrics";
 import { replacePatch } from "../state/ops";
 import { canSelect } from "../state/selection";
 import { isRoomTag, roomLabel } from "../state/roomTags";
@@ -460,7 +461,9 @@ export class ViewportController {
       selectOnSheet([e.id]);
     } else setSelection(group.filter((x) => canSelect(doc, x)).map((x) => x.id));
     const [w, h] = [box.maxX - box.minX, box.maxY - box.minY];
-    const by = Math.max(w, 4 * h) * 0.75;
+    // Room for what is around it; a short word gets more, or it would fill the screen.
+    const line = e.kind === "text" && !e.table ? h / shownText(e).split("\n").length : 0;
+    const by = Math.max(w / 2, h / 2, 8 * line);
     this.pushView();
     this.cam = fitBox(this.cam, { minX: box.minX - by, minY: box.minY - by, maxX: box.maxX + by, maxY: box.maxY + by });
     this.publishView();
