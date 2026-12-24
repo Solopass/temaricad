@@ -35,7 +35,8 @@ export const isPdf = (bytes: Uint8Array): boolean => new TextDecoder("latin1").d
 /** What to say when pdf.js can't open a file. */
 export function pdfProblem(e: unknown): string {
   if ((e as Error)?.name === "PasswordException") return "That PDF is locked with a password. Save a copy without one first.";
-  return "That PDF could not be read. It may be damaged.";
+  if ((e as Error)?.name === "InvalidPDFException") return "That PDF could not be read. It may be damaged.";
+  return `That PDF could not be opened: ${(e as Error)?.message || "unknown reason"}`;
 }
 
 /** The pixels a page gets. The scale is the same both ways and exact, so sizes stay true; a leftover part of a pixel is white paper. */
