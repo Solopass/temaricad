@@ -234,6 +234,15 @@ test("add_callouts and add_view_dimensions point at the layers of a wall by name
   await expect(run("add_callouts", { callouts: [{ text: "x", view: "M1", part: "brick" }] })).rejects.toThrow(/metal panels, insulation/);
 });
 
+test("draw_panels: a gable by its outline, and a soffit", async () => {
+  const outline = [p(0, 0), p(6000, 0), p(6000, 3000), p(3000, 4500), p(0, 3000)];
+  const r = await run("draw_panels", { name: "gable", outline, panelWidth: 1200, panelHeight: 2400 });
+  expect(r.panels.some((q: { shape?: string }) => q.shape?.includes("slopes"))).toBe(true);
+  await expect(run("draw_panels", { name: "none", panelWidth: 1200, panelHeight: 2400 })).rejects.toThrow(/width/);
+  await run("draw_panels", { name: "canopy", face: "soffit", width: 6000, height: 2000, panelWidth: 1200, panelHeight: 1000 });
+  await expect(run("draw_panel_details", { panels: "canopy" })).rejects.toThrow(/soffit/);
+});
+
 test("draw_panel_details and edit_panel_details: the close-ups of a layout, by its name", async () => {
   await run("draw_panels", { name: "north", width: 5000, height: 4000, panelWidth: 1200, panelHeight: 2000, title: "North wall" });
   const r = await run("draw_panel_details", { panels: "north" });

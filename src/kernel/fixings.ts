@@ -1,10 +1,11 @@
 // Where the panels of a layout are held: girts and clips behind composite panels, rails and rivets behind phenolic
 // boards. A proposal to count and to check, worked out from the makers' usual limits; an engineer decides.
 import { type Panel, type PanelLayout, isImperial, layoutPanels, sizeText } from "./panels";
+import { depthIn, isLevel, isSlanted, isUpright, outlineSpans } from "./panelShape";
 import type { UnitSystem } from "./types";
 import { MM_PER } from "./units";
 import type { Vec2 } from "./vec";
-import { type Span, SUPPORT, between } from "./wallSection";
+import { type Span, SUPPORT, between, girtRows, through } from "./wallSection";
 
 const IN = MM_PER.in;
 const EPS = 1e-6;
@@ -21,7 +22,13 @@ export interface FixingSettings {
   /** Most from one clip, girt, rail or rivet to the next. */
   spacing: number;
 }
-export const fixingDefaults = (units: UnitSystem): FixingSettings => ({ spacing: isImperial(units) ? SUPPORT : 600 });
+/**
+ * Overhead the fasteners carry the weight too, so they stand closer. Boards of 10 mm: 450 mm at most (Fundermax Exterior
+ * Technic, soffits). Composite: 16", our own choice, which is also where the framing usually is.
+ */
+export const fixingDefaults = (units: UnitSystem, of?: Pick<PanelLayout, "face" | "system">): FixingSettings => ({
+  spacing: of?.face ? (of.system === "phenolic" ? (isImperial(units) ? 17.5 * IN : 450) : isImperial(units) ? 16 * IN : 400) : isImperial(units) ? SUPPORT : 600,
+});
 export function readFixing(raw: unknown, base: FixingSettings, len: (v: unknown, name: string) => number = (v) => v as number): FixingSettings {
   const v = (raw as { spacing?: unknown } | undefined)?.spacing;
   if (v === undefined) return base;
@@ -36,6 +43,8 @@ export interface Hold {
   fixed?: true;
   /** Clips: along which way the edge runs. */
   up?: boolean;
+  /** On a slanted edge: its direction, one long. */
+  dir?: Vec2;
   /** On the far edge of a panel folded around the corner, so it holds to the girts of the next wall. `at` is the corner. */
   beyond?: "left" | "right";
 }
@@ -45,9 +54,11 @@ export interface HeldPanel {
   /** Boards: the lines of the drill pattern, from the lower left corner of the board. */
   xs: number[];
   ys: number[];
+  /** Instead of `ys`, on a board with a slanted side: the heights on each of the lines in `xs`. */
+  each?: number[][];
 }
 export interface Fixings {
-  /** Girts (level) or rails (upright), as centre lines. `edge`: closes the side of an opening. */
+  /** Girts (level) or rails (upright), as centre lines. `edge`: closes the side of an opening or of the wall. */
   bars: { a: Vec2; b: Vec2; edge?: true }[];
   panels: HeldPanel[];
   holds: number;
@@ -65,10 +76,12 @@ function clear(p: PanelLayout, at: number, from: number, to: number, up: boolean
     .map((o): Span => (up ? [o.y - pad, o.y + o.height + pad] : [o.x, o.x + o.width]))
     .sort((a, b) => a[0] - b[0]);
   const out: Span[] = [];
-  let start = from;
-  for (const [a, b] of [...cuts, [to, to] as Span]) {
-    if (a - start > 1) out.push([start, a]);
-    start = Math.max(start, b);
+  for (const [first, last] of p.outline ? outlineSpans(p.outline, at, up).map(([a, b]): Span => [Math.max(a, from), Math.min(b, to)]) : [[from, to] as Span]) {
+    let start = first;
+    for (const [a, b] of [...cuts, [last, last] as Span]) {
+      if (Math.min(a, last) - start > 1) out.push([start, Math.min(a, last)]);
+      start = Math.max(start, b);
+    }
   }
   return out;
 }
@@ -87,7 +100,6 @@ const sorted = (v: number[], least = 1) => [...v].sort((a, b) => a - b).filter((
 export function fixings(p: PanelLayout, s: FixingSettings, units: UnitSystem): Fixings {
   const pic = layoutPanels(p, units);
   const composite = p.system !== "phenolic";
-  const mids = (spans: Span[]) => spans.slice(1).map((v, i) => (spans[i][1] + v[0]) / 2);
   const bars: Fixings["bars"] = [];
   const warnings: string[] = [];
   const gap = p.gap ?? p.joint;
@@ -98,8 +110,7 @@ export function fixings(p: PanelLayout, s: FixingSettings, units: UnitSystem): F
 
   if (composite) {
     // Girts behind every level joint, at both ends, and between them; and beside every opening.
-    const stops = [0, ...mids(pic.rows), p.height];
-    const rows = stops.flatMap((y, i) => (i ? [...between(stops[i - 1], y, s.spacing), y] : [y]));
+    const rows = girtRows(pic.rows, p.height, s.spacing);
     // Where the panels of the next wall come around the corner, the girts run on behind them: their far edge is held here.
     const x0 = p.corners?.left?.kind === "covered" ? 0 : pic.columns[0][0];
     const x1 = p.corners?.right?.kind === "covered" ? p.width : pic.columns.at(-1)![1];
@@ -108,11 +119,29 @@ export function fixings(p: PanelLayout, s: FixingSettings, units: UnitSystem): F
       for (const y of [o.y, o.y + o.height]) if (y > 1 && y < p.height - 1 && !bars.some((b) => !b.edge && Math.abs(b.a.y - y) < 40 && b.a.x < o.x + 1 && b.b.x > o.x + o.width - 1)) bars.push({ a: { x: o.x, y }, b: { x: o.x + o.width, y } });
       for (const x of [o.x, o.x + o.width]) bars.push({ a: { x, y: o.y }, b: { x, y: o.y + o.height }, edge: true });
     }
+    // Along the slanted sides of the wall, and at its steps.
+    p.outline?.forEach((a, i, all) => {
+      const b = all[(i + 1) % all.length];
+      if (isSlanted(a, b)) bars.push({ a, b, edge: true });
+      else if (isUpright(a, b) && a.x > 1 && a.x < p.width - 1) bars.push({ a: a.y < b.y ? a : b, b: a.y < b.y ? b : a, edge: true });
+      else if (isLevel(a, b) && a.y > 1 && a.y < p.height - 1) {
+        const [m, n] = a.x < b.x ? [a, b] : [b, a];
+        if (!bars.some((q) => !q.edge && Math.abs(q.a.y - a.y) < 40 && q.a.x < m.x + 1 && q.b.x > n.x - 1)) bars.push({ a: m, b: n });
+      }
+    });
     const panels = pic.panels.map((panel): HeldPanel => {
       const holds: Hold[] = [];
       const ring = panel.outer;
       for (const [i, a] of ring.entries()) {
         const b = ring[(i + 1) % ring.length];
+        if (isSlanted(a, b)) {
+          // Held along the slant. The girt behind it runs along the edge of the wall.
+          const long = Math.hypot(b.x - a.x, b.y - a.y);
+          const dir = { x: (b.x - a.x) / long, y: (b.y - a.y) / long };
+          const at = long < 2.5 * CLIP_IN ? [long / 2] : [CLIP_IN, ...between(CLIP_IN, long - CLIP_IN, s.spacing), long - CLIP_IN];
+          for (const v of at) holds.push({ at: { x: a.x + dir.x * v, y: a.y + dir.y * v }, dir });
+          continue;
+        }
         const up = Math.abs(a.x - b.x) < EPS;
         const [lo, hi] = up ? sorted([a.y, b.y], 0) : sorted([a.x, b.x], 0);
         if (up) {
@@ -129,16 +158,50 @@ export function fixings(p: PanelLayout, s: FixingSettings, units: UnitSystem): F
   }
 
   const hard: string[] = [];
+  /** Rivets of a board with a slanted side: on upright lines as on the others, from its own edge at the bottom of each line to its edge at the top. */
+  const slanted = (panel: Panel): HeldPanel => {
+    const rings = [panel.outer, ...panel.holes];
+    const step = isImperial(units) ? IN / 8 : 5;
+    const small = Math.min(RIVET_IN, panel.width / 2, panel.height / 2);
+    /** Where on this line a rivet keeps clear of every edge, on a grid that can be measured. */
+    const line = (x: number): number[][] => {
+      const runs: number[][] = [];
+      for (const [a, b] of through(panel, panel.x + x)) {
+        const good = (n: number) => depthIn(rings, { x: panel.x + x, y: panel.y + n * step }) > small - EPS;
+        let [lo, hi] = [Math.ceil((a - panel.y) / step), Math.floor((b - panel.y) / step)];
+        while (lo <= hi && !good(lo)) lo++;
+        while (hi >= lo && !good(hi)) hi--;
+        if (lo <= hi) runs.push([lo * step, hi * step]);
+      }
+      return runs;
+    };
+    const places = Array.from({ length: Math.floor(panel.width / step) + 1 }, (_, i) => i * step).filter((x) => line(x).length);
+    if (!places.length) return { panel, holds: [], xs: [], ys: [], each: [] };
+    const xs = places.at(-1)! - places[0] < 20 ? [places[Math.floor(places.length / 2)]] : measured(places[0], places.at(-1)!, s.spacing, units).filter((x) => line(x).length);
+    const each = xs.map((x) => line(x).flatMap(([a, b]) => (b - a < 20 ? [a] : measured(a, b, s.spacing, units))));
+    return { panel, xs, ys: [], each, holds: xs.flatMap((x, i) => each[i].map((y): Hold => ({ at: { x: panel.x + x, y: panel.y + y } }))) };
+  };
+  /** The fixed point is the one nearest the middle. */
+  const fix = (q: HeldPanel): HeldPanel => {
+    const mid = { x: q.panel.x + q.panel.width / 2, y: q.panel.y + q.panel.height / 2 };
+    const near = [...q.holds].sort((a, b) => Math.hypot(a.at.x - mid.x, a.at.y - mid.y) - Math.hypot(b.at.x - mid.x, b.at.y - mid.y))[0];
+    if (near) near.fixed = true;
+    return q;
+  };
+  const none: string[] = [];
   const panels = pic.panels.map((panel): HeldPanel => {
+    if (panel.shaped) {
+      const held = slanted(panel);
+      if (held.holds.length < 2) none.push(panel.mark);
+      fix(held);
+      if (panel.holes.length || panel.cuts?.length !== 0) hard.push(panel.mark);
+      return held;
+    }
     const at = (size: number) => (size < 2 * RIVET_IN + 20 ? [size / 2] : measured(RIVET_IN, size - RIVET_IN, s.spacing, units));
     const [xs, ys] = [at(panel.width), at(panel.height)];
     const holds: Hold[] = ys.flatMap((y) => xs.map((x) => ({ at: { x: panel.x + x, y: panel.y + y } }))).filter((h) => inside(panel, h.at, Math.min(RIVET_IN, panel.width / 2, panel.height / 2)));
     if (panel.outer.length !== 4 || panel.holes.length) hard.push(panel.mark);
-    // The fixed point is the one nearest the middle.
-    const mid = { x: panel.x + panel.width / 2, y: panel.y + panel.height / 2 };
-    const near = [...holds].sort((a, b) => Math.hypot(a.at.x - mid.x, a.at.y - mid.y) - Math.hypot(b.at.x - mid.x, b.at.y - mid.y))[0];
-    if (near) near.fixed = true;
-    return { panel, holds, xs, ys };
+    return fix({ panel, holds, xs, ys });
   });
 
   // Rails go where the rivets are, so that every rivet has one: a line of rivets at a time, over the height of its board.
@@ -147,8 +210,10 @@ export function fixings(p: PanelLayout, s: FixingSettings, units: UnitSystem): F
       const at = panel.x + x;
       const ys = holds.filter((h) => Math.abs(h.at.x - at) < EPS).map((h) => h.at.y);
       return clear(p, at, panel.y, panel.y + panel.height, true, gap + Math.min(RIVET_IN, panel.width / 2, panel.height / 2), gap)
+        // Beside a slanted side the rail stops with its board.
+        .flatMap(([a, b]): Span[] => (panel.shaped ? through(panel, at).map(([m, n]): Span => [Math.max(a, m), Math.min(b, n)]) : [[a, b]]))
         .filter(([a, b]) => ys.some((y) => y > a && y < b))
-        .map((span) => ({ at, x: at, span, side: xs.length < 2 ? "" : i === 0 ? "left" : i === xs.length - 1 ? "right" : "" }));
+        .map((span) => ({ at, x: at, ys, span, side: xs.length < 2 ? "" : i === 0 ? "left" : i === xs.length - 1 ? "right" : "" }));
     }),
   );
   // Two boards side by side share one wide rail behind their joint, where that keeps clear of openings. Beside an opening and at the ends of the wall a rail stands behind its rivets.
@@ -158,7 +223,14 @@ export function fixings(p: PanelLayout, s: FixingSettings, units: UnitSystem): F
       if (l.at < r.at || l.at - r.at > 2 * RIVET_IN + 2 * p.joint + 2 || l.span[0] > r.span[1] - 1 || l.span[1] < r.span[0] + 1) continue;
       const x = (l.at + r.at) / 2;
       const [lo, hi] = [Math.min(l.span[0], r.span[0]), Math.max(l.span[1], r.span[1])];
-      if (!p.openings.some((o) => x > o.x - RIVET_IN && x < o.x + o.width + RIVET_IN && o.y < hi - 1 && o.y + o.height > lo + 1)) l.x = r.x = x;
+      if (p.openings.some((o) => x > o.x - RIVET_IN && x < o.x + o.width + RIVET_IN && o.y < hi - 1 && o.y + o.height > lo + 1)) continue;
+      if (p.outline) {
+        // Under a sloping top the shared rail ends where the wall does there. At a step it would miss rivets, so each board keeps its own.
+        const wall = outlineSpans(p.outline, x, true).find(([a, b]) => a < hi - 1 && b > lo + 1);
+        if (!wall || [l, r].some((q) => q.ys.some((y) => y > q.span[0] && y < q.span[1] && (y < wall[0] || y > wall[1])))) continue;
+        for (const q of [l, r]) q.span = [Math.max(q.span[0], wall[0]), Math.min(q.span[1], wall[1])];
+      }
+      l.x = r.x = x;
     }
   const standing: { x: number; list: Span[] }[] = [];
   for (const l of [...lines].sort((m, n) => m.x - n.x || m.span[0] - n.span[0])) {
@@ -196,6 +268,7 @@ export function fixings(p: PanelLayout, s: FixingSettings, units: UnitSystem): F
     }
     done(to);
   }
+  if (none.length) warnings.push(`Too small at a point for two rivets: ${none.join(", ")}. Move a joint, so that these pieces become part of their neighbours.`);
   if (hard.length) warnings.push(`Boards with a cut-out may need more rivets beside it: ${hard.join(", ")}.`);
   return { bars, panels, holds: panels.reduce((n, q) => n + q.holds.length, 0), length: bars.reduce((n, b) => n + b.b.y - b.a.y, 0), warnings };
 }
@@ -215,18 +288,18 @@ export function drillRows(f: Fixings, units: UnitSystem): string[][] {
   };
   const kinds = new Map<string, { marks: string[]; q: HeldPanel }>();
   for (const q of f.panels) {
-    const key = [q.panel.width.toFixed(1), q.panel.height.toFixed(1), q.holds.length, q.panel.outer.length, q.panel.holes.length].join();
+    const key = [q.panel.width.toFixed(1), q.panel.height.toFixed(1), q.holds.length, q.panel.outer.length, q.panel.holes.length, ...(q.each ? [q.xs, q.each].flat(2).map((v) => v.toFixed(1)) : [])].join();
     const k = kinds.get(key);
     if (k) k.marks.push(q.panel.mark);
     else kinds.set(key, { marks: [q.panel.mark], q });
   }
-  return [["BOARDS", "SIZE", "RIVETS EACH", "ACROSS, FROM THE LEFT", "UP, FROM THE BOTTOM", "SLIDING HOLES"], ...[...kinds.values()].map(({ marks, q }) => [marks.join(", "), `${sizeText(q.panel.width, units)} x ${sizeText(q.panel.height, units)}`, String(q.holds.length), steps(q.xs, q.panel.width), steps(q.ys, q.panel.height), slideHole(q.panel, units)])];
+  return [["BOARDS", "SIZE", "RIVETS EACH", "ACROSS, FROM THE LEFT", "UP, FROM THE BOTTOM", "SLIDING HOLES"], ...[...kinds.values()].map(({ marks, q }) => [marks.join(", "), `${sizeText(q.panel.width, units)} x ${sizeText(q.panel.height, units)}`, String(q.holds.length), q.each ? q.xs.map(t).join("\n") : steps(q.xs, q.panel.width), q.each ? q.each.map((v) => v.map(t).join(", ")).join("\n") : steps(q.ys, q.panel.height), slideHole(q.panel, units)])];
 }
 /** The clips of composite panels, equal panels together. */
 export function clipRows(f: Fixings, units: UnitSystem): string[][] {
   const kinds = new Map<string, { marks: string[]; q: HeldPanel }>();
   for (const q of f.panels) {
-    const key = [q.panel.width.toFixed(1), q.panel.height.toFixed(1), q.holds.length].join();
+    const key = [q.panel.width.toFixed(1), q.panel.height.toFixed(1), q.holds.length, !!q.panel.shaped].join();
     const k = kinds.get(key);
     if (k) k.marks.push(q.panel.mark);
     else kinds.set(key, { marks: [q.panel.mark], q });
@@ -241,17 +314,23 @@ export function fixingNotes(p: PanelLayout, s: FixingSettings, f: Fixings, units
   return [
     ...(p.system !== "phenolic"
       ? [
-          `BLUE DASHED LINES: GIRTS, ${long} IN ALL, BEHIND EVERY LEVEL JOINT AND NO MORE THAN ${t(s.spacing)} APART. THE UPRIGHT ONES CLOSE THE SIDES OF OPENINGS. HEIGHTS ARE FROM THE BOTTOM OF THE WALL.`,
+          p.face
+            ? `BLUE DASHED LINES: SUPPORTS ABOVE THE SOFFIT, ${long} IN ALL, BEHIND EVERY JOINT THAT RUNS ACROSS THIS PLAN AND NO MORE THAN ${t(s.spacing)} APART. OTHERS CLOSE THE SIDES OF OPENINGS${p.outline ? " AND OF THE SOFFIT" : ""}. THEIR PLACES ARE FROM THE BOTTOM OF THIS PLAN.`
+            : `BLUE DASHED LINES: GIRTS, ${long} IN ALL, BEHIND EVERY LEVEL JOINT AND NO MORE THAN ${t(s.spacing)} APART. THE UPRIGHT ONES CLOSE THE SIDES OF OPENINGS${p.outline ? ", AND OTHERS FOLLOW THE SLOPES AND STEPS OF THE WALL" : ""}. HEIGHTS ARE FROM THE BOTTOM OF THE WALL${p.tilt ? ", ALONG ITS FACE" : ""}.`,
           `BLACK MARKS: ${f.holds} CLIPS OF ${t(clipLong(units))}, NO MORE THAN ${t(s.spacing)} APART, EACH WITH ONE STAINLESS SCREW INTO A GIRT.`,
           ...(beyond ? [`OPEN MARKS: ${beyond} OF THESE CLIPS HOLD THE FAR EDGE OF THE PANELS FOLDED AROUND THE CORNER. THEY ARE ON THE NEXT WALL, SO ITS GIRTS MUST BE AT THESE HEIGHTS AND RUN TO THE CORNER.`] : []),
           ...(Object.values(p.corners ?? {}).some((c) => c.kind === "covered") ? ["AT A COVERED CORNER THE GIRTS RUN TO THE END OF THE WALL. THEY HOLD THE FOLDED PANELS OF THE NEXT WALL TOO."] : []),
         ]
       : [
-          `BLUE DASHED LINES: UPRIGHT RAILS, ${long} IN ALL, IN LENGTHS UP TO ${isImperial(units) ? `9'-10"` : t(RAIL_LONG)}. ONE WIDE RAIL BEHIND A JOINT HOLDS BOTH BOARDS. RAILS MEET AT A LEVEL JOINT OF THE BOARDS, WITH A GAP. THEIR PLACES ARE FROM THE LEFT END OF THE WALL.`,
+          `BLUE DASHED LINES: ${p.face ? "RAILS ABOVE THE SOFFIT" : "UPRIGHT RAILS"}, ${long} IN ALL, IN LENGTHS UP TO ${isImperial(units) ? `9'-10"` : t(RAIL_LONG)}. ONE WIDE RAIL BEHIND A JOINT HOLDS BOTH BOARDS. RAILS MEET AT ${p.face ? "A JOINT" : "A LEVEL JOINT"} OF THE BOARDS, WITH A GAP. THEIR PLACES ARE FROM THE LEFT END OF ${p.face ? "THIS PLAN" : "THE WALL"}.`,
           `${f.holds} RIVETS: ${f.panels.length} FIXED (FULL CIRCLE, HOLE ${isImperial(units) ? '1/4"' : "6 MM"}, THE ONE NEAREST THE MIDDLE OF EVERY BOARD) AND ${f.holds - f.panels.length} SLIDING (OPEN CIRCLE), SO THE BOARD CAN MOVE.`,
-          "DRILL PATTERNS ARE MEASURED FROM THE LOWER LEFT CORNER OF THE BOARD, SEEN FROM OUTSIDE.",
+          p.face
+            ? "DRILL PATTERNS ARE MEASURED FROM THE LOWER LEFT CORNER OF THE BOARD ON THIS PLAN. THAT IS THE LOWER RIGHT CORNER WHEN YOU LOOK AT ITS FINISHED FACE."
+            : "DRILL PATTERNS ARE MEASURED FROM THE LOWER LEFT CORNER OF THE BOARD, SEEN FROM OUTSIDE.",
+          ...(f.panels.some((q) => q.each) ? ["BOARDS WITH A SLANTED SIDE: EVERY LINE OF THE LIST IS ONE UPRIGHT LINE OF RIVETS, FROM THE LOWER LEFT CORNER OF THE RECTANGLE AROUND THE BOARD."] : []),
         ]),
+    ...(p.face ? ["THE SOFFIT HANGS FROM THESE FASTENERS, SO THEY CARRY ITS WEIGHT ALL THE TIME AND THE WIND ON TOP OF IT."] : p.tilt ? [`THE WALL LEANS ${p.tilt > 0 ? "OUTWARDS, SO THE FASTENERS CARRY PART OF THE WEIGHT TOO" : "BACK, SO IT ALSO TAKES RAIN AND SNOW"}. TELL THE ENGINEER.`] : []),
     "* A PROPOSAL. THE PROJECT ENGINEER DECIDES THE SPACING AND THE FASTENERS, FOR THE WIND AND THE WEIGHT AT THIS BUILDING.",
-    p.verified ? "SIZES OF THE WALL AND OPENINGS WERE MEASURED ON SITE." : "DO NOT FABRICATE: MEASURE THE WALL AND OPENINGS ON SITE FIRST.",
+    p.verified ? `SIZES OF THE ${p.face ? "SOFFIT" : "WALL"} AND OPENINGS WERE MEASURED ON SITE.` : `DO NOT FABRICATE: MEASURE THE ${p.face ? "SOFFIT" : "WALL"} AND OPENINGS ON SITE FIRST.`,
   ];
 }

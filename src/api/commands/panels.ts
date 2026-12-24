@@ -1,7 +1,7 @@
 // draw.panels: a wall face divided into panels, numbered, with a table of their sizes.
 // panels.info and panels.edit read and change it.
 import { MATERIAL_IDS } from "../../kernel/materials";
-import { ACROSS, CORNER_KINDS, ENDS, PANEL_FIELDS, type PanelLayout, type PanelPicture, type PanelSystem, SYSTEM_IDS, UP, layoutPanels, newLayoutSettings, readPanels, sizeText, systemSettings } from "../../kernel/panels";
+import { ACROSS, CORNER_KINDS, ENDS, FACES, PANEL_FIELDS, type PanelLayout, type PanelPicture, type PanelSystem, SYSTEM_IDS, UP, layoutPanels, newLayoutSettings, readPanels, shapeText, sizeText, systemSettings } from "../../kernel/panels";
 import { panelWorkbook } from "../../kernel/panelList";
 import { sheetOrder } from "../../kernel/panelOrder";
 import type { PolylineEntity } from "../../kernel/types";
@@ -18,6 +18,9 @@ const L = (description: string) => ({ description: `${description} mm or unit te
 const FIELDS = {
   width: L("Width of the wall."),
   height: L("Height of the wall."),
+  outline: { type: "array", minItems: 3, maxItems: 60, items: {}, description: "For a wall that isn't a rectangle, such as a gable, a sloping top or a stepped one: its corners [[x, y], ...] in order around it, from the left end and the bottom of the wall. Takes the place of width and height. Panels are cut along it." },
+  face: { enum: [...FACES], description: "soffit: the underside of an overhang instead of a wall. Draw it as a reflected ceiling plan, the way the floor plan lies: x along the front, y towards the building. The flat patterns are turned over to show the finished face. Openings are then lights and vents, grids cross it, and elevation is the height of the underside. Default wall." },
+  tilt: { type: "number", minimum: -60, maximum: 60, description: "Degrees a wall leans from upright, positive when its top leans outwards, or a soffit slopes from level. Give all sizes along the face; levels stay real heights." },
   panelWidth: L("Width of a full panel: its face, without the joint. With even: the widest allowed."),
   panelHeight: L("Height of a full panel. With even: the tallest allowed."),
   joint: L("Space between two panels. The default comes with the system."),
@@ -65,7 +68,7 @@ const told = (s: SessionLike, pic: PanelPicture, p: PanelLayout) => {
   return {
   ...(order?.sheets.length ? { order: { sheets: order.sheets.length, sheet: order.sheet, used: +order.used.toFixed(3), ...(order.tooLarge.length ? { tooLarge: order.tooLarge } : {}) } } : {}),
   count: pic.panels.length,
-  panels: pic.types.map((t) => ({ number: t.mark, count: t.count, width: t.width, height: t.height, flat: t.flat, ...(t.wrap ? { aroundCorner: t.wrap } : {}), ...(t.weight ? { weight: t.weight } : {}), size: `${sizeText(t.width, s.doc.units)} x ${sizeText(t.height, s.doc.units)}`, area: t.area, ...(t.cuts?.length ? { cutOuts: t.cuts } : {}), ...(t.cuts ? {} : { seeDrawing: true }) })),
+  panels: pic.types.map((t) => ({ number: t.mark, count: t.count, width: t.width, height: t.height, flat: t.flat, ...(t.wrap ? { aroundCorner: t.wrap } : {}), ...(t.weight ? { weight: t.weight } : {}), size: `${sizeText(t.width, s.doc.units)} x ${sizeText(t.height, s.doc.units)}`, area: t.area, ...(t.cuts?.length ? { cutOuts: t.cuts } : {}), ...(t.cuts ? {} : { seeDrawing: true }), ...(t.panel.shaped ? { shape: shapeText(t.panel, s.doc.units), corners: t.panel.outer.map((q) => [+(q.x - t.panel.x).toFixed(3), +(q.y - t.panel.y).toFixed(3)]) } : {}) })),
   ...(pic.warnings.length ? { warnings: pic.warnings } : {}),
   };
 };
@@ -74,7 +77,7 @@ register({
   name: "draw.panels",
   summary:
     "A wall face seen flat, divided into panels with joints between them, as on a layout sheet for wall panels. The program places the panels, cuts them at the edges and around openings, numbers them, and makes a table of numbers, counts and sizes. " +
-    "Give width and height, or from: shapes already drawn (the largest is the wall, the ones inside it are windows and doors). Change it later with panels.edit; the numbers and the table follow.",
+    "Give width and height, an outline for a wall that isn't a rectangle, or from: shapes already drawn (the largest is the wall, the ones inside it are windows and doors). With face: soffit it lays out the underside of an overhang. Change it later with panels.edit; the numbers and the table follow.",
   mutates: true,
   args: {
     type: "object",
@@ -98,6 +101,8 @@ register({
     const at = a.at === undefined ? (drawnAt ?? null) : pointArg(a.at, s.doc.units, "at");
     const mm = (k: string) => (a[k] === undefined ? undefined : lengthArg(a[k], s.doc.units, k));
     const start = newLayoutSettings({ ...a, panelWidth: mm("panelWidth"), panelHeight: mm("panelHeight") }, s.doc.units, a.system as PanelSystem | undefined);
+    // A wall of another size than the one drawn is a plain rectangle again, unless it has an outline of its own.
+    if (drawn?.outline && (a.width !== undefined || a.height !== undefined)) throw new CommandError("bad_args", "The wall drawn there isn't a rectangle, so its width and height come from its outline. Leave them out.");
     const p = read(s, { ...start, ...wall, ...pick(a) });
     const group = typeof a.group === "string" && a.group ? a.group : newId("g");
     if (s.doc.entities.some((e) => e.groups?.includes(group))) throw new CommandError("bad_args", `A group with id "${group}" already exists.`, { id: group });
@@ -156,6 +161,7 @@ register({
     const v = panelsArg(s, a.id);
     const change = pick(a);
     if (!Object.keys(change).length && a.table === undefined) throw new CommandError("bad_args", "Give something to change.");
+    if (v.layout.outline && a.outline === undefined && (a.width !== undefined || a.height !== undefined)) throw new CommandError("bad_args", "This wall has an outline, which gives its width and height. Give a new outline, or outline: null for a rectangle.");
     // Another kind of panel brings its own sizes.
     const next: Record<string, unknown> = { ...v.layout, ...(a.system ? systemSettings(a.system as PanelSystem, s.doc.units) : {}), ...change };
     for (const [k, x] of Object.entries(next)) if (x === null) k === "joint" ? (next[k] = systemSettings((next.system as PanelSystem | null | undefined) ?? "plain", s.doc.units).joint) : delete next[k];

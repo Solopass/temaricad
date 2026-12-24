@@ -497,7 +497,7 @@ function panelsId(name: string): string {
 
 interface PanelsResult {
   count: number;
-  panels: { number: string; count: number; width: number; height: number; flat: [number, number]; cutOuts?: { x: number; y: number; width: number; height: number }[] }[];
+  panels: { number: string; count: number; width: number; height: number; flat: [number, number]; cutOuts?: { x: number; y: number; width: number; height: number }[]; shape?: string }[];
   warnings?: string[];
   order?: { sheets: number; sheet: [number, number] };
 }
@@ -507,7 +507,7 @@ function panelsTold(r: PanelsResult) {
   return {
     count: r.count,
     ...(r.order ? { sheetsToOrder: r.order.sheets, sheet: r.order.sheet.map(round) } : {}),
-    panels: some.map((p) => ({ number: p.number, count: p.count, width: round(p.width), height: round(p.height), ...(p.flat[0] === p.width ? {} : { flat: p.flat.map(round) }), ...(p.cutOuts ? { cutOuts: p.cutOuts.length } : {}) })),
+    panels: some.map((p) => ({ number: p.number, count: p.count, width: round(p.width), height: round(p.height), ...(p.flat[0] === p.width ? {} : { flat: p.flat.map(round) }), ...(p.cutOuts ? { cutOuts: p.cutOuts.length } : {}), ...(p.shape ? { shape: p.shape } : {}) })),
     ...(r.panels.length > some.length ? { more: r.panels.length - some.length } : {}),
     ...(r.warnings ? { warnings: r.warnings } : {}),
   };

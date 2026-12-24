@@ -2,7 +2,8 @@
 // the wall behind and the windows fit together at every height. The close-ups in panelDetails.ts show the same parts
 // larger, and both take their sizes from the same settings. Real mm; state/panelViews.ts draws it.
 import { FRAMINGS, type DetailDim, type DetailNote, type Look, type PanelDetails, type Piece, detailLetter, detailPlanes } from "./panelDetails";
-import { type Panel, type PanelLayout, type PanelOpening, isDoor, isImperial, layoutPanels, sizeText } from "./panels";
+import { type Panel, type PanelLayout, type PanelOpening, isDoor, isImperial, layoutPanels, sizeText, uprightOnly } from "./panels";
+import { outlineSpans } from "./panelShape";
 import type { UnitSystem } from "./types";
 import { MM_PER } from "./units";
 import type { Vec2 } from "./vec";
@@ -50,7 +51,7 @@ export type Span = [number, number];
 const EPS = 1e-6;
 
 /** Where an upright line at x runs through a panel. */
-function through(q: Panel, x: number): Span[] {
+export function through(q: Panel, x: number): Span[] {
   const ys = [q.outer, ...q.holes]
     .flatMap((r) => r.flatMap((a, i) => {
       const b = r[(i + 1) % r.length];
@@ -70,6 +71,12 @@ export const between = (a: number, b: number, most: number): number[] => {
 export function girtHeights(panels: Span[], a: number, b: number, most: number): number[] {
   const own = panels.filter(([p, q]) => q > a && p < b).sort((m, n) => m[0] - n[0]);
   const at = [a, ...own.slice(1).map((s, i) => (own[i][1] + s[0]) / 2), b];
+  return at.flatMap((y, i) => (i ? [...between(at[i - 1], y, most), y] : [y]));
+}
+
+/** The same for the whole wall: every level joint, both ends, and between them. A slope or a step cuts them off, it doesn't move them. */
+export function girtRows(rows: Span[], height: number, most: number): number[] {
+  const at = [0, ...rows.slice(1).map((s, i) => (rows[i][1] + s[0]) / 2), height];
   return at.flatMap((y, i) => (i ? [...between(at[i - 1], y, most), y] : [y]));
 }
 
@@ -99,8 +106,14 @@ export function wallSection(p: PanelLayout, s: SectionSettings, x: number, units
   const inner = stud + s.studs;
   const board = inner + 16;
   const far = board + INSIDE;
-  const H = p.height;
-  const { panels } = layoutPanels(p, units);
+  const only = uprightOnly(p);
+  if (only) throw new Error(only);
+  // Where the wall ends here: it may slope or step.
+  const wallHere = p.outline ? outlineSpans(p.outline, x, true) : [[0, p.height]];
+  if (wallHere.length > 1 || (wallHere.length && wallHere[0][0] > 1)) throw new Error(`At ${sizeText(x, units)} the bottom of the wall isn't at its lowest level. Sections are drawn only where the wall stands on the floor.`);
+  const H = wallHere[0]?.[1] ?? p.height;
+  const { panels, rows } = layoutPanels(p, units);
+  const girts = (a: number, b: number) => (p.outline ? [a, ...girtRows(rows, p.height, s.spacing).filter((y) => y > a + 40 && y < b - 40), b] : girtHeights(cut, a, b, s.spacing));
   const cut = panels.flatMap((q) => through(q, x)).sort((a, b) => a[0] - b[0]);
   const holes = p.openings.filter((o) => x > o.x && x < o.x + o.width).sort((a, b) => a.y - b.y);
   if (!(x > 0 && x < p.width) || !cut.length) throw new Error(`A section at ${sizeText(x, units)} doesn't go through a panel. Choose a place off the joints.`);
@@ -150,7 +163,7 @@ export function wallSection(p: PanelLayout, s: SectionSettings, x: number, units
     const own = cut.filter(([p0, p1]) => p0 < b && p1 > a);
     if (!own.length) continue;
     if (composite) {
-      for (const y of girtHeights(cut, a, b, s.spacing)) {
+      for (const y of girts(a, b)) {
         const y0 = Math.min(Math.max(y, a + 20), b - 20);
         poly("metal", [[front, y0], [front, y0 + 20], [front + 4, y0 + 20], [front + 4, y0 + 2], [wall, y0 + 2], [wall, y0 - 20], [wall - 4, y0 - 20], [wall - 4, y0 - 2], [front, y0 - 2]]);
       }
@@ -216,7 +229,7 @@ export function wallSection(p: PanelLayout, s: SectionSettings, x: number, units
   const panel = [...cut].filter(([q]) => q >= a - EPS && q < b).sort((m, n) => n[1] - n[0] - (m[1] - m[0]))[0] ?? cut[0];
   note(t / 2, panel[0] + 0.62 * (panel[1] - panel[0]), composite ? `COMPOSITE PANEL, ${+t.toFixed(1)} MM, EDGES FOLDED BACK ${(p.returns ?? []).map(text).join(", THEN ")}` : `PHENOLIC BOARD, ${+t.toFixed(1)} MM`);
   if (composite) {
-    const g = girtHeights(cut, a, b, s.spacing);
+    const g = girts(a, b);
     note(front + 2, g[Math.floor(g.length / 2)], `GIRTS AT THE JOINTS, AND NO MORE THAN ${text(s.spacing)} APART`, true);
   } else {
     note((t + front) / 2, up(0.45), `UPRIGHT RAILS ON BRACKETS, AIR SPACE ${text(s.cavity)}`, true);
@@ -241,7 +254,8 @@ export function wallSection(p: PanelLayout, s: SectionSettings, x: number, units
   // The openings by themselves, where joints divide the wall between them.
   const open = chain([0, H, ...holes.flatMap((o) => [o.y, o.y + o.height])]);
   if (holes.length && open.length < dims[0].length) dims.splice(1, 0, open);
-  const levels = [...(p.levels ?? [])];
+  // Floors above a low part of the wall don't belong to its section.
+  const levels = (p.levels ?? []).filter((l) => !p.outline || l.y < H + 1);
   return { pieces, notes, dims: dims.filter((d, i) => d.length > 1 || i === dims.length - 1), marks, levels, box: { x0: -520, y0: footing, x1: far, y1: high + 14 } };
 }
 

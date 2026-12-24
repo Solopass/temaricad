@@ -1,7 +1,7 @@
 // A set of panel details in the drawing: one group of plain shapes in a frame. The frame carries what the set is
 // made from, so it can be opened, changed and drawn again where it stands, and follows its panel layout.
 import { type DetailKind, type DetailPicture, type Look, type PanelDetails, DETAIL_KINDS, DETAIL_TITLES, detailDefaults, detailLetter, detailNotes, drawDetail, readDetails } from "../kernel/panelDetails";
-import { ENDS, type PanelLayout, isDoor, isImperial, layoutPanels, sizeText } from "../kernel/panels";
+import { ENDS, type PanelLayout, isDoor, isImperial, layoutPanels, sizeText, uprightOnly } from "../kernel/panels";
 import type { PrimContext } from "../kernel/prims";
 import { transformEntity } from "../kernel/edit";
 import { LINE_HEIGHT, textLines, wrapText } from "../kernel/textMetrics";
@@ -354,6 +354,8 @@ export function placeDetails(doc: CadDocument, ctx: PrimContext | undefined, p: 
 /** The settings of a set that belongs to this layout; `old` is what it had, when the layout was `was`. Null for panels that have no details. */
 export function detailsOfLayout(layout: PanelLayout, id: Id, units: UnitSystem, old?: PanelDetails, was?: PanelLayout): PanelDetails | null {
   if (layout.system !== "composite" && layout.system !== "phenolic") return null;
+  const only = uprightOnly(layout);
+  if (only) throw new Error(only);
   const base = detailDefaults(layout.system, units);
   const { system, joint: _j, returns: _r, panel, name: _n, color: _c, wrap: _w, widest: _m, joints: _s, ...rest } = old ?? base;
   const raw = { ...rest, ...(system === layout.system ? { panel } : {}), system: layout.system, joint: layout.joint, ...(layout.returns ? { returns: layout.returns } : {}), ...(layout.name ? { name: layout.name } : {}), ...(layout.color ? { color: layout.color } : {}), layout: id, wrap: undefined as number | undefined, joints: undefined as PanelDetails["joints"] };
