@@ -18,6 +18,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { SolidViewDialog } from "./components/SolidViewDialog";
 import { WallViewDialog } from "./components/WallViewDialog";
 import { PictureDialog } from "./components/PictureDialog";
+import { FindPalette } from "./components/FindPalette";
 import { RevisionsDialog } from "./components/RevisionsDialog";
 import { TableDialog } from "./components/TableDialog";
 import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
@@ -82,6 +83,8 @@ export default function App() {
   const [panels, setPanels] = useState<{ found: FoundPanels | null } | null>(null);
   const [details, setDetails] = useState<{ found: FoundDetails | null; layout: FoundPanels | null } | null>(null);
   const [solidView, setSolidView] = useState<{ view: FoundView | null; wall: boolean; pieces?: SolidsRecipe } | null>(null);
+  /** Counts up when the window is asked for again, so that the cursor goes back into it. */
+  const [find, setFind] = useState(0);
   const [revisions, setRevisions] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
@@ -127,6 +130,7 @@ export default function App() {
       const id = (e as CustomEvent<string>).detail;
       if (id === "window.shortcuts") updateKeys((v) => !v);
       if (id === "window.agent") updateAgent((v) => !v);
+      if (id === "edit.find") setFind((n) => n + 1);
       if (id === "agent.settings") setAgentSettings(true);
       if (id === "revisions.open") setRevisions(true);
       if (id === "view3d.open" || id === "wall3d.open") {
@@ -189,6 +193,7 @@ export default function App() {
         {open.modifiers && <ModifiersPalette onClose={() => setOpen("modifiers", false)} />}
         {open.layers && <LayersPalette onClose={() => setOpen("layers", false)} />}
         {open.attributes && <AttributesPalette onClose={() => setOpen("attributes", false)} />}
+        {find > 0 && <FindPalette asked={find} onClose={() => setFind(0)} />}
         {open.symbols && <SymbolsPalette onClose={() => setOpen("symbols", false)} />}
       </div>
       {agentOpen && <AgentPanel onClose={() => updateAgent(() => false)} />}

@@ -11,6 +11,8 @@ import { copyEntities } from "./arrange";
 import { useToolStore } from "./useToolStore";
 import { canEditLayer, editableSelected } from "./selection";
 import { postNotice } from "./notices";
+import { activeLayout } from "./layouts";
+import { copyOnSheet, deleteOnSheet, selectedOnSheet } from "./sheetText";
 import { entityOk } from "../io/nativeJson";
 
 /** Entities without in-place symbol-edit buffer metadata, which means nothing outside that session. */
@@ -59,7 +61,7 @@ function neededDefs(entities: Entity[]): SymbolDef[] {
 }
 
 function write(entities: Entity[]) {
-  const text = JSON.stringify({ format: "temaricad-clip", entities: entities.map(stripBuffer), symbols: neededDefs(entities) });
+  const text = JSON.stringify({ format: "temaricad-clip", ...(selectedOnSheet().length ? { onSheet: true } : {}), entities: entities.map(stripBuffer), symbols: neededDefs(entities) });
   memory = text;
   try {
     localStorage.setItem(KEY, text);
@@ -74,7 +76,7 @@ function write(entities: Entity[]) {
   void navigator.clipboard?.writeText(text).catch(() => {});
 }
 
-function read(): { entities: Entity[]; symbols: SymbolDef[] } | null {
+function read(): { entities: Entity[]; symbols: SymbolDef[]; onSheet?: boolean } | null {
   // Another tab may have copied since: the shared store is newer than this tab's memory.
   let stored: string | null = null;
   try {
@@ -85,7 +87,7 @@ function read(): { entities: Entity[]; symbols: SymbolDef[] } | null {
   const text = stored || memory;
   if (!text) return null;
   try {
-    const data = JSON.parse(text) as { format?: string; entities?: unknown[]; symbols?: unknown[] };
+    const data = JSON.parse(text) as { format?: string; onSheet?: unknown; entities?: unknown[]; symbols?: unknown[] };
     if (!data || data.format !== "temaricad-clip" || !Array.isArray(data.entities)) return null;
     // Validate clones: entityOk normalizes in place.
     const ok = (e: unknown, inSymbol = false): Entity | null => {
@@ -109,13 +111,15 @@ function read(): { entities: Entity[]; symbols: SymbolDef[] } | null {
       if (def.opening !== undefined && !(op && typeof op === "object" && typeof op.width === "number" && Number.isFinite(op.width) && op.width > 0)) delete def.opening;
       symbols.push(def);
     }
-    return { entities, symbols };
+    return { entities, symbols, onSheet: data.onSheet === true };
   } catch {
     return null;
   }
 }
 
 export function copySelection(): boolean {
+  const words = selectedOnSheet();
+  if (words.length) return write(words), true;
   const src = selected();
   if (!src.length) return false;
   write(src);
@@ -123,6 +127,12 @@ export function copySelection(): boolean {
 }
 
 export function cutSelection(): boolean {
+  const words = selectedOnSheet();
+  if (words.length) {
+    write(words);
+    deleteOnSheet("Cut");
+    return true;
+  }
   const src = editable();
   if (!src.length) return false;
   write(src);
@@ -141,6 +151,8 @@ export function pasteSelection(): boolean {
     postNotice("The active layer is locked or frozen. Unlock it to paste.", "error");
     return false;
   }
+  // On a sheet, words copied from a sheet go beside themselves; anything else still goes into the drawing.
+  if (clip.onSheet && activeLayout(store().doc)) return copyOnSheet(src, "Paste");
   const g = useToolStore.getState().settings.gridSpacing || 25.4;
   const copies = copyEntities(src, translation(g, -g));
   const { doc } = store();

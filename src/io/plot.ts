@@ -13,7 +13,7 @@ import { endingKind, endingOutline, endingSize, pathEnds } from "../kernel/endin
 import { dimStyleOf, dimGeometry } from "../kernel/dimensions";
 import { entityHatch, outlineOf, patternById, symbolFill } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
-import { LINE_HEIGHT, type TextAlign, textLines } from "../kernel/textMetrics";
+import { LINE_HEIGHT, type TextAlign, shownText, textLines } from "../kernel/textMetrics";
 import type { BBox } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { effectiveDash, effectivePen } from "../kernel/linetype";
@@ -77,7 +77,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
         },
         (prims, as) => lineMarks(as, ctx, layer, tol, as.style?.color || ink, marks, prims),
       );
-      for (const t of symbolTexts(e, inBlocks)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: t.text, height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), ...lookOf(t.style), color: t.style?.color || ink });
+      for (const t of symbolTexts(e, inBlocks)) marks.push({ t: "text", pos: t.position, angle: t.rotation, str: shownText(t), height: t.height * k, align: t.align, ...(t.widthFactor ? { widthFactor: t.widthFactor } : {}), ...lookOf(t.style), color: t.style?.color || ink });
       for (const t of symbolTexts(e, inBlocks)) {
         const line = calloutLine(t, k);
         if (line) lineMarks(line, ctx, layer, tol, t.style?.color || ink, marks);
@@ -95,7 +95,7 @@ export function buildDisplayList(doc: CadDocument, ctx: PrimContext, tol: number
     if (e.kind === "text") {
       const line = calloutLine(e, k);
       if (line) lineMarks(line, ctx, layer, tol, ink, marks);
-      marks.push({ t: "text", pos: e.position, angle: e.rotation, str: e.text, height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), ...lookOf(e.style), color: ink });
+      marks.push({ t: "text", pos: e.position, angle: e.rotation, str: shownText(e), height: e.height * k, align: e.align, ...(e.widthFactor ? { widthFactor: e.widthFactor } : {}), ...lookOf(e.style), color: ink });
       continue;
     }
     if (isCover(e)) coverMarks(e, marks, doc.pictures, ink);

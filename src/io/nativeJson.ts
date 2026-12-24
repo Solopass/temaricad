@@ -10,7 +10,7 @@ import { readPanels } from "../kernel/panels";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
 import { patternById } from "../kernel/hatch";
-import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView } from "../kernel/types";
+import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TextEntity } from "../kernel/types";
 import { STANDARDS, readDimLook, readDimSettings } from "../kernel/dimensions";
 import { readSavedRecipe } from "../kernel/wallBuild";
 import { normalizeSheet } from "../state/sheetModel";
@@ -105,7 +105,8 @@ function readLayouts(raw: unknown): Layout[] | undefined {
     const entities = Array.isArray(o.entities) ? (o.entities as Entity[]).filter((e) => entityOk(e) && e.kind !== "guide") : undefined;
     const p = o.paper as { w?: unknown; h?: unknown } | undefined;
     const paper = p && isPos(p.w) && isPos(p.h) ? { w: p.w as number, h: p.h as number } : undefined;
-    if (viewports.length || entities) out.push({ id: o.id, name: o.name, ...(typeof o.title === "string" && o.title ? { title: o.title } : {}), ...(typeof o.number === "string" && o.number ? { number: o.number } : {}), viewports, ...(entities ? { entities } : {}), ...(paper ? { paper } : {}) });
+    const notes = Array.isArray(o.notes) ? (o.notes as Entity[]).filter((e): e is TextEntity => entityOk(e) && e.kind === "text") : [];
+    if (viewports.length || entities) out.push({ id: o.id, name: o.name, ...(typeof o.title === "string" && o.title ? { title: o.title } : {}), ...(typeof o.number === "string" && o.number ? { number: o.number } : {}), viewports, ...(entities ? { entities } : {}), ...(notes.length ? { notes } : {}), ...(paper ? { paper } : {}) });
   }
   return out.length ? out : undefined;
 }
@@ -296,6 +297,8 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
       def("rotation", 0);
       def("align", "left");
       if (any.widthFactor !== undefined && !isPos(any.widthFactor)) delete any.widthFactor;
+      if (any.wrap !== undefined && !isPos(any.wrap)) delete any.wrap;
+      if (any.hang !== undefined && (any.hang !== true || any.wrap === undefined)) delete any.hang;
       if (any.room !== undefined) {
         const r = any.room as Record<string, unknown> | null;
         // A malformed room tag degrades to plain text instead of failing the entity.

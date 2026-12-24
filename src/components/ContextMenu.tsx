@@ -12,6 +12,7 @@ import { booleanSelection, deleteSelection, duplicate, flipSelection, reorder, s
 import { pasteSelection } from "../state/clipboard";
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
 import { canSelect } from "../state/selection";
+import { copyOnSheet, deleteOnSheet, selectedOnSheet } from "../state/sheetText";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -55,9 +56,13 @@ export function ContextMenu() {
   const g = ts.settings.gridSpacing;
   const center = () => selectionCenter() ?? { x: 0, y: 0 };
 
-  const items: (MenuItem | "-")[] = sel.length
+  const words = selectedOnSheet();
+  const info: MenuItem = { label: "Get Info…", run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "edit.info" })) };
+  const items: (MenuItem | "-")[] = words.length
+    ? [...(words.length === 1 ? [info] : []), { label: "Duplicate", run: () => void copyOnSheet(words, "Duplicate") }, "-", { label: "Delete", run: () => deleteOnSheet() }]
+    : sel.length
     ? [
-        { label: "Get Info…", run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "edit.info" })) },
+        info,
         { label: "Duplicate", run: () => duplicate({ x: g, y: -g }) },
         "-",
         ...(sel.length >= 2

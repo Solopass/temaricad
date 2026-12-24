@@ -51,6 +51,7 @@ const COMMANDS: Shortcut[] = [
   { id: "edit.selectAll", label: "Select All", section: "Edit", chord: mod("a") },
   { id: "edit.similar", label: "Select Similar", section: "Edit", chord: { key: "a", alt: true, shift: true } },
   { id: "edit.join", label: "Join", section: "Edit", chord: { key: "j", alt: true, shift: true } },
+  { id: "edit.find", label: "Find and Replace", section: "Edit", chord: mod("f"), remap: "In a browser this searches the drawing, not the page." },
   { id: "edit.info", label: "Get Info", section: "Edit", chord: mod("i") },
   { id: "edit.clear", label: "Clear", section: "Edit", chord: { key: "Delete" }, hint: true },
   { id: "edit.clear2", label: "Clear", section: "Edit", chord: { key: "Backspace" }, hint: true },

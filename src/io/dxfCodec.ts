@@ -26,8 +26,8 @@ import { FADE, FILL_FIELDS, cleanFill } from "../kernel/materials";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
 import { interiorPoint, pointInRing, ringArea } from "../kernel/regionOps";
-import type { DimLook, DimNumber, DimensionEntity, LineEnding, PaperViewport, WallEntity } from "../kernel/types";
-import { LINE_HEIGHT, textLines, wrapText } from "../kernel/textMetrics";
+import type { DimLook, DimNumber, DimensionEntity, LineEnding, PaperViewport, TextEntity, WallEntity } from "../kernel/types";
+import { LINE_HEIGHT, NOTE_NUMBER, shownText, textLines, textWidth } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
 import { BUILTIN_SYMBOLS } from "../kernel/builtinSymbols";
 import { layoutPaper, normalizeSheet, paperMm, sheetEntities } from "../state/sheetModel";
@@ -361,6 +361,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
   let inBlock = false;
   /** Set while what lies on a sheet is written: there, sizes are as they are on paper. */
   let onSheet = false;
+  let typed = false; // words typed on a sheet
   const layerScale = (id: Id) => (onSheet ? 1 : (doc.layers.find((l) => l.id === id)?.scale ?? blockScale));
   const symbolScale = new Map<Id, number>();
   const scaleOfLayer = (id: Id) => doc.layers.find((l) => l.id === id)?.scale;
@@ -480,6 +481,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     if (e.tags?.length) tags.push(...xChunks("tags", escText(e.tags.join(","))));
     if (e.style?.penWeight && e.style.penWeight > 0) tags.push(...penTag(e.style.penWeight));
     tags.push(...recipeTags(e));
+    if (typed) tags.push(SHEET_NOTE);
     return tags;
   };
   /** `parts`: how many records just before this one were drawn for it (see `dropParts`). */
@@ -608,21 +610,22 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     g(7, name);
   };
   const text = (e: Entity, layer: string, p: { x: number; y: number }, str: string, em: number, angle: number, align: "left" | "center" | "right", extra: string[] = [], widthFactor = 1) => {
+    const wrapped = e.kind === "text" && !!e.wrap && !e.room;
     const lines = textLines(str);
     const step = LINE_HEIGHT * em;
     const s = Math.sin(angle);
     const c = Math.cos(angle);
-    if (lines.length > 1 && !(e.kind === "text" && e.room)) {
+    if (wrapped || (lines.length > 1 && !(e.kind === "text" && e.room))) {
       // One paragraph: its top is a capital's height above the first baseline.
       const at = { x: p.x - s * CAP * em, y: p.y + c * CAP * em };
-      const words = (widthFactor !== 1 ? `\\W${fmt(widthFactor)};` : "") + lines.map(escMtext).join("\\P");
+      const words = (widthFactor !== 1 ? `\\W${fmt(widthFactor)};` : "") + (e.kind === "text" ? mtextWords(e) : lines.map(escMtext).join("\\P"));
       g(0, "MTEXT");
       common(e, layer);
       g(10, X(at.x));
       g(20, X(at.y));
       g(30, 0);
       g(40, X(em * CAP));
-      g(41, 0);
+      g(41, wrapped ? X((e.wrap! * em) / e.height) : 0); // the reader breaks the lines
       g(71, align === "left" ? 1 : align === "center" ? 2 : 3);
       g(72, 1);
       const chunks = pieces(words, 240);
@@ -1066,11 +1069,14 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     if (layout.number) tags.push(...xChunks("sheetNumber", escText(layout.number)));
     if (i === 0 && doc.titleBlock) tags.push(...xChunks("titleBlock", JSON.stringify(doc.titleBlock)));
     const body: string[] = [];
-    if (layout.entities && !part) {
+    if (layout.entities || layout.notes) {
       sink = body;
       onSheet = true;
       grouping = false;
-      for (const e of layout.entities) emit(e, layerNames.get(e.layerId) ?? "0");
+      if (!part) for (const e of layout.entities ?? []) emit(e, layerNames.get(e.layerId) ?? "0");
+      typed = true;
+      for (const e of layout.notes ?? []) emit(e, layerNames.get(e.layerId) ?? "0");
+      typed = false;
       grouping = true;
       onSheet = false;
       sink = out;
@@ -1551,6 +1557,21 @@ const pieces = (value: string, max: number): string[] => {
   }
   return [...out, cur];
 };
+/** On a text that was typed on a sheet, which is not part of what came with the sheet. */
+const SHEET_NOTE = "sheetNote=1";
+/** The words of a text as an MTEXT has them. Numbered notes that hang say so, in heights of a capital. */
+export function mtextWords(e: TextEntity): string {
+  let hung = false;
+  return textLines(e.text)
+    .map((line) => {
+      const number = e.wrap && e.hang && e.align === "left" ? NOTE_NUMBER.exec(line)?.[0] : undefined;
+      const by = number ? Number(((textWidth(number, 1, e.style) * (e.widthFactor ?? 1)) / CAP).toFixed(3)) : 0;
+      const code = number ? `\\pxi-${by},l${by},t${by};` : hung ? "\\pi0,l0,tz;" : "";
+      hung = !!number;
+      return code + escMtext(line);
+    })
+    .join("\\P");
+}
 /** Words for an MTEXT: its own codes start with a backslash, braces group and a caret starts a control character. */
 export const escMtext = (t: string) => t.replace(/[\\{}]/g, "\\$&").replace(/\^/g, "^ ").replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%");
 export const escText = (t: string) => t.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
@@ -1714,6 +1735,8 @@ export interface DxfOrigins {
   windows: Map<Id, number>;
   /** Millimetres in one unit of the sheet a window is on, and where that sheet's corner lies, in its units. */
   papers: Map<Id, SheetPlace>;
+  /** The same for each sheet. */
+  places: Map<Id, SheetPlace>;
   layouts: Map<Id, string>;
   groups: Map<Id, number>;
 }
@@ -1798,7 +1821,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     warnings.push("The file doesn't state its units; millimetres assumed.");
   }
   /** Which record of the file each thing in the drawing came from. */
-  const from: DxfOrigins = { mmPerUnit: k, objects: new Map(), layers: new Map(), blocks: new Map(), windows: new Map(), papers: new Map(), layouts: new Map(), groups: new Map() };
+  const from: DxfOrigins = { mmPerUnit: k, objects: new Map(), layers: new Map(), blocks: new Map(), windows: new Map(), papers: new Map(), places: new Map(), layouts: new Map(), groups: new Map() };
   const layerScale = opts.scale !== undefined && Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 1;
 
   // Layers.
@@ -2240,7 +2263,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const wide = stretch(lead ? parseFloat(lead) : (styleWidth.get(rec.str(7, "STANDARD").toUpperCase()) ?? 1));
         // Group 41 is the width of the paragraph: lines longer than that wrap.
         const letters = lettered(rec.str(7, "STANDARD"), base, raw);
-        const lines = wrapText(mtextLines(raw).join("\n"), h * (wide.widthFactor ?? 1), rec.num(41) * k, letters.style);
+        const lines = mtextLines(raw);
         while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
         while (lines.length && !lines[0].trim()) lines.shift();
         if (!lines.length) return degenerate();
@@ -2257,9 +2280,13 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         const align = [2, 5, 8].includes(att) ? "center" : [3, 6, 9].includes(att) ? "right" : "left";
         const p0 = P(rec.num(10), rec.num(20));
         // First baseline sits about one cap height below a top-attached insertion point.
-        const step = LINE_HEIGHT * h;
-        const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - (lines.length - 1) * step) / 2 : -(lines.length - 1) * step;
-        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, text: lines.join("\n"), height: h / textScale(layerId), rotation: rot, align, ...wide, ...letters });
+        // Without numbered notes there is nothing to hang yet; notes that get their numbers here will.
+        const hang = /\\p[^;\\]*i-/.test(raw) || !lines.some((l) => NOTE_NUMBER.test(l));
+        const wrap = rec.num(41) * k > 0 ? { wrap: (rec.num(41) * k) / textScale(layerId), ...(hang ? { hang: true as const } : {}) } : {};
+        const words = { text: lines.join("\n"), height: h / textScale(layerId), align: align as TextEntity["align"], ...wide, ...wrap, ...letters };
+        const step = LINE_HEIGHT * h * (textLines(shownText(words)).length - 1);
+        const top = att <= 3 ? 0.72 * h : att <= 6 ? (0.72 * h - step) / 2 : -step;
+        out.push({ ...base, kind: "text", position: { x: p0.x + Math.sin(rot) * top, y: p0.y - Math.cos(rot) * top }, rotation: rot, ...words });
         return;
       }
       case "WIPEOUT": {
@@ -2886,20 +2913,28 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
 
   // What lies on the sheets. Text there is the size it is on paper, whatever its layer's scale in the model.
   const sheetItems = new Map<string, Entity[]>();
+  const sheetNotes = new Map<string, TextEntity[]>();
   for (const [name, recs] of onPaper) {
     const tab = tabs.find((t) => t.name === name);
     const place = tab?.place ?? { mm: k, x: 0, y: 0 };
     const items: Entity[] = [];
+    const typed = new Set<Id>();
+    const ours = tab?.tags.includes("role=sheet");
     const handle = new Map<Entity, string>();
     paperIds = true;
     k = place.mm;
     blockTextScale = 1;
     wallSkip = 0;
-    for (const rec of recs) {
+    for (const rec of dropParts(recs)) {
       const before = items.length;
       convert(rec, ensureLayer(rec.str(8, "0")).id, items, blocks);
       restoreTags(rec, items, before);
-      for (const e of items.slice(before)) handle.set(e, rec.str(5));
+      for (const e of items.slice(before)) {
+        handle.set(e, rec.str(5));
+        from.objects.set(e.id, rec.at);
+        // On a sheet of ours, words that another program added are notes too.
+        if (e.kind === "text" && (ours || rec.temari().includes(SHEET_NOTE))) typed.add(e.id);
+      }
     }
     paperIds = false;
     k = kModel;
@@ -2910,7 +2945,10 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       layoutOrder.push(name);
       layoutViewports.set(name, []);
     }
-    sheetItems.set(name, place.x || place.y ? list.map((e) => translateEntity(e, { x: -place.x * place.mm, y: -place.y * place.mm })) : list);
+    const placed = place.x || place.y ? list.map((e) => translateEntity(e, { x: -place.x * place.mm, y: -place.y * place.mm })) : list;
+    sheetItems.set(name, placed.filter((e) => !typed.has(e.id)));
+    const notes = placed.filter((e): e is TextEntity => typed.has(e.id));
+    if (notes.length) sheetNotes.set(name, notes);
   }
   layoutOrder.sort((a, b) => tabs.findIndex((t) => t.name === a) - tabs.findIndex((t) => t.name === b));
   const firstTab = tabs.find((t) => t.name === layoutOrder[0]);
@@ -2990,6 +3028,9 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
   const paperCtx: PrimContext = { symbols: new Map(symbols.map((s) => [s.id, s])) };
   doc.layouts?.forEach((l, i) => {
     const tab = tabs.find((t) => t.name === layoutOrder[i]);
+    from.places.set(l.id, tab?.place ?? { mm: k, x: 0, y: 0 });
+    const notes = sheetNotes.get(layoutOrder[i]);
+    if (notes) l.notes = notes;
     if (tab?.tags.includes("role=sheet")) return;
     l.entities = sheetItems.get(layoutOrder[i]) ?? [];
     let own = tab?.paper;

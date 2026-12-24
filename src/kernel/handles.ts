@@ -2,7 +2,8 @@
 // associative dimension refs ("b", "vertex:2", "center", ...), and to
 // re-attach refs by position after an edit.
 import { reseatOpenings } from "./wallSolver";
-import type { DimSettings, DraftingStandard, Entity, UnitSystem, WallEntity } from "./types";
+import type { DimSettings, DraftingStandard, Entity, TextEntity, UnitSystem, WallEntity } from "./types";
+import { textWidth } from "./textMetrics";
 import { bandOffsets, rectCorners } from "./prims";
 import { dimStyleOf, dimGeometry, slideSlant, textShiftFor } from "./dimensions";
 import { type Vec2, add, angleOf, dist, dot, fromAngle, mid, normAngle, perp, rotate, scale, sub } from "./vec";
@@ -96,7 +97,21 @@ export function gripsOf(e: Entity, ctx?: GripCtx): Handle[] {
     if (g.text) hs.push({ name: "text", p: g.text.pos });
   }
   if (e.kind === "wall") hs.push(...openingGrips(e, ctx?.scale ?? 1));
+  // Where the lines of a text break. A room's name and the words of a table are laid out by the program.
+  if (e.kind === "text" && ctx && canWrap(e)) {
+    const wide = e.wrap ?? textWidth(e.text, e.height, e.style) * (e.widthFactor ?? 1);
+    const x = (e.align === "left" ? wide : e.align === "center" ? wide / 2 : -wide) * ctx.scale;
+    hs.push({ name: "wrap", p: add(e.position, rotate({ x, y: 0.36 * e.height * ctx.scale }, e.rotation)) });
+  }
   return hs;
+}
+
+export const canWrap = (e: TextEntity) => !e.room && !e.table;
+
+/** The text broken to another width, paper mm. Not narrower than a few letters. 0 takes the width off. */
+export function withWrap(e: TextEntity, wide: number): TextEntity {
+  const { wrap: _w, hang: _h, ...rest } = e;
+  return wide > 0 ? { ...rest, wrap: Math.max(wide, 2 * e.height), ...(!e.wrap || e.hang ? { hang: true as const } : {}) } : rest;
 }
 
 /** Centre, two jambs, and a swing grip for each opening. */
@@ -278,6 +293,10 @@ export function moveHandle(e: Entity, name: string, p: Vec2, ctx?: GripCtx): Ent
     }
     case "text": {
       if (name === "insert") return { ...e, position: p };
+      if (name === "wrap" && ctx) {
+        const x = rotate(sub(p, e.position), -e.rotation).x / ctx.scale;
+        return withWrap(e, Math.max(e.align === "left" ? x : e.align === "center" ? 2 * Math.abs(x) : -x, 2 * e.height));
+      }
       const at = name === "tip" ? 0 : name.startsWith("bend:") ? +name.slice(5) : -1;
       if (!e.callout?.points[at]) return e;
       return { ...e, callout: { ...e.callout, points: e.callout.points.map((q, i) => (i === at ? p : q)) } };

@@ -1,5 +1,6 @@
 // Floating on-canvas text editor triggered by the Text tool or double-clicking text.
-// Enter commits, Shift+Enter inserts a newline, Escape cancels.
+// Enter commits, Shift+Enter inserts a newline, Escape cancels. In a paragraph Enter is a new line, and
+// Ctrl+Enter or a click elsewhere commits.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface EditReq {
@@ -7,6 +8,8 @@ interface EditReq {
   y: number;
   initial: string;
   fontSizePx: number;
+  /** A paragraph: the lines break at this width, and Enter starts a new one. */
+  widthPx?: number;
   onCommit(text: string): void;
 }
 
@@ -35,8 +38,15 @@ export function InlineTextOverlay() {
       return;
     }
     const t = ref.current;
-    setBox(clampOverlay(req.x, req.y - req.fontSizePx * 0.9, t?.offsetParent ?? t?.parentElement));
+    setBox(clampOverlay(req.x, req.y - req.fontSizePx * 0.9, t?.offsetParent ?? t?.parentElement, req.widthPx ? req.widthPx + 14 : undefined));
   }, [req]);
+  // A paragraph grows with its words.
+  useLayoutEffect(() => {
+    const t = ref.current;
+    if (!req?.widthPx || !t) return;
+    t.style.height = "auto";
+    t.style.height = `${t.scrollHeight + 2}px`;
+  }, [req, val]);
 
   useEffect(() => {
     const onReq = (e: Event) => {
@@ -79,11 +89,14 @@ export function InlineTextOverlay() {
       ref={ref}
       value={val}
       rows={Math.max(1, val.split("\n").length)}
-      placeholder="Type text (Shift+Enter for new line)…"
-      className="mac-field absolute z-30 min-w-[160px] resize border border-black bg-white/95 px-1.5 py-0.5 font-sans leading-[1.35] shadow-[2px_2px_0_#000]"
+      wrap={req.widthPx ? "soft" : undefined}
+      placeholder={req.widthPx ? "Type a paragraph, then click away or press Ctrl+Enter…" : "Type text (Shift+Enter for new line)…"}
+      className="mac-field absolute z-30 max-w-full min-w-[160px] resize border border-black bg-white/95 px-1.5 py-0.5 font-sans leading-[1.35] shadow-[2px_2px_0_#000]"
       style={{
         ...(box ?? clampOverlay(req.x, req.y - req.fontSizePx * 0.9, null)),
         fontSize: req.fontSizePx,
+        // Room for the padding and the border.
+        ...(req.widthPx ? { width: req.widthPx + 14 } : {}),
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onChange={(e) => {
@@ -95,7 +108,7 @@ export function InlineTextOverlay() {
         if (e.key === "Escape") {
           e.preventDefault();
           finish(false, seq);
-        } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+        } else if (e.key === "Enter" && (req.widthPx ? e.ctrlKey || e.metaKey : !e.shiftKey) && !e.nativeEvent.isComposing) {
           e.preventDefault();
           finish(true, seq);
         }

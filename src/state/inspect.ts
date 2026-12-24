@@ -1,8 +1,9 @@
 // Get Info: the numeric edit of whatever is selected. A pure move is stored as
 // a transform so associative dimensions follow; changing a length or a radius
 // rewrites the object itself.
-import type { Entity } from "../kernel/types";
+import type { Entity, TextEntity } from "../kernel/types";
 import { entityBBox, unionBox } from "../kernel/prims";
+import { canWrap, withWrap } from "../kernel/handles";
 import { scaleAbout, transformEntity, translateEntity } from "../kernel/edit";
 import { multiply, translation, type Transform2D } from "../kernel/transform";
 import { formatArea, formatLength } from "../kernel/units";
@@ -15,6 +16,7 @@ import { replacePatch } from "./ops";
 const ANG_TOL = 2e-6;
 
 import { canSelect, editableSelected } from "./selection";
+import { commitOnSheet, selectedOnSheet } from "./sheetText";
 import { useDocumentStore } from "./useDocumentStore";
 
 const store = () => useDocumentStore.getState();
@@ -71,10 +73,41 @@ function moveAll(ents: Entity[], from: { x: number; y: number }, to: { x: number
   );
 }
 
+const wrapField = (e: TextEntity): DialogField => ({ key: "w", label: "Lines break at, paper mm (0 = never)", kind: "number", value: Math.round((e.wrap ?? 0) * 100) / 100 });
+/** The field shows two decimals, so an untouched one is not a change. */
+const rewrapped = (e: TextEntity, w: number) => Math.abs(w - (e.wrap ?? 0)) > 0.006;
+
+/** Words on a sheet, all in paper millimetres. */
+function describeOnSheet(e: TextEntity): InfoSpec {
+  const mm = (v: number) => Math.round(v * 100) / 100;
+  const start: Record<string, number> = { x: mm(e.position.x), y: mm(e.position.y), h: mm(e.height), a: e.rotation };
+  return {
+    title: "Text on the Sheet",
+    note: "Double-click the text to edit the words",
+    fields: [
+      { key: "x", label: "From the left edge, mm", kind: "number", value: start.x },
+      { key: "y", label: "From the bottom edge, mm", kind: "number", value: start.y },
+      { key: "h", label: "Height, mm", kind: "number", value: start.h },
+      { key: "a", label: "Rotation", kind: "angle", value: start.a },
+      wrapField(e),
+    ],
+    apply: (v) => {
+      if (!(v.h > 0) || !(v.w >= 0) || !selectedOnSheet().includes(e)) return;
+      const is = (k: string, was: number) => (Math.abs(v[k] - start[k]) < ANG_TOL ? was : v[k]);
+      const by = { x: is("x", e.position.x) - e.position.x, y: is("y", e.position.y) - e.position.y };
+      const next = { ...(translateEntity(e, by) as TextEntity), height: is("h", e.height), rotation: is("a", e.rotation) };
+      const after = rewrapped(e, v.w) ? withWrap(next, v.w) : next;
+      if (JSON.stringify(after) !== JSON.stringify(e)) commitOnSheet(replacePatch("Get Info", [[e, after]]));
+    },
+  };
+}
+
 /** Dialog contents for the current selection, or null when nothing is selected. */
 export function describeSelection(): InfoSpec | null {
   const { doc, selection } = store();
   const ents = editableSelected(doc, selection);
+  const words = selectedOnSheet();
+  if (words.length === 1) return describeOnSheet(words[0]);
   if (!ents.length) return null;
   const units = doc.units;
 
@@ -203,9 +236,11 @@ export function describeSelection(): InfoSpec | null {
           { key: "y", label: "Y", kind: "length", value: e.position.y },
           { key: "h", label: "Height (paper)", kind: "length", value: e.height },
           { key: "a", label: "Rotation", kind: "angle", value: e.rotation },
+          ...(canWrap(e) ? [wrapField(e)] : []),
         ],
         apply: (v) => {
-          if (!(v.h > 0)) return;
+          if (!(v.h > 0) || !((v.w ?? 0) >= 0)) return;
+          if (canWrap(e) && rewrapped(e, v.w)) return commitOne(e, withWrap({ ...e, position: { x: v.x, y: v.y }, height: v.h, rotation: v.a }, v.w));
           const moved = Math.abs(v.h - e.height) < 1e-9 && Math.abs(v.a - e.rotation) < ANG_TOL;
           if (moved) {
             const d = { x: v.x - e.position.x, y: v.y - e.position.y };

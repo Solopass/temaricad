@@ -431,6 +431,10 @@ export interface TextEntity extends EntityBase {
   align: "left" | "center" | "right";
   /** Stretches the letters along the baseline (1 or missing = normal). */
   widthFactor?: number;
+  /** Paper mm, like `height`: lines longer than this break at a space. The words in `text` stay as they were typed. */
+  wrap?: number;
+  /** With `wrap`: the lines after the first of a numbered note ("1. ") start under its words, not under its number. */
+  hang?: true;
   /** Makes this an associative room tag; `text` is then generated, not typed. */
   room?: RoomTag;
   callout?: Callout;
@@ -593,6 +597,8 @@ export interface Layout {
    * edited here. An empty list still means that the sheet is another program's.
    */
   entities?: Entity[];
+  /** Words typed on this sheet, in paper millimetres from the lower left corner, at full size like `entities`. */
+  notes?: TextEntity[];
   /** Its own paper, mm, when that isn't the drawing's. */
   paper?: { w: number; h: number };
 }
@@ -657,6 +663,8 @@ export interface DxfSource {
   page?: string;
   /** Windows are placed in the paper's own units, from its corner. Missing in drawings saved before that was read: theirs are in drawing units. */
   sheets?: true;
+  /** Texts that lie on sheets, like `objects`. Missing in drawings saved before those could be changed. */
+  words?: [Id, number, string][];
 }
 
 export const DOCUMENT_VERSION = 1;

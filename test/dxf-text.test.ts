@@ -7,7 +7,7 @@ import { decodeDxf, exportDxf, importDxf } from "../src/io/dxfCodec";
 import { parseDocument, serializeDocument } from "../src/io/nativeJson";
 import type { CadDocument, TextEntity } from "../src/kernel";
 import { textCorners } from "../src/kernel/prims";
-import { textWidth, wrapText } from "../src/kernel/textMetrics";
+import { shownText, textWidth, wrapText } from "../src/kernel/textMetrics";
 
 type V = string | number;
 const dxf = (entities: V[], tables: V[] = []) =>
@@ -26,7 +26,8 @@ describe("wrapping", () => {
   test("a paragraph wraps at its width and keeps every word", () => {
     const note = "BRACED WALL PANEL MIN 3/8 OSB PANEL WITH NAILING PER CODE";
     const e = first(mtext(note, 120));
-    const lines = e.text.split("\n");
+    expect(e.text).toBe(note); // the words stay whole
+    const lines = shownText(e).split("\n");
     expect(lines.length).toBeGreaterThan(2);
     expect(lines.join(" ")).toBe(note);
     for (const l of lines) expect(textWidth(l, 10)).toBeLessThanOrEqual(120.1);
@@ -43,7 +44,7 @@ describe("wrapping", () => {
   });
   test("a bottom-attached note grows upwards when it wraps", () => {
     const e = first(mtext("ONE TWO THREE FOUR FIVE SIX", 60).map((v, i, a) => (a[i - 1] === 71 ? 7 : v)));
-    const n = e.text.split("\n").length;
+    const n = shownText(e).split("\n").length;
     expect(n).toBeGreaterThan(1);
     expect(e.position.y).toBeCloseTo((n - 1) * 13.5, 6);
   });
@@ -72,7 +73,7 @@ describe("stretched text", () => {
     expect(first(mtext("{\\fArial|b0;\\W0.5;A}", 0, [7, "Narrow"]), style).widthFactor).toBe(0.5);
   });
   test("narrow text fits more words on a line", () => {
-    const n = (extra: V[]) => first(mtext("ONE TWO THREE FOUR FIVE SIX", 80, extra), style).text.split("\n").length;
+    const n = (extra: V[]) => shownText(first(mtext("ONE TWO THREE FOUR FIVE SIX", 80, extra), style)).split("\n").length;
     expect(n([7, "Narrow"])).toBeLessThan(n([]));
   });
   test("the box, DXF, .tcad, SVG and PDF all use it", () => {

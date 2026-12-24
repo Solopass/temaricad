@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { PATTERNS, patternById } from "../kernel/hatch";
 import { FADE, materialById } from "../kernel/materials";
 import { DASH_PATTERNS } from "../canvas/render";
+import { selectedOnSheet, useSheetSelection } from "../state/sheetText";
 import { canSelect } from "../state/selection";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -32,7 +33,10 @@ export function AttributesPalette({ onClose }: { onClose(): void }) {
   const settings = useToolStore((s) => s.settings);
   const set = useToolStore((s) => s.setSetting);
   // Show the first selected object's attributes when there is a selection.
+  useSheetSelection((s) => s.ids);
   const first = useDocumentStore((s) => {
+    const [word] = selectedOnSheet();
+    if (word) return JSON.stringify({ style: word.style ?? {}, text: true, callout: !!word.callout });
     for (const e of s.doc.entities) if (s.selection.has(e.id) && canSelect(s.doc, e)) return JSON.stringify({ style: e.style ?? {}, text: e.kind === "text", callout: e.kind === "text" && !!e.callout });
     return null;
   });

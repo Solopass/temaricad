@@ -8,11 +8,12 @@ import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { flipDoorSwings } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
-import { editableSelected, selectableIds } from "../state/selection";
+import { canSelect, editableSelected, selectableIds } from "../state/selection";
 import { joinSelection, selectSimilar } from "../state/modify";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { TOOLS } from "../tools/defs";
+import { copyOnSheet, openSheet, selectOnSheet, selectedOnSheet } from "../state/sheetText";
 import { askText } from "../state/dialogs";
 
 export interface CommandHost {
@@ -66,6 +67,7 @@ export function runCommand(id: string, host: CommandHost): boolean {
       return true;
     case "file.plot":
     case "edit.info":
+    case "edit.find":
     case "layout.sheet":
     case "layout.title":
     case "arrange.step":
@@ -100,12 +102,22 @@ export function runCommand(id: string, host: CommandHost): boolean {
       pasteSelection();
       return true;
     case "edit.duplicate": {
+      const words = selectedOnSheet();
+      if (words.length) return copyOnSheet(words, "Duplicate"), true;
       const g = useToolStore.getState().settings.gridSpacing;
       duplicate({ x: g, y: -g });
       return true;
     }
     case "edit.selectAll": {
       useToolStore.getState().setTool("select");
+      // On a sheet with words of its own, those.
+      const sheet = openSheet();
+      const words = sheet?.doc.entities.filter((e) => canSelect(sheet.doc, e)) ?? [];
+      if (words.length) {
+        doc.setSelection([]);
+        selectOnSheet(words.map((e) => e.id));
+        return true;
+      }
       doc.setSelection(selectableIds(doc.doc, { filter: useToolStore.getState().settings.selectFilter }));
       return true;
     }

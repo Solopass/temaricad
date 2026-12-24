@@ -1,10 +1,10 @@
 // Walls, dimensions and the editing tools (trim, extend, split, offset,
 // fillet, chamfer), defined the same declarative way as the drawing tools.
-import type { CadDocument, DimRef, DimensionType, Entity, Id, WallEntity } from "../kernel/types";
+import type { CadDocument, DimRef, DimensionType, Entity, Id, TextEntity, WallEntity } from "../kernel/types";
 import { bandOffsets, entityBBox, primsOf, closestOnPrim } from "../kernel/prims";
 import { translateEntity } from "../kernel/edit";
 import { chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt, trimPiece, type EditResult } from "../kernel/booleanOps";
-import { handleAt } from "../kernel/handles";
+import { handleAt, withWrap } from "../kernel/handles";
 import { breakForCrossing, extendToBar, fitOpening, wallParam } from "../kernel/wallSolver";
 import { findEnclosedRegionWithHoles, ringArea, ringPerimeter } from "../kernel/regionOps";
 import { formatAngle, formatArea, formatLength } from "../kernel/units";
@@ -509,6 +509,8 @@ const SYMBOL: ToolDef = {
   ],
 };
 
+const commitText = (ctx: BuildCtx, p: Patch) => (ctx.commitText ?? useDocumentStore.getState().commit)(p);
+
 const TEXT: ToolDef = {
   id: "text",
   label: "Text",
@@ -544,8 +546,39 @@ const TEXT: ToolDef = {
           const seq = useDocumentStore.getState().loadSeq;
           ctx.openText(p, "", (text) => {
             if (useDocumentStore.getState().loadSeq !== seq) return;
-            if (activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(text));
+            if (activeLayerEditable(ctx)) commitText(ctx, makePatch(text));
           });
+          return null;
+        }
+        const text = ctx.ask("Text", "");
+        return text ? makePatch(text) : null;
+      },
+    },
+    {
+      id: "note",
+      label: "Paragraph",
+      points: 2,
+      prompts: ["Click one corner of the space for the words", "Click the other corner. Long lines break at this width by themselves"],
+      preview: (pts) => (pts.length < 2 ? {} : { shapes: [{ kind: "polygon", points: [pts[0], { x: pts[1].x, y: pts[0].y }, pts[1], { x: pts[0].x, y: pts[1].y }] }] }),
+      edit: ([a, b], ctx) => {
+        const s = ctx.settings;
+        if (!activeLayerEditable(ctx) || a.x === b.x) return null;
+        const [left, right, top] = [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.max(a.y, b.y)];
+        const scaleOf = (d: CadDocument) => d.layers.find((l) => l.id === d.activeLayerId)?.scale || 1;
+        const baseline = (k: number) => top - 0.72 * s.textHeight * k;
+        const makePatch = (text: string) => {
+          const doc = ctx.doc();
+          const k = scaleOf(doc);
+          const at = { x: s.textAlign === "left" ? left : s.textAlign === "right" ? right : (left + right) / 2, y: baseline(k) };
+          const words: TextEntity = { id: ctx.newId(), layerId: doc.activeLayerId, kind: "text", position: at, text, height: s.textHeight, rotation: 0, align: s.textAlign, ...(s.color ? { style: { color: s.color } } : {}) };
+          return addPatch(doc, "New Paragraph", [withWrap(words, (right - left) / k)]);
+        };
+        if (ctx.openText) {
+          const seq = useDocumentStore.getState().loadSeq;
+          ctx.openText({ x: left, y: baseline(scaleOf(ctx.doc())) }, "", (text) => {
+            if (useDocumentStore.getState().loadSeq !== seq) return;
+            if (activeLayerEditable(ctx)) commitText(ctx, makePatch(text));
+          }, { width: right - left });
           return null;
         }
         const text = ctx.ask("Text", "");
@@ -636,7 +669,7 @@ const TEXT: ToolDef = {
           const seq = useDocumentStore.getState().loadSeq;
           ctx.openText(textPosOn(ctx.doc()), "", (text) => {
             if (useDocumentStore.getState().loadSeq !== seq) return;
-            if (activeLayerEditable(ctx)) useDocumentStore.getState().commit(makePatch(text));
+            if (activeLayerEditable(ctx)) commitText(ctx, makePatch(text));
           });
           return null;
         }

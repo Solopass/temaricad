@@ -132,7 +132,7 @@ function moved(e: Entity, T: Transform2D): Entity {
       // and it is turned the right way up (swapping left/right so it covers the same span).
       const r = normAngle(mapAngle(T, e.rotation));
       const up = mirror ? uprightText(r, e.align) : { rotation: r, align: e.align };
-      return { ...e, position: m(e.position), rotation: up.rotation, align: up.align, height: e.height * s, ...(e.room ? { room: { ...e.room, seed: m(e.room.seed) } } : {}), ...mapCallout(e, m) };
+      return { ...e, position: m(e.position), rotation: up.rotation, align: up.align, height: e.height * s, ...(e.wrap ? { wrap: e.wrap * s } : {}), ...(e.room ? { room: { ...e.room, seed: m(e.room.seed) } } : {}), ...mapCallout(e, m) };
     }
     case "symbol":
       return {

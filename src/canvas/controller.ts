@@ -4,20 +4,24 @@
 import { detailsOf, openPanelDetails } from "../state/panelDetails";
 import { openPanels, panelsOf } from "../state/panels";
 import { openTable, tableOf } from "../state/tables";
-import type { Entity, Id, PaperViewport } from "../kernel/types";
+import type { Entity, Id, PaperViewport, TextEntity } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
 import { linesNear } from "../kernel/underlayLines";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { dimStyleOf } from "../kernel/dimensions";
 import { layersForViewport } from "../kernel/viewportLayers";
-import { layoutPaper, sheetBounds, sheetPages } from "../state/sheetModel";
+import { layoutPaper, onSheet, sheetBounds, sheetPages } from "../state/sheetModel";
 import { highlightFrame, highlighted } from "../agent/highlight";
 import { activeLayout, paperToModel, updateLayout, useLayoutStore, viewportAt } from "../state/layouts";
 import { dragViewport, hitViewportFrame, type ViewportGrip } from "../state/viewportEdit";
 import { matchShortcut } from "../input/keymap";
 import { runCommand } from "../input/runCommand";
 import { type Vec2, dist } from "../kernel/vec";
+import { commitOnSheet, openSheet, selectOnSheet, useSheetSelection } from "../state/sheetText";
 import { useDocumentStore, newId } from "../state/useDocumentStore";
+import { gripsOf } from "../kernel/handles";
+import { shownText } from "../kernel/textMetrics";
+import { replacePatch } from "../state/ops";
 import { canSelect } from "../state/selection";
 import { isRoomTag, roomLabel } from "../state/roomTags";
 import { expandSelection } from "../state/groups";
@@ -50,6 +54,8 @@ import {
 } from "./render";
 
 const PICK_PX = 8;
+/** Grid on a sheet, in millimetres: also how far an arrow key moves words. */
+const PAPER_STEP = 1;
 
 /** True while a modal dialog or overlay is open (canvas shortcuts must stand down). */
 /** Zoom factor for a wheel event: pixels, lines (deltaMode 1) or pages (deltaMode 2). */
@@ -81,6 +87,10 @@ export function modalOpen(doc: Document = document): boolean {
 export class ViewportController {
   cam: Camera = { cx: 0, cy: 0, zoom: 1, width: 1, height: 1 };
   private tool: Tool;
+  /** The same command at work on the sheet of paper instead of the drawing. Only the tools that can: Select and Text. */
+  private paperTool: Tool | null = null;
+  /** The pointer, or the command in progress, belongs to the sheet and not to a window on the drawing. */
+  private onPaper = false;
   private dirty = { grid: true, static: true, overlay: true };
   private raf = 0;
   private pointer: { screen: Vec2; shift: boolean; alt: boolean; ctrl: boolean } | null = null;
@@ -106,6 +116,7 @@ export class ViewportController {
     private over: HTMLCanvasElement,
   ) {
     this.tool = this.makeTool();
+    this.paperTool = this.makePaperTool();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
     this.resize();
@@ -116,7 +127,7 @@ export class ViewportController {
       useDocumentStore.subscribe((s, prev) => {
         // Another drawing replaced this one: a half-finished command points at entities that no longer exist.
         if (s.loadSeq !== prev.loadSeq) {
-          this.tool.cancel();
+          this.cancelTools();
           this.toolDown = false;
           this.anchors = [];
           this.commandPoints = [];
@@ -131,16 +142,17 @@ export class ViewportController {
         if (s.version !== prev.version) {
           this.anchors = [];
           // A command that just committed (or an undo) leaves no command in progress to track points for.
-          if (!this.tool.busy()) this.commandPoints = [];
+          if (!this.cur.busy()) this.commandPoints = [];
           this.mark("grid", "static", "overlay");
         }
         if (s.selection !== prev.selection) this.mark("overlay");
       }),
       useToolStore.subscribe((s, prev) => {
         if (s.tool !== prev.tool || s.methods[s.tool] !== prev.methods[prev.tool]) {
-          this.tool.cancel();
+          this.cancelTools();
           this.toolDown = false;
           this.tool = this.makeTool();
+          this.paperTool = this.makePaperTool();
           this.anchors = [];
           this.commandPoints = [];
           this.clearZoomWindow();
@@ -149,9 +161,14 @@ export class ViewportController {
         this.mark("overlay");
       }),
       useLayoutStore.subscribe((s, prev) => {
-        if (s.activeId !== prev.activeId) this.fitSheet();
+        if (s.activeId !== prev.activeId) {
+          this.paperTool?.cancel();
+          this.setOnPaper(false);
+          this.fitSheet();
+        }
         this.mark("grid", "static", "overlay");
       }),
+      useSheetSelection.subscribe(() => this.mark("overlay")),
     );
 
     over.addEventListener("pointerdown", this.onDown);
@@ -204,7 +221,7 @@ export class ViewportController {
       settings: () => useToolStore.getState().settings,
       tolerance: () => PICK_PX / this.pickZoom(),
       newId: () => newId(),
-      openText: (pos, initial, onCommit) => this.openTextEditor(pos, initial, onCommit),
+      openText: (pos, initial, onCommit, opts) => this.openTextEditor(pos, initial, onCommit, opts),
       layerHidden: (layerId) => {
         const layout = this.currentLayout();
         const vp = layout && this.pointer ? viewportAt(layout, screenToWorld(this.cam, this.pointer.screen)) : undefined;
@@ -215,19 +232,113 @@ export class ViewportController {
     };
   }
 
+  /** What a tool works on when it works on the open sheet: its words, in paper millimetres. */
+  private paperContext(): ToolContext {
+    const store = useDocumentStore.getState;
+    let typingOn: Id | undefined;
+    return {
+      doc: () => openSheet()?.doc ?? store().doc,
+      index: () => openSheet()?.index ?? store().index,
+      commit: (p) => commitOnSheet(p),
+      commitText: (p) => commitOnSheet(p, typingOn),
+      selection: () => useSheetSelection.getState().ids,
+      setSelection: selectOnSheet,
+      settings: () => ({ ...useToolStore.getState().settings, gridSpacing: PAPER_STEP, selectFilter: "all" }),
+      tolerance: () => PICK_PX / this.cam.zoom,
+      newId: () => newId(),
+      openText: (pos, initial, onCommit, opts) => {
+        typingOn = this.currentLayout()?.id;
+        this.openTextEditor(pos, initial, onCommit, { ...opts, onPaper: true });
+      },
+    };
+  }
+
+  private makePaperTool(): Tool | null {
+    const { tool, methods } = useToolStore.getState();
+    if (tool === "select") return new SelectTool(this.paperContext(), methods.select as "pick" | "lasso" | "polygon");
+    // A room tag needs the walls of the drawing.
+    return tool === "text" && methods.text !== "room" ? new DrawTool(methodDef(tool, methods[tool]), this.paperContext()) : null;
+  }
+
+  /** The tool that the pointer is working with. */
+  private get cur(): Tool {
+    return this.onPaper && this.paperTool ? this.paperTool : this.tool;
+  }
+
+  /** The tool that gets the keys: words selected on the sheet come first. */
+  private get keyTool(): Tool {
+    const { paperTool } = this;
+    const words = paperTool instanceof SelectTool && !this.tool.busy() && !!this.currentLayout() && useSheetSelection.getState().ids.size > 0;
+    return paperTool && (paperTool.busy() || words) ? paperTool : this.cur;
+  }
+
+  private cancelTools() {
+    this.tool.cancel();
+    this.paperTool?.cancel();
+  }
+
+  private setOnPaper(on: boolean) {
+    if (on === this.onPaper) return;
+    this.onPaper = on;
+    this.anchors = [];
+    this.commandPoints = [];
+    this.lastSnap = null;
+    this.lastInfo = null;
+  }
+
+  private wordsAt(p: Vec2): TextEntity | null {
+    const sheet = openSheet();
+    const hit = sheet?.index.nearest(p, PICK_PX / this.cam.zoom, (e) => canSelect(sheet.doc, e))[0]?.entity;
+    return hit?.kind === "text" ? hit : null;
+  }
+
+  /**
+   * Decide whether the pointer is on the sheet or in a window on the drawing, unless a command is under way.
+   * New words always go on the sheet, as they do in other CAD programs. A callout goes where its arrow points.
+   * Returns true when it is on words of the sheet, which are above everything else.
+   */
+  private route(): boolean {
+    if (this.tool.busy() || this.paperTool?.busy()) return false;
+    const layout = this.currentLayout();
+    if (!layout || !this.paperTool || !this.pointer) {
+      this.setOnPaper(false);
+      return false;
+    }
+    const p = screenToWorld(this.cam, this.pointer.screen);
+    const { tool, methods } = useToolStore.getState();
+    const typing = tool === "text" && methods.text !== "leader";
+    const words = tool === "select" && methods.select !== "polygon" && (!!this.wordsAt(p) || this.gripAt(p));
+    this.setOnPaper(typing || words || !viewportAt(layout, p));
+    return words;
+  }
+
+  private gripAt(p: Vec2): boolean {
+    const sheet = openSheet();
+    if (!sheet) return false;
+    const { units, standard, dimStyle } = sheet.doc;
+    return [...useSheetSelection.getState().ids].some((id) => {
+      const e = sheet.index.get(id);
+      return !!e && gripsOf(e, { scale: 1, units, standard, dimStyle }).some((g) => dist(g.p, p) <= PICK_PX / this.cam.zoom);
+    });
+  }
+
   /** `opts` sizes the editor for existing text (its own height and layer); new text uses the tool's height on the active layer. */
-  private openTextEditor(worldPos: Vec2, initial: string, onCommit: (text: string) => void, opts?: { height?: number; layerId?: Id }) {
-    const s = this.screenOf(worldPos);
+  private openTextEditor(worldPos: Vec2, initial: string, onCommit: (text: string) => void, opts: { height?: number; layerId?: Id; width?: number; onPaper?: boolean } = {}) {
+    const s = opts.onPaper ? worldToScreen(this.cam, worldPos) : this.screenOf(worldPos);
     const ts = useToolStore.getState().settings;
     const ds = useDocumentStore.getState().doc;
-    const layer = ds.layers.find((l) => l.id === (opts?.layerId ?? ds.activeLayerId));
+    const layer = ds.layers.find((l) => l.id === (opts.layerId ?? ds.activeLayerId));
     const layout = this.currentLayout();
     const vp = layout ? (this.pointer && viewportAt(layout, screenToWorld(this.cam, this.pointer.screen))) || layout.viewports[0] : undefined;
-    const fontZoom = vp ? (this.cam.zoom / vp.scale) * (layer?.scale ?? 1) : this.cam.zoom * (layer?.scale ?? 1);
-    const fontSizePx = Math.max(11, Math.min(48, (opts?.height ?? ts.textHeight) * fontZoom));
+    const viewZoom = vp && !opts.onPaper ? this.cam.zoom / vp.scale : this.cam.zoom;
+    const fontZoom = viewZoom * (opts.onPaper ? 1 : (layer?.scale ?? 1));
+    const height = (opts.height ?? ts.textHeight) * fontZoom;
+    const fontSizePx = Math.max(11, Math.min(48, height));
+    // As wide in letters as the words will be, so the lines break in the same places.
+    const widthPx = opts.width ? (opts.width * viewZoom * fontSizePx) / height : undefined;
     window.dispatchEvent(
       new CustomEvent("temaricad:text-edit", {
-        detail: { x: s.x, y: s.y, initial, fontSizePx, onCommit },
+        detail: { x: s.x, y: s.y, initial, fontSizePx, widthPx, onCommit },
       }),
     );
   }
@@ -240,17 +351,17 @@ export class ViewportController {
 
   /** Called by the HUD when the user types a point. */
   typedPoint(p: Vec2) {
-    this.tool.typed(p);
+    this.cur.typed(p);
     this.recordCommandPoint();
     this.mark("overlay");
   }
 
   private recordCommandPoint() {
-    if (!this.tool.busy()) {
+    if (!this.cur.busy()) {
       this.commandPoints = [];
       return;
     }
-    const f = this.tool.from();
+    const f = this.cur.from();
     if (f) this.commandPoints = [f, ...this.commandPoints.filter((a) => dist(a, f) > 1e-9)].slice(0, 6);
   }
 
@@ -261,13 +372,13 @@ export class ViewportController {
   }
 
   toolBusy() {
-    return this.tool.busy();
+    return this.cur.busy();
   }
 
   /** Enter or Space from the command line: finish the command in progress. */
   finishCommand() {
-    this.tool.key("Enter");
-    if (!this.tool.busy()) this.commandPoints = [];
+    this.cur.key("Enter");
+    if (!this.cur.busy()) this.commandPoints = [];
     this.mark("overlay");
   }
 
@@ -275,12 +386,12 @@ export class ViewportController {
     this.anchors = [];
     this.commandPoints = [];
     this.clearZoomWindow();
-    this.tool.cancel();
+    this.cancelTools();
     this.mark("overlay");
   }
 
   currentFrom(): Vec2 | undefined {
-    return this.tool.from();
+    return this.cur.from();
   }
 
   // ------------------------------------------------------------ view commands
@@ -330,6 +441,32 @@ export class ViewportController {
     if (!box) return;
     this.pushView();
     this.cam = fitBox(this.cam, box);
+    this.publishView();
+    this.mark("grid", "static", "overlay");
+  }
+
+  /** Go to something found: open its sheet, or the model, and bring it into view with room around it. */
+  showObject(id: Id | undefined, sheet: Id | undefined) {
+    useToolStore.getState().setTool("select");
+    if ((this.currentLayout()?.id ?? null) !== (sheet ?? null)) useLayoutStore.getState().setActive(sheet ?? null);
+    const { doc, index, setSelection } = useDocumentStore.getState();
+    const layout = this.currentLayout();
+    const e = id === undefined ? undefined : layout ? onSheet(layout).find((x) => x.id === id) : index.get(id);
+    if (!e) return this.fitSheet();
+    // A table is found as a whole.
+    const group = e.kind === "text" && e.table ? doc.entities.filter((x) => x.groups?.at(-1) === e.groups?.at(-1)) : [e];
+    const box = group.map((x) => entityBBox(x, layout ? openSheet()?.index.ctx : index.ctx)).reduce((a, b) => (a && b ? unionBox(a, b) : (a ?? b)));
+    if (!box) return;
+    if (layout) {
+      setSelection([]);
+      selectOnSheet([e.id]);
+    } else setSelection(group.filter((x) => canSelect(doc, x)).map((x) => x.id));
+    const [w, h] = [box.maxX - box.minX, box.maxY - box.minY];
+    // Room for what is around it; a short word gets more, or it would fill the screen.
+    const line = e.kind === "text" && !e.table ? h / shownText(e).split("\n").length : 0;
+    const by = Math.max(w / 2, h / 2, 8 * line);
+    this.pushView();
+    this.cam = fitBox(this.cam, { minX: box.minX - by, minY: box.minY - by, maxX: box.maxX + by, maxY: box.maxY + by });
     this.publishView();
     this.mark("grid", "static", "overlay");
   }
@@ -483,7 +620,9 @@ export class ViewportController {
   private computeInfo(): PointerInfo | null {
     if (!this.pointer) return null;
     const { screen, shift, alt, ctrl } = this.pointer;
-    const placed = this.modelAt(screen);
+    this.route();
+    const sheet = this.onPaper ? openSheet() : null;
+    const placed = sheet ? { p: screenToWorld(this.cam, screen), inViewport: true, tolZoom: this.cam.zoom } : this.modelAt(screen);
     if (!placed.inViewport) {
       this.lastSnap = null;
       this.lastInfo = null;
@@ -494,27 +633,28 @@ export class ViewportController {
     const ds = useDocumentStore.getState();
     // In paper space a viewport can freeze layers for itself: snap only to what that viewport shows.
     const layout = this.currentLayout();
-    const vp = layout ? viewportAt(layout, screenToWorld(this.cam, screen)) : undefined;
+    const vp = layout && !sheet ? viewportAt(layout, screenToWorld(this.cam, screen)) : undefined;
+    const tool = this.cur;
     const layers = new Map((vp ? layersForViewport(ds.doc.layers, vp) : ds.doc.layers).map((l) => [l.id, l]));
-    const from = this.tool.from();
+    const from = tool.from();
     const modifiers = { ...ts.modifiers };
     // Shift constrains to 45° steps (or the angle-lock step if that modifier is on).
     if (shift && from) modifiers.angle = true;
     const angleStep = ((modifiers.angle && !ts.modifiers.angle ? 45 : ts.settings.angleStep) * Math.PI) / 180;
     const editing = new Set(ds.doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-    const wantsSnap = this.tool.wantsSnap();
-    const snapped = snap(raw, ds.index, { modifiers, tolerance: PICK_PX / placed.tolZoom, grid: { spacing: ts.settings.gridSpacing }, angleStep }, {
+    const wantsSnap = tool.wantsSnap();
+    const snapped = snap(raw, sheet?.index ?? ds.index, { modifiers, tolerance: PICK_PX / placed.tolZoom, grid: { spacing: sheet ? PAPER_STEP : ts.settings.gridSpacing }, angleStep }, {
       from,
       anchors: this.anchors,
       under: layout ? undefined : linesNear(ds.doc.underlay), // it doesn't show on sheets
-      exclude: this.tool.snapExclude() as Set<Id> | undefined,
+      exclude: tool.snapExclude() as Set<Id> | undefined,
       filter: (e) => {
         const layer = layers.get(e.layerId);
         return e.kind !== "dimension" && !editing.has(e.id) && layer?.visible !== false && !layer?.frozen;
       },
     });
     let res = wantsSnap ? snapped : null;
-    const busy = this.tool.busy();
+    const busy = tool.busy();
     // Earlier clicks of this command snap like endpoints, so a polygon can close on its first vertex.
     // The point just placed (`from`) is excluded, or the cursor would stick to it.
     if (busy && this.commandPoints.length) {
@@ -560,11 +700,17 @@ export class ViewportController {
       this.mark("overlay");
       return;
     }
-    if (this.beginViewportDrag(ev)) return;
+    const box = this.over.getBoundingClientRect();
+    this.pointer = { screen: { x: ev.clientX - box.left, y: ev.clientY - box.top }, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey };
+    if (this.route()) useLayoutStore.getState().setSelected(null);
+    else if (this.beginViewportDrag(ev)) return;
     const info = this.info(ev);
     if (!info) return;
     this.toolDown = true;
-    this.tool.down(info);
+    // Things are selected on the sheet or in the drawing, never in both.
+    if (this.onPaper) useDocumentStore.getState().setSelection([]);
+    else selectOnSheet([]);
+    this.cur.down(info);
     this.recordCommandPoint();
     this.mark("overlay");
   };
@@ -629,21 +775,22 @@ export class ViewportController {
     const info = this.info(ev);
     if (info) {
       // Deliver the final position before the release (moves are otherwise once per frame).
-      if (this.tool.busy()) this.tool.move(info);
+      const tool = this.cur;
+      if (tool.busy()) tool.move(info);
       this.toolDown = false;
-      this.tool.up(info);
+      tool.up(info);
     } else if (this.toolDown) {
       // Released outside every viewport (layout tab): finish the drag where it last was, so the tool never stays stuck.
       this.toolDown = false;
-      if (this.lastInfo) this.tool.up(this.lastInfo);
-      else this.tool.cancel();
+      if (this.lastInfo) this.cur.up(this.lastInfo);
+      else this.cur.cancel();
     }
-    if (!this.tool.busy()) this.commandPoints = [];
+    if (!this.cur.busy()) this.commandPoints = [];
     this.mark("overlay");
   };
 
   private onLeave = () => {
-    if (!this.tool.busy()) {
+    if (!this.cur.busy()) {
       this.pointer = null;
       this.lastInfo = null;
       this.mark("overlay");
@@ -660,9 +807,45 @@ export class ViewportController {
     return (e: Entity) => !editing.has(e.id) && canSelect(ds.doc, e) && !(layers && layers.get(e.layerId)?.frozen);
   }
 
+  /** Type over words that are there. `onPaper`: they are on the open sheet, not in the drawing. */
+  private editWords(e: TextEntity, onPaper: boolean) {
+    const { loadSeq, doc } = useDocumentStore.getState();
+    const sheet = onPaper ? this.currentLayout()?.id : undefined;
+    const save = (text: string) => {
+      // They may have been deleted or changed while the editor was open.
+      const st = useDocumentStore.getState();
+      if (st.loadSeq !== loadSeq) return;
+      const layout = st.doc.layouts?.find((l) => l.id === sheet);
+      const live = (sheet ? (layout ? onSheet(layout) : []) : st.doc.entities).find((x) => x.id === e.id);
+      if (live?.kind !== "text" || !canSelect(st.doc, live)) return;
+      if (isRoomTag(live)) {
+        // A room tag's text is generated (name + area): edit the name and let the label follow.
+        const name = text.trim();
+        if (!name || name === live.room.name) return;
+        const room = { ...live.room, name };
+        st.commit(replacePatch("Edit Room Tag", [[live, { ...live, room, text: roomLabel(room, room.area, st.doc.units) }]]));
+      } else if (text !== live.text) {
+        const patch = replacePatch("Edit Text", [[live, { ...live, text }]]);
+        if (sheet) commitOnSheet(patch, sheet);
+        else st.commit(patch);
+      }
+    };
+    const width = (e.wrap ?? 0) * (onPaper ? 1 : (doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1));
+    const back = width * (e.align === "center" ? 0.5 : e.align === "right" ? 1 : 0);
+    const at = { x: e.position.x - back * Math.cos(e.rotation), y: e.position.y - back * Math.sin(e.rotation) };
+    this.openTextEditor(at, isRoomTag(e) ? e.room.name : e.text, save, { height: e.height, layerId: e.layerId, width: width || undefined, onPaper });
+  }
+
   private onDbl = (ev: MouseEvent) => {
     const info = this.info(ev);
     if (!info) return;
+    if (this.onPaper) {
+      const words = this.cur instanceof SelectTool && !this.cur.busy() ? this.wordsAt(info.raw) : null;
+      if (words) this.editWords(words, true);
+      else this.cur.dblclick(info);
+      this.mark("overlay");
+      return;
+    }
     // Double-clicking text with the Select tool edits it.
     if (this.tool instanceof SelectTool && !this.tool.busy()) {
       const ds = useDocumentStore.getState();
@@ -680,23 +863,7 @@ export class ViewportController {
         return;
       }
       if (hit?.kind === "text") {
-        // A room tag's text is generated (name + area): edit the name and let the label follow.
-        const seq = ds.loadSeq;
-        this.openTextEditor(hit.position, isRoomTag(hit) ? hit.room.name : hit.text, (text) => {
-          // The entity may have been deleted or changed while the editor was open.
-          const st = useDocumentStore.getState();
-          if (st.loadSeq !== seq) return;
-          const live = st.doc.entities.find((e) => e.id === hit.id);
-          if (!live || live.kind !== "text" || !canSelect(st.doc, live)) return;
-          if (isRoomTag(live)) {
-            const name = text.trim();
-            if (!name || name === live.room.name) return;
-            const room = { ...live.room, name };
-            st.commit({ label: "Edit Room Tag", ops: [{ op: "replace", before: live, after: { ...live, room, text: roomLabel(room, room.area, st.doc.units) } }] });
-          } else if (text !== live.text) {
-            st.commit({ label: "Edit Text", ops: [{ op: "replace", before: live, after: { ...live, text } }] });
-          }
-        }, { height: hit.height, layerId: hit.layerId });
+        this.editWords(hit, false);
         return;
       }
       if (hit?.kind === "dimension") {
@@ -726,15 +893,22 @@ export class ViewportController {
       return;
     }
     // Right-click finishes a multi-point command, like Enter; when idle, open context menu.
-    if (this.tool.key("Enter", { shift: false, ctrl: false })) {
-      if (!this.tool.busy()) this.commandPoints = [];
+    if (this.cur.key("Enter", { shift: false, ctrl: false })) {
+      if (!this.cur.busy()) this.commandPoints = [];
       this.mark("overlay");
       return;
     }
     const info = this.info(ev);
-    if (info) {
+    if (info && this.onPaper) {
+      const words = this.wordsAt(info.raw);
+      if (words && !useSheetSelection.getState().ids.has(words.id)) {
+        useDocumentStore.getState().setSelection([]);
+        selectOnSheet([words.id]);
+      }
+    } else if (info) {
       const ds = useDocumentStore.getState();
       const hit = ds.index.nearest(info.raw, PICK_PX / this.pickZoom(), this.pickable())[0]?.entity;
+      if (hit) selectOnSheet([]);
       if (hit && !ds.selection.has(hit.id)) {
         const members = expandSelection(ds.doc, [hit.id], "click").filter((id) => {
           const m = ds.doc.entities.find((e) => e.id === id);
@@ -774,7 +948,7 @@ export class ViewportController {
   private onCancel = () => {
     if (this.toolDown) {
       this.toolDown = false;
-      this.tool.cancel();
+      this.cur.cancel();
     }
     this.resetDrags();
   };
@@ -817,12 +991,13 @@ export class ViewportController {
       return;
     }
     // The active command gets Escape, Enter, C-to-close, Delete and the arrow keys first.
-    const lastFrom = ev.key === "Backspace" ? this.tool.from() : null;
-    if (this.tool.key(ev.key, { shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey })) {
+    const tool = this.keyTool;
+    const lastFrom = ev.key === "Backspace" ? tool.from() : null;
+    if (tool.key(ev.key, { shift: ev.shiftKey, ctrl: ev.ctrlKey || ev.metaKey })) {
       ev.preventDefault();
-      if (!this.tool.busy()) this.commandPoints = [];
+      if (!tool.busy()) this.commandPoints = [];
       // Backspace took back the last point: stop offering it as a tracking anchor.
-      else if (lastFrom && this.tool.from() !== lastFrom) this.commandPoints = this.commandPoints.filter((a) => dist(a, lastFrom) > 1e-9);
+      else if (lastFrom && tool.from() !== lastFrom) this.commandPoints = this.commandPoints.filter((a) => dist(a, lastFrom) > 1e-9);
       this.mark("overlay");
       return;
     }
@@ -924,7 +1099,7 @@ export class ViewportController {
     const layout = this.shownLayout();
     const info = this.pointer && !this.vpDrag ? this.computeInfo() : null;
     // Drags (move, grip, marquee, lasso) see the snapped pointer once per frame.
-    if (info && this.tool.busy()) this.tool.move(info);
+    if (info && this.cur.busy()) this.cur.move(info);
     if (!layout) this.paintOverlay(ctx, this.cam, info, true);
     else {
       // Only the viewport under the pointer gets the crosshair and snap badge.
@@ -936,9 +1111,10 @@ export class ViewportController {
         ctx.rect(box.x, box.y, box.w, box.h);
         ctx.clip();
         ctx.translate(box.x, box.y);
-        this.paintOverlay(ctx, box.cam, vp === activeVp ? info : null, false, vp);
+        this.paintOverlay(ctx, box.cam, vp === activeVp && !this.onPaper ? info : null, false, vp);
         ctx.restore();
       }
+      this.paintOverlay(ctx, this.cam, this.onPaper ? info : null, false, undefined, openSheet());
       this.paintZoomWindow(ctx, this.cam);
       this.drawViewportGrips(ctx, layout);
     }
@@ -946,19 +1122,19 @@ export class ViewportController {
     const snapRes = this.lastSnap;
     useCursorStore.getState().set({
       point: info?.p ?? this.lastInfo?.p ?? { x: 0, y: 0 },
-      from: this.tool.from() ?? null,
+      from: this.cur.from() ?? null,
       snapLabel: snapRes && snapRes.kind !== "none" ? snapRes.label : "",
-      prompt: this.tool.prompt(),
+      prompt: this.cur.prompt(),
       zoom: this.cam.zoom,
     });
   }
 
-  private paintOverlay(ctx: CanvasRenderingContext2D, cam: Camera, info: PointerInfo | null, zoomWindow: boolean, vp?: PaperViewport) {
-    const dc = this.drawContext(cam, vp);
+  private paintOverlay(ctx: CanvasRenderingContext2D, cam: Camera, info: PointerInfo | null, zoomWindow: boolean, vp?: PaperViewport, sheet: ReturnType<typeof openSheet> = null) {
+    const dc = { ...this.drawContext(cam, vp), ...(sheet ? { layers: new Map(sheet.doc.layers.map((l) => [l.id, l])) } : {}) };
     const ds = useDocumentStore.getState();
 
     // What the agent just did, under everything else: a wide see-through band along each object.
-    if (this.marks) {
+    if (this.marks && !sheet) {
       ctx.save();
       for (const [id, strength] of highlighted()) {
         const e = ds.index.get(id);
@@ -978,16 +1154,16 @@ export class ViewportController {
     }
 
     // Selection handles.
-    for (const id of ds.selection) {
-      const e = ds.index.get(id);
+    for (const id of sheet ? useSheetSelection.getState().ids : ds.selection) {
+      const e = (sheet?.index ?? ds.index).get(id);
       const layer = e ? dc.layers.get(e.layerId) : undefined;
       if (e && !(layer && (layer.visible === false || layer.frozen))) {
-        const doc = ds.doc;
+        const doc = sheet?.doc ?? ds.doc;
         drawHandles(ctx, cam, handlePoints(e, { scale: doc.layers.find((l) => l.id === e.layerId)?.scale ?? 1, units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle }));
       }
     }
 
-    const ov = this.tool.overlay(info);
+    const ov = ((sheet && this.paperTool) || this.tool).overlay(info);
     for (const s of ov.shapes) {
       const ent = { ...s, id: "preview", layerId: ds.doc.activeLayerId } as Entity;
       strokeEntity(ctx, ent, dc, { color: CLASSIC.preview, width: 1, dash: s.kind === "guide" ? [4, 4] : [] });
@@ -1033,7 +1209,7 @@ export class ViewportController {
       ctx.setLineDash([]);
     }
 
-    for (const a of this.anchors) {
+    for (const a of !!sheet === this.onPaper ? this.anchors : []) {
       const s = worldToScreen(cam, a);
       ctx.strokeStyle = "#c45c26";
       ctx.lineWidth = 1;

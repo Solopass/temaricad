@@ -6,16 +6,16 @@
 //               reworded has just those values changed. Any other change, and everything new, is written by `exportDxf`
 //               as a small file of its own, whose records are then fitted in here with new handles and names.
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
-import { translateEntity } from "../kernel/edit";
+import { transformEntity, translateEntity } from "../kernel/edit";
 import { isPicture } from "../kernel/cover";
 import { FADE } from "../kernel/materials";
 import type { PictureEntity } from "../kernel/picture";
 import type { PrimContext } from "../kernel/prims";
 import type { CadDocument, DxfSource, Entity, Id, Layer, PaperViewport, SymbolDef, TextEntity } from "../kernel/types";
-import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
+import { LINE_HEIGHT, NOTE_NUMBER, shownText, textLines } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
-import { normalizeSheet } from "../state/sheetModel";
-import { type DxfExportOptions, type DxfImportOptions, type DxfOrigins, type SheetPlace, LTYPES, PART_GROUP, type Pair, decodeXText, dxfWeight, encodeText, escMtext, exactColor, exportDxf, hexToAci, importDxf, pairs, stableJson, xChunks } from "./dxfCodec";
+import { normalizeSheet, onSheet, sheetEntities } from "../state/sheetModel";
+import { type DxfExportOptions, type DxfImportOptions, type DxfOrigins, type SheetPlace, LTYPES, PART_GROUP, type Pair, decodeXText, dxfWeight, encodeText, escMtext, mtextWords, exactColor, exportDxf, hexToAci, importDxf, pairs, stableJson, xChunks } from "./dxfCodec";
 import { IMAGE_CLASSES } from "./dxfFile";
 import { pageTag } from "./dxfPage";
 
@@ -45,6 +45,9 @@ const wholeMark = (d: CadDocument) =>
     layouts: (d.layouts ?? []).map((l) => [l.id, l.name, l.viewports.map((v) => [v.id, mark(v)])]),
   });
 
+/** The texts that lie on sheets. */
+const sheetWords = (d: CadDocument) => sheetEntities(d).filter((e): e is TextEntity => e.kind === "text");
+
 const pageMark = (d: CadDocument) => JSON.stringify(normalizeSheet(d.sheet));
 
 const pack = (text: string) => btoa(strFromU8(deflateSync(strToU8(text)), true));
@@ -66,6 +69,7 @@ export function keepSource(text: string, doc: CadDocument, from: DxfOrigins, opt
     groups: [...from.groups],
     whole: wholeMark(doc),
     sheets: true,
+    words: sheetWords(doc).flatMap((e): [Id, number, string][] => (from.objects.has(e.id) ? [[e.id, from.objects.get(e.id)!, mark(e)]] : [])),
     page: pageMark(doc),
   };
 }
@@ -76,6 +80,7 @@ export function readDxfSource(raw: unknown): DxfSource | undefined {
   if (!o || typeof o !== "object" || typeof o.file !== "string") return undefined;
   const rows = (v: unknown, second: "string" | "number", third: boolean) => Array.isArray(v) && v.every((r) => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === second && (!third || typeof r[2] === "string"));
   if (!rows(o.objects, "number", true) || !rows(o.layers, "string", true) || !rows(o.symbols, "string", true) || !rows(o.windows, "number", true) || !rows(o.layouts, "string", false) || !rows(o.groups, "number", false)) return undefined;
+  if (o.words !== undefined && !rows(o.words, "number", true)) return undefined;
   if (o.sheets !== undefined && o.sheets !== true) return undefined;
   if (typeof o.whole !== "string" || (o.page !== undefined && typeof o.page !== "string")) return undefined;
   if (o.scale !== undefined && !(Number.isFinite(o.scale) && o.scale > 0)) return undefined;
@@ -419,7 +424,7 @@ const followsScale = (e: Entity) => e.kind === "text" || e.kind === "dimension" 
 
 /** From a text's first line to where an MTEXT with this attachment is placed. */
 function mtextOffset(t: TextEntity, h: number, attach: number): Vec2 {
-  const step = LINE_HEIGHT * h * (textLines(t.text).length - 1);
+  const step = LINE_HEIGHT * h * (textLines(shownText(t)).length - 1);
   const top = attach <= 3 ? 0.72 * h : attach <= 6 ? (0.72 * h - step) / 2 : -step;
   return { x: -Math.sin(t.rotation) * top, y: Math.cos(t.rotation) * top };
 }
@@ -440,15 +445,18 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
   if (!file) return null;
   const f = file;
   const newPage = src.page !== undefined && src.page !== pageMark(doc);
-  if (wholeMark(doc) === src.whole && !newPage) return f.version < 1021 ? encodeText(text) : text;
+  const wordMarks = new Map((src.words ?? []).map(([id, at, m]) => [id, { at, m }]));
+  const words = sheetWords(doc).filter((e) => wordMarks.has(e.id) || doc.layouts!.some((l) => l.notes?.includes(e)));
+  const sameWords = words.length === wordMarks.size && words.every((e) => wordMarks.get(e.id)?.m === mark(e));
+  if (wholeMark(doc) === src.whole && !newPage && sameWords) return f.version < 1021 ? encodeText(text) : text;
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const entities = doc.entities.filter((e) => !e.bufferOf);
 
   const base = importDxf(text, { units: src.units, scale: src.scale });
   const k = base.from.mmPerUnit;
   // An older or newer TemariCad may have read the file differently: then its reading says nothing about ours.
-  const marks = new Map(src.objects.map(([id, at, m]) => [id, { at, m }]));
-  const baseObjects = new Map([...base.doc.entities, ...base.doc.symbols.flatMap((s) => s.entities)].filter((e) => marks.get(e.id)?.m === mark(e)).map((e) => [e.id, e]));
+  const marks = new Map([...src.objects.map(([id, at, m]) => [id, { at, m }] as const), ...wordMarks]);
+  const baseObjects = new Map([...base.doc.entities, ...base.doc.symbols.flatMap((s) => s.entities), ...sheetWords(base.doc)].filter((e) => marks.get(e.id)?.m === mark(e)).map((e) => [e.id, e]));
   const idsAt = new Map<number, Id[]>();
   for (const [id, at] of src.objects) idsAt.set(at, [...(idsAt.get(at) ?? []), id]);
 
@@ -512,7 +520,7 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
   if (!(dashScale > 0)) dashScale = 1;
 
   /** Change the unit's values to match the drawing. False when it takes more than that. */
-  const patch = (item: Item, now: Map<Id, Entity>, inBlock: boolean): boolean => {
+  const patch = (item: Item, now: Map<Id, Entity>, inBlock: boolean, k = base.from.mmPerUnit): boolean => {
     if (item.lead.length || item.tail.length || item.ids.some((id) => !baseObjects.has(id))) return false;
     const unit = item.unit.map((r): Raw => ({ ...r, items: r.items.map(([c, v]): Pair => [c, v]) }));
     const moves: { block: string; d: Vec2 }[] = [];
@@ -551,7 +559,7 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
         const to = cur[i]!;
         if (e.layerId !== a.layerId || to.layerId !== b.layerId || !same(e.style?.color, a.style?.color) || !same(to.style?.color, b.style?.color)) return false;
         let t = look(translateEntity(e, d), to);
-        if (words && t.kind === "text" && to.kind === "text") t = { ...t, text: to.text, height: to.height, rotation: to.rotation };
+        if (words && t.kind === "text" && to.kind === "text") t = { ...t, text: to.text, height: to.height, rotation: to.rotation, wrap: to.wrap, hang: to.hang };
         if (i === reworded && t.kind === "text") t = { ...t, text: (to as TextEntity).text };
         if (turned) t = { ...t, points: (to as PictureEntity).points } as Entity;
         if (free && t.kind === "symbol" && to.kind === "symbol") t = { ...t, rotation: to.rotation, scaleX: to.scaleX, scaleY: to.scaleY };
@@ -584,7 +592,7 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
         if (at < 0) return false;
         r.items[at] = [304, encodeText(codes + textLines((cur[reworded] as TextEntity).text).map(escMtext).join("\\P") + "}".repeat(codes.split("{").length - 1))];
         const wide = r.items.findIndex(([c], i) => i > at && c === 43);
-        if (wide > 0) r.items[wide] = [43, "0.0"];
+        if (wide > 0 && !(cur[reworded] as TextEntity).wrap) r.items[wide] = [43, "0.0"];
       }
 
       let by = d;
@@ -598,15 +606,16 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
         if ((!mtext && !simple) || (simple && inner >= 0 && reshaped)) return false;
         const tall = b.height * scales.is;
         const grown = !near(tall, a.height * scales.was);
-        if (b.text !== a.text) {
+        if (simple && b.wrap) return false; // takes a paragraph
+        if (b.text !== a.text || (b.hang !== a.hang && textLines(b.text).some((l) => NOTE_NUMBER.test(l)))) {
           if (simple) {
             if (/[\r\n]/.test(b.text)) return false;
             set(r, 1, b.text.replace(/%%(?=[uok]|\d{3})/gi, "%%%%%%"));
           } else {
             const raw = r.items.filter(([c]) => c === 3 || c === 1).map(([, v]) => v).join("");
             // Codes ahead of the words (a font, a width) hold for all of them.
-            const codes = LEAD.exec(raw)![0];
-            const all = codes + textLines(b.text).map(escMtext).join("\\P") + "}".repeat(codes.split("{").length - 1);
+            const codes = LEAD.exec(raw)![0].replace(/\\p[^;\\]*;/g, (p) => (b.hang || /i-/.test(p) ? "" : p));
+            const all = codes + mtextWords(b) + "}".repeat(codes.split("{").length - 1);
             const at = r.items.findIndex(([c]) => c === 3 || c === 1);
             r.items = r.items.filter(([c]) => c !== 3 && c !== 1);
             const cut: string[] = [];
@@ -617,15 +626,14 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
               rest = rest.slice(n);
             }
             r.items.splice(at, 0, ...cut.map((v, i): Pair => [i === cut.length - 1 ? 1 : 3, v]));
-            set(r, 41, "0.0"); // its lines are broken already
           }
         }
         if (grown) {
           if (mtext && r.items.some(([c, v]) => (c === 1 || c === 3) && /\\H/.test(v))) return false;
           set(r, 40, fmt((tall * 0.72) / k));
-          const wide = num(r, 41);
-          if (mtext && wide > 0) set(r, 41, fmt((wide * tall) / (a.height * scales.was)));
         }
+        const wide = ((b.wrap ?? 0) * scales.is) / k;
+        if (mtext && !near(wide, num(r, 41))) set(r, 41, fmt(wide));
         if (!near(a.rotation, b.rotation)) {
           if (flipped) return false;
           if (mtext) for (const c of [11, 21, 31]) set(r, c, null);
@@ -680,6 +688,10 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     let follow = 0;
     const loose = (u: Unit[]) => (items.length ? items[items.length - 1].after : first).push(...u);
     for (const unit of unitsOf(recs)) {
+      if (!inBlock && get(unit[0], 67) === "1") {
+        loose([unit]); // on the open sheet
+        continue;
+      }
       const ids = unit.flatMap((r) => idsAt.get(r.at) ?? []);
       const tags = tagsOf(unit[0]);
       const prev = items[items.length - 1];
@@ -712,6 +724,48 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     for (const e of list) if (!marks.has(e.id)) only.add(e.id);
     return { first, items };
   };
+
+  // ------------------------------------------------ words on the file's own sheets
+  /** Texts to be written on a sheet: new ones, and those whose record can't hold what became of them. */
+  const wordsToWrite = new Map<Id, TextEntity[]>();
+  const write = (sheet: Id, e: TextEntity) => wordsToWrite.set(sheet, [...(wordsToWrite.get(sheet) ?? []), e]);
+  if (!sameWords) {
+    const now = new Map<Id, Entity>(words.map((e) => [e.id, e]));
+    const sheetOf = new Map((base.doc.layouts ?? []).flatMap((l) => onSheet(l).map((e) => [e.id, l.id] as const)));
+    const wordsAt = new Map<number, Id[]>();
+    for (const [id, { at }] of wordMarks) wordsAt.set(at, [...(wordsAt.get(at) ?? []), id]);
+    const same = (id: Id) => !!now.get(id) && mark(now.get(id)!) === wordMarks.get(id)!.m;
+    for (const p of [f.part("ENTITIES"), f.part("BLOCKS")]) {
+      const out: Unit[] = [];
+      for (const unit of unitsOf(p.recs)) {
+        out.push(unit);
+        const ids = unit.flatMap((r) => wordsAt.get(r.at) ?? []);
+        const sheet = sheetOf.get(ids[0]);
+        if (!sheet || ids.every(same) || !doc.layouts?.some((l) => l.id === sheet)) continue;
+        const mm = base.from.places.get(sheet)?.mm;
+        const item: Item = { unit, ids, lead: [], tail: [], after: [], fate: "stay" };
+        const own = ids.length === 1 && wordMarks.get(ids[0])!.at === unit[0].at;
+        if ((!own || now.get(ids[0])) && patch(item, now, true, mm)) out[out.length - 1] = item.unit;
+        else if (own) {
+          // Its arrow was drawn just before it.
+          drop(out.pop()!);
+          if (tagsOf(unit[0]).some((t) => t.startsWith("parts="))) while (out.length && tagsOf(out[out.length - 1][0]).some((t) => t === "role=part" || t === "role=ending")) drop(out.pop()!);
+          const e = now.get(ids[0]);
+          if (e) write(sheet, e as TextEntity);
+        } else {
+          // Words of a block's attributes: one that no longer fits is hidden, and stands beside the block as a text.
+          const fits = (id: Id) => same(id) || !now.get(id) || patch({ ...item, unit }, new Map<Id, Entity>([...ids.flatMap((x) => (baseObjects.has(x) ? [[x, baseObjects.get(x)!] as const] : [])), [id, now.get(id)!]]), true, mm);
+          const loose = ids.filter((id) => !fits(id));
+          if (!patch(item, new Map([...now].filter(([id]) => !loose.includes(id))), true, mm)) continue;
+          out[out.length - 1] = item.unit;
+          for (const id of loose) write(sheet, now.get(id) as TextEntity);
+        }
+      }
+      p.recs = out.flat();
+    }
+    for (const l of doc.layouts ?? []) for (const e of l.notes ?? []) if (!wordMarks.has(e.id)) write(l.id, e);
+  }
+
   const model = plan(f.part("ENTITIES").recs, entities, false);
 
   const symbolSource = new Map(src.symbols.map(([id, name, m]) => [id, { name, m }]));
@@ -727,8 +781,14 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
   const baseWindows = new Map((base.doc.layouts ?? []).flatMap((l) => l.viewports).filter((v) => windowSource.get(v.id)?.m === mark(v)).map((v) => [v.id, v]));
   const sheetSource = new Map(src.layouts);
   const layouts = doc.layouts ?? [];
+  /** Those texts in the paper's own units, which can differ from the drawing's and count from another corner. */
+  const onPaper = (sheet: Id) => {
+    const on = base.from.places.get(sheet) ?? { mm: k, x: 0, y: 0 };
+    const s = k / on.mm;
+    return (wordsToWrite.get(sheet) ?? []).map((e) => transformEntity(e, { a: s, b: 0, c: 0, d: s, e: on.x * k, f: on.y * k }) as TextEntity);
+  };
   const newSheets = layouts.filter((l) => !sheetSource.has(l.id));
-  const grownSheets = layouts.filter((l) => sheetSource.has(l.id)).map((l) => ({ ...l, viewports: l.viewports.filter((v) => !windowSource.has(v.id)), entities: undefined })).filter((l) => l.viewports.length);
+  const grownSheets = layouts.filter((l) => sheetSource.has(l.id)).map((l) => ({ ...l, viewports: l.viewports.filter((v) => !windowSource.has(v.id)), entities: undefined, notes: onPaper(l.id) })).filter((l) => l.viewports.length || l.notes.length);
   const lostSheets = src.layouts.filter(([id]) => !layouts.some((l) => l.id === id));
   const windowsNow = new Map(layouts.flatMap((l) => l.viewports).map((v) => [v.id, v]));
 
@@ -1123,7 +1183,7 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
     const layout = layoutObject(sheetSource.get(l.id)!);
     const space = layout && spaceOf(layout);
     if (!space) return;
-    frameLayer();
+    if (l.viewports.length) frameLayer();
     const open = up(space.name) === "*PAPER_SPACE";
     const have = open ? f.part("ENTITIES").recs : f.body(space.name);
     const windows = have.filter((r) => r.type === "VIEWPORT" && up(get(r, 330)) === space.handle);
@@ -1135,7 +1195,8 @@ export function exportKept(doc: CadDocument, ctx: PrimContext, opts: DxfExportOp
       return a;
     });
     const at = windows.length ? have.indexOf(windows[windows.length - 1]) + 1 : have.length;
-    const next = [...have.slice(0, at), ...add, ...have.slice(at)];
+    const words = ourSheet(newSheets.length + i).recs.filter((r) => r.type !== "VIEWPORT").map((r) => adopt(r, space.handle));
+    const next = [...have.slice(0, at), ...add, ...have.slice(at), ...words];
     if (open) f.part("ENTITIES").recs = next;
     else f.setBody(space.name, next);
   });

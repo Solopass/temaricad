@@ -1,6 +1,7 @@
 // Shared by the Layers palette and the layer.delete command: what deleting a layer has to do.
 import type { CadDocument, Id } from "../kernel/types";
 import { type Op, removePatch } from "./ops";
+import { onSheet } from "./sheetModel";
 
 /** A docProps op that drops per-viewport overrides of the given layers, or null when none mention them. */
 export function dropLayerOverridesOp(doc: CadDocument, layerIds: ReadonlySet<Id>): Op | null {
@@ -27,7 +28,7 @@ export function layerDeleteOps(doc: CadDocument, id: Id): { ops: Op[] } | { erro
   const onLayer = doc.entities.filter((e) => e.layerId === id);
   if (layer.locked || layer.frozen) return { error: `Layer "${layer.name}" is locked or frozen. Unlock it before deleting.` };
   if (onLayer.some((e) => e.locked)) return { error: `Layer "${layer.name}" holds locked objects. Unlock them before deleting the layer.` };
-  const sheet = doc.layouts?.find((l) => l.entities?.some((e) => e.layerId === id));
+  const sheet = doc.layouts?.find((l) => onSheet(l).some((e) => e.layerId === id));
   if (sheet) return { error: `Layer "${layer.name}" is used on the sheet "${sheet.name}". Hide it instead.` };
   const doomed = new Set(onLayer.map((e) => e.id));
   // Deleting part of an in-place symbol edit must not rewrite the shared definition from what is left:
