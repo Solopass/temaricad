@@ -6,6 +6,7 @@ import { formatLength } from "../../kernel/units";
 import { type DimChanges, dimStyleOp, dropLooksOps, importedLooks } from "../../state/dimSettings";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { titleBlockOf } from "../../state/titleBlock";
+import { changeTitleBlock } from "../../state/titleBlockChange";
 import { layerDeleteOps } from "../../state/layerDelete";
 import { CommandError, layerByRef, register } from "../registry";
 import { newId } from "../session";
@@ -213,7 +214,7 @@ register({
       date: { type: "string" },
       scale: { type: "string", description: "Blank shows the layout's scale (its largest viewport's), or the active layer's in model space." },
       sheetNo: { type: "string" },
-      form: { enum: [...TITLE_FORMS], description: "strip: a full title block down the right side with a frame around the sheet, room for a review stamp, and the fields below. corner (default): the small block. Paper lower than 270 mm keeps the small one." },
+      form: { enum: [...TITLE_FORMS], description: "strip: a full title block down the right side with a frame around the sheet, room for a review stamp, and the fields below. A drawing in its way is moved clear of it, on larger paper when needed. corner (default): the small block. Paper lower than 270 mm keeps the small one." },
       project: { type: "string" },
       address: { type: "string" },
       jobNo: { type: "string" },
@@ -225,7 +226,6 @@ register({
     additionalProperties: false,
   },
   run(s, a) {
-    const before = s.doc.titleBlock;
     const cur = titleBlockOf(s.doc);
     let next = { ...cur };
     let given = 0;
@@ -244,7 +244,9 @@ register({
       given++;
     }
     next = readTitleBlock(next)!;
-    if (given && JSON.stringify(next) !== JSON.stringify(cur)) s.commit({ label: "Title Block", ops: [{ op: "docProps", before: { titleBlock: before }, after: { titleBlock: next } }] });
-    return { titleBlock: given ? next : cur };
+    if (!given || JSON.stringify(next) === JSON.stringify(cur)) return { titleBlock: given ? next : cur };
+    const { patch, sheet, covers } = changeTitleBlock(s.doc, s.index.ctx, next);
+    s.commit(patch);
+    return { titleBlock: next, ...(sheet ? { sheet } : {}), ...(covers ? { warnings: [covers] } : {}) };
   },
 });

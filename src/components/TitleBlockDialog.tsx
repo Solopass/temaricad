@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useEscape } from "./useEscape";
 import type { TitleBlock } from "../kernel/types";
 import { STRIP_TEXTS, TITLE_TEXTS, partiesFrom, partiesText, readTitleBlock, revisionsFrom, revisionsText } from "../kernel/titleBlock";
-import { setTitleBlock, titleBlockOf } from "../state/titleBlock";
+import { titleBlockOf } from "../state/titleBlock";
+import { setTitleBlock } from "../state/titleBlockChange";
 import { useDocumentStore } from "../state/useDocumentStore";
 
 type Field = (typeof TITLE_TEXTS)[number] | "form" | (typeof STRIP_TEXTS)[number] | "parties" | "revisions";

@@ -1,7 +1,7 @@
 // Odd values in imported dimension styles, and an emptied sheet number.
 import { expect, test } from "bun:test";
 import { dimLookFrom } from "../src/io/dxfDimStyle";
-import { setTitleBlock } from "../src/state/titleBlock";
+import { setTitleBlock } from "../src/state/titleBlockChange";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
 
 const look = (vars: [number, string][], blockName: (h: string) => string | undefined = () => undefined) =>

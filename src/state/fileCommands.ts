@@ -23,7 +23,8 @@ import { missingPictures } from "../io/pictureFiles";
 import { missingNote, withPictures } from "./pictureLoad";
 import { besidePage, layoutPaper, ownPage, plottedModel, sheetBounds } from "./sheetModel";
 import { drawingSet } from "./drawingSet";
-import { layoutTitle, titleBlockLocal } from "./titleBlock";
+import { withScaleLines } from "./scaleLines";
+import { type PlottedAt, layoutTitle, titleBlockLocal } from "./titleBlock";
 import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, saveFile, type OpenedFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
@@ -394,9 +395,9 @@ async function exportPngFileRaw() {
 }
 
 /** Plot: tolerance follows the plot scale so curves stay smooth on paper. */
-export function displayList(scale: number) {
+export function displayList(scale: number, fit?: PlottedAt["fit"]) {
   const s = store();
-  return buildDisplayList(plottedModel(s.doc), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
+  return buildDisplayList(withScaleLines(plottedModel(s.doc), { scale, fit }), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
 }
 
 /** `fit`: the scale came from fitting the drawing to the paper. */
@@ -405,7 +406,7 @@ export async function exportSvgFile({ fit, ...st }: PlotStyle & { fit?: boolean 
   const laid = layoutSheet();
   const data = laid
     ? exportSvg(laid.dl, { ...st, scale: 1, sheet: laid.paper, titleBlock: laid.title })
-    : exportSvg(displayList(st.scale), { ...st, titleBlock: titleBlockLocal(s.doc, null, true, { scale: st.scale, fit }) });
+    : exportSvg(displayList(st.scale, fit), { ...st, titleBlock: titleBlockLocal(s.doc, null, true, { scale: st.scale, fit }) });
   await saveFile({ suggestedName: `${stem(s.fileName)}.svg`, filters: [{ name: "SVG", extensions: ["svg"] }], data });
 }
 
@@ -441,7 +442,7 @@ export function previewPdf(o: PdfOptions, layout: Layout | null = activeLayout(s
   if (laid) return plotPaper(laid.dl, laid.paper, { ...o, title: stem(store().fileName), titleBlock: laid.title });
   const used = plotLayout(o).scale;
   const page = o.fit ? undefined : ownPage(store().doc, plotExtent(), o);
-  return plotPdf(displayList(used), { ...o, page, title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc, null, !page, { scale: used, fit: o.fit }) });
+  return plotPdf(displayList(used, o.fit), { ...o, page, title: stem(store().fileName), titleBlock: titleBlockLocal(store().doc, null, !page, { scale: used, fit: o.fit }) });
 }
 
 /** `all`: every sheet of the set in one file. */

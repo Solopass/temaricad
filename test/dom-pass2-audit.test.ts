@@ -58,7 +58,7 @@ describe("TitleFields", () => {
     const inputs = [...box.querySelectorAll("input")] as HTMLInputElement[];
     await typeInto(inputs[1], "Me");
     // A live update (e.g. tcad --live) lands outside React before the field is committed.
-    const { setTitleBlock } = await import("../src/state/titleBlock");
+    const { setTitleBlock } = await import("../src/state/titleBlockChange");
     setTitleBlock({ ...titleBlockOf(S().doc), date: "2026-12-18" });
     await act(async () => void inputs[1].dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
     expect(titleBlockOf(S().doc).date).toBe("2026-12-18");

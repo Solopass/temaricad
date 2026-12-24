@@ -15,6 +15,7 @@ import type { BBox, CadDocument } from "../../kernel/types";
 import { besidePage, layoutPaper, activeScale, ownPage, plottedModel, normalizeSheet, paperMm } from "../../state/sheetModel";
 import { newId } from "../session";
 import { assertLayerWritable, layerByRef, pointArg } from "../registry";
+import { withScaleLines } from "../../state/scaleLines";
 import { layoutTitle, sheetList, sheetNumber, sheetRoom, sheetTitle, titleBlockLocal } from "../../state/titleBlock";
 import { drawingSet } from "../../state/drawingSet";
 import { boxOf, indexRows, sheetRefs } from "../../state/sheetIndex";
@@ -130,7 +131,7 @@ register({
       const span = Math.max(ext.maxX - ext.minX, ext.maxY - ext.minY, 1e-6);
       scale = a.scale === undefined ? span / 270 : Number(a.scale);
       if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
-      const dl: DisplayList = buildDisplayList(s.doc, s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
+      const dl: DisplayList = buildDisplayList(withScaleLines(s.doc, { scale, fit: a.scale === undefined }), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
       if (under) dl.bbox = ext;
       content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(under ? { underlay: under } : {}), ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc, null, true, { scale, fit: a.scale === undefined }) } : {}) });
     }
@@ -199,7 +200,7 @@ register({
     const areaW = (landscape ? paper.h : paper.w) - 2 * margin;
     const areaH = (landscape ? paper.w : paper.h) - 2 * margin - 6;
     const fitScale = Math.max((ext.maxX - ext.minX) / Math.max(areaW, 1), (ext.maxY - ext.minY) / Math.max(areaH, 1), 1e-6);
-    const dl = buildDisplayList(plottedModel(s.doc), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? fitScale : scale)));
+    const dl = buildDisplayList(withScaleLines(plottedModel(s.doc), { scale: fit ? fitScale : scale, fit }), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * (fit ? fitScale : scale)));
     let r: ReturnType<typeof plotPdf>;
     try {
       const page = fit ? undefined : ownPage(s.doc, ext, { paper, landscape, scale });

@@ -9,7 +9,6 @@ import { STRIP_TEXTS } from "../kernel/titleBlock";
 import { revisionsOnSheet } from "./revisionMarks";
 import { activeScale, layoutPaper, normalizeSheet, paperMm, setOnSheet } from "./sheetModel";
 import { PRINT_SCALES, scaleLabel } from "./scales";
-import { useDocumentStore } from "./useDocumentStore";
 
 export interface TitleMark {
   /** Paper millimetres, origin at the block's lower left. */
@@ -67,11 +66,17 @@ const NAMES_SCALE = /\d[^\d:=]*[:=]|\d\s*\/\s*\d|\d\s+to\s+\d|\b(full|half)\b/i;
 export function plottedScale(doc: CadDocument, at: PlottedAt = { scale: activeScale(doc) }): string {
   const typed = titleBlockOf(doc).scale;
   const own = activeScale(doc);
-  const near = (k: number) => Math.abs(k - at.scale) < 1e-3 * at.scale;
-  if (typed && (near(own) || !NAMES_SCALE.test(typed))) return typed;
+  if (typed && (nearScale(own, at.scale) || !NAMES_SCALE.test(typed))) return typed;
+  return plottedWords(doc, at) ?? "Not to scale";
+}
+
+const nearScale = (a: number, b: number) => Math.abs(a - b) < 1e-3 * b;
+
+/** The scale of a plot in words; none when it was fitted to the paper and is no usual scale. */
+export function plottedWords(doc: CadDocument, at: PlottedAt): string | undefined {
   if (!at.fit) return scaleWords(doc, at.scale);
-  const known = [own, ...PRINT_SCALES.map(([, k]) => k)].find(near);
-  return known ? scaleWords(doc, known) : "Not to scale";
+  const known = [activeScale(doc), ...PRINT_SCALES.map(([, k]) => k)].find((k) => nearScale(k, at.scale));
+  return known ? scaleWords(doc, known) : undefined;
 }
 
 /**
@@ -251,11 +256,4 @@ function strip(doc: CadDocument, tb: TitleBlock, layout: Layout | null | undefin
 export function layoutTitle(doc: CadDocument, layout: Layout): TitleMark | undefined {
   if (layout.entities && (layout.entities.length || !doc.titleBlock)) return undefined;
   return titleBlockLocal(doc, layout);
-}
-
-export function setTitleBlock(next: TitleBlock) {
-  const { doc, commit } = useDocumentStore.getState();
-  const normalized = { ...next, sheetNo: next.sheetNo || "1" };
-  if (JSON.stringify(titleBlockOf(doc)) === JSON.stringify(normalized)) return;
-  commit({ label: "Title Block", ops: [{ op: "docProps", before: { titleBlock: doc.titleBlock }, after: { titleBlock: normalized } }] });
 }

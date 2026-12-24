@@ -7,7 +7,7 @@ import { methodDef, type MethodDef } from "../src/tools/defs";
 import { DrawTool, SelectTool, type PointerInfo, type ToolContext } from "../src/tools/runtime";
 import { matchFlags } from "../src/tools/editTools";
 import { applyMatch } from "../src/state/match";
-import { setTitleBlock } from "../src/state/titleBlock";
+import { setTitleBlock } from "../src/state/titleBlockChange";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
 import { useToolStore } from "../src/state/useToolStore";
 
