@@ -1,9 +1,9 @@
 # TemariCad: Architecture
 
-A modern, local-first 2D precision drafting program for Windows 11 and macOS,
-modelled on the classic early-1990s Mac 2D CAD programs. This file is the feature
-contract and data model; `PLAN.md` tracks status. The original blueprint came
-from the owner on 2026-11-13. Where this file differs from it, the
+A modern, local-first 2D precision drafting program for Windows and macOS,
+modelled on the classic early-1990s Mac 2D CAD programs. This file says how it is
+built: the stack, the layout of the code, the data model and the decisions. `PLAN.md` tracks what is done
+and what is not. Section 4 is the owner's original blueprint of 2026-11-13; where the program differs from it, the
 "Decisions" section explains why.
 
 > The feature list below is the blueprint's. It has not been checked against
@@ -13,38 +13,58 @@ from the owner on 2026-11-13. Where this file differs from it, the
 
 ## 1. Tech stack
 
-- **Desktop runtime:** Tauri v2 (Rust): native file dialogs, menus, file I/O, PDF/print. `src-tauri/`.
+- **Desktop runtime:** Tauri v2 (Rust): file access, saving without the file window, starting the local agent, the live bridge, notifications. `src-tauri/`. The menu bar and PDF writer are in the frontend.
 - **Frontend:** React 19 + TypeScript + Tailwind CSS v4, built with Vite (dev port 5183, loopback only).
 - **State:** Zustand, with a command-pattern undo/redo stack.
-- **Rendering:** stacked HTML5 Canvas 2D layers: grid/guides, cached static geometry, live overlay (rubber band, snap badges).
+- **Rendering:** three stacked HTML5 Canvas 2D layers: grid, static geometry, live overlay (rubber band, snap badges).
 - **Spatial index:** R-tree (`rbush`) for hit-testing and snap queries.
 - **Geometry:** pure TypeScript float64 kernel in `src/kernel/`, with no React, DOM or canvas imports.
-- **Tooling:** Bun (package manager, test runner). There is no Node on this PC: use `bun x` instead of `npx`.
+- **PDF pages to trace:** pdf.js, without WebAssembly so that the desktop app's content security policy stays strict.
+- **Zip files:** `fflate` (Excel lists, cutting files, the kept DXF).
+- **Tooling:** Bun (package manager, test runner, command line). Node is not needed: use `bun x` instead of `npx`.
 
 ## 2. Layout
 
 ```text
 temaricad/
-├── src-tauri/                  Rust shell (Tauri v2)
+├── src-tauri/src/      desktop shell (Tauri v2)
+│   ├── agent.rs        starts the program in ~/.temaricad/agent.json
+│   ├── bridge.rs       live bridge for `tcad --live` in installed builds (opt-in)
+│   ├── opened.rs       .tcad files opened by double-click
+│   ├── pictures.rs     picture files that a DXF names
+│   └── saving.rs       new files without the file window
 ├── src/
-│   ├── kernel/                 pure geometry, no UI deps
-│   │   ├── vec.ts              Vec2 math, angles, tolerances
-│   │   ├── transform.ts        2D affine transforms
-│   │   ├── types.ts            entity / layer / symbol data model
-│   │   ├── prims.ts            entity → primitives (seg, arc, xline, ellipse, curve), bboxes, closest point
-│   │   ├── intersections.ts    exact line/circle/ellipse solvers + Newton-refined curve intersections
-│   │   ├── spatialIndex.ts     rbush wrapper + EntityIndex (exact nearest queries)
-│   │   ├── snapEngine.ts       Modifiers: point snaps, alignment guides, constraints
-│   │   ├── construct.ts        construction math (3P circle/arc, TTR, polygons, 3P rect)
-│   │   ├── units.ts            length/angle expression parser and formatter
-│   │   ├── simplify.ts         freehand decimation (RDP)
-│   │   ├── booleanOps.ts       (M3) trim, extend, split, offset, fillet, chamfer
-│   │   └── wallSolver.ts       (M3) wall L/T/X junction cleanup, opening breaks
-│   ├── state/                  (M2) document store, tool store, command stack
-│   ├── io/                     (M5) .tcad, DXF, SVG, PDF
-│   └── components/             (M2+) viewport, palettes, dialogs
-└── test/                       bun test suites
+│   ├── kernel/         pure geometry and arithmetic, no UI or store
+│   ├── state/          document and tool stores, and everything that changes a drawing
+│   ├── api/            command registry, session, `commands/` (one file per subject)
+│   ├── cli/            `tcad`: file mode, live mode, MCP server, undo journal
+│   ├── bridge/         window side and dev-server side of live mode
+│   ├── agent/          Agent Bridge tools, Agent panel state
+│   ├── io/             .tcad, DXF, SVG, PDF, Excel, cutting files, recovery, file access
+│   ├── canvas/         camera, drawing, pointer and keyboard input
+│   ├── tools/          the tools of the palette, as plain objects
+│   ├── input/          shortcuts and the in-app command line
+│   ├── components/     menus, palettes, dialogs, Agent panel
+│   └── guide/GUIDE.md  the guide shown in the program
+├── bridge/             Agent Bridge: MCP server and the agent folder
+├── bench/              test drawings for the local agent
+├── tools/              DXF comparison (Python), PDF files for the build
+└── test/               Bun tests; dom-*.test.ts run in happy-dom
 ```
+
+Every file starts with a comment that says what it is for. The main parts of the kernel:
+
+| Subject | Files in `src/kernel/` |
+| --- | --- |
+| Data model | `types.ts` |
+| Geometry | `vec`, `transform`, `prims`, `intersections`, `path`, `booleanOps`, `regionOps`, `construct`, `lengthen`, `simplify`, `spatialIndex` |
+| Pointing | `snapEngine`, `handles` |
+| Look | `hatch`, `materials`, `linetype`, `endings`, `fonts`, `textMetrics` |
+| Dimensions, text | `units`, `dimensions`, `dimNumber`, `callout`, `table` |
+| Walls and symbols | `wallSolver`, `wallStyles`, `builtinSymbols` |
+| 3D views | `solids`, `solidItems`, `solidViews`, `camera3d`, `solidDims`, `wallBuild`, `matchView` |
+| Wall panels | `panels`, `panelShape`, `panelOrder`, `panelList`, `panelDetails`, `flatPattern`, `wallSection`, `fixings`, `panelView` |
+| Sheets | `titleBlock`, `revisionCloud`, `viewportLayers`, `underlay`, `underlayLines`, `picture`, `cover` |
 
 ## 3. Kernel design
 
@@ -58,15 +78,33 @@ temaricad/
   Newton's method; tests check results to 1e-9.
 - **Apparent intersections:** the `extend` option treats segments as infinite lines and arcs as full circles.
 - **Snapping** (`snap()`): gathers candidates from entities within the pick radius, ranks by priority
-  (END = INT < CEN = MID = INS < QUAD < PERP = TAN < APP < ALIGN < ON) then distance. With no point snap in range,
+  (END = INT, then CEN = MID = INS, QUAD, PERP = TAN, APP, ALIGN, ON) then distance. With no point snap in range,
   constraints apply in order: parallel direction lock, angle lock, grid. Results carry a label for the cursor badge
   and guide segments for dotted alignment lines.
 - **Spatial index:** unbounded entities (guides) are kept outside the R-tree and returned by every query.
-- **Walls** are capped bands in the kernel for now; junction cleanup belongs to `wallSolver.ts` (M3).
+- **Walls** are solved over the whole drawing (`wallSolver.ts`): L corners, T joins, X crossings, mitres of three or more
+  walls, openings, and the layers of a wall style. The result is recomputed whenever a wall changes.
+- **Trim, split, extend and offset** work on a path (`path.ts`): one parameter along a chain of primitives.
 - **Dimensions** have no snap geometry; they are drawn by the dimension renderer from their definition points and
   associative `refs`.
 
+### State and commands
+
+- **Every edit is a patch** (`state/ops.ts`): a label and a list of operations that can be inverted. Undo and redo apply
+  patches; there are no snapshots.
+- **What follows a change is part of it.** `state/dependents.ts` adds the dimensions, room tags and callouts that depend
+  on the changed objects to the same patch.
+- **One command registry** (`src/api/`) serves the in-app command line, `tcad`, live mode and `tcad mcp`. The Agent Bridge
+  has its own, smaller set of tools for local models; many of them run registry commands through `src/agent/commands.ts`.
+- **Drawn from a recipe.** 3D views, 3D walls, tables, panel layouts, their details, flat patterns, sections and fastening
+  layouts are plain shapes in one group. One shape carries the settings (`view3d`, `table`, `panels`, ...), so the group can be
+  opened and drawn again in place. The views of a panel layout name its group and follow it. A group that was changed
+  by hand is left alone.
+
 ## 4. Feature contract (from the blueprint)
+
+This is the blueprint, kept as the spec of the drafting tools. The program has more by now, and names some Methods
+differently: see the guide for what each tool does today.
 
 ### Tools, Methods, Modifiers
 
@@ -95,7 +133,7 @@ Tools are *what* is drawn, Methods are *how* the clicks build it, Modifiers are 
 - Point snaps: endpoint, midpoint, center, quadrant, intersection (real and apparent), nearest on entity, symbol insertion point.
 - Constraints: perpendicular, tangent, parallel, angle lock (custom increment), grid.
 - Smart cursor: floating badge (`END`, `MID`, `CEN`, `INT`, `PERP`, `TAN`, ...) and dotted alignment guides from hovered vertices.
-- Modifiers toggle globally or one-shot by hotkey mid-command.
+- Modifiers toggle globally. One-shot by hotkey mid-command was in the blueprint and is not built; holding `Shift` locks to 45°.
 
 ### Layers, standards, units
 
@@ -103,29 +141,20 @@ Tools are *what* is drawn, Methods are *how* the clicks build it, Modifiers are 
 - Units: architectural (`12'-4 3/8"`), engineering (`12.365'`), decimal inches/feet, mm, cm, m; HUD fields accept
   expressions (`24 + 3/16`).
 - Drafting standard presets: ANSI Y14.5, ISO, DIN, JIS, BS 308 (arrowheads, extension-line gaps, text placement, tolerances).
-- Hatches clipped to closed boundaries (brick, concrete, steel, insulation, wood, crosshatch); pen weights 0.13–2.00 mm; dash patterns.
+- Hatches clipped to closed boundaries, materials at real size and colour fades; pen weights 0.13–2.00 mm; dash patterns.
 
 ### Files
 
-- `.tcad` native JSON (layers with scales, associative dimension links, symbols), Save / Save As / Open, crash-recovery backup.
-- DXF import (R12 and later) and export (AutoCAD 2004; compare two files with tools/dxf-compare) (layers, linetypes, arcs, circles, polylines, blocks, dimensions).
+- `.tcad` native JSON (layers with scales, associative dimension links, symbols, sheets, pictures), Save / Save As / Open, crash-recovery backup.
+- DXF import (ASCII, R12 and later) and export (AutoCAD 2004): layers, linetypes, curves, hatches, blocks, dimensions, text, and a sheet for every layout. `tools/dxf-compare` compares two files.
 - A drawing opened from another program's DXF (AutoCAD 2000 or later) keeps that file (`dxfSource`). Exporting puts only the changes into it (io/dxfKeep.ts), so what TemariCad can't show still comes out unchanged.
-- SVG at true scale; vector PDF with pen-color-to-weight mapping and multi-page tiling.
-- Native menus: File, Edit, Arrange, Layout, Standards, Window.
+- SVG at true scale; vector PDF with pen-color-to-weight mapping, multi-page tiling and whole drawing sets.
+- Panel lists as Excel workbooks, and cutting files: one DXF for each panel, in a zip.
+- The menus are inside the window (File, Edit, View, Arrange, Layout, Window, Guide), not in the system's menu bar.
 
-## 5. Milestones
+## 5. Decisions (changes from the blueprint)
 
-1. **Kernel**: data model, intersections, spatial index, snap engine, units, construction helpers, tests.
-2. **Workspace**: camera (world↔screen, cursor-centred zoom, middle-mouse pan, adaptive grid), Tools palette,
-   Methods bar, Modifiers palette, Coordinates HUD with Tab-to-type, all creation tools with rubber band and snap
-   badges, undo/redo.
-3. **Editing**: wall solver, trim/extend/split/offset/fillet/chamfer, grip editing, associative dimensions.
-4. **Organization**: layers dialog with per-layer scale, hatches and pen styles, symbol library, drafting standards.
-5. **Files and packaging**: .tcad, DXF, SVG, PDF, native menus and shortcuts, installers.
-
-## 6. Decisions (changes from the blueprint)
-
-- **Bun instead of npm + Vitest.** This PC has no Node; Bun runs the tests with the same `describe/test/expect` API.
+- **Bun instead of npm + Vitest.** Bun runs the tests with the same `describe/test/expect` API, and the command line too.
 - **Millimetres as model units.** Imperial values are exact enough in float64 (1/64" = 0.396875 mm exactly).
 - **`prims.ts` added** as the shared layer between entities and all geometry algorithms.
 - **`construct.ts`, `units.ts`, `simplify.ts` live in the kernel** because they are pure math the UI methods need and they
@@ -139,5 +168,14 @@ Tools are *what* is drawn, Methods are *how* the clicks build it, Modifiers are 
   `scaleX`/`scaleY` (negative = mirrored); splines are NURBS (`degree`, `knots`, `weights`, de Boor evaluation, clamped
   uniform by default); ellipses can be partial (`start`/`end`); polygon centres are always derived, never stored.
 - **Dimension refs use vertex indices.** Any command that inserts/removes/splits vertices must remap the refs that
-  point at the entity, in the same undoable command (M3 command stack).
-- **`CadDocument`** (types.ts) is the saved shape: `version`, units, standard, layers, ordered entity list (draw order), symbols.
+  point at the entity, in the same undoable command.
+- **`CadDocument`** (types.ts) is the saved shape: `version`, units, standard, dimension settings, layers, ordered entity
+  list (draw order), symbols, sheet, title block with revisions, saved views, layouts, the picture behind the drawing, the files
+  of placed pictures, and the DXF it was opened from.
+- **The menu bar stays inside the window.** The classic look is wanted, and a second, native menu would fire shortcuts twice.
+- **Another program's DXF is kept** (`dxfSource`, `io/dxfKeep.ts`) rather than written anew, so what TemariCad can't show survives.
+- **Panel sizes and habits come from published sources** (makers' guides, sample shop drawings), named in comments where
+  they are used. Where no source gives a number, the comment says it is our own choice. No professional has reviewed the
+  result, so the drawings mark what an engineer decides, and the details say they are not for construction.
+- **No DWG.** Convert to DXF first.
+- **Saving never replaces a file by surprise.** A first save and every export get a new name when the name is taken.
