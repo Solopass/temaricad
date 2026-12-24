@@ -16,11 +16,13 @@ import { bestScale, fillingWindows, fuller, mainExtent, refilled, share, smallWa
 import { viewOf } from "../state/solidViews";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { lookOfFinish } from "./finishColor";
+import { keepUnsaved } from "./fileTools";
+import { revisionRows } from "../state/revisions";
 import { isPartCallout } from "../state/viewNotes";
 import { layerName } from "../kernel/wallBuild";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, PaperViewport } from "../kernel/types";
-import { bboxOf, nameTag, idsFor, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
+import { bboxOf, nameTag, idsFor, ownObjects, ownProp, type AgentHost, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, scaleList, sheetInfo, viewportInfo } from "./common";
 import { AGENT_LABEL, DETAILS, PANELS, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
@@ -29,6 +31,54 @@ const agentSession: SessionLike = Object.create(storeSession, {
 });
 
 type RunCommand = (command: string, args: Args) => unknown;
+
+/** Ask before removing something the agent didn't make. Working unattended nobody is asked, and a copy of unsaved work is kept instead. */
+async function okToRemove(host: AgentHost, what: string): Promise<{ __keep?: { name: string; base64: string } }> {
+  const s = store();
+  guardEditable(s.doc);
+  if (host.unattended) return s.isDirty() ? keepUnsaved() : {};
+  if (!(await host.confirm(`The agent wants to ${what}. You can undo it afterwards.`))) fail("The user did not allow that. Leave it as it is.");
+  // The answer was about the drawing as it was when the question came up.
+  if (store().version !== s.version || store().loadSeq !== s.loadSeq) fail("The drawing changed while the user was being asked, so nothing was removed. Look at it again first.");
+  return {};
+}
+
+type Box = { x: number; y: number; width: number; height: number; name?: string };
+
+/**
+ * A model that moves a window often sends the openings without their names. Each one keeps the name it had: the one
+ * in the same place, or else the one of the same size. An opening that gives a name, also an empty one, is left alone.
+ */
+function keepNames(next: unknown[], old: Box[]): unknown[] {
+  const near = (a: unknown, b: number) => typeof a === "number" && Math.abs(a - b) < 1;
+  const out = [...next];
+  const open = (o: unknown): o is Box => !!o && typeof o === "object" && (o as Box).name === undefined;
+  const given = new Set(next.map((o) => (o as Box | null)?.name));
+  let left = old.filter((o) => !o.name || !given.has(o.name));
+  const take = (i: number, from: Box) => {
+    left = left.filter((o) => o !== from);
+    // Without a name in the old list there is nothing to keep, but its place is taken.
+    out[i] = { ...(out[i] as Box), name: from.name ?? "" };
+  };
+  out.forEach((o, i) => {
+    const same = open(o) && left.find((w) => near(o.x, w.x) && near(o.y, w.y));
+    if (same) take(i, same);
+  });
+  const sizes = left.map((w) => [w.width, w.height] as const);
+  for (const [w, h] of sizes) {
+    const fits = (o: Box) => near(o.width, w) && near(o.height, h);
+    const byPlace = (a: Box, b: Box) => a.x - b.x || a.y - b.y;
+    const from = left.filter(fits).sort(byPlace);
+    const to = out.flatMap((o, i) => (open(o) && fits(o) ? [{ i, o }] : [])).sort((a, b) => byPlace(a.o, b.o));
+    // As many as before: they keep their order along the wall. Otherwise it is a guess which one went, so no name is made up.
+    if (from.length === to.length) to.forEach(({ i }, n) => take(i, from[n]));
+  }
+  return out.map((o) => {
+    if (!o || typeof o !== "object" || (o as Box).name !== "") return o;
+    const { name: _n, ...rest } = o as Box;
+    return rest;
+  });
+}
 
 /** What the commands are called for the agent. A message that names one it doesn't have sends it in circles. */
 const TOOL_OF: Record<string, string> = {
@@ -309,14 +359,16 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...panelsTold(r), note: "The table of panels stands beside or below the wall and goes by the same name." };
   },
 
-  edit_panels(a) {
+  edit_panels(given) {
+    let a = given;
     onlyKeys(a, ["name", ...Object.keys(PANELS)], "edit_panels");
     if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a panel layout");
     const id = panelsId(a.name);
-    const { name, title, ...change } = a;
     const now = store().doc.entities.find((e) => e.id === id);
     const old = now ? panelsOf(store().doc, now) : null;
     const was = old && old !== "changed" ? old.layout : undefined;
+    if (was) a = { ...a, ...(Array.isArray(a.openings) ? { openings: keepNames(a.openings, was.openings) } : {}) };
+    const { name, title, ...change } = a;
     noZeroJoint(a, (a.system as string | undefined) ?? was?.system ?? "plain");
     const look = lookFor(a, was);
     if (Object.keys(a).length > 1) return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), ...panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...look, ...(title === undefined ? {} : { name: title }) })) as PanelsResult) };
@@ -469,12 +521,20 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return oneStep("revision", (run) => run("revisions.add", a));
   },
 
-  edit_revision(a) {
+  async edit_revision(a, host) {
     onlyKeys(a, ["no", "to", "date", "text", "show", "remove"], "edit_revision");
     if (typeof a.no !== "string" || !a.no) return fail("'no' must be the number or letter of a revision");
     if (a.remove === true) {
       if (Object.keys(a).length > 2) return fail("'remove' can't be used with other changes");
-      return oneStep("remove revision", (run) => run("revisions.remove", { no: a.no }));
+      const no = a.no;
+      const s = store();
+      const row = revisionRows(s.doc).find((r) => r.no === no);
+      const own = ownObjects();
+      const marks = s.doc.entities.filter((e) => e.revision === no);
+      const mine = marks.every((e) => own.has(e.id)) && ownProp((p) => p.titleBlock?.revisions?.find((r) => r.no === no));
+      const kept = row && !mine ? await okToRemove(host, `remove revision ${no} ("${row.text}") with all its marks`) : {};
+      const r = oneStep("remove revision", (run) => run("revisions.remove", { no }));
+      return { ...(r as object), ...kept };
     }
     const { remove: _r, ...change } = a;
     return oneStep("revision", (run) => run("revisions.edit", change));
@@ -482,7 +542,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   draw_revision(a) {
     onlyKeys(a, ["around", "box", "points", "at", "no", "arc"], "draw_revision");
-    const rest = a.around !== undefined ? { ...a, around: idsArg({ ids: a.around }) } : a;
+    const rest = a.around !== undefined ? { ...a, around: [...new Set(idsArg({ ids: a.around }).flatMap(idsFor))] } : a;
     return oneStep("revision mark", (run) => run("draw.revision", rest));
   },
 
@@ -493,7 +553,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return oneStep("sheet text", (run) => run("sheet.text", { ...rest, ...style }));
   },
 
-  edit_sheet_text(a) {
+  async edit_sheet_text(a, host) {
     onlyKeys(a, ["layout", "id", "text", "at", "height", "width", "align", "rotation", "layer", "color", "bold", "remove"], "edit_sheet_text");
     if (typeof a.layout !== "string" || !a.layout) return fail("'layout' must be the name or id of a layout");
     if (a.id === undefined) {
@@ -504,7 +564,14 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     }
     if (a.remove === true) {
       if (Object.keys(a).length > 3) return fail("'remove' can't be used with other changes");
-      return oneStep("delete sheet text", (run) => run("sheet.text.delete", { layout: a.layout, id: a.id }));
+      const { layout: on, id } = a;
+      const sheet = store().doc.layouts?.find((l) => l.id === on || l.name === on);
+      const note = sheet?.notes?.find((e) => e.id === id);
+      const mine = ownProp((p) => p.layouts?.find((l) => l.id === sheet?.id)?.notes?.find((e) => e.id === id));
+      const words = note?.kind === "text" ? note.text.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+      const kept = note && !mine ? await okToRemove(host, `delete the text "${words}" from sheet "${sheet!.name}"`) : {};
+      const r = oneStep("delete sheet text", (run) => run("sheet.text.delete", { layout: on, id }));
+      return { ...(r as object), ...kept };
     }
     const { color, bold, remove: _r, ...rest } = a;
     const style = color !== undefined || bold !== undefined ? { style: { ...(color !== undefined ? { color } : {}), ...(bold !== undefined ? { bold } : {}) } } : {};
@@ -521,7 +588,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return oneStep("replace text", (run) => run("text.replace", a));
   },
 
-  edit_underlay(a) {
+  async edit_underlay(a, host) {
     onlyKeys(a, ["at", "width", "scale", "printed", "fade", "snap", "hidden", "remove"], "edit_underlay");
     if (!Object.keys(a).length) {
       const r = execute(agentSession, "underlay.info", {});
@@ -530,7 +597,10 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     }
     if (a.remove === true) {
       if (Object.keys(a).length > 1) return fail("'remove' can't be used with other changes");
-      return oneStep("remove underlay", (run) => run("underlay.remove", {}));
+      // The agent can't put a picture there itself, so it is always the user's.
+      const kept = store().doc.underlay ? await okToRemove(host, "remove the picture behind the drawing") : {};
+      const r = oneStep("remove underlay", (run) => run("underlay.remove", {}));
+      return { ...(r as object), ...kept };
     }
     const { remove: _r, ...change } = a;
     return oneStep("underlay", (run) => run("underlay.set", change));

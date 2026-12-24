@@ -125,6 +125,7 @@ pub fn agent_start(
   resume: bool,
   mode: String,
   run: String,
+  tool_groups: Option<String>,
   on_event: Channel<String>,
 ) -> Result<(), String> {
   let request = json!({ "prompt": prompt, "think": think, "resume": resume, "mode": mode }).to_string();
@@ -145,6 +146,11 @@ pub fn agent_start(
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
+  if let Some(groups) = tool_groups.filter(|s| !s.trim().is_empty()) {
+    if !cfg.env.contains_key("TEMARICAD_TOOL_GROUPS") {
+      cmd.env("TEMARICAD_TOOL_GROUPS", groups);
+    }
+  }
   no_console(&mut cmd);
   own_group(&mut cmd);
   let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {}: {e}", cfg.command))?;
