@@ -3,6 +3,7 @@
 // limits (checked by each tool first), and one undo step for a whole call, or no change.
 import { tableOf } from "../state/tables";
 import { detailsOf } from "../state/panelDetails";
+import { VIEW_CHANGED, viewOfPanels } from "../state/panelViews";
 import { panelsOf } from "../state/panels";
 import { execute } from "../api/commands";
 import { NEVER_SAVED, UNDO_LIMIT, type SessionLike } from "../api/session";
@@ -32,7 +33,9 @@ type RunCommand = (command: string, args: Args) => unknown;
 /** What the commands are called for the agent. A message that names one it doesn't have sends it in circles. */
 const TOOL_OF: Record<string, string> = {
   "solids.edit": "edit_solids", "solids.info": "edit_solids", "draw.solids": "draw_solids", "wall3d.edit": "edit_wall_view", "wall3d.info": "edit_wall_view", "draw.wall3d": "draw_wall_view",
-  "panels.edit": "edit_panels", "panels.info": "edit_panels", "draw.panels": "draw_panels", "details.edit": "edit_panel_details", "draw.details": "draw_panel_details", "draw.flats": "draw_panel_flats",
+  "panels.edit": "edit_panels", "panels.info": "edit_panels", "draw.panels": "draw_panels", "details.edit": "edit_panel_details", "draw.details": "draw_panel_details", "draw.flats": "draw_panel_flats", "draw.sections": "draw_panel_sections", "draw.fixings": "draw_panel_fixings",
+  "sections.edit": "edit_panel_sections", "fixings.edit": "edit_panel_fixings", "revisions.list": "list_revisions", "revisions.add": "add_revision", "revisions.edit": "edit_revision", "revisions.remove": "edit_revision", "draw.revision": "draw_revision",
+  "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
   "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
 };
 export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+\.[a-z0-9]+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
@@ -351,6 +354,53 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), patterns: r.patterns.map((p) => ({ panel: p.panel, count: p.count, flatWidth: p.width, flatHeight: p.height })), ...(r.warnings ? { warnings: r.warnings } : {}) };
   },
 
+  draw_panel_sections(a) {
+    onlyKeys(a, ["panels", "cuts", "scale", "insulation", "sheathing", "cavity", "panel", "framing", "studs", "ground", "spacing", "columns", "name"], "draw_panel_sections");
+    const { doc } = store();
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    if (typeof a.panels !== "string" || !a.panels) return fail("'panels' must be the name of a panel layout");
+    let n = 1;
+    while (idsFor(`panel-sections-${n}`)[0] !== `panel-sections-${n}`) n++;
+    const name = nameTag(a).tags?.[0] ?? `panel-sections-${n}`;
+    const { name: _n, panels, ...rest } = a;
+    const r = oneStep("panel sections", (run) => run("draw.sections", { ...rest, layout: panelsId(panels as string), layer: layer.id, tags: [name] })) as {
+      at: [number, number];
+      sheet?: string;
+      sections: { name: string; x: number; details: string[] }[];
+    };
+    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), sections: r.sections };
+  },
+
+  draw_panel_fixings(a) {
+    onlyKeys(a, ["panels", "spacing", "name"], "draw_panel_fixings");
+    const { doc } = store();
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    if (typeof a.panels !== "string" || !a.panels) return fail("'panels' must be the name of a panel layout");
+    let n = 1;
+    while (idsFor(`panel-fixings-${n}`)[0] !== `panel-fixings-${n}`) n++;
+    const name = nameTag(a).tags?.[0] ?? `panel-fixings-${n}`;
+    const { name: _n, panels, ...rest } = a;
+    const r = oneStep("fastening layout", (run) => run("draw.fixings", { ...rest, layout: panelsId(panels as string), layer: layer.id, tags: [name] })) as {
+      at: [number, number];
+      sheet?: string;
+      fasteners: number;
+      length: number;
+      panels: { number: string; fasteners: number }[];
+      warnings?: string[];
+    };
+    return {
+      name,
+      at: { x: round(r.at[0]), y: round(r.at[1]) },
+      ...(r.sheet ? { sheet: r.sheet } : {}),
+      fasteners: r.fasteners,
+      length: r.length,
+      panels: r.panels,
+      ...(r.warnings ? { warnings: r.warnings } : {}),
+    };
+  },
+
   edit_panel_details(a) {
     onlyKeys(a, ["name", ...Object.keys(DETAILS)], "edit_panel_details");
     if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a set of panel details");
@@ -364,6 +414,126 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     if (!r.ok) return fail(toolWords(r.error.message));
     const { layout: _l, name: wall, details: _d, ...settings } = (r.data as { settings: Record<string, unknown> }).settings;
     return { name, ...(wall ? { title: wall } : {}), ...settings, details: (r.data as DetailsResult).details };
+  },
+
+  edit_panel_sections(a) {
+    onlyKeys(a, ["name", "scale", "insulation", "sheathing", "cavity", "panel", "framing", "studs", "ground", "spacing", "columns"], "edit_panel_sections");
+    if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a set of panel sections");
+    const { doc } = store();
+    const hits = new Set(idsFor(a.name));
+    let sawChanged = false;
+    const hit = doc.entities.find((e) => {
+      if (!hits.has(e.id)) return false;
+      const v = viewOfPanels(doc, e);
+      if (v === "changed") { sawChanged = true; return false; }
+      return !!v && v.set.kind === "sections";
+    });
+    if (!hit) return fail(sawChanged ? VIEW_CHANGED : `There are no panel sections called '${a.name}'.`);
+    const { name, ...change } = a;
+    const r = oneStep("panel sections", (run) => run("sections.edit", { id: hit.id, ...change })) as { sections: { name: string; x: number; details: string[] }[] };
+    return { name, sections: r.sections };
+  },
+
+  edit_panel_fixings(a) {
+    onlyKeys(a, ["name", "spacing"], "edit_panel_fixings");
+    if (typeof a.name !== "string" || !a.name) return fail("'name' must be the name of a fastening layout");
+    const { doc } = store();
+    const hits = new Set(idsFor(a.name));
+    let sawChanged = false;
+    const hit = doc.entities.find((e) => {
+      if (!hits.has(e.id)) return false;
+      const v = viewOfPanels(doc, e);
+      if (v === "changed") { sawChanged = true; return false; }
+      return !!v && v.set.kind === "fixings";
+    });
+    if (!hit) return fail(sawChanged ? VIEW_CHANGED : `There is no fastening layout called '${a.name}'.`);
+    const { name, ...change } = a;
+    const r = oneStep("fastening layout", (run) => run("fixings.edit", { id: hit.id, ...change })) as {
+      fasteners: number;
+      length: number;
+      panels: { number: string; fasteners: number }[];
+      warnings?: string[];
+    };
+    return { name, fasteners: r.fasteners, length: r.length, panels: r.panels, ...(r.warnings ? { warnings: r.warnings } : {}) };
+  },
+
+  list_revisions(a) {
+    onlyKeys(a, [], "list_revisions");
+    const r = execute(agentSession, "revisions.list", {});
+    if (!r.ok) return fail(toolWords(r.error.message));
+    return r.data;
+  },
+
+  add_revision(a) {
+    onlyKeys(a, ["text", "no", "date"], "add_revision");
+    return oneStep("revision", (run) => run("revisions.add", a));
+  },
+
+  edit_revision(a) {
+    onlyKeys(a, ["no", "to", "date", "text", "show", "remove"], "edit_revision");
+    if (typeof a.no !== "string" || !a.no) return fail("'no' must be the number or letter of a revision");
+    if (a.remove === true) {
+      if (Object.keys(a).length > 2) return fail("'remove' can't be used with other changes");
+      return oneStep("remove revision", (run) => run("revisions.remove", { no: a.no }));
+    }
+    const { remove: _r, ...change } = a;
+    return oneStep("revision", (run) => run("revisions.edit", change));
+  },
+
+  draw_revision(a) {
+    onlyKeys(a, ["around", "box", "points", "at", "no", "arc"], "draw_revision");
+    const rest = a.around !== undefined ? { ...a, around: idsArg({ ids: a.around }) } : a;
+    return oneStep("revision mark", (run) => run("draw.revision", rest));
+  },
+
+  add_sheet_text(a) {
+    onlyKeys(a, ["layout", "text", "at", "height", "width", "align", "rotation", "layer", "color", "bold"], "add_sheet_text");
+    const { color, bold, ...rest } = a;
+    const style = color !== undefined || bold !== undefined ? { style: { ...(color !== undefined ? { color } : {}), ...(bold !== undefined ? { bold } : {}) } } : {};
+    return oneStep("sheet text", (run) => run("sheet.text", { ...rest, ...style }));
+  },
+
+  edit_sheet_text(a) {
+    onlyKeys(a, ["layout", "id", "text", "at", "height", "width", "align", "rotation", "layer", "color", "bold", "remove"], "edit_sheet_text");
+    if (typeof a.layout !== "string" || !a.layout) return fail("'layout' must be the name or id of a layout");
+    if (a.id === undefined) {
+      if (Object.keys(a).length > 1) return fail("Give 'id' to edit or remove a sheet text, or only 'layout' to list them.");
+      const r = execute(agentSession, "sheet.texts", { layout: a.layout });
+      if (!r.ok) return fail(toolWords(r.error.message));
+      return r.data;
+    }
+    if (a.remove === true) {
+      if (Object.keys(a).length > 3) return fail("'remove' can't be used with other changes");
+      return oneStep("delete sheet text", (run) => run("sheet.text.delete", { layout: a.layout, id: a.id }));
+    }
+    const { color, bold, remove: _r, ...rest } = a;
+    const style = color !== undefined || bold !== undefined ? { style: { ...(color !== undefined ? { color } : {}), ...(bold !== undefined ? { bold } : {}) } } : {};
+    return oneStep("sheet text", (run) => run("sheet.text.edit", { ...rest, ...style }));
+  },
+
+  find_replace_text(a) {
+    onlyKeys(a, ["find", "replace", "matchCase", "wholeWords"], "find_replace_text");
+    if (a.replace === undefined) {
+      const r = execute(agentSession, "text.find", a);
+      if (!r.ok) return fail(toolWords(r.error.message));
+      return r.data;
+    }
+    return oneStep("replace text", (run) => run("text.replace", a));
+  },
+
+  edit_underlay(a) {
+    onlyKeys(a, ["at", "width", "scale", "printed", "fade", "snap", "hidden", "remove"], "edit_underlay");
+    if (!Object.keys(a).length) {
+      const r = execute(agentSession, "underlay.info", {});
+      if (!r.ok) return fail(toolWords(r.error.message));
+      return r.data;
+    }
+    if (a.remove === true) {
+      if (Object.keys(a).length > 1) return fail("'remove' can't be used with other changes");
+      return oneStep("remove underlay", (run) => run("underlay.remove", {}));
+    }
+    const { remove: _r, ...change } = a;
+    return oneStep("underlay", (run) => run("underlay.set", change));
   },
 
   add_table(a) {
@@ -616,7 +786,7 @@ interface DetailsResult {
   details: { letter: string; kind: string; title: string }[];
 }
 /** The panel layout that goes by this name. */
-function panelsId(name: string): string {
+export function panelsId(name: string): string {
   const { doc } = store();
   const hits = new Set(idsFor(name));
   const groups = new Set<string>();

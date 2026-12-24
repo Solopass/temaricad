@@ -402,6 +402,237 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: obj({ panels: { type: "string", description: "Name of the panel layout." }, name: nameArg }, ["panels"]),
   },
   {
+    name: "draw_panel_sections",
+    description:
+      "Draw vertical wall sections through a composite or phenolic panel layout, from the foundation to the coping: panels, joints, framing, insulation, sheathing, openings, floor, ground, roof, heights, callouts and detail letters. panels: the name of the layout made by draw_panels. Without cuts they go through the widest window, widest door and a solid part. They follow the layout.",
+    inputSchema: obj(
+      {
+        panels: { type: "string", description: "Name of the panel layout." },
+        cuts: {
+          type: "array",
+          minItems: 1,
+          maxItems: 12,
+          items: obj(
+            {
+              x: { ...len, description: "Distance from the left end of the wall." },
+              name: { type: "string", description: "Section number. Leave out for the next free one." },
+            },
+            ["x"],
+          ),
+        },
+        scale: { ...positive, description: "16 (default) draws 3/4\" = 1'-0\"; 1:20 in metric drawings." },
+        insulation: { ...len, minimum: 0, description: "Insulation outside the sheathing. Default: as in details, else 2 in." },
+        sheathing: { ...size, description: "Thickness of the sheathing." },
+        cavity: { ...size, description: "Phenolic: air cavity behind the boards." },
+        panel: { ...size, description: "Thickness of the panel." },
+        framing: { type: "string", enum: [...FRAMINGS] },
+        studs: { ...size, description: "Depth of the studs. Default 6 in." },
+        ground: { ...len, minimum: 0, description: "How far the ground lies below the panels. Default 8 in." },
+        spacing: { ...size, description: "Maximum spacing between girts or brackets. Default 24 in." },
+        columns: { type: "integer", minimum: 1, maximum: 12, description: "Sections side by side. Leave out to fit the sheet." },
+        name: nameArg,
+      },
+      ["panels"],
+    ),
+  },
+  {
+    name: "draw_panel_fixings",
+    description:
+      "Draw the fastening layout of a composite or phenolic panel layout: the wall seen flat with what holds every panel (girts and clips, or upright rails and rivets with fixed points and drill patterns), plus counts and lengths. A proposal from makers' usual limits for an engineer to check. It follows the layout.",
+    inputSchema: obj(
+      {
+        panels: { type: "string", description: "Name of the panel layout." },
+        spacing: { ...size, description: "Maximum spacing between clips, girts, rails or rivets. Default 24 in (soffit: 16 in composite, 17.5 in phenolic)." },
+        name: nameArg,
+      },
+      ["panels"],
+    ),
+  },
+  {
+    name: "export_panel_list",
+    description: "Export a panel layout's panel list as an Excel workbook (.xlsx) inside the agent folder: every panel with sizes, weight and place on the building, sheets to order, and cutting assignments.",
+    inputSchema: obj(
+      {
+        panels: { type: "string", description: "Name of the panel layout." },
+        path: relPath(".xlsx"),
+      },
+      ["panels", "path"],
+    ),
+    file: "write",
+  },
+  {
+    name: "export_panel_cuts",
+    description:
+      "Export shop cutting files for a panel layout as one .zip inside the agent folder: full-size unfolded DXF of every panel (CUT, SLIT, VGROOVE, DRILL, RIVET_FIXED, RIVET_SLIDE layers), Excel cutting list, and instructions. Run draw_panel_fixings first for phenolic rivet holes.",
+    inputSchema: obj(
+      {
+        panels: { type: "string", description: "Name of the panel layout." },
+        path: relPath(".zip"),
+        side: { type: "string", enum: ["face", "back"], description: "Default: back for folded panels, face for flat ones." },
+        units: { type: "string", enum: ["in", "mm"], description: "Default: inches for imperial drawings, else mm." },
+        hole: { ...size, description: "Inside corner hole diameter (up to 50 mm). Default 1/4 in (6 mm) folded, 1/2 in (10 mm) flat." },
+      },
+      ["panels", "path"],
+    ),
+    file: "write",
+  },
+  {
+    name: "edit_panel_sections",
+    description: "Change wall sections made by draw_panel_sections. They are drawn again in place. Give only what changes. Where the wall is cut belongs to the layout: change cuts with edit_panels.",
+    inputSchema: obj(
+      {
+        name: nameArg,
+        scale: { ...positive, description: "16 draws 3/4\" = 1'-0\"; 1:20 in metric drawings." },
+        insulation: { ...len, minimum: 0, description: "Insulation outside the sheathing." },
+        sheathing: { ...size, description: "Thickness of the sheathing." },
+        cavity: { ...size, description: "Phenolic: air cavity behind the boards." },
+        panel: { ...size, description: "Thickness of the panel." },
+        framing: { type: "string", enum: [...FRAMINGS] },
+        studs: { ...size, description: "Depth of the studs." },
+        ground: { ...len, minimum: 0, description: "How far the ground lies below the panels." },
+        spacing: { ...size, description: "Maximum spacing between girts or brackets." },
+        columns: { type: "integer", minimum: 1, maximum: 12, description: "Sections side by side." },
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "edit_panel_fixings",
+    description: "Change a fastening layout made by draw_panel_fixings. It is drawn again in place.",
+    inputSchema: obj(
+      {
+        name: nameArg,
+        spacing: { ...size, description: "Maximum spacing between clips, girts, rails or rivets." },
+      },
+      ["name"],
+    ),
+  },
+  {
+    name: "list_revisions",
+    description: "List the revisions of the drawing, oldest first, with mark counts, display mode (cloud, triangle or none), and which sheets they appear on.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "add_revision",
+    description: "Start a revision: adds a row to the title block revision list. Clouds of earlier revisions are replaced by triangles so clouds show only the latest change. Then mark changes with draw_revision.",
+    inputSchema: obj(
+      {
+        text: { type: "string", minLength: 1, description: 'What changed, e.g. "WINDOW W3 MOVED".' },
+        no: { type: "string", description: "Revision number/letter. Leave out for the next one (1, 2, 3 or A, B, C)." },
+        date: { type: "string", description: "Date string, e.g. 2026-01-31. Leave out for today." },
+      },
+      ["text"],
+    ),
+  },
+  {
+    name: "edit_revision",
+    description: "Change a revision's number (marks update too), date, description, or visibility (cloud, triangle or none). Set remove: true to remove the revision and all its marks.",
+    inputSchema: obj(
+      {
+        no: { type: "string", minLength: 1, description: "Revision number/letter from list_revisions." },
+        to: { type: "string", minLength: 1, description: "New revision number/letter." },
+        date: { type: "string" },
+        text: { type: "string" },
+        show: { type: "string", enum: ["cloud", "triangle", "none"] },
+        remove: { type: "boolean", description: "true: delete this revision and all its clouds and triangles." },
+      },
+      ["no"],
+    ),
+    destructive: true,
+  },
+  {
+    name: "draw_revision",
+    description: "Mark what a revision changed with a revision cloud and numbered triangle. Give around (ids or names), box (two opposite corners), points (outline corners), or at alone (triangle without a cloud). Uses the latest revision unless no is given.",
+    inputSchema: obj(
+      {
+        around: ids,
+        box: { type: "array", minItems: 2, maxItems: 2, items: point, description: "Two opposite corners of the cloud." },
+        points: { type: "array", minItems: 3, items: point, description: "Outline corners around the change." },
+        at: { ...point, description: "Center of the triangle. Leave out to place it beside the cloud." },
+        no: { type: "string", description: "Revision number/letter. Leave out for the latest revision." },
+        arc: { type: "number", minimum: 1, maximum: 50, description: "Arc width in paper mm (default 4 to 10)." },
+      },
+      [],
+    ),
+  },
+  {
+    name: "add_sheet_text",
+    description: "Add text directly on a paper layout (sheet), such as general notes, positioned in paper mm from the lower left corner. Use \\n for new lines; width wraps paragraphs and hangs numbered lines like \"1. \".",
+    inputSchema: obj(
+      {
+        layout: layoutRef,
+        text: { type: "string", minLength: 1 },
+        at: { ...point, description: "Baseline anchor of the first line, paper mm from the lower left corner of the sheet." },
+        height: { ...positive, description: "Letter height in paper mm." },
+        width: { ...positive, description: "Wrap width in paper mm." },
+        align: { type: "string", enum: ["left", "center", "right"] },
+        rotation: { type: "number", description: "Degrees CCW." },
+        layer: { type: "string", description: "Layer name or id." },
+        color: { type: "string", description: "#rrggbb" },
+        bold: { type: "boolean" },
+      },
+      ["layout", "text", "at"],
+    ),
+  },
+  {
+    name: "edit_sheet_text",
+    description: "List, edit, or delete text placed on a paper layout (sheet). With only layout, lists the texts and their ids. Give id and changes to edit, or id and remove: true to delete.",
+    inputSchema: obj(
+      {
+        layout: layoutRef,
+        id: { type: "string", description: "Id of the text on the sheet." },
+        text: { type: "string", minLength: 1 },
+        at: point,
+        height: { ...positive, description: "Letter height in paper mm." },
+        width: { ...positive, description: "Wrap width in paper mm." },
+        align: { type: "string", enum: ["left", "center", "right"] },
+        rotation: { type: "number", description: "Degrees CCW." },
+        layer: { type: "string", description: "Layer name or id." },
+        color: { type: "string", description: "#rrggbb" },
+        bold: { type: "boolean" },
+        remove: { type: "boolean", description: "true: delete this text from the sheet." },
+      },
+      ["layout"],
+    ),
+  },
+  {
+    name: "find_replace_text",
+    description: "Find or replace text anywhere in the drawing (text, callouts, room names, dimension text, tables, symbols, sheet text, sheet titles, title block). Omit replace to only search; provide replace to update in one undo step (locked and generated text are reported in skipped).",
+    inputSchema: obj(
+      {
+        find: { type: "string", minLength: 1, description: "Text to find. A space also matches a line break." },
+        replace: { type: "string", description: "Replacement text (empty string removes matches). Leave out to only find." },
+        matchCase: { type: "boolean" },
+        wholeWords: { type: "boolean" },
+      },
+      ["find"],
+    ),
+  },
+  {
+    name: "edit_underlay",
+    description: "Inspect, reposition, scale, fade, hide, toggle snapping, or remove the background picture/PDF underlay behind the drawing. With no arguments, returns its placement and size.",
+    inputSchema: obj(
+      {
+        at: { ...point, description: "Lower left corner of the underlay." },
+        width: { ...size, description: "Total width on the drawing." },
+        scale: obj(
+          {
+            from: point,
+            to: point,
+            length: { ...size, description: "Real length between the two points." },
+          },
+          ["from", "to", "length"],
+        ),
+        printed: { ...positive, description: "Scale the PDF page was printed at (model mm per paper mm)." },
+        fade: { type: "number", minimum: 0, maximum: 0.9, description: "0 = full, 0.5 = half faded." },
+        snap: { type: "boolean", description: "Whether the cursor snaps to PDF underlay lines." },
+        hidden: { type: "boolean" },
+        remove: { type: "boolean", description: "true: remove the underlay from the drawing." },
+      },
+      [],
+    ),
+  },
+  {
     name: "add_table",
     description:
       "Add text in columns: a spec block (labels on the left, values on the right), numbered notes, or with lines grid a table such as a sheet index or schedule. Long text wraps in its column and the rows are placed for you, so never build these from single texts. at: the top left corner. rows: each a list of cells. widths: of the columns in mm. size: letter height in mm. Change it later with edit_table.",
@@ -716,7 +947,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
 ];
 
 /** Tools that change nothing. The only ones allowed while the local model writes instructions. */
-export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files"]);
+export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions"]);
 /** For an AI outside the app. The agent the panel starts draws itself, so its bridge leaves this out. */
 export const SEND_INSTRUCTIONS = "send_instructions";
 
@@ -724,3 +955,97 @@ export const SEND_INSTRUCTIONS = "send_instructions";
 export const AGENT_LABEL = "Agent: ";
 /** Default WebSocket port of the bridge. */
 export const BRIDGE_PORT = 5190;
+
+export type ToolGroup = "core" | "part" | "building" | "panels" | "solids" | "sheet" | "files";
+
+/** Domain group for each tool, used by TEMARICAD_TOOL_GROUPS to keep local-model grammars small. */
+export const TOOL_GROUPS: Record<string, ToolGroup> = {
+  get_drawing_info: "core",
+  list_entities: "core",
+  add_shapes: "core",
+  move_rotate_scale: "core",
+  select: "core",
+  delete_entities: "core",
+  set_layer: "core",
+  undo: "core",
+  zoom_fit: "core",
+  copy_entities: "core",
+  arrange: "core",
+  set_style: "core",
+  add_dimensions: "core",
+  add_table: "core",
+  edit_table: "core",
+  add_callouts: "core",
+  measure: "core",
+  set_document: "core",
+  view_drawing: "core",
+  new_drawing: "core",
+  send_instructions: "core",
+
+  offset: "part",
+  fillet: "part",
+  chamfer: "part",
+  trim: "part",
+  extend: "part",
+  split: "part",
+  boolean: "part",
+
+  add_rooms: "building",
+  add_walls: "building",
+  set_wall_style: "building",
+  tag_rooms: "building",
+  insert_symbols: "building",
+
+  draw_panels: "panels",
+  edit_panels: "panels",
+  draw_panel_details: "panels",
+  edit_panel_details: "panels",
+  draw_panel_flats: "panels",
+  draw_panel_sections: "panels",
+  draw_panel_fixings: "panels",
+  export_panel_list: "panels",
+  export_panel_cuts: "panels",
+  edit_panel_sections: "panels",
+  edit_panel_fixings: "panels",
+
+  draw_solids: "solids",
+  edit_solids: "solids",
+  draw_wall_view: "solids",
+  edit_wall_view: "solids",
+  add_view_dimensions: "solids",
+
+  set_sheet: "sheet",
+  add_layout: "sheet",
+  edit_viewports: "sheet",
+  list_revisions: "sheet",
+  add_revision: "sheet",
+  edit_revision: "sheet",
+  draw_revision: "sheet",
+  add_sheet_text: "sheet",
+  edit_sheet_text: "sheet",
+
+  find_replace_text: "core",
+  edit_underlay: "core",
+
+  open_drawing: "files",
+  save_drawing: "files",
+  export: "files",
+  delete_file: "files",
+  list_files: "files",
+};
+
+const VALID_GROUPS = new Set<ToolGroup>(["core", "part", "building", "panels", "solids", "sheet", "files"]);
+
+/**
+ * Filter tools by comma-separated domain groups (e.g. "part,sheet").
+ * Unset or empty returns every tool unchanged; otherwise "core" and "files" are always kept.
+ */
+export function filterToolsByGroups(tools: AgentToolDef[], raw?: string): AgentToolDef[] {
+  if (!raw?.trim()) return tools;
+  const chosen = new Set<ToolGroup>(["core", "files"]);
+  for (const part of raw.split(",")) {
+    const g = part.trim().toLowerCase() as ToolGroup;
+    if (VALID_GROUPS.has(g)) chosen.add(g);
+  }
+  return tools.filter((t) => chosen.has(TOOL_GROUPS[t.name] ?? "core"));
+}

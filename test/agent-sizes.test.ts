@@ -76,6 +76,25 @@ describe("feet and inches", () => {
     const r = await run("draw_panels", { panelWidth: "120 mm", panelHeight: "96 mm", width: "360 mm", height: "192 mm", joint: "2 mm" });
     expect(r.count).toBeGreaterThan(0);
   });
+
+  test("outline size check uses span so shifted tiny outlines fail and negative coordinates get the right error", async () => {
+    await expect(
+      run("draw_panels", {
+        name: "Neg",
+        panelWidth: 1200,
+        panelHeight: 2400,
+        outline: [{ x: -6000, y: 0 }, { x: -1000, y: 0 }, { x: -1000, y: 3000 }, { x: -6000, y: 3000 }],
+      }),
+    ).rejects.toThrow(/outline\[0\]\.x" must be zero or more/);
+    await expect(
+      run("draw_panels", {
+        name: "ShiftedTiny",
+        panelWidth: 1200,
+        panelHeight: 2400,
+        outline: [{ x: 1000, y: 0 }, { x: 1360, y: 0 }, { x: 1360, y: 192 }, { x: 1000, y: 192 }],
+      }),
+    ).rejects.toThrow(/outline x 360, outline y 192/);
+  });
 });
 
 describe("what is already in the drawing", () => {

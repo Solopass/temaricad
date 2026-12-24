@@ -5,6 +5,8 @@ import { runAgentTool, type AgentHost } from "../src/agent/tools";
 import { lookOfFinish } from "../src/agent/finishColor";
 import { mainExtent, share } from "../src/agent/sheetFill";
 import { toolWords } from "../src/agent/commands";
+import { execute } from "../src/api/commands";
+import { storeSession } from "../src/state/storeSession";
 
 const host: AgentHost = { confirm: async () => true, zoomFit: () => {} };
 const run = (name: string, args: unknown = {}) => runAgentTool(name, args, host) as Promise<any>;
@@ -81,6 +83,15 @@ test("the scale can't be changed under a panel layout", async () => {
   await run("draw_panels", { ...wall, name: "front", at });
   await expect(run("set_document", { scale: 500 })).rejects.toThrow(/panel layout "front" was laid out for the scale/);
   await run("set_document", { units: "cm" });
+});
+
+test("layer.set warns when changing scale under a panel layout", async () => {
+  await run("set_document", { scale: 50 });
+  const layer = store().doc.activeLayerId;
+  await run("draw_panels", { ...wall, name: "front", at });
+  const res = execute(storeSession, "layer.set", { layer, scale: 500 });
+  expect(res.ok).toBe(true);
+  if (res.ok) expect((res.data as { warnings?: string[] }).warnings?.join("\n")).toMatch(/laid out for 1:50.*1:500/);
 });
 
 describe("rooms", () => {

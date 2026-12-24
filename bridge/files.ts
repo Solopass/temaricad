@@ -100,7 +100,7 @@ export function writeAgentFile(root: string, name: unknown, bytes: Uint8Array, e
   mkdirSync(dirname(full), { recursive: true });
   // Re-check after creating folders (a link could have appeared on the way).
   resolveInAgentDir(root, name, exts);
-  if (existsSync(full) && lstatSync(full).isSymbolicLink()) fail("Won't write through a link");
+  if (lstatSync(full, { throwIfNoEntry: false })?.isSymbolicLink()) fail("Won't write through a link");
   const tmp = `${full}.tmp-${process.pid}`;
   try {
     writeFileSync(tmp, bytes);
@@ -179,7 +179,7 @@ export function listAllAgentFiles({ dir, old }: AgentDirs) {
   const now = listAgentFiles(dir);
   if (!old) return now;
   const left = listAgentFiles(old).files;
-  const hidden = left.filter((f) => agentFileExists(dir, f.path)).map((f) => f.path);
+  const hidden = left.filter((f) => existsSync(resolveInAgentDir(dir, f.path))).map((f) => f.path);
   return {
     ...now,
     files: [...now.files, ...left.filter((f) => !hidden.includes(f.path)).map((f) => ({ ...f, folder: old }))],

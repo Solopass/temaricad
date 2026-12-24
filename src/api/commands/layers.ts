@@ -89,7 +89,12 @@ register({
     // Not frozen is stored as no flag (as layer.add and the Layers palette do), so frozen:false on a thawed layer changes nothing.
     if (changes.frozen === false) delete after.frozen;
     if (JSON.stringify(before) !== JSON.stringify(after)) s.commit({ label: "Change Layer", ops: [{ op: "layer", before, after, index: s.doc.layers.findIndex((l) => l.id === before.id) }] });
-    return { layer: layerOut(after) };
+    const warnings: string[] = [];
+    if (after.scale !== before.scale) {
+      const hasScaled = s.doc.entities.some((e) => !e.bufferOf && e.layerId === before.id && ((e.kind === "polyline" && e.panels) || (e.kind === "text" && e.table)));
+      if (hasScaled) warnings.push(`Layer "${after.name}" contains a panel layout or table laid out for 1:${+before.scale.toFixed(4)}; its text may overlap at 1:${+after.scale.toFixed(4)} until redrawn.`);
+    }
+    return { layer: layerOut(after), ...(warnings.length ? { warnings } : {}) };
   },
 });
 

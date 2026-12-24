@@ -11,7 +11,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Files | `.tcad` with crash recovery, DXF, PDF, SVG, PNG, desktop app, web version | Nov to Dec 2026 |
 | Command line | One command registry for the in-app command line, `tcad`, live mode and MCP; undo between runs | Dec 2026 |
 | Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, room checks | Dec 2026 |
-| Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, test drawings (`bun run bench`) | Dec 2026 |
+| Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, domain tool groups (`TEMARICAD_TOOL_GROUPS`), text spatial report in `view_drawing`, panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
 | DXF fidelity | Exact export, the original file kept and only changes put in, sheets, tables, pictures and fonts shown, comparison tool | Dec 2026 |
 | 3D views | Boxes, cylinders and outlines in isometric or perspective, walls cut away layer by layer, materials, callouts, real sizes, matching a view to a picture | Dec 2026 |
 | Wall panels | Layouts with numbers and tables, corners, gridlines and floors, sheets to order, Excel list, details, wall sections, fastening layouts, flat patterns, cutting files, gables, stepped and leaning walls, soffits | Dec 2026 |
@@ -43,7 +43,7 @@ Wall panels:
 Sheets, text and revisions:
 
 - Changing a layer's scale under a panel layout or a table makes its words lie over each other until it is drawn again, and
-  the list may then still lie on the notes. The local agent is not allowed to; the app and `tcad` don't warn.
+  the list may then still lie on the notes. The local agent is not allowed to; the app (`LayersPalette`) and `tcad` (`layer.set`) now warn.
 - Only words can be typed on a sheet: no lines, tables or clouds.
 - Revision clouds don't follow objects that move later, and can't be reshaped.
 - Changing the paper or the scale doesn't check again whether the full title block has room.
@@ -55,8 +55,7 @@ Files:
 - From a DXF, not shown: multilines, 3D solids and meshes, arc dimensions, PDF underlays that aren't clipped. They stay in the kept file.
 - Linked drawings (xrefs), and comparing two versions in the program.
 
-Local agent (Agent Bridge). These exist as `tcad` commands only: wall sections, fastening layouts, cutting files, Excel lists, revisions,
-words on sheets, wrapping, find and replace, the picture or PDF behind the drawing.
+Local agent (Agent Bridge). Wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and adjusting an existing underlay are now exposed as Agent Bridge tools. Uploading a brand-new base64 picture or PDF underlay remains CLI/app-only.
 
 Drafting:
 

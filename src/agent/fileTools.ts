@@ -20,6 +20,8 @@ import { execute } from "../api/commands";
 import { checkDrawing } from "../api/commands/check";
 import { storeSession } from "../state/storeSession";
 import { plotDefaults, untitled } from "./sheetFill";
+import { buildSpatialReport } from "./spatialReport";
+import { panelsId, toolWords } from "./commands";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
 
@@ -218,7 +220,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   /** Decides only; the bridge then moves the file to the .old folder. */
   async delete_file(a, host) {
     onlyKeys(a, ["path", "_full", "_stamp"], "delete_file");
-    const path = pathArg(a, ["tcad", "dxf", "svg", "png", "pdf"]);
+    const path = pathArg(a, ["tcad", "dxf", "svg", "png", "pdf", "xlsx", "zip"]);
     if (host.unattended) {
       if (!isMade(path, a))
         fail(`"${path}" is not a file you made since TemariCAD was opened (or it was changed since), so it stays. (To delete it, the user can untick "Allow save & delete" and is then asked.)`);
@@ -272,6 +274,55 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     return { exported: path, format, ...(layout ? { layout: layout.name } : {}), bytes: data.length, ...extra, ...drawingWarnings(true, [...(layout ? cutOff(layout) : []), ...split, ...(format === "pdf" ? untitled(layout) : [])]), __file: { base64: toBase64(data) }, __token: handOver("export", path, a) };
   },
 
+  async export_panel_list(a, host) {
+    onlyKeys(a, ["panels", "path", "_overwrite", "_full", "_stamp"], "export_panel_list");
+    if (typeof a.panels !== "string" || !a.panels) return fail("'panels' must be the name of a panel layout");
+    const path = pathArg(a, ["xlsx"]);
+    const id = panelsId(a.panels);
+    const res = execute(storeSession, "panels.export", { id });
+    if (!res.ok) return fail(toolWords(res.error.message));
+    const r = res.data as { format: string; sheets: string[]; bytes: number; base64: string };
+    await okToOverwrite(a, host, path);
+    return { exported: path, format: "xlsx", panels: a.panels, sheets: r.sheets, bytes: r.bytes, __file: { base64: r.base64 }, __token: handOver("export", path, a) };
+  },
+
+  async export_panel_cuts(a, host) {
+    onlyKeys(a, ["panels", "path", "side", "units", "hole", "_overwrite", "_full", "_stamp"], "export_panel_cuts");
+    if (typeof a.panels !== "string" || !a.panels) return fail("'panels' must be the name of a panel layout");
+    const path = pathArg(a, ["zip"]);
+    const id = panelsId(a.panels);
+    const { side, units, hole } = a;
+    const res = execute(storeSession, "panels.cut", {
+      id,
+      ...(side !== undefined ? { side } : {}),
+      ...(units !== undefined ? { units } : {}),
+      ...(hole !== undefined ? { hole } : {}),
+    });
+    if (!res.ok) return fail(toolWords(res.error.message));
+    const r = res.data as {
+      format: string;
+      side: string;
+      rivetHoles?: number;
+      files: { name: string; width: number; height: number }[];
+      warnings?: string[];
+      bytes: number;
+      base64: string;
+    };
+    await okToOverwrite(a, host, path);
+    return {
+      exported: path,
+      format: "zip",
+      panels: a.panels,
+      side: r.side,
+      ...(r.rivetHoles !== undefined ? { rivetHoles: r.rivetHoles } : {}),
+      files: r.files,
+      ...(r.warnings ? { warnings: r.warnings } : {}),
+      bytes: r.bytes,
+      __file: { base64: r.base64 },
+      __token: handOver("export", path, a),
+    };
+  },
+
   async view_drawing(a, host) {
     onlyKeys(a, ["maxSize", "layout"], "view_drawing");
     const max = Math.floor(numArg(a, "maxSize", { def: 1024 }));
@@ -280,14 +331,25 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (!host.renderPng) return fail("This app window can't render pictures");
     if (layout) {
       const { png } = await host.renderPng(max, layout);
-      const { doc } = store();
-      return { layout: layout.name, sheet: sheetInfo(doc, layout), viewports: layout.viewports.map((v) => viewportInfo(doc, v)), ...drawingWarnings(true, cutOff(layout)), __image: { base64: toBase64(png), mimeType: "image/png" } };
+      const { doc, index } = store();
+      const spatial = buildSpatialReport(doc, index.ctx, layout);
+      return {
+        layout: layout.name,
+        sheet: sheetInfo(doc, layout),
+        viewports: layout.viewports.map((v) => viewportInfo(doc, v)),
+        ...(spatial ? { spatial } : {}),
+        ...drawingWarnings(true, cutOff(layout)),
+        __image: { base64: toBase64(png), mimeType: "image/png" },
+      };
     }
     const r = await host.renderPng(max);
     const b = r.bbox;
+    const { doc, index } = store();
+    const spatial = buildSpatialReport(doc, index.ctx, null);
     return {
       shows: b ? { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) } : "empty drawing (the sheet)",
-      entities: store().doc.entities.length,
+      entities: doc.entities.length,
+      ...(spatial ? { spatial } : {}),
       ...allWarnings(),
       __image: { base64: toBase64(r.png), mimeType: "image/png" },
     };

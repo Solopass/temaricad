@@ -63,3 +63,12 @@ test("new files go to the present folder, which wins when both have the name", a
   expect(list.files.map((f: any) => f.path)).toEqual(["new.tcad"]);
   expect(list.note).toContain("new.tcad");
 });
+
+test("a folder in the present folder hides an older file of the same name instead of crashing", async () => {
+  mkdirSync(join(dirs.dir, "shadow.tcad"));
+  writeFileSync(join(dirs.old, "shadow.tcad"), "older");
+  writeFileSync(join(dirs.old, "keep.tcad"), "kept");
+  const list = await go("list_files");
+  expect(list.files.map((f: any) => f.path)).toEqual(["keep.tcad"]);
+  expect(list.note).toContain("shadow.tcad");
+});

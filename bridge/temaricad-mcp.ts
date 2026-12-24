@@ -3,11 +3,12 @@
 // Then in TemariCAD turn on Window > Agent Bridge.
 // Env: TEMARICAD_BRIDGE_PORT (default 5190), TEMARICAD_BRIDGE_ORIGINS (comma list, replaces the defaults),
 // TEMARICAD_RUN (set by the desktop app for the agent it starts),
-// TEMARICAD_AGENT_DIR (where file tools read and write; default TemariCAD in the Documents folder).
+// TEMARICAD_AGENT_DIR (where file tools read and write; default TemariCAD in the Documents folder),
+// TEMARICAD_TOOL_GROUPS (optional comma list: part, building, panels, solids, sheet; core and files always stay on).
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { AGENT_TOOLS, BRIDGE_PORT, READ_ONLY_TOOLS, SEND_INSTRUCTIONS } from "../src/agent/toolDefs";
+import { AGENT_TOOLS, BRIDGE_PORT, READ_ONLY_TOOLS, SEND_INSTRUCTIONS, filterToolsByGroups } from "../src/agent/toolDefs";
 import { DEFAULT_ORIGINS, ToolCallError, startHub } from "./hub";
 import { agentDirs } from "./files";
 import { routeCall } from "./route";
@@ -35,7 +36,7 @@ const server = new Server(
 );
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: AGENT_TOOLS.filter((t) => !process.env.TEMARICAD_RUN || t.name !== SEND_INSTRUCTIONS).map((t) => ({
+  tools: filterToolsByGroups(AGENT_TOOLS, process.env.TEMARICAD_TOOL_GROUPS).filter((t) => !process.env.TEMARICAD_RUN || t.name !== SEND_INSTRUCTIONS).map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: t.inputSchema as { type: "object"; [k: string]: unknown },
