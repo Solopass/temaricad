@@ -110,6 +110,8 @@ There are two ways for an AI to draw:
 
 **Test drawings:** `bun run bench` gives that agent program the same six requests every time, checks each drawing (sizes, holes, rooms, sheet) and compares with the last run, so you can see whether a new model, prompt or tool made it better or worse. It draws in memory, not in the open window. Results, with a picture of each drawing, go to `bench/results`. Options are at the top of `bench/run.ts`; the requests and their checks are in `bench/requests.ts`.
 
+**Bug sweep:** `bun run sweep` calls the Agent Bridge tools about 2,000 times with good and odd arguments, without a model, and prints only what looks wrong: crashes, refused calls that still change the drawing, undo or reopening that gives another drawing, internal words in messages. It takes a few minutes and needs about 2 GB of free memory or more. `bun run sweep new` or `bun run sweep add_table` runs a part. It is not part of `bun test`; a finding is a lead to check, not a proven bug. Cases are in `bench/sweep/`.
+
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how it is built, the data model and decisions
