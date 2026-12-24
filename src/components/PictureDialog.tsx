@@ -1,16 +1,19 @@
-// View ▸ Picture Behind Drawing. Choose a picture to trace over, set its true size from one known
+// View ▸ Picture or PDF Behind Drawing. Choose a picture or a PDF page to trace over, set its true size from one known
 // length, and turn the selected 3D view until its box lies on the box in the picture.
 // Nothing changes on the drawing until OK, which is one undo step.
-import { type PointerEvent as ReactPointerEvent, useDeferredValue, useMemo, useRef, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { viewportRef } from "../canvas/controller";
 import { cameraFor } from "../kernel/camera3d";
 import { type CornerAt, type ViewMatch, boxCorners, matchView } from "../kernel/matchView";
 import { pictureOf, viewSpace } from "../kernel/solidItems";
 import { type OrbitView, PERSPECTIVE_VIEWS } from "../kernel/solidViews";
-import { MAX_FADE, type Underlay, scaleUnderlay } from "../kernel/underlay";
+import { MAX_FADE, type Underlay, printedAt, scaleUnderlay } from "../kernel/underlay";
 import type { Vec2 } from "../kernel/vec";
+import { isPdf } from "../io/pdfPage";
 import type { Op } from "../state/ops";
+import { type OpenPdf, openPdf } from "../state/pdfFile";
 import { readPicture } from "../state/picture";
+import { PRINT_SCALES, printScaleLabel } from "../state/scales";
 import { type FoundView, redrawPatch } from "../state/solidViews";
 import { newId, useDocumentStore } from "../state/useDocumentStore";
 import { LengthField } from "./LengthField";
@@ -69,25 +72,83 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
     });
   }, [match, space, corners]);
 
-  const choose = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const p = await readPicture(file);
-      const wide = viewportRef.current?.currentView();
-      const mm = u ? u.w * u.size : 280 * (doc.layers.find((l) => l.id === doc.activeLayerId)?.scale || 1);
-      const size = mm / p.w;
-      setU({ at: u?.at ?? { x: (wide?.cx ?? 0) - mm / 2, y: (wide?.cy ?? 0) - (p.h * size) / 2 }, size, w: p.w, h: p.h, fade: u?.fade ?? 0.5 });
-      setImage(p.image);
-      setCam(fit(p));
-      setEnds([]);
-      setMatch(null);
-      setPins({});
-      setMode("look");
-      setProblem("");
-    } catch (e) {
-      setProblem((e as Error).message);
-    }
+  /** The PDF that is open, the page that shows, and the scales written on it. */
+  const [pdf, setPdf] = useState<{ file: OpenPdf; page: number; scales: number[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const open = useRef<OpenPdf | null>(null);
+  const gone = useRef(false);
+  /** What shows now, for work that takes a moment. */
+  const now = useRef(u);
+  now.current = u;
+  /** The scale of the PDF was chosen or measured by hand, so other pages keep it. */
+  const sized = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      open.current?.close();
+      open.current = null;
+    };
+  }, []);
+
+  const putIn = (p: { image: string; w: number; h: number; paper?: number }, printed?: number) => {
+    const u = now.current;
+    const drawn = doc.layers.find((l) => l.id === doc.activeLayerId)?.scale || 1;
+    const wide = viewportRef.current?.currentView();
+    // A page of a PDF has a size on paper, so its scale gives its true size. Turning pages keeps the scale and the place.
+    const size = p.paper ? p.paper * (printed ?? (u && printedAt(u)) ?? drawn) : (u ? u.w * u.size : 280 * drawn) / p.w;
+    const mm = p.w * size;
+    // Until a place or size has been settled, it lies in the middle of the view.
+    const kept = doc.underlay || sized.current ? u?.at : undefined;
+    setU({ at: kept ?? { x: (wide?.cx ?? 0) - mm / 2, y: (wide?.cy ?? 0) - (p.h * size) / 2 }, size, w: p.w, h: p.h, ...(p.paper ? { paper: p.paper } : {}), fade: u?.fade ?? 0.5 });
+    setImage(p.image);
+    setCam(fit(p));
+    setEnds([]);
+    setMatch(null);
+    setPins({});
+    setMode("look");
+    setProblem("");
   };
+  const work = async (job: () => Promise<void>) => {
+    setBusy(true);
+    setProblem("");
+    try {
+      await job();
+    } catch (e) {
+      if (!gone.current) setProblem((e as Error).message);
+    }
+    if (!gone.current) setBusy(false);
+  };
+  const showPage = async (file: OpenPdf, page: number, first: boolean) => {
+    const p = await file.read(page);
+    if (gone.current) return;
+    // The scale the page names is used, until another one was chosen or measured.
+    if (first) sized.current = false;
+    putIn(p, !sized.current && p.scales.length === 1 ? p.scales[0] : undefined);
+    setPdf({ file, page, scales: p.scales });
+  };
+  const choose = (file: File | undefined) =>
+    file &&
+    work(async () => {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const next = isPdf(bytes) ? await openPdf(bytes) : null;
+      if (gone.current) return next?.close();
+      try {
+        if (next) await showPage(next, 1, true);
+        else {
+          const p = await readPicture(file);
+          if (gone.current) return;
+          putIn(p);
+          setPdf(null);
+        }
+      } catch (e) {
+        next?.close();
+        throw e;
+      }
+      if (gone.current) return next?.close();
+      open.current?.close();
+      open.current = next;
+    });
 
   const startMatch = () => {
     setMode("match");
@@ -146,10 +207,22 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
   const setScale = () => {
     if (!u || ends.length < 2 || !(length > 0)) return;
     setU(scaleUnderlay(u, ends[0], ends[1], length));
+    sized.current = true;
     setEnds([]);
     setMatch(null);
     setPins({});
     setMode("look");
+  };
+
+  /** A PDF page printed at this scale. Its middle stays where it is. */
+  const setScaleOf = (k: number) => {
+    if (!u?.paper) return;
+    sized.current = true;
+    const size = u.paper * k;
+    const d = (u.size - size) / 2;
+    setU({ ...u, size, at: { x: u.at.x + u.w * d, y: u.at.y + u.h * d } });
+    setMatch(null);
+    setPins({});
   };
 
   // The lines of the view itself over the picture, a moment behind the hand.
@@ -188,12 +261,14 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
   };
 
   const hint = !u
-    ? "Choose a photo, a scan or a sheet someone sent you."
+    ? "Choose a photo, a scan, or a PDF of a plan someone sent you."
     : mode === "scale"
       ? "Click two points whose real distance you know, then type the distance. The wheel zooms, dragging moves the picture."
       : mode === "match"
         ? `Drag the corners of the blue box onto the same corners in the picture. ${down < 5 ? `Put down at least 5 (now ${down}); the shaded side is the front. Pick another piece when its corners are easier to see.` : `They are off by ${match!.off < 0.05 ? "nothing" : `${(match!.off / u.size).toFixed(1)} pixels`} on average.`}`
-        : "It lies behind the drawing on screen, is saved with it, and is never plotted. The wheel zooms, dragging moves it here.";
+        : u.paper
+          ? `${!pdf ? "" : !pdf.scales.length ? "Choose the scale the page was printed at. " : pdf.scales.length === 1 ? `The page says ${printScaleLabel(pdf.scales[0])}. ` : `The page names several scales: ${pdf.scales.map(printScaleLabel).join(", ")}. Choose the one of the plan. `}PDFs are often shrunk to fit other paper, so check it: Set True Size… with one dimension you know. It is saved with the drawing and never plotted.`
+          : "It lies behind the drawing on screen, is saved with it, and is never plotted. The wheel zooms, dragging moves it here.";
   const line = (a: Vec2, b: Vec2, key: string | number, color: string, width = 1.5) => {
     const [p, q] = [toScreen(a), toScreen(b)];
     return <line key={key} x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke={color} strokeWidth={width} />;
@@ -204,14 +279,31 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
       <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Picture behind the drawing" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex flex-col gap-2 p-4 text-[12px]" style={{ width: W + 34 }}>
           <div className="flex items-center justify-between gap-2">
-            <b>Picture Behind Drawing</b>
+            <b>Picture or PDF Behind Drawing</b>
             <span className="flex gap-2">
+              {pdf && pdf.file.pages > 1 && (
+                <span className="flex items-center gap-1">
+                  <button className="mac-btn" aria-label="Page before" disabled={busy || pdf.page <= 1} onClick={() => void work(() => showPage(pdf.file, pdf.page - 1, false))}>
+                    ◀
+                  </button>
+                  <select className="mac-field" aria-label="Page" disabled={busy} value={pdf.page} onChange={(e) => { const n = Number(e.target.value); void work(() => showPage(pdf.file, n, false)); }}>
+                    {Array.from({ length: pdf.file.pages }, (_, i) => (
+                      <option key={i} value={i + 1}>
+                        Page {i + 1} of {pdf.file.pages}
+                      </option>
+                    ))}
+                  </select>
+                  <button className="mac-btn" aria-label="Page after" disabled={busy || pdf.page >= pdf.file.pages} onClick={() => void work(() => showPage(pdf.file, pdf.page + 1, false))}>
+                    ▶
+                  </button>
+                </span>
+              )}
               <label className="mac-btn cursor-pointer">
-                {u ? "Other Picture…" : "Choose Picture…"}
-                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" aria-label="Picture file" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
+                {busy ? "Reading…" : u ? "Other File…" : "Choose File…"}
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,application/pdf,.pdf" aria-label="Picture file" disabled={busy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
               </label>
               {u && (
-                <button className="mac-btn" onClick={() => { setU(undefined); setImage(undefined); setMode("look"); setMatch(null); setPins({}); }}>
+                <button className="mac-btn" disabled={busy} onClick={() => { setU(undefined); setImage(undefined); setPdf(null); setMode("look"); setMatch(null); setPins({}); }}>
                   Take Away
                 </button>
               )}
@@ -269,6 +361,17 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
                   Set True Size…
                 </button>
               )}
+              {u.paper && mode === "look" && (
+                <label className="flex items-center gap-1">
+                  Printed at
+                  <select className="mac-field" aria-label="Printed at" value={printScaleLabel(printedAt(u)!)} onChange={(e) => { const k = PRINT_SCALES.find(([label]) => label === e.target.value)?.[1]; if (k) setScaleOf(k); }}>
+                    {!PRINT_SCALES.some(([label]) => label === printScaleLabel(printedAt(u)!)) && <option>{printScaleLabel(printedAt(u)!)}</option>}
+                    {PRINT_SCALES.map(([label]) => (
+                      <option key={label}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {view && mode !== "match" && (
                 <button className="mac-btn" onClick={startMatch}>
                   Match 3D View…
@@ -297,7 +400,7 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
             <button className="mac-btn" onClick={onClose}>
               Cancel
             </button>
-            <button className="mac-btn" style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={ok}>
+            <button className="mac-btn" disabled={busy} style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={ok}>
               OK
             </button>
           </div>

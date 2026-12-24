@@ -271,7 +271,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         ...(ds.doc.views ?? []).map((v) => ({ label: `Delete View: ${v.name}`, run: () => ds.deleteView(v.id) })),
         "-",
         { label: "Show Grid", shortcut: sc("view.grid"), checked: settings.gridVisible, run: () => setSetting("gridVisible", !settings.gridVisible) },
-        { label: "Picture Behind Drawing…", run: openPicture },
+        { label: "Picture or PDF Behind Drawing…", run: openPicture },
         { label: "Show Line Weights", shortcut: sc("view.weights"), checked: settings.showWeights, run: () => setSetting("showWeights", !settings.showWeights) },
       ],
     },
