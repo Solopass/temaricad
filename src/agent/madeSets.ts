@@ -11,6 +11,7 @@ function carried(e: Entity): { tool: string; tell: (doc?: CadDocument) => Told }
   if (e.kind === "text" && e.table) {
     // The list of a panel layout follows the layout and goes by its name.
     if (e.table.panels) return null;
+    if (e.table.openings) { const { openings, rows } = e.table; return { tool: "schedule_openings", tell: () => ({ what: openings === "window" ? "window schedule" : "door schedule", rows: rows.length - 1 }) }; }
     const { rows } = e.table;
     return { tool: "edit_table", tell: () => ({ what: "table", rows: rows.length, firstRow: rows[0]?.join(" | ").slice(0, 80) }) };
   }

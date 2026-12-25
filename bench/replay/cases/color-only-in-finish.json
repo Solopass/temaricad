@@ -1,0 +1,4 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"architectural"}},
+  {"tool":"draw_panels","args":{"panelWidth":1219.2,"panelHeight":2438.4,"width":9144,"height":6705.6,"system":"phenolic","finish":"Wood-look phenolic","title":"Wall Elevation - Wood-look Phenolic","openings":[{"x":2032,"y":1066.8,"width":1524,"height":1219.2,"name":"W1","kind":"window"},{"x":5588,"y":1066.8,"width":1524,"height":1219.2,"name":"W2","kind":"window"},{"x":2032,"y":4419.6,"width":1524,"height":1219.2,"name":"W3","kind":"window"},{"x":5588,"y":4419.6,"width":1524,"height":1219.2,"name":"W4","kind":"window"}],"levels":[{"name":"Level 1","y":0},{"name":"Level 2","y":3352.8}],"name":"wall"}}
+]

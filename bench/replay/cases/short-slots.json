@@ -1,0 +1,7 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"mm"}},
+  {"tool":"set_layer","args":{"name":"CUT","work":"through"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":0,"y":0},"to":{"x":400,"y":120},"name":"plate_outline","layer":"CUT"},{"kind":"circle","center":{"x":200,"y":60},"r":15,"name":"center_hole","layer":"CUT"},{"kind":"rect","center":{"x":100,"y":60},"width":50,"height":10,"cornerRadius":5,"dash":"solid"},{"kind":"rect","center":{"x":300,"y":60},"width":50,"height":10,"cornerRadius":5,"dash":"solid"}]}},
+  {"tool":"check_cutting","args":{"units":"mm"}},
+  {"tool":"export_cutting","args":{"path":"aluminum_plate.dxf","units":"mm"}}
+]

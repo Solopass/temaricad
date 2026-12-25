@@ -1,0 +1,4 @@
+[
+  {"tool":"draw_panels","args":{"panelWidth":1219.2,"panelHeight":1828.8,"width":7315.2,"height":3657.6,"name":"shop-wall","title":"Metal Panel Wall Elevation"}},
+  {"tool":"edit_panels","args":{"name":"shop-wall","panelWidth":1219.2,"panelHeight":1828.8,"joint":0}}
+]

@@ -1,0 +1,4 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"draw_panels","args":{"panelWidth":1219.2,"panelHeight":2133.6,"width":12192,"height":4267.2,"openings":[{"x":5486.4,"y":0,"width":1828.8,"height":2438.4,"name":"Door"},{"x":1828.8,"y":914.4,"width":2438.4,"height":1524,"name":"Left Window"},{"x":7924.8,"y":914.4,"width":2438.4,"height":1524,"name":"Right Window"}],"numbers":"each","prefix":"P","title":"Shop Front Elevation","at":{"x":0,"y":0}}}
+]

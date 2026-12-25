@@ -157,7 +157,7 @@ export function explodeChild(
       const ratio = oldLen > 1e-9 && newLen > 1e-9 ? newLen / oldLen : 0;
       const openings =
         child.openings?.length && ratio > 0
-          ? child.openings.map((o) => ({ ...o, at: o.at * ratio, width: o.width * ratio, ...(mirror ? { swingFlip: !o.swingFlip } : {}) }))
+          ? child.openings.map((o) => ({ ...o, at: o.at * ratio, width: o.width * ratio, ...(o.height ? { height: o.height * ratio } : {}), ...(o.sill ? { sill: o.sill * ratio } : {}), ...(mirror ? { swingFlip: !o.swingFlip } : {}) }))
           : undefined;
       const { openings: _drop, ...wallRest } = child;
       return [

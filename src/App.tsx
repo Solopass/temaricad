@@ -23,6 +23,7 @@ import { CutDialog } from "./components/CutDialog";
 import { HolesDialog } from "./components/HolesDialog";
 import { PdfPanelsDialog } from "./components/PdfPanelsDialog";
 import { RevisionsDialog } from "./components/RevisionsDialog";
+import { ScheduleDialog } from "./components/ScheduleDialog";
 import { TableDialog } from "./components/TableDialog";
 import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
 import { PanelsDialog } from "./components/PanelsDialog";
@@ -89,6 +90,7 @@ export default function App() {
   /** Counts up when the window is asked for again, so that the cursor goes back into it. */
   const [find, setFind] = useState(0);
   const [revisions, setRevisions] = useState(false);
+  const [schedule, setSchedule] = useState(false);
   const [cutting, setCutting] = useState(false);
   const [holes, setHoles] = useState(false);
   const [pdfPanels, setPdfPanels] = useState(false);
@@ -139,6 +141,7 @@ export default function App() {
       if (id === "edit.find") setFind((n) => n + 1);
       if (id === "agent.settings") setAgentSettings(true);
       if (id === "revisions.open") setRevisions(true);
+      if (id === "schedule.open") setSchedule(true);
       // All stand at the right side, so one makes room for the other.
       if (id === "cut.open" || id === "holes.open" || id === "pdfPanels.open") {
         setPdfPanels(id === "pdfPanels.open");
@@ -178,6 +181,8 @@ export default function App() {
         const { doc, selection } = useDocumentStore.getState();
         const t = selectedTable(doc, selection);
         if (typeof t === "string") postNotice(t);
+        // Its rows come from the plan, so it opens where they are made.
+        else if (t?.spec.openings) setSchedule(true);
         else setTable({ table: t });
       }
       const palettes: Record<string, PaletteId> = {
@@ -222,6 +227,7 @@ export default function App() {
       {details && <PanelDetailsDialog found={details.found} layout={details.layout} onClose={() => setDetails(null)} />}
       {panels && <PanelsDialog found={panels.found} onClose={() => setPanels(null)} />}
       {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
+      {schedule && <ScheduleDialog onClose={() => setSchedule(false)} />}
       {cutting && <CutDialog onClose={() => setCutting(false)} />}
       {holes && <HolesDialog onClose={() => setHoles(false)} />}
       {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}

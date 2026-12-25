@@ -1,0 +1,10 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"inches"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":0,"y":0},"to":{"x":"20 in","y":"6 in"},"name":"board_outline","color":"#000000"}]}},
+  {"tool":"set_layer","args":{"name":"groove","work":"pocket","depth":0.25},"refused":true},
+  {"tool":"set_layer","args":{"name":"groove","work":"pocket","depth":"1/4 in"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":1,"y":0.5},"to":{"x":19,"y":0.75},"name":"groove_cut","color":"#ff0000"}],"layer":"groove"}},
+  {"tool":"set_layer","args":{"name":"holes","work":"drill"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"circle","center":{"x":2,"y":5},"r":0.09375,"name":"hole_left","color":"#0000ff"},{"kind":"circle","center":{"x":18,"y":5},"r":0.09375,"name":"hole_right","color":"#0000ff"}],"layer":"holes"}},
+  {"tool":"export_cutting","args":{"path":"drawer_side.dxf","units":"in"}}
+]

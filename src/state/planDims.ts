@@ -2,6 +2,7 @@
 // beside the building, with numbers that don't run into each other. Run again, it replaces its own dimensions.
 import { type DimStyle, dimGeometry, dimStyleOf, textBox, textWidth } from "../kernel/dimensions";
 import { handleAt } from "../kernel/handles";
+import { isOpeningNumber } from "../kernel/openingTags";
 import { type Building, type OpeningPoints, type PlanSide, type PlanString, PLAN_SIDES, planStrings } from "../kernel/planDims";
 import { isImperial } from "../kernel/panels";
 import { type PrimContext, entityBBox, unionBox } from "../kernel/prims";
@@ -84,7 +85,7 @@ export function planDims(drawing: CadDocument, ctx: PrimContext | undefined, wal
     const outline = outlines[i];
     const own = new Set(b.walls.map((w) => w.id));
     const others = doc.entities.flatMap((e) => {
-      if (own.has(e.id) || old.has(e.id) || e.kind === "guide" || e.bufferOf || !shown.has(e.layerId)) return [];
+      if (own.has(e.id) || old.has(e.id) || e.kind === "guide" || isOpeningNumber(e) || e.bufferOf || !shown.has(e.layerId)) return [];
       const box = entityBBox(e, ctx);
       return box && Number.isFinite(box.minX) ? [{ e, box }] : [];
     });

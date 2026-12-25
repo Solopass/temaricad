@@ -1,0 +1,5 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"architectural"}},
+  {"tool":"add_rooms","args":{"rooms":[{"name":"Living Room","x":0,"y":0,"width":"16 ft","height":"20 ft"},{"name":"Bedroom","x":"16 ft + 6 in","y":"8 ft + 6 in","width":"12 ft","height":"11 ft 8 in"},{"name":"Bath","x":"16 ft + 6 in","y":0,"width":"12 ft","height":"8 ft"}],"thickness":"6 in","style":"stud"}},
+  {"tool":"add_walls","args":{"walls":[{"a":{"x":"16 ft + 6 in","y":"8 ft + 6 in"},"b":{"x":"16 ft + 6 in","y":"20 ft + 6 in"},"thickness":"4 in"},{"a":{"x":"16 ft + 6 in + 12 ft","y":"8 ft + 6 in"},"b":{"x":"16 ft + 6 in + 12 ft","y":"20 ft + 6 in"},"thickness":"4 in"},{"a":{"x":"16 ft + 6 in","y":"20 ft + 6 in"},"b":{"x":"16 ft + 6 in + 12 ft","y":"20 ft + 6 in"},"thickness":"4 in"},{"a":{"x":"16 ft + 6 in + 4 in","y":"8 ft + 6 in"},"b":{"x":"16 ft + 6 in + 12 ft","y":"8 ft + 6 in"},"thickness":"4 in"}]}}
+]

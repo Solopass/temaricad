@@ -1,0 +1,6 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"architectural"}},
+  {"tool":"draw_panels","args":{"panelWidth":36,"panelHeight":120,"width":9752.94,"height":3657.6,"openings":[{"x":1219.2,"y":0,"width":3048,"height":3048,"name":"Garage Door","kind":"door"},{"x":4876.8,"y":914.4,"width":1828.8,"height":1219.2,"name":"Window","kind":"window"}],"prefix":"GW-","title":"Metal Panel Wall - South Elevation","at":{"x":1000,"y":6000},"name":"panel_layout"},"refused":true},
+  {"tool":"draw_panels","args":{"panelWidth":914.4,"panelHeight":3657.6,"width":9752.94,"height":3657.6,"openings":[{"x":1219.2,"y":0,"width":3048,"height":3048,"name":"Garage Door","kind":"door"},{"x":4876.8,"y":914.4,"width":1828.8,"height":1219.2,"name":"Window","kind":"window"}],"prefix":"GW-","title":"Metal Panel Wall - South Elevation","at":{"x":1000,"y":6000},"name":"panel_layout"}},
+  {"tool":"draw_panels","args":{"panelWidth":1200,"panelHeight":3600,"width":9752.94,"height":3657.6,"openings":[{"x":1219.2,"y":0,"width":3048,"height":3048,"name":"Garage Door","kind":"door"},{"x":4876.8,"y":914.4,"width":1828.8,"height":1219.2,"name":"Window","kind":"window"}],"prefix":"GW-","title":"Metal Panel Wall - South Elevation","at":{"x":1000,"y":6000},"name":"panel_layout"}}
+]
