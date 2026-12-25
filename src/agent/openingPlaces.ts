@@ -95,6 +95,9 @@ export function besideMiddle(raw: unknown, width: number, units: UnitSystem): st
     const right = width - Math.max(...row.map((o) => o.x + o.width));
     const off = (left - right) / 2;
     if (Math.abs(off) < 10 || Math.abs(off) > row[0].width / 2 + 1) return [];
+    // With the other openings all to one side, such as a door at the left end, nothing says that this one belongs in the middle.
+    const rest = (raw as Opening[]).filter((o) => !row.includes(o));
+    if (rest.length && Math.abs(Math.min(...rest.map((o) => o.x)) + Math.max(...rest.map((o) => o.x + o.width)) - width) / 2 > row[0].width / 2 + 1) return [];
     const names = row.map((o) => o.name || "an opening").join(" and ");
     const size = (v: number) => formatLength(v, units);
     return [`${names}: ${size(left)} to the left end of the wall and ${size(right)} to the right end, so ${size(Math.abs(off))} beside the middle. If ${row.length > 1 ? "they should be spread evenly, give x \"evenly\" for each" : "it should be in the middle, give x \"middle\""}.`];

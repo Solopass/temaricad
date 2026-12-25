@@ -339,9 +339,11 @@ export function roomWarnings(doors = true): string[] {
   // While rooms still wait for their door, rooms that aren't joined yet are nothing to report.
   const placing = problems.some((p) => p.problem === "no_door");
   return problems.flatMap((p) => {
-    const names = p.names.map((n) => `"${n}"`).join(" and ");
+    const all = [...new Set(p.names)];
+    const names = all.map((n) => `"${n}"`).join(" and ");
+    if (p.problem === "shared_space" && all.length === 1) return [`${names} is labelled ${p.ids.length} times in one space. Delete ${p.ids.slice(1).join(", ")}.`];
     if (p.problem === "shared_space")
-      return [`${names} are in one space: there is no wall between them. Add the missing wall with add_walls. If it is meant to be one open space, keep one label: rename ${p.ids[0]} with tag_rooms, e.g. "${p.names.join(" / ")}", and delete ${p.ids.slice(1).join(", ")}.`];
+      return [`${names} are in one space: there is no wall between them. Add the missing wall with add_walls. If it is meant to be one open space, keep one label: rename ${p.ids[0]} with tag_rooms, e.g. "${all.join(" / ")}", and delete ${p.ids.slice(1).join(", ")}.`];
     if (p.problem === "small_step") {
       const { by, axis, at, out } = p.step!;
       const short = p.names[1 - out];
@@ -365,7 +367,7 @@ export function roomWarnings(doors = true): string[] {
     const how = s
       ? `For a door to "${s.to}": ${add}`
       : "Put one in a wall of the room with insert_symbols, with the wallId of that wall.";
-    return [`${names} ${p.names.length > 1 ? "have" : "has"} no door yet. ${how}`];
+    return [`${names} ${all.length > 1 ? "have" : "has"} no door yet. ${how}`];
   });
 }
 

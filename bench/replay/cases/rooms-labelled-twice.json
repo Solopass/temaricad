@@ -1,0 +1,5 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"add_rooms","args":{"rooms":[{"name":"Living Room","x":0,"y":0,"width":4267,"height":5182},{"name":"Kitchen","x":4367,"y":0,"width":3962,"height":3048},{"name":"Bathroom","x":4367,"y":3148,"width":3962,"height":2034},{"name":"Bedroom 1","x":0,"y":5282,"width":4267,"height":2640},{"name":"Bedroom 2","x":4367,"y":5282,"width":3962,"height":2640}],"style":"stud","thickness":115}},
+  {"tool":"tag_rooms","args":{"rooms":[{"name":"Living Room","at":{"x":2133,"y":2591}},{"name":"Kitchen","at":{"x":6348,"y":1524}},{"name":"Bathroom","at":{"x":6348,"y":4115}},{"name":"Bedroom 1","at":{"x":2133,"y":6602}},{"name":"Bedroom 2","at":{"x":6348,"y":6602}}]}}
+]

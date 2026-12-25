@@ -1,0 +1,4 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"draw_panels","args":{"panelWidth":1200,"panelHeight":2100,"width":12000,"height":4200,"openings":[{"x":1500,"y":0,"width":1000,"height":2100,"name":"Door","kind":"door"},{"x":6000,"y":900,"width":3000,"height":1500,"name":"Window","kind":"window"}],"name":"North wall panels","title":"North Wall - Aluminum Composite Panels","system":"composite"}}
+]

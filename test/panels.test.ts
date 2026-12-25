@@ -516,3 +516,17 @@ test("a wall of nothing but thin strips doesn't fill up with lines", () => {
   expect(outsideNumbers(s).length).toBeLessThan(10);
   expect((execute(s, "panels.info", { id: "p" }) as any).ok).toBe(true);
 });
+
+test("a window right against a door, and a largest size no sheet gives, are pointed out", () => {
+  const told = (o: Record<string, any>) => layoutPanels(wall({ system: "composite", sheet: [62, 196], around: "joints", ...o }), "architectural").warnings.join("\n");
+  const door = { x: 80, y: 0, width: 36, height: 84, name: "D1" };
+  const window = { y: 30, width: 40, height: 50, name: "W1" };
+  const against = "D1 and W1 stand right against each other, with no panel between them";
+  expect(told({ openings: [door, { ...window, x: 116 }] })).toContain(against);
+  expect(told({ openings: [door, { ...window, x: 40 }] })).toContain(against);
+  expect(told({ openings: [door, { ...window, x: 140 }] })).not.toContain("against each other");
+  // Over the door, or next to another window, is usual.
+  expect(told({ openings: [door, { ...window, x: 80, y: 84, height: 10 }, { ...window, x: 120, y: 84, height: 10, name: "W2" }] })).not.toContain("against each other");
+  expect(told({ height: 240, panelHeight: 240, up: "even", across: "even", openings: [{ x: 0, y: 60, width: 200, height: 60 }] })).toContain("too large to make from a sheet of 62\" x 196\"");
+  expect(told({})).not.toContain("too large");
+});
