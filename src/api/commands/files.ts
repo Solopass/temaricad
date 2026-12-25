@@ -305,11 +305,40 @@ const tooSmall = (v: PaperViewport, b: BBox | undefined) => {
 };
 const naming = (a: Record<string, unknown>) => Object.fromEntries((["title", "number"] as const).flatMap((k) => (typeof a[k] === "string" && (a[k] as string).trim() ? [[k, (a[k] as string).trim()]] : [])));
 
+const ONLY = { type: "array", minItems: 1, items: { type: "string" }, description: "Layer ids or names: this window shows these and hides all others, so that one drawing serves several sheets. Layers made later show again until you say it again." };
+
+/** The window with every other layer hidden in it. Colours a layer has there stay. */
+function withOnly(s: SessionLike, vp: PaperViewport, only: unknown): PaperViewport {
+  if (only === undefined) return vp;
+  const keep = new Set((only as unknown[]).map((ref) => {
+    const layer = s.doc.layers.find((x) => x.id === ref) ?? s.doc.layers.find((x) => x.name === ref);
+    if (!layer) throw new CommandError("not_found", `No layer "${String(ref)}".`, { layer: ref });
+    return layer.id;
+  }));
+  const { layerOverrides, ...out } = vp;
+  const next = Object.fromEntries(
+    s.doc.layers.flatMap(({ id }) => {
+      const color = layerOverrides?.[id]?.color;
+      return color || !keep.has(id) ? [[id, { ...(keep.has(id) ? {} : { frozen: true }), ...(color ? { color } : {}) }]] : [];
+    }),
+  );
+  return { ...out, ...(Object.keys(next).length ? { layerOverrides: next } : {}) };
+}
+
+/** The window that is meant: the only one of the sheet when none is named. */
+function viewportRef(l: Layout, id: unknown): PaperViewport {
+  if (id === undefined && l.viewports.length === 1) return l.viewports[0];
+  if (id === undefined) throw new CommandError("bad_args", `Layout "${l.name}" has ${l.viewports.length} viewports. Give "viewport": ${l.viewports.map((v) => v.id).join(", ")}.`, { argument: "viewport" });
+  const vp = l.viewports.find((v) => v.id === id);
+  if (!vp) throw new CommandError("not_found", `No viewport "${String(id)}" in layout "${l.name}".`, { viewport: id });
+  return vp;
+}
+
 register({
   name: "layout.add",
   summary: "Add a paper-space layout with one viewport on the drawing, leaving room for the title block. `scale` is model mm per paper mm (default: the active layer's); `center` is the model point at the middle of the viewport (default: the middle of the drawing), or `show` names what it should show. Plot it with export.svg / export.pdf / render using `layout`.",
   mutates: true,
-  args: { type: "object", properties: { name: { type: "string" }, ...NAMING, show: SHOW, scale: { type: "number", exclusiveMinimum: 0 }, center: { description: "[x, y], \"x,y\" or {x, y}; mm or unit text." } }, additionalProperties: false },
+  args: { type: "object", properties: { name: { type: "string" }, ...NAMING, show: SHOW, scale: { type: "number", exclusiveMinimum: 0 }, center: { description: "[x, y], \"x,y\" or {x, y}; mm or unit text." }, only: ONLY }, additionalProperties: false },
   run(s, a) {
     if (a.scale !== undefined && !(typeof a.scale === "number" && Number.isFinite(a.scale) && a.scale > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
     const prev = s.doc.layouts ?? [];
@@ -325,7 +354,7 @@ register({
     const ext = show?.box ?? plotExtent(s);
     const c = a.center !== undefined ? pointArg(a.center, s.doc.units, "center") : ext ? { x: (ext.minX + ext.maxX) / 2, y: (ext.minY + ext.maxY) / 2 } : { x: 0, y: 0 };
     const paper = paperMm(normalizeSheet(s.doc.sheet));
-    const vp: PaperViewport = { id: newId("vp"), ...sheetRoom(s.doc, paper), cx: c.x, cy: c.y, scale: a.scale === undefined ? (show?.scale ?? activeScale(s.doc)) : (a.scale as number) };
+    const vp = withOnly(s, { id: newId("vp"), ...sheetRoom(s.doc, paper), cx: c.x, cy: c.y, scale: a.scale === undefined ? (show?.scale ?? activeScale(s.doc)) : (a.scale as number) }, a.only);
     const layout = { id: newId("layout"), name, ...naming(a), viewports: [vp] };
     docProps(s, "New Layout", { layouts: s.doc.layouts }, { layouts: [...prev, layout] });
     return { layout: layout.id, name, number: sheetNumber(s.doc, layout), viewport: vp, ...tooSmall(vp, show?.box) };
@@ -468,7 +497,7 @@ register({
   name: "viewport.add",
   summary: "Add a viewport (a window on the model) to a layout. Sizes are paper mm; `scale` is model mm per paper mm. With `show` the center, scale and size are worked out.",
   mutates: true,
-  args: { type: "object", properties: { layout: { type: "string" }, show: SHOW, ...VP_PROPS }, required: ["layout", "x", "y"], additionalProperties: false },
+  args: { type: "object", properties: { layout: { type: "string" }, show: SHOW, ...VP_PROPS, only: ONLY }, required: ["layout", "x", "y"], additionalProperties: false },
   run(s, a) {
     const l = layoutRef(s, a.layout);
     const show = shown(s, a.show);
@@ -479,7 +508,7 @@ register({
     const b = show?.box;
     // A little larger, so that the lines at its edges show whole.
     const f = { ...(b ? { w: (b.maxX - b.minX) / scale + 2, h: (b.maxY - b.minY) / scale + 2, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2 } : {}), ...own };
-    const vp = { id: newId("vp"), x: f.x!, y: f.y!, w: f.w!, h: f.h!, cx: f.cx!, cy: f.cy!, scale, ...(f.locked ? { locked: true } : {}) } as PaperViewport;
+    const vp = withOnly(s, { id: newId("vp"), x: f.x!, y: f.y!, w: f.w!, h: f.h!, cx: f.cx!, cy: f.cy!, scale, ...(f.locked ? { locked: true } : {}) } as PaperViewport, a.only);
     saveLayout(s, "Add Viewport", l, [...l.viewports, vp]);
     return { viewport: vp, ...tooSmall(vp, b) };
   },
@@ -487,17 +516,16 @@ register({
 
 register({
   name: "viewport.set",
-  summary: "Change a viewport's position, size, model center, scale or lock. A locked viewport must be unlocked in the same call to move or resize it.",
+  summary: "Change a viewport's position, size, model center, scale or lock, or which layers it shows (only). A locked viewport must be unlocked in the same call to move or resize it.",
   mutates: true,
-  args: { type: "object", properties: { layout: { type: "string" }, viewport: { type: "string" }, ...VP_PROPS }, required: ["layout", "viewport"], additionalProperties: false },
+  args: { type: "object", properties: { layout: { type: "string" }, viewport: { type: "string", description: "Viewport id (viewport.list). Not needed when the sheet has only one." }, ...VP_PROPS, only: ONLY }, required: ["layout"], additionalProperties: false },
   run(s, a) {
     const l = layoutRef(s, a.layout);
-    const vp = l.viewports.find((v) => v.id === a.viewport);
-    if (!vp) throw new CommandError("not_found", `No viewport "${String(a.viewport)}" in layout "${l.name}".`, { viewport: a.viewport });
+    const vp = viewportRef(l, a.viewport);
     const f = viewportFields(s, a);
-    if (!Object.keys(f).length) throw new CommandError("bad_args", "Give at least one property to change.");
+    if (!Object.keys(f).length && a.only === undefined) throw new CommandError("bad_args", "Give at least one property to change.");
     if (vp.locked && f.locked !== false && ["x", "y", "w", "h"].some((k) => k in f)) throw new CommandError("locked", `Viewport "${vp.id}" is locked.`, { viewport: vp.id });
-    const next = { ...vp, ...f } as PaperViewport;
+    const next = withOnly(s, { ...vp, ...f } as PaperViewport, a.only);
     if (!next.locked) delete next.locked;
     saveLayout(s, "Edit Viewport", l, l.viewports.map((v) => (v === vp ? next : v)));
     return { viewport: next };
@@ -527,14 +555,13 @@ register({
   mutates: true,
   args: {
     type: "object",
-    properties: { layout: { type: "string" }, viewport: { type: "string" }, layer: { type: "string", description: "Layer id or name." }, frozen: { type: "boolean" }, color: { type: "string" }, reset: { type: "boolean" } },
-    required: ["layout", "viewport"],
+    properties: { layout: { type: "string" }, viewport: { type: "string", description: "Viewport id (viewport.list). Not needed when the sheet has only one." }, layer: { type: "string", description: "Layer id or name." }, frozen: { type: "boolean" }, color: { type: "string" }, reset: { type: "boolean" } },
+    required: ["layout"],
     additionalProperties: false,
   },
   run(s, a) {
     const l = layoutRef(s, a.layout);
-    const vp = l.viewports.find((v) => v.id === a.viewport);
-    if (!vp) throw new CommandError("not_found", `No viewport "${String(a.viewport)}" in layout "${l.name}".`, { viewport: a.viewport });
+    const vp = viewportRef(l, a.viewport);
     if (a.layer === undefined) return { overrides: vp.layerOverrides ?? {} };
     const layer = s.doc.layers.find((x) => x.id === a.layer || x.name === a.layer);
     if (!layer) throw new CommandError("not_found", `No layer "${String(a.layer)}".`, { layer: a.layer });
