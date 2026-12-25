@@ -75,3 +75,26 @@ test("it opens with the selected shapes, and keeps them when others are selected
   expect(m.status()).toContain("Overall 20 x 20 mm");
   await m.done();
 });
+
+test("a layer's work and depth are set in the window, and go into the file's layer names", async () => {
+  run("draw.rect", { from: [0, 0], to: [300, 600] });
+  run("layer.add", { name: "Shelf" });
+  run("draw.rect", { from: [0, 290], to: [300, 310] });
+  const m = await mount();
+  expect(m.status()).toContain("1 part, 1 hole");
+  const work = document.querySelector<HTMLSelectElement>('select[aria-label="Work on Shelf"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(work, "pocket");
+    work.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(S().doc.layers.find((l) => l.name === "Shelf")!.cut).toEqual({ kind: "pocket" });
+  expect(m.status()).toContain("1 part, 0 holes, 1 shape not cut through");
+  await act(async () => run("layer.set", { layer: "Shelf", depth: 10 }));
+  await m.press("Export DXF");
+  await act(async () => void (await Bun.sleep(20)));
+  expect(saved!.text).toContain("Shelf_pocket_10mm");
+  await act(async () => S().undo());
+  await act(async () => S().undo());
+  expect(S().doc.layers.find((l) => l.name === "Shelf")!.cut).toBeUndefined();
+  await m.done();
+});

@@ -458,12 +458,12 @@ export const exportCuttingFiles = () =>
 export const openCutting = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "cut.open" }));
 
 /** The shapes to cut, as they were checked, and nothing else. */
-export const exportCutShapes = (r: CutCheck) =>
+export const exportCutShapes = (r: CutCheck, plainNames = false) =>
   reported("Export for CNC cutting", async () => {
     const { doc } = store();
     const left = r.problems.filter((p) => !p.fixed).length;
     await saveNew(
-      { suggestedName: `${stem(drawingFileName())} cut.dxf`, filters: [DXF], data: cutShapesDxf(doc, r) },
+      { suggestedName: `${stem(drawingFileName())} cut.dxf`, filters: [DXF], data: cutShapesDxf(doc, r, { plainNames }) },
       left ? `Saved, but it is not ready to cut: there ${left === 1 ? "is 1 thing" : `are ${left} things`} to look at.` : `Ready to cut: ${r.width} x ${r.height} ${r.unit}, with the lower left corner at 0,0.`,
     );
   });

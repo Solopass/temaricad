@@ -27,7 +27,7 @@ const GOOD: Record<string, Good> = {
   move_rotate_scale: { on: plate, args: () => ({ ids: [id("plate")], dx: 10, dy: 5, angleDeg: 30, scale: 2 }) },
   select: { on: plate, args: () => ({ ids: [id("plate")] }) },
   delete_entities: { on: plate, args: () => ({ ids: [id("hole")] }) },
-  set_layer: { on: plate, args: { name: "Extra" } },
+  set_layer: { on: plate, args: { name: "Extra", work: "pocket", depth: "3/8 in" } },
   undo: { on: plate, first: [["add_shapes", square]], args: { steps: 1 } },
   copy_entities: { on: plate, args: () => ({ ids: [id("hole")], dx: 30, count: 3, name: "holes" }) },
   arrange: { on: plate, args: () => ({ items: [id("plate"), id("edge")], direction: "row", gap: 20 }) },

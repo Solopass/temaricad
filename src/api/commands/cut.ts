@@ -1,5 +1,5 @@
 // CNC cutting: a DXF with only the shapes to cut, and what a shop would send back (kernel/cutPaths, io/cutShapes).
-import { type CutCheck, type CutExport, checkCut, cutShapesDxf } from "../../io/cutShapes";
+import { type CutCheck, type CutExport, checkCut, cutLayerName, cutShapesDxf } from "../../io/cutShapes";
 import { MAX_GAP, USUAL_CUTTER } from "../../kernel/cutPaths";
 import { CommandError, entityById, idsArg, layerByRef, lengthArg, register } from "../registry";
 import type { SessionLike } from "../session";
@@ -30,7 +30,7 @@ function choice(s: SessionLike, a: Record<string, unknown>): CutExport {
 
 const MOST = 20;
 const r2 = (v: number) => Math.round(v * 1000) / 1000;
-const told = (r: CutCheck) => ({
+const told = (s: SessionLike, r: CutCheck) => ({
   ready: r.ready,
   units: r.unit,
   width: r.width,
@@ -39,6 +39,7 @@ const told = (r: CutCheck) => ({
   parts: r.parts,
   holes: r.holes,
   openLines: r.open,
+  ...(r.works.length ? { work: r.works.map((w) => ({ layer: s.doc.layers.find((l) => l.id === w.layerId)!.name, work: w.kind, ...(w.depth ? { depth: w.depth } : {}), shapes: w.shapes })) } : {}),
   ...(r.notes.length ? { notes: r.notes.slice(0, MOST).map((n) => ({ type: n.type, message: n.message, ids: n.ids.slice(0, MOST), at: { x: r2(n.at.x), y: r2(n.at.y) } })) } : {}),
   problems: r.problems.slice(0, MOST).map((p) => ({ type: p.type, ...(p.fixed ? { fixed: true } : {}), message: p.message, ids: p.ids.slice(0, MOST), ...(p.at ? { at: { x: r2(p.at.x), y: r2(p.at.y) } } : {}) })),
   ...(r.problems.length > MOST ? { moreProblems: r.problems.length - MOST } : {}),
@@ -47,10 +48,10 @@ const told = (r: CutCheck) => ({
 register({
   name: "cut.check",
   summary:
-    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. `notes` point out what may be meant and may be wrong, and don't change ready: edges that slant (a missing corner causes that too), parts too close together for a cutter, thin leftovers of material, and grooves that would split a part if cut through. Compare width, height and area (square units, holes taken off) with what the part should have.",
+    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. `notes` point out what may be meant and may be wrong, and don't change ready: edges that slant (a missing corner causes that too), parts too close together for a cutter, thin leftovers of material, and grooves that would split a part if cut through. Layers count as cut through unless layer.set gives them work (pocket, engrave, drill) and depth; `work` lists those, and they take nothing off the area. Compare width, height and area (square units, holes taken off) with what the part should have.",
   mutates: false,
   args: { type: "object", properties: CHOICE, additionalProperties: false },
-  run: (s, a) => told(checkCut(s.doc, s.index.ctx, choice(s, a))),
+  run: (s, a) => told(s, checkCut(s.doc, s.index.ctx, choice(s, a))),
 });
 
 register({
@@ -58,11 +59,13 @@ register({
   summary:
     "A clean DXF for a CNC router, laser, plasma or waterjet: only the shapes to cut, at full size, as closed outlines of lines and arcs and true circles, on the layers they are drawn on, with nothing else in it. Lines that meet are joined, curves become arcs, doubles go in once. Gives the answer of cut.check too: when ready is false the file has a fault that a shop would send back.",
   mutates: false,
-  args: { type: "object", properties: { ...CHOICE, keepPlace: { type: "boolean", description: "Leave the shapes where they are in the drawing. Default: the lower left corner goes to 0,0." } }, additionalProperties: false },
+  args: { type: "object", properties: { ...CHOICE, keepPlace: { type: "boolean", description: "Leave the shapes where they are in the drawing. Default: the lower left corner goes to 0,0." }, plainNames: { type: "boolean", description: "Keep the layer names as they are. Default: layers with work set by layer.set get the work and depth behind their name, such as Shelf_pocket_0.375in." } }, additionalProperties: false },
   run(s, a) {
     const r = checkCut(s.doc, s.index.ctx, choice(s, a));
     if (!r.paths.length) throw new CommandError("no_result", r.problems.map((p) => p.message).join(" "));
-    const content = cutShapesDxf(s.doc, r, a.keepPlace === true);
-    return { format: "dxf", ...told(r), bytes: new TextEncoder().encode(content).length, content };
+    const plainNames = a.plainNames === true;
+    const content = cutShapesDxf(s.doc, r, { keepPlace: a.keepPlace === true, plainNames });
+    const names = plainNames ? [] : r.works.map((w) => cutLayerName(s.doc.layers.find((l) => l.id === w.layerId)!, r.unit));
+    return { format: "dxf", ...told(s, r), ...(names.length ? { layerNames: names } : {}), bytes: new TextEncoder().encode(content).length, content };
   },
 });

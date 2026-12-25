@@ -10,7 +10,7 @@ import { readPanels } from "../kernel/panels";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
 import { patternById } from "../kernel/hatch";
-import { DOCUMENT_VERSION, type CadDocument, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TextEntity } from "../kernel/types";
+import { DOCUMENT_VERSION, LAYER_WORK, type CadDocument, type LayerCut, type Entity, type EntityKind, type Layout, type PaperViewport, type SavedView, type TextEntity } from "../kernel/types";
 import { STANDARDS, readDimLook, readDimSettings } from "../kernel/dimensions";
 import { readSavedRecipe } from "../kernel/wallBuild";
 import { normalizeSheet } from "../state/sheetModel";
@@ -424,6 +424,12 @@ export function parseDocument(text: string): LoadResult {
     if (typeof l.dash !== "string") delete l.dash;
     if (typeof l.frozen !== "boolean") delete l.frozen;
     if (typeof l.plot !== "boolean") delete l.plot;
+    if (l.cut !== undefined) {
+      const c = l.cut as Partial<LayerCut> | null;
+      const deep = c?.kind !== "through" && typeof c?.depth === "number" && Number.isFinite(c.depth) && c.depth > 0;
+      if (c && LAYER_WORK.includes(c.kind as LayerCut["kind"])) l.cut = { kind: c.kind!, ...(deep ? { depth: c.depth } : {}) };
+      else delete l.cut;
+    }
     if (!(typeof l.lineWeight === "number" && Number.isFinite(l.lineWeight) && l.lineWeight > 0)) delete l.lineWeight;
   }
   const layerIds = new Set(layers.map((l) => l.id));
