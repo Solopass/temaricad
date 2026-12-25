@@ -14,14 +14,20 @@ import { pdfBytes } from "../io/pdfWriter";
 import { displayList, forgetFileHandle, previewPdf, rememberPlace } from "../state/fileCommands";
 import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocumentStore";
 import type { Patch } from "../state/ops";
-import { type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, drawingWarnings, store, viewportInfo } from "./common";
+import type { readReport } from "../api/commands/readPanels";
+import { ownObjects, type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, drawingWarnings, store, viewportInfo } from "./common";
 import { cutOff } from "./guards";
 import { execute } from "../api/commands";
 import { checkDrawing } from "../api/commands/check";
 import { storeSession } from "../state/storeSession";
 import { plotDefaults, untitled } from "./sheetFill";
 import { buildSpatialReport, pairKey } from "./spatialReport";
-import { panelsId, toolWords } from "./commands";
+import { okToRemove, oneStep, panelsId, toolWords } from "./commands";
+import { isPdf } from "../io/pdfPage";
+import { isSamePdf, pdfSource } from "../state/ontoPdf";
+import { findPdf, rememberPdf } from "../state/originalPdf";
+import { READ_TAG } from "../state/panelsFromPdf";
+import { openPdf } from "../state/pdfFile";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { UNIT_NAMES } from "./toolDefs";
 
@@ -238,6 +244,69 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   },
 
   /** Decides only; the bridge then moves the file to the .old folder. */
+  async read_panels(a, host) {
+    onlyKeys(a, ["path", "page", "numbers", "only", "printed", "hole", "replace", "_file", "_full", "_stamp"], "read_panels");
+    if (a.page !== undefined && !(Number.isInteger(a.page) && (a.page as number) >= 1)) fail("'page' must be a whole number from 1");
+    const { version, loadSeq } = store();
+    const behind = store().doc.underlay;
+    let bytes: Uint8Array;
+    let page = a.page as number | undefined;
+    if (a.path === undefined) {
+      if (!behind?.pdf) return fail("There is no PDF behind the drawing. Give path: the name of a PDF in the agent folder (see list_files).");
+      const found = await findPdf(behind.pdf);
+      if (!found) return fail(`"${behind.pdf.name}" was moved or changed since it was put behind the drawing. The user can choose it with Arrange > Panels from PDF, or put it in the agent folder.`);
+      if (page !== undefined && page !== behind.pdf.page) return fail(`Page ${behind.pdf.page} is the one behind the drawing. Give path to read another page.`);
+      page = behind.pdf.page;
+      bytes = found;
+    } else {
+      pathArg(a, ["pdf"]);
+      const f = obj(a._file, "file (the bridge didn't send it)");
+      if (typeof f.base64 !== "string") fail("The bridge sent no file data");
+      bytes = fromBase64(f.base64 as string);
+    }
+    if (!isPdf(bytes)) fail("That file is not a PDF.");
+    // Opening a PDF takes its bytes away.
+    const file = await openPdf(bytes.slice()).catch((e: Error) => fail(e.message));
+    let read;
+    try {
+      if (page === undefined && file.pages > 1) fail(`The PDF has ${file.pages} pages. Say which with page.`);
+      page ??= 1;
+      if (page > file.pages) fail(`The PDF has only ${file.pages} page${file.pages === 1 ? "" : "s"}.`);
+      const under = !!behind?.pdf && behind.pdf.page === page && isSamePdf(bytes, behind.pdf);
+      if (behind && !under) fail("Another page or picture lies behind this drawing. Use new_drawing first.");
+      const picture = under ? null : await file.read(page).catch((e: Error) => fail(e.message));
+      read = {
+        ...(await file.sheet(page).catch((e: Error) => fail(e.message))),
+        ...(picture ? { picture: { image: picture.image, paper: picture.paper, ...(picture.lines ? { lines: picture.lines } : {}), pdf: pdfSource(bytes, baseName(a.path as string), typeof a._full === "string" ? a._full : null, page) } } : {}),
+      };
+    } finally {
+      file.close();
+    }
+    if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed while the PDF was being read, so nothing was done. Try again.");
+    let kept = {};
+    if (a.replace === true) {
+      const own = ownObjects();
+      const others = store().doc.entities.filter((e) => e.tags?.includes(READ_TAG) && !own.has(e.id)).length;
+      if (others) kept = await okToRemove(host, `replace ${others} object${others === 1 ? "" : "s"} that the user had read from a PDF`);
+    }
+    const { path: _p, page: _n, hole, _file, _full, _stamp, ...rest } = a;
+    const r = oneStep("panels from PDF", (run) => run("panels.read", { ...rest, ...read, ...(hole === undefined ? {} : { holes: hole }) })) as ReturnType<typeof readReport>;
+    rememberPdf(bytes);
+    host.zoomFit();
+    // A sheet can have hundreds of panels: a small model needs the counts, the doubts and enough names to go on with.
+    const short = <T,>(list: T[], most: number) => (list.length > most ? { first: list.slice(0, most), more: list.length - most } : list);
+    return {
+      read: { panels: r.panels.length, holes: r.panels.reduce((s, p) => s + p.holes, 0) },
+      scale: r.scale,
+      holeKinds: r.holes,
+      panels: short(r.panels.map((p) => `${p.panel ?? `no number (${p.id})`}: ${p.size}, ${p.holes} hole${p.holes === 1 ? "" : "s"}`), 60),
+      doubts: short(r.doubts.map((d) => ({ ...("panels" in d ? { panels: (d.panels as string[]).length > 12 ? `${(d.panels as string[]).slice(0, 12).join(", ")} and ${(d.panels as string[]).length - 12} more` : (d.panels as string[]).join(", ") } : {}), message: d.message })), 25),
+      ...(r.notes ? { notes: r.notes } : {}),
+      ...(r.doubts.length ? { tellUser: "Tell the user every doubt, with its panel numbers, before anyone cuts or drills." } : {}),
+      ...kept,
+    };
+  },
+
   async delete_file(a, host) {
     onlyKeys(a, ["path", "_full", "_stamp"], "delete_file");
     const path = pathArg(a, ["tcad", "dxf", "svg", "png", "pdf", "xlsx", "zip"]);

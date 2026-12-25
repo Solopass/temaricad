@@ -8,6 +8,7 @@ import { openPage, pdfPrint } from "../io/pdfStamp";
 import { type PrimContext, entityBBox } from "../kernel/prims";
 import type { CadDocument } from "../kernel/types";
 import { type PdfSource, printedAt, underlayBox } from "../kernel/underlay";
+import { READ_TAG } from "./panelsFromPdf";
 import { withScaleLines } from "./scaleLines";
 
 /** Why there is no PDF to draw on, or null. */
@@ -29,10 +30,13 @@ export interface OntoPdf {
   notes: string[];
 }
 
-/** Throws a PdfProblem with what is wrong. `page` is for drawings that don't remember which page it was. */
-export function drawingOntoPdf(doc: CadDocument, ctx: PrimContext, bytes: Uint8Array, o: { page?: number; monochrome?: boolean } = {}): OntoPdf {
-  const none = noPdfBehind(doc);
+/** Throws a PdfProblem with what is wrong. `page` is for drawings that don't remember which page it was; `read` adds what was read from the page too. */
+export function drawingOntoPdf(all: CadDocument, ctx: PrimContext, bytes: Uint8Array, o: { page?: number; monochrome?: boolean; read?: boolean } = {}): OntoPdf {
+  const none = noPdfBehind(all);
   if (none) throw new PdfProblem(none);
+  // What was read from the page is on it already, and drawn a second time it would only blur.
+  const read = o.read ? 0 : all.entities.filter((e) => e.tags?.includes(READ_TAG)).length;
+  const doc = read ? { ...all, entities: all.entities.filter((e) => !e.tags?.includes(READ_TAG)) } : all;
   const u = doc.underlay!;
   const number = u.pdf?.page ?? o.page;
   const page = openPage(bytes, number ?? 1);
@@ -53,10 +57,11 @@ export function drawingOntoPdf(doc: CadDocument, ctx: PrimContext, bytes: Uint8A
     if (b.maxX < shows.minX || b.minX > shows.maxX || b.maxY < shows.minY || b.minY > shows.maxY) outside++;
     else drawn++;
   }
-  if (!drawn) throw new PdfProblem(outside ? "Nothing you drew lies on the page of the PDF." : "The drawing has nothing visible to put on the PDF.");
+  if (!drawn) throw new PdfProblem(outside ? "Nothing you drew lies on the page of the PDF." : read ? "Everything in the drawing was read from this PDF, so there is nothing new to put on it." : "The drawing has nothing visible to put on the PDF.");
   const { ops, look } = plotOver(buildDisplayList(withScaleLines(doc, { scale }), ctx, Math.max(1e-4, 0.02 * scale)), shows, scale, { scale, monochrome: o.monochrome });
   const notes = [
     ...(outside ? [`${outside === 1 ? "1 object lies" : `${outside} objects lie`} beside the page and ${outside === 1 ? "is" : "are"} left out.`] : []),
+    ...(read ? [`${read === 1 ? "1 object" : `${read} objects`} read from this PDF ${read === 1 ? "is" : "are"} left out, because the page shows ${read === 1 ? "it" : "them"} already. If you moved or changed any of them, that is not on the copy.`] : []),
     ...(page.signed ? ["The PDF has a digital signature. PDF programs will say that the copy was changed after signing."] : []),
   ];
   return { pdf: page.add(ops, look), page: number ?? 1, drawn, outside, notes };

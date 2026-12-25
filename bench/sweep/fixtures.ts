@@ -1,7 +1,13 @@
 // Drawings the sweep starts from, each made with the tools themselves and built once per run.
 import { newDocument } from "../../src/state/useDocumentStore";
 import type { CadDocument } from "../../src/kernel/types";
-import { call, report, start, store } from "./world";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pdfOpener } from "../../src/state/pdfFile";
+import { Sheet, openPdfHere, pdfOf } from "../../test/sheets";
+import { call, dir, report, start, store } from "./world";
+
+pdfOpener.open = openPdfHere;
 
 async function must(tool: string, args: unknown) {
   const r = await call(tool, args);
@@ -31,6 +37,11 @@ const builders: Record<string, () => Promise<void>> = {
     await must("add_layout", { name: "S1" });
     await must("add_sheet_text", { layout: "S1", text: "GENERAL NOTES\n1. All steel.", at: { x: 15, y: 190 } });
     await must("add_revision", { text: "First issue" });
+  },
+  "PDF of panels in the folder": async () => {
+    const sheet = new Sheet(48).rect(0, 0, 60, 80).text([30, 50], "M-1").rect(61, 0, 40, 80).text([81, 50], "M-2").line([0, -10], [90, -10]).line([0, -20], [90, -20]).line([0, -30], [90, -30]);
+    for (const x of [2, 30, 58, 63, 81, 99]) for (const y of [2.5, 77.5]) sheet.dot([x, y]);
+    writeFileSync(join(dir, "panels.pdf"), pdfOf(sheet));
   },
   "drilled panels": async () => {
     await must("new_drawing", { type: "building", units: "mm" });

@@ -2,6 +2,7 @@
 // pattern from some to others (kernel/holePattern), and looks for what a shop would ask about.
 import RBush from "rbush";
 import { EDGES, type Doubt, type Edge, LEAST_EDGE, MOST_APART, MOST_EDGE, type PatternOptions, type PatternPanel, type PatternSource, farthestApart, planHoles, rowText } from "../kernel/holePattern";
+import { MARK } from "../kernel/panelNumber";
 import { depthIn } from "../kernel/panelShape";
 import { isImperial, sizeText } from "../kernel/panels";
 import { type PrimContext, textCorners } from "../kernel/prims";
@@ -32,7 +33,6 @@ const MIN_APART = 25;
 /** Holes that differ by less than this were drilled with the same bit. */
 const SAME_BIT = 0.3;
 
-const MARK = /^(?:[A-Z]{1,2} ?|[A-Z]{1,4}[-.] ?)\d{1,4}[A-Z]?$/i;
 const NO_HOLES = /\bno\s+(?:\w+\s+)?holes?\b/i;
 const FIXED = /(^|[^a-z])fix(ed)?([^a-z]|$)/i;
 

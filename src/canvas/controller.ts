@@ -452,7 +452,7 @@ export class ViewportController {
     const { doc, index, setSelection } = useDocumentStore.getState();
     const some = new Set(ids);
     const list = doc.entities.filter((e) => some.has(e.id));
-    const box = list.map((e) => entityBBox(e, index.ctx)).reduce((a, b) => (a && b ? unionBox(a, b) : (a ?? b)), null);
+    const box = list.map((e) => entityBBox(e, index.ctx)).reduce((a, b) => (a && b ? unionBox(a, b) : (a ?? b)), null) ?? (at ? { minX: at.x - 2000, maxX: at.x + 2000, minY: at.y - 2000, maxY: at.y + 2000 } : null);
     if (!box) return;
     setSelection(list.filter((e) => canSelect(doc, e)).map((e) => e.id));
     const by = Math.max(box.maxX - box.minX, box.maxY - box.minY, 1) / 8;

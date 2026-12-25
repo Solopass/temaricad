@@ -1,13 +1,21 @@
 // Opening a PDF in the app window. pdf.js is only loaded when a PDF is chosen; its fonts and tables are served by tools/pdfFiles.ts.
-import { type PdfPicture, pageAsPicture, pdfProblem } from "../io/pdfPage";
+import { type PdfPicture, pageAsPicture, pdfProblem, scalesOn } from "../io/pdfPage";
+import { readSheet } from "../io/pdfSheet";
+import type { SheetPage } from "../kernel/sheetPage";
 
 export interface OpenPdf {
   pages: number;
   read(page: number): Promise<PdfPicture>;
+  /** The page as shapes and texts, and the scales written on it. */
+  sheet(page: number): Promise<{ sheet: SheetPage; scales: number[] }>;
   close(): void;
 }
 
-export async function openPdf(data: Uint8Array): Promise<OpenPdf> {
+/** Opens a PDF. Tests, which have no window, put their own way in its place. */
+export const pdfOpener = { open: inWindow };
+export const openPdf = (data: Uint8Array): Promise<OpenPdf> => pdfOpener.open(data);
+
+async function inWindow(data: Uint8Array): Promise<OpenPdf> {
   const [pdfjs, { default: PdfWorker }] = await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"), import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker")]);
   const port = new PdfWorker();
   const worker = pdfjs.PDFWorker.create({ port });
@@ -23,6 +31,7 @@ export async function openPdf(data: Uint8Array): Promise<OpenPdf> {
     return {
       pages: pdf.numPages,
       read: (n) => pageAsPicture(pdf, n, pdfjs.OPS, (width, height) => Object.assign(document.createElement("canvas"), { width, height })),
+      sheet: async (n) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(n)) }),
       close: () => void task.destroy().finally(close),
     };
   } catch (e) {

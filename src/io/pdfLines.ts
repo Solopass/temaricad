@@ -3,8 +3,8 @@ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { MAX_LINES, type PageLine, centerOf } from "../kernel/underlayLines";
 import { type Vec2, TAU, cross, dist, dot, sub } from "../kernel/vec";
 
-type Matrix = [number, number, number, number, number, number];
-interface Box {
+export type Matrix = [number, number, number, number, number, number];
+export interface Box {
   x0: number;
   y0: number;
   x1: number;
@@ -13,7 +13,7 @@ interface Box {
 /** The operations of pdf.js that matter here, by name. */
 export type Ops = Record<string, number>;
 
-const by = (m: Matrix, n: ArrayLike<number>): Matrix => [
+export const by = (m: Matrix, n: ArrayLike<number>): Matrix => [
   m[0] * n[0] + m[2] * n[1],
   m[1] * n[0] + m[3] * n[1],
   m[0] * n[2] + m[2] * n[3],
@@ -21,7 +21,7 @@ const by = (m: Matrix, n: ArrayLike<number>): Matrix => [
   m[0] * n[4] + m[2] * n[5] + m[4],
   m[1] * n[4] + m[3] * n[5] + m[5],
 ];
-const to = (m: Matrix, x: number, y: number): Vec2 => ({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] });
+export const to = (m: Matrix, x: number, y: number): Vec2 => ({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] });
 
 /** The part of a line inside a box. Null when there is none. */
 function cut(a: Vec2, b: Vec2, c: Box): [Vec2, Vec2] | null {
@@ -59,6 +59,85 @@ function arcEnd(pts: Vec2[], i: number): number {
   return j;
 }
 
+/** How a path is painted, and what may be seen of it. */
+export interface Paint {
+  m: Matrix;
+  clip: Box;
+  closes: boolean;
+  /** The colors, null where it isn't filled or has no line. */
+  fill: string | null;
+  stroke: string | null;
+  /** Width of the line in PDF units, before `m`. */
+  width: number;
+  dashed: boolean;
+}
+
+/** Goes through everything a page paints. `page` turns PDF units into those of the result, which is `w` by `h`. `shows` says if a layer is on. */
+export function walkPage(
+  ops: { fnArray: ArrayLike<number>; argsArray: ArrayLike<any> },
+  OPS: Ops,
+  page: number[],
+  w: number,
+  h: number,
+  shows: (group: unknown) => boolean,
+  on: { path?: (data: ArrayLike<number>, paint: Paint) => void; picture?: (m: Matrix, clip: Box) => void; more?: () => boolean },
+): void {
+  let m = page as Matrix;
+  let clip: Box = { x0: 0, y0: 0, x1: w, y1: h };
+  let look = { fill: "#000000", stroke: "#000000", width: 1, dashed: false };
+  const saved: { m: Matrix; clip: Box; look: typeof look }[] = [];
+  const marks: boolean[] = [];
+  let clips = false;
+  const named = (...names: string[]) => new Set(names.map((n) => OPS[n]).filter((n) => n !== undefined));
+  const strokes = named("stroke", "closeStroke", "fillStroke", "eoFillStroke", "closeFillStroke", "closeEOFillStroke");
+  const fills = named("fill", "eoFill", "fillStroke", "eoFillStroke", "closeFillStroke", "closeEOFillStroke");
+  const closes = named("closeStroke", "closeFillStroke", "closeEOFillStroke");
+  const pictures = named("paintImageXObject", "paintInlineImageXObject", "paintImageMaskXObject", "paintJpegXObject");
+  // Hatch patterns and shadings have no color of their own.
+  const color = (args: any): string => (typeof args?.[0] === "string" && /^#[0-9a-f]{6}$/i.test(args[0]) ? args[0].toLowerCase() : "pattern");
+  const clipTo = (n: Matrix, [x0, y0, x1, y1]: ArrayLike<number> & Iterable<number>) => {
+    const c = [to(n, x0, y0), to(n, x1, y0), to(n, x1, y1), to(n, x0, y1)];
+    const [xs, ys] = [c.map((p) => p.x), c.map((p) => p.y)];
+    clip = { x0: Math.max(clip.x0, Math.min(...xs)), y0: Math.max(clip.y0, Math.min(...ys)), x1: Math.min(clip.x1, Math.max(...xs)), y1: Math.min(clip.y1, Math.max(...ys)) };
+  };
+  const save = () => void saved.push({ m, clip, look });
+
+  for (let i = 0; i < ops.fnArray.length && (!on.more || on.more()); i++) {
+    const [fn, args] = [ops.fnArray[i], ops.argsArray[i]];
+    if (fn === OPS.beginMarkedContentProps) marks.push(args[0] !== "OC" || shows(args[1]));
+    else if (fn === OPS.beginMarkedContent) marks.push(true);
+    else if (fn === OPS.endMarkedContent) marks.pop();
+    else if (fn === OPS.save) save();
+    else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd || fn === OPS.endGroup) ({ m, clip, look } = saved.pop() ?? { m, clip, look });
+    else if (fn === OPS.transform) m = by(m, args);
+    else if (fn === OPS.setLineWidth) look = { ...look, width: Number(args[0]) || 0 };
+    else if (fn === OPS.setDash) look = { ...look, dashed: !!args[0]?.length && Array.from(args[0] as ArrayLike<number>).some((v) => v > 0) };
+    else if (fn === OPS.setGState) {
+      for (const [key, v] of args?.[0] ?? []) {
+        if (key === "LW") look = { ...look, width: Number(v) || 0 };
+        else if (key === "D") look = { ...look, dashed: !!v?.[0]?.length };
+      }
+    } else if (fn === OPS.setFillRGBColor || fn === OPS.setFillColorN) look = { ...look, fill: color(args) };
+    else if (fn === OPS.setStrokeRGBColor || fn === OPS.setStrokeColorN) look = { ...look, stroke: color(args) };
+    else if (fn === OPS.beginGroup) {
+      // The form that follows brings the same matrix.
+      save();
+      if (args[0]?.bbox) clipTo(args[0].matrix ? by(m, args[0].matrix) : m, args[0].bbox);
+    } else if (fn === OPS.paintFormXObjectBegin) {
+      save();
+      if (args?.[0]) m = by(m, args[0]);
+      if (args?.[1]) clipTo(m, args[1]);
+    } else if (fn === OPS.clip || fn === OPS.eoClip) clips = true;
+    else if (fn === OPS.constructPath) {
+      const [paint, data, box] = args;
+      const [fill, stroke] = [fills.has(paint) ? look.fill : null, strokes.has(paint) ? look.stroke : null];
+      if (data?.[0]?.length && marks.every(Boolean) && (fill || stroke)) on.path?.(data[0], { m, clip, closes: closes.has(paint), fill, stroke, width: look.width, dashed: look.dashed });
+      if (clips && box) clipTo(m, box);
+      clips = false;
+    } else if (pictures.has(fn) && marks.every(Boolean)) on.picture?.(m, clip);
+  }
+}
+
 /** `page` turns PDF units into pixels of the picture, which is `w` by `h`. `shows` says if a layer is on. */
 export function linesOf(ops: { fnArray: ArrayLike<number>; argsArray: ArrayLike<any> }, OPS: Ops, page: number[], w: number, h: number, shows: (group: unknown) => boolean): PageLine[] {
   const out: PageLine[] = [];
@@ -67,11 +146,6 @@ export function linesOf(ops: { fnArray: ArrayLike<number>; argsArray: ArrayLike<
   const SHORT = 1.5;
   let m = page as Matrix;
   let clip: Box = { x0: 0, y0: 0, x1: w, y1: h };
-  const saved: { m: Matrix; clip: Box }[] = [];
-  const marks: boolean[] = [];
-  let clips = false;
-  const paints = new Set(["stroke", "closeStroke", "fill", "eoFill", "fillStroke", "eoFillStroke", "closeFillStroke", "closeEOFillStroke"].map((n) => OPS[n]));
-  const closes = new Set(["closeStroke", "closeFillStroke", "closeEOFillStroke"].map((n) => OPS[n]));
 
   const add = (pts: Vec2[], soft?: true) => {
     const flat = pts.map((p) => `${Math.round(p.x * 8)},${Math.round(p.y * 8)}`);
@@ -168,36 +242,13 @@ export function linesOf(ops: { fnArray: ArrayLike<number>; argsArray: ArrayLike<
     if (close) go(start);
     end();
   };
-  const clipTo = (n: Matrix, [x0, y0, x1, y1]: ArrayLike<number> & Iterable<number>) => {
-    const c = [to(n, x0, y0), to(n, x1, y0), to(n, x1, y1), to(n, x0, y1)];
-    const [xs, ys] = [c.map((p) => p.x), c.map((p) => p.y)];
-    clip = { x0: Math.max(clip.x0, Math.min(...xs)), y0: Math.max(clip.y0, Math.min(...ys)), x1: Math.min(clip.x1, Math.max(...xs)), y1: Math.min(clip.y1, Math.max(...ys)) };
-  };
-
-  for (let i = 0; i < ops.fnArray.length && out.length < MAX_LINES; i++) {
-    const [fn, args] = [ops.fnArray[i], ops.argsArray[i]];
-    if (fn === OPS.beginMarkedContentProps) marks.push(args[0] !== "OC" || shows(args[1]));
-    else if (fn === OPS.beginMarkedContent) marks.push(true);
-    else if (fn === OPS.endMarkedContent) marks.pop();
-    else if (fn === OPS.save) saved.push({ m, clip });
-    else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd || fn === OPS.endGroup) ({ m, clip } = saved.pop() ?? { m, clip });
-    else if (fn === OPS.transform) m = by(m, args);
-    else if (fn === OPS.beginGroup) {
-      // The form that follows brings the same matrix.
-      saved.push({ m, clip });
-      if (args[0]?.bbox) clipTo(args[0].matrix ? by(m, args[0].matrix) : m, args[0].bbox);
-    } else if (fn === OPS.paintFormXObjectBegin) {
-      saved.push({ m, clip });
-      if (args?.[0]) m = by(m, args[0]);
-      if (args?.[1]) clipTo(m, args[1]);
-    } else if (fn === OPS.clip || fn === OPS.eoClip) clips = true;
-    else if (fn === OPS.constructPath) {
-      const [paint, data, box] = args;
-      if (data?.[0]?.length && marks.every(Boolean) && paints.has(paint)) draw(data[0], closes.has(paint));
-      if (clips && box) clipTo(m, box);
-      clips = false;
-    }
-  }
+  walkPage(ops, OPS, page, w, h, shows, {
+    path: (data, paint) => {
+      ({ m, clip } = paint);
+      draw(data, paint.closes);
+    },
+    more: () => out.length < MAX_LINES,
+  });
   return out;
 }
 

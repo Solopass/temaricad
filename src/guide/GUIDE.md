@@ -146,6 +146,20 @@ Select the layout and choose from the `Arrange` menu. Those without room on the 
 
 Panel Details and Wall Sections are for upright walls only, not for soffits or leaning walls.
 
+### Panels from a PDF (`Arrange ▸ Panels from PDF…`)
+Reads the panels and their holes straight from a sheet, so that nobody has to trace them: every panel becomes a closed outline with its number, every hole a circle as wide as the sheet says, all at true size.
+
+1. Choose the PDF and the page. If a PDF already lies behind the drawing, that one is read. The window shows on the page what was found: green panels are clear, red ones have something to look at.
+2. Read **Not sure about**. **Show** goes to the place. If a hole size is wrong or missing, type it in.
+3. Press **Put in Drawing**. The page goes behind the drawing, the panels on top of it, and the list of open points stays at the side. **Undo** takes all of it away again.
+
+- **Sizes**: Lines on a printed sheet are a little rounded, so the sizes come from the written dimensions, and those are compared with the lines. Where the two disagree you are told, with both numbers. Where no dimension could be read, the lines are used, and that is told too.
+- **Holes**: Sheets draw holes larger than they are. The real width comes from the legend or a note on the page. If there is none, the drawn width is used, and you are asked to check it. A hole whose width can't be known is drawn tiny and in red.
+- **Wrong things taken for panels**: Say how the numbers begin, such as `M-`, in **Panel numbers begin with**.
+- **Not possible**: A scan or a photo has no lines to read, and the window says so. A panel whose outline has a gap may be missed; its number is then in the list.
+- Afterwards **Panel Holes** copies and checks holes, and **Save onto Copy of PDF** adds your new holes to the sheet.
+- **Before anyone cuts or drills**: Compare the panels with the sheet, above all those in the list. No professional has reviewed this reading. CLI/MCP: `panels.read`.
+
 ### Holes on Drawn Panels (`Arrange ▸ Panel Holes…`)
 For a sheet where some panels have their holes and the others should follow. A panel is a closed outline with its number written on it, and a hole is a circle inside it.
 
@@ -158,7 +172,7 @@ For a sheet where some panels have their holes and the others should follow. A p
 - **Not sure about**: Holes added at a notch, narrow strips, edges that the source has no example for, and a fixed hole whose row had to be guessed. Ask about these before anyone drills.
 - **Check of all panels**: The lower half always looks at the whole drawing. It finds a number used twice, a panel without a fixed hole or with two, holes less than 20 mm from an edge (Trespa's least) or over it, and holes on top of each other. With the **Panel thickness** it also finds holes too far from an edge or from each other, by Trespa's table for a wind load of 600 N/m².
 - **Which holes are fixed**: Those on a layer with "fixed" in its name, and the smaller ones where there are two sizes. If that is wrong, give their width in **Fixed holes are**.
-- A panel with a text such as NO HOLES is left alone. Holes inside symbols are not seen: explode those first. In a PDF behind the drawing nothing is seen; trace its panels and holes first.
+- A panel with a text such as NO HOLES is left alone. Holes inside symbols are not seen: explode those first. What a PDF behind the drawing shows is not seen until **Panels from PDF** has read it.
 
 ### Files for the Shop
 - `File ▸ Export Panel List (Excel)`: every panel with its sizes, weight and place on the building, the sheets to order, and a cutting list.
@@ -282,7 +296,7 @@ Writes a DXF with only the shapes to cut, at full size, for a router, laser, wat
 
 ### Saving onto a Copy of the PDF
 - With a PDF page behind the drawing, **File ▸ Save onto Copy of PDF** saves a new PDF: the original with what you drew added to that page, at the right place and scale, as sharp lines. Everything that was in the PDF stays as it was, and the original file is never changed. The copy gets the name of the original with `with changes` after it.
-- What shows and plots is added. Hide the layers that should stay out. Things are drawn at their real size, so a small hole is a small dot on a sheet at 1/4" = 1'-0". What is already in the PDF can't be moved or changed.
+- What shows and plots is added. Hide the layers that should stay out. Things are drawn at their real size, so a small hole is a small dot on a sheet at 1/4" = 1'-0". What is already in the PDF can't be moved or changed. Panels and holes that were read from the PDF are left out, because the page shows them already.
 - The drawing keeps only a picture of the page, so the PDF itself is needed. The desktop app looks where it was, then beside the drawing. When it isn't there, or in a browser, you are asked to choose it. When the file was changed since, you are asked first, and a page of another size is refused.
 - Not possible: PDFs that are protected (encrypted), or whose index is damaged; the message says which. A signed PDF works, but PDF programs will say that the copy was changed after signing.
 - CLI/MCP: `underlay.export plan.tcad --out copy.pdf`, with `--pdf` when the original was moved.
