@@ -63,6 +63,15 @@ describe("file tools, app side", () => {
     await expect(run("set_layer", { name: "Groove", depth: 5 })).rejects.toThrow("Give work");
   });
 
+  test("moving shapes to a layer that is made or changed with it is one step to undo", async () => {
+    await run("add_shapes", { shapes: [{ kind: "rect", name: "slot", from: { x: 0, y: 290 }, to: { x: 300, y: 310 } }] });
+    const { doc, undoStack } = store();
+    await run("set_layer", { name: "Groove", work: "pocket", depth: 6, ids: ["slot"] });
+    expect(store().undoStack.length).toBe(undoStack.length + 1);
+    await run("undo", {});
+    expect([store().doc.layers, store().doc.entities, store().doc.activeLayerId]).toEqual([doc.layers, doc.entities, doc.activeLayerId]);
+  });
+
   test("save returns the .tcad bytes and marks the drawing saved; open loads them back", async () => {
     await drawPlate();
     expect(store().isDirty()).toBe(true);

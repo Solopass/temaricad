@@ -1,4 +1,4 @@
-// The 14 tools of PR 177, with what each must really do, not only that it answers.
+// The tools of PR 177 and those of 2026-12-25 (parts, schedules, hole dimensions), with what each must really do, not only that it answers.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { unzipSync, strFromU8 } from "fflate";
@@ -245,5 +245,91 @@ export const newTools: Record<string, () => Promise<void>> = {
     await ok("edit_underlay", { remove: true }, "high");
     check(!store().doc.underlay, "edit_underlay", { remove: true }, "the picture is still there", "gone", "high");
     check((statSync(join(dir, "with-picture.tcad")).size ?? 0) > 100, "save_drawing", {}, "tiny file", "the drawing with its picture");
+  },
+
+  async "parts for a machine"() {
+    await on("empty drawing");
+    await ok("new_drawing", { type: "part", units: "mm" });
+    const slot = { kind: "slot", name: "s", center: { x: 200, y: 150 }, length: 60, width: 10, rotation: 90 };
+    const rect = (name: string, x0: number, y0: number, x1: number, y1: number) => ({ kind: "rect", name, from: { x: x0, y: y0 }, to: { x: x1, y: y1 } });
+    await ok("add_shapes", { shapes: [rect("board", 0, 0, 400, 300), slot, rect("groove", 40, 40, 60, 260), rect("hole", 300, 100, 340, 140)] }, "high");
+    // Shapes move to a layer with its own work, and a shape can name its layer.
+    const moved = await ok("set_layer", { name: "GROOVE", work: "pocket", depth: 6, ids: ["groove"] });
+    check(!moved || moved.moved === 1, "set_layer", { ids: ["groove"] }, `moved ${moved?.moved}`, "one shape moved");
+    await no("set_layer", { name: "GROOVE", ids: ["nosuch"] }, "a shape that isn't there");
+    await no("add_shapes", { shapes: [{ ...slot, name: "x", layer: "nosuch" }] }, "a layer that isn't there");
+    await no("add_shapes", { shapes: [{ ...slot, name: "x", length: 5 }] }, "a slot shorter than it is wide");
+    const board = 400 * 300 - 40 * 40 - (50 * 10 + Math.PI * 25);
+    const area = async (what: string, want: number) => {
+      const r = await ok("check_cutting", { units: "mm" });
+      check(!r || (r.ready && r.parts === 1 && r.holes === 2 && Math.abs(r.area - want) < 1), "check_cutting", what, `ready ${r?.ready}, ${r?.parts} parts, ${r?.holes} holes, area ${r?.area}`, `ready, 1 part, 2 holes, area ${want.toFixed(1)}`, "high");
+    };
+    await area("a board", board);
+    // Room for the cutter in the corners: the bites take a little more out, a second time nothing more, and they come off again.
+    for (const style of ["dogbone", "tbone"]) {
+      const r = await ok("relieve_corners", { ids: ["hole"], cutter: 6, style });
+      check(!r || r.corners === 4, "relieve_corners", { style }, `${r?.corners} corners`, "4 corners");
+      const bitten = (await ok("check_cutting", { units: "mm" }))?.area as number;
+      check(bitten < board - 15 && bitten > board - 80, "relieve_corners", { style }, `the board is left with ${bitten} mm²`, `a little under ${board.toFixed(0)}`, "high");
+      await call("relieve_corners", { ids: ["hole"], cutter: 6, style });
+      const again = (await ok("check_cutting", { units: "mm" }))?.area as number;
+      check(Math.abs(again - bitten) < 1, "relieve_corners", { style }, `a second time leaves ${again} mm²`, `still ${bitten}`, "high");
+      await ok("relieve_corners", { ids: ["hole"], remove: true });
+      await area(`after ${style} was taken off`, board);
+    }
+    await ok("relieve_corners", { ids: ["hole"], cutter: 6, at: [{ x: 300, y: 100 }] });
+    await no("relieve_corners", { ids: ["hole"], cutter: 6, at: [{ x: 900, y: 900 }] }, "a corner that isn't there");
+    await no("relieve_corners", { ids: ["hole"], cutter: 200 }, "a cutter wider than the hole");
+    // The whole drawing is no file for a machine.
+    await no("export", { path: "w.dxf", format: "dxf" }, "a plain DXF of parts with layers for a machine", "high");
+    await ok("export", { path: "w.dxf", format: "dxf", whole: true });
+    // An empty layer for a machine stops the file until it is said to be meant.
+    await ok("set_layer", { name: "ENGRAVE", work: "engrave" });
+    await no("export_cutting", { path: "c.dxf", units: "mm" }, "a layer for engraving with nothing on it", "high");
+    await no("export_cutting", { path: "c.dxf", units: "mm", meant: ["nosuch"] }, "a word that isn't a choice");
+    await ok("export_cutting", { path: "c.dxf", units: "mm", meant: ["layer"] });
+    check(!!bytes("c.dxf")?.length, "export_cutting", { path: "c.dxf" }, "no file", "a file", "high");
+  },
+
+  async "door and window schedule"() {
+    await on("empty drawing");
+    await no("schedule_openings", {}, "no doors or windows", "medium");
+    await ok("new_drawing", { type: "building", units: "mm" });
+    await ok("add_rooms", { rooms: [{ name: "Office", x: 0, y: 0, width: 4000, height: 3000 }], thickness: 100 });
+    const wall = store().doc.entities.find((e) => e.kind === "wall")!.id;
+    const put = (symbol: string, x: number) => ({ symbol, position: { x, y: 0 }, wallId: wall });
+    await ok("insert_symbols", { symbols: [put("door-single", 1000), put("window", 3000)] });
+    for (const kind of ["room", "door", "window"]) {
+      const r = await ok("list_entities", { kind });
+      check(!r || r.total === 1, "list_entities", { kind }, `${r?.total} found`, "1", "high");
+    }
+    const first = await ok("schedule_openings", { doorHeight: 2032, windowHeight: 1200, windowSill: 900 }, "high");
+    check(!first || (first.doors.length === 1 && first.windows.length === 1), "schedule_openings", {}, `${first?.doors?.length} doors, ${first?.windows?.length} windows`, "one of each", "high");
+    const count = ids().length;
+    const second = await ok("schedule_openings", {});
+    check(ids().length === count, "schedule_openings", "a second time", `${ids().length} objects`, `${count}, brought up to date in place`, "high");
+    check(JSON.stringify(second?.doors) === JSON.stringify(first?.doors), "schedule_openings", "a second time", JSON.stringify(second?.doors), "the same numbers and heights", "high");
+    await ok("schedule_openings", { set: [{ mark: "1", newMark: "D7", remarks: "FIRE RATED" }, { at: { x: 3000, y: 0 }, type: "CASEMENT" }] });
+    const third = await ok("schedule_openings", {});
+    check(third?.doors?.[0]?.mark === "D7" && third?.windows?.[0]?.type === "CASEMENT", "schedule_openings", { set: "mark and type" }, JSON.stringify(third), "door D7 and a casement window", "high");
+    await no("schedule_openings", { set: [{ mark: "nosuch", height: 2000 }] }, "a number that isn't there");
+    await no("schedule_openings", { doorHeight: 0 }, "a door of no height");
+  },
+
+  async "hole dimensions"() {
+    await on("composite wall");
+    await no("dimension_holes", {}, "panels without holes");
+    await on("drilled panels");
+    const count = () => store().doc.entities.filter((e) => e.kind === "dimension").length;
+    await ok("dimension_holes", {}, "high");
+    const n = count();
+    check(n > 0, "dimension_holes", {}, "no dimensions", "some", "high");
+    await ok("dimension_holes", {});
+    check(count() === n, "dimension_holes", "a second time", `${count()} dimensions`, `${n}, the earlier ones replaced`, "high");
+    await no("dimension_holes", { panels: ["M-99"] }, "a panel that isn't there");
+    // The holes copied to the next panel get theirs too.
+    await ok("copy_holes", { from: ["M-1"], to: ["M-2"] });
+    await ok("dimension_holes", { each: true });
+    check(count() > n, "dimension_holes", { each: true }, `${count()} dimensions for two panels`, `more than the ${n} of one`, "high");
   },
 };

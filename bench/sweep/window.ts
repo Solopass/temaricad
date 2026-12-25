@@ -45,7 +45,7 @@ const state = () =>
     };
   });
 
-type Start = "empty" | "shapes" | "selected" | "panels" | "solid" | "sheet" | "tools" | "parts";
+type Start = "empty" | "shapes" | "selected" | "panels" | "solid" | "sheet" | "tools" | "parts" | "drilled" | "pdf";
 
 /** A new page holding a known drawing. */
 async function open(start: Start) {
@@ -94,6 +94,20 @@ async function open(start: Start) {
       pick = ["D1", "W9", ...useDocumentStore.getState().doc.entities.filter((e: any) => e.kind === "symbol").map((e: any) => e.id)];
       void placed;
     }
+    if (start === "drilled") {
+      // Two panels, one with holes, and a part with a notch: for the holes of panels and for cutting.
+      for (const [id, x, w] of [["one", 2000, 1500], ["two", 3510, 2100]] as const) {
+        run("draw.rect", { id, from: [x, -3000], to: [x + w, -1600] });
+        run("draw.text", { text: id === "one" ? "M-1" : "M-2", at: [x + 300, -2700], height: 100 });
+      }
+      for (const x of [2050, 2750, 3450]) for (const y of [-2940, -2300, -1660]) run("draw.circle", { center: [x, y], r: 5 });
+      run("draw.polyline", { id: "N1", points: [[0, -3000], [300, -3000], [300, -2900], [160, -2900], [160, -2940], [140, -2940], [140, -2900], [0, -2900]], closed: true });
+      pick = ["N1"];
+    }
+    if (start === "pdf") {
+      const s = useDocumentStore.getState();
+      s.load({ ...s.doc, underlay: { at: { x: 0, y: 0 }, size: 1000, w: 1, h: 1, fade: 0.5, paper: { w: 279.4, h: 215.9 } }, underlayImage: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAfbLI3wAAAABJRU5ErkJggg==" });
+    }
     if (start === "tools") {
       // A red dashed line to copy properties from, a closed room, two crossing walls and a 3D view.
       run("style", { ids: ["L2"], color: "#cc0000", dash: "dashed" });
@@ -105,7 +119,7 @@ async function open(start: Start) {
       run("draw.wall", { from: [4500, -2000], to: [4500, -1000], thickness: 115 });
       run("draw.solids", { at: [2000, 0], solids: [{ kind: "box", x: 0, y: 0, z: 0, w: 400, d: 300, h: 200, name: "body" }] });
     }
-    if (start === "selected" || start === "panels" || start === "solid" || start === "parts") useDocumentStore.getState().setSelection(pick);
+    if (start === "selected" || start === "panels" || start === "solid" || start === "parts" || start === "drilled") useDocumentStore.getState().setSelection(pick);
   }, start);
   await sleep(150);
   await page(() => window.dispatchEvent(new Event("temaricad:fit")));
@@ -177,14 +191,39 @@ async function dialog(what: string, again: () => Promise<void>) {
   if (after.dialogs >= before.dialogs && after.html === before.html && after.files === before.files && after.doc === before.doc) await finding("low", `${what}, then "${button.text}"`, "nothing happens and the dialog says nothing", "it does its job or says why not");
 }
 
+/** Every button and tick box of a dialog, one at a time, each from a fresh start: none may break. */
+async function controls(what: string, again: () => Promise<void>) {
+  const IN = '[role="dialog"] button, [role="dialog"] input[type="checkbox"], [role="dialog"] input[type="radio"], [role="dialog"] summary';
+  for (let n = 0; n < 40; n++) {
+    await again();
+    const at = await page(([IN, n]: [string, number]) => {
+      const all = [...document.querySelectorAll<HTMLButtonElement>(IN)];
+      if (n >= all.length) return null;
+      const b = all[n];
+      b.scrollIntoView({ block: "nearest" });
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, off: b.disabled, text: (b.textContent || b.getAttribute("aria-label") || b.closest("label")?.textContent || b.tagName).trim().slice(0, 40) };
+    }, [IN, n] as [string, number]);
+    if (!at) return;
+    if (at.off) continue;
+    tried++;
+    await click(at.x, at.y);
+    await sleep(300);
+    await noErrors(`${what}, then "${at.text}"`);
+  }
+}
+
 /** Items that rightly leave no trace here: nothing to paste, the view already fits, the browser's own work. */
 const QUIET = /^(Paste|Fit to Drawing|Fit Page|Previous View|Cut|Copy|Reset Palettes|Update Sheet References)$/;
+
+/** Items that open in any drawing but only have something to do in this one, which is tried too, with every control of the dialog. */
+const BEST: Record<string, Start> = { "Panel Holes…": "drilled", "Room in Inside Corners…": "drilled", "Export for CNC Cutting…": "drilled", "Door and Window Schedule…": "parts" };
 
 async function menus() {
   await open("shapes");
   const titles = await page(() => [...document.querySelectorAll("[data-menubar] button[aria-haspopup]")].map((b) => b.textContent!.trim()));
   if (!titles.length) return finding("high", "the menu bar", "no menus", "menus");
-  const starts: Start[] = ["shapes", "selected", "panels", "solid", "parts", "sheet", "empty"];
+  const starts: Start[] = ["shapes", "selected", "panels", "solid", "parts", "drilled", "pdf", "sheet", "empty"];
   for (const menu of titles) {
     // Which items each drawing enables.
     const enabled = new Map<string, Start[]>();
@@ -205,7 +244,7 @@ async function menus() {
         continue;
       }
       // The first drawing that enables it, and the empty one, which must not break it.
-      for (const start of [...new Set([on[0], ...(on.includes("empty") ? ["empty" as Start] : [])])]) {
+      for (const start of [...new Set([on[0], ...(BEST[label] ? [BEST[label]] : []), ...(on.includes("empty") ? ["empty" as Start] : [])])]) {
         tried++;
         try {
           await open(start);
@@ -215,11 +254,12 @@ async function menus() {
           await noErrors(`${name} (${start} drawing)`);
           const same = after.doc === before.doc && after.view === before.view && after.files === before.files && after.storage === before.storage && after.selected === before.selected && after.html === before.html;
           if (same && start !== "empty" && !QUIET.test(label)) await finding("medium", `${name} (${start} drawing)`, "nothing happens", "something visible, or a message");
-          if (after.dialogs > before.dialogs && start === on[0])
-            await dialog(`${name} (${start} drawing)`, async () => {
-              await open(start);
-              await choose(menu, label);
-            });
+          const again = async () => {
+            await open(start);
+            await choose(menu, label);
+          };
+          if (after.dialogs > before.dialogs && (start === on[0] || start === BEST[label])) await dialog(`${name} (${start} drawing)`, again);
+          if (after.dialogs > before.dialogs && start === BEST[label]) await controls(`${name} (${start} drawing)`, again);
         } catch (e) {
           await finding("high", `${name} (${start} drawing)`, (e as Error).message.slice(0, 200), "it works");
         }
