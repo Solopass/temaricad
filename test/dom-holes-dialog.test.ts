@@ -50,3 +50,27 @@ test("copy from one panel to a narrow one, with its doubt shown before and after
   expect(el.textContent).toContain("No holes found");
   await act(async () => root.unmount());
 });
+
+test("Dimension Holes takes the selected panels, or all with holes, and replaces its own", async () => {
+  S().load(newDocument());
+  run("doc.set", { units: "mm" });
+  for (const [id, x] of [["A", 0], ["B", 3000]] as const) {
+    run("draw.rect", { id, from: [x, 0], to: [x + 1500, 1400] });
+    for (const a of [50, 1450]) for (const y of [60, 1340]) run("draw.circle", { center: [x + a, y], r: 5 });
+  }
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  await act(async () => root.render(createElement(HolesDialog, { onClose: () => {} })));
+  const press = () => act(async () => [...el.querySelectorAll("button")].find((b) => b.textContent === "Dimension Holes")!.click());
+  const made = () => S().doc.entities.filter((e) => e.kind === "dimension").length;
+  expect(el.textContent).toContain("Nothing selected, so: A, B");
+  await act(async () => S().setSelection(["B"]));
+  expect(el.textContent).toContain("Selected: B");
+  await press();
+  expect(made()).toBe(8);
+  expect(el.textContent).toContain("8 dimensions on 1 panel.");
+  await press();
+  expect(made()).toBe(8);
+  await act(async () => root.unmount());
+});

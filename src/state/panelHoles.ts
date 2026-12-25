@@ -27,7 +27,7 @@ const MAX_RING = 150;
 /** Shapes narrower than this are not panels but labels and marks. */
 const MIN_PANEL = 60;
 /** Panels with no more than this between them lie side by side. */
-const JOINT = 60;
+export const JOINT = 60;
 /** Holes nearer to each other than this would run together or leave too little between them. */
 const MIN_APART = 25;
 /** Holes that differ by less than this were drilled with the same bit. */

@@ -31,6 +31,10 @@ export interface Underlay {
   hidden?: true;
   /** The lines of a PDF page, to snap to. */
   lines?: PackedLines;
+  /** Where words stand on a PDF page that panels were read from, as two corners of each, for dimensions to keep clear of. */
+  words?: PackedLines;
+  /** How wide that page draws its holes, mm of paper. */
+  dots?: number;
   /** Don't snap to them. */
   noSnap?: true;
 }
@@ -55,9 +59,10 @@ export function readUnderlay(raw: unknown): Underlay | null {
   const u = raw as Partial<Underlay> | null;
   if (!u || typeof u !== "object" || !Number.isFinite(u.at?.x) || !Number.isFinite(u.at?.y) || !pos(u.size) || !pos(u.w) || !pos(u.h)) return null;
   const lines = readPacked(u.lines);
+  const words = readPacked(u.words);
   const pdf = pos(u.paper) ? readSource(u.pdf) : null;
   const fade = typeof u.fade === "number" && u.fade >= 0 ? Math.min(MAX_FADE, u.fade) : 0;
-  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(pdf ? { pdf } : {}), ...(u.hidden ? { hidden: true } : {}), ...(lines ? { lines } : {}), ...(u.noSnap ? { noSnap: true } : {}) };
+  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(pdf ? { pdf } : {}), ...(u.hidden ? { hidden: true } : {}), ...(lines ? { lines } : {}), ...(words ? { words } : {}), ...(pos(u.dots) && u.dots < 10 ? { dots: u.dots } : {}), ...(u.noSnap ? { noSnap: true } : {}) };
 }
 
 /** The scale a PDF page was printed at: model mm per mm of paper. */

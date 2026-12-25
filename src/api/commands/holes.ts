@@ -22,7 +22,7 @@ const refs = (v: unknown, name: string): string[] => {
 };
 const found = (s: SessionLike, fixed: unknown) => findHoles(s.doc, s.index.ctx, lengthIn(s, fixed, "fixed", 0.5, MAX_HOLE));
 
-function pick(s: SessionLike, f: ReturnType<typeof found>, v: unknown, name: string): HolePanel[] {
+export function panelArgs(s: SessionLike, f: ReturnType<typeof found>, v: unknown, name: string): HolePanel[] {
   const r = panelsFor(s.doc, f, refs(v, name), s.index.ctx);
   if (r.double.length) {
     const [d] = r.double;
@@ -55,8 +55,8 @@ register({
   },
   run(s, a) {
     const f = found(s, a.fixed);
-    const from = pick(s, f, a.from, "from");
-    const to = pick(s, f, a.to, "to");
+    const from = panelArgs(s, f, a.from, "from");
+    const to = panelArgs(s, f, a.to, "to");
     const bare = from.filter((p) => !p.holes.length);
     if (bare.length) throw new CommandError("bad_args", `${bare.map((p) => p.name).join(", ")} ${bare.length === 1 ? "has" : "have"} no holes to copy. Holes are circles up to ${MAX_HOLE} mm wide, not symbols, inside the outline of the panel.`, { argument: "from" });
     if (!from.some((p) => p.holes.length > 1)) throw new CommandError("bad_args", "One hole is not a pattern. Give a panel with at least two holes.", { argument: "from" });
@@ -95,7 +95,7 @@ register({
   },
   run(s, a) {
     const f = found(s, a.fixed);
-    const r = checkHoles(s.doc, f, { edge: lengthIn(s, a.edge, "edge", 1, 500), thickness: lengthIn(s, a.thickness, "thickness", 1, 100) }, a.panels === undefined ? undefined : pick(s, f, a.panels, "panels"));
+    const r = checkHoles(s.doc, f, { edge: lengthIn(s, a.edge, "edge", 1, 500), thickness: lengthIn(s, a.thickness, "thickness", 1, 100) }, a.panels === undefined ? undefined : panelArgs(s, f, a.panels, "panels"));
     return {
       ok: !r.problems.length,
       panels: r.panels,

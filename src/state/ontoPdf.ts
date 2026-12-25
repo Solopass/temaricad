@@ -8,6 +8,7 @@ import { openPage, pdfPrint } from "../io/pdfStamp";
 import { type PrimContext, entityBBox } from "../kernel/prims";
 import type { CadDocument } from "../kernel/types";
 import { type PdfSource, printedAt, underlayBox } from "../kernel/underlay";
+import { HOLE_TAG } from "./panelHoles";
 import { READ_TAG } from "./panelsFromPdf";
 import { withScaleLines } from "./scaleLines";
 
@@ -58,10 +59,22 @@ export function drawingOntoPdf(all: CadDocument, ctx: PrimContext, bytes: Uint8A
     else drawn++;
   }
   if (!drawn) throw new PdfProblem(outside ? "Nothing you drew lies on the page of the PDF." : read ? "Everything in the drawing was read from this PDF, so there is nothing new to put on it." : "The drawing has nothing visible to put on the PDF.");
-  const { ops, look } = plotOver(buildDisplayList(withScaleLines(doc, { scale }), ctx, Math.max(1e-4, 0.02 * scale)), shows, scale, { scale, monochrome: o.monochrome });
+  const list = buildDisplayList(withScaleLines(doc, { scale }), ctx, Math.max(1e-4, 0.02 * scale));
+  // At true size a rivet hole is too small to see on a sheet, so the sheet draws dots, and new holes get the same ones.
+  let dots = 0;
+  if (u.dots)
+    for (const e of doc.entities) {
+      if (e.kind !== "circle" || !e.tags?.includes(HOLE_TAG) || off.has(e.layerId) || (2 * e.r) / scale >= u.dots) continue;
+      dots++;
+      const r = (u.dots / 2) * scale;
+      const ring = Array.from({ length: 24 }, (_, i) => ({ x: e.center.x + r * Math.cos((i * Math.PI) / 12), y: e.center.y + r * Math.sin((i * Math.PI) / 12) }));
+      list.marks.push({ t: "fill", rings: [ring], color: e.style?.color ?? doc.layers.find((l) => l.id === e.layerId)?.color ?? "#000000" });
+    }
+  const { ops, look } = plotOver(list, shows, scale, { scale, monochrome: o.monochrome });
   const notes = [
     ...(outside ? [`${outside === 1 ? "1 object lies" : `${outside} objects lie`} beside the page and ${outside === 1 ? "is" : "are"} left out.`] : []),
     ...(read ? [`${read === 1 ? "1 object" : `${read} objects`} read from this PDF ${read === 1 ? "is" : "are"} left out, because the page shows ${read === 1 ? "it" : "them"} already. If you moved or changed any of them, that is not on the copy.`] : []),
+    ...(dots ? [`${dots === 1 ? "The new hole is" : `The ${dots} new holes are`} marked with dots as wide as those the sheet has, because at true size they could not be seen.`] : []),
     ...(page.signed ? ["The PDF has a digital signature. PDF programs will say that the copy was changed after signing."] : []),
   ];
   return { pdf: page.add(ops, look), page: number ?? 1, drawn, outside, notes };

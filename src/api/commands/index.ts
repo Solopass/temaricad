@@ -11,6 +11,7 @@ import "./rooms";
 import "./planDims";
 import "./schedule";
 import "./holes";
+import "./holeDims";
 import "./readPanels";
 import "./wallstyles";
 import "./solids";

@@ -497,6 +497,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "dimension_holes",
+    description:
+      "Dimension the holes of panels in one call, the way shop drawings do: from the edges to the first hole and from hole to hole, across and up. Use this for holes in panels instead of add_dimensions; it finds the panels and holes and does all placing itself, clear of what is there, so {} is enough. Without panels it takes those whose holes are not on the PDF behind the drawing yet, or else all with holes. " +
+      `Call it after copy_holes, and again after a change: it replaces its earlier dimensions, which are named "hole dimensions". each: true puts all of them on every panel; otherwise panels in line share one row. crowded: panels where a number lies over something; tell the user.`,
+    inputSchema: obj({ panels: { type: "array", items: { type: "string" }, minItems: 1, description: "Panel numbers, names or ids. Only when the user wants some of them." }, each: { type: "boolean" } }, []),
+  },
+  {
     name: "check_holes",
     description:
       "Check the holes of all panels in the drawing: panel numbers used twice, panels with no fixed hole or more than one, holes too near an edge or over it, holes on top of each other, and with the thickness also holes too far apart. Tell the user every problem, and the notes. Don't repair a drawing of someone else without being asked.",
@@ -1112,6 +1119,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_panel_fixings: "panels",
   read_panels: "panels",
   copy_holes: "panels",
+  dimension_holes: "panels",
   check_holes: "panels",
   export_panel_list: "panels",
   export_panel_cuts: "panels",
