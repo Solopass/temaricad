@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { execute } from "../src/api/commands";
 import { Session, newDocument } from "../src/api/session";
 import { importDxf, pairs } from "../src/io/dxfCodec";
+import { parseDocument, serializeDocument } from "../src/io/nativeJson";
 import { closestOnPrim, primPoint, primsOf } from "../src/kernel/prims";
 import type { CadDocument, Entity, PolylineEntity } from "../src/kernel/types";
 
@@ -279,4 +280,67 @@ test("a groove across a part is told, whatever its layer is called; so is a pock
   const inside = (name: string) => check(make([box(0, 0, 300, 600), { ...box(50, 290, 200, 20), layerId: "B" } as Part<Entity>], two(name)));
   expect(kinds(inside("Pocket 10"))).toEqual(["depth"]);
   expect(inside("Holes").notes).toBeUndefined();
+});
+
+const plus = (...more: [string, object][]) => ({ layers: [...newDocument().layers, ...more.map(([name, o]) => ({ ...newDocument().layers[0], id: name, name, ...o }))] });
+const on = (layerId: string, e: Part<Entity>) => ({ ...e, layerId }) as Part<Entity>;
+
+test("a groove with its depth is no hole: size, corner, area and the name in the file", () => {
+  const layers = plus(["Shelf", { cut: { kind: "pocket", depth: 9.525 } }], ["Pins", { cut: { kind: "drill", depth: 12 } }], ["Screws", { cut: { kind: "drill" } }]);
+  // The groove is drawn past both edges, as is usual.
+  const s = make([box(0, 0, 300, 600), on("Shelf", box(-5, 290, 310, 20)), on("Pins", circle(50, 100, 3)), on("Screws", circle(50, 500, 4))], layers);
+  const r = cut(s);
+  expect(r).toMatchObject({ ready: true, width: 300, height: 600, parts: 1, holes: 1, layerNames: ["Shelf_pocket_9.525mm", "Pins_drill_12mm", "Screws_drill"] });
+  expect(r.area).toBeCloseTo(300 * 600 - Math.PI * 16, 0);
+  expect(r.notes).toBeUndefined();
+  expect(r.work).toEqual([{ layer: "Shelf", work: "pocket", depth: 9.525, shapes: 1 }, { layer: "Pins", work: "drill", depth: 12, shapes: 1 }, { layer: "Screws", work: "drill", shapes: 1 }]);
+  expect(r.back.layers.map((l: any) => l.name)).toEqual(expect.arrayContaining(["Shelf_pocket_9.525mm", "Pins_drill_12mm"]));
+  // The part's own corner lies at 0,0, not the groove's; the part is cut last.
+  expect(r.kinds.at(-1)).toBe("LWPOLYLINE");
+  const last = r.back.entities.at(-1) as PolylineEntity;
+  expect([Math.min(...last.points.map((p) => p.x)), Math.max(...last.points.map((p) => p.x))]).toEqual([0, 300]);
+  expect(cut(s, { units: "in" }).layerNames[0]).toBe("Shelf_pocket_0.375in");
+  const plain = cut(s, { plainNames: true });
+  expect(plain.layerNames).toBeUndefined();
+  expect(plain.back.layers.map((l: any) => l.name)).toContain("Shelf");
+});
+
+test("engraving may be open, meet and cross; the same on a layer that is cut may not", () => {
+  const lines = [line(20, 20, 80, 20), line(50, 20, 50, 60), line(20, 40, 80, 45)];
+  const as = (c: object) => check(make([box(0, 0, 100, 100), ...lines.map((l) => on("E", l))], plus(["E", c])));
+  expect(as({ cut: { kind: "engrave", depth: 1 } })).toMatchObject({ ready: true, openLines: 0, parts: 1, holes: 0 });
+  expect(as({}).ready).toBe(false);
+  expect(as({ cut: { kind: "pocket", depth: 1 } }).ready).toBe(false);
+});
+
+test("what a layer's work leaves to ask: no depth, a pocket too narrow, drilling that isn't round, through over the edge", () => {
+  const one = (cutAs: object | undefined, e: Part<Entity>, args = {}) => check(make([box(0, 0, 300, 600), on("P", e)], plus(["P", cutAs ? { cut: cutAs } : {}])), args);
+  expect(one({ kind: "pocket" }, box(50, 50, 100, 20)).notes[0].message).toContain("not how deep");
+  expect(kinds(one({ kind: "pocket", depth: 5 }, box(50, 50, 100, 4), { cutter: 6 }))).toEqual(["corner", "slot"]);
+  // The corners of a groove that runs through are in the open, also when it is drawn past the edge.
+  expect(one({ kind: "pocket", depth: 5 }, box(0, 50, 300, 20), { cutter: 6 }).notes).toBeUndefined();
+  expect(one({ kind: "pocket", depth: 5 }, box(-5, 50, 310, 20), { cutter: 6 }).notes).toBeUndefined();
+  expect(one({ kind: "pocket", depth: 5 }, box(-5, 50, 100, 20), { cutter: 6 }).notes[0].message).toContain("2 inside corners");
+  expect(kinds(one({ kind: "drill" }, box(50, 50, 100, 20)))).toEqual(["drill"]);
+  expect(one({ kind: "drill", depth: 5 }, circle(50, 50, 2), { cutter: 6 }).notes).toBeUndefined();
+  expect(one({ kind: "through" }, box(0, 290, 300, 20)).notes[0].message).toContain("Both are cut all the way through");
+});
+
+test("a layer's work: set, changed, taken off, refused, and kept in the file", () => {
+  const s = make([]);
+  const run = (name: string, args: object) => execute(s, name, args as any);
+  expect(run("layer.add", { name: "G", work: "pocket", depth: "3/8\"" }).ok).toBe(true);
+  const g = () => s.doc.layers.find((l) => l.name === "G")!.cut;
+  expect(g()).toEqual({ kind: "pocket", depth: 9.525 });
+  run("layer.set", { layer: "G", depth: 5 });
+  expect(g()).toEqual({ kind: "pocket", depth: 5 });
+  const back = parseDocument(serializeDocument(s.doc)).doc;
+  expect(back.layers.find((l: any) => l.name === "G")!.cut).toEqual({ kind: "pocket", depth: 5 });
+  run("layer.set", { layer: "G", work: "through" });
+  expect(g()).toEqual({ kind: "through" });
+  expect(run("layer.set", { layer: "G", depth: 5 }).ok).toBe(false);
+  run("layer.set", { layer: "G", work: "none" });
+  expect(g()).toBeUndefined();
+  expect(run("layer.add", { name: "H", depth: 5 }).ok).toBe(false);
+  expect(s.doc.layers.some((l) => l.name === "H")).toBe(false);
 });

@@ -462,6 +462,14 @@ export type Entity =
 
 export type EntityKind = Entity["kind"];
 
+/** What a CNC machine does with a layer. through: cuts the outline out. pocket: clears the inside. engrave: follows the line. */
+export const LAYER_WORK = ["through", "pocket", "engrave", "drill"] as const;
+export interface LayerCut {
+  kind: (typeof LAYER_WORK)[number];
+  /** From the top of the material, mm. Absent: all the way through, or not said yet for a pocket or an engraving. */
+  depth?: number;
+}
+
 export interface Layer {
   id: Id;
   name: string;
@@ -476,6 +484,8 @@ export interface Layer {
   plot?: boolean;
   /** Pen weight in paper millimetres for objects that do not set their own. */
   lineWeight?: number;
+  /** For parts cut on a CNC machine. Absent: not said, which counts as cut through. */
+  cut?: LayerCut;
   /**
    * Drawing scale as model units per paper unit, e.g. 48 for 1/4" = 1'-0".
    * All layers share one millimetre model space, so geometry, snapping and
