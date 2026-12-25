@@ -42,6 +42,7 @@ import { COMMAND_HANDLERS } from "./commands";
 import { FILE_HANDLERS, keepUnsaved } from "./fileTools";
 import { lengthsInMm } from "./lengths";
 import { drawnOnPanels, refusePartial } from "./guards";
+import { partsAmong, refusePart } from "./scenes";
 import { madeSets, setsAmong } from "./madeSets";
 
 export { AgentToolError, type AgentHost } from "./common";
@@ -143,6 +144,7 @@ const handlers: Record<string, Handler> = {
     guardEditable(doc);
     const ents = editable(doc, idsArg(a));
     if (!ents.length) fail("'ids' is empty");
+    refusePart(ents);
     let about = pointArg(a, "about", false);
     if (!about) {
       const b = bboxOf(ents);
@@ -173,6 +175,7 @@ const handlers: Record<string, Handler> = {
     const ents = editable(doc, idsArg(a));
     if (!ents.length) fail("'ids' is empty");
     refusePartial(doc, ents);
+    const parts = partsAmong(ents);
     const own = ownObjects();
     const others = host.unattended ? [] : ents.filter((e) => !own.has(e.id));
     if (others.length) {
@@ -189,7 +192,7 @@ const handlers: Record<string, Handler> = {
         : {};
     const still = editable(now, ents.map((e) => e.id));
     store().commit(removePatch(now, `${AGENT_LABEL}delete`, still.map((e) => e.id)));
-    return { deleted: still.length, ...copy };
+    return { deleted: still.length, ...(parts.length ? { note: `The whole scene is gone, also its parts ${parts.map((p) => JSON.stringify(p)).join(", ")}.` } : {}), ...copy };
   },
 
   set_layer(a) {

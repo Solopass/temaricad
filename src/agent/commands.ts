@@ -18,6 +18,8 @@ import { bestScale, fillingWindows, fuller, mainExtent, onOneThing, refilled, sh
 import { viewOf } from "../state/solidViews";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { namesFor } from "./madeSets";
+import { besideMiddle, placeOpenings } from "./openingPlaces";
+import { besideOf, overScene, partOf, partsOf, refusePart, type Scene, sceneAt, scaleOf } from "./scenes";
 import { lookOfFinish } from "./finishColor";
 import { placesNamed } from "./openingNames";
 import { keepUnsaved } from "./fileTools";
@@ -25,6 +27,9 @@ import { outlineAround, revisionRows } from "../state/revisions";
 import { type FindOptions, findText, finder, replaceWords } from "../state/findText";
 import { layoutPaper, onSheet } from "../state/sheetModel";
 import { isPartCallout } from "../state/viewNotes";
+import { readView } from "../kernel/solidItems";
+import { transformEntity } from "../kernel/edit";
+import { replacePatch } from "../state/ops";
 import { layerName } from "../kernel/wallBuild";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, Entity, PaperViewport } from "../kernel/types";
@@ -340,7 +345,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const group = only[0]?.groups?.[0];
     const apart = only.length > 1 && !(group && only.every((e) => e.groups?.[0] === group));
     const items = apart ? pieces[0].ids.map((id, i) => ({ label: `${pieces[0].label} ${i + 1}`, ids: [id] })) : pieces;
-    for (const it of items) editable(store().doc, it.ids);
+    for (const it of items) refusePart(editable(store().doc, it.ids));
     for (const k of ["gap", "margin"]) if (a[k] !== undefined) numArg(a, k, { ...(k === "margin" ? { min: 0 } : {}) });
     const done = oneStep("arrange", (run) => run("arrange", { ...a, items: items.map((it) => it.ids) })) as { changed: number; gap?: number; items: [number, number, number, number][] };
     return { moved: done.changed, ...(done.gap === undefined ? {} : { gap: round(done.gap) }), items: done.items.map(([minX, minY, maxX, maxY], i) => ({ item: items[i].label, minX: round(minX), minY: round(minY), maxX: round(maxX), maxY: round(maxY) })) };
@@ -348,12 +353,17 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   draw_solids(a) {
     onlyKeys(a, ["solids", "at", "name", "view", "scale"], "draw_solids");
-    return drawnView("draw.solids", "3D view", a, { solids: plainSolids(a.solids) });
+    const solids = plainSolids(a.solids);
+    const scene = sceneAt(pointArg(a, "at")!);
+    return scene && Array.isArray(solids) ? joinScene(scene, solids, a) : drawnView("draw.solids", "3D view", a, { solids });
   },
 
   edit_solids(a) {
     onlyKeys(a, ["name", "change", "remove", "add", "view"], "edit_solids");
-    return editedView(a.add === undefined ? a : { ...a, add: plainSolids(a.add) }, "solids", (d) => ({ view: d.view, solids: d.solids }));
+    // What is added to a part by its name goes on belonging to that part.
+    const view = Array.isArray(a.add) && typeof a.name === "string" ? viewOf(store().doc, store().doc.entities.find((e) => e.id === viewId(a.name))) : null;
+    const part = view && view !== "changed" && view.recipe.solids.some((s) => s.part === a.name) ? { part: a.name } : {};
+    return editedView(a.add === undefined ? a : { ...a, add: (plainSolids(a.add) as unknown[]).map((s) => ({ ...(s as Args), ...part })) }, "solids", (d) => ({ view: d.view, solids: d.solids }));
   },
 
   draw_wall_view(a) {
@@ -376,8 +386,9 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     return editedView({ ...a, add: namedLayers(readyLayers(a.add, false), layers) }, "wall3d", (d) => d, labelled ? (run) => run("wall3d.notes", { id: group }) : undefined);
   },
 
-  draw_panels(a) {
-    onlyKeys(a, ["at", "name", ...Object.keys(PANELS)], "draw_panels");
+  draw_panels(given) {
+    onlyKeys(given, ["at", "name", ...Object.keys(PANELS)], "draw_panels");
+    const { args: a, told: places } = withPlaces(given);
     const { doc } = store();
     const at = a.at === undefined ? undefined : pointArg(a, "at")!;
     const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
@@ -394,7 +405,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       refuseStacked(made.group);
       return made;
     });
-    return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...panelsTold(r), note: "The table of panels stands beside or below the wall and goes by the same name." };
+    return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...withWarnings(panelsTold(r), places), note: "The table of panels stands beside or below the wall and goes by the same name." };
   },
 
   edit_panels(given) {
@@ -405,11 +416,13 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const now = store().doc.entities.find((e) => e.id === id);
     const old = now ? panelsOf(store().doc, now) : null;
     const was = old && old !== "changed" ? old.layout : undefined;
+    const { args, told: places } = withPlaces(a, was);
+    a = args;
     if (was) a = { ...a, ...(Array.isArray(a.openings) ? { openings: keepNames(a.openings, was.openings) } : {}) };
     const { name, title, ...change } = a;
     noZeroJoint(a, (a.system as string | undefined) ?? was?.system ?? "plain");
     const look = lookFor(a, was);
-    if (Object.keys(a).length > 1) return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), ...panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...look, ...(title === undefined ? {} : { name: title }) })) as PanelsResult) };
+    if (Object.keys(a).length > 1) return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), ...withWarnings(panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...look, ...(title === undefined ? {} : { name: title }) })) as PanelsResult), places) };
     const r = execute(agentSession, "panels.info", { id });
     if (!r.ok) return fail(toolWords(r.error.message));
     const info = r.data as PanelsResult & { layout: object };
@@ -974,16 +987,84 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
   const scale = a.scale === undefined ? {} : { scale: numArg(a, "scale", { pos: true }) };
   const r = oneStep(label, (run) => run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin?: number[]; wall?: object; scale?: number; warnings?: string[] };
   const [minX, minY, maxX, maxY] = r.bbox.map(round);
+  const over = overScene(store().doc.entities.find((e) => e.id === r.created[0])?.groups?.at(-1));
   return {
     name,
     shapes: r.created.length,
     ...(r.wall ? { wall: r.wall, scale: r.scale } : {}),
     bbox: { minX, minY, maxX, maxY },
     ...(r.origin ? { frontLeftFloorCorner: { x: round(r.origin[0]), y: round(r.origin[1]) } } : {}),
-    ...(r.warnings ? { warnings: r.warnings.map(toolWords) } : {}),
+    ...(over.length || r.warnings ? { warnings: [...(r.warnings ?? []).map(toolWords), ...over] } : {}),
     note: `Use the name for all of it, e.g. move_rotate_scale {"ids": [${JSON.stringify(name)}]}.`,
   };
 }
+
+/** Draws the solids into a scene that stands there already. A name used before replaces that part, so a second try doesn't lie inside the first. */
+function joinScene(scene: Scene, raw: unknown[], a: Args) {
+  const { doc } = store();
+  const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+  drawable(layer);
+  const { view } = scene;
+  let n = 2;
+  while (idsFor(`${scene.name} part ${n}`)[0] !== `${scene.name} part ${n}`) n++;
+  const part = nameTag(a).tags?.[0] ?? `${scene.name} part ${n}`;
+  const kept = view.recipe.solids.filter((s) => partOf(scene, s) !== part);
+  const scale = a.scale === undefined ? undefined : numArg(a, "scale", { pos: true });
+  const same = (v: unknown) => JSON.stringify(typeof v === "string" ? v : Object.entries(v as object).filter(([, x]) => x).sort());
+  const otherView = a.view !== undefined && same(readView(a.view)) !== same(view.recipe.view);
+  if (kept.length && (otherView || (scale !== undefined && Math.abs(scale / scaleOf(scene) - 1) > 0.01))) {
+    fail(
+      `The 3D view ${JSON.stringify(scene.name)} already stands at this "at", with another ${otherView ? "view" : "scale"}, so nothing was drawn. If this belongs to the same scene leave out ${otherView ? "view" : "scale"}: it then joins that picture. ` +
+        `For a separate picture give another place, such as "at": ${JSON.stringify(besideOf(scene))}.`,
+    );
+  }
+  const layers = new Set(doc.layers.map((l) => l.id));
+  const old = kept.map(({ layer: l, ...s }) => ({ ...s, ...(l && layers.has(l) ? { layer: l } : {}) }));
+  const own = { ...(part === scene.name ? {} : { part }), ...(layer.id === view.carrier.layerId ? {} : { layer: layer.id }) };
+  const fresh = raw.map((s) => (s && typeof s === "object" && !Array.isArray(s) ? { ...own, ...s } : s));
+  const r = oneStep("3D view", (run) => {
+    const done = run("solids.edit", { id: view.carrier.id, solids: [...old, ...fresh], ...(otherView ? { view: a.view } : {}) }) as { created: string[]; solids: number; warnings?: string[] };
+    // The picture may have grown to the left or down: its corner stays where it was asked for.
+    const ids = new Set(done.created);
+    const shapes = store().doc.entities.filter((e) => ids.has(e.id));
+    const k = scale === undefined || kept.length ? 1 : scale / scaleOf(scene);
+    const box = bboxOf(shapes)!;
+    const T = { a: k, b: 0, c: 0, d: k, e: scene.box.minX - k * box.minX, f: scene.box.minY - k * box.minY };
+    if (k !== 1 || Math.hypot(T.e, T.f) > 1e-6) store().commit(replacePatch(`${AGENT_LABEL}transform`, shapes.map((e) => [e, transformEntity(e, T)]), { transform: T }));
+    return done;
+  });
+  const now = sceneAt({ x: scene.box.minX, y: scene.box.minY });
+  const b = now?.box ?? scene.box;
+  const parts = now ? partsOf(now) : [part];
+  return {
+    name: scene.name,
+    ...(part === scene.name ? {} : { part }),
+    parts,
+    pieces: r.solids,
+    bbox: { minX: round(b.minX), minY: round(b.minY), maxX: round(b.maxX), maxY: round(b.maxY) },
+    ...(r.warnings ? { warnings: r.warnings.map(toolWords) } : {}),
+    note:
+      (kept.length === view.recipe.solids.length ? `Joined the picture ${JSON.stringify(scene.name)}, which stands at this "at": all of it is one scene now.` : `Took the place of the ${JSON.stringify(part)} that was there.`) +
+      ` To change a part draw it again with the same name and "at"; to take one out: edit_solids {"name": ${JSON.stringify(scene.name)}, "remove": [${JSON.stringify(parts.at(-1))}]}. A separate picture needs an "at" clear of this one.`,
+  };
+}
+
+/** Works out openings that were placed by words, and says when one stands a little beside the middle. */
+function withPlaces(a: Args, was?: { width: number; height: number }): { args: Args; told: string[] } {
+  if (!Array.isArray(a.openings)) return { args: a, told: [] };
+  const wall = () => {
+    const corners = Array.isArray(a.outline) ? (a.outline as Args[]) : null;
+    const size = (k: "x" | "y", own: unknown, old?: number) => (corners ? Math.max(...corners.map((p) => Number(p?.[k]))) : typeof own === "number" ? own : old);
+    const [width, height] = [size("x", a.width, was?.width), size("y", a.height, was?.height)];
+    return width && height ? { width, height } : fail("Give the width and height of the wall, so that the openings can be placed on it.");
+  };
+  const { openings, placed } = placeOpenings(a.openings, wall);
+  const list = openings as Box[];
+  const told = placed ? [`Placed by their lower left corner: ${list.map((o, i) => `${o.name || `opening ${i + 1}`} at x ${round(o.x)}, y ${round(o.y)}`).join("; ")} (mm).`] : [];
+  const sized = !!a.outline || a.width !== undefined || !!was;
+  return { args: { ...a, openings }, told: placed ? told : sized ? besideMiddle(openings, wall().width, store().doc.units) : [] };
+}
+const withWarnings = <T extends { warnings?: string[] }>(r: T, more: string[]): T => (more.length ? { ...r, warnings: [...(r.warnings ?? []), ...more] } : r);
 
 interface DetailsResult {
   at: [number, number];

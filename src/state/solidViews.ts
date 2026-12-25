@@ -1,6 +1,6 @@
 // 3D views in the drawing. A view is a group of flat shapes. One of them carries what the view is made
 // from (PolylineEntity.view3d), so the view can be opened again, changed and redrawn where it stands.
-import { DEFAULT_EDGE_COLOR, MAX_SOLIDS, type RecipePicture, type SolidsRecipe, countSolids, pictureOf } from "../kernel/solidItems";
+import { DEFAULT_EDGE_COLOR, MAX_SOLIDS, type RecipePicture, type SolidsRecipe, countSolids, namesOf, pictureOf } from "../kernel/solidItems";
 import { multiply } from "../kernel/transform";
 import type { CadDocument, Entity, Id, PolylineEntity } from "../kernel/types";
 import { type Vec2, cross, dist, sub } from "../kernel/vec";
@@ -50,7 +50,7 @@ export function viewShapes(doc: CadDocument, recipe: SolidsRecipe, pic: RecipePi
   const itemOf = (solid: number) => recipe.solids[pic.piece[solid]];
   const make = (r: RecipePicture["edges"][number], style: Entity["style"]): PolylineEntity => {
     const item = itemOf(r.solid);
-    const tags = [...new Set([...look.tags, ...(item.name ? [item.name] : [])])];
+    const tags = [...new Set([...look.tags, ...namesOf(item)])];
     return {
       id: look.newId(),
       layerId: item.layer && layers.has(item.layer) ? item.layer : look.layerId,
@@ -123,7 +123,7 @@ export function redrawPatch(doc: CadDocument, view: FoundView, recipe: SolidsRec
   if (countSolids(recipe.solids) > MAX_SOLIDS) throw new Error(`At most ${MAX_SOLIDS} solids in one view, repeats and back panels included (this has ${countSolids(recipe.solids)}).`);
   const pic = pictureOf(recipe);
   if (!pic.areas.length) throw new Error("Nothing of these solids can be seen.");
-  const own = view.recipe.solids.flatMap((s) => (s.name ? [s.name] : []));
+  const own = view.recipe.solids.flatMap(namesOf);
   const { carrier } = view;
   // Tags every shape has belong to the view; piece names are put back on by the new description.
   const tags = (carrier.tags ?? []).filter((t) => !own.includes(t) || view.members.every((e) => e.tags?.includes(t)));

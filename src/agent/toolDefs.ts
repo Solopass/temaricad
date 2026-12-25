@@ -200,8 +200,8 @@ const TABLE_LOOK = {
 };
 
 /** How to write a size, for tools that get theirs from what the user said. */
-const SIZES = 'A number is mm. When the user gives feet or inches, copy that as text with its unit, such as "30 ft", "6 ft 4 in" or "5/8 in"; never convert it yourself.';
-const UNITS = "Numbers are millimetres; other units go in as text, such as \"30 ft\" or \"5/8 in\"; x grows right, y grows up; angles are degrees, counter-clockwise.";
+const SIZES = 'A number is mm. When the user gives feet or inches, copy that as text with its unit, such as "30 ft", "6 ft 4 in" or "5/8 in"; never convert it yourself. A size may be a sum: "(40 ft - 6 ft)/2" or "3*300 + 2*25"; the app works it out.';
+const UNITS = "Numbers are millimetres; other units go in as text, such as \"30 ft\" or \"5/8 in\"; a sum such as \"3*300 + 2*25\" is worked out for you; x grows right, y grows up; angles are degrees, counter-clockwise.";
 
 export const AGENT_TOOLS: AgentToolDef[] = [
   {
@@ -324,7 +324,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       "box: x, y, z = its left front bottom corner, w (width), d (depth), h (height). cylinder: x, y, z = middle of its bottom, r, length; axis x or y lays it down (then x, y, z = middle of its left or front end). " +
       "profile: an outline seen from the front (x, z), from y, d deep. slab: an outline seen from above (x, y), from z, h high, such as a table top. rail: an outline seen from the right (y, z), from x, w long, such as a girt or a ribbed panel. Their points take via for curved sides, as path does. " +
       "board (thickness) makes a box or profile hollow and open at the front, like a shelf box; back is the colour of its back panel. color is that of the front; tops are made lighter and sides darker. repeat {count, dx, dy, dz} makes count of them in all, each that much further along. " +
-      "Everything becomes flat shapes under one name. at is where the lower left corner of the picture goes. view: iso-right (default) and iso-left are isometric and show the front, top and that side; front-right and front-left keep the front undistorted; perspective-right and perspective-left look like a photo. Or {turn, tilt, perspective} in degrees: turn 35 = walked round to the right, tilt 20 = looking down a little, perspective 0 to 100. Change it later with edit_solids.",
+      "Everything becomes flat shapes under one name. at is where the lower left corner of the picture goes. One scene is one picture: solids drawn in a later call with the same at join it, x, y, z counting from the same point, and a name used again takes the place of what had it. Give a separate picture an at clear of the others. view: iso-right (default) and iso-left are isometric and show the front, top and that side; front-right and front-left keep the front undistorted; perspective-right and perspective-left look like a photo. Or {turn, tilt, perspective} in degrees: turn 35 = walked round to the right, tilt 20 = looking down a little, perspective 0 to 100. Change it later with edit_solids.",
     inputSchema: obj(
       {
         solids: { type: "array", minItems: 1, maxItems: 100, items: { anyOf: SOLID_SCHEMAS } },
@@ -377,7 +377,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "draw_panels",
     description:
       `Lay out panels on a wall face seen flat, as on a shop drawing for metal, composite or phenolic wall panels. ${SIZES} Give width and height, or outline for a wall that isn't a rectangle; the app places the panels, cuts them at the edges and around windows and doors, numbers them, and adds a table with the count and size of each. Never draw the panels or their table yourself. ` +
-      "openings: x and y of the lower left corner, from the lower left corner of the wall. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For a wall seen in 3D with its layers use draw_wall_view.",
+      "openings: x and y of the lower left corner, from the lower left corner of the wall; or in words, and the app works out the corner: \"middle\" (of the wall), \"middle at 20 ft\", and for x \"evenly\" on each opening to spread them with equal space, also on both sides of a door. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For a wall seen in 3D with its layers use draw_wall_view.",
     inputSchema: obj({ ...PANELS, name: nameArg, at: { ...point, description: "Lower left corner of the wall. Leave it out: the app then sets everything out on the sheet, clear of the title block." } }, ["panelWidth", "panelHeight"]),
   },
   {

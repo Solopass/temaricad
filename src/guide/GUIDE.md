@@ -280,7 +280,9 @@ Some mistakes are refused, with a message that says what to do instead: a panel 
 
 The agent can name what it draws and use that name later. The name is kept as a tag on the object. When it looks at the drawing it also gets a list, in words, of what is probably wrong: overlapping text, text that sticks out of its box, objects hidden under a later one or drawn twice, line ends that nearly meet, uneven spacing. That helps local models that can't see pictures.
 
-A 3D-looking view is made of flat filled shapes in one group. The agent can change its pieces or its viewpoint, and it is then drawn again in its place.
+A 3D-looking view is made of flat filled shapes in one group. The agent can change its pieces or its viewpoint, and it is then drawn again in its place. When it draws one scene in several steps, such as a cabin and then its trees, the steps with the same place on the drawing become one picture.
+
+It can place doors, windows and lights in a panel layout by words: in the middle, with the middle at a size, or spread evenly, and it can give a size as a sum. TemariCad works out the numbers.
 
 Some things only the `tcad` commands can do so far: wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and a picture or PDF behind the drawing. An AI that should do those needs the other way in: `bun run tcad mcp --live` from the project folder, with the app started from `bun run dev` or `bun run tauri dev`, or an installed app with its live bridge turned on (see the README). It offers every command and never asks you first.
 
