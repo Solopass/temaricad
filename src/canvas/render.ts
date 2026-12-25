@@ -8,7 +8,7 @@ import { TEXT_FONT, cssFont, faceOf } from "../kernel/fonts";
 import { LINE_HEIGHT, shownText, textLines, textWidth } from "../kernel/textMetrics";
 import { type GripCtx, gripsOf } from "../kernel/handles";
 import { hasLayerOverrides, layersForViewport } from "../kernel/viewportLayers";
-import { entityHatch, outlineOf, patternById, symbolFill } from "../kernel/hatch";
+import { entityHatch, hatchScale, outlineOf, patternById, symbolFill } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { drawnWith, type Prim, type PrimContext, type SymbolPart, entityBBox, flattenPrim, paintSymbol, primsOf, symbolTexts } from "../kernel/prims";
 import type { Vec2 } from "../kernel/vec";
@@ -477,7 +477,7 @@ export function fillEntity(ctx: CanvasRenderingContext2D, e: Entity, dc: DrawCon
   const pat = patternById(e.style?.fill);
   if (!pat) return;
   const layer = dc.layers.get(e.layerId);
-  const k = (layer?.scale ?? 1) * (e.style?.fillScale ?? 1);
+  const k = hatchScale(pat, layer?.scale ?? 1, e.style?.fillScale);
   const { rings, result } = entityHatch(e, pat.id, k, dc.symbols);
   if (!rings) return;
   const path = () => {

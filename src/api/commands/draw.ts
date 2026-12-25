@@ -347,7 +347,7 @@ register({
     type: "object",
     properties: {
       at: { ...POINT, description: "A point inside the region to hatch." },
-      pattern: { type: "string", description: `solid, gray25, gray50, ansi31, crosshatch, steel, brick, concrete, insulation, wood, earth, sand, a material (${MATERIAL_IDS.join(", ")}) or fade. Default ansi31.` },
+      pattern: { type: "string", description: `solid, gray25, gray50, ansi31, crosshatch, steel, brick, concrete, insulation, wood, earth, sand, in real sizes for elevations lap-siding, board-batten, brick-veneer, shingles, standing-seam, tile, a material (${MATERIAL_IDS.join(", ")}) or fade. Default ansi31.` },
       scale: { type: "number", exclusiveMinimum: 0, description: "Pattern scale." },
       ...COMMON,
     },

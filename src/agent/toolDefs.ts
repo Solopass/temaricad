@@ -38,7 +38,7 @@ const trimMode = { type: "string", enum: ["both", "first", "none"], description:
 const relPath = (ext: string) => ({ type: "string", description: `File name or sub-path inside the agent folder, e.g. "plate${ext}".` });
 
 export const DASHES = ["solid", "dashed", "dotted", "dashdot", "center", "hidden"];
-export const FILLS = ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand", ...MATERIAL_IDS, FADE];
+export const FILLS = ["none", "solid", "gray25", "gray50", "ansi31", "crosshatch", "steel", "brick", "concrete", "insulation", "wood", "earth", "sand", "lap-siding", "board-batten", "brick-veneer", "shingles", "standing-seam", "tile", ...MATERIAL_IDS, FADE];
 export const UNIT_NAMES = ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"];
 /** Built-in wall styles (src/kernel/wallStyles.ts; a test keeps the two in step). */
 export const WALL_STYLE_IDS = ["stud", "insulated", "double-cavity", "brick-cavity"];

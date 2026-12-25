@@ -49,7 +49,7 @@ describe("hatch patterns", () => {
   test("every pattern renders something for a square", () => {
     for (const p of PATTERNS) {
       if (p.solid) continue;
-      const r = hatchRings([square], p, 1)!;
+      const r = hatchRings([square], p, p.real ? 0.1 : 1)!;
       expect([p.id, r.segs.length + r.dots.length > 0]).toEqual([p.id, true]);
     }
   });

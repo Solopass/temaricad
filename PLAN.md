@@ -7,7 +7,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 
 | Subject | What | Built |
 | --- | --- | --- |
-| Drafting | All tools of the blueprint, smart walls, associative dimensions, hatches, symbols, layers, five drafting standards | Nov 2026 |
+| Drafting | All tools of the blueprint, smart walls, associative dimensions, hatches, siding, shingles, brick and tile in real sizes, symbols (furniture, plumbing, electrical, laundry), layers, five drafting standards | Nov 2026 |
 | Files | `.tcad` with crash recovery, DXF, PDF, SVG, PNG, desktop app, web version | Nov to Dec 2026 |
 | Command line | One command registry for the in-app command line, `tcad`, live mode and MCP; undo between runs | Dec 2026 |
 | Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, sliding, pocket, bifold and garage doors and plain openings, all outside dimensions of a floor plan in one step, door and window numbers with their schedules, a hint when an outside dimension runs through the building, room checks (doors, passages through a bathroom or a bedroom, bathrooms reached only from outdoors, doors that hit a wall or each other, windows in inside walls, small steps in outside walls) | Dec 2026 |
@@ -90,6 +90,7 @@ A sheet whose middle lies away from the middle of the drawing, at a scale that c
 Drafting:
 
 - The room check goes by English room names.
+- Letters in a symbol turn with it, so GFCI on an outlet turned half around stands on its head.
 - Symbols with labels to fill in or sizes to adjust; hiding or isolating objects; saved layer states.
 - One-shot modifier keys in the middle of a command.
 

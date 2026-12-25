@@ -17,6 +17,14 @@ const E = (id: string, x: number, y: number, rx: number, ry: number): Entity => 
 const T = (id: string, x: number, y: number, text: string, height = 2.5): Entity => ({ id, layerId: "", kind: "text", position: { x, y }, text, height, rotation: 0, align: "center" });
 const def = (id: string, name: string, entities: Entity[]): SymbolDef => ({ id: `builtin:${id}`, name, origin: { x: 0, y: 0 }, entities });
 
+/** A blade of a ceiling fan, turned by `deg`. */
+const blade = (deg: number): Entity => {
+  const a = (deg * Math.PI) / 180;
+  const at = (x: number, y: number) => ({ x: x * Math.cos(a) - y * Math.sin(a), y: x * Math.sin(a) + y * Math.cos(a) });
+  return { id: `b${deg}`, layerId: "", kind: "polygon", points: [at(150, -20), at(600, -70), at(600, 70), at(150, 20)] };
+};
+const filled = (id: string, x0: number, y0: number, x1: number, y1: number): Entity => ({ ...R(id, x0, y0, x1, y1), style: { fill: "solid" } });
+
 /** A dashed line at `at` from `from` to `to`, in pieces: a symbol in a wall takes the line type of the wall. */
 const dashes = (id: string, from: number, to: number, at: number, n = 5, upright = false): Entity[] => {
   const step = (to - from) / (n - 0.4);
@@ -42,6 +50,18 @@ export const FIXTURE_SYMBOLS: SymbolDef[] = [
   def("light", "Ceiling Light", [C("c", 0, 0, 150), L("a", -150, -150, 150, 150), L("b", -150, 150, 150, -150)]),
   def("recessed", "Recessed Light", [C("c", 0, 0, 120), C("i", 0, 0, 50)]),
   def("smoke", "Smoke Detector", [C("c", 0, 0, 150), T("s", 0, -40, "SD")]),
+  def("outlet-gfci", "Outlet (GFCI)", [C("c", 0, 0, 100), L("a", -100, 0, 100, 0), L("b", 0, 100, 0, 200), T("t", 0, -240, "GFCI", 1.6)]),
+  def("outlet-240", "Outlet (240 V)", [C("c", 0, 0, 100), L("a", -100, 35, 100, 35), L("d", -100, -35, 100, -35), L("b", 0, 100, 0, 200), T("t", 0, -240, "240 V", 1.6)]),
+  def("switch-3way", "Switch (3-way)", [C("c", 0, 0, 80), T("s", 0, 130, "S3")]),
+  def("wall-light", "Wall Light", [C("c", 0, 0, 110), L("a", -78, -78, 78, 78), L("b", -78, 78, 78, -78), L("w", 0, 110, 0, 200), L("p", -90, 200, 90, 200)]),
+  def("fan-light", "Ceiling Fan with Light", [C("c", 0, 0, 150), ...[0, 90, 180, 270].map((d) => blade(d))]),
+  def("exhaust", "Exhaust Fan", [R("o", -160, -160, 160, 160), T("t", 0, -45, "EF")]),
+  def("panel", "Electrical Panel", [filled("o", -200, 0, 200, 100)]),
+  def("smoke-co", "Smoke and CO Alarm", [C("c", 0, 0, 170), T("s", 0, -35, "S/CO", 1.8)]),
+  def("washer", "Washer", [R("o", -343, -380, 343, 380), C("c", 0, -40, 250), T("t", 0, -85, "W")]),
+  def("dryer", "Dryer", [R("o", -343, -380, 343, 380), T("t", 0, -45, "D")]),
+  def("dishwasher", "Dishwasher", [R("o", -305, -305, 305, 305), T("t", 0, -45, "DW")]),
+  def("water-heater", "Water Heater", [C("c", 0, 0, 280), T("t", 0, -45, "WH")]),
 ];
 
 export const BUILTIN_SYMBOLS: SymbolDef[] = [
