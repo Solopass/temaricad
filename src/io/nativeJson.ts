@@ -190,6 +190,7 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
       // bulges[i] is segment i: n-1 entries for an open polyline, n for a closed one (a missing tail reads as 0).
       if (e.bulges !== undefined && !(Array.isArray(e.bulges) && e.bulges.every(isNum) && Array.isArray(e.points) && (e.bulges.length === e.points.length || e.bulges.length === e.points.length - 1))) delete any.bulges;
       if (e.holes !== undefined && !(Array.isArray(e.holes) && e.closed && e.holes.every((h) => isPts(h, 3)))) delete any.holes;
+      if (e.holeBulges !== undefined && !(Array.isArray(e.holeBulges) && e.holeBulges.length === e.holes?.length && e.holeBulges.every((b, i) => Array.isArray(b) && b.every(isNum) && (!b.length || b.length === e.holes![i].length)))) delete any.holeBulges;
       if (any.view3d !== undefined) {
         // Damaged: the shapes stay, as plain shapes.
         const recipe = readSavedRecipe(any.view3d);

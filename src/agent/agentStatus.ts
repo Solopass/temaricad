@@ -32,6 +32,8 @@ const PHRASES: Record<string, (a: A) => string> = {
   draw_panel_fixings: () => "drawing fastening layout",
   export_panel_list: (a) => `exporting panel list${named(a.path)}`,
   export_panel_cuts: (a) => `exporting cutting files${named(a.path)}`,
+  check_cutting: () => "checking what will be cut",
+  export_cutting: (a) => `exporting shapes to cut${named(a.path)}`,
   edit_panel_sections: () => "changing panel wall sections",
   edit_panel_fixings: () => "changing fastening layout",
   list_revisions: () => "checking revisions",

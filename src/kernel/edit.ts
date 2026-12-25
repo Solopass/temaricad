@@ -98,6 +98,7 @@ function moved(e: Entity, T: Transform2D): Entity {
         points: e.points.map(m),
         bulges: mirror && e.bulges ? e.bulges.map((b) => -b) : e.bulges,
         ...(e.holes ? { holes: e.holes.map((h) => h.map(m)) } : {}),
+        ...(mirror && e.holeBulges ? { holeBulges: e.holeBulges.map((h) => h.map((b) => -b)) } : {}),
       };
     case "polygon":
     case "spline":

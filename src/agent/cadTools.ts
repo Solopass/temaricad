@@ -6,7 +6,8 @@ import { type Vec2, dist } from "../kernel/vec";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
 import { mirrorAcross, rotateAbout, scaleAbout } from "../kernel/edit";
 import { type EditResult, type TrimMode, chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt } from "../kernel/booleanOps";
-import { booleanPolygons, entityAreaAndPerimeter, entityToRings, groupLoops, ringArea, type BooleanOp } from "../kernel/regionOps";
+import { booleanPolygons, entityAreaAndPerimeter, entityToRings, ringArea, type BooleanOp } from "../kernel/regionOps";
+import { BOOLEAN_TOL, roundBack } from "../kernel/roundBack";
 import { entityBBox, flattenPrim, primsOf } from "../kernel/prims";
 import { DIM_SETTING_KEYS, DIM_SETTING_RULES } from "../kernel/dimensions";
 import { handleAt } from "../kernel/handles";
@@ -207,8 +208,7 @@ type Rings = Vec2[][];
 
 /** Outline (counter-clockwise) and holes (clockwise) of a closed shape, so the signed areas add up to its net area. */
 function ringsOf(e: Entity): Rings | null {
-  // Fine flattening (0.01 mm): small holes and fillets keep their shape.
-  const r = entityToRings(e, store().index.ctx, 0.01);
+  const r = entityToRings(e, store().index.ctx, BOOLEAN_TOL);
   if (!r || e.kind === "wall") return r;
   return r.map((ring, i) => (ringArea(ring) > 0 === (i === 0) ? ring : [...ring].reverse()));
 }
@@ -369,11 +369,11 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     const tags = [...new Set((op === "subtract" ? src.slice(0, 1) : src).flatMap((e) => e.tags ?? []))];
     const keep = { ...(src[0].groups?.length ? { groups: src[0].groups } : {}), ...(tags.length ? { tags } : {}) };
     let holeCount = 0;
-    groupLoops(acc).forEach(({ outer, holes }, k) => {
+    roundBack(acc, src, store().index.ctx).forEach((shape, k) => {
       const nid = newId();
       added.push(nid);
-      holeCount += holes.length;
-      ops.push({ op: "add", index: base + k, entity: { id: nid, layerId: src[0].layerId, kind: "polyline", points: outer, closed: true, ...(holes.length ? { holes } : {}), ...(src[0].style ? { style: src[0].style } : {}), ...keep } });
+      holeCount += shape.holes?.length ?? 0;
+      ops.push({ op: "add", index: base + k, entity: { id: nid, layerId: src[0].layerId, kind: "polyline", ...shape, ...(src[0].style ? { style: src[0].style } : {}), ...keep } });
     });
     store().commit({ label: label(op), ops });
     return { added, ...(holeCount ? { holes: holeCount } : {}), removed: src.map((e) => e.id) };

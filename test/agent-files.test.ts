@@ -34,6 +34,20 @@ beforeEach(() => {
 const drawPlate = () => run("add_shapes", { shapes: [{ kind: "rect", center: { x: 0, y: 0 }, width: 100, height: 60 }, { kind: "circle", center: { x: 0, y: 0 }, r: 10 }] });
 
 describe("file tools, app side", () => {
+  test("parts for a CNC machine: checked, then exported without the words, and it says when they aren't ready", async () => {
+    await run("add_shapes", { shapes: [{ kind: "rect", center: { x: 0, y: 0 }, width: 100, height: 60 }, { kind: "circle", center: { x: 0, y: 0 }, r: 10 }, { kind: "text", text: "SHELF", position: { x: 0, y: 50 }, size: 5 }] });
+    expect(await run("check_cutting", { units: "mm" })).toMatchObject({ ready: true, parts: 1, holes: 1 });
+    const good = await run("export_cutting", { path: "shelf.dxf", units: "mm" });
+    expect(good).toMatchObject({ exported: "shelf.dxf", ready: true });
+    expect(good.note).toBeUndefined();
+    expect(text(good.__file.base64)).toContain("CIRCLE");
+    expect(text(good.__file.base64)).not.toContain("SHELF");
+    await run("add_shapes", { shapes: [{ kind: "line", a: { x: 200, y: 0 }, b: { x: 300, y: 0 } }] });
+    const open = await run("export_cutting", { path: "shelf2.dxf", units: "mm" });
+    expect(open.ready).toBe(false);
+    expect(open.note).toContain("Not ready to cut");
+  });
+
   test("save returns the .tcad bytes and marks the drawing saved; open loads them back", async () => {
     await drawPlate();
     expect(store().isDirty()).toBe(true);

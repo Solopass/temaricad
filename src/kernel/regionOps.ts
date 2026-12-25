@@ -1,7 +1,7 @@
 // Planar region operations: area/perimeter, 2D polygon booleans (Union,
 // Subtract, Intersect), and enclosed-region boundary detection for hatching.
 import type { Entity } from "./types";
-import { type PrimContext, bandOffsets, entityBBox, flattenPrim, flattenWalk, isFullEllipse, primsOf } from "./prims";
+import { type PrimContext, bandOffsets, entityBBox, flattenPrim, flattenWalk, holeRings, isFullEllipse, primsOf } from "./prims";
 import type { BBox } from "./types";
 import { lineLine } from "./intersections";
 import { outlineOf } from "./hatch";
@@ -84,7 +84,7 @@ export function entityToRings(e: Entity, ctx?: PrimContext, tol = 0.25): Vec2[][
   }
   const outer = entityToRing(e.kind === "polyline" && e.holes ? { ...e, holes: undefined } : e, ctx, tol);
   if (!outer) return null;
-  const holes = e.kind === "polyline" ? (e.holes ?? []).map((h) => cleanRing(h)).filter((h) => h.length >= 3) : [];
+  const holes = e.kind === "polyline" ? holeRings(e, tol).map((h) => cleanRing(h)).filter((h) => h.length >= 3) : [];
   return [outer, ...holes];
 }
 

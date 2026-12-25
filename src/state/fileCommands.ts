@@ -8,6 +8,7 @@ import { mergeDxfPatch } from "./dxfMerge";
 import { editingSymbol } from "./symbolEditOps";
 import { buildDisplayList } from "../io/plot";
 import { cuttingFiles, fileSafe } from "../io/cutFiles";
+import { type CutCheck, cutShapesDxf } from "../io/cutShapes";
 import { writeXlsx } from "../io/xlsx";
 import { layoutPanels } from "../kernel/panels";
 import { panelWorkbook } from "../kernel/panelList";
@@ -451,6 +452,20 @@ export const exportCuttingFiles = () =>
       filters: [{ name: "Zip", extensions: ["zip"] }],
       data: set.zip,
     }, note);
+  });
+
+/** Shows the window for exporting what a CNC machine cuts. */
+export const openCutting = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "cut.open" }));
+
+/** The shapes to cut, as they were checked, and nothing else. */
+export const exportCutShapes = (r: CutCheck) =>
+  reported("Export for CNC cutting", async () => {
+    const { doc } = store();
+    const left = r.problems.filter((p) => !p.fixed).length;
+    await saveNew(
+      { suggestedName: `${stem(drawingFileName())} cut.dxf`, filters: [DXF], data: cutShapesDxf(doc, r) },
+      left ? `Saved, but it is not ready to cut: there ${left === 1 ? "is 1 thing" : `are ${left} things`} to look at.` : `Ready to cut: ${r.width} x ${r.height} ${r.unit}, with the lower left corner at 0,0.`,
+    );
   });
 
 export const exportPngFile = () => reported("Export PNG", exportPngFileRaw);

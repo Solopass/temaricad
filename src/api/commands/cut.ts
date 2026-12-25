@@ -1,0 +1,61 @@
+// CNC cutting: a DXF with only the shapes to cut, and what a shop would send back (kernel/cutPaths, io/cutShapes).
+import { type CutCheck, type CutExport, checkCut, cutShapesDxf } from "../../io/cutShapes";
+import { MAX_GAP } from "../../kernel/cutPaths";
+import { CommandError, entityById, idsArg, layerByRef, lengthArg, register } from "../registry";
+import type { SessionLike } from "../session";
+
+const CHOICE = {
+  ids: { type: "array", items: { type: "string" }, minItems: 1, description: "Only these shapes. Default: everything on the layers that show and plot." },
+  layers: { type: "array", items: { type: "string" }, minItems: 1, description: "Only these layers, by name or id." },
+  units: { enum: ["in", "mm"], description: "Units of the file. Default: inches in a drawing in feet or inches, else mm." },
+  gap: { description: `Close gaps between line ends up to this wide, a number in mm or a text with a unit. Default 0.01 mm, at most ${MAX_GAP} mm.` },
+};
+
+function choice(s: SessionLike, a: Record<string, unknown>): CutExport {
+  if (a.ids !== undefined && a.layers !== undefined) throw new CommandError("bad_args", "Give ids or layers, not both.", { argument: "layers" });
+  const gap = a.gap === undefined ? undefined : lengthArg(a.gap, s.doc.units, "gap");
+  if (gap !== undefined && !(gap >= 0 && gap <= MAX_GAP)) throw new CommandError("bad_args", `"gap" must be from 0 to ${MAX_GAP} mm.`, { argument: "gap" });
+  return {
+    ...(a.ids !== undefined ? { ids: new Set(idsArg(a.ids, "ids").map((id) => entityById(s, id).id)) } : {}),
+    ...(a.layers !== undefined ? { layers: new Set((a.layers as unknown[]).map((l) => layerByRef(s, l).id)) } : {}),
+    ...(a.units !== undefined ? { unit: a.units as "in" | "mm" } : {}),
+    ...(gap !== undefined ? { gap } : {}),
+  };
+}
+
+const MOST = 20;
+const r2 = (v: number) => Math.round(v * 1000) / 1000;
+const told = (r: CutCheck) => ({
+  ready: r.ready,
+  units: r.unit,
+  width: r.width,
+  height: r.height,
+  parts: r.parts,
+  holes: r.holes,
+  openLines: r.open,
+  problems: r.problems.slice(0, MOST).map((p) => ({ type: p.type, ...(p.fixed ? { fixed: true } : {}), message: p.message, ids: p.ids.slice(0, MOST), ...(p.at ? { at: { x: r2(p.at.x), y: r2(p.at.y) } } : {}) })),
+  ...(r.problems.length > MOST ? { moreProblems: r.problems.length - MOST } : {}),
+});
+
+register({
+  name: "cut.check",
+  summary:
+    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. Compare width and height with the size the part should have.",
+  mutates: false,
+  args: { type: "object", properties: CHOICE, additionalProperties: false },
+  run: (s, a) => told(checkCut(s.doc, s.index.ctx, choice(s, a))),
+});
+
+register({
+  name: "export.cut",
+  summary:
+    "A clean DXF for a CNC router, laser, plasma or waterjet: only the shapes to cut, at full size, as closed outlines of lines and arcs and true circles, on the layers they are drawn on, with nothing else in it. Lines that meet are joined, curves become arcs, doubles go in once. Gives the answer of cut.check too: when ready is false the file has a fault that a shop would send back.",
+  mutates: false,
+  args: { type: "object", properties: { ...CHOICE, keepPlace: { type: "boolean", description: "Leave the shapes where they are in the drawing. Default: the lower left corner goes to 0,0." } }, additionalProperties: false },
+  run(s, a) {
+    const r = checkCut(s.doc, s.index.ctx, choice(s, a));
+    if (!r.paths.length) throw new CommandError("no_result", r.problems.map((p) => p.message).join(" "));
+    const content = cutShapesDxf(s.doc, r, a.keepPlace === true);
+    return { format: "dxf", ...told(r), bytes: new TextEncoder().encode(content).length, content };
+  },
+});

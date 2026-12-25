@@ -119,11 +119,13 @@ export interface PolylineEntity extends EntityBase {
    */
   bulges?: number[];
   /**
-   * Holes cut out of a closed polyline: straight-sided rings inside the outline.
+   * Holes cut out of a closed polyline: rings of three points or more inside the outline.
    * Fills and hatches skip them (even-odd rule); they are drawn and snapped like the outline.
    * Made by Subtract when the result has an island of empty space.
    */
   holes?: Vec2[][];
+  /** Like `bulges`, for each hole: `holeBulges[h][i]` is the edge that starts at `holes[h][i]`. An empty or missing list = straight sides. */
+  holeBulges?: number[][];
   /**
    * On one shape of a 3D view: what the whole view (its innermost group) is made from, so it can be
    * redrawn. `outline` is this shape's own outline as the picture had it; comparing it with `points`

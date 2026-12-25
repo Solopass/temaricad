@@ -26,6 +26,7 @@ import { FADE, FILL_FIELDS, cleanFill } from "../kernel/materials";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
 import { interiorPoint, pointInRing, ringArea } from "../kernel/regionOps";
+import { circleOf, circleRing } from "../kernel/roundBack";
 import type { DimLook, DimNumber, DimensionEntity, LineEnding, PaperViewport, TextEntity, WallEntity } from "../kernel/types";
 import { LINE_HEIGHT, NOTE_NUMBER, shownText, textLines, textWidth } from "../kernel/textMetrics";
 import { TAU, normAngle } from "../kernel/vec";
@@ -182,7 +183,7 @@ export function stableJson(v: unknown): string {
 }
 
 /** Names other programs accept: none of their reserved characters, not empty, and unique ignoring case. */
-function nameMaker(empty: string, reserved: string[] = []) {
+export function nameMaker(empty: string, reserved: string[] = []) {
   const used = new Set(reserved);
   return (raw: string) => {
     const base = raw.replace(/[<>/\\":;?*|,=`\x00-\x1f]+/g, "_").trim().slice(0, 200) || empty;
@@ -769,7 +770,17 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
         const bulges = path.segs.map((s) => (s.prim.t === "arc" ? Math.tan(s.prim.sweep / 4) * (s.reversed ? -1 : 1) : 0));
         if (path.closed) parts = emitHatch(e, layer);
         polyline(e, layer, pts, path.closed, bulges, () => note(e, parts));
-        if (e.kind === "polyline" && path.closed) for (const h of e.holes ?? []) polyline(e, layer, h, true, undefined, () => note1("role=hole"));
+        if (e.kind === "polyline" && path.closed) e.holes?.forEach((h, i) => {
+            const round = circleOf(h, e.holeBulges?.[i]);
+            if (!round) return polyline(e, layer, h, true, e.holeBulges?.[i], () => note1("role=hole"));
+            g(0, "CIRCLE");
+            common(e, layer);
+            g(10, X(round.c.x));
+            g(20, X(round.c.y));
+            g(30, 0);
+            g(40, X(round.r));
+            note1("role=hole");
+          });
         if (!path.closed) emitEndings(e, layer);
         return;
       }
@@ -2120,10 +2131,10 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     }
     if (rec.temari().includes("role=ending") || rec.temari().includes("role=frame")) return;
     /** A hole belongs to the closed polyline just before it. */
-    const hole = (pts: Pt[]) => {
+    const hole = (pts: Pt[], bulges: number[] = []) => {
       const prev = out[out.length - 1];
       if (pts.length < 3 || prev?.kind !== "polyline" || !prev.closed) return degenerate();
-      out[out.length - 1] = { ...prev, holes: [...(prev.holes ?? []), pts] };
+      out[out.length - 1] = { ...prev, holes: [...(prev.holes ?? []), pts], ...(prev.holeBulges || bulges.some((b) => b) ? { holeBulges: [...(prev.holeBulges ?? (prev.holes ?? []).map(() => [])), bulges.some((b) => b) ? bulges : []] } : {}) };
       counts[rec.type]--;
       if (!counts[rec.type]) delete counts[rec.type];
     };
@@ -2138,6 +2149,10 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         {
           const r = rec.num(40) * k;
           if (!(r > 0)) return degenerate();
+          if (rec.temari().includes("role=hole")) {
+            const ring = circleRing(P(rec.num(10), rec.num(20), f), r, 0, true);
+            return hole(ring.points, ring.bulges);
+          }
           out.push({ ...base, kind: "circle", center: P(rec.num(10), rec.num(20), f), r });
         }
         return;
@@ -2165,8 +2180,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         }
         const closed = (rec.num(70) & 1) === 1;
         if (pts.length < 2 || pts.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return degenerate();
-        if (rec.temari().includes("role=hole")) return hole(pts.map((p) => P(p.x, p.y, f)));
         for (let i = 0; i < bulges.length; i++) if (!Number.isFinite(bulges[i])) bulges[i] = 0;
+        if (rec.temari().includes("role=hole")) return hole(pts.map((p) => P(p.x, p.y, f)), bulges.map((b) => (f ? -b : b)));
         out.push({
           ...base,
           kind: "polyline",
@@ -2190,10 +2205,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
         // A 3D polyline (flag 8) stores WCS vertices; only a 2D one lives in the OCS.
         const pf = f && !(rec.num(70) & 8);
         const pts = v.map((r) => P(r.num(10), r.num(20), pf));
-        if (rec.temari().includes("role=hole")) {
-          return hole(pts);
-        }
         const bulges = v.map((r) => (pf ? -1 : 1) * r.num(42));
+        if (rec.temari().includes("role=hole")) return hole(pts, bulges);
         out.push({ ...base, kind: "polyline", points: pts, closed, ...(bulges.some((b) => b) ? { bulges } : {}) });
         return;
       }

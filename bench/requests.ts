@@ -3,6 +3,7 @@
 // To test something new, add a request. A check that is new in a request is left out of the comparison
 // with older results.
 import { bandPrims, entityBBox, unionBox } from "../src/kernel/prims";
+import { circleOf } from "../src/kernel/roundBack";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, WallEntity } from "../src/kernel/types";
 import type { Vec2 } from "../src/kernel/vec";
 import { doorProblems } from "../src/state/doorSwing";
@@ -28,9 +29,11 @@ function outline(d: CadDocument): BBox | null {
   const boxes = d.entities.filter((e) => ["rect", "polygon", "polyline", "line"].includes(e.kind)).map((e) => entityBBox(e)).filter((b) => b !== null);
   return boxes.length ? boxes.reduce(unionBox) : null;
 }
-/** Round holes: loose circles, and holes cut out of a shape (kept as many-sided outlines). */
+/** Round holes: loose circles, and holes cut out of a shape (of arcs, or many-sided in older drawings). */
 function roundHoles(d: CadDocument): { center: Vec2; r: number }[] {
-  const cut = all(d, "polyline").flatMap((p) => p.holes ?? []).flatMap((pts) => {
+  const cut = all(d, "polyline").flatMap((p) => (p.holes ?? []).map((pts, i) => ({ pts, bulges: p.holeBulges?.[i] }))).flatMap(({ pts, bulges }) => {
+    const round = circleOf(pts, bulges);
+    if (round) return [{ center: round.c, r: round.r }];
     const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
     const center = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
     const r = (Math.max(...xs) - Math.min(...xs)) / 2;

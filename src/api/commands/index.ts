@@ -22,5 +22,6 @@ import "./underlay";
 import "./texts";
 import "./arrange";
 import "./check";
+import "./cut";
 import "./agent";
 export * from "../registry";
