@@ -69,7 +69,7 @@ export interface CutProblem {
 }
 /** Something that may well be meant, but is worth a look: the outline is whole and the shape still odd. */
 export interface CutNote {
-  type: "units" | "slant" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
+  type: "units" | "slant" | "round" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
   message: string;
   ids: Id[];
   at: Vec2;
@@ -371,8 +371,9 @@ const NEARLY = 2;
 /**
  * Straight edges of an outline that aren't square to its other ones: a corner that was left out makes one, and the
  * outline is closed all the same. The outline may lie at any angle; most of its length says what is square.
+ * `step` and `full` are the corners that a point between the two ends would make: cut out in a square step, or not cut.
  */
-function slantsOf(p: CutPath): { a: Vec2; b: Vec2; off: number }[] {
+function slantsOf(p: CutPath): { a: Vec2; b: Vec2; off: number; step: Vec2; full: Vec2 }[] {
   if (!p.closed || p.circle) return [];
   const edges = p.points.map((a, i) => ({ a, b: p.points[(i + 1) % p.points.length], arc: !!a.bulge })).filter((e) => !e.arc).map((e) => ({ ...e, len: dist(e.a, e.b), dir: Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x) }));
   /** Angle to the nearest square direction, radians. */
@@ -387,7 +388,47 @@ function slantsOf(p: CutPath): { a: Vec2; b: Vec2; off: number }[] {
   const all = edges.reduce((s, e) => s + e.len, 0);
   // With hardly any square edges it is a shape of its own, such as a hexagon or a traced curve.
   if (best.len < all / 2) return [];
-  return edges.filter((e) => e.len > 1 && !square(e, best.main)).map((e) => ({ a: e.a, b: e.b, off: Math.abs((from(e.dir, best.main) * 180) / Math.PI) }));
+  const turn = turnOf(p);
+  const along = { x: Math.cos(best.main), y: Math.sin(best.main) };
+  return edges.filter((e) => e.len > 1 && !square(e, best.main)).map((e) => {
+    const v = sub(e.b, e.a);
+    const one = add(e.a, scale(along, dot(v, along)));
+    const other = sub(add(e.a, e.b), one);
+    const [step, full] = cross(v, sub(one, e.a)) * turn > 0 ? [one, other] : [other, one];
+    return { a: e.a, b: e.b, off: Math.abs((from(e.dir, best.main) * 180) / Math.PI), step, full };
+  });
+}
+
+/** 1 when the points of an outline run counter-clockwise, else -1. */
+function turnOf(p: CutPath): 1 | -1 {
+  const flat = flatPath(p);
+  return flat.reduce((s, a, i) => s + cross(a, flat[(i + 1) % flat.length]), 0) > 0 ? 1 : -1;
+}
+
+/**
+ * Round ends that go on as a straight edge: both ends of the edge lie on the circle of the arc beside it. The end of a
+ * slot is that when only half of it was given as an arc. `via` is where the arc would have gone on. An edge with the
+ * same circle on both sides is a flat on something round, such as a D-shaped hole.
+ */
+function halfRounds(p: CutPath): { a: Vec2; b: Vec2; via: Vec2 }[] {
+  if (!p.closed || p.circle) return [];
+  const n = p.points.length;
+  const arcAt = (i: number) => {
+    const a = p.points[(i + n) % n];
+    return a.bulge ? { ...bulgeArc(a, p.points[(i + 1 + n) % n], a.bulge), left: a.bulge > 0 } : null;
+  };
+  return p.points.flatMap((a, i) => {
+    const b = p.points[(i + 1) % n];
+    if (a.bulge || dist(a, b) <= 1) return [];
+    const [before, after] = [arcAt(i - 1), arcAt(i + 1)];
+    const on = (c: typeof before) => !!c && Math.abs(dist(a, c.c) - c.r) <= SQUARE && Math.abs(dist(b, c.c) - c.r) <= SQUARE;
+    if (on(before) === on(after)) return [];
+    const { c, r, left } = (on(before) ? before : after)!;
+    const start = Math.atan2(a.y - c.y, a.x - c.x);
+    const end = Math.atan2(b.y - c.y, b.x - c.x);
+    const middle = left ? start + normAngle(end - start) / 2 : start - normAngle(start - end) / 2;
+    return [{ a, b, via: { x: c.x + r * Math.cos(middle), y: c.y + r * Math.sin(middle) } }];
+  });
 }
 
 /**
@@ -450,8 +491,7 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
   /** 1 when the waste lies to the left of an outline as its points run, -1 to the right. */
   const waste = paths.map((p) => {
     if (!p.closed || (p.shallow && kindOf(p) !== "pocket")) return 0;
-    const flat = flatPath(p);
-    const turn = flat.reduce((s, a, i) => s + cross(a, flat[(i + 1) % flat.length]), 0) > 0 ? 1 : -1;
+    const turn = turnOf(p);
     return p.shallow || p.depth! % 2 ? turn : -turn;
   });
   const near = new Map<string, { type: "slot" | "space" | "thin"; d: number; at: Vec2; a: number; b: number }>();
@@ -725,14 +765,18 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
     c.p.depth = around.search({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y }).filter((o) => o !== c && o.minX <= c.minX + JOIN && o.maxX >= c.maxX - JOIN && o.minY <= c.minY + JOIN && o.maxY >= c.maxY - JOIN && pointInRing(q, o.flat)).length;
   }
   const slants = paths.flatMap((p): CutNote[] => {
-    const all = slantsOf(p);
-    const line = (e: (typeof all)[number]) => `from ${place(e.a)} to ${place(e.b)}`;
+    const halves = halfRounds(p);
+    const all = slantsOf(p).filter((e) => !halves.some((h) => h.a === e.a));
+    const line = (e: { a: Vec2; b: Vec2 }) => `from ${place(e.a)} to ${place(e.b)}`;
     const near = all.filter((e) => e.off <= NEARLY);
     const rest = all.filter((e) => e.off > NEARLY).sort((x, y) => dist(y.a, y.b) - dist(x.a, x.b));
-    const middle = (e: (typeof all)[number]) => scale(add(e.a, e.b), 0.5);
+    const middle = (e: { a: Vec2; b: Vec2 }) => scale(add(e.a, e.b), 0.5);
+    // What the missing point would be is only worth the words for one or two.
+    const corners = rest.length > 2 ? "" : rest.map((e) => ` Between ${place(e.a)} and ${place(e.b)}, the point ${place(e.step)} would make a square step, and ${place(e.full)} a full corner.`).join("");
     return [
+      ...(halves.length ? [{ type: "round" as const, ids: p.ids, at: middle(halves[0]), message: `${halves.length === 1 ? "A round end is" : `${halves.length} round ends are`} only partly round. A straight edge runs ${halves.slice(0, 3).map((h) => `${line(h)}, where the arc would go on through ${place(h.via)}`).join("; ")}${halves.length > 3 ? "; and more" : ""}. A slot with round ends is easiest as a rectangle with a corner radius of half its width.` }] : []),
       ...(near.length ? [{ type: "slant" as const, ids: p.ids, at: middle(near[0]), message: `${near.length === 1 ? "An edge is" : `${near.length} edges are`} almost square to the others, but not quite: ${near.slice(0, 3).map((e) => `${line(e)}, ${+e.off.toFixed(2) || "less than 0.01"}° off`).join("; ")}.` }] : []),
-      ...(rest.length ? [{ type: "slant" as const, ids: p.ids, at: middle(rest[0]), message: `${rest.length === 1 ? "An edge slants" : `${rest.length} edges slant`}: ${rest.slice(0, 3).map(line).join("; ")}${rest.length > 3 ? "; and more" : ""}. Is that meant, or is a corner missing?` }] : []),
+      ...(rest.length ? [{ type: "slant" as const, ids: p.ids, at: middle(rest[0]), message: `${rest.length === 1 ? "An edge slants" : `${rest.length} edges slant`}: ${rest.slice(0, 3).map(line).join("; ")}${rest.length > 3 ? "; and more" : ""}. Is that meant, or is a corner missing?${corners}` }] : []),
     ];
   });
   const notes = [...cutterNotes(paths, laid, tree, layers, choice.cutter, say), ...slants];

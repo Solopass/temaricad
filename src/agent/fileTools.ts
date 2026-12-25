@@ -150,6 +150,44 @@ const cutUnits = (a: Args): Args => (typeof a.units === "string" && /^inch(es)?$
 const wrongUnits = (r: object) => (r as { notes?: { type: string; message: string; ids: string[] }[] }).notes?.find((n) => n.type === "units");
 const REDRAW = 'Delete these shapes and draw them again with the unit in every size and position, such as "8 in". Only if the user gave these sizes in mm, use units "mm".';
 
+
+type Note = { type: string; message: string; ids: string[] };
+/** Shapes that may be meant but seldom are. A model talks itself past a note, so it has to say that it is meant. */
+const DOUBTS = ["slant", "round", "layer"] as const;
+const AS_ASKED: Record<(typeof DOUBTS)[number], string> = {
+  slant: `Read the task again: a notch, a step or a rectangle has only square corners, so draw the shape again with the missing point. Only if the task asks for a slanted edge, a bevel or a chamfer there, call this again with meant: ["slant"].`,
+  round: `Draw it again: rect with cornerRadius of half its height makes a slot with round ends. Only if the task asks for this shape, call this again with meant: ["round"].`,
+  layer: `Only if nothing has to go there, call this again with meant: ["layer"].`,
+};
+
+function meantArg(a: Args): string[] {
+  const m = a.meant ?? [];
+  if (!Array.isArray(m) || m.some((x) => !DOUBTS.includes(x as (typeof DOUBTS)[number]))) return fail(`'meant' must be a list of ${DOUBTS.join(", ")}`);
+  return m as string[];
+}
+
+/** Layers made for a groove, an engraving or holes that have nothing on them: the shapes were left on another layer and would be cut through. */
+function emptyWork(a: Args): Note[] {
+  if (a.layers !== undefined) return [];
+  const { doc } = store();
+  const used = new Set(doc.entities.filter((e) => e.kind !== "text" && e.kind !== "dimension" && e.kind !== "guide").map((e) => e.layerId));
+  return doc.layers.filter((l) => l.cut && l.cut.kind !== "through" && l.visible && !l.frozen && !used.has(l.id)).map((l) => ({
+    type: "layer",
+    ids: [],
+    message: `Layer "${l.name}" is set to ${l.cut!.kind}, but nothing is on it. If what belongs there is on another layer, it gets the wrong work: move it with set_layer {"name": ${JSON.stringify(l.name)}, "ids": [its ids or names]}. If it isn't drawn yet, use add_shapes with layer ${JSON.stringify(l.name)}.`,
+  }));
+}
+
+/** What is told apart from the check itself: what stops the file, and slants and round ends that the model says are meant. */
+function doubtsIn(a: Args, r: object): { stops: Note[]; meant: Note[] } {
+  const said = meantArg(a);
+  const all = [...((r as { notes?: Note[] }).notes ?? []).filter((n) => n.type === "slant" || n.type === "round"), ...emptyWork(a)];
+  const open = all.filter((n) => !said.includes(n.type));
+  // The way out is told once for every kind.
+  const stops = open.map((n, i) => (open.findIndex((o) => o.type === n.type) === i ? { ...n, message: `${n.message} ${AS_ASKED[n.type as (typeof DOUBTS)[number]]}` } : n));
+  return { stops, meant: all.filter((n) => said.includes(n.type)) };
+}
+
 /** The warnings of every tool, plus the check of the drawing: a local model often can't see the picture. */
 function allWarnings(): { warnings: { warnings?: string[] }; told: Set<string> } {
   const { problems, skipped } = checkDrawing(storeSession);
@@ -326,7 +364,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   },
 
   async export(a, host) {
-    onlyKeys(a, ["path", "format", "paper", "landscape", "fit", "scale", "layout", "_overwrite", "_full", "_stamp"], "export");
+    onlyKeys(a, ["path", "format", "paper", "landscape", "fit", "scale", "layout", "whole", "_overwrite", "_full", "_stamp"], "export");
     const format = a.format;
     if (!["dxf", "svg", "png", "pdf"].includes(format as string)) fail("'format' must be dxf, svg, png or pdf");
     const path = pathArg(a, [format as string]);
@@ -338,8 +376,17 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       for (const k of ["paper", "landscape", "fit", "scale"]) if (a[k] !== undefined) fail(`'${k}' can't be used with 'layout': the sheet decides it (see set_sheet)`);
     }
     if (format !== "pdf") for (const k of ["paper", "landscape", "fit"]) if (a[k] !== undefined) fail(`'${k}' is only for pdf`);
+    if (a.whole !== undefined && (format !== "dxf" || typeof a.whole !== "boolean")) fail("'whole' is true or false, and only for dxf");
     let data: Uint8Array;
     let extra: Record<string, unknown> = {};
+    if (format === "dxf") {
+      const words = s.doc.entities.filter((e) => e.kind === "text" || e.kind === "dimension").length;
+      const holds = words ? `, with ${words} text${words === 1 ? " or dimension" : "s and dimensions"}` : "";
+      const forMachine = new Set(s.doc.layers.filter((l) => l.cut).map((l) => l.id));
+      if (a.whole !== true && s.doc.entities.some((e) => forMachine.has(e.layerId)))
+        return fail(`No file was made. This drawing has layers for a CNC machine, and this DXF would hold the whole drawing${holds}. For the machine use export_cutting {"path": ${JSON.stringify(path)}}: it writes only the shapes to cut. Only if the user wants the whole drawing for another CAD program, call this again with whole: true.`);
+      extra = { note: `This DXF holds the whole drawing${holds}. A file for a CNC machine is made with export_cutting.` };
+    }
     let split: string[] = [];
     if (format === "dxf") data = utf8(exportDxf(s.doc, s.index.ctx ?? {}, { titleBlock: (l) => layoutTitle(s.doc, l) }));
     else if (format === "png") {
@@ -421,19 +468,22 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   },
 
   check_cutting(a) {
-    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter"], "check_cutting");
-    const res = execute(storeSession, "cut.check", cutUnits(a));
+    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter", "meant"], "check_cutting");
+    const { meant: _m, ...choice } = cutUnits(a);
+    const res = execute(storeSession, "cut.check", choice);
     if (!res.ok) return fail(toolWords(res.error.message));
     const r = withoutCorners(res.data as Record<string, unknown>);
     const wrong = wrongUnits(r);
-    if (!wrong) return r;
+    const { stops } = doubtsIn(a, r);
+    if (!wrong && !stops.length) return r;
     const { ready: _, notes, problems, ...rest } = r;
-    const others = (notes as { type: string }[]).filter((n) => n.type !== "units");
-    return { ready: false, problems: [{ ...wrong, message: `${wrong.message} ${REDRAW}` }, ...(problems as object[])], ...rest, ...(others.length ? { notes: others } : {}) };
+    const kinds = new Set(["units", ...stops.map((n) => n.type)]);
+    const others = ((notes ?? []) as Note[]).filter((n) => !kinds.has(n.type));
+    return { ready: false, problems: [...(wrong ? [{ ...wrong, message: `${wrong.message} ${REDRAW}` }] : []), ...stops, ...(problems as object[])], ...rest, ...(others.length ? { notes: others } : {}) };
   },
 
   async export_cutting(a, host) {
-    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter", "path", "_overwrite", "_full", "_stamp"], "export_cutting");
+    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter", "meant", "path", "_overwrite", "_full", "_stamp"], "export_cutting");
     const path = pathArg(a, ["dxf"]);
     const { ids, layers, units, gap, cutter } = cutUnits(a);
     const given = Object.fromEntries(Object.entries({ ids, layers, units, gap, cutter }).filter(([, v]) => v !== undefined));
@@ -442,8 +492,11 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     const { content, ...r } = res.data as { content: string; ready: boolean };
     const wrong = wrongUnits(r);
     if (wrong) return fail(`No file was made. ${wrong.message} ${REDRAW}`);
+    const { stops, meant } = doubtsIn(a, r);
+    if (stops.length) return fail(`No file was made. ${stops.map((n) => n.message).join(" ")}`);
+    const shapes = meant.filter((n) => n.type !== "layer");
     await okToOverwrite(a, host, path);
-    return { exported: path, ...withoutCorners(r), ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
+    return { exported: path, ...withoutCorners(r), ...(shapes.length ? { tellUser: `Say in your answer where the outline ${shapes.some((n) => n.type === "slant") ? "is cut at a slant, with both ends of the slanted edge" : "goes from round to straight"}, so that the user can see whether that is right.` } : {}), ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
   },
 
   async view_drawing(a, host) {
