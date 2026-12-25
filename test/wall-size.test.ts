@@ -22,12 +22,12 @@ const draw = (args: Record<string, unknown> = {}, layerScale?: number) => {
 };
 const dims = (doc: CadDocument) => doc.entities.filter((e): e is DimensionEntity => e.kind === "dimension");
 
-/** The closest two dimension numbers stand to each other, in heights of their letters. */
+/** The closest two dimension numbers stand to each other, in heights of their letters. A number is about twice as wide as high. */
 const apart = (doc: CadDocument) => {
   const k = doc.layers.find((l) => l.id === doc.activeLayerId)!.scale;
   const t = dims(doc).map((d) => dimGeometry(d, k, dimStyleOf(doc), doc.units).text!);
   let least = Infinity;
-  t.forEach((a, i) => t.slice(i + 1).forEach((b) => (least = Math.min(least, Math.abs(a.pos.y - b.pos.y) / (dimStyleOf(doc).textHeight * k)))));
+  t.forEach((a, i) => t.slice(i + 1).forEach((b) => (least = Math.min(least, Math.max(Math.abs(a.pos.y - b.pos.y), Math.abs(a.pos.x - b.pos.x) / 2) / (dimStyleOf(doc).textHeight * k)))));
   return least;
 };
 

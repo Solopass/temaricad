@@ -450,7 +450,7 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
   const kind = s.kind;
   if (typeof kind !== "string" || !SHAPE_FIELDS[kind]) fail(`shapes[${i}].kind must be one of ${Object.keys(SHAPE_FIELDS).join(", ")}`);
   const k = kind as string;
-  onlyKeys(s, ["kind", "name", ...SHAPE_FIELDS[k], ...STYLE_KEYS], `shapes[${i}] (${k})`);
+  onlyKeys(s, ["kind", "name", "layer", ...SHAPE_FIELDS[k], ...STYLE_KEYS], `shapes[${i}] (${k})`);
   try {
     switch (k) {
       case "line": {

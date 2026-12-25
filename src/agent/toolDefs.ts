@@ -131,21 +131,22 @@ const corner = (up: "y" | "z") => obj({ x: len, [up]: len, via: obj({ x: len, [u
 const corners = (up: "y" | "z", minItems: number) => ({ type: "array", items: corner(up), minItems, maxItems: 200 });
 const NAME: [string, unknown] = ["name", nameArg];
 const deg = (d: string) => ({ type: "number", description: `${d} (degrees, CCW)` });
+const ON_LAYER: [string, unknown] = ["layer", { type: "string" }];
 const SHAPE_SCHEMAS = [
-  shape("line", [["a", point], ["b", point]], [NAME, ...PEN]),
-  shape("polyline", [["points", { type: "array", items: point, minItems: 2 }]], [NAME, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
-  shape("path", [["points", corners("y", 2)]], [NAME, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
-  shape("curve", [["points", { type: "array", items: point, minItems: 3 }]], [NAME, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
-  shape("rect", [["from", point], ["to", point]], [NAME, ["cornerRadius", mm("corner radius")], ...FILL, ...PEN]),
-  shape("rect", [["center", point], ["width", mm("width")], ["height", mm("height")]], [NAME, ["cornerRadius", mm("corner radius")], ["rotation", deg("rotation")], ...FILL, ...PEN]),
-  shape("circle", [["center", point], ["r", mm("radius")]], [NAME, ...FILL, ...PEN]),
-  shape("arc", [["center", point], ["r", mm("radius")], ["startDeg", deg("start angle")], ["endDeg", deg("end angle")]], [NAME, ...PEN]),
-  shape("ellipse", [["center", point], ["rx", mm("x radius")], ["ry", mm("y radius")]], [NAME, ["rotation", deg("rotation")], ...FILL, ...PEN]),
-  shape("polygon", [["points", { type: "array", items: point, minItems: 3 }]], [NAME, ...FILL, ...PEN]),
+  shape("line", [["a", point], ["b", point]], [NAME, ON_LAYER, ...PEN]),
+  shape("polyline", [["points", { type: "array", items: point, minItems: 2 }]], [NAME, ON_LAYER, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
+  shape("path", [["points", corners("y", 2)]], [NAME, ON_LAYER, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
+  shape("curve", [["points", { type: "array", items: point, minItems: 3 }]], [NAME, ON_LAYER, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
+  shape("rect", [["from", point], ["to", point]], [NAME, ON_LAYER, ["cornerRadius", mm("corner radius")], ...FILL, ...PEN]),
+  shape("rect", [["center", point], ["width", mm("width")], ["height", mm("height")]], [NAME, ON_LAYER, ["cornerRadius", mm("corner radius")], ["rotation", deg("rotation")], ...FILL, ...PEN]),
+  shape("circle", [["center", point], ["r", mm("radius")]], [NAME, ON_LAYER, ...FILL, ...PEN]),
+  shape("arc", [["center", point], ["r", mm("radius")], ["startDeg", deg("start angle")], ["endDeg", deg("end angle")]], [NAME, ON_LAYER, ...PEN]),
+  shape("ellipse", [["center", point], ["rx", mm("x radius")], ["ry", mm("y radius")]], [NAME, ON_LAYER, ["rotation", deg("rotation")], ...FILL, ...PEN]),
+  shape("polygon", [["points", { type: "array", items: point, minItems: 3 }]], [NAME, ON_LAYER, ...FILL, ...PEN]),
   shape(
     "text",
     [["text", { type: "string" }], ["position", point], ["size", mm("letter height")]],
-    [NAME, ["align", { type: "string", enum: ["left", "center", "right"] }], ["rotation", deg("rotation")], PEN[0]],
+    [NAME, ON_LAYER, ["align", { type: "string", enum: ["left", "center", "right"] }], ["rotation", deg("rotation")], PEN[0]],
   ),
 ];
 
@@ -210,6 +211,7 @@ const cutChoice = {
   units: { type: "string", enum: ["in", "mm"], description: "Units of the file. Default: inches for imperial drawings, else mm." },
   gap: { ...len, minimum: 0, description: "Close gaps between line ends up to this wide (at most 5 mm)." },
   cutter: { ...len, minimum: 0, description: "Width of the cutter, only when the task gives one (0 for a laser). Then notes also name slots it doesn't fit in." },
+  meant: { type: "array", items: { type: "string", enum: ["slant", "round", "layer"] }, description: "Only after a check stopped at one of these and the task really asks for it that way." },
 };
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -242,12 +244,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "add_shapes",
     description:
       `Add one or more shapes in a single undo step; returns their new ids. ${UNITS} ` +
-      "Shapes: line {a,b}; polyline {points, closed?}; rect {from, to} (two opposite corners) or {center, width, height, rotation?}, with cornerRadius?; " +
+      "Shapes: line {a,b}; polyline {points, closed?}; rect {from, to} (two opposite corners) or {center, width, height, rotation?}, with cornerRadius? (half the height makes a slot with round ends); " +
       "path {points, closed?}: an outline with straight and curved sides: a point with via is reached by an arc through via, e.g. a half disc: points (0,0), (100,0), (0,0) via (50,50), closed. To close with a curve, end on the first point. " +
       "curve {points, closed?}: one smooth line through a few points, for free forms. " +
       "circle {center, r}; arc {center, r, startDeg, endDeg} (CCW from start to end); ellipse {center, rx, ry, rotation?}; " +
       "polygon {points} (closed); text {text, position (baseline), size (letter height in mm), align? left|center|right, rotation?}. " +
-      "Give a shape a name and use that instead of its id in every other tool; a name given to several shapes means all of them. Any shape also takes color (#rrggbb), and all but text take penWeight (paper mm) and dash; closed shapes take fill (in their color). Set them here rather than with set_style afterwards. Later shapes cover earlier ones: add filled areas before the text on them.",
+      "Any shape takes layer, so one call can draw on several layers. Give a shape a name and use that instead of its id in every other tool; a name given to several shapes means all of them. Any shape also takes color (#rrggbb), and all but text take penWeight (paper mm) and dash; closed shapes take fill (in their color). Set them here rather than with set_style afterwards. Later shapes cover earlier ones: add filled areas before the text on them.",
     inputSchema: {
       type: "object",
       properties: {
@@ -260,7 +262,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           // written can never be added: keep each kind's fields in a natural writing order.
           items: { anyOf: SHAPE_SCHEMAS },
         },
-        layer: { type: "string", description: "Layer name or id; default the active layer." },
+        layer: { type: "string", description: "Layer name or id for the shapes without their own; default the active layer." },
       },
       required: ["shapes"],
       additionalProperties: false,
@@ -289,8 +291,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "set_layer",
-    description: "Make a layer active, creating it if no layer has that name. New shapes go on the active layer. A new layer gets the drawing's scale. work and depth are only for parts cut on a CNC machine, for what is not cut through: grooves and recesses are pocket, lines or outlines to follow are engrave.",
-    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, work: { type: "string", enum: [...LAYER_WORK], description: "Leave out for a layer that is cut through." }, depth: { ...len, minimum: 0, description: "How deep, from the top. Leave out for holes drilled through." } }, ["name"]),
+    description: "Make a layer active, creating it if no layer has that name. New shapes go on the active layer. Once is enough for a layer: add_shapes takes its name as layer. ids also moves shapes that are drawn already onto it. A new layer gets the drawing's scale. work and depth are only for parts cut on a CNC machine, for what is not cut through: grooves and recesses are pocket, lines or outlines to follow are engrave.",
+    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, work: { type: "string", enum: [...LAYER_WORK], description: "Leave out for a layer that is cut through." }, depth: { ...len, minimum: 0, description: "How deep, from the top. Leave out for holes drilled through." }, ids: { ...ids, description: "Ids or names of shapes to move onto the layer." } }, ["name"]),
   },
   {
     name: "undo",
@@ -366,7 +368,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     description:
       `Draw a building wall in 3D with its layers cut back one behind the other, as on shop drawings. List the layers from outside to inside with their name and thickness; the app does the rest. ${SIZES} Or start from a ready wall: from. ` +
       "Kinds: sheet (boards, insulation, membranes), panels (with joints; face and lip fold their edges back; screws: distance between them), ribs (corrugated metal), bars (studs, girts, channels: shape c, z, hat, angle, channel, tube or flat; runs up or across; spacing; thickness is how deep they are, front to back, such as 6 in for 6 inch studs), clips, gap (air). " +
-      "within: true puts bars or clips inside the layer before them, such as girts in insulation. cut is only for a layer that should not step back by itself. For a floor plan use add_walls instead. Change it later with edit_wall_view.",
+      "within: true puts bars or clips inside the layer before them, such as girts in insulation. Leave cut out: the layers step back by themselves so that each one shows. Boards such as drywall and sheathing are sheets; drywall on the inside is the last layer. Drawing a wall again under the same name replaces it. For a floor plan use add_walls instead. Change it later with edit_wall_view.",
     inputSchema: obj(
       {
         at: point,
@@ -377,7 +379,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         height: size,
         view: SOLIDS_VIEW,
         scale: { ...positive, description: "Size of the picture: 1 = real size. Leave it out: the app makes it large enough to read on the sheet. The result says which scale it used." },
-        notes: { type: "boolean", description: "true: also add a callout for every named layer and a dimension for every thick one. A layer's note is what its callout says; {thickness} in it becomes the thickness." },
+        notes: { type: "boolean", description: "true: also add a callout with thickness and name for every layer, such as 5/8\" DRYWALL, and a dimension for every thick one. note replaces those words; {thickness} in it becomes the thickness." },
       },
       ["at"],
     ),
@@ -386,7 +388,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "draw_panels",
     description:
       `Lay out panels on a wall face seen flat, as on a shop drawing for metal, composite or phenolic wall panels. ${SIZES} Give width and height, or outline for a wall that isn't a rectangle; the app places the panels, cuts them at the edges and around windows and doors, numbers them, and adds a table with the count and size of each. Never draw the panels or their table yourself. ` +
-      "openings: x and y of the lower left corner, from the lower left corner of the wall; or in words, and the app works out the corner: \"middle\" (of the wall), \"middle at 20 ft\", and for x \"evenly\" on each opening to spread them with equal space, also on both sides of a door. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For a wall seen in 3D with its layers use draw_wall_view.",
+      "openings: x and y of the lower left corner, from the lower left corner of the wall; or in words, and the app works out the corner: \"middle\" (of the wall), \"middle at 20 ft\", and for x \"evenly\" on each opening to spread them with equal space, also on both sides of a door. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For the underside of a canopy or overhang give face soffit; lights are openings there, each in the middle of a panel. For a wall seen in 3D with its layers use draw_wall_view.",
     inputSchema: obj({ ...PANELS, name: nameArg, at: { ...point, description: "Lower left corner of the wall. Leave it out: the app then sets everything out on the sheet, clear of the title block." } }, ["panelWidth", "panelHeight"]),
   },
   {
@@ -732,7 +734,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "edit_wall_view",
     description:
       "Change a wall made by draw_wall_view; it is redrawn in its place. name: the wall's name. With only the name it returns its layers. " +
-      `change: for each layer, layer (its own name, or its place in the list from 0) and only the fields to change, such as {layer: "studs", thickness: "6 in"}. remove: layers by name or place. add: new layers, each with before (the layer it goes in front of) or without it for the inside. ${SIZES}`,
+      `change: for each layer, layer (its own name, or its place in the list from 0) and only the fields to change, such as {layer: "studs", thickness: "6 in"}. remove: layers by name or place. add: new layers, each with before (the layer it goes in front of, on its outside) or without it for the inside of the wall, where drywall goes. Never turn one layer into another by changing its name. ${SIZES}`,
     inputSchema: obj(
       {
         name: nameArg,
@@ -979,7 +981,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export",
     description:
-      "Export to the agent folder: dxf (for other CAD programs), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, ansiE, archA to archE, archE1, a4, a3, a2, a1, a0; default: the drawing's own sheet, and leave it out unless the user names a size), landscape, " +
+      "Export to the agent folder: dxf (the whole drawing with its texts and dimensions, for other CAD programs; for a machine that cuts use export_cutting), svg, png, or pdf. pdf: paper (letter, legal, tabloid, ansiC, ansiD, ansiE, archA to archE, archE1, a4, a3, a2, a1, a0; default: the drawing's own sheet, and leave it out unless the user names a size), landscape, " +
       "and either fit (as large as the paper allows) or scale (model mm per paper mm, e.g. 1 = full size, 2 = half size). With neither it plots at the drawing's own scale when it fills its sheet, and fits otherwise. Without layout these show model space. layout (pdf, svg or png) exports that paper sheet instead; the sheet decides size and scale, so give no paper, landscape, fit or scale. Overwriting may ask the user first.",
     inputSchema: obj(
       {
@@ -990,6 +992,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         fit: { type: "boolean" },
         scale: { type: "number", exclusiveMinimum: 0 },
         layout: layoutRef,
+        whole: { type: "boolean", description: "dxf only: true writes the whole drawing although it has layers for a CNC machine." },
       },
       ["path", "format"],
     ),
@@ -998,7 +1001,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "check_cutting",
     description:
-      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. ready does not mean that the shape is right: compare width, height and area (square units, without the holes) with the task, and read notes: an edge that slants without being asked for means a corner point is missing or wrong, and parts too close together have to move apart. Keep sizes the task gives; tell the user about a note that goes against them. Without ids or layers it checks everything visible.",
+      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. ready does not mean that the shape is right: compare width, height and area (square units, without the holes) with the task, and read notes. An edge that slants, a round end that is only partly round and an empty layer for a groove stop the file: repair them, or say with meant that the task asks for it. Parts too close together have to move apart. Keep sizes the task gives; tell the user about a note that goes against them. Without ids or layers it checks everything visible.",
     inputSchema: obj(cutChoice, []),
   },
   {

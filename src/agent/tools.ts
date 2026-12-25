@@ -84,7 +84,7 @@ const handlers: Record<string, Handler> = {
     const sets = madeSets(doc);
     return {
       units: "mm (display units: " + doc.units + ")",
-      layers: doc.layers.map((l) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, ...(l.frozen ? { frozen: true } : {}), scale: `1:${+l.scale.toFixed(4)}` })),
+      layers: doc.layers.map((l) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, ...(l.frozen ? { frozen: true } : {}), scale: `1:${+l.scale.toFixed(4)}`, ...(l.cut ? { work: l.cut.kind, ...(l.cut.depth ? { depth: round(l.cut.depth) } : {}) } : {}) })),
       activeLayer: findLayer(doc, doc.activeLayerId)?.name,
       defaultTextHeightMm: round(defaultTextPaperMm() * layerScaleOf(doc, doc.activeLayerId)),
       entityCount: doc.entities.length,
@@ -137,19 +137,18 @@ const handlers: Record<string, Handler> = {
     const { doc } = store();
     guardEditable(doc);
     if (!Array.isArray(a.shapes) || !a.shapes.length || a.shapes.length > 100) fail("'shapes' must be an array of 1 to 100 shapes");
-    let layer = findLayer(doc, doc.activeLayerId);
-    if (a.layer !== undefined) {
-      layer = typeof a.layer === "string" ? findLayer(doc, a.layer) : undefined;
-      if (!layer) fail(`No layer named ${JSON.stringify(a.layer)} (use set_layer to create it)`);
-    }
-    if (!layer) return fail("There is no layer to draw on.");
-    drawable(layer);
-    const scale = layer.scale || 1;
-    const shapes = (a.shapes as unknown[]).map((sh, i) => buildShape(sh, i, scale));
+    const layerOf = (ref: unknown): Layer => {
+      const layer = ref === undefined ? findLayer(doc, doc.activeLayerId) : typeof ref === "string" ? findLayer(doc, ref) : undefined;
+      if (!layer) return fail(ref === undefined ? "There is no layer to draw on." : `No layer named ${JSON.stringify(ref)} (use set_layer to create it)`);
+      drawable(layer);
+      return layer;
+    };
+    const layers = (a.shapes as unknown[]).map((sh, i) => layerOf(obj(sh, `shapes[${i}]`).layer ?? a.layer));
+    const shapes = (a.shapes as unknown[]).map((sh, i) => buildShape(sh, i, layers[i].scale || 1));
     const settings = useToolStore.getState().settings;
     const skipped: string[] = [];
     const entities = shapes.map((s, i) => {
-      const e = { ...s, id: newId(), layerId: layer.id, style: newStyle(settings, s as unknown as Shape), ...nameTag((a.shapes as Args[])[i]) } as Entity;
+      const e = { ...s, id: newId(), layerId: layers[i].id, style: newStyle(settings, s as unknown as Shape), ...nameTag((a.shapes as Args[])[i]) } as Entity;
       return withStyle(e, styleArgs((a.shapes as Args[])[i]), skipped);
     });
     store().commit(addPatch(doc, `${AGENT_LABEL}add ${entities.length === 1 ? entities[0].kind : entities.length + " shapes"}`, entities));
@@ -224,17 +223,26 @@ const handlers: Record<string, Handler> = {
   },
 
   set_layer(a) {
-    onlyKeys(a, ["name", "work", "depth"], "set_layer");
+    onlyKeys(a, ["name", "work", "depth", "ids"], "set_layer");
     const cut = layerWork(a);
     const { doc } = store();
     guardEditable(doc);
     if (typeof a.name !== "string" || !a.name.trim() || a.name.length > 80) fail("'name' must be a layer name (1-80 characters)");
     const name = (a.name as string).trim();
     const existing = findLayer(doc, name);
+    const ents = a.ids === undefined ? [] : editable(doc, idsArg(a));
+    refusePart(ents);
+    if (existing && ents.length) drawable(existing);
+    /** Puts the shapes on the layer. Letters keep the size they have in the drawing. */
+    const move = (to: Layer) => {
+      const pairs = ents.filter((e) => e.layerId !== to.id).map((e): [Entity, Entity] => [e, (e.kind === "text" ? { ...e, layerId: to.id, height: (e.height * layerScaleOf(doc, e.layerId)) / (to.scale || 1) } : { ...e, layerId: to.id }) as Entity]);
+      if (pairs.length) store().commit(replacePatch(`${AGENT_LABEL}move to layer`, pairs));
+      return a.ids === undefined ? {} : { moved: pairs.length };
+    };
     if (existing) {
       if (cut && JSON.stringify(cut) !== JSON.stringify(existing.cut)) store().commit({ label: `${AGENT_LABEL}layer work`, ops: [{ op: "layer", before: existing, after: { ...existing, cut }, index: doc.layers.indexOf(existing) }] });
       if (existing.id !== doc.activeLayerId) store().commit({ label: `${AGENT_LABEL}set layer`, ops: [{ op: "activeLayer", before: doc.activeLayerId, after: existing.id }] });
-      return { layer: existing.name, created: false, ...(cut ?? existing.cut ? { work: (cut ?? existing.cut)!.kind, depth: (cut ?? existing.cut)!.depth } : {}), scale: `1:${+existing.scale.toFixed(4)}` };
+      return { layer: existing.name, created: false, ...(cut ?? existing.cut ? { work: (cut ?? existing.cut)!.kind, depth: (cut ?? existing.cut)!.depth } : {}), ...move(existing), scale: `1:${+existing.scale.toFixed(4)}` };
     }
     const active = findLayer(doc, doc.activeLayerId);
     const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48, ...(cut ? { cut } : {}) };
@@ -245,7 +253,7 @@ const handlers: Record<string, Handler> = {
         { op: "activeLayer", before: doc.activeLayerId, after: layer.id },
       ],
     });
-    return { layer: name, created: true, scale: `1:${+layer.scale.toFixed(4)}` };
+    return { layer: name, created: true, ...(cut ? { work: cut.kind, ...(cut.depth ? { depth: round(cut.depth) } : {}) } : {}), ...move(layer), scale: `1:${+layer.scale.toFixed(4)}` };
   },
 
   undo(a) {

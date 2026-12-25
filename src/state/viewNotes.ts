@@ -5,6 +5,7 @@ import { DIM_SIDES, dimSpace, offThrough, placeSolidDim } from "../kernel/solidD
 import { type DimStyle, dimGeometry, textBox } from "../kernel/dimensions";
 import { booleanPolygons, pointInRings } from "../kernel/regionOps";
 import { type SolidsRecipe, namesOf } from "../kernel/solidItems";
+import { isImperial } from "../kernel/panels";
 import { LINE_HEIGHT, shownText, textLines } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, PartAnchor, PolylineEntity, SolidDim, TextEntity, UnitSystem } from "../kernel/types";
@@ -181,7 +182,9 @@ function usualNote(l: WallPart, mm: number, units: UnitSystem): string {
   // A name with a size in it says it already. Folded panels are as deep as their edges, which is not how thick they are.
   if (/\d/.test(name) || mm < THIN || l.material === "membrane" || l.kind === "clips" || (l.kind === "panels" && l.face !== undefined)) return name;
   const size = (v: number) => withoutZeroFeet(formatLength(v, units));
-  return `${size(mm)} ${name}${l.kind === "bars" ? ` @ ${size(l.spacing ?? PART_DEFAULTS.bars.spacing)} O.C.` : ""}`;
+  // Trades say 16" and 24" on center, not 1'-4".
+  const spacing = (v: number) => (isImperial(units) && v < 8 * 304.8 && Math.abs(v / 25.4 - Math.round(v / 25.4)) < 0.01 ? `${Math.round(v / 25.4)}"` : size(v));
+  return `${size(mm)} ${name}${l.kind === "bars" ? ` @ ${spacing(l.spacing ?? PART_DEFAULTS.bars.spacing)} O.C.` : ""}`;
 }
 
 /** Nothing of an air gap shows. An arrow points into it, beside the layer in front of it. */
@@ -269,10 +272,13 @@ export function wallNotes(shapes: Entity[], view: Id, recipe: SolidsRecipe, m: P
   return out;
 }
 
-/** The box around the number of a dimension, as corners. */
+/** The box around the number of a dimension, as corners, with room for the arrows of the next one. */
 function numberBox(e: DimensionEntity, look: Pick<NoteLook, "k" | "style" | "units">): Vec2[][] {
   const t = dimGeometry(e, look.k, look.style, look.units).text;
-  return t ? [textBox(t)] : [];
+  if (!t) return [];
+  const box = textBox(t);
+  const c = scale(box.reduce(add), 1 / box.length);
+  return [box.map((p) => add(c, scale(sub(p, c), 1.7)))];
 }
 const crosses = (a: Vec2[], b: Vec2[]) => booleanPolygons([a], [b], "intersect").length > 0;
 

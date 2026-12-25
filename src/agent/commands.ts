@@ -17,6 +17,7 @@ import { normalizeSheet, paperMm, setOnSheet } from "../state/sheetModel";
 import { bestScale, fillingWindows, fuller, mainExtent, onOneThing, refilled, share, smallWarning, uncut, untitled, windowAround } from "./sheetFill";
 import { viewOf } from "../state/solidViews";
 import { hidingCuts, orderOf, placedLayers, readyLayers, refuseTurned } from "./wallLayers";
+import { byWords, offJoints, underside } from "./lights";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { namesFor } from "./madeSets";
 import { besideMiddle, placeOpenings } from "./openingPlaces";
@@ -448,7 +449,9 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   draw_panels(given) {
     onlyKeys(given, ["at", "name", ...Object.keys(PANELS)], "draw_panels");
-    const { args: a, told: places } = withPlaces(given);
+    const { args: placed, told: places } = withPlaces(given);
+    const notes: string[] = [];
+    const a = underside(placed, undefined, notes);
     const { doc } = store();
     const at = a.at === undefined ? undefined : pointArg(a, "at")!;
     const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
@@ -463,9 +466,9 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const r = oneStep("panel layout", (run) => {
       const made = run("draw.panels", { ...rest, ...look, ...(title === undefined ? {} : { name: title }), ...(at ? { at } : {}), layer: layer.id, tags: [name] }) as PanelsResult & { group: string; at: [number, number]; sheet?: string };
       refuseStacked(made.group);
-      return made;
+      return { ...made, ...clearLights(run, made.group, given, notes) };
     });
-    return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...withWarnings(panelsTold(r), places), note: "The table of panels stands beside or below the wall and goes by the same name." };
+    return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...withWarnings(panelsTold(r), notes.some(isMoved) ? [] : places), ...(notes.length ? { changed: notes } : {}), note: "The table of panels stands beside or below the wall and goes by the same name." };
   },
 
   edit_panels(given) {
@@ -477,12 +480,17 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const old = now ? panelsOf(store().doc, now) : null;
     const was = old && old !== "changed" ? old.layout : undefined;
     const { args, told: places } = withPlaces(a, was);
-    a = args;
+    const notes: string[] = [];
+    a = underside(args, was, notes);
     if (was) a = { ...a, ...(Array.isArray(a.openings) ? { openings: keepNames(a.openings, was.openings) } : {}) };
     const { name, title, ...change } = a;
     noZeroJoint(a, (a.system as string | undefined) ?? was?.system ?? "plain");
     const look = lookFor(a, was);
-    if (Object.keys(a).length > 1) return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), ...withWarnings(panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...look, ...(title === undefined ? {} : { name: title }) })) as PanelsResult), places) };
+    if (Object.keys(a).length > 1) return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), ...withWarnings(panelsTold(oneStep("panel layout", (run) => {
+      const group = store().doc.entities.find((e) => e.id === id)?.groups?.at(-1);
+      const done = run("panels.edit", { id, ...change, ...look, ...(title === undefined ? {} : { name: title }) });
+      return { ...(done as PanelsResult), ...(group ? clearLights(run, group, given, notes) : {}) };
+    })), notes.some(isMoved) ? [] : places), ...(notes.length ? { changed: notes } : {}) };
     const r = execute(agentSession, "panels.info", { id });
     if (!r.ok) return fail(toolWords(r.error.message));
     const info = r.data as PanelsResult & { layout: object };
@@ -532,7 +540,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       sheet?: string;
       sections: { name: string; x: number; details: string[] }[];
     };
-    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), sections: r.sections };
+    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), sections: r.sections, ...(a.cuts === undefined && r.sections.length > 1 ? { note: `Without cuts it drew ${r.sections.length} sections: ${r.sections.map((s) => `${s.name} at x ${round(s.x)}`).join(", ")}. If the user asked for one, or for a certain place, undo and give cuts, such as [{"x": ${round(r.sections[0].x)}}].` } : {}) };
   },
 
   draw_panel_fixings(a) {
@@ -852,6 +860,9 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const center = pointArg(a, "center", false);
     const show = a.show === undefined ? null : showGroups(a.show);
     if (show && center) fail("Give show or center, not both: show finds the middle itself");
+    // Details, flat patterns and sections get a sheet of their own when the first one is full.
+    const own = show?.length === 1 ? (store().doc.layouts ?? []).find((l) => setOnSheet(store().doc, l)?.groups?.at(-1) === show[0]) : undefined;
+    if (own) fail(`${JSON.stringify(Array.isArray(a.show) ? a.show[0] : a.show)} has a sheet of its own already, ${JSON.stringify(own.name)}: a second one would show the same twice. Use that one.`);
     const args: Args = { ...(a.name === undefined ? {} : { name: a.name }), ...(show ? { show } : {}), ...(scale === undefined ? {} : { scale }), ...(center ? { center } : {}) };
     let was = { cut: false, moved: false };
     const made = oneStep("new layout", (run) => {
@@ -1118,6 +1129,24 @@ function joinScene(scene: Scene, raw: unknown[], a: Args) {
       (kept.length === view.recipe.solids.length ? `Joined the picture ${JSON.stringify(scene.name)}, which stands at this "at": all of it is one scene now.` : `Took the place of the ${JSON.stringify(part)} that was there.`) +
       ` To change a part draw it again with the same name and "at"; to take one out: edit_solids {"name": ${JSON.stringify(scene.name)}, "remove": [${JSON.stringify(parts.at(-1))}]}. A separate picture needs an "at" clear of this one.`,
   };
+}
+
+const isMoved = (note: string) => note.startsWith("A joint ran");
+/** Lights in an underside stand clear of the joints: moved when their place was left to the app, else a warning with the places that work. */
+function clearLights(run: RunCommand, group: string, given: Args, notes: string[]): Partial<PanelsResult> {
+  const { doc } = store();
+  const e = doc.entities.find((x) => x.kind === "polyline" && !!x.panels && x.groups?.at(-1) === group);
+  const found = panelsOf(doc, e);
+  if (!e || !found || found === "changed") return {};
+  const better = offJoints(found.layout, doc.units);
+  if (!better) return {};
+  const where = better.moved.join("; ");
+  if (byWords(given.openings)) {
+    notes.push(`A joint ran through these, so each was moved to the middle of the nearest panel: ${where} (lower left corners). Tell the user. If the user gave their exact place, set it with edit_panels.`);
+    return run("panels.edit", { id: e.id, openings: better.openings }) as PanelsResult;
+  }
+  const info = run("panels.info", { id: e.id }) as PanelsResult;
+  return { warnings: [...(info.warnings ?? []), `A joint runs through ${better.moved.length > 1 ? "holes" : "a hole"} in the underside, which a light can't have. Unless the user gave that exact place, put each in the middle of a panel: ${where} (lower left corners).`] };
 }
 
 /** Works out openings that were placed by words, and says when one stands a little beside the middle. */
