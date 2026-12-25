@@ -114,6 +114,8 @@ There are two ways for an AI to draw:
 
 The same command also tries every `tcad` command with good and odd values (`bun run sweep tcad`) and the files going out and in: DXF and back, SVG, PDF, PNG, Excel, cutting files and damaged files (`bun run sweep files`). `bun run sweep:window` drives the real app in a hidden Chrome or Edge through every menu item, dialog and tool method (about six minutes).
 
+`bun run sweep:agent` holds whole chats with the Agent panel in that hidden browser: moving a window in a panel wall, Allow and Deny, Stop, Undo Run, messages in line, New Chat (about a minute). A stand-in plays the AI, so it needs no model and no graphics card, but its tool calls go through the real Agent Bridge. `bun run sweep:agent stop` runs only the chats with that word in their name. The desktop side is a stand-in too: it says nothing about the installed app starting the program, or about how well a model draws.
+
 ## More
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how it is built, the data model and decisions

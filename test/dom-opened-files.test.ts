@@ -105,3 +105,29 @@ test("the file the app was started with is opened", async () => {
   for (let i = 0; i < 50 && store().fileName !== "plan.tcad"; i++) await Bun.sleep(1);
   expect(store().filePath).toBe("C:\\d\\plan.tcad");
 });
+
+test("File > New and Open leave the drawing alone while an agent draws in it", async () => {
+  const { newDrawing, openDrawing } = await import("../src/state/fileCommands");
+  const { host, setHost } = await import("../src/api/host");
+  const { askConfirm } = await import("../src/state/dialogs");
+  const confirm = host().confirm;
+  setHost({ confirm: (m) => askConfirm(m) });
+  store().load(newDocument());
+  draw("theirs");
+  const { loadSeq } = store();
+  useAgentRun.setState({ ...EMPTY_RUN, phase: "working" });
+  await newDrawing();
+  await openDrawing();
+  expect(useDialogStore.getState().queue).toEqual([]);
+  expect(store().loadSeq).toBe(loadSeq);
+  // Also when the agent was started while the question was open.
+  useAgentRun.setState({ ...EMPTY_RUN });
+  const asked = newDrawing();
+  const q = await question();
+  useAgentRun.setState({ ...EMPTY_RUN, phase: "working" });
+  settle(q.id, true);
+  await asked;
+  expect(store().loadSeq).toBe(loadSeq);
+  useAgentRun.setState({ ...EMPTY_RUN });
+  setHost({ confirm });
+});

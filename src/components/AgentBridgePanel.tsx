@@ -57,8 +57,8 @@ function Badge({ panelOpen }: { panelOpen: boolean }) {
   const running = phase !== "idle";
   // With the panel open, its log already says how the run ended.
   useEffect(() => {
-    if (panelOpen && outcome) clearOutcome();
-  }, [panelOpen, outcome, clearOutcome]);
+    if (panelOpen && outcome && !running) clearOutcome();
+  }, [panelOpen, outcome, running, clearOutcome]);
   const hidden = !status || (!running && !enabled && panelOpen);
   useEffect(() => {
     if (hidden) setOpen(false);

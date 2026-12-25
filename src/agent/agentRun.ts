@@ -340,7 +340,8 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     if (get().phase === "idle") set(EMPTY_RUN);
   },
   clearOutcome() {
-    if (get().outcome) set({ outcome: "" });
+    // It is set when the agent says it is done, a moment before its program ends. Until then it still decides what comes next.
+    if (get().outcome && get().phase === "idle") set({ outcome: "" });
   },
 }));
 

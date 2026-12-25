@@ -30,6 +30,7 @@ import { pdfBytes } from "../io/pdfWriter";
 import { isTauri, openFile, readPath, saveFile, type OpenedFile } from "../io/platform";
 import { clearRecovery } from "../io/recovery";
 import { host } from "../api/host";
+import { agentKeepsDrawing } from "./agentBusy";
 import type { Layout } from "../kernel/types";
 import { asksWhere } from "./askWhere";
 import { postNotice } from "./notices";
@@ -75,8 +76,10 @@ export async function saveNew(opts: { suggestedName: string; filters: { name: st
 
 /** OK to throw away the current drawing? */
 export async function confirmDiscard(action = "continue"): Promise<boolean> {
+  if (agentKeepsDrawing(action)) return false;
   if (!store().isDirty()) return true;
-  return host().confirm(`"${store().fileName}" has unsaved changes. Discard them and ${action}?`);
+  // An agent may have been started while the question was open.
+  return (await host().confirm(`"${store().fileName}" has unsaved changes. Discard them and ${action}?`)) && !agentKeepsDrawing(action);
 }
 
 /**
@@ -205,6 +208,7 @@ export async function openDrawing() {
   // The picker and the DXF units dialog are async: edits made meanwhile (in the app or by tcad --live) need their own say,
   // and so do edits made while that second question is up.
   const stillOk = async () => {
+    if (agentKeepsDrawing("open another drawing")) return false;
     while (store().loadSeq !== seq || store().version !== ver) {
       seq = store().loadSeq;
       ver = store().version;

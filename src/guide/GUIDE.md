@@ -297,6 +297,7 @@ The agent can only open, save and export files inside one folder: **Documents\Te
 - **Settings…** (also **Window > Agent Settings…**) holds the options below, says whether your agent is set up, and turns the Agent Bridge on for other AIs.
 - **Allow save & delete without asking** lets the agent finish without asking you anything. It can then delete objects in the open drawing, save over the file of the open drawing, and replace or delete files it made itself since the app was opened. It can't replace or delete your other files, and it must save unsaved work before it starts or opens another drawing.
 - **Think before each step** lets the agent reason before each step. You can follow along, but runs take noticeably longer.
+- While it draws, **New** and **Open** wait: stop it or let it finish first, or the rest of its work would land in the other drawing.
 - **Hide** only hides the panel; a run keeps going. Closing the app stops it.
 
 #### Instructions first

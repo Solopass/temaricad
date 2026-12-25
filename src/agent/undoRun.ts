@@ -6,6 +6,7 @@ import { useDocumentStore } from "../state/useDocumentStore";
 import { type LastRun, lastRun } from "./agentHistory";
 import { useAgentRun } from "./agentRun";
 import { useAgentBridge } from "./bridgeClient";
+import { agentWorking } from "./working";
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -19,9 +20,6 @@ export function undoRunQuestion(r: LastRun): string {
   ].join("\n\n");
 }
 
-/** An agent is changing the drawing right now. */
-const working = () => useAgentRun.getState().phase !== "idle" || useAgentBridge.getState().steps.some((s) => s.state === "running");
-
 /** The run that can be undone now, or null. For buttons and menus. */
 export function useUndoableRun(): LastRun | null {
   const stack = useDocumentStore((s) => s.undoStack);
@@ -34,10 +32,10 @@ export function useUndoableRun(): LastRun | null {
 export async function undoAgentRun(): Promise<void> {
   const before = useDocumentStore.getState().undoStack;
   const run = lastRun(before);
-  if (!run || working()) return;
+  if (!run || agentWorking()) return;
   if (!(await askConfirm(undoRunQuestion(run), "Undo Run", { careful: true }))) return;
   // An agent, or a save-and-reload, may have moved on while the question was open.
-  if (working() || useDocumentStore.getState().undoStack !== before) return postNotice("The drawing changed in the meantime, so nothing was undone. Try again.", "error");
+  if (agentWorking() || useDocumentStore.getState().undoStack !== before) return postNotice("The drawing changed in the meantime, so nothing was undone. Try again.", "error");
   viewportRef.current?.cancelCurrentTool();
   useDocumentStore.getState().undoSteps(run.steps);
   postNotice("The agent's run is undone. Redo brings it back.");
