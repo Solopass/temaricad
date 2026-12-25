@@ -1,0 +1,6 @@
+[
+  {"tool":"set_document","args":{"units":"feet"}},
+  {"tool":"set_sheet","args":{"paper":"tabloid","landscape":true,"titleBlock":{"title":"Maple Shop","drawnBy":"AB","sheetNo":"A-201"}}},
+  {"tool":"draw_panels","args":{"panelWidth":1219.2,"panelHeight":1828.8,"width":7315.2,"height":3657.6,"system":"composite","title":"Wall Panels","sizes":true,"prefix":"P"}},
+  {"tool":"add_layout","args":{"name":"Sheet A-201","scale":96,"center":{"x":3730.656,"y":9260}}}
+]

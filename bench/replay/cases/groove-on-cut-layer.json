@@ -1,0 +1,7 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"inches"}},
+  {"tool":"set_layer","args":{"name":"CUT","work":"through"}},
+  {"tool":"set_layer","args":{"name":"GROOVE","work":"pocket","depth":"0.25 in"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":0,"y":0},"to":{"x":"20 in","y":"6 in"},"name":"outline","penWeight":0.3},{"kind":"rect","from":{"x":"1 in","y":"0.5 in"},"to":{"x":"19 in","y":"0.75 in"},"name":"groove","penWeight":0.3},{"kind":"circle","center":{"x":"2 in","y":"5 in"},"r":"0.09375 in","name":"hole_left","penWeight":0.3},{"kind":"circle","center":{"x":"18 in","y":"5 in"},"r":"0.09375 in","name":"hole_right","penWeight":0.3}],"layer":"CUT"}},
+  {"tool":"export_cutting","args":{"path":"drawer_side.dxf","cutter":0,"units":"in"}}
+]

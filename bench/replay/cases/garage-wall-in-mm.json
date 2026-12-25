@@ -1,0 +1,6 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"imperial"},"refused":true},
+  {"tool":"new_drawing","args":{"type":"building","units":"inches"}},
+  {"tool":"set_document","args":{"units":"architectural","scale":1}},
+  {"tool":"draw_panels","args":{"panelWidth":36,"panelHeight":120,"width":384,"height":144,"openings":[{"x":48,"y":0,"width":120,"height":120,"name":"Garage Door","kind":"door"},{"x":192,"y":36,"width":72,"height":48,"name":"Window","kind":"window"}],"title":"South Wall Panel Layout","name":"south_wall","finish":"Galvalume"}}
+]

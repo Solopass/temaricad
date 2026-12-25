@@ -1,0 +1,8 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"imperial"},"refused":true},
+  {"tool":"new_drawing","args":{"type":"building","units":"architectural"}},
+  {"tool":"draw_panels","args":{"panelWidth":48,"panelHeight":60,"width":240,"height":120,"system":"plain","material":"brushed-metal","title":"Metal Wall 20' x 10'","name":"metal_wall_v1"}},
+  {"tool":"save_drawing","args":{"path":"metal_wall_20x10.tcad"}},
+  {"tool":"edit_panels","args":{"name":"metal_wall_v1","panelHeight":60,"height":180,"panelWidth":48,"width":240}},
+  {"tool":"save_drawing","args":{"path":"metal_wall_20x10.tcad"}}
+]

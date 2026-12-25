@@ -1,0 +1,5 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"add_rooms","args":{"thickness":200,"rooms":[{"name":"Living","x":0,"y":0,"width":5000,"height":4000},{"name":"Bedroom","x":5100,"y":0,"width":4000,"height":4000}]}},
+  {"tool":"add_walls","args":{"walls":[{"a":{"x":6550,"y":0},"b":{"x":6550,"y":2050},"thickness":100,"justify":"center","fill":"solid","fillColor":"#888888","color":"#000000"},{"a":{"x":6550,"y":2050},"b":{"x":9100,"y":2050},"thickness":100,"justify":"center","fill":"solid","fillColor":"#888888","color":"#000000"}]},"refused":true}
+]

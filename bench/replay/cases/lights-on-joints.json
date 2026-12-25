@@ -1,0 +1,4 @@
+[
+  {"tool":"draw_panels","args":{"panelWidth":1219.2,"panelHeight":914.4,"width":6096,"height":1828.8,"face":"soffit","system":"composite","openings":[{"x":1524,"y":457.2,"width":304.8,"height":304.8,"name":"Light 1"},{"x":4267.2,"y":457.2,"width":304.8,"height":304.8,"name":"Light 2"}],"title":"Canopy Soffit Panels","finish":"Metal Panels","numbers":"each","sizes":true,"name":"Canopy Soffit"}},
+  {"tool":"edit_panels","args":{"name":"Canopy Soffit","openings":[{"x":1219.2,"y":457.2,"width":304.8,"height":304.8,"name":"Light 1"},{"x":4572,"y":457.2,"width":304.8,"height":304.8,"name":"Light 2"}]}}
+]

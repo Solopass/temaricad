@@ -120,6 +120,12 @@ const builders: Record<string, () => Ids> = {
     const r = must("room.tag", { name: "Office", at: [2000, 1500], id: "K1" });
     return { room: r.created?.[0] ?? "K1" };
   },
+  openings: () => {
+    const i = builders.walls();
+    must("opening.add", { wall: "W1", symbol: "builtin:door-single", at: 1000 });
+    must("opening.add", { wall: "W3", symbol: "builtin:window", at: 2000 });
+    return i;
+  },
   symbols: () => {
     builders.shapes();
     must("symbol.make", { ids: ["C1"], name: "Hole" });
@@ -213,6 +219,7 @@ export const GOOD: Record<string, Good> = {
   "draw.details": ["panels", (i) => ({ layout: i.panels, at: [0, -6000], scale: 4 })],
   "draw.dim": ["shapes", { type: "vertical", from: [1000, 0], to: [1000, 400], offset: 100 }],
   "draw.planDims": ["walls", { openings: "center" }],
+  "draw.schedule": ["openings", { doorHeight: 2032, windowHeight: 1200, windowSill: 900, doors: "type", set: [{ mark: "A", type: "CASEMENT", height: 1000 }] }],
   "draw.dim3d": ["solids", (i) => ({ view: i.solids, measure: "width" })],
   "draw.ellipse": ["empty", { center: [0, 0], rx: 50, ry: 20, rotationDeg: 30 }],
   "draw.fixings": ["panels", (i) => ({ layout: i.panels, spacing: 600, at: [8000, 0] })],

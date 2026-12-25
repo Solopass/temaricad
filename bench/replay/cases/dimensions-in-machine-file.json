@@ -1,0 +1,8 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"mm"}},
+  {"tool":"set_layer","args":{"name":"CUT","work":"through"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":0,"y":0},"to":{"x":250,"y":150},"name":"plate_outline"},{"kind":"circle","center":{"x":125,"y":75},"r":20,"name":"center_hole"}]}},
+  {"tool":"add_dimensions","args":{"dimensions":[{"type":"horizontal","p1":{"x":0,"y":0},"p2":{"x":250,"y":0},"offset":-30},{"type":"vertical","p1":{"x":0,"y":0},"p2":{"x":0,"y":150},"offset":-30},{"type":"diameter","id":"center_hole"}]}},
+  {"tool":"export","args":{"path":"plate_250x150.dxf","format":"dxf","scale":1}},
+  {"tool":"export","args":{"path":"plate_250x150.pdf","format":"pdf","paper":"a4","landscape":true,"fit":true}}
+]

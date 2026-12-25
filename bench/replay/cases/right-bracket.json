@@ -1,0 +1,6 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"inches"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"polyline","closed":true,"points":[{"x":0,"y":0},{"x":"8 in","y":0},{"x":"8 in","y":"4 1/2 in"},{"x":"6 in","y":"4 1/2 in"},{"x":"6 in","y":"6 in"},{"x":0,"y":"6 in"}]},{"kind":"circle","center":{"x":"1 in","y":"1 in"},"r":"3/16 in"},{"kind":"circle","center":{"x":"4 in","y":"1 in"},"r":"3/16 in"},{"kind":"circle","center":{"x":"7 in","y":"1 in"},"r":"3/16 in"}]}},
+  {"tool":"check_cutting","args":{"units":"in"}},
+  {"tool":"export_cutting","args":{"path":"bracket.dxf","units":"in"}}
+]

@@ -1,5 +1,6 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
+import { scheduleFields } from "../kernel/openingTags";
 import { readTitleBlock } from "../kernel/titleBlock";
 import { readPictures, readPlaced } from "../kernel/picture";
 import { isImage, readUnderlay } from "../kernel/underlay";
@@ -174,7 +175,9 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
           let id = o.id;
           for (let k = 2; seen.has(id); k++) id = `${o.id}_${k}`;
           seen.add(id);
-          return id === o.id ? o : { ...o, id };
+          const { mark, height, sill, type, remarks, ...rest } = o;
+          if ([mark, height, sill, type, remarks].every((v) => v === undefined)) return id === o.id ? o : { ...o, id };
+          return { ...rest, id, ...scheduleFields({ mark, height, sill, type, remarks }) };
         });
       }
       if (any.assembly !== undefined) {

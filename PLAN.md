@@ -10,7 +10,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Drafting | All tools of the blueprint, smart walls, associative dimensions, hatches, symbols, layers, five drafting standards | Nov 2026 |
 | Files | `.tcad` with crash recovery, DXF, PDF, SVG, PNG, desktop app, web version | Nov to Dec 2026 |
 | Command line | One command registry for the in-app command line, `tcad`, live mode and MCP; undo between runs | Dec 2026 |
-| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, all outside dimensions of a floor plan in one step, a hint when an outside dimension runs through the building, room checks (doors, passages through a bathroom or a bedroom, bathrooms reached only from outdoors, doors that hit a wall or each other, windows in inside walls, small steps in outside walls) | Dec 2026 |
+| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, all outside dimensions of a floor plan in one step, door and window numbers with their schedules, a hint when an outside dimension runs through the building, room checks (doors, passages through a bathroom or a bedroom, bathrooms reached only from outdoors, doors that hit a wall or each other, windows in inside walls, small steps in outside walls) | Dec 2026 |
 | Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, sizes with units and as sums, one 3D scene from several calls, openings placed by their middle or evenly, refusals and warnings for what a model can't see, sheets that fill the page and don't cut the drawing off, revision clouds around a door or window by its name, the nearest place for a section cut on a joint, a warning that names pieces of a 3D view that hang in the air, tool groups picked from the task and the open drawing (`TEMARICAD_TOOL_GROUPS`), a spatial report in `view_drawing` (coverage, notes that hit the title block or a viewport, dimension numbers that overlap), panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
 | DXF fidelity | Exact export, the original file kept and only changes put in, sheets, tables, pictures and fonts shown, comparison tool | Dec 2026 |
 | 3D views | Boxes, cylinders and outlines in isometric or perspective, walls cut away layer by layer, materials, callouts, real sizes, matching a view to a picture | Dec 2026 |
@@ -54,7 +54,8 @@ CNC parts:
 
 Floor plans:
 
-- Automatic dimensions cover the outside only: not inner doors and walls that don't reach an outside wall, courtyards, slanted walls or buildings turned on the sheet. Door and window numbers with a schedule.
+- Automatic dimensions cover the outside only: not inner doors and walls that don't reach an outside wall, courtyards, slanted walls or buildings turned on the sheet.
+- The door and window schedules don't change by themselves when the plan does: `check` says so, and the window brings them up to date. Doors aren't numbered after room numbers (101A), as in large buildings. No columns for rough openings, frames, hardware, fire rating or glass values; remarks take them. Doors and windows from another program's DXF are plain blocks, so they aren't listed. The hand of double and sliding doors is left empty.
 
 Sheets, text and revisions:
 

@@ -1,0 +1,6 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"mm"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":0,"y":0},"to":{"x":400,"y":120}},{"kind":"circle","center":{"x":200,"y":60},"r":15},{"kind":"rect","from":{"x":70,"y":55},"to":{"x":130,"y":65},"cornerRadius":5},{"kind":"rect","from":{"x":270,"y":55},"to":{"x":330,"y":65},"cornerRadius":5}]}},
+  {"tool":"check_cutting","args":{"units":"mm"}},
+  {"tool":"export_cutting","args":{"path":"plate.dxf","units":"mm"}}
+]

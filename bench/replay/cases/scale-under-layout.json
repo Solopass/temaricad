@@ -1,0 +1,6 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"set_document","args":{"units":"mm","scale":100}},
+  {"tool":"draw_panels","args":{"panelWidth":1200,"panelHeight":3000,"width":24000,"height":12000,"title":"PRISM MUSEUM - FRONT ELEVATION","finish":"Deep Teal Metallic Coated Steel","system":"composite","joint":12,"across":"left","up":"bottom","numbers":"each","sizes":true,"color":"#1A6B5A","openings":[{"x":10000,"y":0,"width":4000,"height":5000,"name":"MAIN ENTRANCE","kind":"door"},{"x":2000,"y":2500,"width":1800,"height":1800,"name":"W1","kind":"window"},{"x":5500,"y":4000,"width":1200,"height":1200,"name":"W2","kind":"window"},{"x":5500,"y":7500,"width":2400,"height":1500,"name":"W3","kind":"window"},{"x":8500,"y":1500,"width":1000,"height":2400,"name":"W4","kind":"window"},{"x":9000,"y":6000,"width":1500,"height":1000,"name":"W5","kind":"window"},{"x":14500,"y":2000,"width":2000,"height":2000,"name":"W6","kind":"window"},{"x":14500,"y":7000,"width":1200,"height":2400,"name":"W7","kind":"window"},{"x":17500,"y":4500,"width":1800,"height":1200,"name":"W8","kind":"window"},{"x":20000,"y":2000,"width":2400,"height":1800,"name":"W9","kind":"window"},{"x":20500,"y":7000,"width":1500,"height":2400,"name":"W10","kind":"window"}],"prefix":"P","name":"museum-facade"}},
+  {"tool":"set_document","args":{"scale":500}}
+]
