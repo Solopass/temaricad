@@ -207,6 +207,9 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (a.type !== "part" && a.type !== "building") fail("'type' must be part or building");
     const names: Record<string, UnitSystem> = { imperial: "architectural", "feet and inches": "architectural", metric: "mm", millimeters: "mm", millimetres: "mm" };
     if (typeof a.units === "string" && Object.hasOwn(names, a.units)) a = { ...a, units: names[a.units] };
+    // A building in feet is drawn in feet and inches, not as 12.50 ft.
+    const plain = a.type === "building" && (a.units === "feet" || a.units === "inches");
+    if (plain) a = { ...a, units: "architectural" };
     if (!UNIT_NAMES.includes(a.units as string)) fail(`'units' must be one of ${UNIT_NAMES.join(", ")}`);
     const units = a.units as UnitSystem;
     const metric = ["mm", "cm", "m"].includes(units);
@@ -216,7 +219,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     store().load({ ...doc, units, standard: metric ? "ISO" : doc.standard, layers: doc.layers.map((l) => ({ ...l, scale })) });
     forgetFileHandle();
     choseUnits();
-    return { ok: true, units, standard: store().doc.standard, scale: `1:${scale}`, layer: doc.layers[0].name, ...(metric ? {} : { sizes: 'A number without a unit is still mm. Write every size and position with its unit, such as "8 in" or "1 1/2 in".' }) };
+    return { ok: true, units, standard: store().doc.standard, scale: `1:${scale}`, layer: doc.layers[0].name, ...(plain ? { note: "Buildings show feet and inches (architectural). Only if the user asked for decimals: set_document {\"units\": \"feet\"}." } : {}), ...(metric ? {} : { sizes: 'A number without a unit is still mm. Write every size and position with its unit, such as "8 in" or "1 1/2 in".' }) };
   },
 
   async open_drawing(a, host) {

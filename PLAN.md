@@ -10,7 +10,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Drafting | All tools of the blueprint, smart walls, associative dimensions, hatches, symbols, layers, five drafting standards | Nov 2026 |
 | Files | `.tcad` with crash recovery, DXF, PDF, SVG, PNG, desktop app, web version | Nov to Dec 2026 |
 | Command line | One command registry for the in-app command line, `tcad`, live mode and MCP; undo between runs | Dec 2026 |
-| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, all outside dimensions of a floor plan in one step, a hint when an outside dimension runs through the building, room checks (doors, passages through a bathroom, doors that hit a wall) | Dec 2026 |
+| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, all outside dimensions of a floor plan in one step, a hint when an outside dimension runs through the building, room checks (doors, passages through a bathroom or a bedroom, bathrooms reached only from outdoors, doors that hit a wall or each other, windows in inside walls, small steps in outside walls) | Dec 2026 |
 | Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, sizes with units and as sums, one 3D scene from several calls, openings placed by their middle or evenly, refusals and warnings for what a model can't see, sheets that fill the page and don't cut the drawing off, revision clouds around a door or window by its name, the nearest place for a section cut on a joint, a warning that names pieces of a 3D view that hang in the air, tool groups picked from the task and the open drawing (`TEMARICAD_TOOL_GROUPS`), a spatial report in `view_drawing` (coverage, notes that hit the title block or a viewport, dimension numbers that overlap), panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
 | DXF fidelity | Exact export, the original file kept and only changes put in, sheets, tables, pictures and fonts shown, comparison tool | Dec 2026 |
 | 3D views | Boxes, cylinders and outlines in isometric or perspective, walls cut away layer by layer, materials, callouts, real sizes, matching a view to a picture | Dec 2026 |
@@ -30,8 +30,9 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 - **DXF files were never opened in AutoCAD itself.** They are checked with ezdxf, and one was looked at in Autodesk's online viewer.
 - The local agent drew 3D walls and panel layouts from plain requests in one night of tests; about half passed. What went
   wrong was changed afterwards (sizes in feet and inches, changing a wall's layers, finding what is in the drawing, layouts
-  and rooms on top of each other, floor plan checks, panel numbers, small or cut-off sheets), but the tests have not been run
-  again since.
+  and rooms on top of each other, floor plan checks, panel numbers, small or cut-off sheets). After a second night of tests,
+  bathrooms behind bedrooms, doors that hit each other, wall labels and lights on panel joints were changed too. The agent has
+  not drawn with those last changes yet.
 - The macOS app has only been built by the workflow. Without the owner's Apple Developer secrets (listed at the top of
   `release-macos.yml`) it is unsigned.
 
@@ -77,8 +78,7 @@ A sheet whose middle lies away from the middle of the drawing, at a scale that c
 
 Drafting:
 
-- The room check goes by English room names, and doesn't see two doors that hit each other or a bedroom reached only through
-  another bedroom.
+- The room check goes by English room names.
 - Symbols with labels to fill in or sizes to adjust; hiding or isolating objects; saved layer states.
 - One-shot modifier keys in the middle of a command.
 

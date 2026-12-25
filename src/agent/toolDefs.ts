@@ -226,7 +226,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        kind: { type: "string", enum: ENTITY_KINDS, description: "Only this kind. Doors and windows are listed with the wall they are in." },
+        kind: { type: "string", enum: [...ENTITY_KINDS, "room", "door", "window"], description: "Only this kind. room lists the room labels; door and window list the walls that have one, with their openings." },
         layer: { type: "string", description: "Only this layer (name or id)." },
         bbox: {
           type: "object",
@@ -368,7 +368,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     description:
       `Draw a building wall in 3D with its layers cut back one behind the other, as on shop drawings. List the layers from outside to inside with their name and thickness; the app does the rest. ${SIZES} Or start from a ready wall: from. ` +
       "Kinds: sheet (boards, insulation, membranes), panels (with joints; face and lip fold their edges back; screws: distance between them), ribs (corrugated metal), bars (studs, girts, channels: shape c, z, hat, angle, channel, tube or flat; runs up or across; spacing; thickness is how deep they are, front to back, such as 6 in for 6 inch studs), clips, gap (air). " +
-      "within: true puts bars or clips inside the layer before them, such as girts in insulation. cut is only for a layer that should not step back by itself. For a floor plan use add_walls instead. Change it later with edit_wall_view.",
+      "within: true puts bars or clips inside the layer before them, such as girts in insulation. Leave cut out: the layers step back by themselves so that each one shows. Boards such as drywall and sheathing are sheets; drywall on the inside is the last layer. Drawing a wall again under the same name replaces it. For a floor plan use add_walls instead. Change it later with edit_wall_view.",
     inputSchema: obj(
       {
         at: point,
@@ -379,7 +379,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         height: size,
         view: SOLIDS_VIEW,
         scale: { ...positive, description: "Size of the picture: 1 = real size. Leave it out: the app makes it large enough to read on the sheet. The result says which scale it used." },
-        notes: { type: "boolean", description: "true: also add a callout for every named layer and a dimension for every thick one. A layer's note is what its callout says; {thickness} in it becomes the thickness." },
+        notes: { type: "boolean", description: "true: also add a callout with thickness and name for every layer, such as 5/8\" DRYWALL, and a dimension for every thick one. note replaces those words; {thickness} in it becomes the thickness." },
       },
       ["at"],
     ),
@@ -388,7 +388,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "draw_panels",
     description:
       `Lay out panels on a wall face seen flat, as on a shop drawing for metal, composite or phenolic wall panels. ${SIZES} Give width and height, or outline for a wall that isn't a rectangle; the app places the panels, cuts them at the edges and around windows and doors, numbers them, and adds a table with the count and size of each. Never draw the panels or their table yourself. ` +
-      "openings: x and y of the lower left corner, from the lower left corner of the wall; or in words, and the app works out the corner: \"middle\" (of the wall), \"middle at 20 ft\", and for x \"evenly\" on each opening to spread them with equal space, also on both sides of a door. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For a wall seen in 3D with its layers use draw_wall_view.",
+      "openings: x and y of the lower left corner, from the lower left corner of the wall; or in words, and the app works out the corner: \"middle\" (of the wall), \"middle at 20 ft\", and for x \"evenly\" on each opening to spread them with equal space, also on both sides of a door. Leave out across, up and around unless the user asks for something else: panels then get equal sizes no larger than the given one, with joints in line with the openings. The drawing also gets dimensions, notes and flat sizes. Change it later with edit_panels. For the underside of a canopy or overhang give face soffit; lights are openings there, each in the middle of a panel. For a wall seen in 3D with its layers use draw_wall_view.",
     inputSchema: obj({ ...PANELS, name: nameArg, at: { ...point, description: "Lower left corner of the wall. Leave it out: the app then sets everything out on the sheet, clear of the title block." } }, ["panelWidth", "panelHeight"]),
   },
   {
@@ -734,7 +734,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "edit_wall_view",
     description:
       "Change a wall made by draw_wall_view; it is redrawn in its place. name: the wall's name. With only the name it returns its layers. " +
-      `change: for each layer, layer (its own name, or its place in the list from 0) and only the fields to change, such as {layer: "studs", thickness: "6 in"}. remove: layers by name or place. add: new layers, each with before (the layer it goes in front of) or without it for the inside. ${SIZES}`,
+      `change: for each layer, layer (its own name, or its place in the list from 0) and only the fields to change, such as {layer: "studs", thickness: "6 in"}. remove: layers by name or place. add: new layers, each with before (the layer it goes in front of, on its outside) or without it for the inside of the wall, where drywall goes. Never turn one layer into another by changing its name. ${SIZES}`,
     inputSchema: obj(
       {
         name: nameArg,
@@ -919,7 +919,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "insert_symbols",
     description:
       "Place one or more symbols in a single call: door-single, door-double, window, north, section, or a library symbol id. " +
-      `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing). Without wallId it is only drawn on top. To move a door or window or turn it round, give replace with the old position: the new one takes its place. A door that would hit a wall is hinged on the other side or moved a little (movedTo). Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
+      `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing: put it on the side of the room it opens into, not of the hall). Without wallId it is only drawn on top. To move a door or window or turn it round, give replace with the old position: the new one takes its place. A door that would hit a wall or another door is hinged on the other side or moved a little (movedTo). scale is a factor: 0.9 makes a 3 ft door 90%. Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
     inputSchema: obj(
       { symbols: { type: "array", minItems: 1, maxItems: 100, items: obj({ symbol: { type: "string" }, position: point, wallId: { type: "string" }, replace: point, rotationDeg: num, scale: positive }, ["symbol", "position"]) } },
       ["symbols"],
@@ -963,7 +963,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "new_drawing",
     description:
       "Start a new, empty drawing. type sets the scale: part = full size (1:1), building = 1:48 for feet and inches, 1:100 for metric. " +
-      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches such as 12'-6\", the usual choice for buildings in feet; feet and inches alone show decimals). If the current drawing has unsaved changes the user may be asked first.",
+      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches such as 12'-6\", the usual choice for buildings in feet; feet and inches alone are for parts). If the current drawing has unsaved changes the user may be asked first.",
     inputSchema: obj({ type: { type: "string", enum: ["part", "building"] }, units: { type: "string", enum: UNIT_NAMES } }, ["type", "units"]),
   },
   {

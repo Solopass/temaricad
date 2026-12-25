@@ -44,7 +44,9 @@ describe("names", () => {
     expect(w.openings.length).toBe(1);
     expect(w.openings[0].type).toMatch(/door/i);
     expect(w.openings[0].position).toEqual(p(1500, 0));
-    await expect(run("list_entities", { kind: "door" })).rejects.toThrow(/no kind "door".*list kind wall/);
+    expect((await run("list_entities", { kind: "door" })).entities).toMatchObject([{ id: w.id }]);
+    expect((await run("list_entities", { kind: "windows" })).entities).toEqual([]);
+    await expect(run("list_entities", { kind: "doorway" })).rejects.toThrow(/no kind "doorway".*list kind wall/);
   });
 
   test("the kinds on offer are the kinds there are", async () => {

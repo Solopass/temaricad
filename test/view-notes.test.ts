@@ -40,7 +40,7 @@ const label = (s: Session, e: DimensionEntity) => dimGeometry(e, 12, dimStyleOf(
 
 test("a wall drawn with notes has a callout for each layer and real sizes for the thick ones, in one step", () => {
   const { s, run } = wall();
-  expect(callouts(s).map((e) => e.text).sort()).toEqual(["AIR BARRIER", "INSULATION", "METAL STUDS", "PANELS", "SHEATHING", "Z-GIRTS"]);
+  expect(callouts(s).map((e) => e.text).sort()).toEqual(['5/8" SHEATHING', '6" INSULATION', '6" METAL STUDS @ 16" O.C.', '6" Z-GIRTS @ 24" O.C.', "AIR BARRIER", "PANELS"]);
   for (const e of callouts(s)) expect(showsAt(s, e.callout!.points[0])).toBe(e.callout!.on!.part);
   expect(dims(s).map((e) => [e.solid!.from!, label(s, e)])).toEqual([["panels", '2 1/4"'], ["insulation", '6"'], ["metal studs", '6"']]);
   // The words stay clear of each other.
@@ -70,7 +70,7 @@ test("a renamed layer keeps its notes, words someone typed stay, and only missin
   s.commit({ label: "Edit Text", ops: [{ op: "replace", before: typed, after: { ...typed, text: "ACM M1" } }] });
   run("wall3d.edit", { id: "w", change: [{ layer: "panels", name: "acm", thickness: '3"' }, { layer: "insulation", name: "rockwool" }] });
   expect(callout(s, "acm")).toMatchObject({ id: typed.id, text: "ACM M1" });
-  expect(callout(s, "rockwool").text).toBe("ROCKWOOL");
+  expect(callout(s, "rockwool").text).toBe('6" ROCKWOOL');
   expect(label(s, dim(s, "acm"))).toBe('3"');
   expect(run("wall3d.notes", { id: "w" })).toMatchObject({ callouts: 0, dimensions: 0 });
   run("delete", { ids: [callout(s, "acm").id] });

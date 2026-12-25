@@ -1,20 +1,22 @@
 // Agent tools for drafting edits: copies/arrays, style, offset, fillet, chamfer,
 // trim, extend, split, boolean, dimensions, walls, symbols, measure, document.
 // Each change is one commit labelled "Agent: <tool>".
-import type { DimRef, DimensionEntity, DraftingStandard, Entity, Id, UnitSystem, WallEntity, WallOpening } from "../kernel/types";
+import type { CadDocument, DimRef, DimensionEntity, DraftingStandard, Entity, Id, UnitSystem, WallEntity, WallOpening } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
 import { mirrorAcross, rotateAbout, scaleAbout } from "../kernel/edit";
 import { type EditResult, type TrimMode, chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt } from "../kernel/booleanOps";
 import { booleanPolygons, entityAreaAndPerimeter, entityToRings, ringArea, type BooleanOp } from "../kernel/regionOps";
 import { BOOLEAN_TOL, roundBack } from "../kernel/roundBack";
-import { entityBBox, flattenPrim, primsOf } from "../kernel/prims";
+import { bandOffsets, entityBBox, flattenPrim, primsOf } from "../kernel/prims";
 import { DIM_SETTING_KEYS, DIM_SETTING_RULES } from "../kernel/dimensions";
 import { handleAt } from "../kernel/handles";
 import { wallParam } from "../kernel/wallSolver";
 import { copyEntities } from "../state/arrange";
 import { type DimChanges, dimStyleOp } from "../state/dimSettings";
 import { hangClear } from "../state/doorSwing";
+import { storeSession } from "../state/storeSession";
+import { checkDrawing } from "../api/commands/check";
 import { type Op, addPatch, editPatch, replacePatch } from "../state/ops";
 import { findSymbol, placeSymbolPatch } from "../state/symbols";
 import { newId } from "../state/useDocumentStore";
@@ -53,6 +55,40 @@ import {
   visibleOthers,
   withStyle,
 } from "./common";
+
+/** The size warnings, and for the dimensions just drawn also whether they belong outside the building. */
+function planDimWarnings(added: ReadonlySet<Id>): { warnings?: string[] } {
+  const all = [...(sizeWarnings().warnings ?? []), ...checkDrawing(storeSession).problems.filter((p) => p.type === "dimension-inside" && added.has(p.ids[0])).map((p) => p.message)];
+  return all.length ? { warnings: all } : {};
+}
+
+/** Where a wall lies: along its direction from `s` to `t`, and between the faces `lo` and `hi` across it. */
+function strip(w: WallEntity, d: Vec2) {
+  const n = { x: -d.y, y: d.x };
+  const own = (w.b.x - w.a.x) * d.x + (w.b.y - w.a.y) * d.y > 0 ? 1 : -1;
+  const off = w.a.x * n.x + w.a.y * n.y;
+  const [p, q] = bandOffsets(w.thickness, w.justify).map((o) => off + own * o);
+  const [s, t] = [w.a, w.b].map((v) => v.x * d.x + v.y * d.y);
+  return { lo: Math.min(p, q), hi: Math.max(p, q), s: Math.min(s, t), t: Math.max(s, t) };
+}
+
+/** Two rooms share one wall: a second one in the same place makes double lines and closes the doors of the first. */
+function refuseDoubled(doc: CadDocument, walls: WallEntity[]) {
+  const there = doc.entities.filter((e): e is WallEntity => e.kind === "wall" && !e.bufferOf);
+  walls.forEach((w, i) => {
+    const l = dist(w.a, w.b);
+    const d = { x: (w.b.x - w.a.x) / l, y: (w.b.y - w.a.y) / l };
+    const a = strip(w, d);
+    for (const [k, o] of [...there, ...walls.slice(0, i)].entries()) {
+      if (Math.abs((o.b.x - o.a.x) * d.y - (o.b.y - o.a.y) * d.x) > 1e-3 * dist(o.a, o.b)) continue;
+      const b = strip(o, d);
+      const along = Math.min(a.t, b.t) - Math.max(a.s, b.s);
+      if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < 1 || along <= Math.max(w.thickness, o.thickness) * 1.5) continue;
+      const which = k < there.length ? `wall ${o.id}` : `walls[${k - there.length}]`;
+      fail(`Nothing was drawn: walls[${i}] would lie on ${which}, which runs from (${round(o.a.x)}, ${round(o.a.y)}) to (${round(o.b.x)}, ${round(o.b.y)}) and is ${round(o.thickness)} mm thick. Rooms next to each other share one wall. Leave walls[${i}] out${k < there.length ? `, or if it should take the place of ${o.id}, delete that one first` : ""}.`);
+    }
+  });
+}
 
 /** How far along its wall a door may be moved to keep it off another wall, mm. Further is for the model to decide. */
 const NUDGE = 150;
@@ -388,7 +424,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     const layer = activeLayerOk();
     const dims = eachItem(a, "dimensions", 100, (d) => buildDimension(d, layer.id));
     store().commit(addPatch(doc, label(dims.length === 1 ? `${dims[0].dimType} dimension` : `${dims.length} dimensions`), dims));
-    return { added: dims.map((d) => ({ id: d.id, type: d.dimType, attachedPoints: d.refs.filter(Boolean).length })), ...sizeWarnings() };
+    return { added: dims.map((d) => ({ id: d.id, type: d.dimType, attachedPoints: d.refs.filter(Boolean).length })), ...planDimWarnings(new Set(dims.map((d) => d.id))) };
   },
 
   add_walls(a) {
@@ -408,6 +444,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       const e: Entity = { id: newId(), layerId: layer.id, ...shape, style: newStyle(s, shape), ...nameTag(w) };
       return withStyle(e, styleArgs(w), []) as WallEntity;
     });
+    refuseDoubled(doc, walls);
     const { warnings } = watchRooms(() => store().commit(addPatch(doc, label(walls.length === 1 ? "wall" : `${walls.length} walls`), walls)));
     return { added: walls.map((w) => ({ id: w.id, ...(w.tags ? { name: w.tags[0] } : {}), a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness), ...drawingWarnings(false, warnings) };
   },
@@ -451,15 +488,21 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       }
       // A door keeps the size of the one it replaces.
       const sized = old && s.scale === undefined ? old.width / (findSymbol(doc, symId)?.opening?.width ?? old.width) : 1;
-      const p = placeSymbolPatch(doc, symId, pointArg(s, "position")!, s.scale === undefined ? sized : numArg(s, "scale", { pos: true }), numArg(s, "rotationDeg"), wall, layer.id);
+      let scale = s.scale === undefined ? sized : numArg(s, "scale", { pos: true });
+      // "scale": 900 for a door means a door of 900 mm.
+      const own = findSymbol(doc, symId)?.opening?.width;
+      if (own && scale >= 100) scale /= own;
+      const p = placeSymbolPatch(doc, symId, pointArg(s, "position")!, scale, numArg(s, "rotationDeg"), wall, layer.id);
       if (!p) return fail(wall ? "that opening doesn't fit in the wall there (too close to a wall end or another opening)" : `no symbol '${s.symbol}' (built in: door-single, door-double, window, north, section)`);
       let added: Id | null = null;
       let moved: Vec2 | undefined;
+      let turned = false;
       for (const o of p.ops) {
         if (o.op === "replace" && wall && before && o.after.kind === "wall") {
           // The model can't choose the hinge, so a door that would hit a wall gets the other one, or moves a little.
           const made = o.after.openings!.at(-1)!;
-          const hung = hangClear(doc, o.after, made, NUDGE);
+          const hung = hangClear(doc, o.after, made, NUDGE, store().index.ctx);
+          turned = !!hung.swingFlip !== !!made.swingFlip;
           o.before = before;
           o.after = { ...o.after, openings: [...o.after.openings!.slice(0, -1), hung] };
           if (hung.at !== made.at) { const k = hung.at / dist(before.a, before.b); moved = { x: before.a.x + (before.b.x - before.a.x) * k, y: before.a.y + (before.b.y - before.a.y) * k }; }
@@ -471,7 +514,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
         else if (o.op === "symbolDef" && o.after) doc = { ...doc, symbols: [...doc.symbols, o.after] };
       }
       ops.push(...p.ops);
-      return { symbol: s.symbol, ...(added ? { id: added } : { openingIn: wall!.id }), ...(moved ? { movedTo: rp(moved) } : {}) };
+      return { symbol: s.symbol, ...(added ? { id: added } : { openingIn: wall!.id }), ...(moved ? { movedTo: rp(moved) } : {}), ...(turned ? { note: "Opens to the other side of the wall, because another door was in its way." } : {}) };
     };
     // Place what fits and report the rest: one window too many shouldn't cost a resend of them all.
     let item = -1;

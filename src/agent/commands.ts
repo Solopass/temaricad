@@ -16,6 +16,8 @@ import { sheetRoom, titleBlockOf } from "../state/titleBlock";
 import { normalizeSheet, paperMm, setOnSheet } from "../state/sheetModel";
 import { bestScale, fillingWindows, fuller, mainExtent, onOneThing, refilled, share, smallWarning, uncut, untitled, windowAround } from "./sheetFill";
 import { viewOf } from "../state/solidViews";
+import { hidingCuts, orderOf, placedLayers, readyLayers, refuseTurned } from "./wallLayers";
+import { byWords, offJoints, underside } from "./lights";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { namesFor } from "./madeSets";
 import { besideMiddle, placeOpenings } from "./openingPlaces";
@@ -26,11 +28,12 @@ import { keepUnsaved } from "./fileTools";
 import { outlineAround, revisionRows } from "../state/revisions";
 import { type FindOptions, findText, finder, replaceWords } from "../state/findText";
 import { layoutPaper, onSheet } from "../state/sheetModel";
-import { isPartCallout } from "../state/viewNotes";
+import { isPartCallout, notesOn } from "../state/viewNotes";
 import { readView } from "../kernel/solidItems";
 import { transformEntity } from "../kernel/edit";
-import { replacePatch } from "../state/ops";
-import { layerName } from "../kernel/wallBuild";
+import { removePatch, replacePatch } from "../state/ops";
+import { type WallBuild, layerName } from "../kernel/wallBuild";
+import type { ViewSpec } from "../kernel/solidViews";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, Entity, PaperViewport } from "../kernel/types";
 import { bboxOf, nameTag, idsFor, ownObjects, ownProp, type AgentHost, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, styleArgs, scaleList, sheetInfo, viewportInfo } from "./common";
@@ -403,27 +406,52 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   draw_wall_view(a) {
     onlyKeys(a, ["at", "name", "from", "layers", "width", "height", "view", "scale", "notes"], "draw_wall_view");
+    const notes: string[] = [];
+    if (a.notes === true && typeof a.scale === "number" && a.scale < 1) {
+      notes.push(`scale ${a.scale} was left out: the wall would be tiny beside its labels. The app chose one that can be read.`);
+      const { scale: _s, ...rest } = a;
+      a = rest;
+    }
     const { at: _a, name: _n, scale: _s, view: _v, ...wall } = a;
-    const told = drawnView("draw.wall3d", "3D wall", a, { ...wall, ...(Array.isArray(a.layers) ? { layers: namedLayers(readyLayers(a.layers, true), []) } : {}) });
-    return { ...told, ...(a.notes === true ? { labels: labelsOf(told.name) } : {}) };
+    // The same wall drawn again takes the place of the first try.
+    const old = typeof a.name === "string" && a.name.trim() ? wallsNamed(a.name.trim()) : [];
+    const own = ownObjects();
+    if (old.some((e) => !own.has(e.id))) fail(`The drawing has a wall ${JSON.stringify(a.name)} already. Change it with edit_wall_view, or give this one another name.`);
+    const layers = Array.isArray(a.layers) ? namedLayers(readyLayers(a.layers, true, notes), []) : undefined;
+    const told = drawnView("draw.wall3d", "3D wall", a, { ...wall, ...(layers ? { layers } : {}) }, (run, id) => {
+      showLayers(run, id, notes);
+      if (old.length) store().commit(removePatch(store().doc, `${AGENT_LABEL}delete`, old.map((e) => e.id)));
+    });
+    if (old.length) notes.push(`It took the place of the wall ${JSON.stringify(told.name)} drawn before. To change a wall use edit_wall_view.`);
+    return { ...told, ...wallTold(told.name, notes), ...(a.notes === true ? { labels: labelsOf(told.name) } : {}) };
   },
 
   edit_wall_view(a) {
     onlyKeys(a, ["name", "change", "remove", "add", "width", "height", "view"], "edit_wall_view");
     a = whichLayers(a);
-    if (!Array.isArray(a.add)) return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
     const id = viewId(a.name);
     const info = execute(agentSession, "wall3d.info", { id });
-    if (!info.ok) return fail(info.error.message);
-    const { group, layers } = info.data as { group: string; layers: { name?: string }[] };
+    if (!info.ok || Object.keys(a).length < 2) return editedView(a, "wall3d", ({ group: _g, ...d }) => d);
+    const { group, layers } = info.data as { group: string; layers: { name?: string; kind: string; within?: boolean }[] };
+    const notes: string[] = [];
+    refuseTurned(a.change, layers);
+    const gone = new Set(Array.isArray(a.remove) ? a.remove.map((x) => (typeof x === "number" ? layers[x]?.name : x)) : []);
+    // A layer taken out in the same call may come back somewhere else.
+    if (Array.isArray(a.add)) a = { ...a, add: namedLayers(placedLayers(readyLayers(a.add, false, notes), layers.map((l) => (gone.has(l.name) ? { ...l, name: undefined } : l)), notes), layers) };
     const labelled = store().doc.entities.some((e) => isPartCallout(e) && e.callout.on.view === group);
-    // The new layers get a label too when the others have one.
-    return editedView({ ...a, add: namedLayers(readyLayers(a.add, false), layers) }, "wall3d", (d) => d, labelled ? (run) => run("wall3d.notes", { id: group }) : undefined);
+    const told = editedView(a, "wall3d", (d) => d, (run) => {
+      showLayers(run, group, notes);
+      // The new layers get a label too when the others have one.
+      if (labelled) run("wall3d.notes", { id: group });
+    });
+    return { ...told, ...wallTold(String(a.name), notes), ...(labelled ? { labels: labelsOf(String(a.name)) } : {}) };
   },
 
   draw_panels(given) {
     onlyKeys(given, ["at", "name", ...Object.keys(PANELS)], "draw_panels");
-    const { args: a, told: places } = withPlaces(given);
+    const { args: placed, told: places } = withPlaces(given);
+    const notes: string[] = [];
+    const a = underside(placed, undefined, notes);
     const { doc } = store();
     const at = a.at === undefined ? undefined : pointArg(a, "at")!;
     const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
@@ -438,9 +466,9 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const r = oneStep("panel layout", (run) => {
       const made = run("draw.panels", { ...rest, ...look, ...(title === undefined ? {} : { name: title }), ...(at ? { at } : {}), layer: layer.id, tags: [name] }) as PanelsResult & { group: string; at: [number, number]; sheet?: string };
       refuseStacked(made.group);
-      return made;
+      return { ...made, ...clearLights(run, made.group, given, notes) };
     });
-    return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...withWarnings(panelsTold(r), places), note: "The table of panels stands beside or below the wall and goes by the same name." };
+    return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...withWarnings(panelsTold(r), notes.some(isMoved) ? [] : places), ...(notes.length ? { changed: notes } : {}), note: "The table of panels stands beside or below the wall and goes by the same name." };
   },
 
   edit_panels(given) {
@@ -452,12 +480,17 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const old = now ? panelsOf(store().doc, now) : null;
     const was = old && old !== "changed" ? old.layout : undefined;
     const { args, told: places } = withPlaces(a, was);
-    a = args;
+    const notes: string[] = [];
+    a = underside(args, was, notes);
     if (was) a = { ...a, ...(Array.isArray(a.openings) ? { openings: keepNames(a.openings, was.openings) } : {}) };
     const { name, title, ...change } = a;
     noZeroJoint(a, (a.system as string | undefined) ?? was?.system ?? "plain");
     const look = lookFor(a, was);
-    if (Object.keys(a).length > 1) return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), ...withWarnings(panelsTold(oneStep("panel layout", (run) => run("panels.edit", { id, ...change, ...look, ...(title === undefined ? {} : { name: title }) })) as PanelsResult), places) };
+    if (Object.keys(a).length > 1) return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), ...withWarnings(panelsTold(oneStep("panel layout", (run) => {
+      const group = store().doc.entities.find((e) => e.id === id)?.groups?.at(-1);
+      const done = run("panels.edit", { id, ...change, ...look, ...(title === undefined ? {} : { name: title }) });
+      return { ...(done as PanelsResult), ...(group ? clearLights(run, group, given, notes) : {}) };
+    })), notes.some(isMoved) ? [] : places), ...(notes.length ? { changed: notes } : {}) };
     const r = execute(agentSession, "panels.info", { id });
     if (!r.ok) return fail(toolWords(r.error.message));
     const info = r.data as PanelsResult & { layout: object };
@@ -507,7 +540,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       sheet?: string;
       sections: { name: string; x: number; details: string[] }[];
     };
-    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), sections: r.sections };
+    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), sections: r.sections, ...(a.cuts === undefined && r.sections.length > 1 ? { note: `Without cuts it drew ${r.sections.length} sections: ${r.sections.map((s) => `${s.name} at x ${round(s.x)}`).join(", ")}. If the user asked for one, or for a certain place, undo and give cuts, such as [{"x": ${round(r.sections[0].x)}}].` } : {}) };
   },
 
   draw_panel_fixings(a) {
@@ -827,6 +860,9 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const center = pointArg(a, "center", false);
     const show = a.show === undefined ? null : showGroups(a.show);
     if (show && center) fail("Give show or center, not both: show finds the middle itself");
+    // Details, flat patterns and sections get a sheet of their own when the first one is full.
+    const own = show?.length === 1 ? (store().doc.layouts ?? []).find((l) => setOnSheet(store().doc, l)?.groups?.at(-1) === show[0]) : undefined;
+    if (own) fail(`${JSON.stringify(Array.isArray(a.show) ? a.show[0] : a.show)} has a sheet of its own already, ${JSON.stringify(own.name)}: a second one would show the same twice. Use that one.`);
     const args: Args = { ...(a.name === undefined ? {} : { name: a.name }), ...(show ? { show } : {}), ...(scale === undefined ? {} : { scale }), ...(center ? { center } : {}) };
     let was = { cut: false, moved: false };
     const made = oneStep("new layout", (run) => {
@@ -953,23 +989,7 @@ function emptied(a: Args): string[] {
 /** Grain without a material has nothing to run in: leave it out rather than refuse the whole view. */
 const plainSolids = (raw: unknown) => (Array.isArray(raw) ? raw.map((x) => { if (!x || typeof x !== "object" || !("grain" in x) || "material" in x) return x; const { grain: _g, ...rest } = x as Args; return rest; }) : raw);
 
-/** Framing narrower than this, seen from the front, is usual; a larger "size" was meant as the depth. */
-const WIDE_BAR = 60;
-/** What a model means by layers that would be refused: studs with their depth in "size", or a first layer inside nothing. */
-function readyLayers(raw: unknown[], first: boolean): unknown[] {
-  return raw.map((x, i) => {
-    if (!x || typeof x !== "object" || Array.isArray(x)) return x;
-    const l = { ...(x as Args) };
-    if (first && i === 0) delete l.within;
-    if (l.kind === "bars" && l.thickness === undefined && l.within !== true && typeof l.size === "number" && l.size > WIDE_BAR) {
-      l.thickness = l.size;
-      delete l.size;
-    }
-    return l;
-  });
-}
-
-/** "4" for layer 4, and "before" the place after the last one for the inside. */
+/** "4" for layer 4, and names without minding capitals. */
 function whichLayers(a: Args): Args {
   const info = execute(agentSession, "wall3d.info", { id: viewId(a.name) });
   if (!info.ok) return a;
@@ -986,7 +1006,7 @@ function whichLayers(a: Args): Args {
   return {
     ...a,
     ...each("change", (c) => ({ ...c, layer: ref(c.layer) })),
-    ...each("add", ({ before, ...l }) => { const at = ref(before); return at === undefined || at === layers.length ? l : { ...l, before: at }; }),
+    ...each("add", ({ before, after, ...l }) => ({ ...l, ...(before === undefined || before === null ? {} : { before: ref(before) }), ...(after === undefined || after === null ? {} : { after: ref(after) }) })),
     ...(Array.isArray(a.remove) ? { remove: a.remove.map(ref) } : {}),
   };
 }
@@ -1010,8 +1030,31 @@ function labelsOf(name: string): string[] {
   return doc.entities.flatMap((e) => (isPartCallout(e) && groups.has(e.callout.on.view) ? [e.text] : []));
 }
 
+/** The 3D walls that go by this name, with their callouts and dimensions. */
+function wallsNamed(name: string): Entity[] {
+  const { doc } = store();
+  const groups = new Set(doc.entities.flatMap((e) => (e.kind === "polyline" && e.view3d?.wall && e.tags?.includes(name) ? [e.groups!.at(-1)!] : [])));
+  return groups.size ? doc.entities.filter((e) => groups.has(e.groups?.at(-1) ?? "") || (notesOn(e) !== undefined && groups.has(notesOn(e)!))) : [];
+}
+
+/** Takes out cuts that hide a layer. */
+function showLayers(run: RunCommand, id: string, notes: string[]) {
+  const { layers, width, height, step, view } = run("wall3d.info", { id }) as WallBuild & { view: ViewSpec };
+  const cuts = hidingCuts({ width, height, layers, ...(step === undefined ? {} : { step }) }, view);
+  if (!cuts.length) return;
+  run("wall3d.edit", { id, change: cuts.map((layer) => ({ layer, cut: null })) });
+  notes.push(`The cuts of ${cuts.map((i) => JSON.stringify(layers[i].name ?? layers[i].kind)).join(", ")} were left out, because they hid the layers behind. The layers step back by themselves.`);
+}
+
+/** The layers of a wall in their order, and what was changed on the way. */
+function wallTold(name: string, notes: string[]) {
+  const info = execute(agentSession, "wall3d.info", { id: viewId(name) });
+  const order = info.ok ? orderOf((info.data as { layers: { name?: string }[] }).layers) : "";
+  return { order, ...(notes.length ? { changed: notes } : {}) };
+}
+
 /** Draws a view and names all of it. */
-function drawnView(command: string, label: string, a: Args, what: Record<string, unknown>) {
+function drawnView(command: string, label: string, a: Args, what: Record<string, unknown>, after?: (run: RunCommand, group: string) => void) {
   const { doc } = store();
   const at = pointArg(a, "at")!;
   const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
@@ -1020,9 +1063,13 @@ function drawnView(command: string, label: string, a: Args, what: Record<string,
   while (idsFor(`3d-view-${n}`)[0] !== `3d-view-${n}`) n++;
   const name = nameTag(a).tags?.[0] ?? `3d-view-${n}`;
   const scale = a.scale === undefined ? {} : { scale: numArg(a, "scale", { pos: true }) };
-  const r = oneStep(label, (run) => run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] })) as { created: string[]; bbox: number[]; origin?: number[]; wall?: object; scale?: number; warnings?: string[] };
+  const r = oneStep(label, (run) => {
+    const made = run(command, { ...what, at, ...(a.view === undefined ? {} : { view: a.view }), ...scale, layer: layer.id, tags: [name] }) as { group: string; created: string[]; bbox: number[]; origin?: number[]; wall?: object; scale?: number; warnings?: string[] };
+    after?.(run, made.group);
+    return made;
+  });
   const [minX, minY, maxX, maxY] = r.bbox.map(round);
-  const over = overScene(store().doc.entities.find((e) => e.id === r.created[0])?.groups?.at(-1));
+  const over = overScene(r.group);
   return {
     name,
     shapes: r.created.length,
@@ -1082,6 +1129,24 @@ function joinScene(scene: Scene, raw: unknown[], a: Args) {
       (kept.length === view.recipe.solids.length ? `Joined the picture ${JSON.stringify(scene.name)}, which stands at this "at": all of it is one scene now.` : `Took the place of the ${JSON.stringify(part)} that was there.`) +
       ` To change a part draw it again with the same name and "at"; to take one out: edit_solids {"name": ${JSON.stringify(scene.name)}, "remove": [${JSON.stringify(parts.at(-1))}]}. A separate picture needs an "at" clear of this one.`,
   };
+}
+
+const isMoved = (note: string) => note.startsWith("A joint ran");
+/** Lights in an underside stand clear of the joints: moved when their place was left to the app, else a warning with the places that work. */
+function clearLights(run: RunCommand, group: string, given: Args, notes: string[]): Partial<PanelsResult> {
+  const { doc } = store();
+  const e = doc.entities.find((x) => x.kind === "polyline" && !!x.panels && x.groups?.at(-1) === group);
+  const found = panelsOf(doc, e);
+  if (!e || !found || found === "changed") return {};
+  const better = offJoints(found.layout, doc.units);
+  if (!better) return {};
+  const where = better.moved.join("; ");
+  if (byWords(given.openings)) {
+    notes.push(`A joint ran through these, so each was moved to the middle of the nearest panel: ${where} (lower left corners). Tell the user. If the user gave their exact place, set it with edit_panels.`);
+    return run("panels.edit", { id: e.id, openings: better.openings }) as PanelsResult;
+  }
+  const info = run("panels.info", { id: e.id }) as PanelsResult;
+  return { warnings: [...(info.warnings ?? []), `A joint runs through ${better.moved.length > 1 ? "holes" : "a hole"} in the underside, which a light can't have. Unless the user gave that exact place, put each in the middle of a panel: ${where} (lower left corners).`] };
 }
 
 /** Works out openings that were placed by words, and says when one stands a little beside the middle. */

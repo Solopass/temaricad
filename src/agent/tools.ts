@@ -6,6 +6,8 @@ import { transformEntity } from "../kernel/edit";
 import { entityBBox } from "../kernel/prims";
 import { addPatch, removePatch, replacePatch } from "../state/ops";
 import { editingSymbol } from "../state/symbolEditOps";
+import { isWindow } from "../state/doorSwing";
+import { notesOn } from "../state/viewNotes";
 import { titleBlockOf } from "../state/titleBlock";
 import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -41,7 +43,7 @@ import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS } from "./commands";
 import { FILE_HANDLERS, keepUnsaved } from "./fileTools";
 import { lengthsInMm } from "./lengths";
-import { drawnOnPanels, refusePartial } from "./guards";
+import { drawnOnPanels, refusePartial, roomsAsText } from "./guards";
 import { partsAmong, refusePart } from "./scenes";
 import { madeSets, setsAmong } from "./madeSets";
 
@@ -102,6 +104,14 @@ const handlers: Record<string, Handler> = {
     const { doc, index } = store();
     const limit = Math.min(200, Math.max(1, Math.floor(numArg(a, "limit", { def: 50 }))));
     let ents = doc.entities.filter((e) => !e.bufferOf);
+    // Rooms are labels, and doors and windows are part of a wall: the list then has the objects that hold them.
+    const part = typeof a.kind === "string" ? /^(room|door|window|opening)s?$/i.exec(a.kind)?.[1].toLowerCase() : undefined;
+    if (part) {
+      const windows = (e: Entity, want: boolean) => e.kind === "wall" && !!e.openings?.some((o) => isWindow(doc, o.symbolId) === want);
+      const held = ents.filter((e) => (part === "room" ? e.kind === "text" && !!e.room : part === "opening" ? e.kind === "wall" && !!e.openings?.length : windows(e, part === "window")));
+      // The windows of a panel layout are somewhere else.
+      if (held.length || !setsHint(doc)) [ents, a] = [held, { ...a, kind: undefined }];
+    }
     if (a.kind !== undefined && !ENTITY_KINDS.includes(a.kind as string)) fail(`There is no kind ${JSON.stringify(a.kind)}. The kinds are ${ENTITY_KINDS.join(", ")}. Doors and windows are part of a wall: list kind wall and look at its openings.${setsHint(doc)}`);
     if (a.kind !== undefined) ents = ents.filter((e) => e.kind === a.kind);
     if (a.layer !== undefined) {
@@ -145,7 +155,7 @@ const handlers: Record<string, Handler> = {
     return {
       added: entities.map((e, i) => ({ id: e.id, kind: String((a.shapes as Args[])[i].kind), ...(e.tags ? { name: e.tags[0] } : {}) })),
       ...(skipped.length ? { fillSkippedOpenShapes: skipped } : {}),
-      ...told([...(entities.some((e) => e.kind === "text") ? (sizeWarnings().warnings ?? []) : []), ...drawnOnPanels(entities)]),
+      ...told([...(entities.some((e) => e.kind === "text") ? (sizeWarnings().warnings ?? []) : []), ...drawnOnPanels(entities), ...roomsAsText(entities)]),
     };
   },
 
@@ -184,9 +194,14 @@ const handlers: Record<string, Handler> = {
     onlyKeys(a, ["ids"], "delete_entities");
     const { doc } = store();
     guardEditable(doc);
-    const ents = editable(doc, idsArg(a));
-    if (!ents.length) fail("'ids' is empty");
-    refusePartial(doc, ents);
+    const asked = editable(doc, idsArg(a));
+    if (!asked.length) fail("'ids' is empty");
+    refusePartial(doc, asked);
+    // The callouts and dimensions of a 3D view go with it: left behind they would point at nothing.
+    const going = new Set(asked.map((e) => e.id));
+    const groups = new Set(asked.flatMap((e) => (e.kind === "polyline" && e.view3d ? e.groups!.slice(-1) : [])));
+    const notes = doc.entities.filter((e) => !going.has(e.id) && !e.locked && groups.has(notesOn(e) ?? ""));
+    const ents = [...asked, ...notes];
     const parts = partsAmong(ents);
     const own = ownObjects();
     const others = host.unattended ? [] : ents.filter((e) => !own.has(e.id));
@@ -204,7 +219,7 @@ const handlers: Record<string, Handler> = {
         : {};
     const still = editable(now, ents.map((e) => e.id));
     store().commit(removePatch(now, `${AGENT_LABEL}delete`, still.map((e) => e.id)));
-    return { deleted: still.length, ...(parts.length ? { note: `The whole scene is gone, also its parts ${parts.map((p) => JSON.stringify(p)).join(", ")}.` } : {}), ...copy };
+    return { deleted: still.length, ...(notes.length ? { withNotes: notes.length } : {}), ...(parts.length ? { note: `The whole scene is gone, also its parts ${parts.map((p) => JSON.stringify(p)).join(", ")}.` } : {}), ...copy };
   },
 
   set_layer(a) {

@@ -18,7 +18,7 @@ interface LayerBase {
   grain?: "x" | "y" | "z";
   /** Layer id of the drawing. Missing: the layer of the view. */
   layer?: string;
-  /** What its callout says; the name in capitals when missing. {thickness} becomes the layer's thickness. */
+  /** What its callout says; its thickness and its name in capitals when missing. {thickness} becomes the layer's thickness. */
   note?: string;
   /** Sits in the depth of the layer before it, such as girts in insulation. */
   within?: boolean;
