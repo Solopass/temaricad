@@ -1,0 +1,256 @@
+// The dimensions of a PDF page: which text says how long which stretch is. From them comes the true scale of the page, and
+// sizes that are more exact than its lines, which programs round when they print.
+import { POINT_MM, type SheetPage, type SheetText } from "./sheetPage";
+import { type Vec2, dist } from "./vec";
+
+export type SheetUnits = "in" | "mm";
+
+/** One dimension: from `a` to `b` along x or y, in points, and what it says, in mm. */
+export interface SheetDim {
+  up: boolean;
+  /** Where its line lies across: y for one along x. */
+  at: number;
+  a: number;
+  b: number;
+  value: number;
+  text: string;
+  /** The text stands between its ends. One that stands beside them was only taken because it fits. */
+  inside: boolean;
+}
+
+/** Sizes written side by side can come as one text: `28 1/2" 28 1/2"`. */
+function apart(t: SheetText): SheetText[] {
+  const parts = [...t.text.matchAll(/[^"”″]+["”″]/g)];
+  if (parts.length < 2 || parts.map((m) => m[0]).join("").length < t.text.trimEnd().length || parts.some((m) => lengthIn(m[0], "in") === null)) return [t];
+  const step = t.w / t.text.length;
+  return parts.map((m) => {
+    const lead = m[0].length - m[0].trimStart().length;
+    const n = m[0].length - lead;
+    const off = (m.index + lead + n / 2) * step - t.w / 2;
+    return { ...t, text: m[0].trim(), w: n * step, c: { x: t.c.x + Math.cos(t.angle) * off, y: t.c.y + Math.sin(t.angle) * off } };
+  });
+}
+
+/** Texts that were written in pieces, put together again, and those that belong apart: one line or one size each. */
+export function joinTexts(texts: SheetText[]): SheetText[] {
+  const left = (t: SheetText) => ({ x: t.c.x - (Math.cos(t.angle) * t.w) / 2, y: t.c.y - (Math.sin(t.angle) * t.w) / 2 });
+  const out: SheetText[] = [];
+  const rows = new Map<string, SheetText[]>();
+  for (const t of texts.flatMap(apart)) {
+    const key = `${Math.round(t.angle * 50)} ${Math.round(t.h * 2)} ${Math.round((t.c.y * Math.cos(t.angle) - t.c.x * Math.sin(t.angle)) / Math.max(1, t.h * 0.3))}`;
+    rows.set(key, [...(rows.get(key) ?? []), t]);
+  }
+  for (const row of rows.values()) {
+    const along = (t: SheetText) => { const p = left(t); return p.x * Math.cos(t.angle) + p.y * Math.sin(t.angle); };
+    row.sort((p, q) => along(p) - along(q));
+    let last: SheetText | null = null;
+    for (const t of row) {
+      // The same text twice in one place is bold print of a kind.
+      if (last && last.text === t.text && dist(last.c, t.c) < 0.2 * t.h) continue;
+      const gap: number = last ? along(t) - along(last) - last.w : Infinity;
+      // What ends with an inch mark is a whole size: the next one beside it is another.
+      if (last && gap > -0.3 * t.h && gap < 0.6 * t.h && !/["”″]\s*$/.test(last.text)) {
+        const w: number = along(t) + t.w - along(last);
+        const p = left(last);
+        last.text += gap > 0.15 * t.h && !/\s$/.test(last.text) ? ` ${t.text}` : t.text;
+        last.w = w;
+        last.c = { x: p.x + (Math.cos(t.angle) * w) / 2, y: p.y + (Math.sin(t.angle) * w) / 2 };
+      } else out.push((last = { ...t }));
+    }
+  }
+  for (const t of out) t.text = t.text.trim().replace(/\s+/g, " ");
+  return out;
+}
+
+const plain = (s: string) => s.replace(/[“”″]|''/g, '"').replace(/[‘’′]/g, "'").replace(/⁄/g, "/").replace(/[–—]/g, "-").trim();
+const FEET = /^(?:(\d+)\s*'(?:\s*-?\s*(?=[\d.]))?)?(?:(?:(\d+)[\s-]+)?(\d+)\/(\d+)\s*"|(\d+(?:\.\d+)?|\.\d+)\s*")?$/;
+
+/** What a text says when it is nothing but a length, in mm. Null for anything else. */
+export function lengthIn(text: string, units: SheetUnits): number | null {
+  const t = plain(text).replace(/^\(\s*(.*?)\s*\)$/, "$1").replace(/\s*(TYP|O\.?C|CLR|CLEAR|REF|V\.?I\.?F|N\.?T\.?S|F\.?[OS]|D\.?O)\.?$/i, "").replace(/^[±~]\s*/, "").trim();
+  if (!t) return null;
+  if (units === "mm") {
+    const m = /^(\d{1,5}(?:[.,]\d+)?)\s*(mm|cm|m)?$/.exec(t);
+    if (!m) return null;
+    const v = Number(m[1].replace(",", "."));
+    return v > 0 ? v * (m[2] === "m" ? 1000 : m[2] === "cm" ? 10 : 1) : null;
+  }
+  const m = FEET.exec(t);
+  if (!m || Number(m[4] ?? 1) === 0) return null;
+  const v = Number(m[1] ?? 0) * 12 + Number(m[2] ?? 0) + (m[3] ? Number(m[3]) / Number(m[4]) : 0) + Number(m[5] ?? 0);
+  return v > 0 ? v * 25.4 : null;
+}
+
+/** Inches when lengths with inch or foot marks are written on the page. */
+export function unitsOf(texts: SheetText[]): SheetUnits {
+  const inches = texts.filter((t) => lengthIn(t.text, "in") !== null).length;
+  const mm = texts.filter((t) => /^\d{2,5}$/.test(t.text)).length;
+  return inches >= 3 || inches >= mm ? "in" : "mm";
+}
+
+export interface Stretch {
+  up: boolean;
+  at: number;
+  a: number;
+  b: number;
+}
+const along = (p: Vec2, up: boolean) => (up ? p.y : p.x);
+const across = (p: Vec2, up: boolean) => (up ? p.x : p.y);
+
+/** Level and upright straight pieces of the page, pieces of one line that touch put together. */
+export function stretches(page: SheetPage, use: (s: SheetPage["shapes"][number]) => boolean = () => true): Stretch[] {
+  const all: Stretch[] = [];
+  for (const s of page.shapes) {
+    if (!use(s) || (!s.stroke && !s.fill)) continue;
+    const n = s.pts.length;
+    for (let i = 0; i < (s.closed ? n : n - 1); i++) {
+      const [p, q] = [s.pts[i], s.pts[(i + 1) % n]];
+      for (const up of [false, true]) if (Math.abs(across(p, up) - across(q, up)) < 0.06 && Math.abs(along(p, up) - along(q, up)) > 0.3) all.push({ up, at: (across(p, up) + across(q, up)) / 2, a: Math.min(along(p, up), along(q, up)), b: Math.max(along(p, up), along(q, up)) });
+    }
+  }
+  all.sort((p, q) => Number(p.up) - Number(q.up) || p.at - q.at || p.a - q.a);
+  const out: Stretch[] = [];
+  for (const s of all) {
+    let joined = false;
+    for (let i = out.length - 1; i >= 0 && !joined; i--) {
+      const o = out[i];
+      if (o.up !== s.up || s.at - o.at > 0.06) break;
+      if (s.a <= o.b + 0.1 && s.b >= o.a - 0.1) {
+        o.a = Math.min(o.a, s.a);
+        o.b = Math.max(o.b, s.b);
+        joined = true;
+      }
+    }
+    if (!joined) out.push({ ...s });
+  }
+  return out;
+}
+
+/** The marks that end dimension lines: slashes, arrowheads and dots. `up` is missing where the mark fits both ways. */
+interface End {
+  p: Vec2;
+  up?: boolean;
+}
+function ends(page: SheetPage): End[] {
+  const out: End[] = [];
+  for (const s of page.shapes) {
+    const n = s.pts.length;
+    if (n > 7 || s.dashed) continue;
+    const xs = s.pts.map((p) => p.x);
+    const ys = s.pts.map((p) => p.y);
+    const [w, h] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+    if (Math.max(w, h) > 20 || Math.max(w, h) < 1) continue;
+    const middle = { x: (Math.max(...xs) + Math.min(...xs)) / 2, y: (Math.max(...ys) + Math.min(...ys)) / 2 };
+    // A slash is one stroke, or the thin box around one.
+    const slanted = Math.min(w, h) > 0.35 * Math.max(w, h);
+    if (n === 2) {
+      if (slanted) out.push({ p: middle });
+      continue;
+    }
+    if (n === 3) {
+      // An arrowhead: two long sides that meet at the tip. Filled, or just the two strokes.
+      const open = !s.closed;
+      const tip = open ? s.pts[1] : s.pts.reduce((best, p) => (Math.min(...s.pts.filter((q) => q !== p).map((q) => dist(p, q))) > Math.min(...s.pts.filter((q) => q !== best).map((q) => dist(best, q))) ? p : best));
+      const [q, r] = s.pts.filter((p) => p !== tip);
+      const back = { x: (q.x + r.x) / 2 - tip.x, y: (q.y + r.y) / 2 - tip.y };
+      if (Math.abs(dist(tip, q) / dist(tip, r) - 1) > 0.15 || dist(q, r) > 1.5 * Math.hypot(back.x, back.y)) continue;
+      if (Math.abs(back.y) < 0.1 * Math.abs(back.x)) out.push({ p: tip, up: false });
+      else if (Math.abs(back.x) < 0.1 * Math.abs(back.y)) out.push({ p: tip, up: true });
+    } else if (n === 4 && s.closed && slanted) {
+      const [e, f] = [dist(s.pts[0], s.pts[1]), dist(s.pts[1], s.pts[2])];
+      if (Math.min(e, f) < 0.35 * Math.max(e, f)) out.push({ p: middle });
+    }
+  }
+  return out;
+}
+
+export interface SheetDims {
+  units: SheetUnits;
+  dims: SheetDim[];
+  /** The lines the dimensions stand on. */
+  lines: Stretch[];
+  /** Model mm per mm of paper, as the dimensions have it, and how many agree out of how many. Null when too few do. */
+  scale: { value: number; agree: number; of: number } | null;
+}
+
+/** How much a drawn length may differ from the written one and still be the same, mm of the building. */
+export const slack = (length: number, scale: number) => Math.max(0.3 * POINT_MM * scale, length * 0.003);
+
+/** Finds the dimensions. `scale` (model mm per mm of paper) when it is known; otherwise the dimensions tell it. */
+export function readDims(page: SheetPage, texts: SheetText[], scale?: number, units: SheetUnits = unitsOf(texts)): SheetDims {
+  const long = stretches(page, (s) => !s.dashed);
+  const rows = [false, true].map((up) => {
+    const own = ends(page).filter((e) => e.up === undefined || e.up === up).map((e) => ({ at: across(e.p, up), s: along(e.p, up) })).sort((p, q) => p.at - q.at);
+    const out: { at: number; s: number[] }[] = [];
+    for (const e of own) {
+      const last = out.at(-1);
+      if (last && e.at - last.at < 0.5) last.s.push(e.s);
+      else out.push({ at: e.at, s: [e.s] });
+    }
+    for (const r of out) r.s = r.s.sort((p, q) => p - q).filter((v, i, all) => !i || v - all[i - 1] > 0.2);
+    return out.filter((r) => r.s.length > 1);
+  });
+  const drawn = [false, true].map((up) => long.filter((s) => s.up === up));
+
+  interface Pick {
+    d: SheetDim;
+    off: number;
+    line: number;
+  }
+  /** The stretches between two ends that a text can stand for. */
+  const picks = (t: SheetText, value: number): Pick[] => {
+    const out: Pick[] = [];
+    const level = Math.abs(Math.sin(t.angle)) < 0.05;
+    if (!level && Math.abs(Math.cos(t.angle)) > 0.05) return out;
+    for (const up of [false, true]) {
+      const [half, deep] = level === !up ? [t.w / 2, t.h / 2] : [t.h / 2, t.w / 2];
+      const [s, c] = [along(t.c, up), across(t.c, up)];
+      const r = rows[+up];
+      const reach = deep + 1.1 * t.h;
+      let i = r.findIndex((x) => x.at >= c - reach);
+      if (i < 0) continue;
+      for (; i < r.length && r[i].at <= c + reach; i++) {
+        const { at, s: v } = r[i];
+        for (let k = 1; k < v.length; k++) {
+          const [a, b] = [v[k - 1], v[k]];
+          const inside = s > a && s < b;
+          if (!inside && (s < a - half - 2.5 * t.h || s > b + half + 2.5 * t.h)) continue;
+          // Its line runs from end to end, but for the place of the text and the box around it.
+          const gap = inside && Math.abs(at - c) < deep ? [s - half - 1.4 * t.h, s + half + 1.4 * t.h] : [b, b];
+          const need = Math.max(0, Math.min(gap[0], b) - a) + Math.max(0, b - Math.max(gap[1], a));
+          let have = 0;
+          for (const l of drawn[+up]) if (Math.abs(l.at - at) < 0.5) have += Math.max(0, Math.min(l.b, gap[0], b) - Math.max(l.a, a)) + Math.max(0, Math.min(l.b, b) - Math.max(l.a, gap[1], a));
+          if (need > 0.5 && have < 0.8 * need) continue;
+          out.push({ d: { up, at, a, b, value, text: t.text, inside }, off: Math.abs(at - c), line: need > 0.5 ? 1 : 0 });
+        }
+      }
+    }
+    return out.sort((p, q) => Number(q.d.inside) - Number(p.d.inside) || q.line - p.line || p.off - q.off);
+  };
+  const sized = texts.flatMap((t) => {
+    const v = lengthIn(t.text, units);
+    return v === null ? [] : [{ t, picks: picks(t, v) }];
+  });
+
+  // The scale: what most of the dimensions agree on.
+  const ratios = sized.flatMap(({ picks: [p] }) => (p?.d.inside && p.d.b - p.d.a > 12 ? [p.d.value / ((p.d.b - p.d.a) * POINT_MM)] : [])).sort((p, q) => p - q);
+  let best = { from: 0, n: 0 };
+  ratios.forEach((r, i) => {
+    let j = i;
+    while (j < ratios.length && ratios[j] <= r * 1.012) j++;
+    if (j - i > best.n) best = { from: i, n: j - i };
+  });
+  const own = best.n >= 3 && best.n * 3 >= ratios.length ? { value: ratios[best.from + (best.n >> 1)], agree: best.n, of: ratios.length } : null;
+  const k = scale ?? own?.value;
+
+  const dims: SheetDim[] = [];
+  const lines: Stretch[] = [];
+  for (const { picks: ps } of sized) {
+    const fits = ({ d }: Pick) => k !== undefined && Math.abs((d.b - d.a) * POINT_MM * k - d.value) <= slack(d.value, k);
+    // One that says what is drawn is surely the right one. Beside its line a text is only believed when it fits.
+    const p = ps.find(fits) ?? (ps[0]?.d.inside && ps[0].line && ps[0].off < 1 ? ps[0] : undefined);
+    if (p) dims.push(p.d);
+    for (const q of p ? [p, ...ps.filter((x) => x.d.inside && x.off < 1)] : ps.filter((x) => x.d.inside)) lines.push({ up: q.d.up, at: q.d.at, a: q.d.a, b: q.d.b });
+  }
+  return { units, dims, lines, scale: own };
+}
