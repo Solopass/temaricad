@@ -5,6 +5,7 @@ import type { FixingSettings } from "./fixings";
 import type { PanelDetails } from "./panelDetails";
 import type { SectionSettings } from "./wallSection";
 import type { PanelLayout } from "./panels";
+import type { RoofSpec } from "./roof";
 import type { SolidsRecipe } from "./solidItems";
 import type { Picture } from "./picture";
 import type { Underlay } from "./underlay";
@@ -141,6 +142,8 @@ export interface PolylineEntity extends EntityBase {
   panelFlats?: PanelFlats & { k: number; shapes: number };
   /** On the frame around another view of a panel layout. See state/panelViews. */
   panelView?: PanelView & { k: number; shapes: number };
+  /** On the outline of a roof plan: what the roof is made from, and where the first point of the outline lies on the floor plan. See state/roof. */
+  roof?: RoofSpec & { origin: Vec2; shapes: number };
 }
 
 export interface DoubleLineEntity extends EntityBase {

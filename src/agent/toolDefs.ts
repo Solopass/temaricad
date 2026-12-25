@@ -849,6 +849,29 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "draw_roof",
+    description:
+      "Draw the roof plan of a building from its walls: the app works out eaves, ridges, hips and valleys and draws them with slope arrows beside the floor plan, so never draw these from lines. " +
+      "Call it after all walls are in; {} gives a gable roof with usual sizes. form: gable, hip or flat. rise: how far it rises in 12 (6 for 6:12), or degrees. plate: top of the walls above the floor. eave and rake: how far the roof goes past the walls at its low edges and at the gables. ridge: x or y, which way it runs. " +
+      "extras: roofs over porches and other parts without walls: from and to (opposite corners of the rectangle around the posts, touching the house) and form (gable, hip, shed, flat). Called again it changes the roof that is there: give only what is different. Returns the bbox it takes, surfaces and lengths, and which usual sizes it assumed.",
+    inputSchema: obj(
+      {
+        form: { type: "string", enum: ["gable", "hip", "flat"] },
+        rise: { ...positive, maximum: 48 },
+        degrees: { ...positive, maximum: 75 },
+        ridge: { type: "string", enum: ["x", "y"] },
+        plate: size,
+        heel: len,
+        eave: len,
+        rake: len,
+        extras: { type: "array", maxItems: 50, items: obj({ name: { type: "string" }, from: point, to: point, form: { type: "string", enum: ["gable", "hip", "shed", "flat"] }, rise: { ...positive, maximum: 48 }, plate: size }, ["from", "to"]) },
+        walls: { ...ids, description: "Only when the drawing has several buildings: the walls of the one meant." },
+        at: { ...point, description: "Lower left corner of the roof plan. Leave it out: the app puts it at the right of the drawing." },
+      },
+      [],
+    ),
+  },
+  {
     name: "mark_views",
     description:
       "Titles under the views of a drawing (floor plan, elevation, section, detail), the marks that send the reader from one view to another, and gridlines, as on professional sheets. The app draws circles, arrows and lines and fills in view numbers, sheet numbers and scales, and keeps them right when a view or sheet gets another number, so never build these from circles and texts. " +
@@ -1143,6 +1166,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   add_rooms: "building",
   dimension_plan: "building",
   schedule_openings: "building",
+  draw_roof: "building",
   add_walls: "building",
   set_wall_style: "building",
   tag_rooms: "building",

@@ -25,6 +25,7 @@ import { HolesDialog } from "./components/HolesDialog";
 import { CompareDialog } from "./components/CompareDialog";
 import { PdfPanelsDialog } from "./components/PdfPanelsDialog";
 import { RevisionsDialog } from "./components/RevisionsDialog";
+import { RoofDialog } from "./components/RoofDialog";
 import { ScheduleDialog } from "./components/ScheduleDialog";
 import { TableDialog } from "./components/TableDialog";
 import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
@@ -93,6 +94,7 @@ export default function App() {
   const [find, setFind] = useState(0);
   const [revisions, setRevisions] = useState(false);
   const [schedule, setSchedule] = useState(false);
+  const [roof, setRoof] = useState(false);
   const [cutting, setCutting] = useState(false);
   const [holes, setHoles] = useState(false);
   const [corners, setCorners] = useState(false);
@@ -147,6 +149,7 @@ export default function App() {
       if (id === "revisions.open") setRevisions(true);
       if (id === "compare.open") setComparing(true);
       if (id === "schedule.open") setSchedule(true);
+      if (id === "roof.open") setRoof(true);
       // All stand at the right side, so one makes room for the other.
       if (id === "cut.open" || id === "holes.open" || id === "corners.open" || id === "pdfPanels.open") {
         setPdfPanels(id === "pdfPanels.open");
@@ -233,6 +236,7 @@ export default function App() {
       {details && <PanelDetailsDialog found={details.found} layout={details.layout} onClose={() => setDetails(null)} />}
       {panels && <PanelsDialog found={panels.found} onClose={() => setPanels(null)} />}
       {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
+      {roof && <RoofDialog onClose={() => setRoof(false)} />}
       {schedule && <ScheduleDialog onClose={() => setSchedule(false)} />}
       {cutting && <CutDialog onClose={() => setCutting(false)} />}
       {corners && <CornersDialog onClose={() => setCorners(false)} />}

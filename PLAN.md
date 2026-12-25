@@ -67,6 +67,11 @@ Floor plans:
 - Sliding, pocket, bifold and garage doors get no hand in the door schedule.
 - The door and window schedules don't change by themselves when the plan does: `check` says so, and the window brings them up to date. Doors aren't numbered after room numbers (101A), as in large buildings. No columns for rough openings, frames, hardware, fire rating or glass values; remarks take them. Doors and windows from another program's DXF are plain blocks, so they aren't listed. The hand of double and sliding doors is left empty.
 
+Roof plans:
+
+- Only over buildings with level and upright walls that aren't turned on the drawing. One slope and one wall height for the whole house; porches can have their own. No dormers, no mixed gable and hip ends, no shed roof over the house itself.
+- Gutters, downspouts, vents and skylights are drawn by hand, and so are notes such as the kind of shingles.
+
 Titles and marks:
 
 - Gridlines aren't tied to the columns or walls they stand on: they don't move along, and two of them drawn in two steps both begin at 1 or A.
@@ -74,7 +79,7 @@ Titles and marks:
 
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts had to be drawn by hand, line by line:
 
-- Outside views, building sections, and roof, foundation and framing plans made from the floor plan.
+- Outside views, building sections, and foundation and framing plans made from the floor plan.
 - Wall sections and details of framed walls and their foundations (the ready ones are for panel walls), and interior elevations.
 - Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.

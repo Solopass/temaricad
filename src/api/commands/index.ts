@@ -20,6 +20,7 @@ import "./viewNotes";
 import "./tables";
 import "./revisions";
 import "./viewMarks";
+import "./roof";
 import "./panels";
 import "./panelDetails";
 import "./panelFlats";
