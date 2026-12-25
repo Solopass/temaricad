@@ -20,7 +20,7 @@ and what is not. Section 4 is the owner's original blueprint of 2026-11-13; wher
 - **Spatial index:** R-tree (`rbush`) for hit-testing and snap queries.
 - **Geometry:** pure TypeScript float64 kernel in `src/kernel/`, with no React, DOM or canvas imports.
 - **PDF pages to trace:** pdf.js, without WebAssembly so that the desktop app's content security policy stays strict.
-- **Drawing on a PDF:** own code, no library. `io/pdfRead.ts` reads the file's structure, `io/pdfStamp.ts` adds the drawing after the end of the file (an incremental update), so the original's bytes stay as they are. The `.tcad` keeps the PDF's name, place, length and fingerprint (`underlay.pdf`), not the PDF; `state/ontoPdf.ts` checks that the file given is the right one.
+- **Drawing on a PDF:** own code, no library. `io/pdfRead.ts` reads the file's structure, `io/pdfStamp.ts` adds the drawing after the end of the file (an incremental update), so the original's bytes stay as they are. The `.tcad` keeps the PDF's name, place, length and fingerprint (`underlay.pdf`), not the PDF; `state/ontoPdf.ts` checks that the file given is the right one. Panel numbers under new holes move: `state/coveredWords.ts` finds them and a free spot, `io/pdfMoveText.ts` gives the operators that draw the word another place in a new version of the page's contents. It paints nothing over, and refuses a word when it isn't certain which operators are its own.
 - **Zip files:** `fflate` (Excel lists, cutting files, the kept DXF).
 - **Tooling:** Bun (package manager, test runner, command line). Node is not needed: use `bun x` instead of `npx`.
 
