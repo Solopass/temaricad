@@ -22,6 +22,7 @@ import { FindPalette } from "./components/FindPalette";
 import { CutDialog } from "./components/CutDialog";
 import { CornersDialog } from "./components/CornersDialog";
 import { HolesDialog } from "./components/HolesDialog";
+import { CompareDialog } from "./components/CompareDialog";
 import { PdfPanelsDialog } from "./components/PdfPanelsDialog";
 import { RevisionsDialog } from "./components/RevisionsDialog";
 import { ScheduleDialog } from "./components/ScheduleDialog";
@@ -96,6 +97,7 @@ export default function App() {
   const [holes, setHoles] = useState(false);
   const [corners, setCorners] = useState(false);
   const [pdfPanels, setPdfPanels] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
@@ -143,6 +145,7 @@ export default function App() {
       if (id === "edit.find") setFind((n) => n + 1);
       if (id === "agent.settings") setAgentSettings(true);
       if (id === "revisions.open") setRevisions(true);
+      if (id === "compare.open") setComparing(true);
       if (id === "schedule.open") setSchedule(true);
       // All stand at the right side, so one makes room for the other.
       if (id === "cut.open" || id === "holes.open" || id === "corners.open" || id === "pdfPanels.open") {
@@ -235,6 +238,7 @@ export default function App() {
       {corners && <CornersDialog onClose={() => setCorners(false)} />}
       {holes && <HolesDialog onClose={() => setHoles(false)} />}
       {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}
+      {comparing && <CompareDialog onClose={() => setComparing(false)} />}
       {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>

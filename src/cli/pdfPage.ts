@@ -33,15 +33,20 @@ function runFor<T extends object>(path: string, page?: number, as?: "sheet"): T 
   return out;
 }
 
-async function draw(path: string, page?: number, as?: string): Promise<PdfPicture | PdfSheet | { problem: string }> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const { createCanvas } = await import("@napi-rs/canvas");
+/** Where pdf.js finds its own fonts and tables. */
+export function pdfFolders() {
   const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
   // pdf.js wants a / at the end, on Windows too.
   const folder = (name: string) => `${join(root, name)}/`;
+  return { cMapUrl: folder("cmaps"), cMapPacked: true, standardFontDataUrl: folder("standard_fonts"), wasmUrl: folder("wasm") };
+}
+
+async function draw(path: string, page?: number, as?: string): Promise<PdfPicture | PdfSheet | { problem: string }> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const { createCanvas } = await import("@napi-rs/canvas");
   let pdf;
   try {
-    pdf = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), cMapUrl: folder("cmaps"), cMapPacked: true, standardFontDataUrl: folder("standard_fonts"), wasmUrl: folder("wasm"), verbosity: 0 }).promise;
+    pdf = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), ...pdfFolders(), verbosity: 0 }).promise;
   } catch (e) {
     return { problem: pdfProblem(e) };
   }

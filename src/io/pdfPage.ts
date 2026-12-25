@@ -32,6 +32,29 @@ export interface PageCanvas {
 
 export const isPdf = (bytes: Uint8Array): boolean => new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF-");
 
+/** A page as pixels, to compare it with another. `k`: pixels per point. */
+export interface PagePixels {
+  w: number;
+  h: number;
+  k: number;
+  /** Red, green, blue and a fourth, for each pixel from the top left. */
+  rgba: Uint8ClampedArray;
+}
+/** Draws page `n` at `k` pixels per point. */
+export async function pageAsPixels(pdf: PDFDocumentProxy, n: number, k: number, make: (w: number, h: number) => PageCanvas): Promise<PagePixels> {
+  const page = await pdf.getPage(n);
+  const viewport = page.getViewport({ scale: k });
+  const [w, h] = [Math.max(1, Math.ceil(viewport.width - 1e-6)), Math.max(1, Math.ceil(viewport.height - 1e-6))];
+  const canvas = make(w, h) as HTMLCanvasElement;
+  try {
+    await page.render({ canvas, viewport, background: "#fff" }).promise;
+    return { w, h, k, rgba: canvas.getContext("2d")!.getImageData(0, 0, w, h).data };
+  } finally {
+    canvas.width = canvas.height = 0;
+    page.cleanup();
+  }
+}
+
 /** What to say when pdf.js can't open a file. */
 export function pdfProblem(e: unknown): string {
   if ((e as Error)?.name === "PasswordException") return "That PDF is locked with a password. Save a copy without one first.";
