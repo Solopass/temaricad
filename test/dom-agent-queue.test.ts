@@ -129,6 +129,19 @@ describe("message queue", () => {
     expect(box().value).toBe("windows");
   });
 
+  test("with the status badge beside the open panel, a run still counts as finished until its program ends", async () => {
+    const { AgentBridgePanel } = await import("../src/components/AgentBridgePanel");
+    const badge = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => badge.render(createElement(AgentBridgePanel, { panelOpen: true })));
+    await ask("walls");
+    await ask("doors");
+    // The program closes its bridge after saying it is done, so its end comes a moment later.
+    await act(async () => emit({ type: "done", text: "", stopped: "done" }));
+    await act(async () => emit({ type: "exit", code: 0 }));
+    expect(started).toEqual(["walls", "doors"]);
+    await act(async () => badge.unmount());
+  });
+
   test("with instructions first, its card opens and the rest wait behind it", async () => {
     await ask("walls");
     await act(async () => useAgentPlan.getState().setOn(true));

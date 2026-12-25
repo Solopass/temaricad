@@ -4,17 +4,15 @@ import { askConfirm } from "../state/dialogs";
 import { loadDrawing } from "../state/fileCommands";
 import { postNotice } from "../state/notices";
 import { useDocumentStore } from "../state/useDocumentStore";
-import { useAgentRun } from "./agentRun";
-import { useAgentBridge } from "./bridgeClient";
+import { agentWorking } from "./working";
 
 const store = () => useDocumentStore.getState();
-const agentDrawing = () => useAgentRun.getState().phase !== "idle" || useAgentBridge.getState().steps.some((s) => s.state === "running");
 const samePath = (a: string, b: string) => a.replaceAll("/", "\\").toLowerCase() === b.replaceAll("/", "\\").toLowerCase();
 
 /** May the open drawing be replaced by `name`? Asks about unsaved changes, and again when they changed meanwhile. */
 async function mayReplace(name: string): Promise<boolean> {
   for (;;) {
-    if (agentDrawing()) {
+    if (agentWorking()) {
       postNotice(`An agent is drawing, so "${name}" was not opened. Stop it or let it finish, then open the file again.`, "error");
       return false;
     }
@@ -22,7 +20,7 @@ async function mayReplace(name: string): Promise<boolean> {
     if (!store().isDirty()) return true;
     const yes = await askConfirm(`"${fileName}" has unsaved changes. To keep them, press Cancel and save first. Discard them and open "${name}"?`, "Discard and Open", { careful: true });
     if (!yes) return false;
-    if (store().loadSeq === loadSeq && store().version === version && !agentDrawing()) return true;
+    if (store().loadSeq === loadSeq && store().version === version && !agentWorking()) return true;
   }
 }
 

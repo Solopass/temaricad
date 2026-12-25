@@ -13,7 +13,8 @@
     "tcad": "bun src/cli/main.ts",
     "bench": "bun bench/run.ts",
     "sweep": "bun bench/sweep/run.ts",
-    "sweep:window": "bun bench/sweep/window.ts"
+    "sweep:window": "bun bench/sweep/window.ts",
+    "sweep:agent": "bun bench/sweep/agent-window.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
