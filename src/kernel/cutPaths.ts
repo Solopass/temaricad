@@ -69,7 +69,7 @@ export interface CutProblem {
 }
 /** Something that may well be meant, but is worth a look: the outline is whole and the shape still odd. */
 export interface CutNote {
-  type: "slant" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
+  type: "units" | "slant" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
   message: string;
   ids: Id[];
   at: Vec2;

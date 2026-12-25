@@ -119,7 +119,7 @@ const handlers: Record<string, Handler> = {
     }
     const shown = ents.slice(0, limit);
     const sets = setsAmong(doc, shown).slice(0, 20).map(({ name, changeWith }) => ({ name, changeWith }));
-    return { total: ents.length, ...(sets.length ? { sets, setsNote: "Shapes with one of these names belong together: change them with its changeWith tool, not one by one." } : {}), entities: shown.map((e) => summarize(e, doc)) };
+    return { total: ents.length, units: "mm", ...(sets.length ? { sets, setsNote: "Shapes with one of these names belong together: change them with its changeWith tool, not one by one." } : {}), entities: shown.map((e) => summarize(e, doc)) };
   },
 
   add_shapes(a) {
@@ -168,6 +168,7 @@ const handlers: Record<string, Handler> = {
     const nextBox = bboxOf(moved);
     return {
       changed: ents.length,
+      units: "mm",
       ...(nextBox ? { bbox: { minX: round(nextBox.minX), minY: round(nextBox.minY), maxX: round(nextBox.maxX), maxY: round(nextBox.maxY) } } : {}),
     };
   },

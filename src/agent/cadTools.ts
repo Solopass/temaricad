@@ -21,8 +21,10 @@ import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { newStyle } from "../tools/runtime";
 import { refuseRescale, watchRooms } from "./guards";
+import { choseUnits } from "./lengths";
 import { AGENT_LABEL } from "./toolDefs";
 import {
+  isImperial,
   AgentToolError,
   type Args,
   type Handler,
@@ -489,6 +491,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
   },
 
   measure(a) {
+    const inInches = (mm: number) => +(mm / 25.4).toFixed(4);
     onlyKeys(a, ["ids"], "measure");
     const { doc, index } = store();
     const byId = new Map(doc.entities.map((e) => [e.id, e]));
@@ -505,7 +508,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       };
     });
     const box = bboxOf(ents);
-    return { items, ...(box ? { bbox: { min: rp({ x: box.minX, y: box.minY }), max: rp({ x: box.maxX, y: box.maxY }), width: round(box.maxX - box.minX), height: round(box.maxY - box.minY) } } : {}) };
+    return { units: "mm", ...(box && isImperial(doc) ? { size: `${inInches(box.maxX - box.minX)} x ${inInches(box.maxY - box.minY)} in` } : {}), items, ...(box ? { bbox: { min: rp({ x: box.minX, y: box.minY }), max: rp({ x: box.maxX, y: box.maxY }), width: round(box.maxX - box.minX), height: round(box.maxY - box.minY) } } : {}) };
   },
 
   set_document(a) {
@@ -546,6 +549,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       });
     }
     store().commit({ label: label("document settings"), ops });
+    if (a.units !== undefined) choseUnits();
     const now = store().doc;
     return { units: now.units, standard: now.standard, ...(now.dimStyle ? { dimensions: now.dimStyle } : {}), scale: `1:${+layerScaleOf(now, now.activeLayerId).toFixed(4)}`, ...sizeWarnings() };
   },
