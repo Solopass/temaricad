@@ -32,7 +32,7 @@ export const WRITING_RULES = [
   "- add_table, for a spec block, numbered notes, a schedule or a sheet index: at (top left corner), rows (each a list of cells), widths of the columns, size (letter height), lines (none, rows or grid), title, header. Long text wraps by itself.",
   "- add_callouts, for texts with an arrow: text, then view and part to point at a part of a 3D view by name, or tip and at (where the text starts). add_view_dimensions, for real sizes on a 3D view: view, and for each measure (thickness, width or height) and part.",
   "- set_sheet and add_layout for a printed sheet, add_sheet_text/edit_sheet_text for notes on a sheet, list_revisions/add_revision/edit_revision/draw_revision for revision rows and clouds (a cloud around a window takes its name: around W1), find_replace_text to search or replace text across the drawing, save_drawing and export for files: only if the task asks for them.",
-  "- For parts that a CNC machine cuts: draw every part as one closed outline at full size, holes as circles, engraving on a layer of its own, and nothing twice. Then check_cutting, and export_cutting with a path, when the task asks for a file to cut.",
+  "- For parts that a CNC machine cuts: draw every part as one closed outline at full size, holes as circles, engraving on a layer of its own, and nothing twice. Then check_cutting, compare its size, area and notes with the task, and export_cutting with a path, when the task asks for a file to cut.",
   "- Last step: view_drawing, which also gives warnings in words, with a short list of what to check.",
   "- Plain text, no code, under 1500 words.",
 ].join("\n");

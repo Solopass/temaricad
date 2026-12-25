@@ -19,6 +19,8 @@ export interface CutCheck extends CutResult {
   /** Overall size, in the units of the file. */
   width: number;
   height: number;
+  /** `area` in square units of the file. */
+  size2: number;
 }
 
 const inUnit = (mm: number, unit: "in" | "mm") => (unit === "in" ? +(mm / MM_PER.in).toFixed(4) : +mm.toFixed(3));
@@ -26,7 +28,7 @@ const inUnit = (mm: number, unit: "in" | "mm") => (unit === "in" ? +(mm / MM_PER
 export function checkCut(doc: CadDocument, ctx: PrimContext | undefined, o: CutExport = {}): CutCheck {
   const unit = o.unit ?? (isImperial(doc.units) ? "in" : "mm");
   const r = cutPaths(doc, ctx, { ...o, say: (mm) => `${inUnit(mm, unit)} ${unit}` });
-  return { ...r, unit, width: r.box ? inUnit(r.box.maxX - r.box.minX, unit) : 0, height: r.box ? inUnit(r.box.maxY - r.box.minY, unit) : 0 };
+  return { ...r, unit, size2: unit === "in" ? +(r.area / MM_PER.in ** 2).toFixed(2) : +r.area.toFixed(1), width: r.box ? inUnit(r.box.maxX - r.box.minX, unit) : 0, height: r.box ? inUnit(r.box.maxY - r.box.minY, unit) : 0 };
 }
 
 export function cutShapesDxf(doc: CadDocument, r: CutCheck, keepPlace = false): string {
