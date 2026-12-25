@@ -437,6 +437,7 @@ export const SHAPE_FIELDS: Record<string, string[]> = {
   path: ["points", "closed"],
   curve: ["points", "closed"],
   rect: ["center", "width", "height", "rotation", "cornerRadius", "from", "to"],
+  slot: ["center", "length", "width", "rotation"],
   circle: ["center", "r"],
   arc: ["center", "r", "startDeg", "endDeg"],
   ellipse: ["center", "rx", "ry", "rotation"],
@@ -495,6 +496,11 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
           rotation: numArg(s, "rotation") * DEG,
           cornerRadius: numArg(s, "cornerRadius", { min: 0 }),
         };
+      case "slot": {
+        const [length, width] = [numArg(s, "length", { req: true, pos: true }), numArg(s, "width", { req: true, pos: true })];
+        if (length <= width) fail("'length' is the size over all, with the round ends, so it must be more than 'width'");
+        return { kind: "rect", center: pointArg(s, "center"), width: length, height: width, rotation: numArg(s, "rotation") * DEG, cornerRadius: width / 2 };
+      }
       case "circle":
         return { kind: "circle", center: pointArg(s, "center"), r: numArg(s, "r", { req: true, pos: true }) };
       case "arc":

@@ -242,7 +242,9 @@ const handlers: Record<string, Handler> = {
     if (existing) {
       if (cut && JSON.stringify(cut) !== JSON.stringify(existing.cut)) store().commit({ label: `${AGENT_LABEL}layer work`, ops: [{ op: "layer", before: existing, after: { ...existing, cut }, index: doc.layers.indexOf(existing) }] });
       if (existing.id !== doc.activeLayerId) store().commit({ label: `${AGENT_LABEL}set layer`, ops: [{ op: "activeLayer", before: doc.activeLayerId, after: existing.id }] });
-      return { layer: existing.name, created: false, ...(cut ?? existing.cut ? { work: (cut ?? existing.cut)!.kind, depth: (cut ?? existing.cut)!.depth } : {}), ...move(existing), scale: `1:${+existing.scale.toFixed(4)}` };
+      const on = store().doc.entities.filter((e) => e.layerId === existing.id && !ents.includes(e) && e.kind !== "text" && e.kind !== "dimension");
+      const now = cut && cut.kind !== "through" && JSON.stringify(cut) !== JSON.stringify(existing.cut) && on.length ? { warnings: [`This also changes the work of what was on layer "${existing.name}" before: ${on.slice(0, 8).map((e) => e.tags?.[0] ?? `${e.kind} ${e.id}`).join(", ")}${on.length > 8 ? " and more" : ""}. None of it is cut through now. If the outline of a part is among it, give the grooves a layer of their own and set this one back with work through.`] } : {};
+      return { layer: existing.name, created: false, ...(cut ?? existing.cut ? { work: (cut ?? existing.cut)!.kind, depth: (cut ?? existing.cut)!.depth } : {}), ...move(existing), ...now, scale: `1:${+existing.scale.toFixed(4)}` };
     }
     const active = findLayer(doc, doc.activeLayerId);
     const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48, ...(cut ? { cut } : {}) };

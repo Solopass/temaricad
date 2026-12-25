@@ -152,11 +152,20 @@ const REDRAW = 'Delete these shapes and draw them again with the unit in every s
 
 
 type Note = { type: string; message: string; ids: string[] };
+/** The outline of a part that isn't cut through. That is never right, so no `meant` lets it pass, and it is looked for in the whole drawing. */
+function uncutOutlines(a: Args, r: object): Note[] {
+  let from = r;
+  if (a.ids !== undefined || a.layers !== undefined) {
+    const all = execute(storeSession, "cut.check", {});
+    if (all.ok) from = all.data as object;
+  }
+  return ((from as { notes?: Note[] }).notes ?? []).filter((n) => n.type === "outline").map((n) => ({ ...n, message: `${n.message} Only what is not cut through may be on such a layer. Move this outline: set_layer {"name": "CUT", "work": "through", "ids": ${JSON.stringify(n.ids.slice(0, 5))}}.` }));
+}
 /** Shapes that may be meant but seldom are. A model talks itself past a note, so it has to say that it is meant. */
 const DOUBTS = ["slant", "round", "layer"] as const;
 const AS_ASKED: Record<(typeof DOUBTS)[number], string> = {
-  slant: `Read the task again: a notch, a step or a rectangle has only square corners, so draw the shape again with the missing point. Only if the task asks for a slanted edge, a bevel or a chamfer there, call this again with meant: ["slant"].`,
-  round: `Draw it again: rect with cornerRadius of half its height makes a slot with round ends. Only if the task asks for this shape, call this again with meant: ["round"].`,
+  slant: `Read the task again: a notch, a step or a rectangle has only square corners, and so has a corner that is cut away or cut out by a size across and a size down, so draw the shape again with the missing point. Only if the task asks for a slanted edge, a bevel or a chamfer there, call this again with meant: ["slant"].`,
+  round: `Draw it again: shape slot has round ends, and its length is the size over all. Only if the task asks for this shape, call this again with meant: ["round"].`,
   layer: `Only if nothing has to go there, call this again with meant: ["layer"].`,
 };
 
@@ -185,7 +194,7 @@ function doubtsIn(a: Args, r: object): { stops: Note[]; meant: Note[] } {
   const open = all.filter((n) => !said.includes(n.type));
   // The way out is told once for every kind.
   const stops = open.map((n, i) => (open.findIndex((o) => o.type === n.type) === i ? { ...n, message: `${n.message} ${AS_ASKED[n.type as (typeof DOUBTS)[number]]}` } : n));
-  return { stops, meant: all.filter((n) => said.includes(n.type)) };
+  return { stops: [...uncutOutlines(a, r), ...stops], meant: all.filter((n) => said.includes(n.type)) };
 }
 
 /** The warnings of every tool, plus the check of the drawing: a local model often can't see the picture. */
