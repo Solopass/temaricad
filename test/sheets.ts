@@ -15,7 +15,12 @@ export async function openPdfHere(data: Uint8Array): Promise<OpenPdf> {
   const pdf = await task.promise.catch((e) => { throw new Error(pdfProblem(e)); });
   return {
     pages: pdf.numPages,
-    read: (n) => pageAsPicture(pdf, n, pdfjs.OPS, (w, h) => createCanvas(w, h) as unknown as PageCanvas),
+    read: (n) => {
+      // Other test files leave a window behind that draws no frames; pdf.js would wait for one.
+      const left = (globalThis as unknown as { window?: Record<string, unknown> }).window;
+      if (left && !left.requestAnimationFrame) left.requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
+      return pageAsPicture(pdf, n, pdfjs.OPS, (w, h) => createCanvas(w, h) as unknown as PageCanvas);
+    },
     sheet: async (n) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(n)) }),
     close: () => void task.destroy(),
   };

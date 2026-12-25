@@ -230,8 +230,10 @@ describe("the local AI's tool", () => {
     answer = false;
     await expect(call({ replace: true })).rejects.toThrow();
     expect(asked[0]).toContain("16 objects");
+    store().load({ ...store().doc }, { dirty: true });
     const r = await call({ path: "agent.pdf", replace: true }, { ...host, unattended: true });
     expect(r.__keep).toBeUndefined();
+    expect(r.copyKept).toBeTruthy();
   });
 
   test("says what is wrong", async () => {
@@ -268,4 +270,12 @@ test("the command wants a page that is whole", () => {
   const s = new Session(newDocument());
   for (const sheet of [{}, { width: 10, height: 10, pictured: 0, shapes: [{ pts: [{ x: NaN, y: 0 }, { x: 1, y: 1 }], fill: null, stroke: null }], dots: [], texts: [] }]) expect(execute(s, "panels.read", { sheet })).toMatchObject({ ok: false, error: { code: "bad_args" } });
   expect(execute(s, "panels.read", {}).ok).toBe(false);
+});
+
+test("a width for a color that no hole has is refused, not dropped", () => {
+  const d = join(dir, "colors.tcad");
+  tcad("new", d);
+  const pdf = file("colors.pdf", wall());
+  expect(tcad("panels.read", d, "--pdf", pdf, "--holes", '{"red":"8 mm"}').error.message).toContain("black and blue");
+  expect(tcad("panels.read", d, "--pdf", pdf, "--holes", '{"blue":"6 mm"}').data.holes).toMatchObject([{ dots: "black", size: '5/16"' }, { dots: "blue", from: "given" }]);
 });

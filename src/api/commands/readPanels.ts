@@ -13,11 +13,11 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 /** The page, checked: it can come from outside. */
 function sheetArg(v: unknown): SheetPage {
   const s = v as SheetPage;
-  const num = (...n: unknown[]) => n.every((x) => typeof x === "number" && Number.isFinite(x));
+  const num = (...n: unknown[]) => n.every((x) => typeof x === "number" && Math.abs(x) < 1e6);
   const color = (c: unknown) => c === null || typeof c === "string";
   const ok =
     s && typeof s === "object" && num(s.width, s.height, s.pictured) && s.width > 0 && s.height > 0 && Array.isArray(s.shapes) && Array.isArray(s.dots) && Array.isArray(s.texts) &&
-    s.shapes.every((x) => x && Array.isArray(x.pts) && x.pts.length > 1 && x.pts.every((p) => p && num(p.x, p.y)) && color(x.fill) && color(x.stroke)) &&
+    s.shapes.every((x) => x && Array.isArray(x.pts) && x.pts.length > 1 && x.pts.every((p) => p && num(p.x, p.y)) && typeof x.closed === "boolean" && color(x.fill) && color(x.stroke)) &&
     s.dots.every((d) => d && d.c && num(d.c.x, d.c.y, d.r) && color(d.fill) && color(d.stroke)) &&
     s.texts.every((t) => t && typeof t.text === "string" && t.c && num(t.c.x, t.c.y, t.w, t.h, t.angle));
   if (!ok) throw new CommandError("bad_args", "Give pdf: the name of a PDF file. (sheet is filled in from it.)", { argument: "pdf" });
@@ -82,9 +82,10 @@ register({
       return n;
     };
     const holes = a.holes === undefined ? undefined : typeof a.holes === "object" && a.holes ? Object.fromEntries(Object.entries(a.holes).map(([k, v]) => [k.toLowerCase(), width(v, `holes.${k}`)])) : { all: width(a.holes, "holes") };
+    if (holes && !Object.keys(holes).length) throw new CommandError("bad_args", 'Give holes one width, or a width for a color, such as {"black": "5/16 in"}.', { argument: "holes" });
     const picture = a.picture as { image?: unknown; paper?: unknown; lines?: unknown; pdf?: unknown } | undefined;
     const size = picture && imageSize(String(picture.image));
-    if (picture && (!size || !(typeof picture.paper === "number" && picture.paper > 0))) throw new CommandError("bad_args", "The picture of the page is damaged.", { argument: "picture" });
+    if (picture && (!size || !(typeof picture.paper === "number" && picture.paper > 0 && picture.paper < 1e4))) throw new CommandError("bad_args", "The picture of the page is damaged.", { argument: "picture" });
     if (!picture && !s.doc.underlay) throw new CommandError("not_found", "There is no PDF behind this drawing.");
     const [lines, pdf] = [readPacked(picture?.lines), readSource(picture?.pdf)];
     let r: FromPdf;
@@ -99,6 +100,9 @@ register({
       if (e instanceof SheetProblem) throw new CommandError("no_result", e.message);
       throw e;
     }
+    const colors = r.reading.kinds.map((k) => k.color);
+    const none = Object.keys(holes ?? {}).filter((k) => k !== "all" && !colors.includes(k));
+    if (none.length) throw new CommandError("bad_args", `The page has no ${none.join(" or ")} holes. ${colors.length ? `There are ${[...new Set(colors)].join(" and ")} ones.` : "No holes were found on it."}`, { argument: "holes" });
     const ops = picture ? r.ops.map((o) => (o.op === "docProps" ? { ...o, before: { ...o.before, underlayImage: s.doc.underlayImage }, after: { ...o.after, underlayImage: String(picture.image) } } : o)) : r.ops;
     s.commit({ label: "Panels from PDF", ops });
     return readReport(r);
