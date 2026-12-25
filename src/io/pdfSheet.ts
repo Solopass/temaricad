@@ -45,7 +45,8 @@ export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayL
     const look = { fill: p.fill, stroke: p.stroke };
     const round = closed && !out ? circleOf(pts) : null;
     size += pts.length;
-    if (round) dots.push({ ...round, ...look });
+    const edge = p.stroke === null ? 0 : p.width * Math.sqrt(Math.abs(p.m[0] * p.m[3] - p.m[1] * p.m[2]));
+    if (round) dots.push({ ...round, ...(edge > 0 ? { edge } : {}), ...look });
     else shapes.push({ pts, closed: closed && pts.length > 2, ...look, ...(p.dashed ? { dashed: true as const } : {}), ...(out ? { cut: true as const } : {}), ...(curved ? { curved: true as const } : {}) });
   };
 

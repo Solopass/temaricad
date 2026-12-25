@@ -1,11 +1,12 @@
-// Arrange ▸ Panel Holes: copies the hole pattern of some panels to others, says what it wasn't sure of, and checks the
-// holes of all panels. It stands at the side and stays open, and the lists follow every change of the drawing.
+// Arrange ▸ Panel Holes: copies the hole pattern of some panels to others, says what it wasn't sure of, dimensions the
+// holes from the edges, and checks the holes of all panels. It stands at the side and stays open, and the lists follow every change of the drawing.
 import { useEffect, useMemo, useState } from "react";
 import { execute } from "../api/registry";
 import { viewportRef } from "../canvas/controller";
 import { EDGES, type Edge, farthestApart } from "../kernel/holePattern";
 import type { Id } from "../kernel/types";
 import { type HoleDoubt, type HolePanel, checkHoles, copyHoles, findHoles, panelsFor } from "../state/panelHoles";
+import { panelsToDimension } from "../state/holeDims";
 import { postNotice } from "../state/notices";
 import { storeSession } from "../state/storeSession";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -28,6 +29,8 @@ export function HolesDialog({ onClose }: { onClose(): void }) {
   const [replace, setReplace] = useState(false);
   const [fixed, setFixed] = useState(0);
   const [thickness, setThickness] = useState(0);
+  const [each, setEach] = useState(false);
+  const [measured, setMeasured] = useState<{ made: number; panels: number; crowded: { panel: string; ids: Id[] }[]; notes: string[] } | null>(null);
   /** What the last copy wasn't sure of. It stays until the next one. */
   const [last, setLast] = useState<{ holes: number; panels: number; doubts: HoleDoubt[] } | null>(null);
   // Another drawing: these panels are gone.
@@ -35,6 +38,7 @@ export function HolesDialog({ onClose }: { onClose(): void }) {
     setFrom([]);
     setTo([]);
     setLast(null);
+    setMeasured(null);
   }, [loadSeq]);
 
   const found = useMemo(() => findHoles(doc, useDocumentStore.getState().index.ctx, fixed || undefined), [doc, fixed]);
@@ -65,6 +69,15 @@ export function HolesDialog({ onClose }: { onClose(): void }) {
     const d = r.data as { created: number; panels: unknown[]; doubts: { panels: string[]; message: string; holes?: Id[] }[] };
     setLast({ holes: d.created, panels: d.panels.length, doubts: d.doubts.map((x) => ({ panels: x.panels, text: x.message, holes: x.holes ?? [] })) });
     setTo([]);
+  };
+  const picked = chosen(true);
+  const toMeasure = picked.length ? picked : panelsToDimension(found);
+  const measure = () => {
+    const r = execute(storeSession, "draw.holeDims", { panels: toMeasure.map((p) => p.e.id), each });
+    if (!r.ok) return postNotice(r.error.message, "error");
+    const d = r.data as { created: Id[]; panels: string[]; crowded?: { panel: string; ids: Id[] }[]; notes: string[] };
+    // The crowded ones are listed with a button instead.
+    setMeasured({ made: d.created.length, panels: d.panels.length, crowded: d.crowded ?? [], notes: d.notes.filter((x) => !x.includes("no free place")) });
   };
   const show = (ids: Id[], at?: { x: number; y: number }) => viewportRef.current?.showPlace(ids, at);
   const idsOf = (d: HoleDoubt) => (d.holes.some((id) => id !== "preview") ? d.holes : found.panels.filter((p) => d.panels.includes(p.name)).map((p) => p.e.id));
@@ -159,6 +172,43 @@ export function HolesDialog({ onClose }: { onClose(): void }) {
                   {doubtList(last.doubts)}
                 </>
               )}
+            </div>
+          )}
+          <hr className="border-black" />
+          <b>Dimensions</b>
+          <p>Measures from the edges of the panels to the holes and from hole to hole. Press again after a change to replace them.</p>
+          <div>{toMeasure.length ? `${picked.length ? "Selected" : "Nothing selected, so"}: ${named(toMeasure)}` : "No panel has holes yet."}</div>
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-1" title="Otherwise panels in line with the same places share one row of dimensions.">
+              <input type="checkbox" checked={each} onChange={(e) => setEach(e.target.checked)} />
+              All of them on every panel
+            </label>
+            <button className="mac-btn" disabled={!toMeasure.length} onClick={measure}>
+              Dimension Holes
+            </button>
+          </div>
+          {measured && (
+            <div className="border border-black p-2" role="status">
+              <b>
+                {n(measured.made, "dimension")} on {n(measured.panels, "panel")}.
+              </b>
+              {measured.crowded.length > 0 && (
+                <ul className="flex flex-col gap-1">
+                  {measured.crowded.map((x, i) => (
+                    <li key={i} className="flex items-start gap-1">
+                      <span className="flex-1">
+                        <b>{x.panel}:</b> no free place, so a number or line lies over something. Drag it away.
+                      </span>
+                      <button className="mac-btn px-1" onClick={() => show(x.ids)}>
+                        Show
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {measured.notes.map((x) => (
+                <div key={x}>{x}</div>
+              ))}
             </div>
           )}
           <hr className="border-black" />

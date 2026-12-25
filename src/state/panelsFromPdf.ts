@@ -6,6 +6,7 @@ import { type PrimContext, entityBBox, textCorners } from "../kernel/prims";
 import { POINT_MM, type SheetPage } from "../kernel/sheetPage";
 import type { CadDocument, CircleEntity, Entity, Id, Layer, PolylineEntity, TextEntity } from "../kernel/types";
 import { type Underlay, printedAt, underlayBox } from "../kernel/underlay";
+import { packLines } from "../kernel/underlayLines";
 import type { Vec2 } from "../kernel/vec";
 import type { Op } from "./ops";
 import { DOUBT_TAG, FIXED_TAG, HOLE_TAG } from "./panelHoles";
@@ -45,8 +46,9 @@ export function panelsFromPdf(doc: CadDocument, ctx: PrimContext, page: SheetPag
   const reading = readPanels(page, { ...o, ...(o.scale === undefined && !behind && old?.paper ? { scale: printedAt(old)! } : {}) });
   const wrong = reading.doubts.find((d) => d.type === "scale" && /fit/.test(d.text));
   if (wrong && !behind && o.scale === undefined) throw new SheetProblem(`${wrong.text} Set the right scale of the PDF behind the drawing first, or give the scale if this one is right.`);
-  const under: Underlay | undefined = behind ? { ...behind, at: old?.at ?? { x: 0, y: 0 }, size: behind.paper * reading.scale, fade: old?.fade ?? 0.5 } : old;
-  if (!under) throw new SheetProblem("There is no PDF behind the drawing.");
+  const placed: Underlay | undefined = behind ? { ...behind, at: old?.at ?? { x: 0, y: 0 }, size: behind.paper * reading.scale, fade: old?.fade ?? 0.5 } : old;
+  if (!placed) throw new SheetProblem("There is no PDF behind the drawing.");
+  const under: Underlay = { ...placed, ...wordsOn(page, (POINT_MM * reading.scale) / placed.size), ...dotsOf(reading, page) };
   if (Math.abs(printedAt(under)! / reading.scale - 1) > 1e-6) throw new SheetProblem(`The PDF lies behind the drawing at 1:${+printedAt(under)!.toFixed(2)}, not at 1:${+reading.scale.toFixed(2)}. Change its scale first, so that the panels land on it.`);
   // The picture is a whole number of pixels high and starts at the top of the page.
   const box = underlayBox(under);
@@ -110,7 +112,7 @@ export function panelsFromPdf(doc: CadDocument, ctx: PrimContext, page: SheetPag
   const gone = new Set(before.map((e) => e.id));
   ops.push(...doc.entities.map((entity, index) => ({ op: "remove" as const, entity, index })).filter((x) => gone.has(x.entity.id)).reverse());
   ops.push(...added.map((entity, n) => ({ op: "add" as const, entity, index: doc.entities.length - gone.size + n })));
-  if (behind) ops.push({ op: "docProps", before: { underlay: old }, after: { underlay: under } });
+  if (behind || under.words?.data !== old?.words?.data || under.dots !== old?.dots) ops.push({ op: "docProps", before: { underlay: old }, after: { underlay: under } });
 
   const names = new Set(chosen.map((i) => reading.panels[i].mark ?? ""));
   const doubts = reading.doubts
@@ -118,6 +120,27 @@ export function panelsFromPdf(doc: CadDocument, ctx: PrimContext, page: SheetPag
     .filter((d) => !wanted || d.panel === undefined || ids.has(d.panel))
     .map((d) => ({ ...d, panels: wanted ? d.panels.filter((n) => names.has(n)) : d.panels, ...(d.at ? { at: to(d.at) } : {}), ...(d.panel !== undefined && ids.has(d.panel) ? { id: ids.get(d.panel)! } : {}) }) as FromPdf["doubts"][number]);
   return { ops, reading, panels: chosen.map((i) => ({ panel: reading.panels[i], id: ids.get(i)!, name: reading.panels[i].mark ?? "" })), doubts, removed: gone.size, under };
+}
+
+/** Where the words of the page stand, in pixels of its picture. `k`: pixels per point. */
+function wordsOn(page: SheetPage, k: number): Pick<Underlay, "words"> {
+  const words = packLines(
+    page.texts.filter((t) => t.text.trim()).map((t) => {
+      const [c, s] = [Math.abs(Math.cos(t.angle)), Math.abs(Math.sin(t.angle))];
+      const [w, h] = [(t.w * c + t.h * s) / 2, (t.w * s + t.h * c) / 2];
+      const [x, y] = [t.c.x, page.height - t.c.y];
+      return { pts: [{ x: (x - w) * k, y: (y - h) * k }, { x: (x + w) * k, y: (y + h) * k }] };
+    }),
+  );
+  return words ? { words } : {};
+}
+/** As wide as most of the dots look, with the line around them, mm of paper. */
+function dotsOf(r: PanelReading, page: SheetPage): Pick<Underlay, "dots"> {
+  const most = [...r.kinds].sort((a, b) => b.count - a.count)[0];
+  const drawn = most ? most.drawn / r.scale / POINT_MM : 0;
+  const like = page.dots.filter((d) => Math.abs((2 * d.r) / drawn - 1) < 0.25).map((d) => 2 * d.r + (Number.isFinite(d.edge) ? d.edge! : 0)).sort((a, b) => a - b);
+  const wide = Math.round((like[like.length >> 1] ?? 0) * POINT_MM * 100) / 100;
+  return wide > 0 && wide < 10 ? { dots: wide } : {};
 }
 
 /** The number where the sheet has it, or else where it fits: inside the outline and clear of the holes. */

@@ -17,6 +17,8 @@ export interface SheetShape {
 export interface SheetDot {
   c: Vec2;
   r: number;
+  /** How wide the line around it is, which makes the dot look larger by as much. */
+  edge?: number;
   fill: string | null;
   stroke: string | null;
 }
