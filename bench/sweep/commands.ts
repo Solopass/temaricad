@@ -79,6 +79,12 @@ const builders: Record<string, () => Ids> = {
     must("draw.text", { text: "M-2", at: [1800, 300], height: 2 });
     return {};
   },
+  "notched part": () => {
+    must("doc.set", { units: "mm" });
+    must("draw.polyline", { id: "N1", points: [[0, 0], [300, 0], [300, 100], [160, 100], [160, 60], [140, 60], [140, 100], [0, 100]], closed: true });
+    must("draw.rect", { id: "N2", from: [30, 30], to: [80, 48] });
+    return {};
+  },
   shapes: () => {
     must("doc.set", { units: "mm" });
     must("layer.add", { id: "extra", name: "Extra" });
@@ -271,6 +277,7 @@ export const GOOD: Record<string, Good> = {
   offset: ["shapes", { id: "R1", distance: 20, side: [-100, -100] }],
   "opening.add": ["walls", { wall: "W1", symbol: "builtin:door-single", at: 1000 }],
   "cut.check": ["shapes", { ids: ["R1"], units: "mm", gap: 0.5, cutter: 6 }],
+  "corners.relieve": ["notched part", { ids: ["N1", "N2"], cutter: 6, style: "tbone", at: [[140, 60], [30, 30]], layers: ["layer-1"] }],
   "export.cut": ["shapes", { layers: ["Extra"], units: "in", gap: 0.5, keepPlace: true, plainNames: true }],
   "export.cutsheets": ["shapes", { ids: ["R1"], units: "in", width: 2000, height: 3000, space: 10, margin: 10, turn: "any", copies: 2, cutter: 6 }],
   "panels.cut": ["panels", (i) => ({ id: i.panels, side: "back", units: "mm", hole: 8 })],
