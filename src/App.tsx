@@ -20,6 +20,7 @@ import { WallViewDialog } from "./components/WallViewDialog";
 import { PictureDialog } from "./components/PictureDialog";
 import { FindPalette } from "./components/FindPalette";
 import { CutDialog } from "./components/CutDialog";
+import { HolesDialog } from "./components/HolesDialog";
 import { RevisionsDialog } from "./components/RevisionsDialog";
 import { TableDialog } from "./components/TableDialog";
 import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
@@ -88,6 +89,7 @@ export default function App() {
   const [find, setFind] = useState(0);
   const [revisions, setRevisions] = useState(false);
   const [cutting, setCutting] = useState(false);
+  const [holes, setHoles] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
@@ -135,7 +137,11 @@ export default function App() {
       if (id === "edit.find") setFind((n) => n + 1);
       if (id === "agent.settings") setAgentSettings(true);
       if (id === "revisions.open") setRevisions(true);
-      if (id === "cut.open") setCutting(true);
+      // Both stand at the right side, so one makes room for the other.
+      if (id === "cut.open" || id === "holes.open") {
+        setCutting(id === "cut.open");
+        setHoles(id === "holes.open");
+      }
       if (id === "view3d.open" || id === "wall3d.open") {
         const view = selectedView();
         if (typeof view === "string") postNotice(view);
@@ -214,6 +220,7 @@ export default function App() {
       {panels && <PanelsDialog found={panels.found} onClose={() => setPanels(null)} />}
       {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
       {cutting && <CutDialog onClose={() => setCutting(false)} />}
+      {holes && <HolesDialog onClose={() => setHoles(false)} />}
       {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>

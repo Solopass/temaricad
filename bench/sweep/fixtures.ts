@@ -32,6 +32,16 @@ const builders: Record<string, () => Promise<void>> = {
     await must("add_sheet_text", { layout: "S1", text: "GENERAL NOTES\n1. All steel.", at: { x: 15, y: 190 } });
     await must("add_revision", { text: "First issue" });
   },
+  "drilled panels": async () => {
+    await must("new_drawing", { type: "building", units: "mm" });
+    await must("add_shapes", { shapes: [
+      { kind: "rect", name: "one", from: { x: 0, y: 0 }, to: { x: 1500, y: 1400 } },
+      { kind: "text", text: "M-1", position: { x: 300, y: 300 }, size: 100 },
+      { kind: "rect", name: "two", from: { x: 1510, y: 0 }, to: { x: 3610, y: 2000 } },
+      { kind: "text", text: "M-2", position: { x: 1800, y: 300 }, size: 100 },
+      ...[50, 750, 1450].flatMap((x, i) => [60, 700, 1340].map((y, j) => ({ kind: "circle", center: { x, y }, r: i === 1 && j === 1 ? 2.5 : 5 }))),
+    ] });
+  },
   "rooms": async () => {
     await must("new_drawing", { type: "building", units: "architectural" });
     await must("add_rooms", { rooms: [{ name: "Living", x: 0, y: 0, width: "16 ft", height: "12 ft" }] });

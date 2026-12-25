@@ -146,11 +146,25 @@ Select the layout and choose from the `Arrange` menu. Those without room on the 
 
 Panel Details and Wall Sections are for upright walls only, not for soffits or leaning walls.
 
+### Holes on Drawn Panels (`Arrange ▸ Panel Holes…`)
+For a sheet where some panels have their holes and the others should follow. A panel is a closed outline with its number written on it, and a hole is a circle inside it.
+
+1. Select the panels that have their holes and press **Use Selection** beside **From**. Take two or three different ones if you can: one in the middle of the wall, one at its foot, one under a window. Each new panel takes its edge distances from the one with the same neighbours.
+2. Select the panels that get holes and press **Use Selection** beside **To**. The window says how many holes each will get.
+3. Read **Not sure about**, then press **Copy Holes**. **Show** goes to the panel or the hole.
+
+- **How it works**: Holes keep their distance to the edges. Rows and columns between them are spread evenly, and a larger panel gets more, so that holes don't stand much farther apart than before. Each panel gets one fixed hole; the others are wider, so that the panel can move in the heat.
+- **Other distances**: Tick **Other distances to the edges** for panels that need them, and copy those panels by themselves.
+- **Not sure about**: Holes added at a notch, narrow strips, edges that the source has no example for, and a fixed hole whose row had to be guessed. Ask about these before anyone drills.
+- **Check of all panels**: The lower half always looks at the whole drawing. It finds a number used twice, a panel without a fixed hole or with two, holes less than 20 mm from an edge (Trespa's least) or over it, and holes on top of each other. With the **Panel thickness** it also finds holes too far from an edge or from each other, by Trespa's table for a wind load of 600 N/m².
+- **Which holes are fixed**: Those on a layer with "fixed" in its name, and the smaller ones where there are two sizes. If that is wrong, give their width in **Fixed holes are**.
+- A panel with a text such as NO HOLES is left alone. Holes inside symbols are not seen: explode those first. In a PDF behind the drawing nothing is seen; trace its panels and holes first.
+
 ### Files for the Shop
 - `File ▸ Export Panel List (Excel)`: every panel with its sizes, weight and place on the building, the sheets to order, and a cutting list.
 - `File ▸ Export Panel Cutting Files (DXF)`: a zip with a full-size DXF of every panel, a cutting list and instructions. Each kind of work has its own layer. Folded panels are shown from the back, already mirrored. Make the **Fastening Layout** first for phenolic boards: their rivet holes come from it, and without it the instructions say that the holes are missing. Have the shop check one sample before the first real job.
 
-CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fixings`, `draw.flats`, `panels.export`, `panels.cut`.
+CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fixings`, `draw.flats`, `panels.export`, `panels.cut`, `holes.copy`, `holes.check`.
 
 ---
 

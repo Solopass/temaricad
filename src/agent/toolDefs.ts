@@ -458,6 +458,37 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "copy_holes",
+    description:
+      "Give panels the hole pattern of other panels, also when sizes differ. Panels are closed shapes with their number written on them; holes are circles in them. It works out all places itself: same distances to the edges, rows and columns spread evenly, more of them on larger panels, one fixed hole each. Never copy or scale the holes yourself. from and to: panel numbers such as M-12, names or ids. Put two or three different panels in from when the drawing has them, such as one at the foot of the wall and one under a window. " +
+      "Panels that have holes are left alone unless replace is true. Tell the user everything in doubts, with the panel numbers: those are guesses, and real panels may be drilled from them. For a layout made by draw_panels use draw_panel_fixings.",
+    inputSchema: obj(
+      {
+        from: { type: "array", items: { type: "string" }, minItems: 1, description: "Panels that have their holes." },
+        to: { type: "array", items: { type: "string" }, minItems: 1, description: "Panels that get them." },
+        edges: { ...obj({ left: size, right: size, top: size, bottom: size }, []), description: "Only when the user gives other distances from the holes to the edges for these panels." },
+        spacing: { ...size, description: "Only when the user gives the most between two holes." },
+        fixed: { ...size, description: "Width of the fixed holes, when the drawing doesn't show which ones they are." },
+        replace: { type: "boolean" },
+      },
+      ["from", "to"],
+    ),
+  },
+  {
+    name: "check_holes",
+    description:
+      "Check the holes of all panels in the drawing: panel numbers used twice, panels with no fixed hole or more than one, holes too near an edge or over it, holes on top of each other, and with the thickness also holes too far apart. Tell the user every problem, and the notes. Don't repair a drawing of someone else without being asked.",
+    inputSchema: obj(
+      {
+        panels: { type: "array", items: { type: "string" }, minItems: 1, description: "Only these panels: numbers, names or ids. Leave it out for all." },
+        edge: { ...size, description: "Least from the middle of a hole to an edge. Default 20 mm." },
+        thickness: { ...size, description: "Thickness of the panels, when it is known." },
+        fixed: { ...size, description: "Width of the fixed holes, when the drawing doesn't show which ones they are." },
+      },
+      [],
+    ),
+  },
+  {
     name: "export_panel_list",
     description: "Export a panel layout's panel list as an Excel workbook (.xlsx) inside the agent folder: every panel with sizes, weight and place on the building, sheets to order, and cutting assignments.",
     inputSchema: obj(
@@ -979,7 +1010,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
 ];
 
 /** Tools that change nothing. The only ones allowed while the local model writes instructions. */
-export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions", "check_cutting"]);
+export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions", "check_cutting", "check_holes"]);
 /** For an AI outside the app. The agent the panel starts draws itself, so its bridge leaves this out. */
 export const SEND_INSTRUCTIONS = "send_instructions";
 
@@ -1038,6 +1069,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_panel_flats: "panels",
   draw_panel_sections: "panels",
   draw_panel_fixings: "panels",
+  copy_holes: "panels",
+  check_holes: "panels",
   export_panel_list: "panels",
   export_panel_cuts: "panels",
   edit_panel_sections: "panels",
