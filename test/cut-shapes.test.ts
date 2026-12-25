@@ -344,3 +344,22 @@ test("a layer's work: set, changed, taken off, refused, and kept in the file", (
   expect(run("layer.add", { name: "H", depth: 5 }).ok).toBe(false);
   expect(s.doc.layers.some((l) => l.name === "H")).toBe(false);
 });
+
+test("in a file in inches, shapes drawn in mm as if they were inches are pointed out", () => {
+  const units = (r: any) => (r.notes ?? []).filter((n: any) => n.type === "units");
+  const inch = { units: "inches" as const };
+  const I = 25.4;
+  // The whole part.
+  const small = check(make([box(0, 0, 8, 6), circle(1, 1, 0.1875)], inch));
+  expect(units(small)).toHaveLength(1);
+  expect(units(small)[0].message).toMatch(/2 shapes look 25\.4 times too small.*8 x 6 mm \(0\.315 x 0\.2362 in\)\. Was 8 x 6 in meant/);
+  // Only what is in it: a groove and two holes.
+  const partly = check(make([box(0, 0, 20 * I, 6 * I), box(1, 0.5, 18, 0.25), circle(2, 5, 0.09375), circle(18, 5, 0.09375)], inch));
+  expect(units(partly)[0].ids).toHaveLength(3);
+  // Right in inches, holes for metric screws, a larger part in mm, and files in mm.
+  expect(units(check(make([box(0, 0, 8 * I, 6 * I), circle(I, I, 0.1875 * I), circle(2 * I, I, 2.5), circle(3 * I, I, 4)], inch)))).toEqual([]);
+  expect(units(check(make([box(0, 0, 0.5 * I, 0.25 * I), circle(3, 3, I / 32)], inch)))).toEqual([]);
+  expect(units(check(make([box(0, 0, 300, 200)], inch)))).toEqual([]);
+  expect(units(check(make([box(0, 0, 8, 6)], inch), { units: "mm" }))).toEqual([]);
+  expect(units(check(make([box(0, 0, 8, 6)])))).toEqual([]);
+});

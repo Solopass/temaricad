@@ -202,7 +202,7 @@ const TABLE_LOOK = {
 
 /** How to write a size, for tools that get theirs from what the user said. */
 const SIZES = 'A number is mm. When the user gives feet or inches, copy that as text with its unit, such as "30 ft", "6 ft 4 in" or "5/8 in"; never convert it yourself. A size may be a sum: "(40 ft - 6 ft)/2" or "3*300 + 2*25"; the app works it out.';
-const UNITS = "Numbers are millimetres; other units go in as text, such as \"30 ft\" or \"5/8 in\"; a sum such as \"3*300 + 2*25\" is worked out for you; x grows right, y grows up; angles are degrees, counter-clockwise.";
+const UNITS = "Numbers are millimetres, also in a drawing in inches; other units go in as text, such as \"30 ft\" or \"5/8 in\"; a sum such as \"3*300 + 2*25\" is worked out for you; x grows right, y grows up; angles are degrees, counter-clockwise.";
 
 const cutChoice = {
   ids: { type: "array", minItems: 1, items: { type: "string" }, description: "Ids or names of the shapes to cut." },

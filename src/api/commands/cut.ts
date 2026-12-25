@@ -1,6 +1,7 @@
 // CNC cutting: a DXF with only the shapes to cut, and what a shop would send back (kernel/cutPaths, io/cutShapes).
 import { type CutCheck, type CutExport, checkCut, cutLayerName, cutShapesDxf } from "../../io/cutShapes";
 import { MAX_GAP, USUAL_CUTTER } from "../../kernel/cutPaths";
+import { MM_PER } from "../../kernel/units";
 import { CommandError, entityById, idsArg, layerByRef, lengthArg, register } from "../registry";
 import type { SessionLike } from "../session";
 
@@ -39,7 +40,7 @@ const told = (s: SessionLike, r: CutCheck) => ({
   parts: r.parts,
   holes: r.holes,
   openLines: r.open,
-  ...(r.works.length ? { work: r.works.map((w) => ({ layer: s.doc.layers.find((l) => l.id === w.layerId)!.name, work: w.kind, ...(w.depth ? { depth: w.depth } : {}), shapes: w.shapes })) } : {}),
+  ...(r.works.length ? { work: r.works.map((w) => ({ layer: s.doc.layers.find((l) => l.id === w.layerId)!.name, work: w.kind, ...(w.depth ? { depth: r.unit === "in" ? +(w.depth / MM_PER.in).toFixed(4) : w.depth } : {}), shapes: w.shapes })) } : {}),
   ...(r.notes.length ? { notes: r.notes.slice(0, MOST).map((n) => ({ type: n.type, message: n.message, ids: n.ids.slice(0, MOST), at: { x: r2(n.at.x), y: r2(n.at.y) } })) } : {}),
   problems: r.problems.slice(0, MOST).map((p) => ({ type: p.type, ...(p.fixed ? { fixed: true } : {}), message: p.message, ids: p.ids.slice(0, MOST), ...(p.at ? { at: { x: r2(p.at.x), y: r2(p.at.y) } } : {}) })),
   ...(r.problems.length > MOST ? { moreProblems: r.problems.length - MOST } : {}),
@@ -48,7 +49,7 @@ const told = (s: SessionLike, r: CutCheck) => ({
 register({
   name: "cut.check",
   summary:
-    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. `notes` point out what may be meant and may be wrong, and don't change ready: edges that slant (a missing corner causes that too), parts too close together for a cutter, thin leftovers of material, and grooves that would split a part if cut through. Layers count as cut through unless layer.set gives them work (pocket, engrave, drill) and depth; `work` lists those, and they take nothing off the area. Compare width, height and area (square units, holes taken off) with what the part should have.",
+    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. `notes` point out what may be meant and may be wrong, and don't change ready: shapes that look 25.4 times too small because inches were drawn as mm, edges that slant (a missing corner causes that too), parts too close together for a cutter, thin leftovers of material, and grooves that would split a part if cut through. Layers count as cut through unless layer.set gives them work (pocket, engrave, drill) and depth; `work` lists those, and they take nothing off the area. Compare width, height and area (square units, holes taken off) with what the part should have.",
   mutates: false,
   args: { type: "object", properties: CHOICE, additionalProperties: false },
   run: (s, a) => told(s, checkCut(s.doc, s.index.ctx, choice(s, a))),

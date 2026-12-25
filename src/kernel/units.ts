@@ -43,6 +43,7 @@ class Parser {
   constructor(
     private s: string,
     private def: number,
+    private strict = false,
   ) {}
 
   private rest() {
@@ -71,6 +72,7 @@ class Parser {
       this.i++;
       const b = this.term();
       const sign = c === "+" ? 1 : -1;
+      if (this.strict && a.len !== b.len && (a.len ? b : a).v !== 0) throw new ParseError("Every size in a sum needs its unit");
       a = a.len === b.len ? { v: a.v + sign * b.v, len: a.len } : { v: this.bare(a) + sign * this.bare(b), len: true };
     }
   }
@@ -175,10 +177,13 @@ class Parser {
   }
 }
 
-/** Parse a length expression to millimetres. Throws ParseError on bad input. */
-export function parseLength(text: string, system: UnitSystem = "mm"): number {
+/**
+ * Parse a length expression to millimetres. Throws ParseError on bad input.
+ * `strict` refuses a sum of sizes with and without a unit, such as 24 - 1/2 in.
+ */
+export function parseLength(text: string, system: UnitSystem = "mm", strict = false): number {
   const def = MM_PER[DEFAULT_UNIT[system]];
-  const v = new Parser(text.trim(), def).parse();
+  const v = new Parser(text.trim(), def, strict).parse();
   const out = v.len ? v.v : v.v * def;
   if (!Number.isFinite(out)) throw new ParseError("Number out of range");
   return out;

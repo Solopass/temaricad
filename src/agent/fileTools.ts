@@ -29,6 +29,7 @@ import { findPdf, rememberPdf } from "../state/originalPdf";
 import { READ_TAG } from "../state/panelsFromPdf";
 import { openPdf } from "../state/pdfFile";
 import type { CadDocument, UnitSystem } from "../kernel/types";
+import { choseUnits } from "./lengths";
 import { UNIT_NAMES } from "./toolDefs";
 
 const MAX_OPEN_BYTES = 20 * 1024 * 1024;
@@ -143,6 +144,12 @@ const withoutCorners = <T extends object>(r: T): T => {
   return { ...rest, ...(kept?.length ? { notes: kept } : {}) } as T;
 };
 
+/** Models write the unit as the user does. */
+const cutUnits = (a: Args): Args => (typeof a.units === "string" && /^inch(es)?$/i.test(a.units) ? { ...a, units: "in" } : a);
+/** A size that looks 25.4 times off, if there is one. A person decides about that; a model has passed it by, so it stops here. */
+const wrongUnits = (r: object) => (r as { notes?: { type: string; message: string; ids: string[] }[] }).notes?.find((n) => n.type === "units");
+const REDRAW = 'Delete these shapes and draw them again with the unit in every size and position, such as "8 in". Only if the user gave these sizes in mm, use units "mm".';
+
 /** The warnings of every tool, plus the check of the drawing: a local model often can't see the picture. */
 function allWarnings(): { warnings: { warnings?: string[] }; told: Set<string> } {
   const { problems, skipped } = checkDrawing(storeSession);
@@ -170,7 +177,8 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     const doc = newDocument();
     store().load({ ...doc, units, standard: metric ? "ISO" : doc.standard, layers: doc.layers.map((l) => ({ ...l, scale })) });
     forgetFileHandle();
-    return { ok: true, units, standard: store().doc.standard, scale: `1:${scale}`, layer: doc.layers[0].name };
+    choseUnits();
+    return { ok: true, units, standard: store().doc.standard, scale: `1:${scale}`, layer: doc.layers[0].name, ...(metric ? {} : { sizes: 'A number without a unit is still mm. Write every size and position with its unit, such as "8 in" or "1 1/2 in".' }) };
   },
 
   async open_drawing(a, host) {
@@ -414,18 +422,26 @@ export const FILE_HANDLERS: Record<string, Handler> = {
 
   check_cutting(a) {
     onlyKeys(a, ["ids", "layers", "units", "gap", "cutter"], "check_cutting");
-    const res = execute(storeSession, "cut.check", a);
-    return res.ok ? withoutCorners(res.data as Record<string, unknown>) : fail(toolWords(res.error.message));
+    const res = execute(storeSession, "cut.check", cutUnits(a));
+    if (!res.ok) return fail(toolWords(res.error.message));
+    const r = withoutCorners(res.data as Record<string, unknown>);
+    const wrong = wrongUnits(r);
+    if (!wrong) return r;
+    const { ready: _, notes, problems, ...rest } = r;
+    const others = (notes as { type: string }[]).filter((n) => n.type !== "units");
+    return { ready: false, problems: [{ ...wrong, message: `${wrong.message} ${REDRAW}` }, ...(problems as object[])], ...rest, ...(others.length ? { notes: others } : {}) };
   },
 
   async export_cutting(a, host) {
     onlyKeys(a, ["ids", "layers", "units", "gap", "cutter", "path", "_overwrite", "_full", "_stamp"], "export_cutting");
     const path = pathArg(a, ["dxf"]);
-    const { ids, layers, units, gap, cutter } = a;
+    const { ids, layers, units, gap, cutter } = cutUnits(a);
     const given = Object.fromEntries(Object.entries({ ids, layers, units, gap, cutter }).filter(([, v]) => v !== undefined));
     const res = execute(storeSession, "export.cut", given);
     if (!res.ok) return fail(toolWords(res.error.message));
     const { content, ...r } = res.data as { content: string; ready: boolean };
+    const wrong = wrongUnits(r);
+    if (wrong) return fail(`No file was made. ${wrong.message} ${REDRAW}`);
     await okToOverwrite(a, host, path);
     return { exported: path, ...withoutCorners(r), ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
   },

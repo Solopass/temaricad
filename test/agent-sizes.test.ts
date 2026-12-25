@@ -72,6 +72,71 @@ describe("feet and inches", () => {
     expect(store().doc.entities).toHaveLength(0);
   });
 
+  // The calls of the cutting jobs that went wrong in the night of 2026-12-25.
+  describe("parts in a drawing in inches", () => {
+    const hole = (x: unknown, y: unknown, r: unknown) => ({ kind: "circle", center: { x, y }, r });
+    const outline = (u: (v: number) => unknown) => ({ kind: "polyline", closed: true, points: [[0, 0], [8, 0], [8, 4.5], [6, 4.5], [6, 6], [0, 6]].map(([x, y]) => ({ x: u(x), y: u(y) })) });
+    beforeEach(() => run("new_drawing", { type: "part", units: "inches" }));
+
+    test("new_drawing says how to write sizes", async () => {
+      expect((await run("new_drawing", { type: "part", units: "inches" })).sizes).toMatch(/still mm.*"8 in"/);
+      expect(await run("new_drawing", { type: "part", units: "mm" })).not.toHaveProperty("sizes");
+    });
+
+    test("plain numbers are refused, with the unit they go through", async () => {
+      await expect(run("add_shapes", { shapes: [outline((v) => v), hole(1, 1, 0.1875)] })).rejects.toThrow(/Nothing was changed.*shapes\[0\]\.points\[1\]\.x 8.*"8 in"/);
+      // Sums without a unit, beside sizes that have one.
+      await expect(run("add_shapes", { shapes: [{ kind: "polyline", closed: true, points: [{ x: "0", y: "0" }, { x: "8", y: "0" }, { x: "8 - 2", y: "6" }] }, hole("1 in", "1 in", "3/8 in / 2")] })).rejects.toThrow(/8 - 2|x 6|x 8/);
+      expect(store().doc.entities).toHaveLength(0);
+      await run("add_shapes", { shapes: [outline((v) => `${v} in`), ...[1, 4, 7].map((x) => hole(`${x} in`, "1 in", "3/16 in"))] });
+      expect(await run("check_cutting", { units: "inches" })).toMatchObject({ ready: true, units: "in", width: 8, height: 6, holes: 3 });
+    });
+
+    test("a groove and holes in plain numbers on a board in inches, and moving by them", async () => {
+      await run("add_shapes", { shapes: [{ kind: "rect", from: { x: 0, y: 0 }, to: { x: "20 in", y: "6 in" }, name: "board" }] });
+      await expect(run("add_shapes", { shapes: [{ kind: "rect", from: { x: 1, y: 0.5 }, to: { x: 19, y: 0.75 } }] })).rejects.toThrow(/feet or inches/);
+      await expect(run("add_shapes", { shapes: [hole(2, 5, 0.09375)] })).rejects.toThrow(/0\.09375/);
+      await expect(run("move_rotate_scale", { ids: ["board"], dx: 0, dy: 0.5 })).rejects.toThrow(/dy 0\.5/);
+      await expect(run("copy_entities", { ids: ["board"], dx: 24 })).rejects.toThrow(/"24 in"/);
+    });
+
+    test("sizes that are mm go through", async () => {
+      await run("add_shapes", { shapes: [{ kind: "rect", from: at, to: { x: 508, y: 152.4 } }, hole(50.8, 127, 2.38125), hole("60 mm", "60 mm", "4 mm"), { kind: "text", text: "A", position: { x: 5, y: 5 }, size: 5 }] });
+      await run("new_drawing", { type: "part", units: "mm" });
+      await run("add_shapes", { shapes: [{ kind: "rect", from: at, to: { x: 8, y: 6 } }, hole(2, 2, 0.5)] });
+    });
+
+    test("in a metric drawing sizes in inches and plain ones don't mix", async () => {
+      await run("new_drawing", { type: "part", units: "mm" });
+      await expect(run("add_shapes", { shapes: [{ kind: "rect", from: at, to: { x: "20 in", y: "6 in" } }, hole(2, 5, 0.09375)] })).rejects.toThrow(/Some sizes are in feet or inches/);
+    });
+
+    test("measure and list_entities name the unit", async () => {
+      await run("add_shapes", { shapes: [{ kind: "rect", from: at, to: { x: "8 in", y: "6 in" }, name: "plate" }] });
+      expect(await run("measure", { ids: ["plate"] })).toMatchObject({ units: "mm", size: "8 x 6 in" });
+      expect(await run("list_entities")).toMatchObject({ units: "mm" });
+    });
+
+    test("a part that is 25 times too small is not ready, and no file is made", async () => {
+      await run("add_shapes", { shapes: [outline((v) => `${v} mm`), hole("1 mm", "1 mm", "0.1875 mm")] });
+      const r = await run("check_cutting", { units: "in" });
+      expect(r.ready).toBe(false);
+      expect(r.problems[0]).toMatchObject({ type: "units", message: expect.stringMatching(/25\.4 times too small.*8 x 6 mm.*Was 8 x 6 in meant/) });
+      await expect(run("export_cutting", { path: "a.dxf", units: "in" })).rejects.toThrow(/No file was made/);
+      expect(await run("export_cutting", { path: "a.dxf", units: "mm" })).toMatchObject({ ready: true, width: 8 });
+      await run("move_rotate_scale", { ids: store().doc.entities.map((e) => e.id), scale: 25.4 });
+      expect(await run("check_cutting", { units: "in" })).toMatchObject({ ready: true, width: 8, height: 6 });
+    });
+  });
+
+  test("a hyphen before a fraction is no minus, and sums need a unit everywhere", async () => {
+    const x = async (text: string) => (await run("add_shapes", { shapes: [{ kind: "line", a: at, b: { x: text, y: 0 } }] }), (store().doc.entities.at(-1) as any).b.x);
+    expect(await x("1-1/2 in")).toBeCloseTo(38.1);
+    expect(await x("5'-3-1/2\"")).toBeCloseTo(63.5 * 25.4);
+    expect(await x("24 in - 1/2 in")).toBeCloseTo(23.5 * 25.4);
+    await expect(x("24 - 0.5 in")).rejects.toThrow(/some sizes have no unit/);
+  });
+
   test("a small wall that is meant goes through with its unit", async () => {
     const r = await run("draw_panels", { panelWidth: "120 mm", panelHeight: "96 mm", width: "360 mm", height: "192 mm", joint: "2 mm" });
     expect(r.count).toBeGreaterThan(0);

@@ -1,8 +1,8 @@
 // Sizes the way a model gets them from the user. A number is mm; text brings its unit ("30 ft", "5/8 in").
 // Small models can't convert reliably: they send 360 for 30 feet. So text is turned into mm here, and a wall
 // that would come out tiny because of a bare number is refused before anything is drawn.
-import { parseLength } from "../kernel/units";
-import { type Args, fail } from "./common";
+import { ParseError, parseLength, parseNumber } from "../kernel/units";
+import { type Args, fail, isImperial, store } from "./common";
 import { readPlace } from "./openingPlaces";
 import { AGENT_TOOLS } from "./toolDefs";
 
@@ -28,11 +28,14 @@ function toMm(text: string, at: string): number {
   const tidy = text
     .replace(/[\u2018\u2019\u2032]/g, "'")
     .replace(/[\u201c\u201d\u2033]/g, '"')
-    .replace(/\b(ft|in|mm|cm)\./gi, "$1");
+    .replace(/\b(ft|in|mm|cm)\./gi, "$1")
+    // 1-1/2 in is one and a half, not one less a half.
+    .replace(/(^|[^\d./])(\d+)-(\d+)\/(\d+)(?=\s*("|in(ch(es)?)?(?![a-z])))/gi, (all, before, whole, n, d) => (+n < +d ? `${before}${whole} ${n}/${d}` : all));
   try {
     // Without the last digits that adding feet and inches leaves behind.
-    return Math.round(parseLength(tidy, "mm") * 1e6) / 1e6;
-  } catch {
+    return Math.round(parseLength(tidy, "mm", true) * 1e6) / 1e6;
+  } catch (e) {
+    if (e instanceof ParseError && /needs its unit/.test(e.message)) return fail(`${at}: in ${JSON.stringify(text)} some sizes have no unit. Write the unit behind every size, such as "24 in - 1/2 in".`);
     return fail(`${at}: ${JSON.stringify(text)} is not a size. Write a number in mm, or text such as ${EXAMPLES}${PLACED.test(at) ? ', or "middle", "middle at 20 ft" or (x only) "evenly"' : ""}.`);
   }
 }
@@ -67,11 +70,20 @@ export function lengthsInMm(tool: string, args: Args): Args {
   const schema = SCHEMAS.get(tool);
   if (!schema) return args;
   refuseTiny(tool, args, schema);
+  refuseInches(tool, args, schema);
   return convert(args, [schema], "") as Args;
 }
 
 /** A number without a unit: those are the ones a model forgets to convert. */
-const bare = (v: unknown): number | null => (typeof v === "number" ? v : typeof v === "string" && !UNIT.test(v) && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
+function bare(v: unknown): number | null {
+  if (typeof v === "number") return v;
+  if (typeof v !== "string" || UNIT.test(v)) return null;
+  try {
+    return parseNumber(v);
+  } catch {
+    return null;
+  }
+}
 
 type Found = { at: string; value: number };
 const list = (v: unknown) => (Array.isArray(v) ? v.filter(isObj) : []);
@@ -120,6 +132,69 @@ function refuseTiny(tool: string, a: Args, schema: Schema) {
   fail(
     `Nothing was drawn. A number without a unit is mm, so these are very small: ${seen.slice(0, 8).map((f) => `${f.at} ${f.value}`).join(", ")}${seen.length > 8 ? " and more" : ""}. ` +
       `If the user gave feet or inches, write every size as text with its unit, such as ${EXAMPLES}. If ${value} mm is really meant, write "${value} mm".`,
+  );
+}
+
+/** The sizes that a model gets from the task, not from an answer, which is in mm. */
+const FROM_TASK: Record<string, RegExp> = {
+  add_shapes: /^shapes\[/,
+  draw_solids: /^solids\[/,
+  edit_solids: /^(change|add)\[/,
+  move_rotate_scale: /^d[xy]$/,
+  copy_entities: /^d[xy]$/,
+  arrange: /^(gap|margin)$/,
+  offset: /^distance$/,
+  fillet: /^radius$/,
+  chamfer: /^d[12]$/,
+  add_dimensions: /\.(p[12]\.[xy]|offset)$/,
+};
+/** Above this the numbers of a call are taken for mm: 300 inches is more than any part. */
+const LARGE = 300;
+
+/** The drawing (loadSeq) in which the agent chose inches or wrote a size in them. A new drawing has feet and inches by itself, also for a task in mm. */
+let inchDrawing = -1;
+export const choseUnits = () => void (inchDrawing = isImperial(store().doc) ? store().loadSeq : -1);
+
+/** A size as inches are written, which is not what a size in inches comes to in mm. */
+function likeInches(mm: number): boolean {
+  const v = Math.abs(mm);
+  if (v < 0.01) return false;
+  if (v < 1) return true;
+  if (Math.abs(v * 16 - Math.round(v * 16)) > 1e-6) return false;
+  // 12.7, or 19.05 for 3/4 in. Of the whole numbers only every 127th is a size in inches.
+  const step = 25.4 / 16;
+  return Number.isInteger(v) ? v % 127 !== 0 : Math.abs(v - Math.round(v / step) * step) > 0.06;
+}
+
+/**
+ * Parts and shapes: "8 x 6" for 8 x 6 inches is a bracket the size of a fingernail. In a drawing the agent works on in
+ * inches, or beside sizes in inches, plain numbers that look like inches are refused. In a metric drawing small numbers are normal.
+ */
+function refuseInches(tool: string, a: Args, schema: Schema) {
+  const which = Object.hasOwn(FROM_TASK, tool) ? FROM_TASK[tool] : null;
+  if (!which) return;
+  const mixed = usesFeetInches(a, schema);
+  if (mixed && isImperial(store().doc)) choseUnits();
+  const imperial = isImperial(store().doc) && inchDrawing === store().loadSeq;
+  if (!imperial && !mixed) return;
+  const all: Found[] = [];
+  eachLength(a, [schema], "", (v, at) => {
+    const value = which.test(at) ? bare(v) : null;
+    if (value === null) return;
+    const shape = /^shapes\[(\d+)\]/.exec(at);
+    // Words are no part of the size, and their height is usually meant in mm.
+    if (shape && (list(a.shapes)[+shape[1]]?.kind === "text") && Math.abs(value) >= 1) return;
+    // How far a dimension stands off is a matter of looks: 10 is as good as 10 mm.
+    if (/\.offset$/.test(at) && Math.abs(value) >= 3) return;
+    all.push({ at, value });
+  });
+  const large = all.some((f) => Math.abs(f.value) >= LARGE);
+  const found = all.filter((f) => likeInches(f.value) && (!large || Math.abs(f.value) < 1));
+  if (!found.length) return;
+  const { value } = found[0];
+  fail(
+    `Nothing was changed. ${imperial ? "This drawing is in feet or inches, but a number without a unit is always mm" : "Some sizes are in feet or inches, but a number without a unit is mm"}: ${found.slice(0, 6).map((f) => `${f.at} ${f.value}`).join(", ")}${found.length > 6 ? " and more" : ""}. ` +
+      `If inches are meant, that is 25 times too small. Send it again with the unit in every size and position, such as "${value} in". If ${value} mm is really meant, write "${value} mm".`,
   );
 }
 
