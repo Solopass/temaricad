@@ -106,6 +106,8 @@ const shownParts = (def: SymbolDef, ctx?: PrimContext): Entity[] => (def.layered
  * The text children of a symbol instance (nested symbols included), placed in the
  * drawing: anchor through the placement, baseline direction through it too, height
  * scaled by the placement's area scale, and turned upright if the placement mirrors.
+ * The letters of the app's own symbols never stand upside down either; symbols from
+ * elsewhere are left as other programs show them.
  */
 export function symbolTexts(
   inst: Extract<Entity, { kind: "symbol" }>,
@@ -133,9 +135,20 @@ export function symbolTexts(
         align = align === "left" ? "right" : align === "right" ? "left" : align;
       }
     }
+    const height = c.height * Math.sqrt(Math.abs(det));
+    let position = apply(T, c.position);
+    if (det > 0 && c.align === "center" && def.id.startsWith("builtin:")) {
+      const a = normAngle(rotation);
+      if (a > Math.PI / 2 + 1e-9 && a <= (3 * Math.PI) / 2 + 1e-9) {
+        // Half a turn about the middle of the capitals, so that they stay where they were in the symbol.
+        const up = 0.72 * height * (ctx?.layerScale?.(inst.layerId) ?? 1);
+        position = { x: position.x - Math.sin(rotation) * up, y: position.y + Math.cos(rotation) * up };
+        rotation = a - Math.PI;
+      }
+    }
     const color = c.style?.color || inheritedColor;
     const style = color ? { ...c.style, color } : c.style;
-    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position: apply(T, c.position), rotation, align, height: c.height * Math.sqrt(Math.abs(det)), ...(c.wrap ? { wrap: c.wrap * Math.sqrt(Math.abs(det)) } : {}), ...mapCallout(c, (p) => apply(T, p)) });
+    out.push({ ...c, id: `${inst.id}/${c.id}`, layerId: inst.layerId, style, position, rotation, align, height, ...(c.wrap ? { wrap: c.wrap * Math.sqrt(Math.abs(det)) } : {}), ...mapCallout(c, (p) => apply(T, p)) });
   }
   return out;
 }

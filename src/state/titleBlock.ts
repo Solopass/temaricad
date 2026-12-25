@@ -7,7 +7,7 @@ import { triangleAt } from "../kernel/revisionCloud";
 import { textWidth, wrapText } from "../kernel/textMetrics";
 import { STRIP_TEXTS } from "../kernel/titleBlock";
 import { revisionsOnSheet } from "./revisionMarks";
-import { activeScale, layoutPaper, normalizeSheet, paperMm, setOnSheet } from "./sheetModel";
+import { activeScale, layoutPaper, normalizeSheet, paperMm, setOnSheet, withoutScale } from "./sheetModel";
 import { PRINT_SCALES, printScaleLabel, scaleLabel } from "./scales";
 
 export interface TitleMark {
@@ -145,7 +145,7 @@ export function sheetRoom(doc: CadDocument, paper: { w: number; h: number }): { 
  */
 export function titleBlockLocal(doc: CadDocument, layout?: Layout | null, corner = false, at?: PlottedAt): TitleMark {
   const tb = titleBlockOf(doc);
-  const scale = (layout && (tb.scale || layoutScale(doc, layout))) || plottedScale(doc, at);
+  const scale = layout && !tb.scale && withoutScale(doc, layout) ? "" : (layout && (tb.scale || layoutScale(doc, layout))) || plottedScale(doc, at);
   const paper = layout ? layoutPaper(doc, layout) : paperMm(normalizeSheet(doc.sheet));
   if (!corner && stripOn(doc, paper)) return strip(doc, tb, layout, scale, paper);
   const { w, h } = CORNER;
