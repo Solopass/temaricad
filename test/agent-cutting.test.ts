@@ -159,3 +159,17 @@ describe("layers for a machine", () => {
     expect((await run("export", { path: "plate.dxf", format: "dxf" })).note).toMatch(/with 1 text or dimension.*export_cutting/);
   });
 });
+
+describe("room in inside corners", () => {
+  test("is made in the named shapes only, and passes the check without more to say", async () => {
+    await run("add_shapes", { shapes: [rect(0, 0, 300, 200, { name: "side" }), rect(50, 50, 60, 18, { name: "slot" }), rect(50, 120, 60, 18, { name: "window" })] });
+    const r = await run("relieve_corners", { ids: ["slot"], cutter: "1/4 in" });
+    expect(r).toMatchObject({ corners: 4, dogbones: 4 });
+    const c = await run("check_cutting");
+    expect(c).toMatchObject({ ready: true, parts: 1, holes: 2 });
+    expect(c.sizes.join()).toContain("extra room in 4 corners");
+    expect(await run("relieve_corners", { ids: ["slot"], remove: true })).toMatchObject({ square: 4 });
+    await expect(run("relieve_corners", { cutter: 6 })).rejects.toThrow(/ids/);
+    await expect(run("relieve_corners", { ids: ["slot"] })).rejects.toThrow(/cutter/);
+  });
+});

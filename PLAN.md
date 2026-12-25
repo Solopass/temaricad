@@ -17,7 +17,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Wall panels | Layouts with numbers and tables, corners, gridlines and floors, sheets to order, Excel list, details, wall sections, fastening layouts, flat patterns, cutting files, a hole pattern copied to drawn panels of other sizes, dimensions from the edges to the holes, a check of panel holes and numbers, gables, stepped and leaning walls, soffits | Dec 2026 |
 | Drawing sets | Full title block, sheet titles and numbers, sheet index, one PDF, revision clouds and triangles, true scale in the title block | Dec 2026 |
 | Text | Tables, callouts, paragraphs that wrap, words on sheets, find and replace | Dec 2026 |
-| CNC parts | A DXF with only the shapes to cut, a check whether it is ready and what a cutter of a given width would get wrong, a depth for grooves, pockets, engravings and drilled holes, round holes that stay round after Subtract, parts laid out on sheets of material | Dec 2026 |
+| CNC parts | A DXF with only the shapes to cut, a check whether it is ready and what a cutter of a given width would get wrong, a depth for grooves, pockets, engravings and drilled holes, round holes that stay round after Subtract, parts laid out on sheets of material, room for the cutter in inside corners (dogbones and T-bones) | Dec 2026 |
 | Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines, saving the drawing onto a copy of the PDF, reading panels and holes from a PDF sheet | Dec 2026 |
 | Saving | First save and exports without the file window | Dec 2026 |
 
@@ -50,7 +50,7 @@ Wall panels:
 
 CNC parts:
 
-- Extra room for the cutter in inside corners, tool paths. The depth of a layer stands only in its name in the file. Words are left out: they can't be turned into outlines.
+- Tool paths. Room in inside corners (dogbones, T-bones) was checked by calculation, not by cutting. It leaves corners with a curved side alone, and doesn't add play between parts. The depth of a layer stands only in its name in the file. Words are left out: they can't be turned into outlines.
 - Parts on sheets: every part gets the same number of copies, parts turn by quarters only, and the sheets can't be changed by hand. The arrangement is a good one, not proven to be the best. The local agent has no tool for it.
 - Notches cut before December 25 keep their short lines instead of arcs. Whole round holes from then do become circles in the file.
 

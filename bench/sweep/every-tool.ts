@@ -51,6 +51,7 @@ const GOOD: Record<string, Good> = {
   export_panel_list: { on: "composite wall", args: { panels: "north", path: "l.xlsx" } },
   export_panel_cuts: { on: "composite wall", args: { panels: "north", path: "c.zip", hole: 8, side: "back", units: "in" } },
   check_cutting: { on: plate, args: () => ({ ids: [id("plate"), id("hole")], units: "mm", gap: 0.5, cutter: 6 }) },
+  relieve_corners: { on: plate, first: [["add_shapes", { shapes: [{ kind: "rect", from: { x: 60, y: 60 }, to: { x: 90, y: 80 }, name: "slot" }] }]], args: { ids: ["slot"], cutter: "1/8 in", style: "tbone" } },
   export_cutting: { on: plate, args: () => ({ ids: [id("plate"), id("hole")], units: "in", gap: 0.5, path: "cut.dxf" }) },
   add_revision: { on: plate, args: { text: "Changed", no: "5", date: "2026-01-31" } },
   edit_revision: { on: plate, args: { no: "1", text: "Changed words", date: "2026-02-01" } },
