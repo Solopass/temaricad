@@ -44,6 +44,7 @@ const GOOD: Record<string, Good> = {
   edit_panel_sections: { on: "wall with fastening layout and sections", args: { name: "sec", scale: 4, insulation: 75 } },
   draw_panel_fixings: { on: "composite wall", args: { panels: "north", name: "fix", spacing: 600 } },
   edit_panel_fixings: { on: "wall with fastening layout and sections", args: { name: "fix", spacing: 500 } },
+  read_panels: { on: "PDF of panels in the folder", args: { path: "panels.pdf", page: 1, numbers: "M-", only: ["M-1"], printed: 48, hole: "5/16 in", replace: true } },
   copy_holes: { on: "drilled panels", args: { from: ["M-1"], to: ["M-2"], edges: { bottom: 75 }, spacing: 700, fixed: 5, replace: true } },
   check_holes: { on: "drilled panels", args: { panels: ["M-1"], edge: 20, thickness: 10, fixed: 5 } },
   export_panel_list: { on: "composite wall", args: { panels: "north", path: "l.xlsx" } },

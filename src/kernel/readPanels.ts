@@ -568,7 +568,7 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
   const lost = outside.filter((d) => used.has(colorOf(d)));
   const beside = lost.filter((d) => ps.some((p) => d.c.x > p.s.box.minX - 80 / K && d.c.x < p.s.box.maxX + 80 / K && d.c.y > p.s.box.minY - 80 / K && d.c.y < p.s.box.maxY + 80 / K));
   if (beside.length) doubts.push({ type: "hole-outside", panels: [], at: mm(beside[0].c), text: `${beside.length === 1 ? "A dot like the holes lies" : `${beside.length} dots like the holes lie`} beside the panels, not on one. ${beside.length === 1 ? "It was" : "They were"} left out.` });
-  if (lost.length > beside.length) notes.push(`${lost.length - beside.length} dots away from the panels, such as those of a legend, were left out.`);
+  if (lost.length > beside.length) notes.push(`${lost.length - beside.length === 1 ? "1 dot away from the panels, probably of a legend, was" : `${lost.length - beside.length} dots away from the panels, such as those of a legend, were`} left out.`);
   const loose = panels.filter((p) => p.holes.some((h) => !h.written.every(Boolean)));
   const measured = loose.reduce((s, p) => s + p.holes.filter((h) => !h.written.every(Boolean)).length, 0);
   const all = panels.reduce((s, p) => s + p.holes.length, 0);

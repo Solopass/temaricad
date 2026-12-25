@@ -18,7 +18,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Drawing sets | Full title block, sheet titles and numbers, sheet index, one PDF, revision clouds and triangles, true scale in the title block | Dec 2026 |
 | Text | Tables, callouts, paragraphs that wrap, words on sheets, find and replace | Dec 2026 |
 | CNC parts | A DXF with only the shapes to cut, a check whether it is ready and what a cutter of a given width would get wrong, a depth for grooves, pockets, engravings and drilled holes, round holes that stay round after Subtract | Dec 2026 |
-| Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines, saving the drawing onto a copy of the PDF | Dec 2026 |
+| Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines, saving the drawing onto a copy of the PDF, reading panels and holes from a PDF sheet | Dec 2026 |
 | Saving | First save and exports without the file window | Dec 2026 |
 
 ## Not checked yet
@@ -63,6 +63,7 @@ Sheets, text and revisions:
 - Revision clouds don't follow objects that move later, and can't be reshaped.
 - Changing the paper or the scale doesn't check again whether the full title block has room.
 - Turning or cropping the page behind the drawing.
+- Reading panels from a scan, panels that stand at an angle to the page, and several pages of a PDF into one drawing.
 - Moving or changing what is already in a PDF, and drawing on several pages of one PDF at once.
 
 Files:
@@ -71,7 +72,7 @@ Files:
 - From a DXF, not shown: multilines, 3D solids and meshes, arc dimensions, PDF underlays that aren't clipped. They stay in the kept file.
 - Linked drawings (xrefs), and comparing two versions in the program.
 
-Local agent (Agent Bridge). Wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and adjusting an existing underlay are now exposed as Agent Bridge tools. Uploading a brand-new base64 picture or PDF underlay remains CLI/app-only, as does saving onto a copy of the PDF. So does wrapping text.
+Local agent (Agent Bridge). Wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and adjusting an existing underlay are now exposed as Agent Bridge tools. Uploading a brand-new base64 picture or PDF underlay remains CLI/app-only (but `read_panels` puts the page it reads behind the drawing), as does saving onto a copy of the PDF. So does wrapping text.
 A sheet whose middle lies away from the middle of the drawing, at a scale that can't show all of it, counts as meant for a part: it only gets a warning. So does a scale set with `edit_viewports`.
 
 Drafting:

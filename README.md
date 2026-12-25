@@ -61,6 +61,7 @@ bun run tcad schema            # every command with its JSON Schema
 - **Words:** `draw.text --width` and `sheet.text` (on a sheet itself) make paragraphs whose lines break by themselves. `text.find` and `text.replace` work through the whole drawing, tables, symbols, sheets and title block. In the app: the Text tool's Paragraph method, typing on a layout tab, and Ctrl+F.
 - **Trace a picture:** `underlay.set --image sheet.png` puts a PNG or JPEG behind the drawing (or `--image plans.pdf --page 2`, at the scale written on the page or given with `--printed`), `solids.match` turns a 3D view so that its corners lie on those in the picture, and `export.png --underlay` shows both.
 - **Draw on a PDF:** with a PDF page behind the drawing, `underlay.export plan.tcad --out copy.pdf` writes a copy of that PDF with the drawing added to the page as sharp lines, at its place and scale. The original stays as it is (`--pdf` says where it is now, `--changed` accepts another version). In the app: File ▸ Save onto Copy of PDF.
+- **Panels from a PDF sheet:** `panels.read plan.tcad --pdf sheet.pdf --page 2` reads panel outlines, their numbers and their holes from a sheet that a drawing program made, at true size. A scan can't be read. Sizes come from the written dimensions, hole widths from the legend. `doubts` lists everything it wasn't sure of: look at those before anyone cuts or drills. `holes.copy`, `holes.check` and `underlay.export` go on from there. In the app: Arrange ▸ Panels from PDF.
 
 ### Wall panels
 
@@ -110,7 +111,7 @@ There are two ways for an AI to draw:
 | Tools | about 50, for drawing with a small local model | every command |
 | Asks you | before deleting your work or replacing files | never |
 | Files | one folder, `Documents/TemariCAD` | whatever paths it is given |
-| Not there | placing a new picture or PDF behind the drawing, saving onto a copy of that PDF, wrapping text | |
+| Not there | placing a new picture or PDF behind the drawing (except to read its panels), saving onto a copy of that PDF, wrapping text | |
 
 **Test drawings:** `bun run bench` gives that agent program the same six requests every time, checks each drawing (sizes, holes, rooms, sheet) and compares with the last run, so you can see whether a new model, prompt or tool made it better or worse. It draws in memory, not in the open window. Results, with a picture of each drawing, go to `bench/results`. Options are at the top of `bench/run.ts`; the requests and their checks are in `bench/requests.ts`.
 

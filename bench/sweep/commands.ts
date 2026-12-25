@@ -57,6 +57,14 @@ const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcS
 const PAGE_PDF = btoa(buildPdf([{ width: 72, height: 72, ops: ["10 10 20 20 re f"] }]));
 export const DXF_LINE = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n100\n21\n50\n0\nENDSEC\n0\nEOF\n";
 
+/** Two invented panels with their numbers and holes, as a PDF page shows them. */
+const PANEL_PAGE = {
+  width: 800, height: 600, pictured: 0,
+  shapes: [100, 300].map((x) => ({ pts: [{ x, y: 100 }, { x: x + 180, y: 100 }, { x: x + 180, y: 300 }, { x, y: 300 }], closed: true, fill: null, stroke: "#000000" })).concat([1, 2, 3].map((i) => ({ pts: [{ x: 10, y: i * 10 }, { x: 90, y: i * 10 }], closed: false, fill: null, stroke: "#000000" }))),
+  dots: [110, 270, 310, 470].flatMap((x) => [110, 290].map((y) => ({ c: { x, y }, r: 1.2, fill: "#000000", stroke: null }))),
+  texts: [["M-1", 190], ["M-2", 390]].map(([text, x]) => ({ text, c: { x, y: 200 }, w: 20, h: 8, angle: 0 })),
+};
+
 const builders: Record<string, () => Ids> = {
   empty: () => {
     must("doc.set", { units: "mm" });
@@ -234,6 +242,7 @@ export const GOOD: Record<string, Good> = {
   get: ["shapes", { id: "R1" }],
   group: ["shapes", { ids: ["R1", "C1"] }],
   history: ["history", {}],
+  "panels.read": ["empty", { sheet: PANEL_PAGE, scales: [48], printed: 48, numbers: "M-", only: ["M-1"], holes: "8 mm", drawn: true, replace: true, picture: { image: PIXEL, paper: 280 } }],
   "holes.check": ["drilled panels", { panels: ["M-1"], edge: 20, thickness: 10, fixed: 5 }],
   "holes.copy": ["drilled panels", { from: ["M-1"], to: ["M-2"], edges: { bottom: 75 }, spacing: 700, fixed: 5, replace: true }],
   "import.dxf": ["shapes", { text: DXF_LINE, merge: true }],
