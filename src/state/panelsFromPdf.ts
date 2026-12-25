@@ -48,7 +48,7 @@ export function panelsFromPdf(doc: CadDocument, ctx: PrimContext, page: SheetPag
   if (wrong && !behind && o.scale === undefined) throw new SheetProblem(`${wrong.text} Set the right scale of the PDF behind the drawing first, or give the scale if this one is right.`);
   const placed: Underlay | undefined = behind ? { ...behind, at: old?.at ?? { x: 0, y: 0 }, size: behind.paper * reading.scale, fade: old?.fade ?? 0.5 } : old;
   if (!placed) throw new SheetProblem("There is no PDF behind the drawing.");
-  const under: Underlay = { ...placed, ...wordsOn(page, (POINT_MM * reading.scale) / placed.size), ...dotsOf(reading) };
+  const under: Underlay = { ...placed, ...wordsOn(page, (POINT_MM * reading.scale) / placed.size), ...dotsOf(reading, page) };
   if (Math.abs(printedAt(under)! / reading.scale - 1) > 1e-6) throw new SheetProblem(`The PDF lies behind the drawing at 1:${+printedAt(under)!.toFixed(2)}, not at 1:${+reading.scale.toFixed(2)}. Change its scale first, so that the panels land on it.`);
   // The picture is a whole number of pixels high and starts at the top of the page.
   const box = underlayBox(under);
@@ -134,10 +134,12 @@ function wordsOn(page: SheetPage, k: number): Pick<Underlay, "words"> {
   );
   return words ? { words } : {};
 }
-/** As wide as most of the dots are, mm of paper. */
-function dotsOf(r: PanelReading): Pick<Underlay, "dots"> {
+/** As wide as most of the dots look, with the line around them, mm of paper. */
+function dotsOf(r: PanelReading, page: SheetPage): Pick<Underlay, "dots"> {
   const most = [...r.kinds].sort((a, b) => b.count - a.count)[0];
-  const wide = most ? Math.round((most.drawn / r.scale) * 100) / 100 : 0;
+  const drawn = most ? most.drawn / r.scale / POINT_MM : 0;
+  const like = page.dots.filter((d) => Math.abs((2 * d.r) / drawn - 1) < 0.25).map((d) => 2 * d.r + (Number.isFinite(d.edge) ? d.edge! : 0)).sort((a, b) => a - b);
+  const wide = Math.round((like[like.length >> 1] ?? 0) * POINT_MM * 100) / 100;
   return wide > 0 && wide < 10 ? { dots: wide } : {};
 }
 
