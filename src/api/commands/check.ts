@@ -119,6 +119,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
 
   // A dimension of an outside face whose line runs through the building. Its measured points lie on that face; one that
   // measures a room starts at the inner faces and may stand inside.
+  // So does one across several rooms that measures nearly the whole building.
   const plan = walls.length >= 4 ? walls.map((x) => x.box).reduce(unionBox) : null;
   if (plan) {
     const on = (a: number, b: number) => Math.abs(a - b) <= 1;
@@ -130,7 +131,24 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
       const [lo, hi] = flat ? [plan.minY, plan.maxY] : [plan.minX, plan.maxX];
       const [a, b, line] = flat ? [p.y, q.y, e.linePoint.y] : [p.x, q.x, e.linePoint.x];
       const low = on(a, lo) && on(b, lo);
-      if ((!low && !(on(a, hi) && on(b, hi))) || line <= lo + 1 || line >= hi - 1) continue;
+      const [end0, end1] = flat ? [plan.minX, plan.maxX] : [plan.minY, plan.maxY];
+      const [from, to] = flat ? [Math.min(p.x, q.x), Math.max(p.x, q.x)] : [Math.min(p.y, q.y), Math.max(p.y, q.y)];
+      if (line <= lo + 1 || line >= hi - 1) {
+        // Outside, but from inner face to inner face: it reads as the size of the building and is short by the walls.
+        const thick = Math.max(...walls.map(({ e: w }) => (w.kind === "wall" ? w.thickness : 0)));
+        const short = [from - end0, end1 - to];
+        if (short.every((s) => s >= -1 && s <= thick + 1) && short[0] + short[1] > 2) out.push({ type: "dimension-inside", ids: [e.id], message: `Dimension ${e.id} stands outside the building like its whole size, but reads ${r(to - from)} mm; from outside face to outside face it is ${r(end1 - end0)} mm. Delete it and use dimension_plan, which measures the outside faces.` });
+        continue;
+      }
+      if (!low && !(on(a, hi) && on(b, hi))) {
+        const crossed = walls.filter(({ e: w }) => {
+          if (w.kind !== "wall") return false;
+          const [u, v, s, t] = flat ? [w.a.x, w.b.x, w.a.y, w.b.y] : [w.a.y, w.b.y, w.a.x, w.b.x];
+          return on(u, v) && u - w.thickness > from && u + w.thickness < to && Math.min(s, t) < line && Math.max(s, t) > line;
+        });
+        if (crossed.length && to - from > (end1 - end0) * 0.6) out.push({ type: "dimension-inside", ids: [e.id], message: `Dimension ${e.id} runs through ${crossed.length + 1} rooms and across the wall${crossed.length > 1 ? "s" : ""} between them. The size of the building is measured outside, from outside face to outside face. Delete it and use dimension_plan, which places all outside dimensions clear of the building.` });
+        continue;
+      }
       const side = flat ? (low ? "below" : "above") : low ? "to the left of" : "to the right of";
       out.push({ type: "dimension-inside", ids: [e.id], message: `The line of dimension ${e.id} runs through the building, but it measures an outside face. Put it ${side} the building, with its line at ${flat ? "y" : "x"} ${low ? `less than ${r(lo)}` : `more than ${r(hi)}`} mm.` });
     }

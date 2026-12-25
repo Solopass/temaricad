@@ -212,7 +212,10 @@ describe("ways through a plan", () => {
     const r = await run("insert_symbols", { symbols: [door(2000, 0, wallAt(w.living.bottom))] });
     expect(said(r)).toMatch(/"Bedroom" and "Bath" can't be reached from the other rooms/);
     expect(roomProblems(doc()).map((p) => p.problem)).toEqual(["cut_off"]);
-    expect((await run("insert_symbols", call(r, /Bedroom/))).warnings).toBeUndefined();
+    // The bathroom then still has no way in but the bedroom.
+    const next = await run("insert_symbols", call(r, /Bedroom/));
+    expect(said(next)).toMatch(/"Bath" can only be reached through "Bedroom".*For a door from "Bath" to "Living"/);
+    expect((await run("insert_symbols", call(next, /Bath/))).warnings).toBeUndefined();
   });
 
   test("two flats, each with a front door, are not cut off", async () => {
@@ -287,5 +290,110 @@ describe("doors that hit a wall", () => {
     expect(walls().find((w) => w.id === long)!.openings).toMatchObject([{ at: 1500, width: 914.4 * 0.8 }]);
     await run("insert_symbols", { symbols: [{ symbol: "window", position: { x: 1500, y: 3000 }, wallId: long, replace: { x: 1500, y: 3000 } }] });
     expect(walls().find((w) => w.id === long)!.openings).toMatchObject([{ symbolId: "builtin:window" }]);
+  });
+});
+
+describe("plans the local model drew wrong on 2026-12-25", () => {
+  const add = async (rooms: object[], thickness = 200) => (await run("add_rooms", { rooms, thickness })).rooms.map((r: any) => Object.fromEntries(Object.entries(r.walls).map(([k, v]) => [k, [v].flat()[0]]))) as Record<string, string>[];
+  const kinds = () => roomProblems(doc()).map((p) => p.problem);
+  // Living and Kitchen below, Bedroom and Bath above them.
+  const flat = () => add([room("Living", 0, 0, 5000, 4000), room("Kitchen", 5100, 0, 3000, 4000), room("Bedroom", 0, 4100, 5000, 3000), room("Bath", 5100, 4100, 3000, 3000)]);
+
+  test("a bathroom behind the bedroom, unless it is one of two or an en-suite", async () => {
+    const [l, k, b] = await flat();
+    const r = await run("insert_symbols", { symbols: [door(1000, 0, l.bottom), door(5050, 1000, l.right), door(2500, 4050, l.top), door(5050, 5500, b.right)] });
+    expect(said(r)).toMatch(/"Bath" can only be reached through "Bedroom"/);
+    expect(roomProblems(doc())).toMatchObject([{ problem: "through_bedroom", names: ["Bath"], through: ["Bedroom"], doorSpot: { to: "Kitchen" } }]);
+    const bath = doc().entities.find((e) => e.kind === "text" && e.room?.name === "Bath")!;
+    await run("tag_rooms", { rooms: [{ id: bath.id, name: "En-suite" }] });
+    expect(kinds()).toEqual([]);
+    await run("tag_rooms", { rooms: [{ id: bath.id, name: "Bath" }] });
+    expect((await run("insert_symbols", call(r, /Bath/))).warnings).toBeUndefined();
+    expect(k.top).toBe(l.top);
+  });
+
+  test("a bathroom reached only from outdoors, but a flat of its own next door is fine", async () => {
+    const [l, , , bath] = await flat();
+    const doors = [door(1000, 0, l.bottom), door(5050, 1000, l.right), door(2500, 4050, l.top)];
+    const r = await run("insert_symbols", { symbols: [...doors, door(8100, 5500, bath.right)] });
+    expect(said(r)).toMatch(/"Bath" can only be reached from outdoors.*For a door from "Bath" to "Kitchen"/);
+    await run("insert_symbols", call(r, /outdoors/));
+    expect(kinds()).toEqual([]);
+
+    useDocumentStore.getState().load(newDocument());
+    await run("new_drawing", { type: "building", units: "mm" });
+    const two = await add([room("Living 1", 0, 0, 4000, 4000), room("Bath 1", 4100, 0, 2000, 4000), room("Living 2", 6300, 0, 4000, 4000), room("Bath 2", 10400, 0, 2000, 4000)]);
+    await run("insert_symbols", { symbols: [door(1000, 0, two[0].bottom), door(4050, 2000, two[0].right), door(7500, 0, two[2].bottom), door(10350, 2000, two[2].right)] });
+    expect(kinds()).toEqual([]);
+  });
+
+  test("no front door, with a place for one in the living room", async () => {
+    const [l] = await flat();
+    const r = await run("insert_symbols", { symbols: [door(5050, 1000, l.right), door(2500, 4050, l.top), door(6600, 4050, l.top)] });
+    expect(said(r)).toMatch(/No door leads outside.*For a front door into "Living"/);
+    expect((await run("insert_symbols", call(r, /front door/))).warnings).toBeUndefined();
+  });
+
+  test("windows between rooms, and a bedroom without one", async () => {
+    const [l, , b] = await flat();
+    await run("insert_symbols", { symbols: [door(1000, 0, l.bottom), door(5050, 1000, l.right), door(2500, 4050, l.top), door(6600, 4050, l.top)] });
+    const r = await run("insert_symbols", { symbols: [{ symbol: "window", position: { x: 1000, y: 4050 }, wallId: l.top }] });
+    expect(kinds()).toEqual(["window_inside", "no_window"]);
+    expect(said(r)).toMatch(/in an inside wall, between "Bedroom" and "Living"/);
+    const fix = call(r, /has no window/);
+    expect(fix.symbols[0].wallId).toBe(b.top);
+    await run("undo", {});
+    expect((await run("insert_symbols", fix)).warnings).toBeUndefined();
+  });
+
+  test("outside walls a little out of line, seen before any door is in", async () => {
+    const r = await run("add_rooms", { rooms: [room("Hall", 0, 0, 12000, 1500), room("Office", 0, 1600, 6000, 4000), room("Meeting", 6100, 1600, 6100, 4000)], thickness: 200 });
+    expect(said(r)).toMatch(/outside walls of "Hall" and "Meeting" are 200 mm out of line.*Make "Hall" 200 mm larger in x, up to x = 12200/);
+    await run("undo", {});
+    const left = await run("add_rooms", { rooms: [room("Hall", 200, 0, 12000, 1500), room("Office", 0, 1600, 6000, 4000), room("Meeting", 6100, 1600, 6100, 4000)], thickness: 200 });
+    expect(said(left)).toMatch(/Make "Hall" 200 mm larger in x, up to x = 0/);
+  });
+
+  test("doors that open into each other: one is turned, or the warning says how", async () => {
+    const [hall, office] = await add([room("Hall", 0, 0, 6000, 1200), room("Office", 0, 1300, 6000, 3000)]);
+    const r = await run("insert_symbols", { symbols: [door(3000, 0, hall.bottom), door(3000, 1200, office.bottom)] });
+    expect(r.warnings).toBeUndefined();
+    expect(r.placed[1].note).toMatch(/other side of the wall/);
+    // The same two doors as an older drawing has them.
+    const w = walls().find((x) => x.id === office.bottom)!;
+    const s = useDocumentStore.getState();
+    s.load({ ...doc(), entities: doc().entities.map((e) => (e.id === w.id ? { ...w, openings: w.openings!.map((o) => ({ ...o, swingFlip: !o.swingFlip })) } : e)) });
+    expect(doorProblems(doc())).toMatchObject([{ problem: "door_hits_door" }]);
+    expect((await run("insert_symbols", call(await run("view_drawing", {}), /get in each other's way/))).warnings).toBeUndefined();
+    expect(doorProblems(doc())).toEqual([]);
+  });
+
+  test("a wall on top of another one is refused, one that goes on from it is not", async () => {
+    await run("add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 5000, y: 0 }, thickness: 200 }] });
+    await expect(run("add_walls", { walls: [{ a: { x: 4000, y: 100 }, b: { x: 1000, y: 100 }, thickness: 100 }] })).rejects.toThrow(/walls\[0\] would lie on wall .*share one wall/);
+    await run("add_walls", { walls: [{ a: { x: 5000, y: 0 }, b: { x: 9000, y: 0 }, thickness: 200 }, { a: { x: 0, y: 1000 }, b: { x: 5000, y: 1000 }, thickness: 200 }] });
+    expect(walls()).toHaveLength(3);
+  });
+
+  test("dimensions of the whole plan from the inner faces", async () => {
+    await flat();
+    const r = await run("add_dimensions", { dimensions: [
+      { type: "horizontal", p1: { x: 0, y: 7100 }, p2: { x: 8100, y: 7100 }, offset: 1000 },
+      { type: "vertical", p1: { x: 0, y: 0 }, p2: { x: 0, y: 7100 }, offset: 600 },
+      { type: "horizontal", p1: { x: 0, y: 1000 }, p2: { x: 5000, y: 1000 }, offset: 300 }] });
+    expect(r.warnings).toHaveLength(2);
+    expect(said(r)).toMatch(/reads 8100 mm; from outside face to outside face it is 8500 mm/);
+    expect(said(r)).toMatch(/runs through 2 rooms/);
+  });
+
+  test("room names typed as text, a width given as scale, feet for a building, rooms in a list", async () => {
+    const [l] = await add([room("Living", 0, 0, 5000, 4000)]);
+    expect(said(await run("add_shapes", { shapes: [{ kind: "text", position: { x: 2000, y: 1000 }, text: "20.0 m²", size: 200 }] }))).toMatch(/plain text inside a room.*tag_rooms/);
+    expect((await run("add_shapes", { shapes: [{ kind: "text", position: { x: 2000, y: -3000 }, text: "Living room", size: 200 }, { kind: "text", position: { x: 2000, y: 2000 }, text: "Oak floor", size: 200 }] })).warnings).toBeUndefined();
+    await run("insert_symbols", { symbols: [door(2000, 0, l.bottom, { scale: 900 })] });
+    expect(walls().find((w) => w.id === l.bottom)!.openings).toMatchObject([{ width: 900 }]);
+    expect((await run("list_entities", { kind: "room" })).entities).toMatchObject([{ room: "Living" }]);
+    expect(await run("new_drawing", { type: "building", units: "feet" })).toMatchObject({ units: "architectural", note: expect.stringContaining("feet and inches") });
+    expect(await run("new_drawing", { type: "part", units: "inches" })).toMatchObject({ units: "inches" });
   });
 });

@@ -342,12 +342,26 @@ export function roomWarnings(doors = true): string[] {
     const names = p.names.map((n) => `"${n}"`).join(" and ");
     if (p.problem === "shared_space")
       return [`${names} are in one space: there is no wall between them. Add the missing wall with add_walls. If it is meant to be one open space, keep one label: rename ${p.ids[0]} with tag_rooms, e.g. "${p.names.join(" / ")}", and delete ${p.ids.slice(1).join(", ")}.`];
+    if (p.problem === "small_step") {
+      const { by, axis, at, out } = p.step!;
+      const short = p.names[1 - out];
+      return [`The outside walls of ${names} are ${round(by)} mm out of line: the inner faces are at ${axis} = ${round(at[0])} and ${round(at[1])}, so the outside of the building has a small step. If the user didn't ask for that step, the sizes don't add up: the walls between rooms take space too. Make "${short}" ${round(by)} mm larger in ${axis}, up to ${axis} = ${round(at[out])}: undo, and call add_rooms again with all rooms and the new size.`];
+    }
     if (!doors) return [];
+    if (p.problem === "window_inside" || p.problem === "no_window") {
+      const w = p.windowSpot;
+      const put = (more = "") => `insert_symbols {"symbols": [{"symbol": "window", "position": ${JSON.stringify(rp(w!.position))}, "wallId": "${w!.wall}"${more}}]}.`;
+      if (p.problem === "no_window") return [`${names} has no window to the outside, which a bedroom needs for light and as a way out in a fire. ${w ? `This place is free: ${put()}` : "None of its walls is an outside wall with room for one, so the rooms have to be placed differently."}`];
+      return [`The window at ${JSON.stringify(rp(p.window!.position))} in wall ${p.window!.wall} is in an inside wall, between ${names}${p.names.length < 2 ? " and the room next to it" : ""}. Windows belong in outside walls, unless the user asked for one between two rooms. ${w ? `An outside wall of "${w.room}": ${put()} Take the inside one away with undo, or put a door in its place with replace.` : ""}`.trim()];
+    }
     const s = p.doorSpot;
     const add = s && `insert_symbols {"symbols": [{"symbol": "door-single", "position": ${JSON.stringify(rp(s.position))}, "wallId": "${s.wall}"}]}.`;
     const way = s ? `For a door from "${s.from ?? p.names[0]}" to "${s.to}": ${add}` : "No living room or hall lies next to it where a door fits, so the rooms have to be placed differently: put it against the living room or a hall.";
     if (p.problem === "cut_off") return placing ? [] : [`${names} can't be reached from the other rooms: no door leads there. ${way}`];
     if (p.problem === "through_bathroom") return [`${names} can only be reached through ${p.through!.map((n) => `"${n}"`).join(" and ")}. Nobody should have to walk through a bathroom to get to another room. ${way}`];
+    if (p.problem === "only_outdoors") return [`${names} can only be reached from outdoors: there is a door to outside, but none to the other rooms. ${way}`];
+    if (p.problem === "through_bedroom") return [`${names} can only be reached through ${p.through!.map((n) => `"${n}"`).join(" and ") || "a bedroom"}. Nobody should have to walk through a bedroom to get there, unless the user asked for it that way. ${way}`];
+    if (p.problem === "no_front_door") return [`No door leads outside, so nobody can get in, unless this is an upper floor. ${s ? `For a front door into "${p.names[0]}": ${add}` : "Put a front door in an outside wall of the hall or the living room."}`];
     const how = s
       ? `For a door to "${s.to}": ${add}`
       : "Put one in a wall of the room with insert_symbols, with the wallId of that wall.";
@@ -355,15 +369,16 @@ export function roomWarnings(doors = true): string[] {
   });
 }
 
-/** Doors that run into a wall, with the call that puts them right. */
+/** Doors that run into a wall or into each other, with the call that puts them right. */
 export function doorWarnings(): string[] {
-  const { doc } = store();
-  return doorProblems(doc).map((p) => {
+  const { doc, index } = store();
+  return doorProblems(doc, index.ctx).map((p) => {
     const symbolId = doc.entities.flatMap((e) => (e.kind === "wall" && e.id === p.wall ? (e.openings ?? []) : [])).find((o) => o.id === p.opening)?.symbolId ?? "";
     const at = JSON.stringify(rp(p.position));
     const how = p.fix
       ? `This place is free: insert_symbols {"symbols": [{"symbol": ${JSON.stringify(symbolId.replace(/^builtin:/, ""))}, "position": ${JSON.stringify(rp(p.fix.position))}, "wallId": "${p.wall}", "replace": ${at}}]}.`
       : "There is no free place for it in this wall. Put a door in another wall of the room, or make the room larger.";
+    if (p.problem === "door_hits_door") return `The door at ${at} in wall ${p.wall} and the door at ${JSON.stringify(rp(p.other!))} in wall ${p.hits[0]} get in each other's way when they open. ${how}`;
     return `The door at ${at} in wall ${p.wall} can't open: it runs into wall ${p.hits.join(" and ")}. ${how}`;
   });
 }

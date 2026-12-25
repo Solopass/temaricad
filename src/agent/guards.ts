@@ -1,11 +1,11 @@
 // Steps that a local model takes without seeing what they do to the drawing: a layout on top of another one, a room
 // built inside a room, a sheet that cuts a drawing in half, a few lines deleted out of a panel layout.
-import type { BBox, CadDocument, Entity, Id, PaperViewport, WallEntity } from "../kernel/types";
+import type { BBox, CadDocument, Entity, Id, PaperViewport, TextEntity, WallEntity } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
 import { bandOffsets } from "../kernel/prims";
 import { pointInRings } from "../kernel/regionOps";
 import { viewOf } from "../state/solidViews";
-import { roomProblems } from "../state/roomCheck";
+import { isRoomName, roomProblems } from "../state/roomCheck";
 import { isRoomTag, roomRings } from "../state/roomTags";
 import { bboxOf, fail, round, store } from "./common";
 import { setOf, setsAmong } from "./madeSets";
@@ -35,6 +35,16 @@ export function drawnOnPanels(added: Entity[]): string[] {
     return `These shapes lie on the panel layout ${q(name)}, but its panels and its list don't follow them. For a door or window there, undo this and give all openings, the old ones too: edit_panels {"name": ${q(name)}, "openings": [...]}. With only the name it returns the openings it has.`;
   });
 }
+
+/** Names or areas of rooms written as plain text, which don't follow the walls and aren't checked. */
+export function roomsAsText(added: Entity[]): string[] {
+  const { doc, index } = store();
+  if (doc.entities.filter((e) => e.kind === "wall" && !e.bufferOf).length < 4) return [];
+  const words = added.filter((e): e is TextEntity => e.kind === "text" && !e.room && (AREA.test(e.text) || isRoomName(e.text)) && !!roomRings(e.position, doc, index.ctx));
+  if (!words.length) return [];
+  return [`${words.slice(0, 6).map((e) => q(e.text.replace(/\s+/g, " "))).join(", ")} ${words.length > 1 ? "are" : "is"} plain text inside a room. Names and areas of rooms come from tag_rooms (add_rooms writes them by itself): the program then works out the area and checks the doors. Delete ${words.slice(0, 20).map((e) => e.id).join(", ")} and use tag_rooms.`];
+}
+const AREA = /\d\s*(m²|m2|sq\.?\s?(ft|m)\b|sf\b|ft²|square (feet|met))/i;
 
 /** Refuse to take single shapes out of something that one tool draws as a whole. */
 export function refusePartial(doc: CadDocument, ents: Entity[]) {

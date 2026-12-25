@@ -224,7 +224,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        kind: { type: "string", enum: ENTITY_KINDS, description: "Only this kind. Doors and windows are listed with the wall they are in." },
+        kind: { type: "string", enum: [...ENTITY_KINDS, "room", "door", "window"], description: "Only this kind. room lists the room labels; door and window list the walls that have one, with their openings." },
         layer: { type: "string", description: "Only this layer (name or id)." },
         bbox: {
           type: "object",
@@ -917,7 +917,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "insert_symbols",
     description:
       "Place one or more symbols in a single call: door-single, door-double, window, north, section, or a library symbol id. " +
-      `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing). Without wallId it is only drawn on top. To move a door or window or turn it round, give replace with the old position: the new one takes its place. A door that would hit a wall is hinged on the other side or moved a little (movedTo). Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
+      `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing: put it on the side of the room it opens into, not of the hall). Without wallId it is only drawn on top. To move a door or window or turn it round, give replace with the old position: the new one takes its place. A door that would hit a wall or another door is hinged on the other side or moved a little (movedTo). scale is a factor: 0.9 makes a 3 ft door 90%. Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
     inputSchema: obj(
       { symbols: { type: "array", minItems: 1, maxItems: 100, items: obj({ symbol: { type: "string" }, position: point, wallId: { type: "string" }, replace: point, rotationDeg: num, scale: positive }, ["symbol", "position"]) } },
       ["symbols"],
@@ -961,7 +961,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "new_drawing",
     description:
       "Start a new, empty drawing. type sets the scale: part = full size (1:1), building = 1:48 for feet and inches, 1:100 for metric. " +
-      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches such as 12'-6\", the usual choice for buildings in feet; feet and inches alone show decimals). If the current drawing has unsaved changes the user may be asked first.",
+      "units: the display units, the same ones the user wrote (e.g. mm if they said mm; architectural = feet and inches such as 12'-6\", the usual choice for buildings in feet; feet and inches alone are for parts). If the current drawing has unsaved changes the user may be asked first.",
     inputSchema: obj({ type: { type: "string", enum: ["part", "building"] }, units: { type: "string", enum: UNIT_NAMES } }, ["type", "units"]),
   },
   {
