@@ -8,7 +8,7 @@ import { textWidth, wrapText } from "../kernel/textMetrics";
 import { STRIP_TEXTS } from "../kernel/titleBlock";
 import { revisionsOnSheet } from "./revisionMarks";
 import { activeScale, layoutPaper, normalizeSheet, paperMm, setOnSheet } from "./sheetModel";
-import { PRINT_SCALES, scaleLabel } from "./scales";
+import { PRINT_SCALES, printScaleLabel, scaleLabel } from "./scales";
 
 export interface TitleMark {
   /** Paper millimetres, origin at the block's lower left. */
@@ -46,6 +46,8 @@ export const scaleWords = (doc: CadDocument, k: number) => {
   // Inches on paper for a foot, where that is a size on a scale ruler.
   const inch = 12 / k;
   if (isImperial(doc.units) && Math.abs(inch * 32 - Math.round(inch * 32)) < 1e-6) return `${sizeText(inch * 25.4, doc.units)} = 1'-0"`;
+  // Site plans go by the engineer's ruler: 10 to 100 feet to the inch.
+  if (isImperial(doc.units) && k >= 120) return printScaleLabel(k);
   return `1:${+k.toFixed(4)}`;
 };
 

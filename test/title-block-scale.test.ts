@@ -25,6 +25,12 @@ describe("title block scale", () => {
     expect(svg({ layout: "A" })).toContain(">1:50<");
   });
 
+  test("a site plan says how many feet an inch is", () => {
+    run("layout.add", { name: "Site", scale: 120 });
+    run("layout.add", { name: "Between", scale: 125 });
+    expect([shown(1), shown(2)]).toEqual([`1" = 10'`, "1:125"]);
+  });
+
   test("the largest viewport decides, whatever order they are in", () => {
     run("viewport.add", { layout: "A", x: 10, y: 40, w: 50, h: 40, center: [0, 0], scale: 5 });
     const [l] = store().doc.layouts!;

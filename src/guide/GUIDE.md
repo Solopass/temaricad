@@ -247,7 +247,7 @@ CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fi
 A layout is a sheet of paper with one or more windows (viewports) on the drawing, each at its own scale.
 - The **+** beside the tabs, or `Layout ▸ New Layout`, makes one. Double-click a tab to rename it.
 - **Add view** adds a window. Drag its border to move it and a corner to resize it. **Scales** sets the scale of each window and locks it.
-- **Layer overrides per viewport**: On a layout tab, select a viewport frame and open the Layers palette. The "Layers in the selected viewport" list freezes or recolours a layer in that window only. The sheet, PDF/SVG plots and CLI renders respect it; model space is unchanged. CLI/MCP: `viewport.layer`. (In DXF export, other programs hide the layers you froze but show recoloured ones in their own colour. TemariCad reads both back.)
+- **Layer overrides per viewport**: On a layout tab, select a viewport frame and open the Layers palette. The "Layers in the selected viewport" list freezes or recolours a layer in that window only. The sheet, PDF/SVG plots and CLI renders respect it; model space is unchanged. CLI/MCP: `viewport.layer`, or `only` with the layers a sheet shows in `layout.add`, `viewport.add` and `viewport.set`, so that one floor plan serves as floor plan, electrical plan and plumbing plan. (In DXF export, other programs hide the layers you froze but show recoloured ones in their own colour. TemariCad reads both back.)
 - Words can be typed on the sheet itself: see **Words on a sheet** under Dimensions, Text & Measure.
 
 ### Drawing Sets
