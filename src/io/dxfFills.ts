@@ -1,7 +1,7 @@
 // Fills as other CAD programs know them. A DXF hatch is one colour: solid, a fade between two colours, or
 // families of parallel lines. Hatch patterns are exactly that. Materials are not, so each becomes a few
 // hatches on top of each other that look like it: a solid ground, bands of light and shade, and thin lines or dots.
-import { type HatchPattern, type LineFamily, patternById } from "../kernel/hatch";
+import { type HatchPattern, type LineFamily, hatchScale, patternById } from "../kernel/hatch";
 import { type Material, paintOf, tint } from "../kernel/materials";
 import { type Transform2D, apply, applyDir, invert } from "../kernel/transform";
 import type { StyleRef } from "../kernel/types";
@@ -136,7 +136,7 @@ function bandFills(m: Material, color: string, map: Transform2D, rings: Vec2[][]
 export function dxfFills(style: StyleRef | undefined, rings: Vec2[][], k: number, ink: string): DxfFill[] {
   const p = patternById(style?.fill);
   if (!p || !rings.length) return [];
-  const scale = k * (style?.fillScale && style.fillScale > 0 ? style.fillScale : 1);
+  const scale = hatchScale(p, k, style?.fillScale);
   if (p.families) return [patternFill(p, rings, scale, scale)];
   if (!p.painted) return [{ t: "solid", rings, color: p.id === "solid" ? style?.fillColor : p.solid }];
   const painted = paintOf(style, rings, ink);

@@ -11,7 +11,7 @@ import { type TextLook, lookOf } from "../kernel/fonts";
 import { pictureBox, pictureRings } from "../kernel/picture";
 import { endingKind, endingOutline, endingSize, pathEnds } from "../kernel/endings";
 import { dimStyleOf, dimGeometry } from "../kernel/dimensions";
-import { entityHatch, outlineOf, patternById, symbolFill } from "../kernel/hatch";
+import { entityHatch, hatchScale, outlineOf, patternById, symbolFill } from "../kernel/hatch";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { LINE_HEIGHT, type TextAlign, shownText, textLines } from "../kernel/textMetrics";
 import type { BBox } from "../kernel/types";
@@ -153,7 +153,7 @@ function verticalCenter(t: { pos: Vec2; angle: number; height: number; str: stri
 function fillMarks(e: Entity, ctx: PrimContext, k: number, ink: string, out: Mark[]) {
   const pat = patternById(e.style?.fill);
   if (!pat) return;
-  const scale = k * (e.style?.fillScale ?? 1);
+  const scale = hatchScale(pat, k, e.style?.fillScale);
   if (pat.solid) {
     const rings = outlineOf(e, ctx);
     if (!rings) return;

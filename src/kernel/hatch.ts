@@ -3,7 +3,8 @@
 // through `origin`, rows `spacing` apart, each row shifted `shift` along the
 // line, optionally dashed (positive = dash, negative = gap, 0 = dot).
 // Sizes are paper millimetres; they are multiplied by the layer scale and the
-// entity's fill scale. Lines are clipped to closed outlines (even-odd rule).
+// entity's fill scale. Building surfaces (`real`) have true sizes instead, so that siding
+// has as many courses at any layer scale. Lines are clipped to closed outlines (even-odd rule).
 import type { Entity } from "./types";
 import { type PrimContext, type SymbolPart, bandPrims, flattenWalk, holeRings, isFullEllipse, primBBox, primsOf } from "./prims";
 import { apply } from "./transform";
@@ -24,6 +25,8 @@ export interface HatchPattern {
   /** Solid fill colour (instead of lines). */
   solid?: string;
   families?: LineFamily[];
+  /** The sizes are real millimetres: the layer's scale leaves them alone. */
+  real?: boolean;
   /** Drawn by materials.ts: a real-looking material or a colour fade. `solid` is its plain colour. */
   painted?: boolean;
 }
@@ -65,11 +68,20 @@ export const PATTERNS: HatchPattern[] = [
     ],
   },
   { id: "sand", label: "Sand", families: [fam(37.5, 0, 0, 1.5, 2.2, [0, -2.5]), fam(7.5, 0, 0, 2.1, 2.9, [0, -3.1])] },
+  { id: "lap-siding", label: 'Lap Siding (6")', real: true, families: [inch(0, 0, 0, 0, 6)] },
+  { id: "board-batten", label: 'Board and Batten (12")', real: true, families: [inch(90, 0, 0, 0, 12), inch(90, 2, 0, 0, 12)] },
+  { id: "brick-veneer", label: "Brick Veneer (real size)", real: true, families: [inch(0, 0, 0, 0, 8 / 3), inch(90, 0, 0, 8 / 3, 4, [8 / 3, -8 / 3])] },
+  { id: "shingles", label: "Roof Shingles", real: true, families: [inch(0, 0, 0, 0, 5), inch(90, 0, 0, 5, 6, [5, -5])] },
+  { id: "standing-seam", label: 'Standing Seam Metal (16")', real: true, families: [inch(90, 0, 0, 0, 16)] },
+  { id: "tile", label: 'Tile (12")', real: true, families: [inch(0, 0, 0, 0, 12), inch(90, 0, 0, 0, 12)] },
   { id: FADE, label: "Colour Fade", solid: "#c0c0c0", painted: true },
   ...MATERIALS.map((m) => ({ id: m.id, label: m.label, solid: m.color, painted: true })),
 ];
 
 export const patternById = (id: string | undefined) => PATTERNS.find((p) => p.id === id);
+
+/** How much larger than written a pattern is drawn. */
+export const hatchScale = (p: HatchPattern, layerScale: number, fillScale?: number) => (p.real ? 1 : layerScale) * (fillScale && fillScale > 0 ? fillScale : 1);
 
 export interface HatchResult {
   segs: [Vec2, Vec2][];

@@ -94,7 +94,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
   - **Break**: Click a wall, then the one that crosses it, to open the first where they cross.
 
 ### Symbols & Openings (`Y`)
-- **Built-in Starter Library**: Open `Window ▸ Symbols` (`Alt+4`) for doors (single, double, sliding, pocket, bifold and overhead garage doors), a window, bathroom and kitchen fixtures, a bed, electrical symbols, a north arrow and a section mark.
+- **Built-in Starter Library**: Open `Window ▸ Symbols` (`Alt+4`) for doors (single, double, sliding, pocket, bifold and overhead garage doors), a window, bathroom, kitchen and laundry fixtures, a bed, electrical symbols (outlets, switches, lights, fans, alarms, the panel), a north arrow and a section mark.
 - **Dropping Doors/Windows on Walls**: Placing a door or window symbol onto a wall automatically inserts a wall opening sized to the symbol. Click side sets the swing; nearer end sets the hinge. A pocket door slides into the wall on its hinge side.
 - **Wall Styles**: Select walls and choose `Arrange ▸ Wall Style: …` (stud wall, insulated exterior, double cavity masonry, brick and block cavity). The wall's thickness becomes the sum of its layers, and layer boundaries and hatches draw on screen, in plots and in DXF export. CLI/MCP: `wall.styles`, `wall.style` (built-in or custom layers).
 - **Opening Grips**: Select a wall with openings to drag the **centre** (slide along wall), **jamb** (resize width), or **swing** grip. Press `Alt+Shift+S` to flip the door swing.
@@ -226,6 +226,7 @@ CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fi
 
 ### Hatches & Boundary Hatch (`Z`)
 - **Patterns**: Solid, Light Gray, Gray, Diagonal (ANSI 31), Crosshatch, Steel, Brick, Concrete, Insulation, Wood Grain, Earth, and Sand.
+- **Building surfaces**, for outside views and walls of a bathroom: Lap Siding, Board and Batten, Brick Veneer, Roof Shingles, Standing Seam Metal and Tile. They have their real size at every layer scale; the pattern scale makes other sizes, such as 0.5 for 6" tiles.
 - **Materials**: Rock Wool, Light and Dark Wood, Brushed and Painted Metal, Sheathing and Membrane look like the real thing. They keep their real size at every layer scale. With a shape selected, pick any **Fill colour** and the **Direction** of the grain; both stay with the shape when you turn or copy it.
 - **Colour Fade**: Goes smoothly from one colour to another, in any direction.
 - **Boundary Hatch (`Z`)**: Click **inside any enclosed region** bounded by lines, arcs, walls, or shapes—TemariCad traces the minimal closed boundary and fills it with the active hatch pattern.
