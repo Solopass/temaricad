@@ -40,7 +40,7 @@ import {
   styleArgs,
   nameTag, withIds, withStyle, ownObjects, sheetInfo, viewportInfo } from "./common";
 import { CAD_HANDLERS, buildTransform } from "./cadTools";
-import { COMMAND_HANDLERS } from "./commands";
+import { COMMAND_HANDLERS, oneStep } from "./commands";
 import { FILE_HANDLERS, keepUnsaved } from "./fileTools";
 import { lengthsInMm } from "./lengths";
 import { drawnOnPanels, refusePartial, roomsAsText } from "./guards";
@@ -233,29 +233,31 @@ const handlers: Record<string, Handler> = {
     const ents = a.ids === undefined ? [] : editable(doc, idsArg(a));
     refusePart(ents);
     if (existing && ents.length) drawable(existing);
-    /** Puts the shapes on the layer. Letters keep the size they have in the drawing. */
-    const move = (to: Layer) => {
-      const pairs = ents.filter((e) => e.layerId !== to.id).map((e): [Entity, Entity] => [e, (e.kind === "text" ? { ...e, layerId: to.id, height: (e.height * layerScaleOf(doc, e.layerId)) / (to.scale || 1) } : { ...e, layerId: to.id }) as Entity]);
-      if (pairs.length) store().commit(replacePatch(`${AGENT_LABEL}move to layer`, pairs));
-      return a.ids === undefined ? {} : { moved: pairs.length };
-    };
-    if (existing) {
-      if (cut && JSON.stringify(cut) !== JSON.stringify(existing.cut)) store().commit({ label: `${AGENT_LABEL}layer work`, ops: [{ op: "layer", before: existing, after: { ...existing, cut }, index: doc.layers.indexOf(existing) }] });
-      if (existing.id !== doc.activeLayerId) store().commit({ label: `${AGENT_LABEL}set layer`, ops: [{ op: "activeLayer", before: doc.activeLayerId, after: existing.id }] });
-      const on = store().doc.entities.filter((e) => e.layerId === existing.id && !ents.includes(e) && e.kind !== "text" && e.kind !== "dimension");
-      const now = cut && cut.kind !== "through" && JSON.stringify(cut) !== JSON.stringify(existing.cut) && on.length ? { warnings: [`This also changes the work of what was on layer "${existing.name}" before: ${on.slice(0, 8).map((e) => e.tags?.[0] ?? `${e.kind} ${e.id}`).join(", ")}${on.length > 8 ? " and more" : ""}. None of it is cut through now. If the outline of a part is among it, give the grooves a layer of their own and set this one back with work through.`] } : {};
-      return { layer: existing.name, created: false, ...(cut ?? existing.cut ? { work: (cut ?? existing.cut)!.kind, depth: (cut ?? existing.cut)!.depth } : {}), ...move(existing), ...now, scale: `1:${+existing.scale.toFixed(4)}` };
-    }
-    const active = findLayer(doc, doc.activeLayerId);
-    const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48, ...(cut ? { cut } : {}) };
-    store().commit({
-      label: `${AGENT_LABEL}new layer`,
-      ops: [
-        { op: "layer", before: null, after: layer, index: doc.layers.length },
-        { op: "activeLayer", before: doc.activeLayerId, after: layer.id },
-      ],
+    return oneStep(existing ? "set layer" : "new layer", () => {
+      /** Puts the shapes on the layer. Letters keep the size they have in the drawing. */
+      const move = (to: Layer) => {
+        const pairs = ents.filter((e) => e.layerId !== to.id).map((e): [Entity, Entity] => [e, (e.kind === "text" ? { ...e, layerId: to.id, height: (e.height * layerScaleOf(doc, e.layerId)) / (to.scale || 1) } : { ...e, layerId: to.id }) as Entity]);
+        if (pairs.length) store().commit(replacePatch(`${AGENT_LABEL}move to layer`, pairs));
+        return a.ids === undefined ? {} : { moved: pairs.length };
+      };
+      if (existing) {
+        if (cut && JSON.stringify(cut) !== JSON.stringify(existing.cut)) store().commit({ label: `${AGENT_LABEL}layer work`, ops: [{ op: "layer", before: existing, after: { ...existing, cut }, index: doc.layers.indexOf(existing) }] });
+        if (existing.id !== doc.activeLayerId) store().commit({ label: `${AGENT_LABEL}set layer`, ops: [{ op: "activeLayer", before: doc.activeLayerId, after: existing.id }] });
+        const on = store().doc.entities.filter((e) => e.layerId === existing.id && !ents.includes(e) && e.kind !== "text" && e.kind !== "dimension");
+        const now = cut && cut.kind !== "through" && JSON.stringify(cut) !== JSON.stringify(existing.cut) && on.length ? { warnings: [`This also changes the work of what was on layer "${existing.name}" before: ${on.slice(0, 8).map((e) => e.tags?.[0] ?? `${e.kind} ${e.id}`).join(", ")}${on.length > 8 ? " and more" : ""}. None of it is cut through now. If the outline of a part is among it, give the grooves a layer of their own and set this one back with work through.`] } : {};
+        return { layer: existing.name, created: false, ...(cut ?? existing.cut ? { work: (cut ?? existing.cut)!.kind, depth: (cut ?? existing.cut)!.depth } : {}), ...move(existing), ...now, scale: `1:${+existing.scale.toFixed(4)}` };
+      }
+      const active = findLayer(doc, doc.activeLayerId);
+      const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48, ...(cut ? { cut } : {}) };
+      store().commit({
+        label: `${AGENT_LABEL}new layer`,
+        ops: [
+          { op: "layer", before: null, after: layer, index: doc.layers.length },
+          { op: "activeLayer", before: doc.activeLayerId, after: layer.id },
+        ],
+      });
+      return { layer: name, created: true, ...(cut ? { work: cut.kind, ...(cut.depth ? { depth: round(cut.depth) } : {}) } : {}), ...move(layer), scale: `1:${+layer.scale.toFixed(4)}` };
     });
-    return { layer: name, created: true, ...(cut ? { work: cut.kind, ...(cut.depth ? { depth: round(cut.depth) } : {}) } : {}), ...move(layer), scale: `1:${+layer.scale.toFixed(4)}` };
   },
 
   undo(a) {
