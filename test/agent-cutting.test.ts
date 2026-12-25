@@ -56,7 +56,7 @@ describe("slots with round ends", () => {
     expect(r.ready).toBe(false);
     expect(r.problems.map((p: any) => p.type)).toEqual(["round"]);
     expect(r.problems[0].message).toMatch(/2 round ends are only partly round\. A straight edge runs from \(130 mm, 60 mm\) to \(125 mm, 65 mm\), where the arc would go on through \(128\.53\d mm, 63\.53\d mm\)/);
-    await expect(run("export_cutting", { path: "a.dxf" })).rejects.toThrow(/cornerRadius/);
+    await expect(run("export_cutting", { path: "a.dxf" })).rejects.toThrow(/shape slot/);
   });
 
   test("a rect with half its height as corner radius, a D-shaped hole and rounded corners pass", async () => {
@@ -66,6 +66,61 @@ describe("slots with round ends", () => {
       { kind: "path", closed: true, points: [{ x: 190, y: 40 }, { x: 190, y: 80, via: { x: 230, y: 60 } }] },
     ] });
     expect(await run("export_cutting", { path: "a.dxf" })).toMatchObject({ ready: true, parts: 1, holes: 2 });
+  });
+});
+
+describe("sizes to compare with the task", () => {
+  test("a slot is drawn by its length over all, and the check says every size", async () => {
+    await run("add_shapes", { shapes: [rect(0, 0, 400, 120), { kind: "circle", center: { x: 200, y: 60 }, r: 15 }, ...[100, 300].map((x) => ({ kind: "slot", center: { x, y: 60 }, length: 60, width: 10 }))] });
+    expect((await run("check_cutting")).sizes).toEqual([
+      "part: 400 mm x 120 mm, middle at (200 mm, 60 mm)",
+      "hole: round, 30 mm across, middle at (200 mm, 60 mm)",
+      "2 x hole: slot with round ends, 60 mm long over all and 10 mm wide, middle at (100 mm, 60 mm), (300 mm, 60 mm)",
+    ]);
+    await expect(run("add_shapes", { shapes: [{ kind: "slot", center: { x: 0, y: 0 }, length: 10, width: 10 }] })).rejects.toThrow(/over all/);
+  });
+
+  test("a turned slot keeps its real length, and a rounded rectangle is no slot", async () => {
+    await run("add_shapes", { shapes: [{ kind: "slot", center: { x: 0, y: 0 }, length: 60, width: 10, rotation: 30 }, rect(100, 0, 60, 10, { cornerRadius: 2 })] });
+    const { sizes } = await run("check_cutting");
+    expect(sizes[0]).toContain("60 mm long over all and 10 mm wide");
+    expect(sizes[1]).toContain("part: 60 mm x 10 mm");
+  });
+});
+
+describe("the outline of a part on a layer that isn't cut through", () => {
+  // The calls that replaced a right file by a wrong one in the test of 2026-12-25.
+  const side = async () => {
+    await run("set_layer", { name: "GROOVE", work: "pocket", depth: "1/4 in" });
+    await run("set_layer", { name: "DRILL", work: "drill" });
+    await run("add_shapes", { shapes: [rect(0, 0, 508, 152.4, { name: "outline", layer: "Layer 1" }), rect(25.4, 12.7, 457.2, 6.35, { name: "groove", layer: "GROOVE" }), ...[50.8, 457.2].map((x) => ({ kind: "circle", center: { x, y: 127 }, r: 2.38125, name: "holes", layer: "DRILL" }))] });
+  };
+
+  test("stops the file whatever the model says, and says how to repair it", async () => {
+    await side();
+    expect(await run("export_cutting", { path: "a.dxf", units: "in" })).toMatchObject({ ready: true, parts: 1, holes: 2 });
+    const changed = await run("set_layer", { name: "LAYER 1", work: "pocket", depth: "1/4 in" });
+    expect(changed.warnings[0]).toMatch(/layer "Layer 1" before: outline\. None of it is cut through now/);
+    await run("set_layer", { name: "Layer 1", ids: ["groove"] });
+    for (const more of [{}, { ids: ["groove", "holes"] }, { layers: ["DRILL"] }]) {
+      const args = { units: "in", meant: ["layer", "slant", "round"], ...more };
+      expect((await run("check_cutting", args)).problems[0]).toMatchObject({ type: "outline" });
+      await expect(run("export_cutting", { path: "a.dxf", ...args })).rejects.toThrow(/No file was made.*never comes out of the sheet/);
+    }
+    const outline = store().doc.entities.find((e) => e.tags?.includes("outline"))!;
+    await run("set_layer", { name: "CUT", work: "through", ids: [outline.id] });
+    expect(await run("export_cutting", { path: "a.dxf", units: "in", meant: ["layer"] })).toMatchObject({ ready: true, parts: 1, width: 20 });
+  });
+
+  test("recesses with holes in them, over the edge or as large as the part, and work on a cut blank pass", async () => {
+    const types = async () => ((await run("check_cutting", { meant: ["layer"] })).problems as any[]).filter((p) => p.type === "outline");
+    await side();
+    await run("add_shapes", { shapes: [rect(-10, 60, 530, 30, { layer: "GROOVE" }), rect(100, 65, 10, 10, { layer: "DRILL" }), rect(0, 0, 508, 152.4, { layer: "GROOVE" })] });
+    expect(await types()).toEqual([]);
+    await run("new_drawing", { type: "part", units: "mm" });
+    await run("set_layer", { name: "ART", work: "engrave", depth: 1 });
+    await run("add_shapes", { shapes: [rect(0, 0, 100, 50), rect(10, 10, 20, 20)] });
+    expect(await types()).toEqual([]);
   });
 });
 

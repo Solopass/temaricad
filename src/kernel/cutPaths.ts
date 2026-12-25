@@ -69,7 +69,7 @@ export interface CutProblem {
 }
 /** Something that may well be meant, but is worth a look: the outline is whole and the shape still odd. */
 export interface CutNote {
-  type: "units" | "slant" | "round" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
+  type: "units" | "outline" | "slant" | "round" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
   message: string;
   ids: Id[];
   at: Vec2;
@@ -350,6 +350,39 @@ const flatPath = (p: CutPath): Vec2[] =>
     return Array.from({ length: n }, (_, k) => primPoint(arc, a.bulge! > 0 ? arc.start + (arc.sweep * k) / n : arc.start + arc.sweep * (1 - k / n)));
   });
 
+/** Length and width over all of an outline with two straight sides and two half circles, or null. */
+function slotSize(p: CutPath): { length: number; width: number } | null {
+  if (!p.closed || p.circle) return null;
+  const arcs = p.points.flatMap((a, i) => (a.bulge ? [bulgeArc(a, p.points[(i + 1) % p.points.length], a.bulge)] : []));
+  const ends: { c: Vec2; r: number; sweep: number }[] = [];
+  // A half circle may come in two quarters.
+  for (const { c, r, sweep } of arcs) {
+    const same = ends.find((e) => dist(e.c, c) <= JOIN && Math.abs(e.r - r) <= JOIN);
+    if (same) same.sweep += sweep;
+    else ends.push({ c, r, sweep });
+  }
+  if (ends.length !== 2 || Math.abs(ends[0].r - ends[1].r) > JOIN || ends.some((e) => Math.abs(e.sweep - Math.PI) > 0.01)) return null;
+  const { r } = ends[0];
+  const between = dist(ends[0].c, ends[1].c);
+  return Math.abs(areaOf(p) - (Math.PI * r * r + between * 2 * r)) <= 0.01 * r * r ? { length: between + 2 * r, width: 2 * r } : null;
+}
+
+/** Every kind of closed shape with its size over all and where it lies, to compare with what was asked for. */
+export function sizesOf(paths: CutPath[], layers: Layer[], say: (mm: number) => string): string[] {
+  const kinds = new Map<string, Vec2[]>();
+  for (const p of paths) {
+    if (!p.closed) continue;
+    const b = flatPath(p).concat(p.points).map((q) => ({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y })).reduce(unionBox);
+    const cut = layers.find((l) => l.id === p.layerId)?.cut;
+    const slot = slotSize(p);
+    const shape = p.circle ? `round, ${say(p.circle.r * 2)} across` : slot ? `slot with round ends, ${say(slot.length)} long over all and ${say(slot.width)} wide` : `${say(b.maxX - b.minX)} x ${say(b.maxY - b.minY)}`;
+    const what = p.shallow ? `${cut!.kind}${cut!.depth ? ` ${say(cut!.depth)} deep` : ""}` : p.depth! % 2 ? "hole" : "part";
+    const key = `${what}: ${shape}`;
+    kinds.set(key, [...(kinds.get(key) ?? []), p.circle ? p.circle.c : { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }]);
+  }
+  return [...kinds].map(([key, at]) => `${at.length > 1 ? `${at.length} x ` : ""}${key}, middle at ${at.slice(0, 6).map((c) => `(${say(c.x)}, ${say(c.y)})`).join(", ")}${at.length > 6 ? " and more" : ""}`);
+}
+
 /** What an outline encloses, mm², arcs counted exactly. */
 function areaOf(p: CutPath): number {
   if (p.circle) return Math.PI * p.circle.r ** 2;
@@ -396,6 +429,29 @@ function slantsOf(p: CutPath): { a: Vec2; b: Vec2; off: number; step: Vec2; full
     const other = sub(add(e.a, e.b), one);
     const [step, full] = cross(v, sub(one, e.a)) * turn > 0 ? [one, other] : [other, one];
     return { a: e.a, b: e.b, off: Math.abs((from(e.dir, best.main) * 180) / Math.PI), step, full };
+  });
+}
+
+/**
+ * Outlines that hold other shapes, as the outside of a part does, but lie on a layer that isn't cut through, with no
+ * part around them. The part would never come out of the sheet. An engraved frame around engraved shapes may be all
+ * there is to do on a sheet that is cut already, so that one passes; a recess that reaches over the edge does, too.
+ */
+function uncutOutlines(paths: CutPath[], layers: Map<Id, Layer>, place: (p: Vec2) => string): CutNote[] {
+  const shapes = paths.filter((p) => p.closed).map((p) => {
+    const flat = flatPath(p);
+    return { p, flat, area: areaOf(p), box: flat.map((q) => ({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y })).reduce(unionBox) };
+  });
+  type Shape = (typeof shapes)[number];
+  const within = (o: Shape, s: Shape) => o !== s && o.area < s.area - JOIN && o.box.minX >= s.box.minX - JOIN && o.box.maxX <= s.box.maxX + JOIN && o.box.minY >= s.box.minY - JOIN && o.box.maxY <= s.box.maxY + JOIN && pointInRing(interiorPoint(o.flat), s.flat);
+  const touch = (o: Shape, s: Shape) => o.box.minX < s.box.maxX && o.box.maxX > s.box.minX && o.box.minY < s.box.maxY && o.box.maxY > s.box.minY;
+  return shapes.flatMap((s): CutNote[] => {
+    if (!s.p.shallow) return [];
+    const inside = shapes.filter((o) => within(o, s));
+    const layer = layers.get(s.p.layerId)!;
+    if (!inside.some((o) => !o.p.shallow || layer.cut?.kind !== "engrave")) return [];
+    if (shapes.some((o) => !o.p.shallow && o !== s && touch(o, s) && !within(o, s))) return [];
+    return [{ type: "outline", ids: s.p.ids, at: s.p.points[0], message: `The outline around ${count(inside.length, "other shape")}, near ${place(s.p.points[0])}, is on layer "${layer.name}", which is set to ${layer.cut!.kind}. It is not cut through, so the part never comes out of the sheet.` }];
   });
 }
 
@@ -764,6 +820,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
     const q = interiorPoint(c.flat);
     c.p.depth = around.search({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y }).filter((o) => o !== c && o.minX <= c.minX + JOIN && o.maxX >= c.maxX - JOIN && o.minY <= c.minY + JOIN && o.maxY >= c.maxY - JOIN && pointInRing(q, o.flat)).length;
   }
+  const uncut = uncutOutlines(paths, layers, place);
   const slants = paths.flatMap((p): CutNote[] => {
     const halves = halfRounds(p);
     const all = slantsOf(p).filter((e) => !halves.some((h) => h.a === e.a));
@@ -779,7 +836,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
       ...(rest.length ? [{ type: "slant" as const, ids: p.ids, at: middle(rest[0]), message: `${rest.length === 1 ? "An edge slants" : `${rest.length} edges slant`}: ${rest.slice(0, 3).map(line).join("; ")}${rest.length > 3 ? "; and more" : ""}. Is that meant, or is a corner missing?${corners}` }] : []),
     ];
   });
-  const notes = [...cutterNotes(paths, laid, tree, layers, choice.cutter, say), ...slants];
+  const notes = [...uncut, ...cutterNotes(paths, laid, tree, layers, choice.cutter, say), ...slants];
   // A groove may be drawn past the edges of its part; the part has the size and the corner.
   const through = paths.some((p) => p.closed && !p.shallow) ? laid.filter((x) => !paths[x.chain].shallow) : laid;
   const boxes = through.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }));
