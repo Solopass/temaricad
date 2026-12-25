@@ -741,6 +741,19 @@ function polySegs(points: Vec2[], closed: boolean, bulges?: number[]): Prim[] {
   return out;
 }
 
+/** The holes of a polyline as straight-sided rings, at most `tol` off their arcs. */
+export function holeRings(e: Extract<Entity, { kind: "polyline" }>, tol: number): Vec2[][] {
+  return (e.holes ?? []).map((h, i) => {
+    const b = e.holeBulges?.[i];
+    if (h.length < 3 || !b?.some((x) => x)) return h;
+    return polySegs(h, true, b).flatMap((p, k) => {
+      const pts = flattenPrim(p, tol).pts;
+      // A clockwise arc is kept the other way round.
+      return ((b[k] ?? 0) < 0 ? pts.reverse() : pts).slice(0, -1);
+    });
+  });
+}
+
 /** Offsets (left-normal distances) of the two faces of a double line / wall. */
 export function bandOffsets(width: number, justify: "center" | "left" | "right"): [number, number] {
   if (justify === "left") return [0, width];
@@ -857,7 +870,7 @@ export function toPrims(e: Entity, ctx?: PrimContext, depth = 0): Prim[] {
       return [{ t: "seg", a: e.a, b: e.b }];
     case "polyline": {
       const out = polySegs(e.points, e.closed, e.bulges);
-      if (e.closed && e.holes) for (const h of e.holes) if (h.length >= 3) out.push(...polySegs(h, true));
+      if (e.closed) e.holes?.forEach((h, i) => h.length >= 3 && out.push(...polySegs(h, true, e.holeBulges?.[i])));
       return out;
     }
     case "polygon":

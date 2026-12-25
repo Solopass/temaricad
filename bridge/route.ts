@@ -39,7 +39,7 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
   }
   if (def.file === "write") {
     if (name === "export" && !EXPORT_FORMATS.includes(String(args.format))) throw new ToolCallError("'format' must be dxf, svg, png or pdf");
-    const exts = name === "save_drawing" ? ["tcad"] : name === "export_panel_list" ? ["xlsx"] : name === "export_panel_cuts" ? ["zip"] : [String(args.format)];
+    const exts = name === "save_drawing" ? ["tcad"] : name === "export_panel_list" ? ["xlsx"] : name === "export_panel_cuts" ? ["zip"] : name === "export_cutting" ? ["dxf"] : [String(args.format)];
     const exists = agentFileExists(root, args.path, exts);
     const target = resolveInAgentDir(root, args.path, exts);
     const r = (await hub.call(name, { ...args, _overwrite: exists, _full: target, _stamp: fileStamp(target) })) as Record<string, unknown>;

@@ -1,4 +1,4 @@
-// File ▸ Export Cutting Files: what is saved, and what the user is told.
+// File ▸ Export Panel Cutting Files: what is saved, and what the user is told.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { installDom, uninstallDom } from "./dom/setup";
 

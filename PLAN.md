@@ -1,6 +1,6 @@
 # TemariCad: Plan and status
 
-What is done and what is not, as of 2026-12-24. How it is built is in `ARCHITECTURE.md`; how to use it is in `README.md` and in the
+What is done and what is not, as of 2026-12-25. How it is built is in `ARCHITECTURE.md`; how to use it is in `README.md` and in the
 guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of each milestone are in the git history of this file.
 
 ## Done
@@ -17,6 +17,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Wall panels | Layouts with numbers and tables, corners, gridlines and floors, sheets to order, Excel list, details, wall sections, fastening layouts, flat patterns, cutting files, gables, stepped and leaning walls, soffits | Dec 2026 |
 | Drawing sets | Full title block, sheet titles and numbers, sheet index, one PDF, revision clouds and triangles, true scale in the title block | Dec 2026 |
 | Text | Tables, callouts, paragraphs that wrap, words on sheets, find and replace | Dec 2026 |
+| CNC parts | A DXF with only the shapes to cut, a check whether it is ready, round holes that stay round after Subtract | Dec 2026 |
 | Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines | Dec 2026 |
 | Saving | First save and exports without the file window | Dec 2026 |
 
@@ -24,6 +25,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 
 - **No professional has reviewed the wall panel drawings.** They follow published guides and sample sets, but an engineer and the
   panel shop must check every job. The cutting files have not been opened in a cutting shop's software.
+- **The files for CNC parts were never opened in a machine's own program** (CAM). They are read back here and checked with ezdxf.
 - **DXF files were never opened in AutoCAD itself.** They are checked with ezdxf, and one was looked at in Autodesk's online viewer.
 - The local agent drew 3D walls and panel layouts from plain requests in one night of tests; about half passed. What went
   wrong was changed afterwards (sizes in feet and inches, changing a wall's layers, finding what is in the drawing, layouts
@@ -40,6 +42,11 @@ Wall panels:
 - Wall sections and close-up details of soffits and leaning walls; curved outlines; panels folded from a wall onto the soffit below it.
 - Holes for the clips of folded panels in the cutting files. The side and the size of the inside-corner hole can only be chosen
   on the command line.
+
+CNC parts:
+
+- Laying parts out on a sheet of material, extra room for the cutter in inside corners, tool paths. Words are left out: they can't be turned into outlines.
+- Notches cut before December 25 keep their short lines instead of arcs. Whole round holes from then do become circles in the file.
 
 Sheets, text and revisions:
 

@@ -445,6 +445,23 @@ export class ViewportController {
     this.mark("grid", "static", "overlay");
   }
 
+  /** Select these objects of the model and bring them into view, or the place on them that matters. */
+  showPlace(ids: Id[], at?: Vec2) {
+    useToolStore.getState().setTool("select");
+    if (this.currentLayout()) useLayoutStore.getState().setActive(null);
+    const { doc, index, setSelection } = useDocumentStore.getState();
+    const some = new Set(ids);
+    const list = doc.entities.filter((e) => some.has(e.id));
+    const box = list.map((e) => entityBBox(e, index.ctx)).reduce((a, b) => (a && b ? unionBox(a, b) : (a ?? b)), null);
+    if (!box) return;
+    setSelection(list.filter((e) => canSelect(doc, e)).map((e) => e.id));
+    const by = Math.max(box.maxX - box.minX, box.maxY - box.minY, 1) / 8;
+    this.pushView();
+    this.cam = fitBox(this.cam, at ? { minX: at.x - by, minY: at.y - by, maxX: at.x + by, maxY: at.y + by } : { minX: box.minX - by, minY: box.minY - by, maxX: box.maxX + by, maxY: box.maxY + by });
+    this.publishView();
+    this.mark("grid", "static", "overlay");
+  }
+
   /** Go to something found: open its sheet, or the model, and bring it into view with room around it. */
   showObject(id: Id | undefined, sheet: Id | undefined) {
     useToolStore.getState().setTool("select");

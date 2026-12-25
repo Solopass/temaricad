@@ -100,8 +100,14 @@ export function cutPart(p: PanelLayout, q: Panel, o: CutOptions, rivets: { at: V
   };
 }
 
-/** One part as an AutoCAD 2000 file, the oldest kind that says which units it is in. */
-export function cutDxf(part: CutPart, unit: "in" | "mm"): string {
+interface CutPen {
+  line(layer: string, a: Vec2, b: Vec2): void;
+  circle(layer: string, c: Vec2, r: number): void;
+  outline(layer: string, points: CutPoint[], closed: boolean): void;
+}
+
+/** Lines, circles and outlines as an AutoCAD 2000 file, the oldest kind that says which units it is in. In mm; `draw` puts them in the order of the work. */
+export function plainDxf(unit: "in" | "mm", layers: { name: string; color: number }[], draw: (pen: CutPen) => void): string {
   const k = unit === "in" ? 1 / MM_PER.in : 1;
   const n = (mm: number) => {
     const s = String(Math.round(mm * k * 1e6) / 1e6 + 0);
@@ -109,22 +115,32 @@ export function cutDxf(part: CutPart, unit: "in" | "mm"): string {
   };
   const out: string[] = [];
   const g = (...items: (string | number)[]) => out.push(...items.map(String));
-  const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide][i].length);
   g(0, "SECTION", 2, "HEADER", 9, "$ACADVER", 1, "AC1015", 9, "$DWGCODEPAGE", 3, "ANSI_1252", 9, "$INSUNITS", 70, unit === "in" ? 1 : 4, 9, "$LUNITS", 70, 2, 9, "$MEASUREMENT", 70, unit === "in" ? 0 : 1, 0, "ENDSEC");
   g(0, "SECTION", 2, "TABLES", 0, "LTYPE", 2, "CONTINUOUS", 70, 0, 3, "Solid line", 72, 65, 73, 0, 40, "0.0");
-  for (const l of [{ name: "0", color: 7 }, ...used]) g(0, "LAYER", 2, l.name, 70, 0, 62, l.color, 6, "CONTINUOUS");
+  for (const l of [...(layers.some((x) => x.name === "0") ? [] : [{ name: "0", color: 7 }]), ...layers]) g(0, "LAYER", 2, l.name, 70, 0, 62, l.color, 6, "CONTINUOUS");
   g(0, "ENDSEC", 0, "SECTION", 2, "ENTITIES");
-  const line = (layer: string, [a, b]: [Vec2, Vec2]) => g(0, "LINE", 8, layer, 10, n(a.x), 20, n(a.y), 30, "0.0", 11, n(b.x), 21, n(b.y), 31, "0.0");
-  // In the order the shop works: the piece comes loose last.
-  for (const [layer, list] of [["DRILL", part.drill], ["RIVET_FIXED", part.fixed], ["RIVET_SLIDE", part.slide]] as const) for (const { c, r } of list) g(0, "CIRCLE", 8, layer, 10, n(c.x), 20, n(c.y), 30, "0.0", 40, n(r));
-  for (const l of part.grooves) line("VGROOVE", l);
-  for (const l of part.slits) line("SLIT", l);
-  for (const ring of [...part.cut.slice(1), part.cut[0]]) {
-    g(0, "LWPOLYLINE", 8, "CUT", 90, ring.length, 70, 1);
-    for (const v of ring) g(10, n(v.x), 20, n(v.y), ...(v.bulge ? [42, String(+v.bulge.toFixed(9))] : []));
-  }
+  draw({
+    line: (layer, a, b) => g(0, "LINE", 8, layer, 10, n(a.x), 20, n(a.y), 30, "0.0", 11, n(b.x), 21, n(b.y), 31, "0.0"),
+    circle: (layer, c, r) => g(0, "CIRCLE", 8, layer, 10, n(c.x), 20, n(c.y), 30, "0.0", 40, n(r)),
+    outline(layer, points, closed) {
+      g(0, "LWPOLYLINE", 8, layer, 90, points.length, 70, closed ? 1 : 0);
+      for (const v of points) g(10, n(v.x), 20, n(v.y), ...(v.bulge ? [42, String(+v.bulge.toFixed(9))] : []));
+    },
+  });
   g(0, "ENDSEC");
   return `${structureDxf(out, { sheets: [], page: { paper: { w: 420, h: 297 }, tags: [] }, imperial: unit === "in", dimVars: [], safe: (t) => t, comment: "" }).join("\r\n")}\r\n`;
+}
+
+/** One part as a file. */
+export function cutDxf(part: CutPart, unit: "in" | "mm"): string {
+  const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide][i].length);
+  return plainDxf(unit, [...used], (pen) => {
+    // In the order the shop works: the piece comes loose last.
+    for (const [layer, list] of [["DRILL", part.drill], ["RIVET_FIXED", part.fixed], ["RIVET_SLIDE", part.slide]] as const) for (const { c, r } of list) pen.circle(layer, c, r);
+    for (const [a, b] of part.grooves) pen.line("VGROOVE", a, b);
+    for (const [a, b] of part.slits) pen.line("SLIT", a, b);
+    for (const ring of [...part.cut.slice(1), part.cut[0]]) pen.outline("CUT", ring, true);
+  });
 }
 
 /** Without the signs that Windows doesn't allow in the name of a file. */

@@ -5,7 +5,7 @@
 // Sizes are paper millimetres; they are multiplied by the layer scale and the
 // entity's fill scale. Lines are clipped to closed outlines (even-odd rule).
 import type { Entity } from "./types";
-import { type PrimContext, type SymbolPart, bandPrims, flattenWalk, isFullEllipse, primBBox, primsOf } from "./prims";
+import { type PrimContext, type SymbolPart, bandPrims, flattenWalk, holeRings, isFullEllipse, primBBox, primsOf } from "./prims";
 import { apply } from "./transform";
 import { FADE, MATERIALS, moveFill } from "./materials";
 import { type Vec2, add, dist, dot, scale } from "./vec";
@@ -190,10 +190,11 @@ export function fillRings(e: Entity, ctx?: PrimContext): Vec2[][] | null {
   const outer = e.kind === "polyline" && e.holes ? { ...e, holes: undefined } : e;
   const prims = primsOf(outer, ctx);
   const ring: Vec2[] = [];
-  for (const q of flattenWalk(prims, Math.max(1e-6, sizeOf(prims) * 1e-3))) if (!ring.length || dist(ring[ring.length - 1], q) > 1e-12) ring.push(q);
+  const tol = Math.max(1e-6, sizeOf(prims) * 1e-3);
+  for (const q of flattenWalk(prims, tol)) if (!ring.length || dist(ring[ring.length - 1], q) > 1e-12) ring.push(q);
   if (ring.length > 2 && dist(ring[0], ring[ring.length - 1]) < 1e-9) ring.pop();
   if (ring.length < 3) return null;
-  const holes = e.kind === "polyline" ? (e.holes ?? []).filter((h) => h.length >= 3) : [];
+  const holes = e.kind === "polyline" ? holeRings(e, tol).filter((h) => h.length >= 3) : [];
   return [ring, ...holes];
 }
 

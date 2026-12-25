@@ -1,7 +1,7 @@
 // Right-click canvas context menu (shown when no multi-point command is finishing).
 import { openPanelDetails } from "../state/panelDetails";
 import { drawFlatPatterns } from "../state/flatCommands";
-import { exportCuttingFiles, exportPanelList } from "../state/fileCommands";
+import { exportCuttingFiles, exportPanelList, openCutting } from "../state/fileCommands";
 import { openPanels } from "../state/panels";
 import { cloudSelection } from "../state/revisionCommands";
 import { openTable } from "../state/tables";
@@ -80,6 +80,7 @@ export function ContextMenu() {
         ...(sel.some((e) => e.kind === "text" && e.table) ? [{ label: "Change Table…", run: openTable }] : []),
         ...(sel.some((e) => e.groups?.length) ? [{ label: "Ungroup", run: ungroupSelection }] : []),
         ...(sel.some((e) => e.revision === undefined) ? [{ label: "Revision Cloud Around This", run: cloudSelection }] : []),
+        ...(sel.length ? [{ label: "Export for CNC Cutting…", run: openCutting }] : []),
         { label: "Bring to Front", run: () => reorder("front") },
         { label: "Send to Back", run: () => reorder("back") },
         { label: "Flip Horizontal", run: () => flipSelection("horizontal", center()) },

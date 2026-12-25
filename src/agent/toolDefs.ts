@@ -203,6 +203,13 @@ const TABLE_LOOK = {
 const SIZES = 'A number is mm. When the user gives feet or inches, copy that as text with its unit, such as "30 ft", "6 ft 4 in" or "5/8 in"; never convert it yourself. A size may be a sum: "(40 ft - 6 ft)/2" or "3*300 + 2*25"; the app works it out.';
 const UNITS = "Numbers are millimetres; other units go in as text, such as \"30 ft\" or \"5/8 in\"; a sum such as \"3*300 + 2*25\" is worked out for you; x grows right, y grows up; angles are degrees, counter-clockwise.";
 
+const cutChoice = {
+  ids: { type: "array", minItems: 1, items: { type: "string" }, description: "Ids or names of the shapes to cut." },
+  layers: { type: "array", minItems: 1, items: { type: "string" }, description: "Or only what is on these layers." },
+  units: { type: "string", enum: ["in", "mm"], description: "Units of the file. Default: inches for imperial drawings, else mm." },
+  gap: { ...len, minimum: 0, description: "Close gaps between line ends up to this wide (at most 5 mm)." },
+};
+
 export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "get_drawing_info",
@@ -930,6 +937,19 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     file: "write",
   },
   {
+    name: "check_cutting",
+    description:
+      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. Without ids or layers it checks everything visible.",
+    inputSchema: obj(cutChoice, []),
+  },
+  {
+    name: "export_cutting",
+    description:
+      "Export a clean DXF for a CNC machine to the agent folder: only the shapes to cut, full size, as closed outlines and true circles on their own layers, without texts, dimensions or tables. Use this and not export when something will be cut. Returns the same check as check_cutting; ready: false means a shop would send the file back. For a panel layout use export_panel_cuts.",
+    inputSchema: obj({ path: relPath(".dxf"), ...cutChoice }, ["path"]),
+    file: "write",
+  },
+  {
     name: "delete_file",
     description: "Only when the user asked for it: delete a drawing or export from the agent folder. It is moved to the .old folder there. This may ask the user first.",
     inputSchema: obj({ path: relPath(".tcad") }, ["path"]),
@@ -950,7 +970,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
 ];
 
 /** Tools that change nothing. The only ones allowed while the local model writes instructions. */
-export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions"]);
+export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions", "check_cutting"]);
 /** For an AI outside the app. The agent the panel starts draws itself, so its bridge leaves this out. */
 export const SEND_INSTRUCTIONS = "send_instructions";
 
@@ -992,6 +1012,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   extend: "part",
   split: "part",
   boolean: "part",
+  check_cutting: "part",
+  export_cutting: "part",
 
   add_rooms: "building",
   add_walls: "building",

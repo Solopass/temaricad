@@ -2,7 +2,7 @@
 import { mapCallout } from "../kernel/callout";
 import { entityOk as deepEntityOk } from "../io/nativeJson";
 import type { CadDocument, Entity, Id, SymbolDef, WallEntity } from "../kernel/types";
-import { bandOffsets, entityBBox, symbolTransform, toPrims, unionBox, flattenPrim, type PrimContext } from "../kernel/prims";
+import { bandOffsets, entityBBox, holeRings, symbolTransform, toPrims, unionBox, flattenPrim, type PrimContext } from "../kernel/prims";
 import { similarityOf, transformEntity, uprightText } from "../kernel/edit";
 import { apply, multiply, type Transform2D } from "../kernel/transform";
 import { fitOpening, wallParam } from "../kernel/wallSolver";
@@ -192,7 +192,7 @@ export function explodeChild(
     case "spline":
       return [{ ...child, id, layerId, points: child.points.map(m) }];
     case "polyline":
-      if (!child.bulges?.some((b) => b !== 0)) return [{ ...child, id, layerId, points: child.points.map(m), ...(child.holes ? { holes: child.holes.map((h) => h.map(m)) } : {}) }];
+      if (!child.bulges?.some((b) => b !== 0)) return [{ ...child, id, layerId, points: child.points.map(m), ...(child.holes ? { holes: holeRings(child, 0.05).map((h) => h.map(m)), holeBulges: undefined } : {}) }];
       break;
     case "circle":
     case "ellipse": {

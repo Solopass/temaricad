@@ -72,7 +72,7 @@ Press a tool's letter key to select it; press the **same key again** to cycle th
 ### Boolean Operations (`Arrange` Menu)
 Select two or more closed shapes (rectangles, circles, polygons, ellipses, or closed polylines) and choose:
 - **Union**: Merges all selected shapes into their combined outer boundary.
-- **Subtract (First − Rest)**: Cuts the second and subsequent selected shapes out of the **first** selected shape. A shape inside the first one leaves a real hole.
+- **Subtract (First − Rest)**: Cuts the second and subsequent selected shapes out of the **first** selected shape. A shape inside the first one leaves a real hole. Round holes and rounded corners stay true circles and arcs.
 - **Intersect**: Keeps only the overlapping area shared by all selected shapes.
 
 ### Transform, Arrange & Organize
@@ -148,7 +148,7 @@ Panel Details and Wall Sections are for upright walls only, not for soffits or l
 
 ### Files for the Shop
 - `File ▸ Export Panel List (Excel)`: every panel with its sizes, weight and place on the building, the sheets to order, and a cutting list.
-- `File ▸ Export Cutting Files (DXF)`: a zip with a full-size DXF of every panel, a cutting list and instructions. Each kind of work has its own layer. Folded panels are shown from the back, already mirrored. Make the **Fastening Layout** first for phenolic boards: their rivet holes come from it, and without it the instructions say that the holes are missing. Have the shop check one sample before the first real job.
+- `File ▸ Export Panel Cutting Files (DXF)`: a zip with a full-size DXF of every panel, a cutting list and instructions. Each kind of work has its own layer. Folded panels are shown from the back, already mirrored. Make the **Fastening Layout** first for phenolic boards: their rivet holes come from it, and without it the instructions say that the holes are missing. Have the shop check one sample before the first real job.
 
 CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fixings`, `draw.flats`, `panels.export`, `panels.cut`.
 
@@ -250,6 +250,15 @@ A layout is a sheet of paper with one or more windows (viewports) on the drawing
 - **Pictures**: A DXF only names its picture files. The desktop app looks for them beside the DXF. A missing one shows as a marked box; `File ▸ Find Missing Pictures…` lets you pick it.
 - **DWG** files can't be opened. Convert them to DXF first.
 
+### Parts for a CNC machine (`File ▸ Export for CNC Cutting…`)
+Writes a DXF with only the shapes to cut, at full size, for a router, laser, waterjet or plasma cutter. The window stays open beside the drawing and checks it again after every change.
+- **What goes in**: everything on the layers you tick, or only the selected shapes. Texts, dimensions, tables, 3D views and revision marks stay out. Words to engrave must be drawn as shapes.
+- **Ready to cut**: the window says so, or lists what is wrong: outlines that are open, the same line on two layers, lines that lie partly on each other or cross, dashed lines. **Show** goes to the place.
+- **Done for you in the file**: line ends that touch become one outline, a shape drawn exactly twice goes in once, and ellipses and smooth curves become arcs that stay within 0.01 mm of the curve. The drawing itself is not changed.
+- **Close gaps up to** joins ends that don't quite meet, at most 5 mm apart. Leave it at 0 and fix the drawing if you want to see each one.
+- The file keeps your layer names, so give each kind of work (cut through, pocket, drill) its own layer. Its lower left corner lies at 0,0, and inner holes come before the outline around them.
+- **Set in the machine's own program**: cutter size, which side of the line to cut, depth, tabs and how parts lie on the sheet. Inside corners come out as round as the cutter. Compare the overall size in the window with the size the machine's program shows, before you cut.
+
 ### Tracing over a Picture or PDF
 - **Picture or PDF behind the drawing**: **View ▸ Picture or PDF Behind Drawing…** puts a photo, a scan or a page of a PDF behind the drawing to trace over. A PDF page comes in at its true size when **Printed at** shows the scale it was printed at; a single scale written on the page is found for you. The arrows turn the pages, each at the same place and scale, so the floors of one set lie on each other. **Set True Size…**: click two points and type their real distance. While you trace a PDF, the cursor snaps to the ends, crossings, middles and circle centres of its lines, as the **Modifiers** palette is set; **Snap to its lines** turns that off. A scan has no lines to snap to. Do **Set True Size…** for pictures, and to check a PDF, since many are shrunk to fit other paper. To give a 3D view the angle of the picture, select the view first, then **Match 3D View…** and drag at least 5 corners of the blue box onto the same corners in the picture; **Corners of** switches to one piece, such as the panels. The picture is saved with the drawing and never plotted. CLI/MCP: `underlay.set`, `underlay.info`, `underlay.remove`, `solids.match`; `export.png` with `underlay` shows it.
 
@@ -270,7 +279,7 @@ Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool a
 ## Agent Bridge (Local AI)
 
 ### What it does
-An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines, outlines with curved sides, smooth curves and text; draw furniture and parts as a 3D-looking view from their real sizes; copy, array and mirror; line things up and space them evenly; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, rooms of a given inside size, walls, doors, windows and symbols; give walls a layered style; tag rooms with their name and area; set the paper size and title block; make paper layouts and add, move or rescale their viewports, hiding or recolouring layers in one; draw walls in 3D layer by layer, tables, callouts, and wall panel layouts with their details and flat patterns; measure; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). Plain numbers are millimetres; the agent can also write a size with its unit, such as `30 ft` or `5/8 in`.
+An AI agent running on your own computer can draw in the open window: add lines, rectangles, circles, arcs, ellipses, polygons, polylines, outlines with curved sides, smooth curves and text; draw furniture and parts as a 3D-looking view from their real sizes; copy, array and mirror; line things up and space them evenly; move, rotate and scale; set pen, colour, dash and fill; offset, fillet, chamfer, trim, extend, split and combine shapes (union, subtract, intersect); add dimensions, rooms of a given inside size, walls, doors, windows and symbols; give walls a layered style; tag rooms with their name and area; set the paper size and title block; make paper layouts and add, move or rescale their viewports, hiding or recolouring layers in one; draw walls in 3D layer by layer, tables, callouts, and wall panel layouts with their details and flat patterns; measure; check parts for a CNC machine and export only their shapes; switch or create layers and set their scale; look at a picture of the drawing; start a new drawing; and open, save and export (DXF, SVG, PNG, PDF). Plain numbers are millimetres; the agent can also write a size with its unit, such as `30 ft` or `5/8 in`.
 
 Exports and pictures show model space unless the agent names a layout, whichever tab you have open. The agent can't delete layouts or viewports (Undo takes back its own) and can't change a locked viewport.
 
@@ -284,7 +293,7 @@ A 3D-looking view is made of flat filled shapes in one group. The agent can chan
 
 It can place doors, windows and lights in a panel layout by words: in the middle, with the middle at a size, or spread evenly, and it can give a size as a sum. TemariCad works out the numbers.
 
-Some things only the `tcad` commands can do so far: wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and a picture or PDF behind the drawing. An AI that should do those needs the other way in: `bun run tcad mcp --live` from the project folder, with the app started from `bun run dev` or `bun run tauri dev`, or an installed app with its live bridge turned on (see the README). It offers every command and never asks you first.
+Some things only the `tcad` commands can do so far: placing a new picture or PDF behind the drawing, and wrapping text. An AI that should do those needs the other way in: `bun run tcad mcp --live` from the project folder, with the app started from `bun run dev` or `bun run tauri dev`, or an installed app with its live bridge turned on (see the README). It offers every command and never asks you first.
 
 ### The agent folder
 The agent can only open, save and export files inside one folder: **Documents\TemariCAD**, the same one **Save** uses for a new drawing, also when OneDrive has moved your Documents. Start the bridge with `TEMARICAD_AGENT_DIR` set to use another folder. Its files from before Documents was moved, in `Documents\TemariCAD` of your user folder, stay within reach where they are. It can't reach anything else, and it can only use `.tcad`, `.dxf`, `.svg`, `.png` and `.pdf` files.

@@ -336,6 +336,24 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     };
   },
 
+  check_cutting(a) {
+    onlyKeys(a, ["ids", "layers", "units", "gap"], "check_cutting");
+    const res = execute(storeSession, "cut.check", a);
+    return res.ok ? (res.data as Record<string, unknown>) : fail(toolWords(res.error.message));
+  },
+
+  async export_cutting(a, host) {
+    onlyKeys(a, ["ids", "layers", "units", "gap", "path", "_overwrite", "_full", "_stamp"], "export_cutting");
+    const path = pathArg(a, ["dxf"]);
+    const { ids, layers, units, gap } = a;
+    const given = Object.fromEntries(Object.entries({ ids, layers, units, gap }).filter(([, v]) => v !== undefined));
+    const res = execute(storeSession, "export.cut", given);
+    if (!res.ok) return fail(toolWords(res.error.message));
+    const { content, ...r } = res.data as { content: string; ready: boolean };
+    await okToOverwrite(a, host, path);
+    return { exported: path, ...r, ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
+  },
+
   async view_drawing(a, host) {
     onlyKeys(a, ["maxSize", "layout"], "view_drawing");
     const max = Math.floor(numArg(a, "maxSize", { def: 1024 }));

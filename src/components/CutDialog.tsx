@@ -1,0 +1,121 @@
+// File ▸ Export for CNC Cutting: what goes into the file, whether it is ready to cut, and saving it. It stands at the
+// side and stays open while the drawing is put right; the list follows every change.
+import { useMemo, useState } from "react";
+import { viewportRef } from "../canvas/controller";
+import { checkCut } from "../io/cutShapes";
+import { MAX_GAP } from "../kernel/cutPaths";
+import { isImperial } from "../kernel/panels";
+import type { Id } from "../kernel/types";
+import { exportCutShapes } from "../state/fileCommands";
+import { useDocumentStore } from "../state/useDocumentStore";
+import { LengthField } from "./LengthField";
+import { useEscape } from "./useEscape";
+
+export function CutDialog({ onClose }: { onClose(): void }) {
+  useEscape(onClose);
+  const doc = useDocumentStore((s) => s.doc);
+  const selection = useDocumentStore((s) => s.selection);
+  // The shapes that were selected when the window opened: showing a fault selects others.
+  const [picked, setPicked] = useState<ReadonlySet<Id>>(() => new Set(selection));
+  const [only, setOnly] = useState(picked.size > 0);
+  /** Layers the person ticked or unticked; the others are in when they show and plot. */
+  const [set, setSet] = useState<Record<Id, boolean>>({});
+  const [unit, setUnit] = useState<"in" | "mm">(() => (isImperial(doc.units) ? "in" : "mm"));
+  const [gap, setGap] = useState(0);
+  const layers = useMemo(() => {
+    const used = new Set(doc.entities.filter((e) => !e.bufferOf && e.kind !== "text" && e.kind !== "dimension" && e.kind !== "guide").map((e) => e.layerId));
+    return doc.layers.filter((l) => used.has(l.id)).map((l) => ({ id: l.id, name: l.name, on: set[l.id] ?? (l.visible && !l.frozen && l.plot !== false) }));
+  }, [doc, set]);
+  const r = useMemo(() => {
+    const choice = only ? { ids: picked } : { layers: new Set(layers.filter((l) => l.on).map((l) => l.id)) };
+    return checkCut(doc, useDocumentStore.getState().index.ctx, { ...choice, unit, gap });
+  }, [doc, only, picked, layers, unit, gap]);
+  const todo = r.problems.filter((p) => !p.fixed);
+  const done = r.problems.filter((p) => p.fixed);
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  const show = (ids: Id[], at?: { x: number; y: number }) => viewportRef.current?.showPlace(ids, at);
+  return (
+    <div className="fixed right-4 top-16 z-[60]">
+      <div className="mac-frame p-[3px]" role="dialog" aria-label="Export for CNC Cutting" style={{ outline: "1px solid #000", outlineOffset: -4 }}>
+        <div className="flex max-h-[calc(100vh-96px)] w-[340px] flex-col gap-2 overflow-auto p-4 text-[12px]">
+          <b>Export for CNC Cutting</b>
+          <p>A DXF with only the shapes to cut, at full size. Texts and dimensions stay out.</p>
+          <label className="flex items-center gap-1">
+            <input type="radio" name="cut-what" checked={!only} onChange={() => setOnly(false)} />
+            Everything on these layers:
+          </label>
+          <div className={`ml-5 max-h-[110px] overflow-auto border border-black p-1 ${only ? "opacity-50" : ""}`}>
+            {!layers.length && "There are no shapes in this drawing."}
+            {layers.map((l) => (
+              <label key={l.id} className="flex items-center gap-1">
+                <input type="checkbox" checked={l.on} disabled={only} onChange={() => setSet((s) => ({ ...s, [l.id]: !l.on }))} />
+                <span className="truncate">{l.name}</span>
+              </label>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            <label className="flex flex-1 items-center gap-1">
+              <input type="radio" name="cut-what" checked={only} disabled={!picked.size && !selection.size} onChange={() => { if (!picked.size) setPicked(new Set(selection)); setOnly(true); }} />
+              Only the {picked.size ? n(picked.size, "selected shape") : "selected shapes"}
+            </label>
+            <button className="mac-btn px-1" disabled={!selection.size} title="Take what is selected in the drawing now" onClick={() => { setPicked(new Set(selection)); setOnly(true); }}>
+              Use Selection
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+            <label className="flex items-center gap-1">
+              Units
+              <select className="mac-field" value={unit} onChange={(e) => setUnit(e.target.value as "in" | "mm")}>
+                <option value="in">inches</option>
+                <option value="mm">mm</option>
+              </select>
+            </label>
+            <span className="flex items-center gap-1" title={`Line ends this near to each other are joined. At most ${MAX_GAP} mm.`}>
+              <LengthField label="Close gaps up to" value={gap} min={0} max={MAX_GAP} width={64} onChange={setGap} />
+            </span>
+          </div>
+          <div className="border border-black p-2" role="status">
+            <b style={{ color: r.ready ? "#00642d" : "#d6001c" }}>{r.ready ? "Ready to cut" : r.paths.length ? `Not ready yet: ${n(todo.length, "thing")} to look at` : "Nothing to cut"}</b>
+            {r.paths.length > 0 && (
+              <div>
+                {n(r.parts, "part")}, {n(r.holes, "hole")}
+                {r.open > 0 && `, ${n(r.open, "open line")}`}. Overall {r.width} x {r.height} {r.unit}.
+              </div>
+            )}
+          </div>
+          {todo.length > 0 && (
+            <ul className="flex max-h-[200px] flex-col gap-1 overflow-auto">
+              {todo.slice(0, 50).map((p, i) => (
+                <li key={i} className="flex items-start gap-1">
+                  <span className="flex-1">{p.message}</span>
+                  {p.ids.length > 0 && (
+                    <button className="mac-btn px-1" onClick={() => show(p.ids, p.at)}>
+                      Show
+                    </button>
+                  )}
+                </li>
+              ))}
+              {todo.length > 50 && <li>And {todo.length - 50} more.</li>}
+            </ul>
+          )}
+          {done.length > 0 && (
+            <div className="text-[11px] text-[#444]">
+              <b>Done for you in the file</b>
+              {done.map((p, i) => (
+                <div key={i}>{p.message}</div>
+              ))}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <button className="mac-btn" onClick={onClose}>
+              Close
+            </button>
+            <button className="mac-btn" disabled={!r.paths.length} style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={() => void exportCutShapes(r)}>
+              {r.ready || !r.paths.length ? "Export DXF" : "Export Anyway"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

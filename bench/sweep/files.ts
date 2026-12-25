@@ -12,6 +12,7 @@ import "../../src/api/commands/png";
 import { Session, newDocument } from "../../src/api/session";
 import { run } from "../../src/cli/run";
 import { parseDocument, serializeDocument } from "../../src/io/nativeJson";
+import { entityAreaAndPerimeter } from "../../src/kernel/regionOps";
 import type { CadDocument } from "../../src/kernel/types";
 import { fresh } from "./commands";
 import { report, skip, store, type Sure } from "./world";
@@ -277,6 +278,51 @@ async function sheetsAndCuts() {
   }
 }
 
+// ---------------------------------------------------------------- shapes for a CNC machine
+
+/** Round parts cut from round parts: the file must hold true arcs, the right size, and pass its own check when opened again. */
+async function cncFiles() {
+  const drawings: [string, { parts: number; holes: number; area: number }, (s: Session) => void][] = [
+    ["plate with round holes", { parts: 1, holes: 3, area: 300 * 200 - Math.PI * (40 ** 2 + 5 ** 2 + 1.5 ** 2) }, (s) => {
+      const p = x(s, "draw.rect", { from: [50, 50], to: [350, 250] }).created[0];
+      const holes = [[150, 150, 40], [300, 200, 5], [300, 100, 1.5]].map(([a, b, r]) => x(s, "draw.circle", { center: [a, b], r }).created[0]);
+      x(s, "boolean", { op: "subtract", ids: [p, ...holes] });
+    }],
+    ["slot of lines and arcs", { parts: 1, holes: 0, area: 100 * 40 + Math.PI * 400 }, (s) => {
+      x(s, "draw.line", { from: [0, 0], to: [100, 0] });
+      x(s, "draw.line", { from: [0, 40], to: [100, 40] });
+      x(s, "draw.arc", { center: [100, 20], r: 20, startDeg: -90, endDeg: 90 });
+      x(s, "draw.arc", { center: [0, 20], r: 20, startDeg: 90, endDeg: 270 });
+    }],
+    ["ellipse with a text", { parts: 1, holes: 0, area: Math.PI * 200 * 70 }, (s) => {
+      x(s, "draw.ellipse", { center: [0, 0], rx: 200, ry: 70, rotationDeg: 20 });
+      x(s, "draw.text", { at: [0, 0], text: "PART" });
+    }],
+  ];
+  for (const [name, want, draw] of drawings) {
+    for (const units of ["mm", "in"]) {
+      const what = `${name}, ${units}`;
+      if (!step("files:cnc", what)) continue;
+      await each("files:cnc", what, () => {
+        const s = new Session(newDocument());
+        x(s, "doc.set", { units: "mm" });
+        draw(s);
+        const r = x(s, "export.cut", { units });
+        if (!r.ready || r.parts !== want.parts || r.holes !== want.holes) fail("files:cnc", what, `ready ${r.ready}, ${r.parts} parts, ${r.holes} holes`, JSON.stringify(want), "high");
+        if (notNumbers(r.content)) fail("files:cnc", what, `the DXF holds ${notNumbers(r.content)}`, "only numbers", "high");
+        if (/\n(TEXT|MTEXT|DIMENSION|HATCH|SPLINE|ELLIPSE|INSERT)\r?\n/.test(r.content)) fail("files:cnc", what, "more than lines, arcs and circles", "only what is cut", "high");
+        const back = new Session(newDocument());
+        x(back, "import.dxf", { text: r.content });
+        const again = x(back, "cut.check", { units });
+        if (!again.ready || again.parts !== want.parts || Math.abs(again.width - r.width) > 0.001 || Math.abs(again.height - r.height) > 0.001) fail("files:cnc", what, `opened again: ready ${again.ready}, ${again.width} x ${again.height}`, `${r.width} x ${r.height}`, "high");
+        const areas = back.doc.entities.map((e) => entityAreaAndPerimeter(e)?.area ?? 0).sort((a, b) => b - a);
+        const area = areas[0] - areas.slice(1).reduce((a, b) => a + b, 0);
+        if (Math.abs(area - want.area) > want.area * 0.002) fail("files:cnc", what, `the area is ${area.toFixed(1)} mm2`, want.area.toFixed(1), "high");
+      });
+    }
+  }
+}
+
 // ---------------------------------------------------------------- .tcad files and damaged input
 
 /** The same text damaged in a repeatable way. */
@@ -420,4 +466,4 @@ async function cli() {
   rmSync(dir, { recursive: true, force: true });
 }
 
-export const fileGroups: Record<string, () => Promise<void>> = { "files:dxf": dxf, "files:pictures": pictures, "files:panels": sheetsAndCuts, "files:damaged": broke, "files:cli": cli };
+export const fileGroups: Record<string, () => Promise<void>> = { "files:dxf": dxf, "files:pictures": pictures, "files:panels": sheetsAndCuts, "files:cnc": cncFiles, "files:damaged": broke, "files:cli": cli };

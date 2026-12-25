@@ -1,0 +1,494 @@
+// What a CNC machine cuts, taken out of a drawing, and what a shop would send it back for.
+//
+// Shops and CAM programs want closed outlines of lines and arcs (Vectric, Xometry, SendCutSend), every line once, full
+// circles as circles (so they can be drilled), and no text, dimensions or notes. So shapes are taken apart into lines
+// and arcs, those that meet end to end are joined, curves become arcs, and what is not a shape to cut stays out.
+import RBush from "rbush";
+import { hasOutline } from "./cover";
+import { intersectPrims } from "./intersections";
+import { type CurvePrim, type EllPrim, type Prim, type PrimContext, bulgeArc, closestOnPrim, isFullEllipse, primBBox, primContains, primDeriv, primPoint, primsOf, unionBox } from "./prims";
+import { interiorPoint, pointInRing } from "./regionOps";
+import { circleOf } from "./roundBack";
+import type { BBox, CadDocument, Entity, Id, Layer } from "./types";
+import { type Vec2, TAU, add, cross, dist, dot, normAngle, normalize, scale, sub } from "./vec";
+
+/** Ends closer than this always meet, mm. Files are written to a millionth, machines work to a tenth. */
+export const JOIN = 0.01;
+/** The widest gap that may be closed on request, mm. */
+export const MAX_GAP = 5;
+/** How far arcs may be off an ellipse or a free curve, mm. */
+const CURVE_TOL = 0.01;
+/** An outline of short lines that all lie this near a circle, mm, was a circle once. */
+const FACET_TOL = 0.26;
+
+/** A line, or an arc when `bulge` is not 0 (tan of a quarter of its angle, counter-clockwise above 0). */
+interface Piece {
+  a: Vec2;
+  b: Vec2;
+  bulge: number;
+  id: Id;
+}
+export interface CutPath {
+  layerId: Id;
+  closed: boolean;
+  /** Set when the outline is a full circle. */
+  circle?: { c: Vec2; r: number };
+  /** `bulge` is the edge that starts at the point. */
+  points: (Vec2 & { bulge?: number })[];
+  ids: Id[];
+  /** 0: the outside of a part, 1: a hole in it, 2: a part inside that hole. Open lines have none. */
+  depth?: number;
+}
+
+export type CutProblemType = "open" | "doubled" | "crossing" | "dashed" | "text" | "drawing" | "facets" | "gap" | "empty";
+export interface CutProblem {
+  type: CutProblemType;
+  /** The file is right without doing anything: the export takes care of it. */
+  fixed?: true;
+  message: string;
+  ids: Id[];
+  /** Where to look, in drawing mm. */
+  at?: Vec2;
+}
+export interface CutResult {
+  paths: CutPath[];
+  problems: CutProblem[];
+  /** Nothing is left that a person has to look at. */
+  ready: boolean;
+  box: BBox | null;
+  /** Closed outlines that are the outside of a part. */
+  parts: number;
+  holes: number;
+  open: number;
+}
+export interface CutChoice {
+  /** Only these shapes. */
+  ids?: ReadonlySet<Id>;
+  /** Only shapes on these layers. */
+  layers?: ReadonlySet<Id>;
+  /** Close gaps up to this wide, mm. */
+  gap?: number;
+  /** How lengths and places are said. */
+  say?: (mm: number) => string;
+}
+
+// ---------------------------------------------------------------- curves as arcs
+
+const turnBetween = (a: Vec2, b: Vec2) => Math.atan2(cross(a, b), dot(a, b));
+const pieceOf = (id: Id, a: Vec2, b: Vec2, bulge = 0): Piece => ({ a, b, bulge: Math.abs(bulge) < 1e-9 ? 0 : bulge, id });
+const primOf = (p: Piece): Prim => (p.bulge ? bulgeArc(p.a, p.b, p.bulge) : { t: "seg", a: p.a, b: p.b });
+
+/** Two arcs from p to q that leave and arrive in the directions of the curve. */
+function twoArcs(p: Vec2, tp: Vec2, q: Vec2, tq: Vec2, id: Id): Piece[] | null {
+  const v = sub(q, p);
+  const t = add(tp, tq);
+  const k = 2 * (1 - dot(tp, tq));
+  const vt = dot(v, t);
+  const vv = dot(v, v);
+  const d = Math.abs(k) < 1e-9 ? (Math.abs(vt) < 1e-12 ? NaN : vv / (2 * vt)) : (Math.sqrt(vt * vt + k * vv) - vt) / k;
+  if (!(d > 0) || !Number.isFinite(d)) return null;
+  const m = scale(add(add(p, q), scale(sub(tp, tq), d)), 0.5);
+  if (dist(p, m) < 1e-9 || dist(m, q) < 1e-9) return null;
+  return [pieceOf(id, p, m, Math.tan(turnBetween(tp, sub(m, p)) / 2)), pieceOf(id, m, q, Math.tan(turnBetween(sub(q, m), tq) / 2))];
+}
+
+function curvePieces(p: EllPrim | CurvePrim, id: Id): Piece[] {
+  const out: Piece[] = [];
+  const walk = (u0: number, u1: number, depth: number) => {
+    const [a, b] = [primPoint(p, u0), primPoint(p, u1)];
+    const mid = (u0 + u1) / 2;
+    if (depth > 9) return void (dist(a, b) > 1e-9 && out.push(pieceOf(id, a, b)));
+    const arcs = twoArcs(a, normalize(primDeriv(p, u0)), b, normalize(primDeriv(p, u1)), id);
+    const near = (q: Vec2) => arcs!.some((x) => closestOnPrim(primOf(x), q).distance <= CURVE_TOL);
+    if (arcs && arcs.every((x) => Math.abs(x.bulge) < 1) && [0.15, 0.3, 0.5, 0.7, 0.85].every((f) => near(primPoint(p, u0 + (u1 - u0) * f)))) out.push(...arcs);
+    else {
+      walk(u0, mid, depth + 1);
+      walk(mid, u1, depth + 1);
+    }
+  };
+  const [u0, u1] = p.t === "ell" ? [p.start, p.start + p.sweep] : [p.u0, p.u1];
+  // A free curve can turn many times, so it starts in more parts.
+  const parts = p.t === "ell" ? Math.max(1, Math.ceil(p.sweep / (Math.PI / 2) - 1e-9)) : Math.max(2, Math.min(64, Math.ceil(p.pts.length / 8)));
+  for (let i = 0; i < parts; i++) walk(u0 + ((u1 - u0) * i) / parts, u0 + ((u1 - u0) * (i + 1)) / parts, 0);
+  return out;
+}
+
+function piecesOf(prims: Prim[], id: Id): Piece[] {
+  return prims.flatMap((p): Piece[] => {
+    if (p.t === "seg") return dist(p.a, p.b) > 1e-6 ? [pieceOf(id, p.a, p.b)] : [];
+    if (p.t === "xline") return [];
+    if (p.t !== "arc") return curvePieces(p, id);
+    if (p.r < 1e-6) return [];
+    const n = Math.max(1, Math.ceil(p.sweep / Math.PI - 1e-9));
+    const at = (i: number) => primPoint(p, p.start + (p.sweep * i) / n);
+    // A full circle comes back to exactly the same point.
+    return Array.from({ length: n }, (_, i) => pieceOf(id, at(i), p.sweep >= TAU - 1e-9 && i === n - 1 ? at(0) : at(i + 1), Math.tan(p.sweep / n / 4)));
+  });
+}
+
+// ---------------------------------------------------------------- joining
+
+const flip = (p: Piece): Piece => ({ ...p, a: p.b, b: p.a, bulge: -p.bulge });
+
+/** A walk along pieces. Gives them back in order, each starting where the last one ended. */
+interface Chain {
+  pieces: Piece[];
+  closed: boolean;
+}
+
+/** Which ends are the same place: a number for every end of every piece (2i is `a`, 2i+1 is `b`). */
+function places(pieces: Piece[], tol: number): number[] {
+  const ends = pieces.flatMap((p) => [p.a, p.b]);
+  const up = ends.map((_, i) => i);
+  const find = (i: number): number => (up[i] === i ? i : (up[i] = find(up[i])));
+  const tree = new RBush<BBox & { i: number }>().load(ends.map((p, i) => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y, i })));
+  const near = (p: Vec2, d: number) => tree.search({ minX: p.x - d, minY: p.y - d, maxX: p.x + d, maxY: p.y + d }).filter((o) => dist(ends[o.i], p) <= d);
+  ends.forEach((p, i) => near(p, JOIN).forEach((o) => (up[find(o.i)] = find(i))));
+  if (tol > JOIN) {
+    // Only ends that meet nothing yet: the nearest other one, and never the two ends of one short piece.
+    const count = new Map<number, number>();
+    ends.forEach((_, i) => count.set(find(i), (count.get(find(i)) ?? 0) + 1));
+    const loose = ends.map((_, i) => i).filter((i) => count.get(find(i)) === 1);
+    const isLoose = new Set(loose);
+    const pairs = loose.flatMap((i) => near(ends[i], tol).filter((o) => o.i > i && isLoose.has(o.i) && (o.i >> 1 !== i >> 1 || dist(pieces[i >> 1].a, pieces[i >> 1].b) > tol * 2 || pieces[i >> 1].bulge)).map((o) => ({ i, j: o.i, d: dist(ends[i], ends[o.i]) })));
+    for (const { i, j } of pairs.sort((a, b) => a.d - b.d)) {
+      if (!isLoose.has(i) || !isLoose.has(j)) continue;
+      isLoose.delete(i);
+      isLoose.delete(j);
+      up[find(j)] = find(i);
+    }
+  }
+  return ends.map((_, i) => find(i));
+}
+
+function chainsOf(pieces: Piece[], tol: number): { chains: Chain[]; forks: { at: Vec2; ids: Id[] }[] } {
+  const place = places(pieces, tol);
+  const at = new Map<number, number[]>();
+  place.forEach((p, end) => at.set(p, [...(at.get(p) ?? []), end]));
+  const used = new Uint8Array(pieces.length);
+  const other = (end: number) => end ^ 1;
+  const chains: Chain[] = [];
+  /** From an end outwards, over places where just two ends meet. */
+  const follow = (from: number): { list: Piece[]; last: number } => {
+    const list: Piece[] = [];
+    let end = from;
+    for (;;) {
+      const i = end >> 1;
+      if (used[i]) break;
+      used[i] = 1;
+      list.push(end & 1 ? flip(pieces[i]) : pieces[i]);
+      const there = at.get(place[other(end)])!;
+      if (there.length !== 2) return { list, last: other(end) };
+      end = there[0] === other(end) ? there[1] : there[0];
+    }
+    return { list, last: -1 };
+  };
+  const take = (start: number) => {
+    const { list, last } = follow(start);
+    if (!list.length) return;
+    const closed = last < 0 || (list.length > 1 && place[last] === place[start]);
+    // Ends that were a little apart now are one point.
+    for (let i = 0; i + 1 < list.length; i++) list[i] = { ...list[i], b: list[i + 1].a };
+    if (closed) list[list.length - 1] = { ...list[list.length - 1], b: list[0].a };
+    chains.push({ pieces: list, closed });
+  };
+  // First from every place that isn't a plain joint, then the rings that are left.
+  for (const [, ends] of at) if (ends.length !== 2) for (const e of ends) take(e);
+  pieces.forEach((_, i) => take(2 * i));
+  const forks = [...at.values()].filter((l) => l.length > 2).map((l) => ({ at: l[0] & 1 ? pieces[l[0] >> 1].b : pieces[l[0] >> 1].a, ids: [...new Set(l.map((e) => pieces[e >> 1].id))] }));
+  return { chains, forks };
+}
+
+// ---------------------------------------------------------------- what is not cut
+
+/** Groups the program drew as a picture or a table: views of a thing, not the thing at full size. */
+function pictureGroups(doc: CadDocument): Map<Id, "table" | "panels" | "view"> {
+  const out = new Map<Id, "table" | "panels" | "view">();
+  for (const e of doc.entities) {
+    const g = e.groups?.at(-1);
+    if (!g) continue;
+    if (e.kind === "text" && e.table) out.set(g, "table");
+    else if (e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats || e.panelView)) out.set(g, "panels");
+    else if (e.kind === "polyline" && e.view3d) out.set(g, "view");
+  }
+  return out;
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The outlines of one shape, each a list of prims. Loose pieces of a symbol or a wall are one list that isn't closed. */
+function outlinesOf(e: Entity, ctx?: PrimContext): { prims: Prim[]; closed: boolean; ring?: Vec2[] }[] {
+  if (e.kind === "polyline") {
+    const straight = (points: Vec2[], bulges?: number[]) => (bulges?.some((b) => b) ? undefined : points);
+    const outer = { prims: primsOf({ ...e, holes: undefined }, ctx), closed: e.closed && e.points.length > 1, ring: e.closed ? straight(e.points, e.bulges) : undefined };
+    const holes = e.closed ? (e.holes ?? []).map((h, i) => ({ prims: primsOf({ ...e, points: h, bulges: e.holeBulges?.[i], holes: undefined }, ctx), closed: true, ring: straight(h, e.holeBulges?.[i]) })) : [];
+    return [outer, ...holes];
+  }
+  const closed = e.kind === "circle" || e.kind === "rect" || e.kind === "polygon" || (e.kind === "ellipse" && isFullEllipse(e)) || (e.kind === "spline" && e.closed);
+  return [{ prims: primsOf(e, ctx), closed }];
+}
+
+/** The circle that an outline of many equal short lines stands for: what older booleans and other programs leave of a round hole. */
+function facetedCircle(ring: Vec2[]): { c: Vec2; r: number } | null {
+  const n = ring.length;
+  if (n < 8) return null;
+  const c = { x: ring.reduce((s, p) => s + p.x, 0) / n, y: ring.reduce((s, p) => s + p.y, 0) / n };
+  const r = ring.reduce((s, p) => s + dist(p, c), 0) / n;
+  const side = 2 * r * Math.sin(Math.PI / n);
+  const near = Math.max(1e-3, r * 1e-4);
+  if (ring.some((p, i) => Math.abs(dist(p, c) - r) > near || Math.abs(dist(p, ring[(i + 1) % n]) - side) > near)) return null;
+  // Fewer and longer sides are meant as they are: an octagon.
+  return n >= 24 || r * (1 - Math.cos(Math.PI / n)) <= FACET_TOL ? { c, r } : null;
+}
+
+// ---------------------------------------------------------------- doubled and crossing lines
+
+interface Laid extends BBox {
+  prim: Prim;
+  piece: Piece;
+  chain: number;
+  i: number;
+}
+
+/** How long two pieces run along each other, mm, and where. */
+function shared(a: Prim, b: Prim): { len: number; at: Vec2 } | null {
+  if (a.t === "seg" && b.t === "seg") {
+    const len = dist(a.a, a.b);
+    const d = scale(sub(a.b, a.a), 1 / len);
+    if (Math.abs(cross(d, sub(b.a, a.a))) > JOIN || Math.abs(cross(d, sub(b.b, a.a))) > JOIN) return null;
+    const [s, t] = [dot(d, sub(b.a, a.a)), dot(d, sub(b.b, a.a))];
+    const [lo, hi] = [Math.max(0, Math.min(s, t)), Math.min(len, Math.max(s, t))];
+    return hi - lo > JOIN * 2 ? { len: hi - lo, at: add(a.a, scale(d, (lo + hi) / 2)) } : null;
+  }
+  if (a.t !== "arc" || b.t !== "arc" || dist(a.c, b.c) > JOIN || Math.abs(a.r - b.r) > JOIN) return null;
+  // Pieces are half circles at most, so they share one stretch or, end to end, none.
+  let best: { len: number; at: Vec2 } | null = null;
+  for (const from of [a.start, b.start]) {
+    const [u, v] = [normAngle(from - a.start), normAngle(from - b.start)];
+    const [inA, inB] = [u > TAU - 1e-9 ? 0 : u, v > TAU - 1e-9 ? 0 : v];
+    const sweep = Math.min(a.sweep - inA, b.sweep - inB);
+    if (sweep * a.r > JOIN * 2 && (!best || sweep * a.r > best.len)) best = { len: sweep * a.r, at: primPoint(a, from + sweep / 2) };
+  }
+  return best;
+}
+
+const key = (p: Piece) => {
+  const q = (v: number) => Math.round(v / JOIN);
+  const m = primPoint(primOf(p), p.bulge ? bulgeArc(p.a, p.b, p.bulge).start + (2 * Math.abs(Math.atan(p.bulge))) : 0.5);
+  return [[q(p.a.x), q(p.a.y)].join(), [q(p.b.x), q(p.b.y)].join()].sort().join("|") + `|${q(m.x)},${q(m.y)}`;
+};
+
+// ---------------------------------------------------------------- all together
+
+const flatPath = (p: CutPath): Vec2[] =>
+  p.points.flatMap((a, i) => {
+    const b = p.points[(i + 1) % p.points.length];
+    if (!a.bulge) return [a];
+    const arc = bulgeArc(a, b, a.bulge);
+    const n = Math.max(2, Math.ceil(arc.sweep / 0.2));
+    return Array.from({ length: n }, (_, k) => primPoint(arc, a.bulge! > 0 ? arc.start + (arc.sweep * k) / n : arc.start + arc.sweep * (1 - k / n)));
+  });
+
+export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice: CutChoice = {}): CutResult {
+  const say = choice.say ?? ((mm: number) => `${+mm.toFixed(2)} mm`);
+  const place = (p: Vec2) => `(${say(p.x)}, ${say(p.y)})`;
+  const layers = new Map(doc.layers.map((l) => [l.id, l]));
+  const tol = Math.max(JOIN, Math.min(choice.gap ?? 0, MAX_GAP));
+  const problems: CutProblem[] = [];
+  const pictures = pictureGroups(doc);
+
+  const goes = (e: Entity, l: Layer | undefined) => {
+    if (e.bufferOf || e.kind === "guide" || !l) return false;
+    if (choice.ids) return choice.ids.has(e.id);
+    if (choice.layers) return choice.layers.has(l.id);
+    return l.visible && !l.frozen && l.plot !== false;
+  };
+  const text: Id[] = [];
+  const out: Record<"table" | "panels" | "view" | "look", Id[]> = { table: [], panels: [], view: [], look: [] };
+  const dashed: Id[] = [];
+  const faceted: Id[] = [];
+  /** Shapes that are closed by themselves, and the rest, by layer. */
+  const rings = new Map<Id, Chain[]>();
+  const loose = new Map<Id, Piece[]>();
+  for (const e of doc.entities) {
+    const layer = layers.get(e.layerId);
+    if (!goes(e, layer)) continue;
+    const group = e.groups?.map((g) => pictures.get(g)).find((g) => g);
+    if (group) {
+      out[group].push(e.id);
+      continue;
+    }
+    if (e.kind === "text" || e.kind === "dimension") {
+      text.push(e.id);
+      continue;
+    }
+    if (e.revision !== undefined || !hasOutline(e) || (e.kind === "polygon" && (e.mask || e.picture))) {
+      out.look.push(e.id);
+      continue;
+    }
+    if ((e.style?.dash ?? layer!.dash ?? "solid") !== "solid") dashed.push(e.id);
+    for (const { prims, closed, ring } of outlinesOf(e, ctx)) {
+      const round = ring && facetedCircle(ring);
+      if (round) faceted.push(e.id);
+      const pieces = piecesOf(round ? [{ t: "arc", c: round.c, r: round.r, start: 0, sweep: TAU }] : prims, e.id);
+      if (!pieces.length) continue;
+      if (closed && pieces.length > 1) {
+        const { chains } = chainsOf(pieces, JOIN);
+        // An outline that touches itself comes apart here; the lines go with the loose ones then.
+        if (chains.length === 1 && chains[0].closed) {
+          rings.set(e.layerId, [...(rings.get(e.layerId) ?? []), chains[0]]);
+          continue;
+        }
+      }
+      loose.set(e.layerId, [...(loose.get(e.layerId) ?? []), ...pieces]);
+    }
+  }
+
+  // Lines that are drawn twice on one layer go in once. On two layers it may be meant, so that is only said.
+  const seen = new Map<string, { layer: Id; id: Id }>();
+  const twice = new Set<Id>();
+  const across = new Map<string, { a: Id; b: Id; at: Vec2 }>();
+  const isNew = (p: Piece, layerId: Id) => {
+    const old = seen.get(`${layerId} ${key(p)}`);
+    if (old && old.id !== p.id) return false;
+    const any = seen.get(key(p));
+    if (any && any.layer !== layerId) across.set(`${any.id} ${p.id}`, { a: any.id, b: p.id, at: p.a });
+    return !old;
+  };
+  const note = (p: Piece, layerId: Id) => {
+    const at = { layer: layerId, id: p.id };
+    seen.set(`${layerId} ${key(p)}`, at);
+    if (!seen.has(key(p))) seen.set(key(p), at);
+  };
+  const chains: (Chain & { layerId: Id })[] = [];
+  const forks: { at: Vec2; ids: Id[] }[] = [];
+  const closedGaps: { at: Vec2; d: number; ids: Id[] }[] = [];
+  for (const layer of doc.layers) {
+    for (const c of rings.get(layer.id) ?? []) {
+      const fresh = c.pieces.map((p) => isNew(p, layer.id));
+      if (fresh.some((x) => x)) chains.push({ ...c, layerId: layer.id });
+      else twice.add(c.pieces[0].id);
+      for (const p of c.pieces) note(p, layer.id);
+    }
+    const pieces = (loose.get(layer.id) ?? []).filter((p) => {
+      const fresh = isNew(p, layer.id);
+      if (!fresh) twice.add(p.id);
+      note(p, layer.id);
+      return fresh;
+    });
+    const joined = chainsOf(pieces, tol);
+    forks.push(...joined.forks);
+    if (tol > JOIN) {
+      const now = places(pieces, tol);
+      const before = places(pieces, JOIN);
+      const byPlace = new Map<number, number[]>();
+      now.forEach((p, i) => byPlace.set(p, [...(byPlace.get(p) ?? []), i]));
+      for (const [i, j] of byPlace.values()) {
+        if (j === undefined || before[i] === before[j]) continue;
+        const end = (k: number) => (k & 1 ? pieces[k >> 1].b : pieces[k >> 1].a);
+        closedGaps.push({ at: end(i), d: dist(end(i), end(j)), ids: [...new Set([pieces[i >> 1].id, pieces[j >> 1].id])] });
+      }
+    }
+    chains.push(...joined.chains.map((c) => ({ ...c, layerId: layer.id })));
+  }
+
+  const paths = chains.map(({ pieces, closed, layerId }): CutPath => {
+    const points = pieces.map((p) => ({ ...p.a, ...(p.bulge ? { bulge: p.bulge } : {}) }));
+    const circle = closed ? circleOf(pieces.map((p) => p.a), pieces.map((p) => p.bulge)) : null;
+    if (!closed) points.push({ ...pieces[pieces.length - 1].b });
+    return { layerId, closed, points, ids: [...new Set(pieces.map((p) => p.id))], ...(circle ? { circle } : {}) };
+  });
+
+  // Ends that meet nothing. Where three lines meet, it can't be told which of them is the outline.
+  const forkIds = new Set(forks.flatMap((f) => f.ids));
+  for (const f of forks) problems.push({ type: "open", ids: f.ids, at: f.at, message: `${f.ids.length > 2 ? count(f.ids.length, "shape") : "Several lines"} meet in one point at ${place(f.at)}, so it can't be told which lines are the outline. Every outline needs its own lines, and each end may meet only one other end.` });
+  const ends = paths.flatMap((p, i) => (p.closed ? [] : [p.points[0], p.points[p.points.length - 1]].map((at) => ({ i, at }))));
+  const looseAt = new RBush<BBox & { i: number; at: Vec2 }>().load(ends.map(({ i, at }) => ({ minX: at.x, minY: at.y, maxX: at.x, maxY: at.y, i, at })));
+  const size = (p: CutPath) => p.points.reduce((s, q) => Math.max(s, Math.abs(q.x - p.points[0].x), Math.abs(q.y - p.points[0].y)), 0);
+  paths.forEach((p, i) => {
+    if (p.closed || p.ids.some((id) => forkIds.has(id))) return;
+    const [a, b] = [p.points[0], p.points[p.points.length - 1]];
+    const reach = Math.max(1, size(p) / 10);
+    const next = [a, b]
+      .flatMap((end) => looseAt.search({ minX: end.x - reach, minY: end.y - reach, maxX: end.x + reach, maxY: end.y + reach }).filter((o) => o.at !== end).map((o) => ({ end, i: o.i, d: dist(o.at, end) })))
+      .filter((o) => o.d <= reach)
+      .sort((x, y) => x.d - y.d)[0];
+    // The other side of the gap says the same again.
+    if (next && next.i < i && !paths[next.i].closed && dist(a, b) > reach) {
+      const back = problems.find((q) => q.type === "open" && q.at && dist(q.at, next.end) <= next.d + JOIN);
+      if (back) return void (back.ids = [...new Set([...back.ids, ...p.ids])]);
+    }
+    problems.push({
+      type: "open",
+      ids: next ? [...new Set([...p.ids, ...paths[next.i].ids])] : p.ids,
+      at: next?.end ?? a,
+      message: next ? `An outline is open at ${place(next.end)}: the gap to the next end is ${say(next.d)}.` : `A line is not part of a closed outline: it starts at ${place(a)} and ends at ${place(b)}. That is right only if it is meant to be engraved, scored or cut as a single line.`,
+    });
+  });
+
+  // Lines on top of each other for a part of their length, and outlines that cross.
+  const laid: Laid[] = chains.flatMap((c, chain) =>
+    c.pieces.flatMap((piece, i): Laid[] => {
+      const prim = primOf(piece);
+      const b = primBBox(prim);
+      return b ? [{ ...b, prim, piece, chain, i }] : [];
+    }),
+  );
+  const tree = new RBush<Laid>().load(laid);
+  const told = new Set<string>();
+  for (const x of laid) {
+    for (const y of tree.search({ minX: x.minX - JOIN, minY: x.minY - JOIN, maxX: x.maxX + JOIN, maxY: x.maxY + JOIN })) {
+      if (y.chain < x.chain || (y.chain === x.chain && y.i <= x.i) || chains[x.chain].layerId !== chains[y.chain].layerId) continue;
+      const ids = [...new Set([x.piece.id, y.piece.id])];
+      const pair = `${x.chain} ${y.chain}`;
+      const over = shared(x.prim, y.prim);
+      if (over) {
+        if (told.has(`d ${pair}`)) continue;
+        told.add(`d ${pair}`);
+        problems.push({ type: "doubled", ids, at: over.at, message: `Two lines run on top of each other for ${say(over.len)} near ${place(over.at)}, so the machine would cut there twice.${ids.length > 1 ? " If two parts share an edge, move them apart by more than the width of the cutter." : ""}` });
+        continue;
+      }
+      if (told.has(`x ${pair}`)) continue;
+      const tip = (p: Vec2) => [x.piece.a, x.piece.b].some((q) => dist(p, q) <= JOIN * 2) || [y.piece.a, y.piece.b].some((q) => dist(p, q) <= JOIN * 2);
+      const hit = intersectPrims(x.prim, y.prim).find((h) => primContains(x.prim, h.u1) && primContains(y.prim, h.u2) && !tip(h.point));
+      if (!hit) continue;
+      told.add(`x ${pair}`);
+      problems.push({ type: "crossing", ids, at: hit.point, message: x.chain === y.chain ? `An outline crosses itself at ${place(hit.point)}.` : `Two outlines cross at ${place(hit.point)}, so one would be cut through the other. Join them with Union, or cut one out of the other with Subtract.` });
+    }
+  }
+  for (const { a, b, at } of [...across.values()].slice(0, 20)) problems.push({ type: "doubled", ids: [a, b], at, message: `The same line is on two layers, "${layers.get(doc.entities.find((e) => e.id === a)!.layerId)?.name}" and "${layers.get(doc.entities.find((e) => e.id === b)!.layerId)?.name}", near ${place(at)}, so it would be cut twice. Leave one of the layers out, or delete one of the lines.` });
+  if (dashed.length) problems.push({ type: "dashed", ids: dashed, message: `${count(dashed.length, "shape is", "shapes are")} dashed or a center line. The machine cuts a dashed line like any other, so leave out what is only a guide.` });
+
+  // What the file does by itself.
+  if (twice.size) problems.push({ type: "doubled", fixed: true, ids: [...twice], message: `${count(twice.size, "shape was", "shapes were")} drawn exactly twice. The file has every line once.` });
+  if (closedGaps.length) problems.push({ type: "gap", fixed: true, ids: [...new Set(closedGaps.flatMap((g) => g.ids))], at: closedGaps[0].at, message: `${count(closedGaps.length, "gap")} closed, the widest ${say(Math.max(...closedGaps.map((g) => g.d)))}.` });
+  if (faceted.length) problems.push({ type: "facets", fixed: true, ids: [...new Set(faceted)], message: `${count(faceted.length, "outline")} made of short straight lines ${faceted.length === 1 ? "is a circle" : "are circles"} in the file.` });
+  if (text.length) problems.push({ type: "text", fixed: true, ids: text, message: `${count(text.length, "text or dimension", "texts and dimensions")} left out. Words that have to be engraved must be drawn as shapes.` });
+  if (out.table.length || out.view.length || out.look.length) problems.push({ type: "drawing", fixed: true, ids: [...out.table, ...out.view, ...out.look], message: `Left out, because they are not shapes to cut: ${[out.table.length && "tables", out.view.length && "3D views", out.look.length && "revision marks, pictures or fills without an outline"].filter(Boolean).join(", ")}.` });
+  if (out.panels.length) problems.push({ type: "drawing", fixed: true, ids: out.panels, message: "Panel layouts and their details are left out, because they are pictures of the wall. Export Panel Cutting Files makes a file for every panel." });
+  if (!paths.length) problems.unshift({ type: "empty", ids: [], message: "There is nothing to cut in what you chose." });
+
+  // Which outline lies in which: an odd one is a hole.
+  const closed = paths.filter((p) => p.closed).map((p) => {
+    const flat = flatPath(p);
+    const xs = flat.map((q) => q.x);
+    const ys = flat.map((q) => q.y);
+    const b = xs.reduce((o, x, i) => ({ minX: Math.min(o.minX, x), maxX: Math.max(o.maxX, x), minY: Math.min(o.minY, ys[i]), maxY: Math.max(o.maxY, ys[i]) }), { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
+    return { ...b, p, flat };
+  });
+  const around = new RBush<(typeof closed)[number]>().load(closed);
+  for (const c of closed) {
+    const q = interiorPoint(c.flat);
+    c.p.depth = around.search({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y }).filter((o) => o !== c && o.minX <= c.minX + JOIN && o.maxX >= c.maxX - JOIN && o.minY <= c.minY + JOIN && o.maxY >= c.maxY - JOIN && pointInRing(q, o.flat)).length;
+  }
+  const boxes = laid.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }));
+  return {
+    paths,
+    problems,
+    ready: problems.every((p) => p.fixed),
+    box: boxes.length ? boxes.reduce(unionBox) : null,
+    parts: closed.filter((c) => c.p.depth! % 2 === 0).length,
+    holes: closed.filter((c) => c.p.depth! % 2 === 1).length,
+    open: paths.length - closed.length,
+  };
+}
