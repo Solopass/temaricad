@@ -6,7 +6,7 @@ import { type PrimContext, entityBBox, textCorners } from "../kernel/prims";
 import { POINT_MM, type SheetPage } from "../kernel/sheetPage";
 import type { CadDocument, CircleEntity, Entity, Id, Layer, PolylineEntity, TextEntity } from "../kernel/types";
 import { type Underlay, printedAt, underlayBox } from "../kernel/underlay";
-import { packLines } from "../kernel/underlayLines";
+import { MAX_LINES, packLines } from "../kernel/underlayLines";
 import type { Vec2 } from "../kernel/vec";
 import type { Op } from "./ops";
 import { DOUBT_TAG, FIXED_TAG, HOLE_TAG } from "./panelHoles";
@@ -112,7 +112,7 @@ export function panelsFromPdf(doc: CadDocument, ctx: PrimContext, page: SheetPag
   const gone = new Set(before.map((e) => e.id));
   ops.push(...doc.entities.map((entity, index) => ({ op: "remove" as const, entity, index })).filter((x) => gone.has(x.entity.id)).reverse());
   ops.push(...added.map((entity, n) => ({ op: "add" as const, entity, index: doc.entities.length - gone.size + n })));
-  if (behind || under.words?.data !== old?.words?.data || under.dots !== old?.dots) ops.push({ op: "docProps", before: { underlay: old }, after: { underlay: under } });
+  if (behind || under.words?.data !== old?.words?.data || under.wordTexts?.join("\n") !== old?.wordTexts?.join("\n") || under.dots !== old?.dots) ops.push({ op: "docProps", before: { underlay: old }, after: { underlay: under } });
 
   const names = new Set(chosen.map((i) => reading.panels[i].mark ?? ""));
   const doubts = reading.doubts
@@ -123,16 +123,17 @@ export function panelsFromPdf(doc: CadDocument, ctx: PrimContext, page: SheetPag
 }
 
 /** Where the words of the page stand, in pixels of its picture. `k`: pixels per point. */
-function wordsOn(page: SheetPage, k: number): Pick<Underlay, "words"> {
+function wordsOn(page: SheetPage, k: number): Pick<Underlay, "words" | "wordTexts"> {
+  const texts = page.texts.filter((t) => t.text.trim()).slice(0, MAX_LINES);
   const words = packLines(
-    page.texts.filter((t) => t.text.trim()).map((t) => {
+    texts.map((t) => {
       const [c, s] = [Math.abs(Math.cos(t.angle)), Math.abs(Math.sin(t.angle))];
       const [w, h] = [(t.w * c + t.h * s) / 2, (t.w * s + t.h * c) / 2];
       const [x, y] = [t.c.x, page.height - t.c.y];
       return { pts: [{ x: (x - w) * k, y: (y - h) * k }, { x: (x + w) * k, y: (y + h) * k }] };
     }),
   );
-  return words ? { words } : {};
+  return words ? { words, wordTexts: texts.map((t) => t.text.slice(0, 1000)) } : {};
 }
 /** As wide as most of the dots look, with the line around them, mm of paper. */
 function dotsOf(r: PanelReading, page: SheetPage): Pick<Underlay, "dots"> {
