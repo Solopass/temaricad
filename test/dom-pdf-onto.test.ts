@@ -30,6 +30,7 @@ afterAll(setHost({ confirm: (m) => (asked.push(m), answer) }));
 beforeEach(() => {
   [asked, answer, saved, picked, onto, last] = [[], true, null, null, null, ""];
   rememberPdf(null);
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; // an earlier test file may leave the desktop app switched on
   localStorage.setItem("temaricad.askWhere", "1");
   Object.assign(window, {
     showSaveFilePicker: async (o: { suggestedName: string }) => ({
