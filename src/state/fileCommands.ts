@@ -9,6 +9,7 @@ import { editingSymbol } from "./symbolEditOps";
 import { buildDisplayList } from "../io/plot";
 import { cuttingFiles, fileSafe } from "../io/cutFiles";
 import { type CutCheck, cutShapesDxf } from "../io/cutShapes";
+import { type CutSheets, cutSheetFiles } from "../io/cutSheets";
 import { writeXlsx } from "../io/xlsx";
 import { layoutPanels } from "../kernel/panels";
 import { panelWorkbook } from "../kernel/panelList";
@@ -465,6 +466,16 @@ export const exportCutShapes = (r: CutCheck, plainNames = false) =>
     await saveNew(
       { suggestedName: `${stem(drawingFileName())} cut.dxf`, filters: [DXF], data: cutShapesDxf(doc, r, { plainNames }) },
       left ? `Saved, but it is not ready to cut: there ${left === 1 ? "is 1 thing" : `are ${left} things`} to look at.` : `Ready to cut: ${r.width} x ${r.height} ${r.unit}, with the lower left corner at 0,0.`,
+    );
+  });
+
+/** The same parts laid out on sheets of material: a file for every sheet. */
+export const exportCutSheets = (r: CutCheck, sheets: CutSheets, plainNames = false) =>
+  reported("Export of sheets", async () => {
+    const n = sheets.sheets.length;
+    await saveNew(
+      { suggestedName: `${stem(drawingFileName())} sheets.zip`, filters: [{ name: "Zip", extensions: ["zip"] }], data: cutSheetFiles(store().doc, r, sheets, plainNames).zip },
+      `${sheets.parts} ${sheets.parts === 1 ? "part" : "parts"} on ${n} ${n === 1 ? "sheet" : "sheets"} saved, a DXF for each, with 0,0 at the sheet's lower left corner.`,
     );
   });
 

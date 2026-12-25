@@ -102,7 +102,7 @@ const TOOL_OF: Record<string, string> = {
   "sections.edit": "edit_panel_sections", "fixings.edit": "edit_panel_fixings", "revisions.list": "list_revisions", "revisions.add": "add_revision", "revisions.edit": "edit_revision", "revisions.remove": "edit_revision", "draw.revision": "draw_revision",
   "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
   "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.schedule": "schedule_openings", "opening.add": "insert_symbols", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
-  "panels.read": "read_panels", "holes.copy": "copy_holes", "holes.check": "check_holes", "cut.check": "check_cutting", "export.cut": "export_cutting", "panels.cut": "export_panel_cuts",
+  "panels.read": "read_panels", "holes.copy": "copy_holes", "holes.check": "check_holes", "cut.check": "check_cutting", "export.cut": "export_cutting", "export.cutsheets": "export_cutting", "panels.cut": "export_panel_cuts",
 };
 export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+(?:\.[a-z0-9]+)+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
 
