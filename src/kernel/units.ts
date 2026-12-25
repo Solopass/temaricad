@@ -266,9 +266,12 @@ export function formatAngle(rad: number, precision = 2): string {
   return `${Number(fixed) >= 360 ? (0).toFixed(precision) : fixed}°`;
 }
 
-/** A room's area as written on plans: m² in a mm drawing, where mm² runs to eight digits. */
+/** A room's area as written on plans: whole square feet, and m² in a mm drawing, where mm² runs to eight digits. */
 export function formatRoomArea(mm2: number, system: UnitSystem): string {
   // Under 0.1 m² is no room, and two decimals of a square metre would round it away.
+  // Plans give whole square feet; a closet of a few keeps a decimal.
+  const sqFt = Math.abs(mm2) / MM_PER.ft ** 2;
+  if ((system === "architectural" || system === "engineering" || system === "feet") && sqFt >= 0.1) return `${sqFt < 9.95 ? +sqFt.toFixed(1) : Math.round(sqFt)} sq ft`;
   return system === "mm" && Math.abs(mm2) >= 1e5 ? `${(Math.abs(mm2) / 1e6).toFixed(2)} m²` : formatArea(mm2, system);
 }
 
