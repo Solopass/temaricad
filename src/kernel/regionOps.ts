@@ -42,6 +42,23 @@ export function pointInRings(p: Vec2, rings: Vec2[][]): boolean {
   return inside;
 }
 
+/** `pointInRings` for many points: a ring whose height the point misses is passed over without walking it. */
+function ringsTest(rings: Vec2[][]): (p: Vec2) => boolean {
+  const spans = rings.map((ring) => {
+    let [lo, hi] = [Infinity, -Infinity];
+    for (const p of ring) {
+      if (p.y < lo) lo = p.y;
+      if (p.y > hi) hi = p.y;
+    }
+    return { ring, lo, hi };
+  });
+  return (p) => {
+    let inside = false;
+    for (const s of spans) if (p.y >= s.lo && p.y < s.hi && pointInRing(p, s.ring)) inside = !inside;
+    return inside;
+  };
+}
+
 function cleanRing(pts: Vec2[]): Vec2[] {
   const out: Vec2[] = [];
   for (const p of pts) if (!out.length || dist(out[out.length - 1], p) > SNAP) out.push(p);
@@ -455,9 +472,10 @@ export function booleanPolygons(ringsA: Vec2[][], ringsB: Vec2[][], op: BooleanO
   if (!segs.length) return [];
   const arr = buildArrangement(segs, true);
   const keptEdges = new Set<number>();
+  const [insideA, insideB] = [ringsTest(ringsA), ringsTest(ringsB)];
   const keepAt = (pt: Vec2) => {
-    const inA = pointInRings(pt, ringsA);
-    const inB = pointInRings(pt, ringsB);
+    const inA = insideA(pt);
+    const inB = insideB(pt);
     return op === "union" ? inA || inB : op === "subtract" ? inA && !inB : inA && inB;
   };
   for (const f of arr.faces) {
