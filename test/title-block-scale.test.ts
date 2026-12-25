@@ -44,3 +44,20 @@ describe("title block scale", () => {
     expect([shown(0), shown()]).toEqual(["As noted", "As noted"]);
   });
 });
+
+describe("sheets without anything to scale", () => {
+  test("a cover and a sheet of schedules give no scale, until something is drawn there", () => {
+    run("draw.table", { rows: [["SHEET", "TITLE"], ["A-101", "FLOOR PLAN"]], lines: "grid", at: [100000, 5000] });
+    run("draw.text", { text: "SMALL HOUSE", at: [100000, 7000] });
+    run("draw.solids", { at: [104000, 0], solids: [{ kind: "box", x: 0, y: 0, z: 0, w: 1000, d: 1000, h: 1000 }] });
+    run("layout.add", { name: "Cover", scale: 50, center: [103000, 4000] });
+    run("draw.circle", { center: [102000, 7000], r: 200 });
+    expect(shown(1)).toBe("");
+    expect(shown(0)).toBe("1:50");
+    run("draw.line", { from: [100000, 0], to: [101000, 0] });
+    expect(shown(1)).toBe("1:50");
+    run("undo");
+    run("doc.titleBlock", { scale: "NONE" });
+    expect(shown(1)).toBe("NONE");
+  });
+});

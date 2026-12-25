@@ -247,7 +247,7 @@ CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fi
 ### Paper & Title Block
 - **Rulers & Drawing Size (`Alt+Shift+R`)**: Paper size (Letter, Legal, Tabloid, ANSI C to E, ARCH A to E, A4 to A0), orientation, how many pages the drawing covers (across and up), and the ruler scale.
 - **Title Block (`Alt+Shift+B`)**: **Title**, **Drawn by**, **Date**, **Scale** and **Sheet no.** Under **Block** choose the small one in the corner, or the full one down the side with project, address, job number, companies, status and revisions. The drawing moves clear of the full block, on larger paper when it has to; when it can't, a note says so.
-- **Which scale it says**: Leave **Scale** blank. A layout then shows the scale of its largest window, and the model the scale it is plotted at. A plot fitted to the paper says `Not to scale`, unless it lands on a usual scale. `SCALE:` lines in the drawing follow the plot in the same way.
+- **Which scale it says**: Leave **Scale** blank. A layout then shows the scale of its largest window, or none when it has only words, tables and 3D pictures, such as a cover. The model shows the scale it is plotted at. A plot fitted to the paper says `Not to scale`, unless it lands on a usual scale. `SCALE:` lines in the drawing follow the plot in the same way.
 
 ### Layouts
 A layout is a sheet of paper with one or more windows (viewports) on the drawing, each at its own scale.

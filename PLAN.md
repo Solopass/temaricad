@@ -77,7 +77,7 @@ House plans. One invented house was drawn as a set of 15 sheets on December 25. 
 - Outside views, building sections, and roof, foundation and framing plans made from the floor plan.
 - Wall sections and details of framed walls and their foundations (the ready ones are for panel walls), and interior elevations.
 - Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
-- The title block gives a scale on covers and schedules too, where professional sheets give none.
+- In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.
 
 Sheets, text and revisions:
 

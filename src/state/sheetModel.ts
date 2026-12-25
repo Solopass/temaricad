@@ -3,6 +3,7 @@
 import type { BBox, CadDocument, Entity, Id, Layer, Layout, PolylineEntity, Sheet } from "../kernel/types";
 import { DEFAULT_SHEET } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
+import { entityBBox } from "../kernel/prims";
 import { PAPER_SIZES } from "../io/plot";
 
 function clampCount(n: unknown): number {
@@ -129,4 +130,32 @@ export function sheetBounds(doc: CadDocument): BBox {
  */
 export function zoomAtPaperSize(doc: CadDocument): number {
   return 96 / 25.4 / activeScale(doc);
+}
+
+const wordy = new WeakMap<CadDocument, Map<Id, boolean>>();
+/** A sheet with only words, tables and 3D pictures, such as a cover or a sheet of schedules. Nothing on it is to scale, so it has none. */
+export function withoutScale(doc: CadDocument, layout: Layout): boolean {
+  let known = wordy.get(doc);
+  if (!known) wordy.set(doc, (known = new Map()));
+  if (!known.has(layout.id)) known.set(layout.id, onlyWords(doc, layout));
+  return known.get(layout.id)!;
+}
+/** Paper mm. */
+const SIGN = 15;
+function onlyWords(doc: CadDocument, layout: Layout): boolean {
+  if (!layout.viewports.length) return true;
+  const shown = new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id));
+  const free = new Set(doc.entities.flatMap((e) => ((e.kind === "text" && e.table) || (e.kind === "polyline" && e.view3d) ? (e.groups?.slice(-1) ?? []) : [])));
+  let any = false;
+  for (const e of doc.entities) {
+    if (e.bufferOf || e.kind === "guide" || !shown.has(e.layerId)) continue;
+    const b = e.kind === "symbol" ? { minX: e.position.x, minY: e.position.y, maxX: e.position.x, maxY: e.position.y } : entityBBox(e);
+    if (!b) continue;
+    const seen = layout.viewports.find((v) => !v.layerOverrides?.[e.layerId]?.frozen && b.maxX > v.cx - (v.w * v.scale) / 2 && b.minX < v.cx + (v.w * v.scale) / 2 && b.maxY > v.cy - (v.h * v.scale) / 2 && b.minY < v.cy + (v.h * v.scale) / 2);
+    if (!seen) continue;
+    if (e.kind === "text" || free.has(e.groups?.at(-1) ?? "")) any = true;
+    // Small signs, as in a list of the symbols used, are no drawing at a scale either.
+    else if (e.kind === "dimension" || Math.max(b.maxX - b.minX, b.maxY - b.minY) > SIGN * seen.scale) return false;
+  }
+  return any;
 }
