@@ -4,6 +4,7 @@ import type { BBox, CadDocument, Entity, Id, PaperViewport, WallEntity } from ".
 import type { Vec2 } from "../kernel/vec";
 import { bandOffsets } from "../kernel/prims";
 import { pointInRings } from "../kernel/regionOps";
+import { viewOf } from "../state/solidViews";
 import { roomProblems } from "../state/roomCheck";
 import { isRoomTag, roomRings } from "../state/roomTags";
 import { bboxOf, fail, round, store } from "./common";
@@ -41,6 +42,10 @@ export function refusePartial(doc: CadDocument, ents: Entity[]) {
   for (const s of setsAmong(doc, ents, true)) {
     const members = doc.entities.filter((e) => e.groups?.at(-1) === s.group);
     if (members.every((e) => ids.has(e.id))) continue;
+    // A part of a 3D scene that goes by its own name can be taken out by it.
+    const view = viewOf(doc, members[0]);
+    const part = view && view !== "changed" ? [...new Set(view.recipe.solids.map((x) => x.part))].find((p) => p && ents.every((e) => e.tags?.includes(p))) : undefined;
+    if (part) fail(`${q(part)} is a part of the 3D view ${q(s.name)}, so nothing was deleted. To take it out: edit_solids {"name": ${q(s.name)}, "remove": [${q(part)}]}. To draw it anew just call draw_solids with the same name and "at".`);
     fail(`Some of these shapes are part of ${q(s.name)}, which ${s.changeWith} draws as a whole, so nothing was deleted. Change it with ${s.changeWith} {"name": ${q(s.name)}, ...}. To delete all of it: delete_entities {"ids": [${q(s.name)}]}.`);
   }
 }

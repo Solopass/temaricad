@@ -3,7 +3,7 @@
 import { translateEntity } from "../kernel/edit";
 import { DIM_SIDES, dimSpace, offThrough, placeSolidDim } from "../kernel/solidDims";
 import { pointInRings } from "../kernel/regionOps";
-import type { SolidsRecipe } from "../kernel/solidItems";
+import { type SolidsRecipe, namesOf } from "../kernel/solidItems";
 import { LINE_HEIGHT, shownText, textLines } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, PartAnchor, PolylineEntity, SolidDim, TextEntity, UnitSystem } from "../kernel/types";
@@ -116,7 +116,7 @@ export function partAt(doc: CadDocument, p: Vec2): PartAnchor | null {
 }
 
 export const partNames = (doc: CadDocument, view: Id): Set<string> =>
-  new Set(doc.entities.flatMap((e) => (inViewGroup(e, view) && e.view3d ? e.view3d.solids.flatMap((s) => (s.name ? [s.name] : [])) : [])));
+  new Set(doc.entities.flatMap((e) => (inViewGroup(e, view) && e.view3d ? e.view3d.solids.flatMap(namesOf) : [])));
 
 // ------------------------------------------------------------- dimensions
 

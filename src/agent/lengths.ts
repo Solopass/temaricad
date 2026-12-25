@@ -3,6 +3,7 @@
 // that would come out tiny because of a bare number is refused before anything is drawn.
 import { parseLength } from "../kernel/units";
 import { type Args, fail } from "./common";
+import { readPlace } from "./openingPlaces";
 import { AGENT_TOOLS } from "./toolDefs";
 
 interface Schema {
@@ -20,6 +21,9 @@ const UNIT = /[a-z'"]/i;
 const FEET_INCHES = /['"]|\b(ft|foot|feet|in|inch|inches)\b|\d(ft|in)/i;
 const EXAMPLES = '"30 ft", "6 ft 4 in", "5/8 in" or "900 mm"';
 
+/** Where an opening may also be placed by words. */
+const PLACED = /^openings\[\d+\]\.[xy]$/;
+
 function toMm(text: string, at: string): number {
   const tidy = text
     .replace(/[\u2018\u2019\u2032]/g, "'")
@@ -29,7 +33,7 @@ function toMm(text: string, at: string): number {
     // Without the last digits that adding feet and inches leaves behind.
     return Math.round(parseLength(tidy, "mm") * 1e6) / 1e6;
   } catch {
-    return fail(`${at}: ${JSON.stringify(text)} is not a size. Write a number in mm, or text such as ${EXAMPLES}.`);
+    return fail(`${at}: ${JSON.stringify(text)} is not a size. Write a number in mm, or text such as ${EXAMPLES}${PLACED.test(at) ? ', or "middle", "middle at 20 ft" or (x only) "evenly"' : ""}.`);
   }
 }
 
@@ -37,6 +41,8 @@ function convert(value: unknown, schemas: Schema[], at: string): unknown {
   const open = schemas.flatMap((s) => s.anyOf ?? [s]);
   if (typeof value === "string") {
     if (!open.some(isLength)) return value;
+    const place = PLACED.test(at) ? readPlace(value, (size) => toMm(size, at)) : null;
+    if (place) return place;
     const mm = toMm(value, at);
     if (mm <= 0 && open.some((s) => isLength(s) && s.exclusiveMinimum === 0)) fail(`${at} must be greater than 0`);
     return mm;

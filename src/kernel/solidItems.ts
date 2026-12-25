@@ -23,7 +23,7 @@ export const SOLID_FIELDS = {
 } as const satisfies Record<string, { need: readonly string[]; may: readonly string[] }>;
 export type SolidKind = keyof typeof SOLID_FIELDS;
 export const SOLID_KINDS = Object.keys(SOLID_FIELDS) as SolidKind[];
-const COMMON = ["name", "color", "material", "grain", "layer", "repeat"];
+const COMMON = ["name", "part", "color", "material", "grain", "layer", "repeat"];
 /** The two directions a kind's outline is drawn in. */
 export const OUTLINE_AXES: Partial<Record<SolidKind, readonly ["x" | "y", "y" | "z"]>> = { profile: ["x", "z"], slab: ["x", "y"], rail: ["y", "z"] };
 const POSITIVE = new Set(["w", "d", "h", "r", "length", "board"]);
@@ -34,6 +34,8 @@ export type SolidPoint = { x?: number; y?: number; z?: number; via?: { x?: numbe
 export interface SolidItem {
   kind: SolidKind;
   name?: string;
+  /** What a group of pieces that was added to the view later goes by, such as "Trees". Missing: the pieces the view began with. */
+  part?: string;
   color?: string;
   /** Id of a material (materials.ts). `color` changes its colour. */
   material?: string;
@@ -104,9 +106,11 @@ export function readSolid(raw: unknown, length: ReadLength = plainLength, layer:
       out[k] = n;
     }
   }
-  if (raw.name !== undefined) {
-    if (typeof raw.name !== "string" || !raw.name.trim() || /[,\r\n]/.test(raw.name)) fail('"name" must be text without commas or line breaks.');
-    out.name = (raw.name as string).trim();
+  for (const k of ["name", "part"]) {
+    const v = raw[k];
+    if (v === undefined) continue;
+    if (typeof v !== "string" || !v.trim() || /[,\r\n]/.test(v)) fail(`"${k}" must be text without commas or line breaks.`);
+    out[k] = (v as string).trim();
   }
   if (raw.color !== undefined) out.color = readColor(raw.color, "color");
   if (raw.material !== undefined) out.material = materialById(raw.material) ? raw.material : fail(`"material" must be ${MATERIAL_IDS.join(", ")}.`);
@@ -229,14 +233,19 @@ export interface RecipePicture extends SolidPicture {
   origin: Vec2 | null;
 }
 
-/** The camera a view is drawn with, and the box around each named piece. */
+/** What a piece can be called by: its own name, and the part it belongs to. */
+export const namesOf = (s: SolidItem): string[] => [...new Set([s.name, s.part].filter((n) => n !== undefined))];
+
+/** The camera a view is drawn with, and the box around each named piece or part. */
 export function viewSpace(recipe: SolidsRecipe): { cam: Camera; all: Box3; parts: Map<string, Box3> } {
   const sweeps = recipe.solids.map(repeated);
   const parts = new Map<string, Box3>();
   recipe.solids.forEach((s, i) => {
-    if (!s.name) return;
-    const [box, old] = [solidsBox(sweeps[i]), parts.get(s.name)];
-    parts.set(s.name, old ? joinBoxes(old, box) : box);
+    const box = solidsBox(sweeps[i]);
+    for (const name of namesOf(s)) {
+      const old = parts.get(name);
+      parts.set(name, old ? joinBoxes(old, box) : box);
+    }
   });
   const all = solidsBox(sweeps.flat());
   return { cam: cameraFor(recipe.view, all), all, parts };
