@@ -19,6 +19,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Text | Tables, callouts, paragraphs that wrap, words on sheets, find and replace | Dec 2026 |
 | CNC parts | A DXF with only the shapes to cut, a check whether it is ready and what a cutter of a given width would get wrong, a depth for grooves, pockets, engravings and drilled holes, round holes that stay round after Subtract, parts laid out on sheets of material, room for the cutter in inside corners (dogbones and T-bones) | Dec 2026 |
 | Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines, saving the drawing onto a copy of the PDF, reading panels and holes from a PDF sheet | Dec 2026 |
+| Comparing versions | Two PDFs or two drawings: a list of what changed with old and new on top of each other, a copy of the PDF with numbered clouds, clouds on the drawing | Dec 2026 |
 | Saving | First save and exports without the file window | Dec 2026 |
 
 ## Not checked yet
@@ -27,6 +28,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
   panel shop must check every job. The cutting files have not been opened in a cutting shop's software.
 - **No panel was ever drilled from copied holes.** The rules come from one real job and from the guides of Trespa and Fundermax; numbers that are our own choice are marked as such in `kernel/holePattern.ts` and `state/panelHoles.ts`.
 - **The files for CNC parts were never opened in the program of a real machine, and nothing was ever cut from them.** One was opened in FreeCAD 26.3: right sizes, closed outlines, layer names with their depth, and a tool path around the part at half a cutter's distance.
+- **Comparing versions was tried on one real sheet and on invented ones.** Sheets of other offices may write their lines and words in ways that give a longer list. It was not tried in the installed Windows app.
 - **DXF files were never opened in AutoCAD itself.** They are checked with ezdxf, and one was looked at in Autodesk's online viewer.
 - The local agent drew 3D walls and panel layouts from plain requests in one night of tests; about half passed. What went
   wrong was changed afterwards (sizes in feet and inches, changing a wall's layers, finding what is in the drawing, layouts
@@ -45,8 +47,13 @@ Wall panels:
 - Holes for the clips of folded panels in the cutting files. The side and the size of the inside-corner hole can only be chosen
   on the command line.
 
-- Hole dimensions: panels standing at an angle are measured level and upright, curved edges get no point to hold on to, and words of the PDF that lie where a hole goes are not moved.
+- Hole dimensions: panels standing at an angle are measured level and upright, curved edges get no point to hold on to.
+- Words under new holes on the copy of a PDF: only panel numbers move, and only when a spot on their panel is free of lines, holes and words; sizes and notes stay and are named. Drawings whose panels were read before this need them read again.
 - Copying holes: panels standing at an angle, holes inside symbols, and rails or studs behind the panels, which the program doesn't know. Holes copied to the panels of a layout don't go into its cutting files.
+
+Comparing versions:
+
+- Scans are compared as pictures only, turned pages and a PDF against a DXF not at all, and line thickness not by itself. In drawings with very small units a moved part can be listed as gone and new instead of moved. The local agent has no tool for it.
 
 CNC parts:
 

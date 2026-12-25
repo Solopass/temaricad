@@ -1,6 +1,6 @@
 // A picture that lies behind the drawing to trace over. It is saved in the drawing, but never plotted.
 import type { BBox } from "./types";
-import { type PackedLines, readPacked } from "./underlayLines";
+import { MAX_LINES, type PackedLines, readPacked } from "./underlayLines";
 import type { Vec2 } from "./vec";
 
 /** Where a PDF page came from. Its file is needed again to save the drawing onto a copy of it. */
@@ -33,6 +33,8 @@ export interface Underlay {
   lines?: PackedLines;
   /** Where words stand on a PDF page that panels were read from, as two corners of each, for dimensions to keep clear of. */
   words?: PackedLines;
+  /** What each of them says, in the same order. */
+  wordTexts?: string[];
   /** How wide that page draws its holes, mm of paper. */
   dots?: number;
   /** Don't snap to them. */
@@ -44,6 +46,7 @@ export const MAX_FADE = 0.95;
 export const MAX_IMAGE = 20_000_000;
 
 const pos = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.length <= MAX_LINES && v.every((t) => typeof t === "string" && t.length <= 1000);
 export const isImage = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_IMAGE && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(v);
 
 export const underlayBox = (u: Underlay): BBox => ({ minX: u.at.x, minY: u.at.y, maxX: u.at.x + u.w * u.size, maxY: u.at.y + u.h * u.size });
@@ -62,7 +65,7 @@ export function readUnderlay(raw: unknown): Underlay | null {
   const words = readPacked(u.words);
   const pdf = pos(u.paper) ? readSource(u.pdf) : null;
   const fade = typeof u.fade === "number" && u.fade >= 0 ? Math.min(MAX_FADE, u.fade) : 0;
-  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(pdf ? { pdf } : {}), ...(u.hidden ? { hidden: true } : {}), ...(lines ? { lines } : {}), ...(words ? { words } : {}), ...(pos(u.dots) && u.dots < 10 ? { dots: u.dots } : {}), ...(u.noSnap ? { noSnap: true } : {}) };
+  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(pdf ? { pdf } : {}), ...(u.hidden ? { hidden: true } : {}), ...(lines ? { lines } : {}), ...(words ? { words } : {}), ...(words && isTexts(u.wordTexts) ? { wordTexts: u.wordTexts } : {}), ...(pos(u.dots) && u.dots < 10 ? { dots: u.dots } : {}), ...(u.noSnap ? { noSnap: true } : {}) };
 }
 
 /** The scale a PDF page was printed at: model mm per mm of paper. */

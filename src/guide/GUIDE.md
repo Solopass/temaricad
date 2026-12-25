@@ -157,7 +157,7 @@ Reads the panels and their holes straight from a sheet, so that nobody has to tr
 - **Holes**: Sheets draw holes larger than they are. The real width comes from the legend or a note on the page. If there is none, the drawn width is used, and you are asked to check it. A hole whose width can't be known is drawn tiny and in red.
 - **Wrong things taken for panels**: Say how the numbers begin, such as `M-`, in **Panel numbers begin with**.
 - **Not possible**: A scan or a photo has no lines to read, and the window says so. A panel whose outline has a gap may be missed; its number is then in the list.
-- Afterwards **Panel Holes** copies, dimensions and checks holes, and **Save onto Copy of PDF** adds your new holes and their dimensions to the sheet. New holes get dots as wide as those the sheet has, because at true size they would be too small to see.
+- Afterwards **Panel Holes** copies, dimensions and checks holes, and **Save onto Copy of PDF** adds your new holes and their dimensions to the sheet. New holes get dots as wide as those the sheet has, because at true size they would be too small to see. A panel number that stands where a new hole goes moves a little on the copy, to a free spot on the same panel, and the message after saving names it. Any other word under a new hole stays where it is, because its place may mean something: the message names those too, so look at them.
 - **Before anyone cuts or drills**: Compare the panels with the sheet, above all those in the list. No professional has reviewed this reading. CLI/MCP: `panels.read`.
 
 ### Holes on Drawn Panels (`Arrange ▸ Panel Holes…`)
@@ -300,11 +300,25 @@ Writes a DXF with only the shapes to cut, at full size, for a router, laser, wat
 - **Picture or PDF behind the drawing**: **View ▸ Picture or PDF Behind Drawing…** puts a photo, a scan or a page of a PDF behind the drawing to trace over. A PDF page comes in at its true size when **Printed at** shows the scale it was printed at; a single scale written on the page is found for you. The arrows turn the pages, each at the same place and scale, so the floors of one set lie on each other. **Set True Size…**: click two points and type their real distance. While you trace a PDF, the cursor snaps to the ends, crossings, middles and circle centres of its lines, as the **Modifiers** palette is set; **Snap to its lines** turns that off. A scan has no lines to snap to. Do **Set True Size…** for pictures, and to check a PDF, since many are shrunk to fit other paper. To give a 3D view the angle of the picture, select the view first, then **Match 3D View…** and drag at least 5 corners of the blue box onto the same corners in the picture; **Corners of** switches to one piece, such as the panels. The picture is saved with the drawing and never plotted. CLI/MCP: `underlay.set`, `underlay.info`, `underlay.remove`, `solids.match`; `export.png` with `underlay` shows it.
 
 ### Saving onto a Copy of the PDF
-- With a PDF page behind the drawing, **File ▸ Save onto Copy of PDF** saves a new PDF: the original with what you drew added to that page, at the right place and scale, as sharp lines. Everything that was in the PDF stays as it was, and the original file is never changed. The copy gets the name of the original with `with changes` after it.
+- With a PDF page behind the drawing, **File ▸ Save onto Copy of PDF** saves a new PDF: the original with what you drew added to that page, at the right place and scale, as sharp lines. Everything that was in the PDF stays as it was, except panel numbers that make room for new holes, and the original file is never changed. The copy gets the name of the original with `with changes` after it.
 - What shows and plots is added. Hide the layers that should stay out. Things are drawn at their real size, so a small hole is a small dot on a sheet at 1/4" = 1'-0". What is already in the PDF can't be moved or changed. Panels and holes that were read from the PDF are left out, because the page shows them already.
 - The drawing keeps only a picture of the page, so the PDF itself is needed. The desktop app looks where it was, then beside the drawing. When it isn't there, or in a browser, you are asked to choose it. When the file was changed since, you are asked first, and a page of another size is refused.
 - Not possible: PDFs that are protected (encrypted), or whose index is damaged; the message says which. A signed PDF works, but PDF programs will say that the copy was changed after signing.
 - CLI/MCP: `underlay.export plan.tcad --out copy.pdf`, with `--pdf` when the original was moved.
+
+### Comparing Two Versions (`File ▸ Compare Versions…`)
+When someone sends a revised sheet, this shows what changed: holes that moved, new sizes, other words, things added or taken away.
+
+1. Choose the old and the new version: two PDFs, or two drawings (DXF or `.tcad`). **This Drawing** takes the open one as the new version.
+2. Go through the list with the arrows. Each entry has a number, the panels it lies on and what changed. On the sheet, red is gone and green is new. **Old alone** and **New alone** show one version.
+3. **Save Marked PDF** writes a copy of the new version with numbered clouds. **Put Clouds on Drawing** marks the changes in the open drawing as a revision, in one step that can be undone.
+
+- **Sets of sheets**: Pages are paired by the words on them, so an added sheet doesn't upset the others. The page list shows how many changes each has.
+- **A sheet that lies elsewhere**: If the whole drawing moved on the page or was printed at another size, it is laid on the old one first, and a note says so. A view that moved by itself is one entry.
+- **Only the words changed**: This stands under a size that is written differently while no line beside it moved. Ask which of the two is right.
+- **Looks different here**: Something without lines or words of its own changed, such as a hatch, a picture, a shade or a note from a PDF program. Go and look.
+- **What it can't do**: Lines in a PDF are a little rounded, and moves smaller than the note names can't be seen. The thickness of lines isn't compared by itself. Scans are compared only as pictures, so small changes can be missed. Hidden layers are left out, and named. What a DXF has that TemariCad can't read isn't compared either; the notes name it.
+- **Before anyone cuts or orders**: Use the list to find changes, not as proof that there are no others. CLI: `tcad compare old.pdf new.pdf --out marked.pdf`.
 
 ### Turning a Picture into Lines
 To get lines from a photo, JPG or PNG without tracing by hand, turn it into a DXF with openvector, then open that file.

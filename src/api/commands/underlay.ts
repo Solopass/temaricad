@@ -105,7 +105,7 @@ register({
 register({
   name: "underlay.export",
   summary:
-    "A copy of the PDF behind the drawing with the drawing added to its page: at the right place and scale, as sharp lines, everything already in the PDF unchanged. What shows and plots is added; hide the layers that should stay out. Returns base64 in `base64`; with the CLI use --out. The original is never written to.",
+    "A copy of the PDF behind the drawing with the drawing added to its page: at the right place and scale, as sharp lines, everything already in the PDF unchanged, except that a panel number moves aside on its panel where a new hole would cover it. `moved` lists those (by: how far, x and y), `covered` the other words that a new hole lies on. What shows and plots is added; hide the layers that should stay out. Returns base64 in `base64`; with the CLI use --out. The original is never written to.",
   mutates: false,
   args: {
     type: "object",
@@ -115,6 +115,7 @@ register({
       changed: { type: "boolean", description: "true: use the PDF although it is not the same file as the one behind the drawing any more. Its page must still have the same size." },
       monochrome: { type: "boolean", description: "Draw everything black." },
       read: { type: "boolean", description: "true: also draw the panels and holes that panels.read took from this page. Default: they are left out, because the page shows them already." },
+      keepLabels: { type: "boolean", description: "true: leave every word of the page where it is. Default: a panel number that a new hole would cover moves to a free spot on its panel." },
     },
     additionalProperties: false,
   },
@@ -133,10 +134,10 @@ register({
     if (!isPdf(bytes)) throw new CommandError("bad_args", "That is not a PDF.", { argument: "pdf" });
     if (source && a.changed !== true && !isSamePdf(bytes, source)) throw new CommandError("bad_args", `That is not the same file as the "${source.name}" that was put behind the drawing: another PDF, or another version. Give changed: true to use it anyway, and check afterwards that everything lies in the right place.`, { argument: "pdf" });
     try {
-      const r = drawingOntoPdf(s.doc, s.index.ctx ?? {}, bytes, { page: a.page as number | undefined, monochrome: a.monochrome === true, read: a.read === true });
+      const r = drawingOntoPdf(s.doc, s.index.ctx ?? {}, bytes, { page: a.page as number | undefined, monochrome: a.monochrome === true, read: a.read === true, keepLabels: a.keepLabels === true });
       let out = "";
       for (let i = 0; i < r.pdf.length; i += 8190) out += btoa(String.fromCharCode(...r.pdf.subarray(i, i + 8190)));
-      return { format: "pdf", page: r.page, drawn: r.drawn, outside: r.outside, ...(r.notes.length ? { notes: r.notes } : {}), bytes: r.pdf.length, base64: out };
+      return { format: "pdf", page: r.page, drawn: r.drawn, outside: r.outside, ...(r.moved.length ? { moved: r.moved } : {}), ...(r.covered.length ? { covered: r.covered } : {}), ...(r.notes.length ? { notes: r.notes } : {}), bytes: r.pdf.length, base64: out };
     } catch (e) {
       if (e instanceof PdfProblem) throw new CommandError("no_result", e.message);
       throw e;
