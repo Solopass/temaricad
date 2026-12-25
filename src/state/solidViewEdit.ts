@@ -1,4 +1,5 @@
 // Opening a 3D view from the selection, and putting a new or changed one on the drawing.
+import { dimStyleOf } from "../kernel/dimensions";
 import { type SolidsRecipe, MAX_SOLIDS, countSolids, pictureOf } from "../kernel/solidItems";
 import type { Entity } from "../kernel/types";
 import { postNotice } from "./notices";
@@ -55,7 +56,7 @@ function missingNotes(shapes: Entity[], recipe: SolidsRecipe, m: Placement, grou
   const { doc } = store();
   const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
   if (!layer || !canEditLayer(doc, layer.id)) return [];
-  const look = { layerId: layer.id, k: layer.scale || 1, units: doc.units, height: useToolStore.getState().settings.textHeight, newId };
+  const look = { layerId: layer.id, k: layer.scale || 1, units: doc.units, style: dimStyleOf(doc), height: useToolStore.getState().settings.textHeight, newId };
   return wallNotes(shapes, group, recipe, m, look, { callouts: true, dims: true }, doc.entities.filter(isViewNote));
 }
 

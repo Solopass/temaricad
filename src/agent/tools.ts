@@ -7,6 +7,7 @@ import { entityBBox } from "../kernel/prims";
 import { addPatch, removePatch, replacePatch } from "../state/ops";
 import { editingSymbol } from "../state/symbolEditOps";
 import { isWindow } from "../state/doorSwing";
+import { notesOn } from "../state/viewNotes";
 import { titleBlockOf } from "../state/titleBlock";
 import { newId } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
@@ -194,9 +195,14 @@ const handlers: Record<string, Handler> = {
     onlyKeys(a, ["ids"], "delete_entities");
     const { doc } = store();
     guardEditable(doc);
-    const ents = editable(doc, idsArg(a));
-    if (!ents.length) fail("'ids' is empty");
-    refusePartial(doc, ents);
+    const asked = editable(doc, idsArg(a));
+    if (!asked.length) fail("'ids' is empty");
+    refusePartial(doc, asked);
+    // The callouts and dimensions of a 3D view go with it: left behind they would point at nothing.
+    const going = new Set(asked.map((e) => e.id));
+    const groups = new Set(asked.flatMap((e) => (e.kind === "polyline" && e.view3d ? e.groups!.slice(-1) : [])));
+    const notes = doc.entities.filter((e) => !going.has(e.id) && !e.locked && groups.has(notesOn(e) ?? ""));
+    const ents = [...asked, ...notes];
     const parts = partsAmong(ents);
     const own = ownObjects();
     const others = host.unattended ? [] : ents.filter((e) => !own.has(e.id));
@@ -214,7 +220,7 @@ const handlers: Record<string, Handler> = {
         : {};
     const still = editable(now, ents.map((e) => e.id));
     store().commit(removePatch(now, `${AGENT_LABEL}delete`, still.map((e) => e.id)));
-    return { deleted: still.length, ...(parts.length ? { note: `The whole scene is gone, also its parts ${parts.map((p) => JSON.stringify(p)).join(", ")}.` } : {}), ...copy };
+    return { deleted: still.length, ...(notes.length ? { withNotes: notes.length } : {}), ...(parts.length ? { note: `The whole scene is gone, also its parts ${parts.map((p) => JSON.stringify(p)).join(", ")}.` } : {}), ...copy };
   },
 
   set_layer(a) {

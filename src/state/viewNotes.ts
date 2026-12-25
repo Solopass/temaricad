@@ -2,14 +2,15 @@
 // redrawn follow it, in the same undo step.
 import { translateEntity } from "../kernel/edit";
 import { DIM_SIDES, dimSpace, offThrough, placeSolidDim } from "../kernel/solidDims";
-import { pointInRings } from "../kernel/regionOps";
+import { type DimStyle, dimGeometry, textBox } from "../kernel/dimensions";
+import { booleanPolygons, pointInRings } from "../kernel/regionOps";
 import { type SolidsRecipe, namesOf } from "../kernel/solidItems";
 import { LINE_HEIGHT, shownText, textLines } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, PartAnchor, PolylineEntity, SolidDim, TextEntity, UnitSystem } from "../kernel/types";
 import { formatLength, withoutZeroFeet } from "../kernel/units";
 import { type Vec2, add, dist, scale, sub } from "../kernel/vec";
-import { type WallBuild, type WallPart, placeParts, sideOf } from "../kernel/wallBuild";
+import { PART_DEFAULTS, type WallBuild, type WallPart, placeParts, sideOf } from "../kernel/wallBuild";
 import type { Op } from "./ops";
 import { type Placement, place, viewOf } from "./solidViews";
 
@@ -19,6 +20,9 @@ export const isPartCallout = (e: Entity): e is PartCallout => e.kind === "text" 
 const isViewDim = (e: Entity): e is ViewDim => e.kind === "dimension" && !!e.solid;
 /** Follows a 3D view by itself. */
 export const isViewNote = (e: Entity): boolean => isPartCallout(e) || isViewDim(e);
+
+/** The 3D view that a callout or dimension belongs to. */
+export const notesOn = (e: Entity): Id | undefined => (isPartCallout(e) ? e.callout.on.view : isViewDim(e) ? e.solid.view : undefined);
 
 /** Points a copied note at the copy of its view, and a panel list or panel details at the copy of their layout. Changes `e`. */
 export function relink(e: Entity, copyOf: (view: Id) => Id | undefined) {
@@ -169,11 +173,35 @@ export function besideView(shapes: Entity[], view: Id, tip: Vec2, h: number): { 
   return { position: { x: left ? b.minX - 5 * h : b.maxX + 5 * h, y: tip.y + 2 * h }, align: left ? "right" : "left" };
 }
 
+/** Membranes are too thin for a thickness that says something, mm. */
+const THIN = 3;
+/** The name of a layer with its thickness, and for bars how far apart they are, as details have it: 6" METAL STUDS @ 16" O.C. */
+function usualNote(l: WallPart, mm: number, units: UnitSystem): string {
+  const name = (l.name ?? l.kind).toUpperCase();
+  // A name with a size in it says it already. Folded panels are as deep as their edges, which is not how thick they are.
+  if (/\d/.test(name) || mm < THIN || l.material === "membrane" || l.kind === "clips" || (l.kind === "panels" && l.face !== undefined)) return name;
+  const size = (v: number) => withoutZeroFeet(formatLength(v, units));
+  return `${size(mm)} ${name}${l.kind === "bars" ? ` @ ${size(l.spacing ?? PART_DEFAULTS.bars.spacing)} O.C.` : ""}`;
+}
+
+/** Nothing of an air gap shows. An arrow points into it, beside the layer in front of it. */
+export function gapTip(recipe: SolidsRecipe, m: Placement, view: Id, part: string): { tip: Vec2; on: PartAnchor } | null {
+  const { wall } = recipe;
+  const i = wall ? wall.layers.findIndex((l) => l.name === part && l.kind === "gap") : -1;
+  if (!wall || i < 0) return null;
+  const side = sideOf(recipe.view);
+  const places = placeParts(wall, side);
+  const front = wall.layers.reduce((n, l, k) => (k < i && !l.within && l.kind !== "gap" ? k : n), -1);
+  const by = places[front < 0 ? i : front];
+  const p = { x: side === "right" ? by.x1 : by.x0, y: (places[i].y0 + places[i].y1) / 2, z: by.z0 + (by.z1 - by.z0) * 0.62 };
+  return { tip: place(m, dimSpace(recipe).cam.project(p)), on: { view, part, at: [0.5, 0.5] } };
+}
+
 /** The words of a wall layer's callout. */
 export function noteText(wall: WallBuild, i: number, units: UnitSystem): string {
   const l = wall.layers[i];
   const p = placeParts(wall)[i];
-  return (l.note ?? (l.name ?? l.kind).toUpperCase()).replace(/\{thickness\}/g, withoutZeroFeet(formatLength(p.y1 - p.y0, units)));
+  return (l.note ?? usualNote(l, p.y1 - p.y0, units)).replace(/\{thickness\}/g, withoutZeroFeet(formatLength(p.y1 - p.y0, units)));
 }
 const layerIndex = (wall: WallBuild, part: string) => wall.layers.findIndex((l) => l.name === part);
 
@@ -185,6 +213,8 @@ export interface NoteLook {
   /** The scale of that layer. */
   k: number;
   units: UnitSystem;
+  /** How dimensions look, to keep their numbers apart. */
+  style: DimStyle;
   /** Paper mm. */
   height: number;
   newId(): Id;
@@ -206,7 +236,7 @@ export function wallNotes(shapes: Entity[], view: Id, recipe: SolidsRecipe, m: P
     const all = wall.layers.flatMap((l, i) => {
       if (!l.name || done.has(l.name) || seen.has(l.name)) return [];
       seen.add(l.name);
-      const t = partTip(shapes, view, l.name);
+      const t = l.kind === "gap" ? gapTip(recipe, m, view, l.name) : partTip(shapes, view, l.name);
       return t ? [{ ...t, text: noteText(wall, i, look.units) }] : [];
     });
     const middle = (box.minX + box.maxX) / 2;
@@ -229,13 +259,48 @@ export function wallNotes(shapes: Entity[], view: Id, recipe: SolidsRecipe, m: P
     const side = sideOf(recipe.view);
     const done = new Set(have.flatMap((e) => (isViewDim(e) && e.solid.view === view && e.solid.along === "y" ? [e.solid.from] : [])));
     const places = placeParts(wall, side);
+    const taken = have.flatMap((e) => (isViewDim(e) && e.solid.view === view ? numberBox(e, look) : []));
     wall.layers.forEach((l, i) => {
       if (!l.name || l.within || done.has(l.name) || places[i].y1 - places[i].y0 < THICK) return;
-      const shape = viewDimShape(recipe, m, { view, along: "y", from: l.name, side, off: (7 * look.k) / size(m) });
-      if (shape) out.push({ id: look.newId(), layerId: look.layerId, kind: "dimension", dimType: "aligned", ...shape });
+      const made = clearDim({ id: look.newId(), layerId: look.layerId, kind: "dimension", dimType: "aligned" }, recipe, m, { view, along: "y", from: l.name, side, off: (7 * look.k) / size(m) }, look, taken);
+      if (made) (out.push(made), taken.push(...numberBox(made, look)));
     });
   }
   return out;
+}
+
+/** The box around the number of a dimension, as corners. */
+function numberBox(e: DimensionEntity, look: Pick<NoteLook, "k" | "style" | "units">): Vec2[][] {
+  const t = dimGeometry(e, look.k, look.style, look.units).text;
+  return t ? [textBox(t)] : [];
+}
+const crosses = (a: Vec2[], b: Vec2[]) => booleanPolygons([a], [b], "intersect").length > 0;
+
+/** The dimension at `solid.off` or as far out as it takes for its number to stand clear of the others. */
+function clearDim(base: Pick<DimensionEntity, "id" | "layerId" | "kind" | "dimType"> & Partial<DimensionEntity>, recipe: SolidsRecipe, m: Placement, solid: SolidDim, look: Pick<NoteLook, "k" | "style" | "units">, taken: Vec2[][]): DimensionEntity | null {
+  const step = (1.6 * look.style.textHeight * look.k) / size(m);
+  let first: DimensionEntity | null = null;
+  for (let n = 0; n < 12; n++) {
+    const shape = viewDimShape(recipe, m, { ...solid, off: (solid.off ?? 0) + n * step });
+    if (!shape) return null;
+    const e = { ...base, ...shape } as DimensionEntity;
+    first ??= e;
+    if (!numberBox(e, look).some((b) => taken.some((t) => crosses(b, t)))) return e;
+  }
+  return first;
+}
+
+/** Thickness dimensions of a wall whose numbers run into each other, for instance after a layer got thinner, moved out until they don't. */
+export function spreadDims(doc: CadDocument, view: Id, recipe: SolidsRecipe, m: Placement, look: Pick<NoteLook, "k" | "style" | "units">): [Entity, Entity][] {
+  const taken: Vec2[][] = [];
+  return doc.entities.flatMap((e): [Entity, Entity][] => {
+    if (!isViewDim(e) || e.solid.view !== view) return [];
+    const box = numberBox(e, look);
+    const clear = e.solid.along !== "y" || !box.some((b) => taken.some((t) => crosses(b, t)));
+    const after = clear ? e : (clearDim(e, recipe, m, e.solid, look, taken) ?? e);
+    taken.push(...numberBox(after, look));
+    return after === e ? [] : [[e, after]];
+  });
 }
 
 // ------------------------------------------------------------- following
@@ -304,7 +369,7 @@ export function viewNoteOps(doc: CadDocument, ops: readonly Op[]): Op[] {
       const T = touched.get(id);
       // The view was moved as a whole, so its notes go along.
       if (T && !mine) after = shiftWith(e, T);
-      after = isPartCallout(after) ? followPart(doc, after, shapes, mine, renamed, viewFor(id)?.recipe.wall) : followSize(after as ViewDim, mine, renamed, viewFor(id));
+      after = isPartCallout(after) ? followPart(doc, after, shapes, mine, renamed, viewFor(id)) : followSize(after as ViewDim, mine, renamed, viewFor(id));
     }
     if (after !== e) out.push({ op: "replace", before: e, after });
   }
@@ -316,7 +381,8 @@ function shiftWith(e: Entity, T: Transform2D): Entity {
   return translateEntity(e, sub(apply(T, from), from));
 }
 
-function followPart(doc: CadDocument, e: PartCallout, shapes: PolylineEntity[], mine: Op | undefined, renamed: (view: Id, part: string) => string, wall: WallBuild | undefined): Entity {
+function followPart(doc: CadDocument, e: PartCallout, shapes: PolylineEntity[], mine: Op | undefined, renamed: (view: Id, part: string) => string, view: { recipe: SolidsRecipe; placement: Placement } | null): Entity {
+  const wall = view?.recipe.wall;
   const changed = mine?.op === "replace" ? mine : null;
   // Someone put the arrow somewhere else: it holds on to what is there now, if anything.
   if (changed?.grip?.handle === "tip") {
@@ -334,7 +400,7 @@ function followPart(doc: CadDocument, e: PartCallout, shapes: PolylineEntity[], 
     if (i >= 0) text = noteText(wall, i, doc.units);
   }
   const areas = areasOf(shapes, part);
-  const tip = areas.length ? landing(areas, on.at) : e.callout.points[0];
+  const tip = areas.length ? landing(areas, on.at) : ((view && gapTip(view.recipe, view.placement, on.view, part)?.tip) ?? e.callout.points[0]);
   if (on === e.callout.on && text === e.text && near(tip, e.callout.points[0])) return e;
   return { ...e, text, callout: { points: [tip, ...e.callout.points.slice(1)], on } };
 }

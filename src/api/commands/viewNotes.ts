@@ -1,10 +1,11 @@
 // draw.callout: text with an arrow, which can hold on to a part of a 3D view. draw.dim3d: a real size along
 // the slant of a 3D view. wall3d.notes: both for all layers of a wall.
 import { dimSpace, placeSolidDim } from "../../kernel/solidDims";
+import { dimStyleOf } from "../../kernel/dimensions";
 import type { Entity, PartAnchor, SolidDim, TextEntity } from "../../kernel/types";
 import type { Vec2 } from "../../kernel/vec";
-import { addPatch } from "../../state/ops";
-import { type NoteLook, besideView, isViewNote, partAt, partNames, partTip, viewDimShape, wallNotes } from "../../state/viewNotes";
+import { addPatch, replacePatch } from "../../state/ops";
+import { type NoteLook, besideView, gapTip, isViewNote, partAt, partNames, partTip, spreadDims, viewDimShape, wallNotes } from "../../state/viewNotes";
 import { CommandError, assertLayerWritable, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { type SessionLike, newId } from "../session";
 import { idArg, styleArg } from "./draw";
@@ -18,7 +19,7 @@ const HEIGHT = { type: "number", exclusiveMinimum: 0, description: "Text height 
 export function notesLook(s: SessionLike, layer: unknown, height: unknown): NoteLook {
   const l = layerByRef(s, layer ?? s.doc.activeLayerId);
   assertLayerWritable(l);
-  return { layerId: l.id, k: l.scale || 1, units: s.doc.units, height: (height ?? 3) as number, newId };
+  return { layerId: l.id, k: l.scale || 1, units: s.doc.units, style: dimStyleOf(s.doc), height: (height ?? 3) as number, newId };
 }
 
 function partArg(s: SessionLike, view: string, part: unknown, arg = "part"): string {
@@ -70,8 +71,9 @@ register({
       if (a.tip !== undefined) throw new CommandError("bad_args", 'Give "tip", or "view" and "part", not both.', { argument: "tip" });
       const v = viewArg(s, a.view);
       const group = v.carrier.groups!.at(-1)!;
-      const part = partArg(s, group, a.part);
-      const found = partTip(v.members, group, part);
+      const gap = typeof a.part === "string" ? gapTip(v.recipe, v.placement, group, a.part) : null;
+      const part = gap ? gap.on.part : partArg(s, group, a.part);
+      const found = gap ?? partTip(v.members, group, part);
       if (!found) throw new CommandError("no_result", `"${part}" is hidden in this view, so nothing can point at it.`, { argument: "part" });
       ({ tip, on } = found);
       spot = besideView(v.members, group, tip, h);
@@ -166,7 +168,7 @@ function measured(s: SessionLike, recipe: Parameters<typeof dimSpace>[0], group:
 
 register({
   name: "wall3d.notes",
-  summary: "Add the callouts and dimensions a wall made by draw.wall3d doesn't have yet: a callout for every named layer, a dimension for every layer of an inch or more. What a callout says comes from the layer's note (wall3d.edit).",
+  summary: "Add the callouts and dimensions a wall made by draw.wall3d doesn't have yet: a callout for every named layer, a dimension for every layer of an inch or more. What a callout says comes from the layer's note (wall3d.edit), or is its thickness and name. Dimensions whose numbers run into each other move apart.",
   mutates: true,
   args: {
     type: "object",
@@ -177,7 +179,11 @@ register({
   run(s, a) {
     const v = viewArg(s, a.id);
     if (!v.recipe.wall) throw new CommandError("bad_args", `"${String(a.id)}" is not a wall made of layers. Use draw.callout and draw.dim3d for its parts.`, { id: a.id });
-    const made = wallNotes(v.members, v.carrier.groups!.at(-1)!, v.recipe, v.placement, notesLook(s, a.layer, a.height), { callouts: a.callouts !== false, dims: a.dims !== false }, s.doc.entities.filter(isViewNote));
+    const group = v.carrier.groups!.at(-1)!;
+    const look = notesLook(s, a.layer, a.height);
+    const spread = a.dims === false ? [] : spreadDims(s.doc, group, v.recipe, v.placement, look);
+    if (spread.length) s.commit(replacePatch("Wall Dimensions", spread));
+    const made = wallNotes(v.members, group, v.recipe, v.placement, look, { callouts: a.callouts !== false, dims: a.dims !== false }, s.doc.entities.filter(isViewNote));
     if (made.length) s.commit(addPatch(s.doc, "Wall Callouts", made));
     return { created: made.map((e) => e.id), callouts: made.filter((e) => e.kind === "text").length, dimensions: made.filter((e) => e.kind === "dimension").length };
   },

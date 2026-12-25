@@ -393,6 +393,7 @@ describe("plans the local model drew wrong on 2026-12-25", () => {
     await run("insert_symbols", { symbols: [door(2000, 0, l.bottom, { scale: 900 })] });
     expect(walls().find((w) => w.id === l.bottom)!.openings).toMatchObject([{ width: 900 }]);
     expect((await run("list_entities", { kind: "room" })).entities).toMatchObject([{ room: "Living" }]);
+    useDocumentStore.getState().load(newDocument());
     expect(await run("new_drawing", { type: "building", units: "feet" })).toMatchObject({ units: "architectural", note: expect.stringContaining("feet and inches") });
     expect(await run("new_drawing", { type: "part", units: "inches" })).toMatchObject({ units: "inches" });
   });
