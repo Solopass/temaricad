@@ -1,5 +1,8 @@
-// Adds a drawing on top of a page of an existing PDF. The file stays as it is, byte for byte; what is new goes after its
+// Adds a drawing on top of a page of an existing PDF, and moves words of that page out of its way when asked to. The file stays as it is, byte for byte; what is new goes after its
 // end, with a new version of that one page (an "incremental update", as PDF programs do it themselves).
+import type { BBox } from "../kernel/types";
+import type { Vec2 } from "../kernel/vec";
+import { type HeldWord, type PageItems, holdWord, moveWords, pageItems, skipPicture } from "./pdfMoveText";
 import { type Dict, Lexer, PdfFile, type PdfPageAt, PdfProblem, type Val, decoded, latin, write } from "./pdfRead";
 import { type PdfResources, pdfBytes, n, resourceDict, streamObject } from "./pdfWriter";
 
@@ -8,12 +11,18 @@ export interface PageSize {
   width: number;
   height: number;
 }
+export interface WordMove {
+  word: HeldWord;
+  by: Vec2;
+}
 export interface OpenPage extends PageSize {
   pages: number;
   /** The file has a digital signature, which will say that it was changed. */
   signed: boolean;
   /** The file with these drawing operators on the page. They are in points from the lower left corner of what is seen. */
-  add(ops: string[], look: PdfResources): Uint8Array;
+  add(ops: string[], look: PdfResources, moves?: WordMove[]): Uint8Array;
+  /** One of the page's `words`, given as places in the same points, to be moved. Null when that can't be done safely. */
+  hold(word: BBox, words: BBox[]): HeldWord | null;
 }
 
 /** Opens page `page` (from 1) to draw on it. Throws a PdfProblem with what is wrong. */
@@ -24,7 +33,16 @@ export function openPage(bytes: Uint8Array, page: number): OpenPage {
   if (!at) throw new PdfProblem(`That PDF has only ${all.length} page${all.length === 1 ? "" : "s"}, and page ${page} is the one behind the drawing.`);
   const view = seen(file, at);
   const form = file.dict(file.dict(file.trailer.get("/Root")).get("/AcroForm"));
-  return { width: view.width, height: view.height, pages: all.length, signed: (Number(file.resolve(form.get("/SigFlags"))) & 1) === 1, add: (ops, look) => updated(file, at, view, ops, look) };
+  const own = contentsOf(file, at);
+  let items: PageItems | null = null;
+  const hold = (word: BBox, words: BBox[]) => {
+    if (!own.whole) return null;
+    const [a, b, c, d, e, f] = view.matrix;
+    const s = a * d - b * c;
+    items ??= pageItems(own.whole, [d / s, -b / s, -c / s, a / s, (c * f - d * e) / s, (b * e - a * f) / s]);
+    return holdWord(items, word, words);
+  };
+  return { hold, width: view.width, height: view.height, pages: all.length, signed: (Number(file.resolve(form.get("/SigFlags"))) & 1) === 1, add: (ops, look, moves = []) => updated(file, at, own, view, ops, look, moves) };
 }
 
 type Box = [number, number, number, number];
@@ -66,16 +84,37 @@ export function balance(content: Uint8Array): { open: number; extra: number[] } 
     else if (t === "Q") {
       if (open) open--;
       else extra.push(x.p - 1);
-    } else if (t === "ID") {
-      // The bytes of a small picture: up to an EI with only plain text after it.
-      for (x.p++; x.p < content.length; x.p++) if (/^\sEI(\s[\s\x20-\x7e]*)?$/.test(latin(content, x.p, Math.min(content.length, x.p + 12)))) break;
-      x.p += 3;
-    }
+    } else if (t === "ID") skipPicture(x);
   }
   return { open, extra };
 }
 
-function updated(file: PdfFile, page: PdfPageAt, view: { width: number; height: number; matrix: number[] }, ops: string[], look: PdfResources): Uint8Array {
+interface Contents {
+  /** As the page names them. */
+  list: Val[];
+  /** All of them, readable. Null when they are packed in a rare way. */
+  whole: Uint8Array | null;
+  /** Something had to be put right in it. */
+  mended: boolean;
+  /** Saved states it leaves open. */
+  open: number;
+}
+function contentsOf(file: PdfFile, page: PdfPageAt): Contents {
+  const own = page.dict.get("/Contents");
+  const list = own === undefined ? [] : Array.isArray(file.resolve(own)) ? (file.resolve(own) as Val[]) : [own];
+  const parts = list.map((ref) => {
+    const s = file.stream(ref);
+    return s ? decoded(s, (v) => file.resolve(v)) : null;
+  });
+  // Contents packed in a rare way are taken to be in order.
+  if (!parts.every((p) => p !== null)) return { list, whole: null, mended: false, open: 0 };
+  const whole = joined(parts.flatMap((p) => [p!, Uint8Array.of(10)]));
+  const { open, extra } = balance(whole);
+  for (const i of extra) whole[i] = 32;
+  return { list, whole, mended: extra.length > 0, open };
+}
+
+function updated(file: PdfFile, page: PdfPageAt, own: Contents, view: { width: number; height: number; matrix: number[] }, ops: string[], look: PdfResources, moves: WordMove[]): Uint8Array {
   const objects = new Map<number, { gen: number; body: string }>();
   let next = file.size;
   const add = (body: string) => {
@@ -93,26 +132,10 @@ function updated(file: PdfFile, page: PdfPageAt, view: { width: number; height: 
   pictures.set(name, `${form} 0 R`);
   resources.set("/XObject", pictures);
 
-  const own = page.dict.get("/Contents");
-  const list = own === undefined ? [] : Array.isArray(file.resolve(own)) ? (file.resolve(own) as Val[]) : [own];
-  const parts = list.map((ref) => {
-    const s = file.stream(ref);
-    return s ? decoded(s, (v) => file.resolve(v)) : null;
-  });
-  let contents: Val[] = list;
-  let close = 1;
-  // Contents packed in a rare way are taken to be in order.
-  if (parts.every((p) => p !== null)) {
-    const whole = joined(parts.flatMap((p) => [p!, Uint8Array.of(10)]));
-    const { open, extra } = balance(whole);
-    close += open;
-    if (extra.length) {
-      for (const i of extra) whole[i] = 32;
-      contents = [`${add(streamObject("", latin(whole), true))} 0 R`];
-    }
-  }
+  // Only a page with something to put right or to move gets new contents.
+  const contents = own.whole && (own.mended || moves.length) ? [`${add(streamObject("", latin(moves.length ? moveWords(own.whole, moves) : own.whole), true))} 0 R`] : own.list;
   const before = add(streamObject("", "q"));
-  const after = add(streamObject("", `${"Q ".repeat(close)}q ${name} Do Q`));
+  const after = add(streamObject("", `${"Q ".repeat(1 + own.open)}q ${name} Do Q`));
   const dict: Dict = new Map(page.dict);
   dict.set("/Resources", resources);
   dict.set("/Contents", [`${before} 0 R`, ...contents, `${after} 0 R`]);

@@ -10,7 +10,9 @@
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
 import { withOriginal, withPicture, withSheet } from "./pictureFile";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { compareCommand } from "./compare";
+import type { UnitSystem } from "../kernel/types";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
 import { Session, newDocument } from "../api/session";
 import { describeCommands, execute, getCommand, type Changed, type Envelope } from "../api/commands";
@@ -32,6 +34,7 @@ export interface CliIo {
   stdin?: () => string;
 }
 
+const UNITS: UnitSystem[] = ["architectural", "engineering", "inches", "feet", "mm", "cm", "m"];
 const RESERVED = new Set(["dry-run", "out", "args", "save-as", "format", "force", "help", "live", "bridge"]);
 const BOOLEAN_RESERVED = new Set(["dry-run", "force", "help", "live"]);
 
@@ -218,7 +221,7 @@ function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult 
 /** The `help` result for `tcad --help` (no command) or `tcad <cmd> --help`. */
 function helpResult(cmd: string | undefined, format: unknown): CliResult {
   const env = (data: unknown): Envelope => ({ ok: true, command: "help", data, changed: emptyChange(), warnings: [], doc: { revision: 0 } });
-  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "batch", "schema", "help"] }), format, 0);
+  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "batch", "schema", "help"] }), format, 0);
   const c = describeCommands().find((x) => x.name === resolveName(cmd));
   if (!c) return fail("help", "unknown_command", `No command named "${cmd}".`, 2);
   return render(env(c), format, 0);
@@ -241,7 +244,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     return render({ ok: true, command: "schema", data: { commands: one }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
   }
   if (name === "help") {
-    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     const c = describeCommands().find((x) => x.name === resolveName(rest[0]));
     if (!c) return fail("help", "unknown_command", `No command named "${rest[0]}".`, 2);
     return render({ ok: true, command: "help", data: c, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
@@ -249,6 +252,22 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
 
   const file = rest[0];
   if (!file) return fail(name, "bad_args", `Usage: tcad ${name} <file.tcad> [options]`, 2);
+
+  if (name === "compare") {
+    const now = rest[1];
+    if (!now || rest.length > 2) return fail("compare", "bad_args", "Usage: tcad compare <old> <new> [--page 2 --old-page 2] [--scale 48] [--units mm] [--out marked.pdf]", 2);
+    const unknown = Object.keys(p.flags).find((k) => !["page", "oldPage", "scale", "units"].includes(k));
+    if (unknown) return fail("compare", "bad_args", `Unknown flag --${unknown} for compare. Accepted: --page, --old-page, --scale, --units, --out.`, 2);
+    for (const k of ["page", "oldPage", "scale"]) if (p.flags[k] !== undefined && !(typeof p.flags[k] === "number" && (p.flags[k] as number) > 0)) return fail("compare", "bad_args", `"${k}" must be a number above 0.`, 2);
+    if (p.flags.units !== undefined && !UNITS.includes(p.flags.units as UnitSystem)) return fail("compare", "bad_args", `"units" must be one of ${UNITS.join(", ")}.`, 2);
+    const out = typeof p.reserved.out === "string" ? p.reserved.out : undefined;
+    if (out && [file, now].some((f) => resolve(f) === resolve(out))) return fail("compare", "bad_args", "--out would overwrite one of the two versions. Choose another name.", 2);
+    try {
+      return render({ ok: true, command: "compare", data: compareCommand({ ...(p.flags as object), old: file, now, ...(out ? { out } : {}) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    } catch (e) {
+      return fail("compare", "file_format", (e as Error).message, 3);
+    }
+  }
 
   if (name === "new") {
     const unknown = Object.keys(p.flags).find((k) => k !== "units" && k !== "standard");
