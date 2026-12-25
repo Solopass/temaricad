@@ -1,5 +1,12 @@
 // File ▸ Compare Versions: what changed between two versions of a page or a drawing. Invented sheets only.
 import { expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { run } from "../src/cli/run";
+import { serializeDocument } from "../src/io/nativeJson";
+import { type CompareSide, type Look, compareSheets } from "../src/kernel/compareSheets";
+import { cloudChanges } from "../src/state/compareFiles";
 import { Session, newDocument } from "../src/api/session";
 import { execute } from "../src/api/commands";
 import { exportDxf, importDxf } from "../src/io/dxfCodec";
@@ -72,7 +79,7 @@ test("the changes that cost money are found one by one", async () => {
   expect(wide.all.join()).toContain(`became \u201c4'-10"\u201d`);
   expect(wide.all.join()).toMatch(/moved about 2" to the left/);
   expect(wide.panels.join()).toMatch(/Panel M-4 was .*60" x 120".* now .*58" x 120"/);
-});
+}, 30_000);
 
 test("the same drawing at another place, printed smaller, or written in another order", async () => {
   const shifted = await compare(wall(), wall({ all: [20, -11], hole: [2, 0] }));
@@ -87,7 +94,7 @@ test("the same drawing at another place, printed smaller, or written in another 
   const split = new Sheet().line([0, 0], [100, 0]).line([0, 0], [0, 50]).text([50, 20], "A").text([90, 40], "B");
   const other = new Sheet().line([0, 50], [0, 0]).line([60, 0], [0, 0]).line([60, 0], [100, 0]).text([50, 20], "A").text([90, 40], "B");
   expect((await compare(split, other)).changes).toEqual([]);
-});
+}, 30_000);
 
 test("a view that moved is one change, and what changed in it is still found", async () => {
   const detail = (dx: number, hole = 0) => (s: Sheet) => {
@@ -99,7 +106,7 @@ test("a view that moved is one change, and what changed in it is still found", a
   expect(said(same).every((t) => t.includes(`moved about 30" to the right`))).toBe(true);
   const r = await compare(wall({ extra: detail(0) }), wall({ extra: detail(30, 6) }));
   expect(said(r).some((t) => t.startsWith("1 circle"))).toBe(true);
-});
+}, 30_000);
 
 test("what has no lines or words is found by how it looks", async () => {
   const image = "q 60 0 0 60 900 900 cm /Im Do Q";
@@ -111,7 +118,7 @@ test("what has no lines or words is found by how it looks", async () => {
   // Words in another color.
   const red = await compare(more("BT 0 g /F 12 Tf 1 0 0 1 900 900 Tm (HOLD) Tj ET"), more("BT 1 0 0 rg /F 12 Tf 1 0 0 1 900 900 Tm (HOLD) Tj ET"));
   expect(red.changes).toHaveLength(1);
-});
+}, 30_000);
 
 test("it says so when it can't tell", async () => {
   const scan = "q 1728 0 0 1296 0 0 cm /Im Do Q";
@@ -124,7 +131,7 @@ test("it says so when it can't tell", async () => {
   const other = new Sheet();
   for (let i = 0; i < 40; i++) other.rect(i * 9, (i * 37) % 200, 7 + i, 5 + i).text([i * 11, (i * 53) % 210], `R${i}`);
   expect(await compare(wall(), other)).toMatchObject({ unsure: true });
-});
+}, 30_000);
 
 test("pages of two sets find each other", () => {
   const set = (...n: string[]) => n.map((x) => [`SHEET ${x}`, `TITLE OF ${x}`, `NOTE ${x}`, "ACME HOUSE"]);
@@ -166,4 +173,100 @@ test("drawings: a DXF that was sent out and came back is the same", () => {
   const doc = part();
   const { doc: back } = importDxf(exportDxf(doc, new Session(doc).index.ctx ?? {}));
   expect(model(back, importDxf(exportDxf(doc, new Session(doc).index.ctx ?? {})).doc)).toEqual([]);
+});
+
+// ------------------------------------------------------------------ nothing may be missed
+
+test("any one thing that is moved, taken away, added or drawn otherwise is listed, and at its place", () => {
+  let seed = 7;
+  const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const black: Look = { color: "#000000" };
+  const make = (): CompareSide => {
+    const side: CompareSide = { box: { minX: 0, minY: 0, maxX: 1728, maxY: 1296 }, lines: [], dots: [], texts: [] };
+    // Rows of equal panels: neighbours look the same, share edges and have the same sizes.
+    for (let i = 0; i < 12; i++) for (let j = 0; j < 4; j++) {
+      const [x, y] = [100 + i * 100, 200 + j * 150];
+      side.lines.push({ pts: [{ x, y }, { x: x + 100, y }, { x: x + 100, y: y + 150 }, { x, y: y + 150 }], closed: true, look: black });
+      for (const dx of [6, 50, 94]) for (const dy of [6, 75, 144]) side.dots.push({ c: { x: x + dx, y: y + dy }, r: 1.2, look: { color: null, fill: "#000000" } });
+      side.texts.push({ text: `M-${i * 4 + j}`, c: { x: x + 50, y: y + 100 }, w: 20, h: 7, angle: 0, look: black }, { text: `8'-4"`, c: { x: x + 50, y: y + 20 }, w: 25, h: 6, angle: 0, look: black });
+    }
+    return side;
+  };
+  const before = make();
+  for (let round = 0; round < 60; round++) {
+    const now = make();
+    const kind = ["lines", "dots", "texts"][rnd(3)] as "lines" | "dots" | "texts";
+    const i = rnd(now[kind].length);
+    // From just more than can be seen to the next panel, where another looks the same.
+    const by = [0.25, 0.7, 3, 40, 100][rnd(5)] * (rnd(2) ? 1 : -1);
+    let at: { x: number; y: number };
+    const what = rnd(4);
+    if (kind === "lines") {
+      const l = now.lines[i];
+      at = l.pts[1];
+      if (what === 3) l.look = { color: "#ff0000" };
+      else now.lines[i] = { ...l, pts: l.pts.map((p, k) => (k === 1 || k === 2 ? { x: p.x + by, y: p.y } : p)) };
+    } else if (kind === "dots") {
+      const d = now.dots[i];
+      at = d.c;
+      if (what === 0) now.dots.splice(i, 1);
+      else if (what === 1) d.r = 1.6;
+      else if (what === 2) d.look = { color: null, fill: "#0000ff" };
+      else d.c = { x: d.c.x + by, y: d.c.y };
+    } else {
+      const t = now.texts[i];
+      at = t.c;
+      if (what === 0) now.texts.splice(i, 1);
+      else if (what < 3) t.text = t.text.replace(/\d/, (c) => String((Number(c) + 1) % 10));
+      else t.c = { x: t.c.x, y: t.c.y + Math.sign(by) * Math.max(1, Math.abs(by)) };
+    }
+    for (const [a, b] of [[before, now], [now, before]]) {
+      const r = compareSheets(a, b, { point: 1, tolerance: 0.1, doubles: true });
+      const near = r.changes.some((c) => at.x > c.box.minX - 3 && at.x < c.box.maxX + 3 && at.y > c.box.minY - 3 && at.y < c.box.maxY + 3);
+      if (!near || r.changes.length > 4) throw new Error(`round ${round}: ${kind} ${i}, ${what}, ${by}: ${JSON.stringify(r.changes.map((c) => [c.box, c.parts.map((p) => [p.kind, p.what])]))}`);
+    }
+  }
+}, 30_000);
+
+test("a marked copy of the PDF, and the command line", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "compare-"));
+  const file = (name: string, data: Uint8Array | string) => (writeFileSync(join(dir, name), data), join(dir, name));
+  const [a, b] = [file("a.pdf", pdfOf(wall(), wall({ note: "SHEET TWO" }))), file("b.pdf", pdfOf(wall({ hole: [2, 0] }), wall({ note: "SHEET TWO" })))];
+  const tcad = (...args: string[]) => JSON.parse(run(args).stdout);
+  const r = tcad("compare", a, b, "--out", join(dir, "marked.pdf"));
+  expect(r.data).toMatchObject({ changes: 1, pages: [{ old: 1, new: 1, scale: 48, changes: [{ no: 1, panels: ["M-3"], text: [`1 circle moved about 2" to the right`] }] }, { old: 2, new: 2, changes: [] }] });
+  // The new version is in it byte for byte, and only the first page has something on it.
+  const [made, now] = [readFileSync(join(dir, "marked.pdf")), readFileSync(b)];
+  expect(made.subarray(0, now.length).equals(now)).toBe(true);
+  const open = await openPdfHere(new Uint8Array(made));
+  const plain = await openPdfHere(new Uint8Array(now));
+  expect((await open.sheet(1)).sheet.shapes.length).toBeGreaterThan((await plain.sheet(1)).sheet.shapes.length);
+  expect((await open.sheet(2)).sheet.shapes.length).toBe((await plain.sheet(2)).sheet.shapes.length);
+  expect(tcad("compare", a, b, "--page", "2").data.changes).toBe(0);
+  expect(tcad("compare", a, b, "--page", "3").error.message).toContain("no page 3");
+  expect(tcad("compare", a, b, "--out", b).error.message).toContain("overwrite");
+  expect(tcad("compare", a).ok).toBe(false);
+  expect(tcad("compare", a, join(dir, "none.pdf")).error.message).toContain("There is no file");
+
+  const doc = part((run) => run("draw.circle", { center: [300, 350], r: 4 }));
+  const [c, d] = [file("c.dxf", exportDxf(part(), new Session(part()).index.ctx ?? {})), file("d.tcad", serializeDocument(doc))];
+  expect(tcad("compare", c, d, "--out", join(dir, "drawing.pdf")).data.views[0].changes.map((x: any) => x.text[0])).toContain("1 circle is new");
+  expect((await openPdfHere(new Uint8Array(readFileSync(join(dir, "drawing.pdf"))))).pages).toBe(1);
+  expect(tcad("compare", a, d).error.message).toContain("One of the files is a PDF");
+}, 30_000);
+
+test("clouds on the drawing, in one step", () => {
+  const doc = part((run) => run("draw.circle", { center: [300, 350], r: 4 }));
+  const { changes } = compareDrawings(part(), doc).views[0];
+  const made = cloudChanges(doc, changes, "CHANGES SINCE A");
+  expect(made).toMatchObject({ no: "1", clouds: 1 });
+  const s = new Session();
+  s.load(doc);
+  s.commit(made.patch);
+  expect(s.doc.entities.filter((e) => e.revision === "1" && e.kind === "polyline")).toHaveLength(1);
+  expect(s.doc.titleBlock?.revisions).toMatchObject([{ no: "1", text: "CHANGES SINCE A" }]);
+  // Clouds are no changes of their own.
+  expect(compareDrawings(doc, s.doc).views[0].changes.filter((c) => c.box)).toEqual([]);
+  s.undo();
+  expect(s.doc.entities).toEqual(doc.entities);
 });

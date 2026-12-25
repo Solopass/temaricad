@@ -58,7 +58,7 @@ export interface ChangedPart {
   /** Words, or for a circle nothing. */
   was?: string;
   now?: string;
-  /** Radius of a circle before and after. */
+  /** Radius of a circle before and after. For lines: 1 when there are more on top of each other now, at the second place. */
   r?: [number, number];
   /** How far it moved. */
   by?: Vec2;
@@ -93,6 +93,8 @@ export interface CompareOptions {
   point: number;
   /** The least that counts as a difference. More when the files are less exact than that. */
   tolerance: number;
+  /** Also list lines that lie on top of each other more or fewer times than before. It can't be seen, but a machine would cut twice. */
+  doubles?: true;
 }
 
 const noBox = (): BBox => ({ minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
@@ -470,6 +472,19 @@ export function compareSheets(before: CompareSide, now: CompareSide, o: CompareO
     return p < q ? `${p} ${q} ${s.key}` : `${q} ${p} ${s.key}`;
   };
   let [goneSegs, newSegs] = [left(segsA, gridB, segsB), left(segsB, gridA, segsA)];
+
+  if (o.doubles) {
+    const count = (list: Seg[]) => list.reduce((m, s) => m.set(sameEnds(s), (m.get(sameEnds(s)) ?? 0) + 1), new Map<string, number>());
+    const [a, b] = [count(segsA), count(segsB)];
+    for (const more of [true, false]) {
+      const list = new Map<string, Seg>();
+      for (const s of segsB) {
+        const [was, is] = [a.get(sameEnds(s)) ?? 0, b.get(sameEnds(s))!];
+        if (was && (more ? is > was : is < was)) list.set(sameEnds(s), s);
+      }
+      for (const set of sets([...list.values()].map((it): Thing => ({ t: "seg", it })), (x) => cellsOf(x, 8 * P))) parts.push({ kind: "changed", what: "lines", n: set.length, box: boxOfAll(set), r: more ? [0, 1] : [1, 0], old: nothing(), now_: drawnOf(set) });
+    }
+  }
 
   const all = old.texts.length + now.texts.length + old.dots.length + now.dots.length;
   const paired = 2 * (texts.pairs.length + dots.pairs.length);

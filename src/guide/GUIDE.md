@@ -305,6 +305,20 @@ Writes a DXF with only the shapes to cut, at full size, for a router, laser, wat
 - Not possible: PDFs that are protected (encrypted), or whose index is damaged; the message says which. A signed PDF works, but PDF programs will say that the copy was changed after signing.
 - CLI/MCP: `underlay.export plan.tcad --out copy.pdf`, with `--pdf` when the original was moved.
 
+### Comparing Two Versions (`File ▸ Compare Versions…`)
+When someone sends a revised sheet, this shows what changed: holes that moved, new sizes, other words, things added or taken away.
+
+1. Choose the old and the new version: two PDFs, or two drawings (DXF or `.tcad`). **This Drawing** takes the open one as the new version.
+2. Go through the list with the arrows. Each entry has a number, the panels it lies on and what changed. On the sheet, red is gone and green is new. **Old alone** and **New alone** show one version.
+3. **Save Marked PDF** writes a copy of the new version with numbered clouds. **Put Clouds on Drawing** marks the changes in the open drawing as a revision, in one step that can be undone.
+
+- **Sets of sheets**: Pages are paired by the words on them, so an added sheet doesn't upset the others. The page list shows how many changes each has.
+- **A sheet that lies elsewhere**: If the whole drawing moved on the page or was printed at another size, it is laid on the old one first, and a note says so. A view that moved by itself is one entry.
+- **Only the words changed**: This stands under a size that is written differently while no line beside it moved. Ask which of the two is right.
+- **Looks different here**: Something without lines or words of its own changed, such as a hatch, a picture, a shade or a note from a PDF program. Go and look.
+- **What it can't do**: Lines in a PDF are a little rounded, and moves smaller than the note names can't be seen. The thickness of lines isn't compared by itself. Scans are compared only as pictures, so small changes can be missed. Hidden layers are left out, and named. What a DXF has that TemariCad can't read isn't compared either; the notes name it.
+- **Before anyone cuts or orders**: Use the list to find changes, not as proof that there are no others. CLI: `tcad compare old.pdf new.pdf --out marked.pdf`.
+
 ### Turning a Picture into Lines
 To get lines from a photo, JPG or PNG without tracing by hand, turn it into a DXF with openvector, then open that file.
 1. Install the CLI (Node.js 22.19 or later): `npm install openvector`.

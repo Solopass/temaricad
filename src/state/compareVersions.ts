@@ -8,7 +8,7 @@ import { type DisplayList, type Mark, buildDisplayList } from "../io/plot";
 import { type ChangedPart, type CompareLine, type CompareSide, type CompareText, type Comparison, type Drawn, type Fit, type Look, type SheetChange, compareSheets, boxOfPoints, textBoxOf, together } from "../kernel/compareSheets";
 import { type PanelReading, colorName, lengthText, readPanels } from "../kernel/readPanels";
 import { cloudAlong } from "../kernel/revisionCloud";
-import { type SheetUnits, unitsOf } from "../kernel/sheetDims";
+import { type SheetUnits, lengthIn, unitsOf } from "../kernel/sheetDims";
 import { POINT_MM, type SheetPage, type SheetText } from "../kernel/sheetPage";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
 import type { BBox, CadDocument, Layer, Layout } from "../kernel/types";
@@ -65,6 +65,7 @@ function partWords(p: ChangedPart, say: (v: number) => string, tol: number): str
   if (p.what === "picture") return "Looks different here, but not in its lines or words: look at the hatch, the shade, a picture or a note";
   switch (p.kind) {
     case "changed":
+      if (p.what === "lines") return `${things} ${p.n === 1 ? "lies" : "lie"} ${p.r![1] ? "on top of another one that was alone before: something was added exactly there" : "alone where there were several on top of each other: something was deleted there"}`;
       return p.what === "circle" ? `A circle is ${p.r![1] > p.r![0] ? "larger" : "smaller"}: ${say(2 * p.r![0])} wide before, ${say(2 * p.r![1])} now` : `${quote(p.was!)} became ${quote(p.now!)}`;
     case "moved":
       return `${things}${p.what === "text" ? ` ${`\u201c${p.now}\u201d`}${p.n > 4 ? " and more" : ""}` : ""} moved ${wayWords(p.by!, say, tol)}`;
@@ -78,8 +79,9 @@ function partWords(p: ChangedPart, say: (v: number) => string, tol: number): str
 }
 
 /** Numbers changed, and no line with them: nobody moved anything, or somebody forgot to. */
-const ONLY_WORDS = "Only the words changed. The lines here are the same as before, so check which of them is right";
-function wordsOf(c: SheetChange, say: (v: number) => string, tol: number): string[] {
+const ONLY_WORDS = "Only the words changed. No line beside them moved, so check which of the two is right";
+/** `half`: how far a dimension with these words reaches to each side. Null: nobody knows. */
+function wordsOf(c: SheetChange, say: (v: number) => string, tol: number, all: ChangedPart[], half: (words: string) => number | null): string[] {
   const order = { changed: 0, moved: 1, added: 2, removed: 3, look: 4 };
   const parts = [...c.parts].sort((a, b) => order[a.kind] - order[b.kind] || (a.what === "text" ? 0 : 1) - (b.what === "text" ? 0 : 1));
   const out: string[] = [];
@@ -97,15 +99,30 @@ function wordsOf(c: SheetChange, say: (v: number) => string, tol: number): strin
   }
   for (const p of sums.values()) out.push(partWords(p, say, tol));
   const sizes = parts.some((p) => p.what === "text" && p.kind === "changed" && /\d/.test(p.was! + p.now!) && /["'\u2032\u2033]|^\s*\d+([.,]\d+)?\s*(mm|cm|m)?\s*$/.test(p.now!));
-  if (sizes && parts.every((p) => p.what === "text")) out.push(ONLY_WORDS);
+  // The ends of a long dimension can be far from its words, and be a change of their own.
+  const lines = all.filter((p) => p.what !== "text" && p.kind !== "look");
+  const alone = (p: ChangedPart) => {
+    const t = p.now_.texts[0];
+    const far = half(p.was!) === null || half(p.now!) === null ? 40 * t.h : Math.max(half(p.was!)!, half(p.now!)!) + 2 * t.h;
+    const near = textBoxOf({ ...t, w: 2 * far, h: 6 * t.h });
+    return !lines.some((l) => l.box.minX < near.maxX && l.box.maxX > near.minX && l.box.minY < near.maxY && l.box.maxY > near.minY);
+  };
+  if (sizes && parts.every((p) => p.what === "text") && parts.filter((p) => p.kind === "changed").every(alone)) out.push(ONLY_WORDS);
   return [...new Set(out)];
 }
 
-const listed = (r: Comparison, say: (v: number) => string, panels: { name: string; box: BBox }[] = []): ListedChange[] =>
-  r.changes.map((c, i) => {
+const listed = (r: Comparison, say: (v: number) => string, half: (words: string) => number | null, panels: { name: string; box: BBox }[] = []): ListedChange[] => {
+  const all = r.changes.flatMap((c) => c.parts);
+  return r.changes.map((c, i) => {
     const on = panels.filter((p) => c.box.minX < p.box.maxX && c.box.maxX > p.box.minX && c.box.minY < p.box.maxY && c.box.maxY > p.box.minY).map((p) => p.name);
-    return { no: i + 1, text: wordsOf(c, say, r.tolerance), panels: [...new Set(on)], box: c.box, parts: c.parts };
+    return { no: i + 1, text: wordsOf(c, say, r.tolerance, all, half), panels: [...new Set(on)], box: c.box, parts: c.parts };
   });
+};
+/** Half the length that words such as 5'-0" say, in the unit of the sides. `mm`: how long one of those is. */
+const halfOf = (units: SheetUnits, mm: number | null) => (words: string): number | null => {
+  const v = mm === null ? null : lengthIn(words.trim(), units);
+  return v === null ? null : v / 2 / mm!;
+};
 
 const NOT_THE_SAME = "Most of this has no partner in the other version. These may be two different sheets, or one of them was turned or drawn anew. Don't rely on this list.";
 const OLD_ON_NEW = (fit: Fit, say: (v: number) => string, point: number): string[] => [
@@ -247,7 +264,7 @@ export async function comparePages(old: PageToCompare, now: PageToCompare, o: Pa
       notes.push("There is more on the page than could be read. What was left out was compared only by how it looks.");
     }
   }
-  const changes = scans[0] && looks.share > 0.3 ? [] : listed(all, say, isPanels?.boxes);
+  const changes = scans[0] && looks.share > 0.3 ? [] : listed(all, say, halfOf(units, scale === null ? null : POINT_MM * scale), isPanels?.boxes);
   return { ...nothing, changes, notes, ...(unsure ? { unsure: true as const } : {}), fit: result.fit, panels: wasPanels && isPanels ? panelWords(wasPanels.reading, isPanels.reading) : [], scale };
 }
 const empty = (): Drawn => ({ lines: [], dots: [], texts: [] });
@@ -298,8 +315,14 @@ function addMarks(to: CompareSide, marks: Mark[], layer: string | undefined, k: 
       const c = circleOf(m.pts);
       if (c) to.dots.push({ ...c, look });
       else to.lines.push({ pts: m.pts, closed: m.closed, look });
-    } else if (m.t === "fill") for (const r of m.rings) to.lines.push({ pts: r, closed: true, look: { color: null, fill: m.paint ? `${m.color.toLowerCase()} ${JSON.stringify({ ...m.paint, m: undefined })}` : m.color.toLowerCase(), ...on } });
-    else if (m.t === "dot") to.dots.push({ c: m.p, r: m.r * k, look: { color: m.color.toLowerCase(), ...on } });
+    } else if (m.t === "fill") {
+      const look: Look = { color: null, fill: m.paint ? `${m.color.toLowerCase()} ${JSON.stringify({ ...m.paint, m: undefined })}` : m.color.toLowerCase(), ...on };
+      for (const r of m.rings) {
+        const c = r.length ? (circleOf(r) ?? circleOf([...r, r[0]])) : null;
+        if (c) to.dots.push({ ...c, look });
+        else to.lines.push({ pts: r, closed: true, look });
+      }
+    } else if (m.t === "dot") to.dots.push({ c: m.p, r: m.r * k, look: { color: m.color.toLowerCase(), ...on } });
     else if (m.t === "image") {
       const [o, u, v] = m.at;
       // The picture itself counts as its color: another file is another look.
@@ -388,10 +411,10 @@ export function compareDrawings(a: CadDocument, b: CadDocument): ComparedDrawing
 
   const view = (name: string, old: CompareSide, now: CompareSide, P: number, tolerance: number, more: string[], notes: string[]): ComparedView => {
     old.box = now.box = mostOf([now.lines.length + now.texts.length + now.dots.length ? now : old]);
-    const r = compareSheets(old, now, { point: P, tolerance }, (c) => (c.startsWith("picture") ? "a picture" : c.includes("{") ? "a material" : (/^#[0-9a-f]{6}$/.test(c) ? `${colorName(c)} ${c}` : c)));
+    const r = compareSheets(old, now, { point: P, tolerance, doubles: true }, (c) => (c.startsWith("picture") ? "a picture" : c.includes("{") ? "a material" : (/^#[0-9a-f]{6}$/.test(c) ? `${colorName(c)} ${c}` : c)));
     const rest = more.map((t, i) => NO_BOX(r.changes.length + i + 1, t));
     const bad = r.same < 0.35;
-    return { name, changes: [...listed(r, say), ...rest], notes: [...(bad ? [NOT_THE_SAME] : []), ...OLD_ON_NEW(r.fit, say, P), ...notes], ...(bad ? { unsure: true as const } : {}), fit: r.fit, box: now.box, point: P };
+    return { name, changes: [...listed(r, say, halfOf(units, 1)), ...rest], notes: [...(bad ? [NOT_THE_SAME] : []), ...OLD_ON_NEW(r.fit, say, P), ...notes], ...(bad ? { unsure: true as const } : {}), fit: r.fit, box: now.box, point: P };
   };
 
   const marks = [a, b].map((d) => d.entities.filter((e) => e.revision !== undefined && e.kind === "polyline").length);
@@ -465,7 +488,8 @@ export function changeMarks(v: ComparedView, o: { clouds?: boolean } = {}): Mark
     for (const c of v.changes) {
       if (!c.box) continue;
       const m = 5 * P;
-      const b = { minX: c.box.minX - m, maxX: c.box.maxX + m, minY: c.box.minY - m, maxY: c.box.maxY + m };
+      const box = c.parts.filter((p) => p.kind === "changed").flatMap((p) => p.old.texts.map((t) => textBoxOf(above(t)))).reduce((q, t) => ({ minX: Math.min(q.minX, t.minX), maxX: Math.max(q.maxX, t.maxX), minY: Math.min(q.minY, t.minY), maxY: Math.max(q.maxY, t.maxY) }), c.box);
+      const b = { minX: box.minX - m, maxX: box.maxX + m, minY: box.minY - m, maxY: box.maxY + m };
       const arc = Math.min(20, Math.max(7, Math.min(b.maxX - b.minX, b.maxY - b.minY) / P / 4)) * P;
       const cloud = cloudAlong(ring(b).slice(0, 4), arc);
       if (cloud) out.push({ t: "stroke", pts: bulged(cloud.points), closed: true, pen: 0.35, color: CLOUD });
