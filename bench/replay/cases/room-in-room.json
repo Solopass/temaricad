@@ -1,0 +1,5 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"add_rooms","args":{"thickness":200,"rooms":[{"name":"Living","x":0,"y":0,"width":5000,"height":4000},{"name":"Bedroom","x":5100,"y":0,"width":4000,"height":4000}]}},
+  {"tool":"add_rooms","args":{"rooms":[{"name":"Bathroom","x":5100,"y":0,"width":2500,"height":2000}],"thickness":100}}
+]

@@ -1,0 +1,19 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"inches"}},
+  {"tool":"set_layer","args":{"name":"GROOVE","work":"pocket","depth":"1/4 in"}},
+  {"tool":"set_layer","args":{"name":"DRILL","work":"drill"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":0,"y":0},"to":{"x":"20 in","y":"6 in"},"name":"panel-outline","layer":"Layer 1"},{"kind":"rect","from":{"x":"1 in","y":"1/2 in"},"to":{"x":"19 in","y":"3/4 in"},"name":"groove","layer":"GROOVE"},{"kind":"circle","center":{"x":"2 in","y":"5 in"},"r":"3/32 in","name":"hole-left","layer":"DRILL"},{"kind":"circle","center":{"x":"18 in","y":"5 in"},"r":"3/32 in","name":"hole-right","layer":"DRILL"}]}},
+  {"tool":"check_cutting","args":{}},
+  {"tool":"export_cutting","args":{"path":"drawer-side.dxf","units":"in"}},
+  {"tool":"set_layer","args":{"name":"LAYER 1","work":"pocket","depth":"1/4 in"}},
+  {"tool":"move_rotate_scale","args":{"ids":["groove"],"mirrorY":"\"1/2 in\""},"refused":true},
+  {"tool":"set_style","args":{"changes":[{"ids":["groove"],"color":"","dash":"solid"}]}},
+  {"tool":"move_rotate_scale","args":{"ids":["groove"],"mirrorY":"5/8 in"}},
+  {"tool":"delete_entities","args":{"ids":["groove"]}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":"1 in","y":"1/2 in"},"to":{"x":"19 in","y":"3/4 in"},"name":"groove","layer":"Layer 1"}]}},
+  {"tool":"check_cutting","args":{}},
+  {"tool":"check_cutting","args":{"ids":["panel-outline","groove","hole-left","hole-right"]}},
+  {"tool":"check_cutting","args":{"meant":["layer"]}},
+  {"tool":"export_cutting","args":{"path":"drawer-side.dxf","units":"in"},"refused":true},
+  {"tool":"export_cutting","args":{"path":"drawer-side.dxf","units":"in","meant":["layer"]}}
+]

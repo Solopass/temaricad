@@ -135,6 +135,16 @@ const LEAKS = /Unexpected error|\bundefined\b|\bNaN\b|\bInfinity\b|\[object |Can
 /** Calls that ended an earlier try of this group (no memory, no end), so the rest can still run. */
 export const skip = new Set<string>(JSON.parse(process.env.SWEEP_SKIP ?? "[]"));
 
+/** One tool call as the bridge makes it, without any checks. A crash is thrown, a refusal is an answer. */
+export async function plainCall(tool: string, args: unknown): Promise<Outcome> {
+  try {
+    return { ok: true, data: JSON.parse((await routeCall(hub, dir, tool, wire(args))).text), error: "" };
+  } catch (e) {
+    if (e instanceof ToolCallError || e instanceof AgentToolError) return { ok: false, data: null, error: e.message };
+    throw e;
+  }
+}
+
 /** One tool call with the standing checks. */
 export async function call(tool: string, args: unknown = {}): Promise<Outcome> {
   const said = `${tool} ${JSON.stringify(args)}`.slice(0, 300);

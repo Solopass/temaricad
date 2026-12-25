@@ -1,0 +1,5 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"add_rooms","args":{"rooms":[{"name":"Living Room","x":0,"y":0,"width":5000,"height":4000},{"name":"Bedroom","x":5100,"y":0,"width":3500,"height":4000}],"style":"stud","thickness":200}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"text","text":"Living Room\n20.00 m²","position":{"x":2500,"y":2000},"size":300,"align":"center"},{"kind":"text","text":"Bedroom\n14.00 m²","position":{"x":6850,"y":2000},"size":300,"align":"center"}]}}
+]

@@ -1,0 +1,5 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"architectural"}},
+  {"tool":"draw_wall_view","args":{"from":"phenolic","name":"wall","at":{"x":0,"y":0},"notes":true}},
+  {"tool":"edit_wall_view","args":{"name":"wall","change":[{"layer":"insulation","thickness":"4 in"}],"add":[{"kind":"sheet","thickness":"5/8 in","name":"drywall","before":7}]}}
+]
