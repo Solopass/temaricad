@@ -97,7 +97,7 @@ const TOOL_OF: Record<string, string> = {
   "panels.edit": "edit_panels", "panels.info": "edit_panels", "draw.panels": "draw_panels", "details.edit": "edit_panel_details", "draw.details": "draw_panel_details", "draw.flats": "draw_panel_flats", "draw.sections": "draw_panel_sections", "draw.fixings": "draw_panel_fixings",
   "sections.edit": "edit_panel_sections", "fixings.edit": "edit_panel_fixings", "revisions.list": "list_revisions", "revisions.add": "add_revision", "revisions.edit": "edit_revision", "revisions.remove": "edit_revision", "draw.revision": "draw_revision",
   "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
-  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
+  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
   "cut.check": "check_cutting", "export.cut": "export_cutting", "panels.cut": "export_panel_cuts",
 };
 export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+(?:\.[a-z0-9]+)+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
@@ -286,6 +286,15 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       walls: made.walls.map((w) => ({ id: w.id, a: rp({ x: w.a[0], y: w.a[1] }), b: rp({ x: w.b[0], y: w.b[1] }), thickness: round(w.thickness), outside: w.outside })),
       ...drawingWarnings(false, warnings),
     };
+  },
+
+  dimension_plan(a) {
+    onlyKeys(a, ["ids", "openings"], "dimension_plan");
+    if (a.openings !== undefined && a.openings !== "center" && a.openings !== "edges") fail("'openings' must be center or edges");
+    const ids = a.ids === undefined ? undefined : editable(store().doc, idsArg(a)).map((e) => e.id);
+    if (ids && !ids.length) fail("'ids' is empty. Leave it out to dimension the whole plan.");
+    const { created, notes, ...made } = oneStep("plan dimensions", (run) => run("draw.planDims", { ...(ids ? { ids } : {}), ...(a.openings === undefined ? {} : { openings: a.openings }) })) as { created: string[]; notes?: string[] };
+    return { added: created.length, ...made, ...drawingWarnings(true, notes) };
   },
 
   tag_rooms(a) {

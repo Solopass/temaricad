@@ -10,7 +10,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Drafting | All tools of the blueprint, smart walls, associative dimensions, hatches, symbols, layers, five drafting standards | Nov 2026 |
 | Files | `.tcad` with crash recovery, DXF, PDF, SVG, PNG, desktop app, web version | Nov to Dec 2026 |
 | Command line | One command registry for the in-app command line, `tcad`, live mode and MCP; undo between runs | Dec 2026 |
-| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, a hint when an outside dimension runs through the building, room checks (doors, passages through a bathroom, doors that hit a wall) | Dec 2026 |
+| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, all outside dimensions of a floor plan in one step, a hint when an outside dimension runs through the building, room checks (doors, passages through a bathroom, doors that hit a wall) | Dec 2026 |
 | Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, sizes with units and as sums, one 3D scene from several calls, openings placed by their middle or evenly, refusals and warnings for what a model can't see, sheets that fill the page and don't cut the drawing off, revision clouds around a door or window by its name, the nearest place for a section cut on a joint, a warning that names pieces of a 3D view that hang in the air, tool groups picked from the task and the open drawing (`TEMARICAD_TOOL_GROUPS`), a spatial report in `view_drawing` (coverage, notes that hit the title block or a viewport, dimension numbers that overlap), panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
 | DXF fidelity | Exact export, the original file kept and only changes put in, sheets, tables, pictures and fonts shown, comparison tool | Dec 2026 |
 | 3D views | Boxes, cylinders and outlines in isometric or perspective, walls cut away layer by layer, materials, callouts, real sizes, matching a view to a picture | Dec 2026 |
@@ -47,6 +47,10 @@ CNC parts:
 
 - Laying parts out on a sheet of material, extra room for the cutter in inside corners, tool paths. The depth of a layer stands only in its name in the file. Words are left out: they can't be turned into outlines.
 - Notches cut before December 25 keep their short lines instead of arcs. Whole round holes from then do become circles in the file.
+
+Floor plans:
+
+- Automatic dimensions cover the outside only: not inner doors and walls that don't reach an outside wall, courtyards, slanted walls or buildings turned on the sheet. Door and window numbers with a schedule.
 
 Sheets, text and revisions:
 

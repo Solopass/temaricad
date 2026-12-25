@@ -224,7 +224,10 @@ export function dimGeometry(d: DimensionEntity, k: number, docStyle: DimStyle, u
     const arrowRoom = look && st.arrow === "tick" ? 0 : 2 * st.arrowSize * k;
     if (st.textPlacement === "inline" && value > cover + 2 * st.textGap * k + arrowRoom) {
       const half = cover / 2 + st.textGap * k;
-      g.lines.push([d1, add(m, scale(dir, -half))], [add(m, scale(dir, half)), d2]);
+      // Text slid along the line takes its gap along, as long as it stays on the line.
+      const slid = d.textShift && !look && Math.abs(dot(d.textShift, perp(dir))) < 1e-6 * k ? dot(d.textShift, dir) : 0;
+      const c = Math.abs(slid) <= value / 2 - half ? add(m, scale(dir, slid)) : m;
+      g.lines.push([d1, add(c, scale(dir, -half))], [add(c, scale(dir, half)), d2]);
       setText(g, d, m, ang, str, h);
     } else {
       g.lines.push([d1, d2]);

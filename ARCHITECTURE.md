@@ -156,6 +156,7 @@ Tools are *what* is drawn, Methods are *how* the clicks build it, Modifiers are 
 - A drawing opened from another program's DXF (AutoCAD 2000 or later) keeps that file (`dxfSource`). Exporting puts only the changes into it (io/dxfKeep.ts), so what TemariCad can't show still comes out unchanged.
 - SVG at true scale; vector PDF with pen-color-to-weight mapping, multi-page tiling and whole drawing sets.
 - Panel lists as Excel workbooks, and cutting files: one DXF for each panel, in a zip.
+- Floor plan dimensions: `kernel/planDims.ts` finds what to measure on each side of a building, `state/planDims.ts` places it; the menu, `draw.planDims` and the agent's `dimension_plan` all use these.
 - CNC parts: `kernel/cutPaths.ts` joins, cleans and checks the outlines, `io/cutShapes.ts` writes them; the window, `cut.check`, `export.cut` and the agent's tools all use these. `kernel/roundBack.ts` puts the arcs back after a boolean operation, which works on short lines.
 - The menus are inside the window (File, Edit, View, Arrange, Layout, Window, Guide), not in the system's menu bar.
 
