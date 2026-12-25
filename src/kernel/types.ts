@@ -188,6 +188,14 @@ export interface WallOpening {
   hingeFlip?: boolean;
   /** Swing to the other side of the wall. */
   swingFlip?: boolean;
+  /** Its number on the plan and in the schedule. Windows of one kind share theirs. */
+  mark?: string;
+  /** For the schedule, since a plan doesn't show them: the height of the opening, and of its lower edge above the floor. */
+  height?: number;
+  sill?: number;
+  /** For the schedule: how it is made or opens, such as CASEMENT. Without it a door goes by its symbol. */
+  type?: string;
+  remarks?: string;
 }
 
 export interface RectEntity extends EntityBase {
@@ -421,6 +429,8 @@ export interface TableSpec {
   panels?: Id;
   /** This is the sheet index: its rows are the sheets of the set. */
   sheets?: true;
+  /** This is a schedule: its rows are the doors or windows of the drawing. "door-types": one row for each kind of door. */
+  openings?: "door" | "door-types" | "window";
 }
 
 export interface TextEntity extends EntityBase {

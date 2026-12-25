@@ -427,7 +427,7 @@ function openingsOf(w: Extract<Entity, { kind: "wall" }>, doc: CadDocument) {
   return (w.openings ?? []).map((o) => {
     const id = o.symbolId?.replace(/^builtin:/, "");
     const type = !id ? "opening" : (doc.symbols.find((s) => s.id === o.symbolId)?.name ?? id);
-    return { type, position: rp({ x: w.a.x + ((w.b.x - w.a.x) * o.at) / l, y: w.a.y + ((w.b.y - w.a.y) * o.at) / l }), width: round(o.width) };
+    return { type, position: rp({ x: w.a.x + ((w.b.x - w.a.x) * o.at) / l, y: w.a.y + ((w.b.y - w.a.y) * o.at) / l }), width: round(o.width), ...(o.mark ? { mark: o.mark } : {}), ...(o.height ? { height: round(o.height) } : {}) };
   });
 }
 
