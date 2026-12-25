@@ -7,7 +7,7 @@ import { MIN_TILE, digits, tileSize } from "./svgPaint";
 import type { BBox } from "../kernel/types";
 import type { DisplayList, Mark, PaperSize } from "./plot";
 import { type PdfImage, pdfImage } from "./pdfImage";
-import { type PdfPage, type PdfPattern, type PdfTile, buildPdf, n, pdfString } from "./pdfWriter";
+import { type PdfPage, type PdfPattern, type PdfResources, type PdfTile, buildPdf, n, pdfString } from "./pdfWriter";
 import { type PlotStyle, colorFor, penFor } from "./svgExporter";
 import { pdfFace } from "../kernel/fonts";
 import { LINE_HEIGHT, textLines, textWidth } from "../kernel/textMetrics";
@@ -237,6 +237,19 @@ export function plotSheets(sheets: PaperSheet[], o: Omit<PdfOptions, "titleBlock
 }
 export const plotPaper = (dl: DisplayList, paper: { w: number; h: number }, { titleBlock, ...o }: PdfOptions): PdfResult => plotSheets([{ dl, paper, ...(titleBlock ? { titleBlock } : {}) }], o);
 
+/** The marks as they go on top of a page: `page` is what of the model shows on it, at `scale`. Points from its lower left corner. */
+export function plotOver(dl: DisplayList, page: BBox, scale: number, o: PlotStyle): { ops: string[]; look: PdfResources } {
+  const paints = new PdfPaints(o.monochrome);
+  const X = (x: number) => ((x - page.minX) / scale) * PT;
+  const Y = (y: number) => ((y - page.minY) / scale) * PT;
+  const ops = ["1 J 1 j"];
+  for (const m of dl.marks) {
+    const b = markBox(m);
+    if (b.maxX >= page.minX && b.minX <= page.maxX && b.maxY >= page.minY && b.minY <= page.maxY) ops.push(...markOps(m, X, Y, scale, o, paints));
+  }
+  return { ops: withoutRepeats(ops), look: paints.resources() };
+}
+
 /** Title block in the lower-right of the paper, in the same arrangement as the sheet. */
 function titleBlockOps(block: TitleMark, sheetW: number, gray = false): string[] {
   const ox = (sheetW - block.w - 8) * PT;
@@ -270,7 +283,7 @@ function withoutRepeats(ops: string[]): string[] {
   });
 }
 
-function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, scale: number, o: PdfOptions, paints: PdfPaints): string[] {
+function markOps(m: Mark, X: (x: number) => number, Y: (y: number) => number, scale: number, o: PlotStyle, paints: PdfPaints): string[] {
   switch (m.t) {
     case "stroke": {
       if (m.pts.length < 2) return [];

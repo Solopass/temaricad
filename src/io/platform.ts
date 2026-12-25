@@ -94,6 +94,11 @@ async function newFile(name: string, beside: string | null): Promise<string | nu
   }
 }
 
+async function refuse(keep: { is(file: Uint8Array): boolean; why: string }, read: () => Promise<Uint8Array>) {
+  const there = await read().catch(() => null); // a new file
+  if (there && keep.is(there)) throw new Error(keep.why);
+}
+
 /**
  * Save data. With `path` (desktop) or a remembered handle (browser) and `ask` false,
  * writes straight back. With `beside` it goes to a new file without asking (browser: a download).
@@ -109,6 +114,8 @@ export async function saveFile(opts: {
   ask?: boolean;
   /** Don't ask: a new file beside this one, or in the app's own folder when null. */
   beside?: string | null;
+  /** A file that must not be replaced, whatever is chosen, and what to say then. */
+  keep?: { is(file: Uint8Array): boolean; why: string };
 }): Promise<{ name: string; path: string | null; handle?: unknown; placed?: boolean } | null> {
   const { data } = opts;
   if (isTauri()) {
@@ -119,6 +126,7 @@ export async function saveFile(opts: {
     path ||= placed;
     if (!path) path = await save({ defaultPath: opts.suggestedName, filters: opts.filters });
     if (!path) return null;
+    if (opts.keep && !placed) await refuse(opts.keep, async () => (await import("@tauri-apps/plugin-fs")).readFile(path));
     // Write beside the target, then rename over it, so a failed write can't truncate the existing file.
     const { rename, remove } = await import("@tauri-apps/plugin-fs");
     const tmp = `${path}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 6)}.tmp`;
@@ -157,6 +165,8 @@ export async function saveFile(opts: {
     }
   }
   if (h) {
+    const chosen = h;
+    if (opts.keep) await refuse(opts.keep, async () => new Uint8Array(await (await chosen.getFile()).arrayBuffer()));
     const ws = await h.createWritable();
     try {
       await ws.write(blob);

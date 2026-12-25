@@ -8,7 +8,7 @@
 //
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
-import { withPicture } from "./pictureFile";
+import { withOriginal, withPicture } from "./pictureFile";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
@@ -18,6 +18,7 @@ import "../api/commands/png"; // CLI only: needs the native rasteriser
 import { checkRasterizer, pngWidth, rasterize } from "../api/rasterize";
 import { readJournal, removeJournal, writeJournal } from "./journal";
 import { CommandError } from "../api/registry";
+import { KEEP_ORIGINAL, isOriginalOf } from "../state/ontoPdf";
 
 export interface CliResult {
   code: number;
@@ -42,6 +43,9 @@ export interface Parsed {
   /** Boolean reserved flags given as `--flag=value` where value is not true or false. */
   invalid: string[];
 }
+
+/** Characters of a PDF that still fit in one message to the open window, and back with the drawing on it. */
+const MAX_LIVE = 6_000_000;
 
 const VALUE_RESERVED = new Set(["args", "out", "save-as", "bridge", "format"]);
 
@@ -198,7 +202,11 @@ function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult 
   if (!d || (d.content === undefined && d.base64 === undefined)) return { env };
   try {
     if (d.content !== undefined) writeFileSync(out, d.content);
-    else writeFileSync(out, Buffer.from(d.base64!, "base64"));
+    else {
+      const made = Buffer.from(d.base64!, "base64");
+      if (env.command === "underlay.export" && existsSync(out) && isOriginalOf(readFileSync(out), made)) return { env, error: fail(env.command, "bad_args", KEEP_ORIGINAL, 2) };
+      writeFileSync(out, made);
+    }
   } catch (e) {
     return { env, error: fail(env.command, "file_format", `Cannot write ${out}: ${(e as Error).message}`, 3) };
   }
@@ -303,6 +311,13 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const results: Envelope[] = [];
     let changed = emptyChange();
     for (const [i, step] of steps.entries()) {
+      if (step.command === "underlay.export") {
+        try {
+          step.args = withOriginal(step.args, session.doc.underlay?.pdf, file);
+        } catch (e) {
+          return fail("batch", "bad_args", `Step ${i + 1}: ${(e as Error).message}`, 2);
+        }
+      }
       const r = execute(session, step.command, step.args);
       results.push(r);
       if (!r.ok) {
@@ -326,6 +341,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     }
     try {
       Object.assign(args, withPicture(cmdName, args));
+      if (cmdName === "underlay.export") Object.assign(args, withOriginal(args, session.doc.underlay?.pdf, file));
     } catch (e) {
       return fail(cmdName, "bad_args", (e as Error).message, 2);
     }
@@ -478,6 +494,12 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       const cmd = resolveName(name);
       try {
         Object.assign(args, withPicture(cmd, args, io.cwd));
+        if (cmd === "underlay.export") {
+          const about = args.pdf === undefined ? await bridgeExec(info, { command: "underlay.info", args: {} }) : null;
+          const picture = about?.ok ? (about.data as { picture: { pdf?: { name: string; path?: string } } | null }).picture : null;
+          Object.assign(args, withOriginal(args, picture?.pdf, null, io.cwd));
+          if (typeof args.pdf === "string" && args.pdf.length > MAX_LIVE) throw new Error("That PDF is too large to send to the open window. Save the drawing and give its file name instead of --live, or use File > Save onto Copy of PDF.");
+        }
       } catch (e) {
         return fail(cmd, "bad_args", (e as Error).message, 2);
       }

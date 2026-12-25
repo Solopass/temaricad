@@ -64,7 +64,7 @@ function binary(data: Uint8Array): string {
 }
 
 /** A stream object, packed when that is asked for and makes it smaller. */
-function streamObject(dict: string, body: string, compress?: boolean): string {
+export function streamObject(dict: string, body: string, compress?: boolean): string {
   if (compress && body.length > 200) {
     const packed = zlibSync(pdfBytes(body), { level: 6 });
     const raw = binary(packed);
@@ -73,22 +73,25 @@ function streamObject(dict: string, body: string, compress?: boolean): string {
   return `<< ${dict}/Length ${body.length} >>\nstream\n${body}\nendstream`;
 }
 
-/** Serialise pages to a PDF file as a string with one character per byte. `compress` packs the drawing, to about a tenth. */
-export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string; /** besides Helvetica (F1) and its bold (F2) */ fonts?: Map<string, string>; patterns?: PdfPattern[]; tiles?: PdfTile[]; images?: { name: string; image: PdfImage }[]; /** see-through levels, by name */ clear?: Map<string, number>; compress?: boolean } = {}): string {
-  const objects: string[] = []; // 1-based object bodies
-  const add = (body: string) => {
-    objects.push(body);
-    return objects.length;
-  };
-  const catalog = add(""); // placeholder, filled below
-  const pagesObj = add("");
+/** The fonts, patterns, pictures and see-through levels a drawing uses. */
+export interface PdfResources {
+  /** besides Helvetica (F1) and its bold (F2) */
+  fonts?: Map<string, string>;
+  patterns?: PdfPattern[];
+  tiles?: PdfTile[];
+  images?: { name: string; image: PdfImage }[];
+  /** see-through levels, by name */
+  clear?: Map<string, number>;
+}
+
+/** Adds what a drawing uses with `add`, which gives each object its number, and returns the dictionary that names it all. */
+export function resourceDict(add: (body: string) => number, info: PdfResources, compress?: boolean): string {
   const fonts = [...new Map([["Helvetica", "F1"], ["Helvetica-Bold", "F2"], ...(info.fonts ?? [])])]
     .map(([base, name]) => `/${name} ${add(`<< /Type /Font /Subtype /Type1 /BaseFont /${base} /Encoding /WinAnsiEncoding >>`)} 0 R`)
     .join(" ");
-  const infoObj = add(`<< /Producer ${pdfString(info.producer ?? "TemariCad")} /Title ${pdfString(info.title ?? "Drawing")} >>`);
   const tiles = new Map(
     (info.tiles ?? []).map((t) => {
-      return [t.name, add(streamObject(`/Type /XObject /Subtype /Form /BBox [0 0 ${n(t.w)} ${n(t.h)}] /Resources << >> `, t.ops.join("\n"), info.compress))];
+      return [t.name, add(streamObject(`/Type /XObject /Subtype /Form /BBox [0 0 ${n(t.w)} ${n(t.h)}] /Resources << >> `, t.ops.join("\n"), compress))];
     }),
   );
   const patterns = (info.patterns ?? []).map((p) => {
@@ -103,10 +106,24 @@ export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: st
   const imageRes = images.length ? ` /XObject << ${images.join(" ")} >>` : "";
   const clearRes = info.clear?.size ? ` /ExtGState << ${[...info.clear].map(([name, v]) => `/${name} << /ca ${n(v)} >>`).join(" ")} >>` : "";
   const patternRes = patterns.length ? ` /Pattern << ${patterns.join(" ")} >>` : "";
+  return `<< /Font << ${fonts} >>${patternRes}${imageRes}${clearRes} >>`;
+}
+
+/** Serialise pages to a PDF file as a string with one character per byte. `compress` packs the drawing, to about a tenth. */
+export function buildPdf(pages: PdfPage[], info: { title?: string; producer?: string; compress?: boolean } & PdfResources = {}): string {
+  const objects: string[] = []; // 1-based object bodies
+  const add = (body: string) => {
+    objects.push(body);
+    return objects.length;
+  };
+  const catalog = add(""); // placeholder, filled below
+  const pagesObj = add("");
+  const resources = resourceDict(add, info, info.compress);
+  const infoObj = add(`<< /Producer ${pdfString(info.producer ?? "TemariCad")} /Title ${pdfString(info.title ?? "Drawing")} >>`);
   const kids: number[] = [];
   for (const p of pages) {
     const content = add(streamObject("", p.ops.join("\n"), info.compress));
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources << /Font << ${fonts} >>${patternRes}${imageRes}${clearRes} >> /Contents ${content} 0 R >>`));
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${n(p.width)} ${n(p.height)}] /Resources ${resources} /Contents ${content} 0 R >>`));
   }
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
   objects[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;

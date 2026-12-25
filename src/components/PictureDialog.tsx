@@ -7,14 +7,17 @@ import { cameraFor } from "../kernel/camera3d";
 import { type CornerAt, type ViewMatch, boxCorners, matchView } from "../kernel/matchView";
 import { pictureOf, viewSpace } from "../kernel/solidItems";
 import { type OrbitView, PERSPECTIVE_VIEWS } from "../kernel/solidViews";
-import { MAX_FADE, type Underlay, printedAt, scaleUnderlay } from "../kernel/underlay";
+import { MAX_FADE, type PdfSource, type Underlay, printedAt, scaleUnderlay } from "../kernel/underlay";
 import { EntityIndex } from "../kernel/spatialIndex";
 import { snap } from "../kernel/snapEngine";
 import { type PackedLines, linesNear } from "../kernel/underlayLines";
 import type { Vec2 } from "../kernel/vec";
 import { isPdf } from "../io/pdfPage";
+import { isTauri, openFile } from "../io/platform";
 import type { Op } from "../state/ops";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
+import { pdfSource } from "../state/ontoPdf";
+import { rememberPdf } from "../state/originalPdf";
 import { readPicture } from "../state/picture";
 import { PRINT_SCALES, printScaleLabel } from "../state/scales";
 import { type FoundView, redrawPatch } from "../state/solidViews";
@@ -77,7 +80,7 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
   }, [match, space, corners]);
 
   /** The PDF that is open, the page that shows, and the scales written on it. */
-  const [pdf, setPdf] = useState<{ file: OpenPdf; page: number; scales: number[] } | null>(null);
+  const [pdf, setPdf] = useState<{ file: OpenPdf; source: PdfSource; page: number; scales: number[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const open = useRef<OpenPdf | null>(null);
   const gone = useRef(false);
@@ -95,7 +98,7 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
     };
   }, []);
 
-  const putIn = (p: { image: string; w: number; h: number; paper?: number; lines?: PackedLines }, printed?: number) => {
+  const putIn = (p: { image: string; w: number; h: number; paper?: number; lines?: PackedLines; pdf?: PdfSource }, printed?: number) => {
     const u = now.current;
     const drawn = doc.layers.find((l) => l.id === doc.activeLayerId)?.scale || 1;
     const wide = viewportRef.current?.currentView();
@@ -104,7 +107,7 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
     const mm = p.w * size;
     // Until a place or size has been settled, it lies in the middle of the view.
     const kept = doc.underlay || sized.current ? u?.at : undefined;
-    setU({ at: kept ?? { x: (wide?.cx ?? 0) - mm / 2, y: (wide?.cy ?? 0) - (p.h * size) / 2 }, size, w: p.w, h: p.h, ...(p.paper ? { paper: p.paper } : {}), ...(p.lines ? { lines: p.lines } : {}), ...(u?.noSnap ? { noSnap: true as const } : {}), fade: u?.fade ?? 0.5 });
+    setU({ at: kept ?? { x: (wide?.cx ?? 0) - mm / 2, y: (wide?.cy ?? 0) - (p.h * size) / 2 }, size, w: p.w, h: p.h, ...(p.paper ? { paper: p.paper } : {}), ...(p.pdf ? { pdf: p.pdf } : {}), ...(p.lines ? { lines: p.lines } : {}), ...(u?.noSnap ? { noSnap: true as const } : {}), fade: u?.fade ?? 0.5 });
     setImage(p.image);
     setCam(fit(p));
     setEnds([]);
@@ -123,36 +126,49 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
     }
     if (!gone.current) setBusy(false);
   };
-  const showPage = async (file: OpenPdf, page: number, first: boolean) => {
+  const showPage = async (file: OpenPdf, from: PdfSource, page: number, first: boolean) => {
     const p = await file.read(page);
     if (gone.current) return;
     // The scale the page names is used, until another one was chosen or measured.
     if (first) sized.current = false;
-    putIn(p, !sized.current && p.scales.length === 1 ? p.scales[0] : undefined);
-    setPdf({ file, page, scales: p.scales });
+    const source = { ...from, page };
+    putIn({ ...p, pdf: source }, !sized.current && p.scales.length === 1 ? p.scales[0] : undefined);
+    setPdf({ file, source, page, scales: p.scales });
   };
-  const choose = (file: File | undefined) =>
-    file &&
+  /** The PDF of the page that shows, for saving the drawing onto a copy of it. */
+  const chosen = useRef<Uint8Array | null>(null);
+  /** The desktop app's own file window says where the file is, so that it is found again later. */
+  const pick = () =>
     work(async () => {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const next = isPdf(bytes) ? await openPdf(bytes) : null;
-      if (gone.current) return next?.close();
-      try {
-        if (next) await showPage(next, 1, true);
-        else {
-          const p = await readPicture(file);
-          if (gone.current) return;
-          putIn(p);
-          setPdf(null);
-        }
-      } catch (e) {
-        next?.close();
-        throw e;
-      }
-      if (gone.current) return next?.close();
-      open.current?.close();
-      open.current = next;
+      const f = await openFile([{ name: "Pictures and PDF", extensions: ["pdf", "png", "jpg", "jpeg", "webp", "gif", "bmp"] }]);
+      const type = { 0x89: "image/png", 0xff: "image/jpeg" }[f?.bytes[0] ?? 0]; // these are kept as they are
+      if (f && !gone.current) await take(new Blob([f.bytes as BlobPart], { type }), f.name, f.path);
     });
+  const choose = (file: File | undefined) => file && work(() => take(file, file.name, null));
+  const take = async (file: Blob, name: string, path: string | null) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // Reading a PDF takes its bytes away, so what is kept is taken first.
+    const source = isPdf(bytes) ? pdfSource(bytes, name, path, 1) : null;
+    const copy = source && bytes.slice();
+    const next = source ? await openPdf(bytes) : null;
+    if (gone.current) return next?.close();
+    try {
+      if (next) await showPage(next, source!, 1, true);
+      else {
+        const p = await readPicture(file);
+        if (gone.current) return;
+        putIn(p);
+        setPdf(null);
+      }
+    } catch (e) {
+      next?.close();
+      throw e;
+    }
+    if (gone.current) return next?.close();
+    open.current?.close();
+    open.current = next;
+    chosen.current = copy;
+  };
 
   const startMatch = () => {
     setMode("match");
@@ -251,18 +267,19 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
       const swap = image !== doc.underlayImage;
       ops.push({ op: "docProps", before: { underlay: doc.underlay, ...(swap ? { underlayImage: doc.underlayImage } : {}) }, after: { underlay: u, ...(swap ? { underlayImage: image } : {}) } });
     }
-    let chosen: string[] | null = null;
+    let turned: string[] | null = null;
     if (view && match && used) {
       try {
         const { patch, shapes } = redrawPatch(doc, { ...view, placement: { a: match.k, b: 0, c: 0, d: match.k, e: match.dx, f: match.dy } }, { ...view.recipe, view: match.view }, newId);
         ops.push(...patch.ops);
-        chosen = shapes.map((s) => s.id);
+        turned = shapes.map((s) => s.id);
       } catch (e) {
         return setProblem((e as Error).message);
       }
     }
-    if (ops.length) commit({ label: chosen ? "Match 3D View to Picture" : "Picture Behind Drawing", ops });
-    if (chosen) setSelection(chosen);
+    if (chosen.current && u?.pdf) rememberPdf(chosen.current);
+    if (ops.length) commit({ label: turned ? "Match 3D View to Picture" : "Picture Behind Drawing", ops });
+    if (turned) setSelection(turned);
     onClose();
   };
 
@@ -289,22 +306,22 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
             <span className="flex gap-2">
               {pdf && pdf.file.pages > 1 && (
                 <span className="flex items-center gap-1">
-                  <button className="mac-btn" aria-label="Page before" disabled={busy || pdf.page <= 1} onClick={() => void work(() => showPage(pdf.file, pdf.page - 1, false))}>
+                  <button className="mac-btn" aria-label="Page before" disabled={busy || pdf.page <= 1} onClick={() => void work(() => showPage(pdf.file, pdf.source, pdf.page - 1, false))}>
                     ◀
                   </button>
-                  <select className="mac-field" aria-label="Page" disabled={busy} value={pdf.page} onChange={(e) => { const n = Number(e.target.value); void work(() => showPage(pdf.file, n, false)); }}>
+                  <select className="mac-field" aria-label="Page" disabled={busy} value={pdf.page} onChange={(e) => { const n = Number(e.target.value); void work(() => showPage(pdf.file, pdf.source, n, false)); }}>
                     {Array.from({ length: pdf.file.pages }, (_, i) => (
                       <option key={i} value={i + 1}>
                         Page {i + 1} of {pdf.file.pages}
                       </option>
                     ))}
                   </select>
-                  <button className="mac-btn" aria-label="Page after" disabled={busy || pdf.page >= pdf.file.pages} onClick={() => void work(() => showPage(pdf.file, pdf.page + 1, false))}>
+                  <button className="mac-btn" aria-label="Page after" disabled={busy || pdf.page >= pdf.file.pages} onClick={() => void work(() => showPage(pdf.file, pdf.source, pdf.page + 1, false))}>
                     ▶
                   </button>
                 </span>
               )}
-              <label className="mac-btn cursor-pointer">
+              <label className="mac-btn cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); if (!busy) void pick(); } }}>
                 {busy ? "Reading…" : u ? "Other File…" : "Choose File…"}
                 <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,application/pdf,.pdf" aria-label="Picture file" disabled={busy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
               </label>

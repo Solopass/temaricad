@@ -1,9 +1,10 @@
 // underlay.set and import.dxf take pictures as data URLs. On the command line (and over MCP) each may also be a file name.
 // For underlay.set that file may be a PDF: one page of it is drawn as a picture.
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { isPdf } from "../io/pdfPage";
-import { imageSize } from "../kernel/underlay";
+import { type PdfSource, imageSize } from "../kernel/underlay";
+import { pdfSource } from "../state/ontoPdf";
 import { readPdfPage } from "./pdfPage";
 
 const MAX_BYTES = 15_000_000;
@@ -15,6 +16,23 @@ export function withPicture(command: string, args: Record<string, unknown>, cwd 
   if (command === "import.dxf" && args.pictures && typeof args.pictures === "object")
     return { ...args, pictures: Object.fromEntries(Object.entries(args.pictures).map(([name, at]) => [name, typeof at === "string" ? readImage(at, cwd) : at])) };
   return args;
+}
+
+/**
+ * underlay.export takes the original PDF as base64. Here it may be a file name, and left out it is looked for where the
+ * drawing says it was, and beside the drawing. Throws when it is gone.
+ */
+export function withOriginal(args: Record<string, unknown>, source: Partial<PdfSource> | undefined, drawing: string | null, cwd = process.cwd()): Record<string, unknown> {
+  let path: string | undefined;
+  if (typeof args.pdf === "string") path = find(args.pdf, cwd);
+  else if (args.pdf !== undefined || !source?.name) return args;
+  else {
+    const places = [...(source.path ? [source.path] : []), ...(drawing ? [resolve(cwd, dirname(drawing), source.name)] : [])];
+    path = places.find((p) => existsSync(p) && statSync(p).isFile());
+    if (!path) throw new Error(`The PDF behind the drawing, "${source.name}", is not where it was. Say where it is with pdf.`);
+  }
+  if (statSync(path).size > MAX_PDF) throw new Error(`"${basename(path)}" is larger than 200 MB.`);
+  return { ...args, pdf: readFileSync(path).toString("base64") };
 }
 
 function find(file: string, cwd: string): string {
@@ -43,7 +61,8 @@ function readUnderlayFile(file: string, args: Record<string, unknown>, cwd: stri
   const { image, paper, scales, lines } = readPdfPage(path, page as number | undefined);
   // The scale the page itself names is used unless a size is given.
   const sized = ["printed", "width", "scale"].some((k) => args[k] !== undefined);
-  return { image, paper, page: undefined, ...(lines ? { lines } : {}), ...(!sized && scales.length === 1 ? { printed: scales[0] } : {}) };
+  const pdf = pdfSource(new Uint8Array(readFileSync(path)), basename(path), path, (page as number | undefined) ?? 1);
+  return { image, paper, pdf, page: undefined, ...(lines ? { lines } : {}), ...(!sized && scales.length === 1 ? { printed: scales[0] } : {}) };
 }
 
 function readImage(file: string, cwd: string): string {

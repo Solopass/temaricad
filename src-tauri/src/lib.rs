@@ -57,7 +57,7 @@ pub fn run() {
     // The Agent panel: run the user's own agent program (see agent.rs).
     .manage(agent::AgentState::default())
     .manage(opened::OpenedFiles::default())
-    .invoke_handler(tauri::generate_handler![tcad_hello, tcad_respond, agent::agent_problem, agent::agent_start, agent::agent_stop, opened::take_opened_files, pictures::read_picture, saving::new_file])
+    .invoke_handler(tauri::generate_handler![tcad_hello, tcad_respond, agent::agent_problem, agent::agent_start, agent::agent_stop, opened::take_opened_files, pictures::read_picture, pictures::read_pdf, saving::new_file])
     .setup(move |app| {
       opened::add(app.handle(), std::env::args_os().skip(1), &std::env::current_dir().unwrap_or_default());
       if cfg!(debug_assertions) {
