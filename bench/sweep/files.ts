@@ -294,6 +294,11 @@ async function cncFiles() {
       x(s, "draw.arc", { center: [100, 20], r: 20, startDeg: -90, endDeg: 90 });
       x(s, "draw.arc", { center: [0, 20], r: 20, startDeg: 90, endDeg: 270 });
     }],
+    ["slots with room in their corners", { parts: 1, holes: 2, area: 300 * 200 - 2 * 60 * 18 - 8 * 3.334 ** 2 * (Math.PI / 2 - 1) }, (s) => {
+      x(s, "draw.rect", { from: [0, 0], to: [300, 200] });
+      for (const y of [40, 120]) x(s, "draw.rect", { from: [100, y], to: [160, y + 18] });
+      x(s, "corners.relieve", { cutter: "1/4 in" });
+    }],
     ["ellipse with a text", { parts: 1, holes: 0, area: Math.PI * 200 * 70 }, (s) => {
       x(s, "draw.ellipse", { center: [0, 0], rx: 200, ry: 70, rotationDeg: 20 });
       x(s, "draw.text", { at: [0, 0], text: "PART" });

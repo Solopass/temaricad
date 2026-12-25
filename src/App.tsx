@@ -20,6 +20,7 @@ import { WallViewDialog } from "./components/WallViewDialog";
 import { PictureDialog } from "./components/PictureDialog";
 import { FindPalette } from "./components/FindPalette";
 import { CutDialog } from "./components/CutDialog";
+import { CornersDialog } from "./components/CornersDialog";
 import { HolesDialog } from "./components/HolesDialog";
 import { PdfPanelsDialog } from "./components/PdfPanelsDialog";
 import { RevisionsDialog } from "./components/RevisionsDialog";
@@ -93,6 +94,7 @@ export default function App() {
   const [schedule, setSchedule] = useState(false);
   const [cutting, setCutting] = useState(false);
   const [holes, setHoles] = useState(false);
+  const [corners, setCorners] = useState(false);
   const [pdfPanels, setPdfPanels] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
@@ -143,10 +145,11 @@ export default function App() {
       if (id === "revisions.open") setRevisions(true);
       if (id === "schedule.open") setSchedule(true);
       // All stand at the right side, so one makes room for the other.
-      if (id === "cut.open" || id === "holes.open" || id === "pdfPanels.open") {
+      if (id === "cut.open" || id === "holes.open" || id === "corners.open" || id === "pdfPanels.open") {
         setPdfPanels(id === "pdfPanels.open");
         setCutting(id === "cut.open");
         setHoles(id === "holes.open");
+        setCorners(id === "corners.open");
       }
       if (id === "view3d.open" || id === "wall3d.open") {
         const view = selectedView();
@@ -229,6 +232,7 @@ export default function App() {
       {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
       {schedule && <ScheduleDialog onClose={() => setSchedule(false)} />}
       {cutting && <CutDialog onClose={() => setCutting(false)} />}
+      {corners && <CornersDialog onClose={() => setCorners(false)} />}
       {holes && <HolesDialog onClose={() => setHoles(false)} />}
       {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}
       {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}

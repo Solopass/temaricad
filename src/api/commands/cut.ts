@@ -1,8 +1,10 @@
-// CNC cutting: a DXF with only the shapes to cut, and what a shop would send back (kernel/cutPaths, io/cutShapes).
+// CNC cutting: a DXF with only the shapes to cut, what a shop would send back (kernel/cutPaths, io/cutShapes), and room
+// for the cutter in inside corners (state/cornerRelief).
 import { type CutCheck, type CutExport, checkCut, cutLayerName, cutShapesDxf } from "../../io/cutShapes";
-import { MAX_GAP, USUAL_CUTTER, sizesOf } from "../../kernel/cutPaths";
+import { MAX_GAP, USUAL_CUTTER, cutPaths, sizesOf } from "../../kernel/cutPaths";
+import { AT_CORNER, planRelief, planSquare } from "../../state/cornerRelief";
 import { MM_PER } from "../../kernel/units";
-import { CommandError, entityById, idsArg, layerByRef, lengthArg, register } from "../registry";
+import { CommandError, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
 
 const CHOICE = {
@@ -13,6 +15,7 @@ const CHOICE = {
   cutter: { description: `Width of the cutter, a number in mm or a text with a unit; 0 for a laser or another beam. With it, notes also name slots it doesn't fit in, holes to drill and inside corners it leaves round. Default: only the room between parts is checked, for a cutter of ${USUAL_CUTTER} mm.` },
 };
 const MAX_CUTTER = 100;
+const MIN_CUTTER = 0.5;
 
 function choice(s: SessionLike, a: Record<string, unknown>): CutExport {
   if (a.ids !== undefined && a.layers !== undefined) throw new CommandError("bad_args", "Give ids or layers, not both.", { argument: "layers" });
@@ -70,5 +73,56 @@ register({
     const content = cutShapesDxf(s.doc, r, { keepPlace: a.keepPlace === true, plainNames });
     const names = plainNames ? [] : r.works.map((w) => cutLayerName(s.doc.layers.find((l) => l.id === w.layerId)!, r.unit));
     return { format: "dxf", ...told(s, r), ...(names.length ? { layerNames: names } : {}), bytes: new TextEncoder().encode(content).length, content };
+  },
+});
+
+register({
+  name: "corners.relieve",
+  summary:
+    "Make room in inside corners, so that a part with square corners fits after a round cutter has cut them. Only for joints, and only when that is wanted: it changes the shape of the part. Works on the inside corners of holes, notches, slots and layers set to pocket, never on the outside corners of a part. `dogbone` is a round bite across the corner, just reaching it; `tbone` a half round bite into the longer side, hidden behind the shoulder of the part that goes in. A dogbone without room becomes a T-bone. The bite is a little wider than the cutter. `left` lists the corners that stay as they are, and why. Make the check with cut.check before and after. With remove the corners are square again, which is also the way to another cutter.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      cutter: { description: "Width of the cutter, a number in mm or a text with a unit. Needed unless remove is true." },
+      style: { enum: ["dogbone", "tbone"], description: "Default: dogbone." },
+      ids: { type: "array", items: { type: "string" }, minItems: 1, description: "Only the corners of these shapes, such as the slots another part goes into. Default: all shapes that show and plot." },
+      layers: { type: "array", items: { type: "string" }, minItems: 1, description: "Only what is on these layers is cut. Needed when the drawing also has lines that aren't, such as the edge of the sheet around the parts, on layers that show and plot." },
+      at: { type: "array", minItems: 1, description: `Only the corners at these points, within ${AT_CORNER} mm.` },
+      remove: { type: "boolean", description: "Take the extra room out again." },
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const ids = a.ids === undefined ? undefined : new Set(editableEntities(s, a.ids).map((e) => e.id));
+    const layers = a.layers === undefined ? undefined : new Set((a.layers as unknown[]).map((l) => layerByRef(s, l).id));
+    if (a.at !== undefined && (!Array.isArray(a.at) || !a.at.length)) throw new CommandError("bad_args", '"at" must be a list of points.', { argument: "at" });
+    const at = a.at === undefined ? undefined : (a.at as unknown[]).map((p, i) => pointArg(p, s.doc.units, `at[${i}]`));
+    const places = { ...(ids ? { ids } : {}), ...(layers ? { layers } : {}), ...(at ? { at } : {}) };
+    if (a.remove === true) {
+      const r = planSquare(s.doc, places);
+      if (!r.patch) throw new CommandError("no_result", r.locked ? "The corners with extra room are locked." : "There are no corners with extra room there.");
+      s.commit(r.patch);
+      return { square: r.count, ...(r.locked ? { locked: r.locked } : {}) };
+    }
+    if (a.cutter === undefined) throw new CommandError("bad_args", 'Give the width of the cutter as "cutter".', { argument: "cutter" });
+    const cutter = lengthArg(a.cutter, s.doc.units, "cutter");
+    if (!(cutter >= MIN_CUTTER && cutter <= MAX_CUTTER)) throw new CommandError("bad_args", `"cutter" must be from ${MIN_CUTTER} to ${MAX_CUTTER} mm.`, { argument: "cutter" });
+    const r = planRelief(s.doc, s.index.ctx, { ...places, cutter, style: a.style === "tbone" ? "tbone" : "dogbone" });
+    const left = r.left.slice(0, MOST).map((c) => ({ at: { x: r2(c.at.x), y: r2(c.at.y) }, why: c.why, ids: c.ids.slice(0, MOST) }));
+    if (!r.patch) throw new CommandError("no_result", left.length ? `No corner got more room: ${[...new Set(r.left.map((c) => c.why))].join("; ")}.` : "There are no inside corners there. Those of holes, notches and pockets count, not the outside corners of a part.");
+    s.commit(r.patch);
+    const thin = cutPaths(s.doc, s.index.ctx, { ...(layers ? { layers } : {}), cutter }).notes.filter((n) => n.type === "thin");
+    return {
+      corners: r.done.length,
+      dogbones: r.done.filter((c) => c.bite === "dogbone").length,
+      tbones: r.done.filter((c) => c.bite === "tbone").length,
+      ...(r.switched ? { switched: r.switched } : {}),
+      ...(r.joined ? { joined: r.joined } : {}),
+      changed: [...new Set(r.done.map((c) => c.ids[0]))],
+      ...(left.length ? { left } : {}),
+      ...(r.left.length > MOST ? { moreLeft: r.left.length - MOST } : {}),
+      ...(thin.length ? { thin: thin.slice(0, MOST).map((n) => n.message) } : {}),
+    };
   },
 });

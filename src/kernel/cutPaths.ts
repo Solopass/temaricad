@@ -7,6 +7,7 @@ import RBush from "rbush";
 import { hasOutline } from "./cover";
 import { intersectPrims } from "./intersections";
 import { type CurvePrim, type EllPrim, type Prim, type PrimContext, bulgeArc, closestOnPrim, isFullEllipse, primBBox, primContains, primDeriv, primPoint, primsOf, unionBox } from "./prims";
+import { withoutRelief } from "./cornerRelief";
 import { interiorPoint, pointInRing } from "./regionOps";
 import { circleOf } from "./roundBack";
 import type { BBox, CadDocument, Entity, Id, Layer, LayerCut } from "./types";
@@ -23,7 +24,7 @@ export const USUAL_CUTTER = 6;
 /** Less material than this between two cuts breaks out easily, mm. Our own choice. */
 const THIN = 1.5;
 /** Corners that turn less than this, radians, are part of a curve drawn in short lines. */
-const SHARP = Math.PI / 9;
+export const SHARP = Math.PI / 9;
 /** Layers that by their name are not cut through. */
 const SHALLOW_NAME = /pocket|groove|dado|rabbet|rebate|engrav|score/i;
 /** Does a layer say that it isn't cut through? */
@@ -108,6 +109,14 @@ export interface CutChoice {
 const turnBetween = (a: Vec2, b: Vec2) => Math.atan2(cross(a, b), dot(a, b));
 const pieceOf = (id: Id, a: Vec2, b: Vec2, bulge = 0): Piece => ({ a, b, bulge: Math.abs(bulge) < 1e-9 ? 0 : bulge, id });
 const primOf = (p: Piece): Prim => (p.bulge ? bulgeArc(p.a, p.b, p.bulge) : { t: "seg", a: p.a, b: p.b });
+
+/** How far the direction turns where one piece ends and the next one starts, counter-clockwise above 0, radians. */
+export function cornerTurn(p: Omit<Piece, "id">, q: Omit<Piece, "id">): number {
+  // An arc turns by twice the angle between its chord and its ends.
+  const half = (o: Omit<Piece, "id">) => 2 * Math.atan(o.bulge);
+  const turn = turnBetween(sub(p.b, p.a), sub(q.b, q.a)) - half(p) - half(q);
+  return Math.atan2(Math.sin(turn), Math.cos(turn));
+}
 
 /** Two arcs from p to q that leave and arrive in the directions of the curve. */
 function twoArcs(p: Vec2, tp: Vec2, q: Vec2, tq: Vec2, id: Id): Piece[] | null {
@@ -341,7 +350,7 @@ const key = (p: Piece) => {
 
 // ---------------------------------------------------------------- all together
 
-const flatPath = (p: CutPath): Vec2[] =>
+export const flatPath = (p: CutPath): Vec2[] =>
   p.points.flatMap((a, i) => {
     const b = p.points[(i + 1) % p.points.length];
     if (!a.bulge) return [a];
@@ -370,14 +379,17 @@ function slotSize(p: CutPath): { length: number; width: number } | null {
 /** Every kind of closed shape with its size over all and where it lies, to compare with what was asked for. */
 export function sizesOf(paths: CutPath[], layers: Layer[], say: (mm: number) => string): string[] {
   const kinds = new Map<string, Vec2[]>();
-  for (const p of paths) {
-    if (!p.closed) continue;
+  for (const path of paths) {
+    if (!path.closed) continue;
+    // The size that was asked for is the one without the extra room in its corners.
+    const { points, bulges, count: relieved } = path.circle ? { ...path, bulges: undefined, count: 0 } : withoutRelief({ points: path.points, bulges: path.points.map((q) => q.bulge ?? 0) });
+    const p = relieved ? { ...path, points: points.map(({ x, y }, i) => ({ x, y, ...(bulges?.[i] ? { bulge: bulges[i] } : {}) })) } : path;
     const b = flatPath(p).concat(p.points).map((q) => ({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y })).reduce(unionBox);
     const cut = layers.find((l) => l.id === p.layerId)?.cut;
     const slot = slotSize(p);
     const shape = p.circle ? `round, ${say(p.circle.r * 2)} across` : slot ? `slot with round ends, ${say(slot.length)} long over all and ${say(slot.width)} wide` : `${say(b.maxX - b.minX)} x ${say(b.maxY - b.minY)}`;
     const what = p.shallow ? `${cut!.kind}${cut!.depth ? ` ${say(cut!.depth)} deep` : ""}` : p.depth! % 2 ? "hole" : "part";
-    const key = `${what}: ${shape}`;
+    const key = `${what}: ${shape}${relieved ? `, with extra room in ${count(relieved, "corner")}` : ""}`;
     kinds.set(key, [...(kinds.get(key) ?? []), p.circle ? p.circle.c : { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }]);
   }
   return [...kinds].map(([key, at]) => `${at.length > 1 ? `${at.length} x ` : ""}${key}, middle at ${at.slice(0, 6).map((c) => `(${say(c.x)}, ${say(c.y)})`).join(", ")}${at.length > 6 ? " and more" : ""}`);
@@ -456,7 +468,7 @@ function uncutOutlines(paths: CutPath[], layers: Map<Id, Layer>, place: (p: Vec2
 }
 
 /** 1 when the points of an outline run counter-clockwise, else -1. */
-function turnOf(p: CutPath): 1 | -1 {
+export function turnOf(p: CutPath): 1 | -1 {
   const flat = flatPath(p);
   return flat.reduce((s, a, i) => s + cross(a, flat[(i + 1) % flat.length]), 0) > 0 ? 1 : -1;
 }
@@ -613,13 +625,9 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
     if (!w || (shallow.has(x.chain) && !paths[x.chain].shallow) || paths[x.chain].circle) continue;
     const y = pieces.get(`${x.chain} ${(x.i + 1) % paths[x.chain].points.length}`);
     if (!y) continue;
-    // An arc turns by twice the angle between its chord and its ends.
-    const half = (p: Piece) => 2 * Math.atan(p.bulge);
-    const turn = turnBetween(sub(x.piece.b, x.piece.a), sub(y.piece.b, y.piece.a)) - half(x.piece) - half(y.piece);
-    const real = Math.atan2(Math.sin(turn), Math.cos(turn));
     const tight = x.prim.t === "arc" && x.piece.bulge * w > 0 && x.prim.r < cutter / 2 - JOIN;
     if (tight) corners.push({ at: primPoint(x.prim, (x.prim as { start: number; sweep: number }).start + (x.prim as { sweep: number }).sweep / 2), ids: [x.piece.id] });
-    if (real * w > SHARP && (!paths[x.chain].shallow || inPart(x.piece.b))) corners.push({ at: x.piece.b, ids: [x.piece.id, y.piece.id] });
+    if (cornerTurn(x.piece, y.piece) * w > SHARP && (!paths[x.chain].shallow || inPart(x.piece.b))) corners.push({ at: x.piece.b, ids: [x.piece.id, y.piece.id] });
   }
   if (corners.length) out.push({ type: "corner", ids: [...new Set(corners.flatMap((c) => c.ids))], at: corners[0].at, message: `${count(corners.length, "inside corner is", "inside corners are")} sharper than a round cutter can cut, the first at ${place(corners[0].at)}. A cutter of ${say(cutter)} leaves them round, with a radius of ${say(cutter / 2)}. That matters only where another part has to fit in.` });
   return out;

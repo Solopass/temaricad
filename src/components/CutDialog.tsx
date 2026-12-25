@@ -6,6 +6,7 @@ import { checkCut } from "../io/cutShapes";
 import { MAX_GAP, USUAL_CUTTER } from "../kernel/cutPaths";
 import { isImperial } from "../kernel/panels";
 import type { Id, LayerCut } from "../kernel/types";
+import { openCorners } from "../state/cornerRelief";
 import { exportCutShapes } from "../state/fileCommands";
 import { updateLayer } from "../state/layers";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -136,6 +137,11 @@ export function CutDialog({ onClose }: { onClose(): void }) {
                 {r.notes.slice(0, 50).map((p, i) => (
                   <li key={i} className="flex items-start gap-1">
                     <span className="flex-1">{p.message}</span>
+                    {p.type === "corner" && (
+                      <button className="mac-btn px-1" title="Cuts the corners out a little further, where another part has to fit in" onClick={() => openCorners(cutter)}>
+                        Make Room…
+                      </button>
+                    )}
                     <button className="mac-btn px-1" onClick={() => show(p.ids, p.at)}>
                       Show
                     </button>

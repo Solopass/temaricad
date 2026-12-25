@@ -1023,6 +1023,21 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: obj(cutChoice, []),
   },
   {
+    name: "relieve_corners",
+    description:
+      "Only when the user asks for dogbones, T-bones or room for the cutter in inside corners; never by yourself, because it changes the shape of the part. A round cutter leaves inside corners round, so a part with square corners doesn't go in; this bites them out a little further. Draw the parts with square corners first and call this last: it finds the inside corners and places every bite itself, so never draw dogbones yourself. ids: the slots, notches or parts that another part goes into. Tell the user what is in left and thin.",
+    inputSchema: obj(
+      {
+        ids: { type: "array", minItems: 1, items: { type: "string" }, description: "Ids or names of the shapes with the corners." },
+        cutter: { ...size, description: "Width of the cutter, from the user. Ask when it isn't given." },
+        style: { type: "string", enum: ["dogbone", "tbone"], description: "dogbone (default): across the corner. tbone: into the longer side." },
+        at: { type: "array", minItems: 1, items: point, description: "Only these corners. Leave it out for all inside corners." },
+        remove: { type: "boolean", description: "Make the corners square again, also before using another cutter." },
+      },
+      ["ids"],
+    ),
+  },
+  {
     name: "export_cutting",
     description:
       "Export a clean DXF for a CNC machine to the agent folder: only the shapes to cut, full size, as closed outlines and true circles on their own layers, without texts, dimensions or tables; work and depth of set_layer go into the layer names. Use this and not export when something will be cut. Returns the same check as check_cutting; ready: false means a shop would send the file back. For a panel layout use export_panel_cuts.",
@@ -1094,6 +1109,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   boolean: "part",
   check_cutting: "part",
   export_cutting: "part",
+  relieve_corners: "part",
 
   add_rooms: "building",
   dimension_plan: "building",

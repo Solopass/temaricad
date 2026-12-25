@@ -18,6 +18,7 @@ import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { openSchedule } from "../state/openingSchedule";
 import { dimensionFloorPlan } from "../state/planDimsCommand";
+import { openCorners } from "../state/cornerRelief";
 import { openHoles } from "../state/panelHoles";
 import { openPdfPanels } from "../state/panelsFromPdf";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
@@ -398,6 +399,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Fastening Layout", run: () => drawPanelView("fixings") },
           { label: "Panels from PDF…", run: openPdfPanels },
           { label: "Panel Holes…", run: openHoles },
+          { label: "Room in Inside Corners…", run: () => openCorners() },
           { label: "Table…", run: openTable },
           {
             label: "Make Symbol…",
