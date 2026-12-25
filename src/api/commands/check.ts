@@ -12,7 +12,7 @@ import { register } from "../registry";
 import type { SessionLike } from "../session";
 
 export interface Problem {
-  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away";
+  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away" | "dimension-inside";
   ids: Id[];
   message: string;
 }
@@ -115,6 +115,25 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   for (const w of words) {
     const wall = walls.find((x) => x.rings && meets(x.box, w.tbox) && [...w.corners, centre(w.tbox)].some((p) => pointInRings(p, x.rings!)));
     if (wall) out.push({ type: "text-overlap", ids: [w.e.id, wall.e.id], message: `${wordName(w)} lies on ${name(wall.e)}. Move it clear of the wall${w.e.kind === "dimension" ? " with a larger offset" : ""}.` });
+  }
+
+  // A dimension of an outside face whose line runs through the building. Its measured points lie on that face; one that
+  // measures a room starts at the inner faces and may stand inside.
+  const plan = walls.length >= 4 ? walls.map((x) => x.box).reduce(unionBox) : null;
+  if (plan) {
+    const on = (a: number, b: number) => Math.abs(a - b) <= 1;
+    for (const { e } of items) {
+      if (e.kind !== "dimension" || !["horizontal", "vertical", "aligned"].includes(e.dimType) || e.points.length < 2) continue;
+      const [p, q] = e.points;
+      const flat = e.dimType === "horizontal" || (e.dimType === "aligned" && on(p.y, q.y));
+      if (!flat && e.dimType === "aligned" && !on(p.x, q.x)) continue;
+      const [lo, hi] = flat ? [plan.minY, plan.maxY] : [plan.minX, plan.maxX];
+      const [a, b, line] = flat ? [p.y, q.y, e.linePoint.y] : [p.x, q.x, e.linePoint.x];
+      const low = on(a, lo) && on(b, lo);
+      if ((!low && !(on(a, hi) && on(b, hi))) || line <= lo + 1 || line >= hi - 1) continue;
+      const side = flat ? (low ? "below" : "above") : low ? "to the left of" : "to the right of";
+      out.push({ type: "dimension-inside", ids: [e.id], message: `The line of dimension ${e.id} runs through the building, but it measures an outside face. Put it ${side} the building, with its line at ${flat ? "y" : "x"} ${low ? `less than ${r(lo)}` : `more than ${r(hi)}`} mm.` });
+    }
   }
 
   // Text that sticks out of the shape it labels.
@@ -244,7 +263,7 @@ function spacing(closed: { e: Entity; box: BBox }[]): Problem[] {
 register({
   name: "check",
   summary:
-    "Look for things that are probably mistakes, in words, for when you can't see the picture: text that overlaps or sticks out of its shape, objects hidden under a later filled shape, duplicates, line ends that nearly meet, uneven spacing, and objects far from the rest. Hints, not errors.",
+    "Look for things that are probably mistakes, in words, for when you can't see the picture: text that overlaps or sticks out of its shape, objects hidden under a later filled shape, duplicates, line ends that nearly meet, uneven spacing, dimensions of an outside face that run through the building, and objects far from the rest. Hints, not errors.",
   mutates: false,
   args: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 20." } }, additionalProperties: false },
   run(s, a) {

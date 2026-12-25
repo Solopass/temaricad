@@ -208,6 +208,7 @@ const cutChoice = {
   layers: { type: "array", minItems: 1, items: { type: "string" }, description: "Or only what is on these layers." },
   units: { type: "string", enum: ["in", "mm"], description: "Units of the file. Default: inches for imperial drawings, else mm." },
   gap: { ...len, minimum: 0, description: "Close gaps between line ends up to this wide (at most 5 mm)." },
+  cutter: { ...len, minimum: 0, description: "Width of the cutter, only when the task gives one (0 for a laser). Then notes also name slots it doesn't fit in." },
 };
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -939,7 +940,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "check_cutting",
     description:
-      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. ready does not mean that the shape is right: compare width, height and area (square units, without the holes) with the task, and read notes: an edge that slants without being asked for means a corner point is missing or wrong. Without ids or layers it checks everything visible.",
+      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. ready does not mean that the shape is right: compare width, height and area (square units, without the holes) with the task, and read notes: an edge that slants without being asked for means a corner point is missing or wrong, and parts too close together have to move apart. Keep sizes the task gives; tell the user about a note that goes against them. Without ids or layers it checks everything visible.",
     inputSchema: obj(cutChoice, []),
   },
   {

@@ -1,6 +1,6 @@
 // CNC cutting: a DXF with only the shapes to cut, and what a shop would send back (kernel/cutPaths, io/cutShapes).
 import { type CutCheck, type CutExport, checkCut, cutShapesDxf } from "../../io/cutShapes";
-import { MAX_GAP } from "../../kernel/cutPaths";
+import { MAX_GAP, USUAL_CUTTER } from "../../kernel/cutPaths";
 import { CommandError, entityById, idsArg, layerByRef, lengthArg, register } from "../registry";
 import type { SessionLike } from "../session";
 
@@ -9,17 +9,22 @@ const CHOICE = {
   layers: { type: "array", items: { type: "string" }, minItems: 1, description: "Only these layers, by name or id." },
   units: { enum: ["in", "mm"], description: "Units of the file. Default: inches in a drawing in feet or inches, else mm." },
   gap: { description: `Close gaps between line ends up to this wide, a number in mm or a text with a unit. Default 0.01 mm, at most ${MAX_GAP} mm.` },
+  cutter: { description: `Width of the cutter, a number in mm or a text with a unit; 0 for a laser or another beam. With it, notes also name slots it doesn't fit in, holes to drill and inside corners it leaves round. Default: only the room between parts is checked, for a cutter of ${USUAL_CUTTER} mm.` },
 };
+const MAX_CUTTER = 100;
 
 function choice(s: SessionLike, a: Record<string, unknown>): CutExport {
   if (a.ids !== undefined && a.layers !== undefined) throw new CommandError("bad_args", "Give ids or layers, not both.", { argument: "layers" });
   const gap = a.gap === undefined ? undefined : lengthArg(a.gap, s.doc.units, "gap");
   if (gap !== undefined && !(gap >= 0 && gap <= MAX_GAP)) throw new CommandError("bad_args", `"gap" must be from 0 to ${MAX_GAP} mm.`, { argument: "gap" });
+  const cutter = a.cutter === undefined ? undefined : lengthArg(a.cutter, s.doc.units, "cutter");
+  if (cutter !== undefined && !(cutter >= 0 && cutter <= MAX_CUTTER)) throw new CommandError("bad_args", `"cutter" must be from 0 to ${MAX_CUTTER} mm.`, { argument: "cutter" });
   return {
     ...(a.ids !== undefined ? { ids: new Set(idsArg(a.ids, "ids").map((id) => entityById(s, id).id)) } : {}),
     ...(a.layers !== undefined ? { layers: new Set((a.layers as unknown[]).map((l) => layerByRef(s, l).id)) } : {}),
     ...(a.units !== undefined ? { unit: a.units as "in" | "mm" } : {}),
     ...(gap !== undefined ? { gap } : {}),
+    ...(cutter !== undefined ? { cutter } : {}),
   };
 }
 
@@ -34,7 +39,7 @@ const told = (r: CutCheck) => ({
   parts: r.parts,
   holes: r.holes,
   openLines: r.open,
-  ...(r.notes.length ? { notes: r.notes.slice(0, MOST).map((n) => ({ message: n.message, ids: n.ids.slice(0, MOST), at: { x: r2(n.at.x), y: r2(n.at.y) } })) } : {}),
+  ...(r.notes.length ? { notes: r.notes.slice(0, MOST).map((n) => ({ type: n.type, message: n.message, ids: n.ids.slice(0, MOST), at: { x: r2(n.at.x), y: r2(n.at.y) } })) } : {}),
   problems: r.problems.slice(0, MOST).map((p) => ({ type: p.type, ...(p.fixed ? { fixed: true } : {}), message: p.message, ids: p.ids.slice(0, MOST), ...(p.at ? { at: { x: r2(p.at.x), y: r2(p.at.y) } } : {}) })),
   ...(r.problems.length > MOST ? { moreProblems: r.problems.length - MOST } : {}),
 });
@@ -42,7 +47,7 @@ const told = (r: CutCheck) => ({
 register({
   name: "cut.check",
   summary:
-    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. `notes` point out edges that slant, which a missing corner causes too; they don't change ready. Compare width, height and area (square units, holes taken off) with what the part should have.",
+    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. `notes` point out what may be meant and may be wrong, and don't change ready: edges that slant (a missing corner causes that too), parts too close together for a cutter, thin leftovers of material, and grooves that would split a part if cut through. Compare width, height and area (square units, holes taken off) with what the part should have.",
   mutates: false,
   args: { type: "object", properties: CHOICE, additionalProperties: false },
   run: (s, a) => told(checkCut(s.doc, s.index.ctx, choice(s, a))),

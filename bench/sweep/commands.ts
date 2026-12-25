@@ -232,7 +232,7 @@ export const GOOD: Record<string, Good> = {
   move: ["shapes", { ids: ["R1"], by: [10, 20] }],
   offset: ["shapes", { id: "R1", distance: 20, side: [-100, -100] }],
   "opening.add": ["walls", { wall: "W1", symbol: "builtin:door-single", at: 1000 }],
-  "cut.check": ["shapes", { ids: ["R1"], units: "mm", gap: 0.5 }],
+  "cut.check": ["shapes", { ids: ["R1"], units: "mm", gap: 0.5, cutter: 6 }],
   "export.cut": ["shapes", { layers: ["Extra"], units: "in", gap: 0.5, keepPlace: true }],
   "panels.cut": ["panels", (i) => ({ id: i.panels, side: "back", units: "mm", hole: 8 })],
   "panels.edit": ["panels", (i) => ({ id: i.panels, panelWidth: 1000, joint: 12 })],

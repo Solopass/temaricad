@@ -130,6 +130,13 @@ function handOver(what: PendingFile["what"], path: string, a: Args): string {
   return token;
 }
 
+/** Inside corners stay out of the answer: a model would round corners that were asked for square. */
+const withoutCorners = <T extends object>(r: T): T => {
+  const { notes, ...rest } = r as { notes?: { type: string }[] };
+  const kept = notes?.filter((n) => n.type !== "corner");
+  return { ...rest, ...(kept?.length ? { notes: kept } : {}) } as T;
+};
+
 /** The warnings of every tool, plus the check of the drawing: a local model often can't see the picture. */
 function allWarnings(): { warnings: { warnings?: string[] }; told: Set<string> } {
   const { problems, skipped } = checkDrawing(storeSession);
@@ -337,21 +344,21 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   },
 
   check_cutting(a) {
-    onlyKeys(a, ["ids", "layers", "units", "gap"], "check_cutting");
+    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter"], "check_cutting");
     const res = execute(storeSession, "cut.check", a);
-    return res.ok ? (res.data as Record<string, unknown>) : fail(toolWords(res.error.message));
+    return res.ok ? withoutCorners(res.data as Record<string, unknown>) : fail(toolWords(res.error.message));
   },
 
   async export_cutting(a, host) {
-    onlyKeys(a, ["ids", "layers", "units", "gap", "path", "_overwrite", "_full", "_stamp"], "export_cutting");
+    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter", "path", "_overwrite", "_full", "_stamp"], "export_cutting");
     const path = pathArg(a, ["dxf"]);
-    const { ids, layers, units, gap } = a;
-    const given = Object.fromEntries(Object.entries({ ids, layers, units, gap }).filter(([, v]) => v !== undefined));
+    const { ids, layers, units, gap, cutter } = a;
+    const given = Object.fromEntries(Object.entries({ ids, layers, units, gap, cutter }).filter(([, v]) => v !== undefined));
     const res = execute(storeSession, "export.cut", given);
     if (!res.ok) return fail(toolWords(res.error.message));
     const { content, ...r } = res.data as { content: string; ready: boolean };
     await okToOverwrite(a, host, path);
-    return { exported: path, ...r, ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
+    return { exported: path, ...withoutCorners(r), ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
   },
 
   async view_drawing(a, host) {

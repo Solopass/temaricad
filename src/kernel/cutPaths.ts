@@ -18,6 +18,14 @@ export const JOIN = 0.01;
 export const MAX_GAP = 5;
 /** How far arcs may be off an ellipse or a free curve, mm. */
 const CURVE_TOL = 0.01;
+/** The cutter that is reckoned with when none is given, mm: room between two parts, a common 1/4" or 6 mm one. */
+export const USUAL_CUTTER = 6;
+/** Less material than this between two cuts breaks out easily, mm. Our own choice. */
+const THIN = 1.5;
+/** Corners that turn less than this, radians, are part of a curve drawn in short lines. */
+const SHARP = Math.PI / 9;
+/** Layers that by their name are not cut through. */
+const SHALLOW = /pocket|groove|dado|rabbet|rebate|engrav|score/i;
 /** An outline of short lines that all lie this near a circle, mm, was a circle once. */
 const FACET_TOL = 0.26;
 
@@ -52,6 +60,7 @@ export interface CutProblem {
 }
 /** Something that may well be meant, but is worth a look: the outline is whole and the shape still odd. */
 export interface CutNote {
+  type: "slant" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
   message: string;
   ids: Id[];
   at: Vec2;
@@ -77,6 +86,8 @@ export interface CutChoice {
   layers?: ReadonlySet<Id>;
   /** Close gaps up to this wide, mm. */
   gap?: number;
+  /** Width of the cutter, mm. 0: a beam, such as a laser. Missing: only the room between parts is looked at, for a usual one. */
+  cutter?: number;
   /** How lengths and places are said. */
   say?: (mm: number) => string;
 }
@@ -368,6 +379,130 @@ function slantsOf(p: CutPath): { a: Vec2; b: Vec2; off: number }[] {
   return edges.filter((e) => e.len > 1 && !square(e, best.main)).map((e) => ({ a: e.a, b: e.b, off: Math.abs((from(e.dir, best.main) * 180) / Math.PI) }));
 }
 
+/**
+ * What a round cutter would get wrong although every outline is whole. The cutter runs beside the line, on the side of
+ * the waste: around a part on its outside, in a hole on its inside. So from points along every line it is measured
+ * straight across how far the next line is: on the waste side the cutter must fit, on the other side material must stay.
+ */
+function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: Map<Id, Layer>, cutter: number | undefined, say: (mm: number) => string): CutNote[] {
+  const place = (p: Vec2) => `(${say(p.x)}, ${say(p.y)})`;
+  const nameOf = (id: Id) => layers.get(id)?.name ?? "";
+  const width = cutter ?? USUAL_CUTTER;
+  const out: CutNote[] = [];
+  const both = (a: number, b: number) => [...new Set([...paths[a].ids, ...paths[b].ids])];
+
+  // A closed shape on another layer that lies over the edge of a part: a groove, if it isn't cut through.
+  const depths = new Map<Id, { ids: Set<Id>; at: Vec2; over?: Id }>();
+  const shallow = new Set<number>();
+  for (const x of laid) {
+    for (const y of tree.search({ minX: x.minX - JOIN, minY: x.minY - JOIN, maxX: x.maxX + JOIN, maxY: x.maxY + JOIN })) {
+      const [p, q] = [paths[x.chain], paths[y.chain]];
+      if (y.chain <= x.chain || p.layerId === q.layerId || !p.closed || !q.closed) continue;
+      const over = shared(x.prim, y.prim);
+      const at = over?.at ?? intersectPrims(x.prim, y.prim).find((h) => primContains(x.prim, h.u1) && primContains(y.prim, h.u2) && ![x.piece.a, x.piece.b, y.piece.a, y.piece.b].some((e) => dist(e, h.point) <= JOIN * 2))?.point;
+      if (!at) continue;
+      const [sp, sq] = [SHALLOW.test(nameOf(p.layerId)), SHALLOW.test(nameOf(q.layerId))];
+      const upper = sp !== sq ? (sp ? x.chain : y.chain) : areaOf(p) < areaOf(q) ? x.chain : y.chain;
+      const layerId = paths[upper].layerId;
+      shallow.add(upper);
+      const d = depths.get(layerId) ?? { ids: new Set<Id>(), at, over: paths[upper === x.chain ? y.chain : x.chain].layerId };
+      paths[upper].ids.forEach((id) => d.ids.add(id));
+      depths.set(layerId, d);
+    }
+  }
+  paths.forEach((p, i) => {
+    if (!p.closed || !SHALLOW.test(nameOf(p.layerId))) return;
+    shallow.add(i);
+    const d = depths.get(p.layerId) ?? { ids: new Set<Id>(), at: p.points[0] };
+    p.ids.forEach((id) => d.ids.add(id));
+    depths.set(p.layerId, d);
+  });
+  for (const [layerId, d] of depths)
+    out.push({
+      type: "depth",
+      ids: [...d.ids],
+      at: d.at,
+      message: `${d.over ? `What is on layer "${nameOf(layerId)}" lies over the edge of a part on layer "${nameOf(d.over)}" near ${place(d.at)}.` : `Layer "${nameOf(layerId)}" sounds like work that doesn't go all the way through.`} That is right for a groove, but cut all the way through it would open or split the part. The file can't say how deep, and the area counts it as cut through: tell the shop the depth of this layer.`,
+    });
+
+  /** 1 when the waste lies to the left of an outline as its points run, -1 to the right. */
+  const waste = paths.map((p) => {
+    if (!p.closed) return 0;
+    const flat = flatPath(p);
+    const turn = flat.reduce((s, a, i) => s + cross(a, flat[(i + 1) % flat.length]), 0) > 0 ? 1 : -1;
+    return p.depth! % 2 ? turn : -turn;
+  });
+  const near = new Map<string, { type: "slot" | "space" | "thin"; d: number; at: Vec2; a: number; b: number }>();
+  const look = (x: Laid, from: Vec2, dir: Vec2, side: "waste" | "material", reach: number) => {
+    if (reach <= JOIN * 2) return;
+    const ray: Prim = { t: "seg", a: from, b: add(from, scale(dir, reach)) };
+    const b = primBBox(ray)!;
+    let best: { d: number; y: Laid } | null = null;
+    for (const y of tree.search(b)) {
+      const last = paths[y.chain].points.length - 1;
+      const step = Math.abs(x.i - y.i);
+      if (!paths[y.chain].closed || shallow.has(y.chain) || (y.chain === x.chain && (step <= 1 || step === last))) continue;
+      for (const h of intersectPrims(ray, y.prim)) {
+        if (!primContains(ray, h.u1) || !primContains(y.prim, h.u2)) continue;
+        const d = dist(from, h.point);
+        if (d > JOIN * 2 && d < reach - JOIN && (!best || d < best.d)) best = { d, y };
+      }
+    }
+    if (!best) return;
+    const [a, c] = [x.chain, best.y.chain].sort((p, q) => p - q);
+    const type = side === "material" ? "thin" : a === c ? "slot" : "space";
+    const k = `${type} ${a} ${c}`;
+    const old = near.get(k);
+    if (!old || best.d < old.d) near.set(k, { type, d: best.d, at: add(from, scale(dir, best.d / 2)), a, b: c });
+  };
+  for (const x of laid) {
+    const w = waste[x.chain];
+    if (!w || shallow.has(x.chain)) continue;
+    const arc = x.prim.t === "arc" ? x.prim : null;
+    const length = arc ? arc.r * arc.sweep : dist(x.piece.a, x.piece.b);
+    const reach = Math.max(width, THIN);
+    // Most lines have nothing near them but their own neighbours.
+    if (!tree.search({ minX: x.minX - reach, minY: x.minY - reach, maxX: x.maxX + reach, maxY: x.maxY + reach }).some((y) => y !== x)) continue;
+    // Beside an arc the nearest place can be anywhere on it, so it is looked at every few degrees.
+    const n = arc ? Math.max(4, Math.ceil(arc.sweep / 0.06)) : Math.max(1, Math.min(24, Math.ceil(length / Math.max(2, width))));
+    for (let k = 0; k < n; k++) {
+      const f = (k + 0.5) / n;
+      const at = arc ? primPoint(arc, arc.start + arc.sweep * f) : add(x.piece.a, scale(sub(x.piece.b, x.piece.a), f));
+      const along = arc ? scale({ x: arc.c.y - at.y, y: at.x - arc.c.x }, Math.sign(x.piece.bulge) / arc.r) : normalize(sub(x.piece.b, x.piece.a));
+      const left = { x: -along.y, y: along.x };
+      look(x, at, scale(left, w), "waste", width);
+      look(x, at, scale(left, -w), "material", THIN);
+    }
+  }
+  const found = [...near.values()].sort((p, q) => p.d - q.d);
+  for (const f of found) {
+    if (f.type === "slot" && cutter) out.push({ type: "slot", ids: paths[f.a].ids, at: f.at, message: `A slot or notch is only ${say(f.d)} wide near ${place(f.at)}: a cutter of ${say(cutter)} doesn't fit in.` });
+    if (f.type === "space") out.push({ type: "space", ids: both(f.a, f.b), at: f.at, message: `Two parts are only ${say(f.d)} apart near ${place(f.at)}: ${cutter ? `a cutter of ${say(cutter)}` : `a usual router cutter (${say(width)})`} would cut into one of them. Move them further apart.` });
+    if (f.type === "thin") out.push({ type: "thin", ids: both(f.a, f.b), at: f.at, message: `Only ${say(f.d)} of material is left near ${place(f.at)}, which breaks out easily.` });
+  }
+  if (!cutter) return out;
+
+  const small = paths.filter((p, i) => p.circle && p.depth! % 2 && !shallow.has(i) && p.circle.r * 2 < cutter - JOIN);
+  if (small.length) out.push({ type: "drill", ids: small.flatMap((p) => p.ids), at: small[0].circle!.c, message: `${count(small.length, "round hole is", "round holes are")} narrower than the cutter of ${say(cutter)}: ${small.length === 1 ? "it has" : "they have"} to be drilled.` });
+  const corners: { at: Vec2; ids: Id[] }[] = [];
+  const pieces = new Map(laid.map((x) => [`${x.chain} ${x.i}`, x]));
+  for (const x of laid) {
+    const w = waste[x.chain];
+    if (!w || shallow.has(x.chain) || paths[x.chain].circle) continue;
+    const y = pieces.get(`${x.chain} ${(x.i + 1) % paths[x.chain].points.length}`);
+    if (!y) continue;
+    // An arc turns by twice the angle between its chord and its ends.
+    const half = (p: Piece) => 2 * Math.atan(p.bulge);
+    const turn = turnBetween(sub(x.piece.b, x.piece.a), sub(y.piece.b, y.piece.a)) - half(x.piece) - half(y.piece);
+    const real = Math.atan2(Math.sin(turn), Math.cos(turn));
+    const tight = x.prim.t === "arc" && x.piece.bulge * w > 0 && x.prim.r < cutter / 2 - JOIN;
+    if (tight) corners.push({ at: primPoint(x.prim, (x.prim as { start: number; sweep: number }).start + (x.prim as { sweep: number }).sweep / 2), ids: [x.piece.id] });
+    if (real * w > SHARP) corners.push({ at: x.piece.b, ids: [x.piece.id, y.piece.id] });
+  }
+  if (corners.length) out.push({ type: "corner", ids: [...new Set(corners.flatMap((c) => c.ids))], at: corners[0].at, message: `${count(corners.length, "inside corner is", "inside corners are")} sharper than a round cutter can cut, the first at ${place(corners[0].at)}. A cutter of ${say(cutter)} leaves them round, with a radius of ${say(cutter / 2)}. That matters only where another part has to fit in.` });
+  return out;
+}
+
 export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice: CutChoice = {}): CutResult {
   const say = choice.say ?? ((mm: number) => `${+mm.toFixed(2)} mm`);
   const place = (p: Vec2) => `(${say(p.x)}, ${say(p.y)})`;
@@ -560,17 +695,18 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
     const q = interiorPoint(c.flat);
     c.p.depth = around.search({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y }).filter((o) => o !== c && o.minX <= c.minX + JOIN && o.maxX >= c.maxX - JOIN && o.minY <= c.minY + JOIN && o.maxY >= c.maxY - JOIN && pointInRing(q, o.flat)).length;
   }
-  const notes = paths.flatMap((p): CutNote[] => {
+  const slants = paths.flatMap((p): CutNote[] => {
     const all = slantsOf(p);
     const line = (e: (typeof all)[number]) => `from ${place(e.a)} to ${place(e.b)}`;
     const near = all.filter((e) => e.off <= NEARLY);
     const rest = all.filter((e) => e.off > NEARLY).sort((x, y) => dist(y.a, y.b) - dist(x.a, x.b));
     const middle = (e: (typeof all)[number]) => scale(add(e.a, e.b), 0.5);
     return [
-      ...(near.length ? [{ ids: p.ids, at: middle(near[0]), message: `${near.length === 1 ? "An edge is" : `${near.length} edges are`} almost square to the others, but not quite: ${near.slice(0, 3).map((e) => `${line(e)}, ${+e.off.toFixed(2) || "less than 0.01"}° off`).join("; ")}.` }] : []),
-      ...(rest.length ? [{ ids: p.ids, at: middle(rest[0]), message: `${rest.length === 1 ? "An edge slants" : `${rest.length} edges slant`}: ${rest.slice(0, 3).map(line).join("; ")}${rest.length > 3 ? "; and more" : ""}. Is that meant, or is a corner missing?` }] : []),
+      ...(near.length ? [{ type: "slant" as const, ids: p.ids, at: middle(near[0]), message: `${near.length === 1 ? "An edge is" : `${near.length} edges are`} almost square to the others, but not quite: ${near.slice(0, 3).map((e) => `${line(e)}, ${+e.off.toFixed(2) || "less than 0.01"}° off`).join("; ")}.` }] : []),
+      ...(rest.length ? [{ type: "slant" as const, ids: p.ids, at: middle(rest[0]), message: `${rest.length === 1 ? "An edge slants" : `${rest.length} edges slant`}: ${rest.slice(0, 3).map(line).join("; ")}${rest.length > 3 ? "; and more" : ""}. Is that meant, or is a corner missing?` }] : []),
     ];
   });
+  const notes = [...cutterNotes(paths, laid, tree, layers, choice.cutter, say), ...slants];
   const boxes = laid.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }));
   return {
     paths,

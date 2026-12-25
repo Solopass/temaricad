@@ -10,14 +10,14 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Drafting | All tools of the blueprint, smart walls, associative dimensions, hatches, symbols, layers, five drafting standards | Nov 2026 |
 | Files | `.tcad` with crash recovery, DXF, PDF, SVG, PNG, desktop app, web version | Nov to Dec 2026 |
 | Command line | One command registry for the in-app command line, `tcad`, live mode and MCP; undo between runs | Dec 2026 |
-| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, room checks (doors, passages through a bathroom, doors that hit a wall) | Dec 2026 |
+| Rooms and walls | Fixtures, room tags with areas, wall styles, rooms from their inside size, a hint when an outside dimension runs through the building, room checks (doors, passages through a bathroom, doors that hit a wall) | Dec 2026 |
 | Agent | Agent Bridge, Agent panel, instructions first, message queue, undo of a whole run, sizes with units and as sums, one 3D scene from several calls, openings placed by their middle or evenly, refusals and warnings for what a model can't see, sheets that fill the page and don't cut the drawing off, revision clouds around a door or window by its name, the nearest place for a section cut on a joint, a warning that names pieces of a 3D view that hang in the air, tool groups picked from the task and the open drawing (`TEMARICAD_TOOL_GROUPS`), a spatial report in `view_drawing` (coverage, notes that hit the title block or a viewport, dimension numbers that overlap), panel sections/fixings/exports, revisions, sheet text, find & replace, underlay controls, test drawings (`bun run bench`) | Dec 2026 |
 | DXF fidelity | Exact export, the original file kept and only changes put in, sheets, tables, pictures and fonts shown, comparison tool | Dec 2026 |
 | 3D views | Boxes, cylinders and outlines in isometric or perspective, walls cut away layer by layer, materials, callouts, real sizes, matching a view to a picture | Dec 2026 |
 | Wall panels | Layouts with numbers and tables, corners, gridlines and floors, sheets to order, Excel list, details, wall sections, fastening layouts, flat patterns, cutting files, gables, stepped and leaning walls, soffits | Dec 2026 |
 | Drawing sets | Full title block, sheet titles and numbers, sheet index, one PDF, revision clouds and triangles, true scale in the title block | Dec 2026 |
 | Text | Tables, callouts, paragraphs that wrap, words on sheets, find and replace | Dec 2026 |
-| CNC parts | A DXF with only the shapes to cut, a check whether it is ready, round holes that stay round after Subtract | Dec 2026 |
+| CNC parts | A DXF with only the shapes to cut, a check whether it is ready and what a cutter of a given width would get wrong, round holes that stay round after Subtract | Dec 2026 |
 | Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines | Dec 2026 |
 | Saving | First save and exports without the file window | Dec 2026 |
 
@@ -45,7 +45,7 @@ Wall panels:
 
 CNC parts:
 
-- Laying parts out on a sheet of material, extra room for the cutter in inside corners, tool paths. Words are left out: they can't be turned into outlines.
+- Laying parts out on a sheet of material, extra room for the cutter in inside corners, tool paths, a depth for each layer (grooves are pointed out, but counted as cut through). Words are left out: they can't be turned into outlines.
 - Notches cut before December 25 keep their short lines instead of arcs. Whole round holes from then do become circles in the file.
 
 Sheets, text and revisions:

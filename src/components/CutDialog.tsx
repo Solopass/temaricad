@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { viewportRef } from "../canvas/controller";
 import { checkCut } from "../io/cutShapes";
-import { MAX_GAP } from "../kernel/cutPaths";
+import { MAX_GAP, USUAL_CUTTER } from "../kernel/cutPaths";
 import { isImperial } from "../kernel/panels";
 import type { Id } from "../kernel/types";
 import { exportCutShapes } from "../state/fileCommands";
@@ -22,14 +22,15 @@ export function CutDialog({ onClose }: { onClose(): void }) {
   const [set, setSet] = useState<Record<Id, boolean>>({});
   const [unit, setUnit] = useState<"in" | "mm">(() => (isImperial(doc.units) ? "in" : "mm"));
   const [gap, setGap] = useState(0);
+  const [cutter, setCutter] = useState(() => (isImperial(doc.units) ? 6.35 : USUAL_CUTTER));
   const layers = useMemo(() => {
     const used = new Set(doc.entities.filter((e) => !e.bufferOf && e.kind !== "text" && e.kind !== "dimension" && e.kind !== "guide").map((e) => e.layerId));
     return doc.layers.filter((l) => used.has(l.id)).map((l) => ({ id: l.id, name: l.name, on: set[l.id] ?? (l.visible && !l.frozen && l.plot !== false) }));
   }, [doc, set]);
   const r = useMemo(() => {
     const choice = only ? { ids: picked } : { layers: new Set(layers.filter((l) => l.on).map((l) => l.id)) };
-    return checkCut(doc, useDocumentStore.getState().index.ctx, { ...choice, unit, gap });
-  }, [doc, only, picked, layers, unit, gap]);
+    return checkCut(doc, useDocumentStore.getState().index.ctx, { ...choice, unit, gap, cutter });
+  }, [doc, only, picked, layers, unit, gap, cutter]);
   const todo = r.problems.filter((p) => !p.fixed);
   const done = r.problems.filter((p) => p.fixed);
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
@@ -73,6 +74,9 @@ export function CutDialog({ onClose }: { onClose(): void }) {
             <span className="flex items-center gap-1" title={`Line ends this near to each other are joined. At most ${MAX_GAP} mm.`}>
               <LengthField label="Close gaps up to" value={gap} min={0} max={MAX_GAP} width={64} onChange={setGap} />
             </span>
+          </div>
+          <div className="whitespace-nowrap" title="Slots, corners and the room between parts are checked for a cutter this wide. 0 for a laser or another beam.">
+            <LengthField label="Cutter width" value={cutter} min={0} max={100} width={64} onChange={setCutter} />
           </div>
           <div className="border border-black p-2" role="status">
             <b style={{ color: r.ready ? "#00642d" : "#d6001c" }}>{r.ready ? "Ready to cut" : r.paths.length ? `Not ready yet: ${n(todo.length, "thing")} to look at` : "Nothing to cut"}</b>

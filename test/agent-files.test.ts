@@ -37,6 +37,8 @@ describe("file tools, app side", () => {
   test("parts for a CNC machine: checked, then exported without the words, and it says when they aren't ready", async () => {
     await run("add_shapes", { shapes: [{ kind: "rect", center: { x: 0, y: 0 }, width: 100, height: 60 }, { kind: "circle", center: { x: 0, y: 0 }, r: 10 }, { kind: "text", text: "SHELF", position: { x: 0, y: 50 }, size: 5 }] });
     expect(await run("check_cutting", { units: "mm" })).toMatchObject({ ready: true, parts: 1, holes: 1 });
+    // Sharp corners are not told: a model would round them.
+    expect(JSON.stringify(await run("check_cutting", { units: "mm", cutter: 6 }))).not.toContain("inside corner");
     const good = await run("export_cutting", { path: "shelf.dxf", units: "mm" });
     expect(good).toMatchObject({ exported: "shelf.dxf", ready: true });
     expect(good.note).toBeUndefined();

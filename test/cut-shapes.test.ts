@@ -223,3 +223,60 @@ test("a hole's size is drawn in the same font as the other sizes in a picture", 
   const say = (sign: string) => rasterize(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="5" y="30" font-family="Helvetica, Arial, sans-serif" font-size="24">${sign}40.00 mm</text></svg>`, 200, "white").base64;
   expect(say("⌀")).toBe(say("Ø"));
 });
+
+const kinds = (r: any) => (r.notes ?? []).map((x: any) => x.type).sort();
+const rounded = (x: number, y: number, w: number, h: number, r: number): Part<Entity> => ({ ...box(x, y, w, h), cornerRadius: r }) as Part<Entity>;
+
+test("parts too close together are told without a cutter given, and measured with one", () => {
+  const apart = (d: number) => make([box(0, 0, 100, 100), box(100 + d, 0, 100, 100)]);
+  const r = check(apart(2));
+  expect(r.ready).toBe(true);
+  expect(kinds(r)).toEqual(["space"]);
+  expect(r.notes[0].message).toContain("only 2 mm apart");
+  expect(check(apart(6)).notes).toBeUndefined();
+  expect(kinds(check(apart(6), { cutter: 8 }))).toEqual(["space"]);
+  expect(check(apart(2), { cutter: 0 }).notes).toBeUndefined();
+  // Around a corner the way across counts, and a part in the hole of another is a part too.
+  expect(kinds(check(make([box(0, 0, 100, 100), box(30, 30, 40, 40), box(33, 33, 34, 34)])))).toEqual(["space"]);
+});
+
+test("a cutter: narrow slots and notches, holes to drill, thin leftovers", () => {
+  const slot = make([box(0, 0, 200, 100), rounded(20, 40, 60, 5, 2.5)]);
+  expect(check(slot).notes).toBeUndefined();
+  const r = check(slot, { cutter: "1/4\"" });
+  expect(kinds(r)).toEqual(["corner", "slot"]);
+  expect(r.notes[0].message).toContain("only 5 mm wide");
+  expect(check(slot, { cutter: 5 }).notes).toBeUndefined();
+  const notch: Part<Entity> = { kind: "polyline", closed: true, points: [[0, 0], [100, 0], [100, 50], [52, 50], [52, 20], [48, 20], [48, 50], [0, 50]].map(([x, y]) => ({ x, y })) };
+  expect(kinds(check(make([notch]), { cutter: 6 }))).toEqual(["corner", "slot"]);
+  const holes = check(make([box(0, 0, 200, 100), circle(50, 50, 2), circle(80, 50, 2), circle(150, 50, 10)]), { cutter: 6 });
+  expect(kinds(holes)).toEqual(["drill"]);
+  expect(holes.notes[0].message).toContain("2 round holes are");
+  const thin = check(make([box(0, 0, 200, 100), circle(20.5, 50, 20)]));
+  expect(kinds(thin)).toEqual(["thin"]);
+  expect(thin.notes[0].message).toMatch(/Only 0\.5\d* mm of material/);
+  // A small hole that nearly touches the edge.
+  expect(kinds(check(make([box(0, 0, 254, 254), circle(3.3, 127, 3.175)])))).toEqual(["thin"]);
+});
+
+test("inside corners: those of holes and notches, not the outside of a part or what is round enough", () => {
+  const corners = (shapes: Part<Entity>[]) => check(make(shapes), { cutter: 6 }).notes?.find((x: any) => x.type === "corner")?.message;
+  expect(corners([box(0, 0, 200, 100)])).toBeUndefined();
+  expect(corners([box(0, 0, 200, 100), box(50, 30, 40, 40)])).toContain("4 inside corners");
+  expect(corners([box(0, 0, 200, 100), rounded(50, 30, 40, 40, 3)])).toBeUndefined();
+  expect(corners([box(0, 0, 200, 100), rounded(50, 30, 40, 40, 1)])).toContain("4 inside corners");
+  // An L has one, whichever way round it was drawn.
+  const ell = [[0, 0], [100, 0], [100, 40], [40, 40], [40, 100], [0, 100]].map(([x, y]) => ({ x, y }));
+  for (const points of [ell, [...ell].reverse()]) expect(corners([{ kind: "polyline", closed: true, points }])).toContain("1 inside corner is");
+});
+
+test("a groove across a part is told, whatever its layer is called; so is a pocket inside one", () => {
+  const two = (name: string) => ({ layers: [...newDocument().layers, { ...newDocument().layers[0], id: "B", name }] });
+  const over = check(make([box(0, 0, 300, 600), { ...box(0, 290, 300, 20), layerId: "B" } as Part<Entity>], two("Shelf")));
+  expect(over.ready).toBe(true);
+  expect(kinds(over)).toEqual(["depth"]);
+  expect(over.notes[0].message).toContain('on layer "Shelf" lies over the edge');
+  const inside = (name: string) => check(make([box(0, 0, 300, 600), { ...box(50, 290, 200, 20), layerId: "B" } as Part<Entity>], two(name)));
+  expect(kinds(inside("Pocket 10"))).toEqual(["depth"]);
+  expect(inside("Holes").notes).toBeUndefined();
+});
