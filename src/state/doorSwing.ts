@@ -2,9 +2,9 @@
 // And doors that get in each other's way: two swings that cross, or a leaf that opens across another doorway.
 // The swing is read from the arcs of the door's symbol, so it works for a double door and for a symbol the user drew.
 // A sliding door has no arc, so only its doorway has to be free.
-import { type PrimContext, bandOffsets, flattenPrim, toPrims, transformPrim } from "../kernel/prims";
+import { type PrimContext, bandOffsets, flattenPrim, symbolInOpening, toPrims, transformPrim } from "../kernel/prims";
 import { booleanPolygons, ringArea } from "../kernel/regionOps";
-import { multiply, scaling, translation } from "../kernel/transform";
+import { multiply } from "../kernel/transform";
 import type { CadDocument, Id, WallEntity, WallOpening } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { fitOpening, solveWalls } from "../kernel/wallSolver";
@@ -56,7 +56,7 @@ function needs(doc: CadDocument, wall: WallEntity, door: WallOpening): Vec2[][] 
   if (!def || isWindow(doc, door.symbolId)) return [];
   const frame = solveWalls([{ ...wall, openings: [door] }]).get(wall.id)?.frames[0];
   if (!frame) return [];
-  const M = multiply(frame.T, multiply(scaling(def.opening?.width ? door.width / def.opening.width : 1), translation(-def.origin.x, -def.origin.y)));
+  const M = multiply(frame.T, symbolInOpening(def, door.width));
   const symbols = new Map(doc.symbols.map((s) => [s.id, s]));
   const smaller = (ring: Vec2[]) => {
     const c = { x: ring.reduce((s, q) => s + q.x, 0) / ring.length, y: ring.reduce((s, q) => s + q.y, 0) / ring.length };

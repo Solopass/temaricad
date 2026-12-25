@@ -514,9 +514,10 @@ export interface SymbolDef {
   /**
    * Door/window symbols: drawn inside a wall opening. The symbol is authored with
    * the opening centred on the origin along +x, `width` wide, the wall's centre line
-   * on y = 0 and the swing on +y; it is scaled to the opening's width.
+   * on y = 0 and the swing on +y; it is scaled to the opening's width. With `depth: "fixed"`
+   * only along the wall: a wider window or sliding door doesn't get thicker.
    */
-  opening?: { width: number };
+  opening?: { width: number; depth?: "fixed" };
   /** A block from a DXF: its shapes keep the layers they were on, and hide with them. Otherwise a symbol has no layers inside. */
   layered?: true;
 }

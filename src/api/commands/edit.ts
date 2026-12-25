@@ -16,6 +16,7 @@ import { copyEntities, MAX_ARRAY } from "../../state/arrange";
 import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { makeSymbolPatch, placeSymbolPatch, placesInsideItself } from "../../state/symbols";
 import { CommandError, angleArg, assertLayerWritable, editableEntities, entityById, idsArg, layerByRef, lengthArg, pointArg, register, rejectEditingInstance } from "../registry";
+import { fitOpening } from "../../kernel/wallSolver";
 import { newId, type SessionLike } from "../session";
 
 const IDS = { description: "An entity id or a list of ids." };
@@ -365,9 +366,9 @@ register({
 
 register({
   name: "opening.add",
-  summary: "Cut a door or window symbol into a wall, `at` mm along the wall from its first end.",
+  summary: "Cut a door or window symbol into a wall, `at` mm along the wall from its first end. Without a symbol it is a plain opening, such as a wide doorway between two rooms.",
   mutates: true,
-  args: { type: "object", properties: { wall: { type: "string" }, symbol: { type: "string", description: "A symbol with an opening, e.g. a door or window." }, at: LENGTH, scale: { type: "number", exclusiveMinimum: 0 }, swingFlip: { type: "boolean", description: "Swing to the right of the wall line (looking from its first end to its second) instead of the left." }, hingeFlip: { type: "boolean", description: "Hinge at the far end of the opening instead of the end nearest the wall's first end. Default: the end of the wall the opening is nearer to." } }, required: ["wall", "symbol", "at"], additionalProperties: false },
+  args: { type: "object", properties: { wall: { type: "string" }, symbol: { type: "string", description: "A symbol with an opening, e.g. a door or window. Leave it out for a plain opening." }, at: LENGTH, width: { description: "How wide the opening is: mm number or unit text. Default: the symbol's own width." }, scale: { type: "number", exclusiveMinimum: 0, description: "Instead of width: times the symbol's own width." }, swingFlip: { type: "boolean", description: "Swing to the right of the wall line (looking from its first end to its second) instead of the left." }, hingeFlip: { type: "boolean", description: "Hinge at the far end of the opening instead of the end nearest the wall's first end. Default: the end of the wall the opening is nearer to." } }, required: ["wall", "at"], additionalProperties: false },
   run(s, a) {
     const wall = one(s, a.wall, "wall");
     if (wall.kind !== "wall") throw new CommandError("bad_args", `"${wall.id}" is a ${wall.kind}, not a wall.`, { id: wall.id });
@@ -385,7 +386,17 @@ register({
     const midOff = (o1 + o2) / 2;
     const side = a.swingFlip === true ? -1 : 1;
     const click = { x: p.x + nx * (midOff + side * 10), y: p.y + ny * (midOff + side * 10) };
-    const k = a.scale === undefined ? 1 : Number(a.scale);
+    if (a.width !== undefined && a.scale !== undefined) throw new CommandError("bad_args", 'Give "width" or "scale", not both.', { argument: "width" });
+    const wide = a.width === undefined ? undefined : lengthArg(a.width, u(s), "width");
+    if (wide !== undefined && !(wide > 0)) throw new CommandError("bad_args", '"width" must be greater than zero.', { argument: "width" });
+    if (a.symbol === undefined) {
+      if (wide === undefined) throw new CommandError("bad_args", 'A plain opening needs a "width". For a door or window give its "symbol" (symbol.list).', { argument: "width" });
+      const free = fitOpening(wall as WallEntity, along, wide);
+      if (free === null) throw new CommandError("no_result", `An opening ${Math.round(wide * 10) / 10} mm wide does not fit ${Math.round(along)} mm along the ${Math.round(len)} mm wall "${wall.id}" without overlapping an end or another opening.`, { width: wide, wall: wall.id });
+      s.commit({ label: "Opening", ops: [{ op: "replace", before: wall, after: { ...wall, openings: [...(wall.openings ?? []), { id: newId("op"), at: free, width: wide }] } }] });
+      return { wall: wall.id, changed: [wall.id] };
+    }
+    let k = a.scale === undefined ? 1 : Number(a.scale);
     if (!(Number.isFinite(k) && k > 0)) throw new CommandError("bad_args", '"scale" must be a finite number greater than zero.', { argument: "scale" });
     if (a.hingeFlip !== undefined && typeof a.hingeFlip !== "boolean") throw new CommandError("bad_args", '"hingeFlip" must be true or false.', { argument: "hingeFlip" });
     const symId = symbolRef(s, a.symbol);
@@ -393,9 +404,10 @@ register({
     if (!def) throw new CommandError("not_found", `No symbol "${String(a.symbol)}". Try symbol.list.`, { symbol: a.symbol });
     if (!def.opening) throw new CommandError("no_result", `Symbol "${def.name}" has no wall opening, so it can't be cut into a wall. Use symbol.place for it.`, { symbol: a.symbol });
     if (placesInsideItself(s.doc, symId)) throw new CommandError("bad_args", "Cannot place a symbol inside its own definition while editing it in place.", { symbol: a.symbol });
+    if (wide !== undefined) k = wide / def.opening.width;
     const width = def.opening.width * k;
     const patch = placeSymbolPatch(s.doc, symId, click, k, 0, wall as WallEntity, wall.layerId);
-    if (!patch) throw new CommandError("no_result", `The ${def.name} opening is ${Math.round(width * 10) / 10} mm wide at scale ${k}; it does not fit ${Math.round(along)} mm along the ${Math.round(len)} mm wall "${wall.id}" without overlapping an end or another opening. Move it, shrink it with scale, or use a longer wall.`, { symbol: a.symbol, width, wall: wall.id });
+    if (!patch) throw new CommandError("no_result", `The ${def.name} opening is ${Math.round(width * 10) / 10} mm wide; it does not fit ${Math.round(along)} mm along the ${Math.round(len)} mm wall "${wall.id}" without overlapping an end or another opening. Move it, make it narrower with width, or use a longer wall.`, { symbol: a.symbol, width, wall: wall.id });
     if (typeof a.hingeFlip === "boolean") {
       for (const op of patch.ops) {
         if (op.op === "replace" && op.after.kind === "wall") {

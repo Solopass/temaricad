@@ -163,6 +163,10 @@ const SYMBOL_ALIASES: Record<string, string> = {
   "door-single": "builtin:door-single",
   door: "builtin:door-single",
   "door-double": "builtin:door-double",
+  "door-sliding": "builtin:door-sliding",
+  "door-pocket": "builtin:door-pocket",
+  "door-bifold": "builtin:door-bifold",
+  "door-garage": "builtin:door-garage",
   window: "builtin:window",
   north: "builtin:north",
   section: "builtin:section",
@@ -493,7 +497,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       const own = findSymbol(doc, symId)?.opening?.width;
       if (own && scale >= 100) scale /= own;
       const p = placeSymbolPatch(doc, symId, pointArg(s, "position")!, scale, numArg(s, "rotationDeg"), wall, layer.id);
-      if (!p) return fail(wall ? "that opening doesn't fit in the wall there (too close to a wall end or another opening)" : `no symbol '${s.symbol}' (built in: door-single, door-double, window, north, section)`);
+      if (!p) return fail(wall ? "that opening doesn't fit in the wall there (too close to a wall end or another opening)" : `no symbol '${s.symbol}' (built in: door-single, door-double, door-sliding, door-pocket, door-bifold, door-garage, window, north, section)`);
       let added: Id | null = null;
       let moved: Vec2 | undefined;
       let turned = false;
