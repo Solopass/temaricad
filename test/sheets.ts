@@ -3,7 +3,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
-import { type PageCanvas, pageAsPicture, pdfProblem, scalesOn } from "../src/io/pdfPage";
+import { type PageCanvas, pageAsPicture, pageAsPixels, pdfProblem, scalesOn } from "../src/io/pdfPage";
 import { readSheet } from "../src/io/pdfSheet";
 import type { OpenPdf } from "../src/state/pdfFile";
 
@@ -13,12 +13,19 @@ const fonts = `${join(dirname(createRequire(import.meta.url).resolve("pdfjs-dist
 export async function openPdfHere(data: Uint8Array): Promise<OpenPdf> {
   const task = pdfjs.getDocument({ data, standardFontDataUrl: fonts, verbosity: 0 });
   const pdf = await task.promise.catch((e) => { throw new Error(pdfProblem(e)); });
+  // Other test files leave a window behind that draws no frames; pdf.js would wait for one.
+  const frames = () => {
+    const left = (globalThis as unknown as { window?: Record<string, unknown> }).window;
+    if (left && !left.requestAnimationFrame) left.requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
+  };
   return {
     pages: pdf.numPages,
+    pixels: (n, k) => {
+      frames();
+      return pageAsPixels(pdf, n, k, (w, h) => createCanvas(w, h) as unknown as PageCanvas);
+    },
     read: (n) => {
-      // Other test files leave a window behind that draws no frames; pdf.js would wait for one.
-      const left = (globalThis as unknown as { window?: Record<string, unknown> }).window;
-      if (left && !left.requestAnimationFrame) left.requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
+      frames();
       return pageAsPicture(pdf, n, pdfjs.OPS, (w, h) => createCanvas(w, h) as unknown as PageCanvas);
     },
     sheet: async (n) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(n)) }),
