@@ -22,11 +22,12 @@ const serves = () => fetch(PAGE).then((r) => r.ok, () => false);
 
 /** Serve the app's pages, unless something already does. Returns how to end that. */
 export async function servePages(): Promise<() => void> {
-  const server = (await serves()) ? null : Bun.spawn([process.execPath, "x", "vite"], { cwd: ROOT, stdout: "ignore", stderr: "ignore" });
-  const stop = () => server?.kill();
-  process.on("exit", stop);
-  for (let i = 0; i < 100 && !(await serves()); i++) await sleep(200);
-  return stop;
+  if (await serves()) return () => {};
+  // In this process, so it can't outlive it: on Windows, ending a "bun x vite" left the server it had started running.
+  const { createServer } = await import("vite");
+  const server = await createServer({ root: ROOT, configFile: join(ROOT, "vite.config.ts"), logLevel: "silent" });
+  await server.listen();
+  return () => void server.close();
 }
 
 /** `before` runs in every new page ahead of the app's own code. */
