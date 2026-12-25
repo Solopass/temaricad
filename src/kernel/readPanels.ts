@@ -214,7 +214,7 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
   page.shapes.forEach((s, order) => {
     if (!s.closed) return;
     const box = boxOf(s.pts);
-    if (textTree.search(box).some((t) => within(t, box, 1) && wide(t) * high(t) * 9 > wide(box) * high(box))) return void labels.add(order);
+    if (textTree.search(box).some((t) => within(t, box, 1) && wide(t) * high(t) * (MARK.test(t.t.text) ? 4 : 9) > wide(box) * high(box))) return void labels.add(order);
     if (s.cut || s.dashed || s.pts.length > 80 || (light(s.fill) && light(s.stroke))) return;
     if (Math.min(wide(box), high(box)) * K < MIN_PANEL || Math.max(wide(box), high(box)) * K > MAX_PANEL) return;
     const pts = corners(s.pts);
@@ -321,7 +321,7 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
   if (!begins) {
     if (!placed.size) {
       // Some sheets number panels 1, 2, 3.
-      const bare = collect((s) => /^\d{1,4}[A-Z]?$/i.test(s) && !/^0/.test(s));
+      const bare = collect((s) => /^\d{1,4}[A-Z]?$/i.test(s) && !/^0/.test(s) && !read.dims.some((d) => d.text === s));
       const got = place(bare);
       if (got.size > 1 && got.size * 2 > bare.length) [marks, placed] = [[...got.keys()], got];
       if (got.size > 1 && got.size * 2 > bare.length) doubts.push({ type: "numbers", panels: [], text: `The panels have plain numbers (${[...got.keys()].slice(0, 5).map((m) => m.text).join(", ")}). A size without a unit looks the same, so look at each one.` });

@@ -267,7 +267,7 @@ export function PdfPanelsDialog({ onClose }: { onClose(): void }) {
               <b>
                 {n(got.panels.length, "panel")} and {n(holes, "hole")} read
               </b>{" "}
-              at {printScaleLabel(got.scale)}. {got.dims.found ? `${got.dims.agree} of ${got.dims.found} dimensions on the page agree with its lines.` : "No dimensions were found on the page."}
+              at {printScaleLabel(got.scale)}. {got.dims.found ? `${n(got.dims.agree, "written size")} fit${got.dims.agree === 1 ? "s" : ""} the lines of the page${got.dims.found > got.dims.agree ? `, ${got.dims.found - got.dims.agree} ${got.dims.found - got.dims.agree === 1 ? "doesn't" : "don't"}` : ""}.` : "No written sizes were found that belong to its lines."}
             </div>
           )}
           {page && (

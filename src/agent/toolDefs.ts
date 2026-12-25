@@ -458,6 +458,25 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "read_panels",
+    description:
+      "Read panels and their holes from a PDF sheet made by a drawing program: every panel becomes a closed outline at true size with its number, every hole a circle. Never trace panels of a PDF yourself. It works out scale and sizes from the page. Without path it reads the PDF behind the drawing; with path the page is put behind it, so use a new drawing for each page. Then copy_holes and check_holes work on these panels. " +
+      "Tell the user how many panels and holes were read and everything in doubts, with the panel numbers: real panels may be cut or drilled from them. A scan can't be read.",
+    inputSchema: obj(
+      {
+        path: relPath(".pdf"),
+        page: { type: "integer", minimum: 1, description: "Needed when the PDF has more than one page." },
+        numbers: { type: "string", description: "How panel numbers begin, such as M-. Only when other things were taken for panels." },
+        only: { type: "array", items: { type: "string" }, minItems: 1, description: "Only these panel numbers. Leave it out for all." },
+        printed: { type: "number", exclusiveMinimum: 0, description: "Only when the user gives the scale of the page: 48 for 1/4\" = 1'-0\"." },
+        hole: { ...size, description: "Only when the user gives the width of the holes." },
+        replace: { type: "boolean", description: "Replace what was read from this page before." },
+      },
+      [],
+    ),
+    file: "read",
+  },
+  {
     name: "copy_holes",
     description:
       "Give panels the hole pattern of other panels, also when sizes differ. Panels are closed shapes with their number written on them; holes are circles in them. It works out all places itself: same distances to the edges, rows and columns spread evenly, more of them on larger panels, one fixed hole each. Never copy or scale the holes yourself. from and to: panel numbers such as M-12, names or ids. Put two or three different panels in from when the drawing has them, such as one at the foot of the wall and one under a window. " +
@@ -1069,6 +1088,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_panel_flats: "panels",
   draw_panel_sections: "panels",
   draw_panel_fixings: "panels",
+  read_panels: "panels",
   copy_holes: "panels",
   check_holes: "panels",
   export_panel_list: "panels",

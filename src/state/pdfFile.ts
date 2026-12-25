@@ -11,7 +11,11 @@ export interface OpenPdf {
   close(): void;
 }
 
-export async function openPdf(data: Uint8Array): Promise<OpenPdf> {
+/** Opens a PDF. Tests, which have no window, put their own way in its place. */
+export const pdfOpener = { open: inWindow };
+export const openPdf = (data: Uint8Array): Promise<OpenPdf> => pdfOpener.open(data);
+
+async function inWindow(data: Uint8Array): Promise<OpenPdf> {
   const [pdfjs, { default: PdfWorker }] = await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"), import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker")]);
   const port = new PdfWorker();
   const worker = pdfjs.PDFWorker.create({ port });

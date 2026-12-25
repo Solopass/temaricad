@@ -30,6 +30,7 @@ const PHRASES: Record<string, (a: A) => string> = {
   draw_panel_flats: () => "drawing flat patterns",
   draw_panel_sections: () => "drawing panel wall sections",
   draw_panel_fixings: () => "drawing fastening layout",
+  read_panels: (a) => `reading panels from${named(a.path) || " the PDF"}`,
   copy_holes: (a) => `copying holes to ${many(a.to, "panel")}`,
   check_holes: () => "checking the holes of the panels",
   export_panel_list: (a) => `exporting panel list${named(a.path)}`,

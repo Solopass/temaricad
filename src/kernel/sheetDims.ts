@@ -245,12 +245,19 @@ export function readDims(page: SheetPage, texts: SheetText[], scale?: number, un
 
   const dims: SheetDim[] = [];
   const lines: Stretch[] = [];
-  for (const { picks: ps } of sized) {
+  const left: { t: SheetText; p: Pick }[] = [];
+  for (const { t, picks: ps } of sized) {
     const fits = ({ d }: Pick) => k !== undefined && Math.abs((d.b - d.a) * POINT_MM * k - d.value) <= slack(d.value, k);
     // One that says what is drawn is surely the right one. Beside its line a text is only believed when it fits.
     const p = ps.find(fits) ?? (ps[0]?.d.inside && ps[0].line && ps[0].off < 1 ? ps[0] : undefined);
     if (p) dims.push(p.d);
+    else if (ps[0]?.d.inside && ps[0].line) left.push({ t, p: ps[0] });
     for (const q of p ? [p, ...ps.filter((x) => x.d.inside && x.off < 1)] : ps.filter((x) => x.d.inside)) lines.push({ up: q.d.up, at: q.d.at, a: q.d.a, b: q.d.b });
+  }
+  // A text over the middle of a line that no other text explains belongs to it, and says something else than what is drawn.
+  for (const { t, p: { d } } of left) {
+    const taken = dims.some((q) => q.up === d.up && Math.abs(q.at - d.at) < 0.5 && q.a < d.b - 0.5 && q.b > d.a + 0.5);
+    if (!taken && Math.abs(along(t.c, d.up) - (d.a + d.b) / 2) < Math.max(0.1 * (d.b - d.a), 0.5 * t.h)) dims.push(d);
   }
   return { units, dims, lines, scale: own };
 }

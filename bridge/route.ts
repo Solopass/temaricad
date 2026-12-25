@@ -14,6 +14,12 @@ export interface RouteResult {
 
 const fromBase64 = (b64: string) => new Uint8Array(Buffer.from(b64, "base64"));
 
+/** Unsaved work that a tool replaced without asking: a copy of it goes into the agent folder, not to the model. */
+function kept({ __keep, ...rest }: Record<string, unknown>, root: string): RouteResult {
+  const keep = __keep as { name: string; base64: string };
+  return { text: JSON.stringify({ ...rest, copyKept: keepCopy(root, keep.name, fromBase64(keep.base64)) }) };
+}
+
 export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDirs, name: string, rawArgs: unknown): Promise<RouteResult> {
   const def = DEFS.get(name);
   if (!def) throw new ToolCallError(`Unknown tool '${name}'`);
@@ -23,10 +29,12 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
 
   const dirs = typeof where === "string" ? { dir: where } : where;
   if (def.file === "list") return { text: JSON.stringify(listAllAgentFiles(dirs)) };
-  const root = def.file ? dirOf(dirs, args.path) : dirs.dir;
-  if (def.file === "read") {
-    const f = readAgentFile(root, args.path, ["tcad", "dxf"]);
+  const root = def.file && args.path !== undefined ? dirOf(dirs, args.path) : dirs.dir;
+  // Without a path read_panels takes the PDF behind the drawing, which the app finds itself.
+  if (def.file === "read" && !(name === "read_panels" && args.path === undefined)) {
+    const f = readAgentFile(root, args.path, name === "read_panels" ? ["pdf"] : ["tcad", "dxf"]);
     const r = await hub.call(name, { ...args, path: f.name, _full: resolveInAgentDir(root, args.path), _stamp: fileStamp(resolveInAgentDir(root, args.path)), _file: { base64: Buffer.from(f.bytes).toString("base64") } });
+    if ((r as Record<string, unknown> | null)?.__keep) return kept(r as Record<string, unknown>, root);
     return { text: JSON.stringify(r) };
   }
   if (def.file === "delete") {
@@ -62,11 +70,7 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
     return { text: JSON.stringify({ ...rest, file: full }) };
   }
   const r = (await hub.call(name, args)) as Record<string, unknown>;
-  if (r?.__keep) {
-    const { __keep, ...rest } = r;
-    const keep = __keep as { name: string; base64: string };
-    return { text: JSON.stringify({ ...rest, copyKept: keepCopy(root, keep.name, fromBase64(keep.base64)) }) };
-  }
+  if (r?.__keep) return kept(r, root);
   if (def.image && r?.__image) {
     const img = r.__image as { base64: string; mimeType?: string };
     const { __image: _drop, ...rest } = r;
