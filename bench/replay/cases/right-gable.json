@@ -1,0 +1,4 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"inches"}},
+  {"tool":"draw_panels","args":{"panelWidth":914.4,"panelHeight":3048,"width":9144,"outline":[{"x":0,"y":0},{"x":9144,"y":0},{"x":9144,"y":3048},{"x":4572,"y":5486.4},{"x":0,"y":3048}],"prefix":"W1-","direction":"up","system":"composite","title":"END WALL - PITCHED ROOF","material":"painted-metal","at":{"x":0,"y":0},"name":"Wall E1","color":"#b0c4de"}}
+]

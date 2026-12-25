@@ -1,0 +1,7 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"mm"}},
+  {"tool":"set_layer","args":{"name":"CUT","work":"through"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"polyline","points":[{"x":0,"y":0},{"x":8,"y":0},{"x":8,"y":4.5},{"x":6,"y":4.5},{"x":6,"y":6},{"x":0,"y":6}],"closed":true,"fill":"none","color":"#ff0000","penWeight":0.3,"dash":"solid"},{"kind":"circle","center":{"x":1,"y":1},"r":0.1875,"color":"#0000ff","penWeight":0.3},{"kind":"circle","center":{"x":4,"y":1},"r":0.1875,"color":"#0000ff","penWeight":0.3},{"kind":"circle","center":{"x":7,"y":1},"r":0.1875,"color":"#0000ff","penWeight":0.3}],"layer":"CUT"}},
+  {"tool":"set_document","args":{"units":"inches"}},
+  {"tool":"export_cutting","args":{"path":"bracket.dxf","units":"in"}}
+]

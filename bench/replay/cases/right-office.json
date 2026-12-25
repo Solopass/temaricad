@@ -1,0 +1,6 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"add_rooms","args":{"rooms":[{"name":"Office 1","x":0,"y":1600,"width":4000,"height":5000},{"name":"Office 2","x":4100,"y":1600,"width":4000,"height":5000},{"name":"Meeting","x":8200,"y":1600,"width":4000,"height":5000},{"name":"Hall","x":0,"y":0,"width":12200,"height":1500}],"thickness":100}},
+  {"tool":"insert_symbols","args":{"symbols":[{"symbol":"door-single","position":{"x":2000,"y":1550},"wallId":"@1.rooms.0.walls.bottom"},{"symbol":"door-single","position":{"x":6050,"y":1550},"wallId":"@1.rooms.0.walls.bottom"},{"symbol":"door-single","position":{"x":10100,"y":1550},"wallId":"@1.rooms.0.walls.bottom"},{"symbol":"door-single","position":{"x":6050,"y":0},"wallId":"@1.rooms.3.walls.bottom"},{"symbol":"window","position":{"x":2000,"y":6600},"wallId":"@1.rooms.0.walls.top"},{"symbol":"window","position":{"x":6050,"y":6600},"wallId":"@1.rooms.0.walls.top"},{"symbol":"window","position":{"x":10100,"y":6600},"wallId":"@1.rooms.0.walls.top"}]}},
+  {"tool":"dimension_plan","args":{}}
+]

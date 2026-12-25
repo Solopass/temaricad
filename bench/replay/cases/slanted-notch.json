@@ -1,0 +1,7 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"inches"}},
+  {"tool":"set_layer","args":{"name":"BRACKET","work":"through"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"polyline","points":[{"x":0,"y":0},{"x":"8 in","y":0},{"x":"8 in","y":"4 1/2 in"},{"x":"6 in","y":"6 in"},{"x":0,"y":"6 in"}],"closed":true,"color":"#ff0000","penWeight":0.5},{"kind":"circle","center":{"x":"1 in","y":"1 in"},"r":"3/16 in","color":"#0000ff","penWeight":0.5},{"kind":"circle","center":{"x":"4 in","y":"1 in"},"r":"3/16 in","color":"#0000ff","penWeight":0.5},{"kind":"circle","center":{"x":"7 in","y":"1 in"},"r":"3/16 in","color":"#0000ff","penWeight":0.5}],"layer":"BRACKET"}},
+  {"tool":"check_cutting","args":{"units":"in"}},
+  {"tool":"export_cutting","args":{"path":"bracket.dxf","units":"in"},"refused":true}
+]

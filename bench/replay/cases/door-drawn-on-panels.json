@@ -1,0 +1,5 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"architectural"}},
+  {"tool":"draw_panels","args":{"name":"front","title":"Front wall","width":8534.4,"height":3657.6000000000004,"panelWidth":1219.2,"panelHeight":1828.8000000000002,"openings":[{"name":"W1","kind":"window","x":1828.8000000000002,"y":914.4000000000001,"width":2438.4,"height":1524}]}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":10583.016,"y":7011.6},"to":{"x":11497.416,"y":9145.2},"name":"door-clear","color":"#ffffff","penWeight":0.13,"dash":"solid"},{"kind":"line","a":{"x":10583.016,"y":7011.6},"b":{"x":10583.016,"y":9145.2},"name":"door","penWeight":0.5},{"kind":"line","a":{"x":11497.416,"y":7011.6},"b":{"x":11497.416,"y":9145.2},"name":"door","penWeight":0.5},{"kind":"line","a":{"x":10583.016,"y":9145.2},"b":{"x":11497.416,"y":9145.2},"name":"door","penWeight":0.5},{"kind":"rect","from":{"x":10659.216,"y":7011.6},"to":{"x":11421.216,"y":9069},"name":"door-leaf","penWeight":0.25},{"kind":"text","text":"D1","position":{"x":11040.216,"y":7968},"size":144,"align":"center","color":"#000000"}]}}
+]

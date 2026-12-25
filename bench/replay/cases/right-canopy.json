@@ -1,0 +1,6 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"feet"}},
+  {"tool":"draw_panels","args":{"panelWidth":1219.2,"panelHeight":914.4,"width":6096,"height":1828.8,"face":"soffit","system":"plain","material":"brushed-metal","finish":"Metal soffit panels","title":"Entrance Canopy Soffit - 20'-0\" x 6'-0\" (viewed from below)","openings":[{"x":1676.4,"y":1219.2,"width":304.8,"height":304.8,"name":"Light 1"},{"x":4114.8,"y":304.8,"width":304.8,"height":304.8,"name":"Light 2"}],"sizes":true,"name":"soffit"}},
+  {"tool":"edit_panels","args":{"name":"soffit"}},
+  {"tool":"edit_panels","args":{"name":"soffit","openings":[{"x":1676.4,"y":1219.2,"width":304.8,"height":304.8,"name":"Light 1"},{"x":4114.8,"y":1219.2,"width":304.8,"height":304.8,"name":"Light 2"}]}}
+]

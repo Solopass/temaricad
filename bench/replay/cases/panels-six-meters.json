@@ -1,0 +1,5 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"mm"}},
+  {"tool":"draw_panels","args":{"panelWidth":1200,"panelHeight":6000,"width":9000,"height":6000,"openings":[{"x":2250,"y":1200,"width":4500,"height":3000,"kind":"window"}],"title":"North Elevation - Metal Panel Wall","finish":"M1 Brushed Aluminum","system":"composite","numbers":"each","name":"North Wall Panels","sizes":true}},
+  {"tool":"draw_panel_details","args":{"panels":"North Wall Panels","details":["joint-across","base","top","head","jamb","sill"],"name":"North Wall Details"}}
+]

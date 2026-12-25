@@ -1,0 +1,10 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"architectural"}},
+  {"tool":"draw_panels","args":{"name":"front","title":"Front wall","system":"composite","width":10972.800000000001,"height":3657.6000000000004,"panelWidth":1219.2,"panelHeight":1828.8000000000002,"openings":[{"name":"D1","kind":"door","x":1219.2,"y":0,"width":1219.2,"height":2438.4},{"name":"W1","kind":"window","x":5486.400000000001,"y":914.4000000000001,"width":2438.4,"height":1524}]}},
+  {"tool":"draw_panel_sections","args":{"panels":"front","cuts":[{"x":1828.8,"name":"1"},{"x":6705.6,"name":"2"}]},"refused":true},
+  {"tool":"draw_panel_fixings","args":{"panels":"front"}},
+  {"tool":"draw_panel_sections","args":{"panels":"front","cuts":[{"x":1828.8,"name":"1"},{"x":6781.8,"name":"2"}]}},
+  {"tool":"add_layout","args":{"name":"Panel Layout Sheet","show":["front"]}},
+  {"tool":"add_layout","args":{"name":"Wall Sections Sheet","show":["panel-sections-1"]}},
+  {"tool":"add_layout","args":{"name":"Fastening Layout Sheet","show":["panel-fixings-1"]}}
+]

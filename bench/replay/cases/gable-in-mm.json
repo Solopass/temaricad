@@ -1,0 +1,4 @@
+[
+  {"tool":"new_drawing","args":{"type":"building","units":"inches"}},
+  {"tool":"draw_panels","args":{"panelWidth":36,"panelHeight":120,"outline":[{"x":0,"y":0},{"x":360,"y":0},{"x":360,"y":120},{"x":180,"y":216},{"x":0,"y":120}],"title":"End Wall","system":"composite","finish":"Metal Panels","name":"EndWall"}}
+]

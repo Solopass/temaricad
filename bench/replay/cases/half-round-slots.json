@@ -1,0 +1,15 @@
+[
+  {"tool":"new_drawing","args":{"type":"part","units":"mm"}},
+  {"tool":"set_layer","args":{"name":"CUT","work":"through"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"rect","from":{"x":0,"y":0},"to":{"x":400,"y":120},"name":"bar_outline"},{"kind":"circle","center":{"x":200,"y":60},"r":15,"name":"center_hole"},{"kind":"path","points":[{"x":70,"y":55},{"x":130,"y":55},{"x":130,"y":65,"via":{"x":135,"y":60}},{"x":70,"y":65,"via":{"x":65,"y":60}}],"closed":true,"fill":"none","dash":"solid"},{"kind":"path","points":[{"x":270,"y":55},{"x":330,"y":55},{"x":330,"y":65,"via":{"x":335,"y":60}},{"x":270,"y":65,"via":{"x":265,"y":60}}],"closed":true,"fill":"none","dash":"solid"}],"layer":"CUT"}},
+  {"tool":"check_cutting","args":{"ids":["bar_outline","center_hole","@2.added.2.id","@2.added.3.id"],"units":"mm"}},
+  {"tool":"delete_entities","args":{"ids":["@2.added.2.id","@2.added.3.id"]}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"polyline","points":[{"x":75,"y":55},{"x":125,"y":55},{"x":125,"y":55.001},{"x":130,"y":60},{"x":125,"y":64.999},{"x":125,"y":65},{"x":75,"y":65},{"x":75,"y":64.999},{"x":70,"y":60},{"x":75,"y":55.001},{"x":75,"y":55}],"closed":true,"fill":"none","dash":"solid"},{"kind":"polyline","points":[{"x":275,"y":55},{"x":325,"y":55},{"x":325,"y":55.001},{"x":330,"y":60},{"x":325,"y":64.999},{"x":325,"y":65},{"x":275,"y":65},{"x":275,"y":64.999},{"x":270,"y":60},{"x":275,"y":55.001},{"x":275,"y":55}],"closed":true,"fill":"none","dash":"solid"}],"layer":"CUT"}},
+  {"tool":"check_cutting","args":{"ids":["bar_outline","center_hole","@5.added.0.id","@5.added.1.id"],"units":"mm"}},
+  {"tool":"delete_entities","args":{"ids":["@5.added.0.id","@5.added.1.id"]}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"path","points":[{"x":75,"y":55},{"x":125,"y":55},{"x":130,"y":60,"via":{"x":128.536,"y":56.464}},{"x":125,"y":65},{"x":75,"y":65},{"x":70,"y":60,"via":{"x":71.464,"y":63.536}}],"closed":true,"fill":"none","dash":"solid"}],"layer":"CUT"}},
+  {"tool":"check_cutting","args":{"ids":["@8.added.0.id"],"units":"mm"}},
+  {"tool":"add_shapes","args":{"shapes":[{"kind":"path","points":[{"x":275,"y":55},{"x":325,"y":55},{"x":330,"y":60,"via":{"x":328.536,"y":56.464}},{"x":325,"y":65},{"x":275,"y":65},{"x":270,"y":60,"via":{"x":271.464,"y":63.536}}],"closed":true,"fill":"none","dash":"solid"}],"layer":"CUT"}},
+  {"tool":"check_cutting","args":{"ids":["bar_outline","center_hole","@8.added.0.id","@10.added.0.id"],"units":"mm"}},
+  {"tool":"export_cutting","args":{"path":"aluminum_bar.dxf","ids":["bar_outline","center_hole","@8.added.0.id","@10.added.0.id"],"units":"mm"}}
+]
