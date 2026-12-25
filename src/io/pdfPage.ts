@@ -71,6 +71,8 @@ async function textOf(page: PDFPageProxy): Promise<string> {
   }
 }
 
+export const scalesOn = async (page: PDFPageProxy): Promise<number[]> => scalesIn(await textOf(page));
+
 /** Draws page `n` (from 1). `OPS` is the table of pdf.js; `make` gives an empty canvas of that size. */
 export async function pageAsPicture(pdf: PDFDocumentProxy, n: number, OPS: Ops, make: (w: number, h: number) => PageCanvas): Promise<PdfPicture> {
   const page = await pdf.getPage(n);
@@ -86,7 +88,7 @@ export async function pageAsPicture(pdf: PDFDocumentProxy, n: number, OPS: Ops, 
     }
     if (image.length > MAX_IMAGE || !image.startsWith("data:image/")) throw new Error("That page is too large to put behind the drawing.");
     const lines = packLines(await pageLines(pdf, page, OPS, k, w, h));
-    return { image, w, h, paper, scales: scalesIn(await textOf(page)), ...(lines ? { lines } : {}) };
+    return { image, w, h, paper, scales: await scalesOn(page), ...(lines ? { lines } : {}) };
   } finally {
     canvas.width = canvas.height = 0; // gives the memory back at once
     page.cleanup();

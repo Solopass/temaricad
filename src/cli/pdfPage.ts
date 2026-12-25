@@ -1,17 +1,29 @@
 // Draws one page of a PDF. The command line is not async, so `readPdfPage` runs this file as a program of its own:
-//   bun pdfPage.ts <file> [page]
-// The last line it prints is JSON: a PdfPicture or { problem }.
+//   bun pdfPage.ts <file> [page] [sheet]
+// The last line it prints is JSON: a PdfPicture, with "sheet" a PdfSheet, or { problem }.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type PageCanvas, type PdfPicture, pageAsPicture, pdfProblem } from "../io/pdfPage";
+import { type PageCanvas, type PdfPicture, pageAsPicture, pdfProblem, scalesOn } from "../io/pdfPage";
+import { readSheet } from "../io/pdfSheet";
+import type { SheetPage } from "../kernel/sheetPage";
+
+export interface PdfSheet {
+  sheet: SheetPage;
+  /** The scales written on the page, model mm per paper mm. */
+  scales: number[];
+}
 
 /** A page of a PDF file as a picture. Without a page number the file must have only one. Throws with what is wrong. */
-export function readPdfPage(path: string, page?: number): PdfPicture {
-  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), path, ...(page === undefined ? [] : [String(page)])], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", maxBuffer: 64_000_000, timeout: 120_000 });
-  let out: PdfPicture | { problem: string };
+export const readPdfPage = (path: string, page?: number): PdfPicture => runFor<PdfPicture>(path, page);
+/** The same page as shapes and texts. */
+export const readPdfSheet = (path: string, page?: number): PdfSheet => runFor<PdfSheet>(path, page, "sheet");
+
+function runFor<T extends object>(path: string, page?: number, as?: "sheet"): T {
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), path, page === undefined ? "" : String(page), ...(as ? [as] : [])], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", maxBuffer: 256_000_000, timeout: 120_000 });
+  let out: T | { problem: string };
   try {
     out = JSON.parse(r.stdout.trim().split("\n").pop()!);
   } catch {
@@ -21,7 +33,7 @@ export function readPdfPage(path: string, page?: number): PdfPicture {
   return out;
 }
 
-async function draw(path: string, page?: number): Promise<PdfPicture | { problem: string }> {
+async function draw(path: string, page?: number, as?: string): Promise<PdfPicture | PdfSheet | { problem: string }> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const { createCanvas } = await import("@napi-rs/canvas");
   const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
@@ -37,6 +49,7 @@ async function draw(path: string, page?: number): Promise<PdfPicture | { problem
   if (page === undefined && n > 1) return { problem: `"${basename(path)}" has ${n} pages. Say which with page.` };
   if (page !== undefined && page > n) return { problem: `"${basename(path)}" has only ${n} page${n === 1 ? "" : "s"}.` };
   try {
+    if (as === "sheet") return { sheet: await readSheet(pdf, page ?? 1, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(page ?? 1)) };
     return await pageAsPicture(pdf, page ?? 1, pdfjs.OPS, (w, h) => createCanvas(w, h) as unknown as PageCanvas);
   } catch (e) {
     return { problem: (e as Error).message };
@@ -44,7 +57,7 @@ async function draw(path: string, page?: number): Promise<PdfPicture | { problem
 }
 
 if (import.meta.main) {
-  const [path, page] = process.argv.slice(2);
-  const out = JSON.stringify(await draw(path, page ? Number(page) : undefined));
+  const [path, page, as] = process.argv.slice(2);
+  const out = JSON.stringify(await draw(path, page ? Number(page) : undefined, as));
   process.stdout.write(`\n${out}\n`, () => process.exit(0));
 }

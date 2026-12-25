@@ -1,9 +1,13 @@
 // Opening a PDF in the app window. pdf.js is only loaded when a PDF is chosen; its fonts and tables are served by tools/pdfFiles.ts.
-import { type PdfPicture, pageAsPicture, pdfProblem } from "../io/pdfPage";
+import { type PdfPicture, pageAsPicture, pdfProblem, scalesOn } from "../io/pdfPage";
+import { readSheet } from "../io/pdfSheet";
+import type { SheetPage } from "../kernel/sheetPage";
 
 export interface OpenPdf {
   pages: number;
   read(page: number): Promise<PdfPicture>;
+  /** The page as shapes and texts, and the scales written on it. */
+  sheet(page: number): Promise<{ sheet: SheetPage; scales: number[] }>;
   close(): void;
 }
 
@@ -23,6 +27,7 @@ export async function openPdf(data: Uint8Array): Promise<OpenPdf> {
     return {
       pages: pdf.numPages,
       read: (n) => pageAsPicture(pdf, n, pdfjs.OPS, (width, height) => Object.assign(document.createElement("canvas"), { width, height })),
+      sheet: async (n) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(n)) }),
       close: () => void task.destroy().finally(close),
     };
   } catch (e) {

@@ -4,8 +4,8 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { basename, dirname, resolve } from "node:path";
 import { isPdf } from "../io/pdfPage";
 import { type PdfSource, imageSize } from "../kernel/underlay";
-import { pdfSource } from "../state/ontoPdf";
-import { readPdfPage } from "./pdfPage";
+import { isSamePdf, pdfSource } from "../state/ontoPdf";
+import { readPdfPage, readPdfSheet } from "./pdfPage";
 
 const MAX_BYTES = 15_000_000;
 const MAX_PDF = 200_000_000;
@@ -23,16 +23,49 @@ export function withPicture(command: string, args: Record<string, unknown>, cwd 
  * drawing says it was, and beside the drawing. Throws when it is gone.
  */
 export function withOriginal(args: Record<string, unknown>, source: Partial<PdfSource> | undefined, drawing: string | null, cwd = process.cwd()): Record<string, unknown> {
-  let path: string | undefined;
+  let path: string;
   if (typeof args.pdf === "string") path = find(args.pdf, cwd);
   else if (args.pdf !== undefined || !source?.name) return args;
-  else {
-    const places = [...(source.path ? [source.path] : []), ...(drawing ? [resolve(cwd, dirname(drawing), source.name)] : [])];
-    path = places.find((p) => existsSync(p) && statSync(p).isFile());
-    if (!path) throw new Error(`The PDF behind the drawing, "${source.name}", is not where it was. Say where it is with pdf.`);
-  }
+  else path = findOriginal(source, drawing, cwd);
   if (statSync(path).size > MAX_PDF) throw new Error(`"${basename(path)}" is larger than 200 MB.`);
   return { ...args, pdf: readFileSync(path).toString("base64") };
+}
+
+/**
+ * panels.read takes what a page shows, not a file. Here pdf may be a file name; left out, it is the PDF behind the drawing.
+ * When nothing lies behind the drawing yet, the page is put there too.
+ */
+export function withSheet(args: Record<string, unknown>, behind: { pdf?: Partial<PdfSource> } | null | undefined, drawing: string | null, cwd = process.cwd()): Record<string, unknown> {
+  if (args.sheet !== undefined) return args;
+  let path: string;
+  let page = args.page as number | undefined;
+  if (page !== undefined && !(Number.isInteger(page) && page >= 1)) throw new Error('"page" must be a whole number from 1.');
+  const bytesOf = (p: string) => new Uint8Array(readFileSync(p));
+  // The open window doesn't tell the fingerprint of its PDF, only its name and page.
+  const same = (p: string, pdf: Partial<PdfSource>) => (pdf.print === undefined ? basename(p) === pdf.name : isSamePdf(bytesOf(p), pdf as PdfSource));
+  if (args.pdf === undefined) {
+    if (!behind?.pdf?.name) throw new Error("Say which PDF to read with pdf.");
+    path = findOriginal(behind.pdf, drawing, cwd);
+    if (!same(path, behind.pdf)) throw new Error(`"${behind.pdf.name}" was changed since it was put behind the drawing. Put it there again first.`);
+    if (page !== undefined && page !== behind.pdf.page) throw new Error(`Page ${behind.pdf.page} is the one behind the drawing.`);
+    page = behind.pdf.page;
+  } else path = find(String(args.pdf), cwd);
+  if (!isPdf(startOf(path))) throw new Error(`"${basename(path)}" is not a PDF.`);
+  if (statSync(path).size > MAX_PDF) throw new Error(`"${basename(path)}" is larger than 200 MB.`);
+  if (behind?.pdf && args.pdf !== undefined && (!same(path, behind.pdf) || (page ?? 1) !== behind.pdf.page)) throw new Error(`Another PDF or page lies behind this drawing: page ${behind.pdf.page} of "${behind.pdf.name}". Use a new drawing for each page, or take the other one away with underlay.remove.`);
+  if (behind && !behind.pdf) throw new Error("A picture lies behind this drawing, or a PDF that it doesn't remember. Take it away with underlay.remove, or use a new drawing.");
+  const { sheet, scales } = readPdfSheet(path, page);
+  const { pdf: _p, page: _n, ...rest } = args;
+  if (behind) return { ...rest, sheet, scales, pdf: undefined, page: undefined };
+  const { image, paper, lines } = readPdfPage(path, page);
+  return { ...rest, sheet, scales, picture: { image, paper, ...(lines ? { lines } : {}), pdf: pdfSource(bytesOf(path), basename(path), path, page ?? 1) }, pdf: undefined, page: undefined };
+}
+
+function findOriginal(source: Partial<PdfSource>, drawing: string | null, cwd: string): string {
+  const places = [...(source.path ? [source.path] : []), ...(drawing ? [resolve(cwd, dirname(drawing), source.name!)] : [])];
+  const path = places.find((p) => existsSync(p) && statSync(p).isFile());
+  if (!path) throw new Error(`The PDF behind the drawing, "${source.name}", is not where it was. Say where it is with pdf.`);
+  return path;
 }
 
 function find(file: string, cwd: string): string {

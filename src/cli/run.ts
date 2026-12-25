@@ -8,7 +8,7 @@
 //
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
-import { withOriginal, withPicture } from "./pictureFile";
+import { withOriginal, withPicture, withSheet } from "./pictureFile";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
@@ -18,6 +18,7 @@ import "../api/commands/png"; // CLI only: needs the native rasteriser
 import { checkRasterizer, pngWidth, rasterize } from "../api/rasterize";
 import { readJournal, removeJournal, writeJournal } from "./journal";
 import { CommandError } from "../api/registry";
+import type { PdfSource } from "../kernel/underlay";
 import { KEEP_ORIGINAL, isOriginalOf } from "../state/ontoPdf";
 
 export interface CliResult {
@@ -311,9 +312,9 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const results: Envelope[] = [];
     let changed = emptyChange();
     for (const [i, step] of steps.entries()) {
-      if (step.command === "underlay.export") {
+      if (step.command === "underlay.export" || step.command === "panels.read") {
         try {
-          step.args = withOriginal(step.args, session.doc.underlay?.pdf, file);
+          step.args = step.command === "panels.read" ? withSheet(step.args, session.doc.underlay, file) : withOriginal(step.args, session.doc.underlay?.pdf, file);
         } catch (e) {
           return fail("batch", "bad_args", `Step ${i + 1}: ${(e as Error).message}`, 2);
         }
@@ -342,6 +343,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     try {
       Object.assign(args, withPicture(cmdName, args));
       if (cmdName === "underlay.export") Object.assign(args, withOriginal(args, session.doc.underlay?.pdf, file));
+      if (cmdName === "panels.read") Object.assign(args, withSheet(args, session.doc.underlay, file));
     } catch (e) {
       return fail(cmdName, "bad_args", (e as Error).message, 2);
     }
@@ -494,6 +496,11 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       const cmd = resolveName(name);
       try {
         Object.assign(args, withPicture(cmd, args, io.cwd));
+        if (cmd === "panels.read") {
+          const about = await bridgeExec(info, { command: "underlay.info", args: {} });
+          Object.assign(args, withSheet(args, about.ok ? (about.data as { picture: { pdf?: PdfSource } | null }).picture : null, null, io.cwd));
+          if (JSON.stringify(args).length > MAX_LIVE) throw new Error("That page is too large to send to the open window. Save the drawing and give its file name instead of --live, or use Arrange > Panels from PDF.");
+        }
         if (cmd === "underlay.export") {
           const about = args.pdf === undefined ? await bridgeExec(info, { command: "underlay.info", args: {} }) : null;
           const picture = about?.ok ? (about.data as { picture: { pdf?: { name: string; path?: string } } | null }).picture : null;

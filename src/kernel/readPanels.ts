@@ -161,11 +161,11 @@ function corners(pts: Vec2[]): Vec2[] {
   return ringArea(out) < 0 ? out.reverse() : out;
 }
 
-/** 26 11/16", and 28.333" where no sixteenth fits. */
+/** 26 11/16", and 28.333" where no 64th fits. */
 export function lengthText(mm: number, units: SheetUnits): string {
   if (units === "mm") return `${+mm.toFixed(1)} mm`;
-  const sixteenths = (mm / 25.4) * 16;
-  return Math.abs(Math.round(sixteenths) - sixteenths) < 0.03 ? sizeText(mm, "inches") : `${+(mm / 25.4).toFixed(3)}"`;
+  const fine = (mm / 25.4) * 64;
+  return Math.abs(Math.round(fine) - fine) < 0.04 ? sizeText(mm, "inches") : `${+(mm / 25.4).toFixed(3)}"`;
 }
 
 /** Why there is nothing to read, or null. */
@@ -348,16 +348,18 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
   // ---- Panels ----
   type P = { mark: Mark | null; s: Outline; dots: { d: SheetDot; kind: number }[] };
   const ps: P[] = [...placed].map(([mark, s]) => ({ mark, s, dots: [] }));
-  // Dots that can be holes. One around another is a ring to see it better.
-  const dots: SheetDot[] = [];
-  const dotTree = new Map<string, SheetDot>();
+  // Dots that can be holes. A ring around one is there to see it better; of two filled ones the upper one shows.
+  const spots = new Map<string, SheetDot>();
   const spot = (p: Vec2, i = 0, j = 0) => `${Math.round(p.x) + i},${Math.round(p.y) + j}`;
-  for (const d of [...page.dots].filter((d) => !(light(d.fill) && light(d.stroke)) && 2 * d.r < 60).sort((a, b) => a.r - b.r || Number(b.fill !== null) - Number(a.fill !== null))) {
-    if ([-1, 0, 1].some((i) => [-1, 0, 1].some((j) => { const q = dotTree.get(spot(d.c, i, j)); return q && dist(q.c, d.c) < 0.5; }))) continue;
+  for (const d of page.dots) {
+    if ((light(d.fill) && light(d.stroke)) || 2 * d.r > 60) continue;
     if (textTree.search({ minX: d.c.x - d.r, minY: d.c.y - d.r, maxX: d.c.x + d.r, maxY: d.c.y + d.r }).some((t) => dist(t.t.c, d.c) < d.r && t.t.h > 0.4 * d.r)) continue;
-    dotTree.set(spot(d.c), d);
-    dots.push(d);
+    const key = [0, -1, 1].flatMap((i) => [0, -1, 1].map((j) => spot(d.c, i, j))).find((k) => spots.has(k) && dist(spots.get(k)!.c, d.c) < 0.5);
+    const old = key && spots.get(key)!;
+    if (old && (light(d.fill) ? !light(old.fill) || old.r <= d.r : !light(old.fill) && d.r < 0.8 * old.r && d.fill === old.fill)) continue;
+    spots.set(key || spot(d.c), d);
   }
+  const dots = [...spots.values()];
   const small = dots.filter((d) => 2 * d.r <= MAX_DOT && 2 * d.r * K <= 150);
   const colorOf = (d: SheetDot) => (light(d.fill) ? "open" : colorName(d.fill));
   const holder = (d: SheetDot) => ps.filter((p) => d.c.x >= p.s.box.minX && d.c.x <= p.s.box.maxX && d.c.y >= p.s.box.minY && d.c.y <= p.s.box.maxY && pointInRing(d.c, p.s.pts)).sort((a, b) => a.s.area - b.s.area)[0];
@@ -433,38 +435,59 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
       const places = [lo, ...[...pts.map((v) => v[k]), ...p.dots.map(({ d }) => d.c[k])].filter((v) => v > lo + SAME && v < hi - SAME).sort((a, b) => a - b).filter((v, j, all) => !j || v - all[j - 1] > SAME), hi];
       const n = places.length;
       const drawn = places.map((v) => (v - lo) * K);
-      const steps: { i: number; j: number; v: number; d: SheetDim }[] = [];
+      type Step = { i: number; j: number; v: number; d: SheetDim };
+      const steps: Step[] = [];
+      /** Other dimensions for the same stretches, such as those of a window behind the panel. */
+      const others: Step[] = [];
       for (const d of mine) {
         const at = (v: number) => places.reduce((best, x, j) => (Math.abs(x - v) < Math.abs(places[best] - v) ? j : best), 0);
         const [a, b] = [at(d.a), at(d.b)];
-        if (a === b || Math.abs(places[a] - d.a) > TOUCH || Math.abs(places[b] - d.b) > TOUCH || steps.some((s) => s.i === a && s.j === b)) continue;
+        if (a === b || Math.abs(places[a] - d.a) > TOUCH || Math.abs(places[b] - d.b) > TOUCH ) continue;
         const off = d.value - (drawn[b] - drawn[a]);
-        if (Math.abs(off) <= slack(d.value, scale!) * 1.4) steps.push({ i: a, j: b, v: d.value, d });
+        const there = steps.find((s) => s.i === a && s.j === b);
+        if (Math.abs(off) <= slack(d.value, scale!) * 1.4) {
+          const step = { i: a, j: b, v: d.value, d };
+          if (!there) steps.push(step);
+          else if (Math.abs(there.v - d.value) > 0.5) others.push(step);
+        } else if (there) continue;
         else if (d.inside && !mine.some((q) => q !== d && Math.abs(q.a - d.a) < TOUCH && Math.abs(q.b - d.b) < TOUCH && Math.abs(q.value - (q.b - q.a) * K) <= slack(q.value, scale!)))
           doubts.push({ type: "size-differs", panels: [name], panel: i, at: mm(up ? { x: d.at, y: (d.a + d.b) / 2 } : { x: (d.a + d.b) / 2, y: d.at }), text: `${a === 0 && b === n - 1 ? (up ? "Its height" : "Its width") : up ? "A distance up it" : "A distance across it"} is written as ${d.text}, but drawn as ${say(drawn[b] - drawn[a])}. The drawn one was used.` });
       }
       // Dimensions tie places together. Where they form a ring they have to agree; the nearer ones count more.
-      const tied = places.map((_, j) => ({ to: j, off: 0 }));
-      const root = (j: number): { to: number; off: number } => {
-        if (tied[j].to === j) return tied[j];
-        const up = root(tied[j].to);
-        return (tied[j] = { to: up.to, off: tied[j].off + up.off });
+      const tie = (list: Step[]) => {
+        const tied = places.map((_, j) => ({ to: j, off: 0 }));
+        /** Seen from its root each place has an offset. */
+        const root = (j: number): { to: number; off: number } => {
+          if (tied[j].to === j) return tied[j];
+          const up = root(tied[j].to);
+          return (tied[j] = { to: up.to, off: tied[j].off + up.off });
+        };
+        let [wrong, used] = [0, 60];
+        for (const s of [...list].sort((p, q) => Number(q.i === 0 && q.j === n - 1) - Number(p.i === 0 && p.j === n - 1))) {
+          const [a, b] = [root(s.i), root(s.j)];
+          if (a.to !== b.to) {
+            tied[b.to] = { to: a.to, off: a.off + s.v - b.off };
+            used = Math.max(used, away(s.d));
+          } else if (away(s.d) <= used) wrong = Math.max(wrong, Math.abs(b.off - a.off - s.v));
+        }
+        return { root, wrong, near: list.filter((s) => away(s.d) <= used) };
       };
-      let [wrong, reachUsed] = [0, 60];
-      const whole = steps.find((s) => s.i === 0 && s.j === n - 1);
-      for (const s of whole ? [whole, ...steps.filter((x) => x !== whole)] : steps) {
-        const [a, b] = [root(s.i), root(s.j)];
-        // Seen from its root each place has an offset: place = root + off.
-        if (a.to !== b.to) {
-          tied[b.to] = { to: a.to, off: a.off + s.v - b.off };
-          reachUsed = Math.max(reachUsed, away(s.d));
-        } else if (away(s.d) <= reachUsed) wrong = Math.max(wrong, Math.abs(b.off - a.off - s.v));
-      }
-      if (wrong > SUM) doubts.push({ type: "sums", panels: [name], panel: i, at: mm(middle(box)), text: `The dimensions ${up ? "up" : "across"} it don't add up: they differ by ${say(wrong)} (${[...new Set(steps.filter((s) => away(s.d) <= reachUsed).map((s) => s.d.text))].slice(0, 8).join(", ")}). Holes there can be wrong by that much.` });
+      let best = tie(steps);
+      if (best.wrong > SUM)
+        for (const x of others) {
+          const t = tie(steps.map((s) => (s.i === x.i && s.j === x.j ? x : s)));
+          if (t.wrong <= SUM) {
+            best = t;
+            break;
+          }
+        }
+      const { root, wrong, near } = best;
+      if (wrong > SUM) doubts.push({ type: "sums", panels: [name], panel: i, at: mm(middle(box)), text: `The dimensions ${up ? "up" : "across"} it don't add up: they differ by ${say(wrong)} (${[...new Set(near.map((s) => s.d.text))].slice(0, 8).join(", ")}). Holes there can be wrong by that much.` });
       const first = root(0);
       const sure = root(n - 1).to === first.to;
       const total = sure ? root(n - 1).off - first.off : drawn[n - 1];
       const pos: (number | null)[] = places.map((_, j) => (root(j).to === first.to ? root(j).off - first.off : !sure && root(j).to === root(n - 1).to ? total + root(j).off - root(n - 1).off : null));
+      const known = pos.map((v) => v !== null);
       // Holes whose distances to each other are written but not those to the edges: in the middle, when they are drawn there.
       const groups = new Map<number, number[]>();
       pos.forEach((v, j) => v === null && groups.set(root(j).to, [...(groups.get(root(j).to) ?? []), j]));
@@ -472,16 +495,15 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
         if (g.length < 2) continue;
         const [a, b] = [g[0], g[g.length - 1]];
         const [before, after] = [drawn[a], drawn[n - 1] - drawn[b]];
-        if (Math.abs(before - after) > 0.3 * K) continue;
+        if (Math.abs(before - after) > 0.55 * K) continue;
         const start = (total - (root(b).off - root(a).off)) / 2;
         for (const j of g) pos[j] = start + root(j).off - root(a).off;
       }
-      const known = pos.map((v) => v !== null);
       for (let j = 1; j < n - 1; j++) {
-        if (known[j]) continue;
+        if (pos[j] !== null) continue;
         let [a, b] = [j, j];
-        while (!known[a]) a--;
-        while (!known[b]) b++;
+        while (pos[a] === null) a--;
+        while (pos[b] === null) b++;
         pos[j] = pos[a]! + ((drawn[j] - drawn[a]) / (drawn[b] - drawn[a])) * (pos[b]! - pos[a]!);
       }
       if (pos.some((v, j) => j && v! <= pos[j - 1]!)) {
@@ -551,7 +573,7 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
   const measured = loose.reduce((s, p) => s + p.holes.filter((h) => !h.written.every(Boolean)).length, 0);
   const all = panels.reduce((s, p) => s + p.holes.length, 0);
   const worst = Math.max(0, ...read.dims.filter((d) => d.inside).map((d) => Math.abs(d.value - (d.b - d.a) * K)).filter((v) => v < 0.5 * K));
-  if (measured) doubts.push({ type: "not-measured", panels: loose.map((p) => p.mark ?? ""), text: `${measured} of ${all} holes stand where they are drawn, because not all of their distances could be read as dimensions.${worst > 0.05 ? ` Where both are there, line and dimension differ by up to ${say(worst)}.` : ""}` });
+  if (measured) doubts.push({ type: "not-measured", panels: loose.map((p) => p.mark ?? ""), text: `${measured} of ${all} holes stand where they are drawn, because not all of their distances are written as dimensions that could be read.${worst > 0.05 ? ` Where both are there, line and dimension differ by up to ${say(worst)}.` : ""}` });
   const open = panels.filter((p) => !p.written.every(Boolean));
   if (open.length) doubts.push({ type: "not-measured", panels: open.map((p) => p.mark ?? ""), text: `The width or height of ${open.length === 1 ? "this panel" : `these ${open.length} panels`} comes from its lines, because no dimension was found that gives it.` });
   if (page.more) doubts.push({ type: "unread", panels: [], text: "The page has more lines than could be read. Panels can be missing." });

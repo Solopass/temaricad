@@ -29,6 +29,13 @@ async function onDisk(source: PdfSource): Promise<Uint8Array | null> {
   }
 }
 
+/** The PDF behind the drawing when it can be had without a question and wasn't changed. */
+export async function findPdf(source: PdfSource): Promise<Uint8Array | null> {
+  const found = await onDisk(source);
+  if (found && isSamePdf(found, source)) return found;
+  return last && isSamePdf(last, source) ? last : null;
+}
+
 /** The PDF behind the drawing, and its name. Null when the person decides against it. */
 async function original(source: PdfSource | undefined): Promise<{ bytes: Uint8Array; name: string } | null> {
   const found = source && (await onDisk(source));

@@ -18,6 +18,7 @@ import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { dimensionFloorPlan } from "../state/planDimsCommand";
 import { openHoles } from "../state/panelHoles";
+import { openPdfPanels } from "../state/panelsFromPdf";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, MAX_ARRAY, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
@@ -394,6 +395,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Panel Flat Patterns", run: drawFlatPatterns },
           { label: "Wall Sections", run: () => drawPanelView("sections") },
           { label: "Fastening Layout", run: () => drawPanelView("fixings") },
+          { label: "Panels from PDF…", run: openPdfPanels },
           { label: "Panel Holes…", run: openHoles },
           { label: "Table…", run: openTable },
           {

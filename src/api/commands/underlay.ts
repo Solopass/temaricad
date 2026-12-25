@@ -114,6 +114,7 @@ register({
       page: { type: "integer", minimum: 1, description: "Which page is behind the drawing. Only for drawings made before this was remembered." },
       changed: { type: "boolean", description: "true: use the PDF although it is not the same file as the one behind the drawing any more. Its page must still have the same size." },
       monochrome: { type: "boolean", description: "Draw everything black." },
+      read: { type: "boolean", description: "true: also draw the panels and holes that panels.read took from this page. Default: they are left out, because the page shows them already." },
     },
     additionalProperties: false,
   },
@@ -132,7 +133,7 @@ register({
     if (!isPdf(bytes)) throw new CommandError("bad_args", "That is not a PDF.", { argument: "pdf" });
     if (source && a.changed !== true && !isSamePdf(bytes, source)) throw new CommandError("bad_args", `That is not the same file as the "${source.name}" that was put behind the drawing: another PDF, or another version. Give changed: true to use it anyway, and check afterwards that everything lies in the right place.`, { argument: "pdf" });
     try {
-      const r = drawingOntoPdf(s.doc, s.index.ctx ?? {}, bytes, { page: a.page as number | undefined, monochrome: a.monochrome === true });
+      const r = drawingOntoPdf(s.doc, s.index.ctx ?? {}, bytes, { page: a.page as number | undefined, monochrome: a.monochrome === true, read: a.read === true });
       let out = "";
       for (let i = 0; i < r.pdf.length; i += 8190) out += btoa(String.fromCharCode(...r.pdf.subarray(i, i + 8190)));
       return { format: "pdf", page: r.page, drawn: r.drawn, outside: r.outside, ...(r.notes.length ? { notes: r.notes } : {}), bytes: r.pdf.length, base64: out };

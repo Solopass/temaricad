@@ -10,6 +10,7 @@ import "./tags";
 import "./rooms";
 import "./planDims";
 import "./holes";
+import "./readPanels";
 import "./wallstyles";
 import "./solids";
 import "./walls3d";
