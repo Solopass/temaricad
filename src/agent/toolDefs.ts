@@ -764,6 +764,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "dimension_plan",
+    description:
+      "Dimension the outside of a whole floor plan in one call, the way architects do: strings on every side to the doors and windows, to the inner walls and corners, and the whole length and width. Use this for floor plans instead of add_dimensions; it finds the walls and does all placing itself, so {} is enough. " +
+      `Call it after all walls, doors and windows are in, and again after a change: it replaces its earlier dimensions, which are named "plan dimensions". ids: walls of one building, only when the drawing has several. openings: center (default in feet and inches) or edges (default in metric) of doors and windows. Returns the bbox it takes, so put titles and notes outside that.`,
+    inputSchema: obj({ ids, openings: { type: "string", enum: ["center", "edges"] } }, []),
+  },
+  {
     name: "add_rooms",
     description:
       "Build one or more rectangular rooms from their inside size: the app places the walls around them. Use this instead of add_walls for rooms. " +
@@ -1017,6 +1024,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   export_cutting: "part",
 
   add_rooms: "building",
+  dimension_plan: "building",
   add_walls: "building",
   set_wall_style: "building",
   tag_rooms: "building",

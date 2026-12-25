@@ -23,6 +23,7 @@ export const WRITING_RULES = [
   "- add_walls, for other walls: a, b along the middle of the wall, name, thickness. insert_symbols: door-single, door-double, window or north, with a position and, for doors and windows, the wall it sits in. Keep doors clear of wall corners, and never make a bathroom the only way to another room.",
   "- tag_rooms: name and a point inside a space closed by walls or lines, for rooms not made with add_rooms. One name per space. For any other label use text.",
   "- add_dimensions: horizontal, vertical or aligned with p1, p2 and offset; radius or diameter of a circle or arc.",
+  "- dimension_plan, for floor plans in place of add_dimensions: one step without any numbers, after all walls, doors and windows. It places every outside dimension itself.",
   "- boolean: union, subtract or intersect, with the closed shapes in order. It replaces them with one new shape in the color and fill of the first.",
   "- copy_entities: which shapes, dx, dy, angleDeg, about, count, or mirrorX (the x of the mirror line) or mirrorY. move_rotate_scale: which shapes, dx, dy, angleDeg, scale, about, mirrorX, mirrorY.",
   "- arrange: items (names, in order), direction row or column, then gap, or inside (the name of a shape to spread them in evenly) with margin; alignX left, center or right; alignY bottom, middle or top.",
@@ -75,7 +76,7 @@ export function writingRulesFor(task: string, _drawing = ""): string {
   const also = alsoNeeds(task);
   return WRITING_RULES.split("\n")
     .filter((line) => {
-      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms")) return wantBuilding || also.building;
+      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms") || line.startsWith("- dimension_plan")) return wantBuilding || also.building;
       if (line.startsWith("- draw_panels")) return wantPanels || also.panels;
       if (line.startsWith("- draw_solids") || line.startsWith("- draw_wall_view")) return wantSolids || also.solids;
       if (line.startsWith("- set_sheet")) return wantSheet || also.sheet || also.files;

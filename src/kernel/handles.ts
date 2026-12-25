@@ -72,6 +72,8 @@ export function handlesOf(e: Entity): Handle[] {
  * Points a dimension can follow: the handles, plus the four face corners of a wall or double line
  * (`corner:a1`, `corner:a2` at the first end, `corner:b1`, `corner:b2` at the second; 1 is the left
  * face of a→b, 2 the right). Corners are the nominal ones, ahead of any mitring at junctions.
+ * The openings of a wall have them on both faces as well: `open:<id>:at1` in the middle, `open:<id>:a1` and `open:<id>:b1`
+ * at the edges.
  */
 export function attachPointsOf(e: Entity): Handle[] {
   const hs = handlesOf(e);
@@ -86,6 +88,11 @@ export function attachPointsOf(e: Entity): Handle[] {
     { name: "corner:a2", p: add(e.a, scale(n, o2)) },
     { name: "corner:b1", p: add(e.b, scale(n, o1)) },
     { name: "corner:b2", p: add(e.b, scale(n, o2)) },
+    ...(e.kind === "wall" ? e.openings ?? [] : []).flatMap((o) =>
+      ([["at", o.at], ["a", o.at - o.width / 2], ["b", o.at + o.width / 2]] as const).flatMap(([part, u]) =>
+        [o1, o2].map((off, i) => ({ name: `open:${o.id}:${part}${i + 1}`, p: add(add(e.a, scale(n, off)), scale(sub(e.b, e.a), u / len)) })),
+      ),
+    ),
   ];
 }
 

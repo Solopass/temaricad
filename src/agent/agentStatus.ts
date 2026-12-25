@@ -60,6 +60,7 @@ const PHRASES: Record<string, (a: A) => string> = {
   split: () => "splitting an object",
   boolean: (a) => `combining ${many(a.ids, "shape")}`,
   add_dimensions: (a) => `adding ${many(a.dimensions, "dimension")}`,
+  dimension_plan: () => "dimensioning the floor plan",
   add_rooms: (a) => `building ${many(a.rooms, "room")}`,
   add_walls: (a) => `drawing ${many(a.walls, "wall")}`,
   set_wall_style: (a) => `setting the layers of ${many(idsIn(a.walls), "wall")}`,

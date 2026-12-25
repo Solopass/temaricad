@@ -185,6 +185,7 @@ export const GOOD: Record<string, Good> = {
   "draw.circle": ["empty", { center: [0, 0], r: 50, layer: "layer-1", tags: ["c"] }],
   "draw.details": ["panels", (i) => ({ layout: i.panels, at: [0, -6000], scale: 4 })],
   "draw.dim": ["shapes", { type: "vertical", from: [1000, 0], to: [1000, 400], offset: 100 }],
+  "draw.planDims": ["walls", { openings: "center" }],
   "draw.dim3d": ["solids", (i) => ({ view: i.solids, measure: "width" })],
   "draw.ellipse": ["empty", { center: [0, 0], rx: 50, ry: 20, rotationDeg: 30 }],
   "draw.fixings": ["panels", (i) => ({ layout: i.panels, spacing: 600, at: [8000, 0] })],

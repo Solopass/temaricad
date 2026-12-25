@@ -164,6 +164,7 @@ CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fi
   - Double-click a dimension (or press `Alt+Shift+T`) to enter or clear a custom **text override** while keeping associativity.
   - Press `Alt+Shift+F` to **flip** the dimension line/arrows to the opposite side.
 - **Drafting Standards**: Switch between `ANSI Y14.5`, `ISO`, `DIN`, `JIS`, and `BS 308` in the `Layout` menu (**Standard: …**).
+- **Dimension Floor Plan**: `Arrange ▸ Dimension Floor Plan` dimensions the outside of a plan made of walls in one step, the way architects do. Next to the building is a string to the doors and windows, then one to the inner walls and the corners where the outside steps back, and on the left and below the whole length and width. In feet and inches doors and windows are measured to their middle, in metric drawings to both edges (`draw.planDims --openings center|edges` chooses). Sizes go to the faces of the walls as they are drawn. The dimensions follow a window you drag; after bigger changes choose it again, and it replaces its own dimensions and leaves yours. Select walls first to dimension only their building. Doors inside, windows around a courtyard and slanted walls are left for you.
 - **Dimension Settings**: `Layout ▸ Dimension Settings` changes decimals (or the nearest fraction), whether the unit is shown, text height, and arrow size and style for every dimension in the drawing. **Use Standard** goes back to the drafting standard's look. Dimensions imported from another program's DXF keep the look they had there, until you choose **Use These Settings** in the same window.
 
 ### Text & Leader Callouts (`Q`)
@@ -377,7 +378,7 @@ While an agent works, the badge in the top-right corner says what it is doing an
 3. **Insert a Door**: Open `Window ▸ Symbols` (`Alt+4`), click **Door (single swing)**, and click on a wall. The wall automatically breaks open and draws the door swing.
 4. **Adjust the Door**: Press `V`, click the wall, and drag the **centre** grip to slide the door or press `Alt+Shift+S` to flip the swing.
 5. **Hatch the Floor**: Select a pattern in `Attributes` (e.g. **Diagonal** or **Wood Grain**), press `Z` (**Boundary Hatch**), and click inside the room.
-6. **Dimension & Plot**: Press `M` (**Dimension**) to dimension the walls, then press `Ctrl+P` to preview and export a vector PDF.
+6. **Dimension & Plot**: Choose `Arrange ▸ Dimension Floor Plan` to dimension the outside (`M` adds single dimensions), then press `Ctrl+P` to preview and export a vector PDF.
 
 ### Tutorial 2: Precision Mechanical Bracket
 1. **Switch to Metric**: Choose `Layout ▸ Millimeters`.

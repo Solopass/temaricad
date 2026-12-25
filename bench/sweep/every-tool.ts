@@ -68,6 +68,7 @@ const GOOD: Record<string, Good> = {
   split: { on: plate, args: () => ({ id: id("edge"), at: { x: 100, y: 130 } }) },
   boolean: { on: "empty drawing", first: [["add_shapes", square]], args: () => ({ op: "union", ids: [id("a"), id("b")] }) },
   add_dimensions: { on: plate, args: { dimensions: [{ type: "horizontal", p1: { x: 0, y: 0 }, p2: { x: 200, y: 0 }, offset: -20 }] } },
+  dimension_plan: { on: "empty drawing", first: [["add_rooms", { rooms: [{ name: "Office", x: 0, y: 0, width: 4000, height: 3000 }], thickness: 115 }]], args: { openings: "edges" } },
   add_rooms: { on: "empty drawing", args: { rooms: [{ name: "Office", x: 0, y: 0, width: 4000, height: 3000 }], thickness: 115 } },
   add_walls: { on: "empty drawing", args: { walls: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, thickness: 115, name: "w1" }] } },
   set_wall_style: { on: "empty drawing", first: [["add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, name: "w1" }] }]], args: () => ({ walls: [{ ids: [id("w1")], style: "insulated" }] }) },
