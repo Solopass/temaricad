@@ -78,7 +78,7 @@ const point = (along: Along, v: number, w: number): Vec2 => (along === "x" ? { x
 const isOurs = (e: { kind: string; tags?: string[] }) => e.kind === "dimension" && !!e.tags?.includes(HOLE_DIMS);
 
 /** Does a line run through a box? */
-function through(a: Vec2, b: Vec2, r: BBox): boolean {
+export function through(a: Vec2, b: Vec2, r: BBox): boolean {
   let [from, to] = [0, 1];
   for (const [p, d, min, max] of [[a.x, b.x - a.x, r.minX, r.maxX], [a.y, b.y - a.y, r.minY, r.maxY]]) {
     if (Math.abs(d) < 1e-9) {
@@ -108,7 +108,7 @@ function numberOf(mm: number, imperial: boolean): DimNumber {
 }
 
 /** What stands on the drawing and on the page behind it, for numbers and lines to keep clear of. */
-function thingsOn(doc: CadDocument, ctx: PrimContext | undefined, f: FoundHoles, gone: Set<Id>, near: BBox, k: number, style: DimStyle): RBush<Thing> {
+export function thingsOn(doc: CadDocument, ctx: PrimContext | undefined, f: FoundHoles, gone: Set<Id>, near: BBox, k: number, style: DimStyle): RBush<Thing> {
   const list: Thing[] = [];
   const add = (t: Thing) => void (meet(t, near) && list.push(t));
   const line = (a: Vec2, b: Vec2) => add({ is: "line", a, b, ...boxOf([a, b]) });

@@ -324,7 +324,7 @@ export const GOOD: Record<string, Good> = {
   "text.replace": ["sheet", { find: "steel", replace: "iron" }],
   "to-layer": ["shapes", { ids: ["R1"], layer: "Extra" }],
   trim: ["shapes", { id: "L1", at: [800, 0], cutters: ["L2"] }],
-  "underlay.export": ["page", { pdf: PAGE_PDF, page: 1 }],
+  "underlay.export": ["page", { pdf: PAGE_PDF, page: 1, keepLabels: true }],
   "underlay.info": ["picture", {}],
   "underlay.remove": ["picture", {}],
   "underlay.set": ["picture", { at: [5, 5], width: 500, fade: 0.3 }],
