@@ -158,6 +158,7 @@ Tools are *what* is drawn, Methods are *how* the clicks build it, Modifiers are 
 - SVG at true scale; vector PDF with pen-color-to-weight mapping, multi-page tiling and whole drawing sets.
 - Panel lists as Excel workbooks, and cutting files: one DXF for each panel, in a zip.
 - Floor plan dimensions: `kernel/planDims.ts` finds what to measure on each side of a building, `state/planDims.ts` places it; the menu, `draw.planDims` and the agent's `dimension_plan` all use these.
+- Panel holes: `kernel/holePattern.ts` reads a pattern and fits it to a panel of another size, `state/panelHoles.ts` finds panels, numbers and holes in a drawing, copies and checks; the window, `holes.copy`, `holes.check` and the agent's tools all use these. Fastening layouts (`kernel/fixings.ts`) are something else: they propose holes for a layout the program made, and have none to follow.
 - CNC parts: `kernel/cutPaths.ts` joins, cleans and checks the outlines, `io/cutShapes.ts` writes them; the window, `cut.check`, `export.cut` and the agent's tools all use these. `kernel/roundBack.ts` puts the arcs back after a boolean operation, which works on short lines.
 - The menus are inside the window (File, Edit, View, Arrange, Layout, Window, Guide), not in the system's menu bar.
 
