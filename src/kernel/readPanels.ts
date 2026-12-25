@@ -161,6 +161,13 @@ function corners(pts: Vec2[]): Vec2[] {
   return ringArea(out) < 0 ? out.reverse() : out;
 }
 
+/** 26 11/16", and 28.333" where no sixteenth fits. */
+export function lengthText(mm: number, units: SheetUnits): string {
+  if (units === "mm") return `${+mm.toFixed(1)} mm`;
+  const sixteenths = (mm / 25.4) * 16;
+  return Math.abs(Math.round(sixteenths) - sixteenths) < 0.03 ? sizeText(mm, "inches") : `${+(mm / 25.4).toFixed(3)}"`;
+}
+
 /** Why there is nothing to read, or null. */
 export function unreadable(page: SheetPage): string | null {
   const lines = page.shapes.length + page.dots.length;
@@ -177,7 +184,7 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
   const units = unitsOf(texts);
   const doubts: ReadDoubt[] = [];
   const notes: string[] = [];
-  const say = (mm: number) => (units === "in" ? sizeText(mm, "in") : `${+mm.toFixed(1)} mm`);
+  const say = (mm: number) => lengthText(mm, units);
 
   // ---- The scale ----
   const named = [...new Set(o.named ?? [])];
@@ -392,6 +399,12 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
     p.dots.push({ d, kind });
   }
   holeSizes(kinds, dots.filter((d) => !ps.some((p) => p.dots.some((x) => x.d === d))), texts, units, o.holes, colorOf);
+  // Dots of one color and one hole, drawn in two sizes, are one kind.
+  const alike = kinds.map((k, i) => kinds.findIndex((q, j) => j === i || (k.size !== null && q.color === k.color && q.size === k.size && q.from !== "drawn")));
+  const kept = [...new Set(alike)];
+  kinds.forEach((k, i) => alike[i] !== i && (kinds[alike[i]].count += k.count));
+  for (const p of ps) for (const d of p.dots) d.kind = kept.indexOf(alike[d.kind]);
+  kinds.splice(0, kinds.length, ...kept.map((i) => kinds[i]));
   const dotsOf = (k: HoleKind) => (k.color === "open" ? "open circles" : `${k.color} dots`);
   for (const k of kinds) {
     if (k.size === null) doubts.push({ type: "hole-size", panels: [], text: `How wide the holes are that the ${dotsOf(k)} stand for (${k.count}) is not on the sheet in a way that could be read. The dots are ${say(k.drawn)} wide at this scale, which is no hole for a rivet or screw. Give the size.` });
@@ -413,7 +426,9 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
       const cross = up ? [box.minX, box.maxX] : [box.minY, box.maxY];
       const reach = up ? [wall.minX, wall.maxX] : [wall.minY, wall.maxY];
       const away = (d: SheetDim) => Math.max(0, cross[0] - d.at, d.at - cross[1]);
-      const mine = o.drawn ? [] : read.dims.filter((d) => d.up === up && d.a > lo - TOUCH && d.b < hi + TOUCH && d.at > reach[0] - 260 && d.at < reach[1] + 260).sort((a, b) => away(a) - away(b));
+      // Of several for one stretch the one counts that fits best and stands nearest. Lines are rounded to an eighth of a point.
+      const cost = (d: SheetDim) => Math.abs(d.value - (d.b - d.a) * K) / (0.125 * K) + away(d) / 250;
+      const mine = o.drawn ? [] : read.dims.filter((d) => d.up === up && d.a > lo - TOUCH && d.b < hi + TOUCH && d.at > reach[0] - 260 && d.at < reach[1] + 260).sort((a, b) => cost(a) - cost(b));
       // The places that matter: the edges, the corners of notches, and the rows of holes.
       const places = [lo, ...[...pts.map((v) => v[k]), ...p.dots.map(({ d }) => d.c[k])].filter((v) => v > lo + SAME && v < hi - SAME).sort((a, b) => a - b).filter((v, j, all) => !j || v - all[j - 1] > SAME), hi];
       const n = places.length;
@@ -428,30 +443,39 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
         else if (d.inside && !mine.some((q) => q !== d && Math.abs(q.a - d.a) < TOUCH && Math.abs(q.b - d.b) < TOUCH && Math.abs(q.value - (q.b - q.a) * K) <= slack(q.value, scale!)))
           doubts.push({ type: "size-differs", panels: [name], panel: i, at: mm(up ? { x: d.at, y: (d.a + d.b) / 2 } : { x: (d.a + d.b) / 2, y: d.at }), text: `${a === 0 && b === n - 1 ? (up ? "Its height" : "Its width") : up ? "A distance up it" : "A distance across it"} is written as ${d.text}, but drawn as ${say(drawn[b] - drawn[a])}. The drawn one was used.` });
       }
-      // The whole size first, then outwards from both edges.
-      const pos: (number | null)[] = places.map(() => null);
-      const whole = steps.find((s) => s.i === 0 && s.j === n - 1);
-      pos[0] = 0;
-      const spread = () => {
-        for (let again = true; again; ) {
-          again = false;
-          for (const s of steps) {
-            if (pos[s.i] !== null && pos[s.j] === null) pos[s.j] = pos[s.i]! + s.v;
-            else if (pos[s.i] === null && pos[s.j] !== null) pos[s.i] = pos[s.j]! - s.v;
-            else continue;
-            again = true;
-          }
-        }
+      // Dimensions tie places together. Where they form a ring they have to agree; the nearer ones count more.
+      const tied = places.map((_, j) => ({ to: j, off: 0 }));
+      const root = (j: number): { to: number; off: number } => {
+        if (tied[j].to === j) return tied[j];
+        const up = root(tied[j].to);
+        return (tied[j] = { to: up.to, off: tied[j].off + up.off });
       };
-      if (whole) pos[n - 1] = whole.v;
-      spread();
-      const sure = pos[n - 1] !== null;
-      if (!sure) {
-        pos[n - 1] = drawn[n - 1];
-        spread();
+      let [wrong, reachUsed] = [0, 60];
+      const whole = steps.find((s) => s.i === 0 && s.j === n - 1);
+      for (const s of whole ? [whole, ...steps.filter((x) => x !== whole)] : steps) {
+        const [a, b] = [root(s.i), root(s.j)];
+        // Seen from its root each place has an offset: place = root + off.
+        if (a.to !== b.to) {
+          tied[b.to] = { to: a.to, off: a.off + s.v - b.off };
+          reachUsed = Math.max(reachUsed, away(s.d));
+        } else if (away(s.d) <= reachUsed) wrong = Math.max(wrong, Math.abs(b.off - a.off - s.v));
       }
-      const wrong = steps.filter((s) => Math.abs(pos[s.j]! - pos[s.i]! - s.v) > SUM);
-      if (wrong.length) doubts.push({ type: "sums", panels: [name], panel: i, at: mm(middle(box)), text: `The dimensions ${up ? "up" : "across"} it don't add up: ${[...new Set(steps.map((s) => s.d.text))].slice(0, 8).join(", ")}. They are off by ${say(Math.max(...wrong.map((s) => Math.abs(pos[s.j]! - pos[s.i]! - s.v))))}. Holes near there can be wrong by that much.` });
+      if (wrong > SUM) doubts.push({ type: "sums", panels: [name], panel: i, at: mm(middle(box)), text: `The dimensions ${up ? "up" : "across"} it don't add up: they differ by ${say(wrong)} (${[...new Set(steps.filter((s) => away(s.d) <= reachUsed).map((s) => s.d.text))].slice(0, 8).join(", ")}). Holes there can be wrong by that much.` });
+      const first = root(0);
+      const sure = root(n - 1).to === first.to;
+      const total = sure ? root(n - 1).off - first.off : drawn[n - 1];
+      const pos: (number | null)[] = places.map((_, j) => (root(j).to === first.to ? root(j).off - first.off : !sure && root(j).to === root(n - 1).to ? total + root(j).off - root(n - 1).off : null));
+      // Holes whose distances to each other are written but not those to the edges: in the middle, when they are drawn there.
+      const groups = new Map<number, number[]>();
+      pos.forEach((v, j) => v === null && groups.set(root(j).to, [...(groups.get(root(j).to) ?? []), j]));
+      for (const g of groups.values()) {
+        if (g.length < 2) continue;
+        const [a, b] = [g[0], g[g.length - 1]];
+        const [before, after] = [drawn[a], drawn[n - 1] - drawn[b]];
+        if (Math.abs(before - after) > 0.3 * K) continue;
+        const start = (total - (root(b).off - root(a).off)) / 2;
+        for (const j of g) pos[j] = start + root(j).off - root(a).off;
+      }
       const known = pos.map((v) => v !== null);
       for (let j = 1; j < n - 1; j++) {
         if (known[j]) continue;
@@ -596,7 +620,7 @@ function holeSizes(kinds: HoleKind[], apart: SheetDot[], texts: SheetText[], uni
     const found = (legend.get(k.color) ?? []).sort((a, b) => b.score - a.score || b.r - a.r);
     if (found.length && found[0].score > -1) {
       const [best] = found;
-      const others = [...new Set(found.filter((f) => Math.abs(f.v - best.v) > 0.2).map((f) => `${units === "in" ? sizeText(f.v, "in") : `${f.v} mm`} ("${f.words}")`))];
+      const others = [...new Set(found.filter((f) => Math.abs(f.v - best.v) > 0.2).map((f) => `${lengthText(f.v, units)} ("${f.words}")`))];
       Object.assign(k, { size: best.v, from: "legend", words: best.words }, others.length ? { others: ` Beside other ${k.color} dots stands ${others.join(" and ")}.` } : {});
       if (/\bfix/i.test(best.words)) k.fixed = true;
     } else if (notes.length && new Set(notes.map((n) => Math.round(n.v * 10))).size === 1 && kinds.length === 1) Object.assign(k, { size: notes[0].v, from: "note", words: notes[0].words });
