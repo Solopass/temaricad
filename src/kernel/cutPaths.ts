@@ -9,7 +9,7 @@ import { intersectPrims } from "./intersections";
 import { type CurvePrim, type EllPrim, type Prim, type PrimContext, bulgeArc, closestOnPrim, isFullEllipse, primBBox, primContains, primDeriv, primPoint, primsOf, unionBox } from "./prims";
 import { interiorPoint, pointInRing } from "./regionOps";
 import { circleOf } from "./roundBack";
-import type { BBox, CadDocument, Entity, Id, Layer } from "./types";
+import type { BBox, CadDocument, Entity, Id, Layer, LayerCut } from "./types";
 import { type Vec2, TAU, add, cross, dist, dot, normAngle, normalize, scale, sub } from "./vec";
 
 /** Ends closer than this always meet, mm. Files are written to a millionth, machines work to a tenth. */
@@ -25,7 +25,9 @@ const THIN = 1.5;
 /** Corners that turn less than this, radians, are part of a curve drawn in short lines. */
 const SHARP = Math.PI / 9;
 /** Layers that by their name are not cut through. */
-const SHALLOW = /pocket|groove|dado|rabbet|rebate|engrav|score/i;
+const SHALLOW_NAME = /pocket|groove|dado|rabbet|rebate|engrav|score/i;
+/** Does a layer say that it isn't cut through? */
+const endsInside = (c: LayerCut | undefined) => c?.kind === "pocket" || c?.kind === "engrave" || (c?.kind === "drill" && !!c.depth);
 /** An outline of short lines that all lie this near a circle, mm, was a circle once. */
 const FACET_TOL = 0.26;
 
@@ -46,6 +48,13 @@ export interface CutPath {
   ids: Id[];
   /** 0: the outside of a part, 1: a hole in it, 2: a part inside that hole. Open lines have none. */
   depth?: number;
+  /** Not cut through: a pocket, an engraving or a hole that ends in the material. It is no part and no hole. */
+  shallow?: true;
+}
+/** What the layers say about themselves. */
+export interface CutWork extends LayerCut {
+  layerId: Id;
+  shapes: number;
 }
 
 export type CutProblemType = "open" | "doubled" | "crossing" | "dashed" | "text" | "drawing" | "facets" | "gap" | "empty";
@@ -78,6 +87,8 @@ export interface CutResult {
   parts: number;
   holes: number;
   open: number;
+  /** Layers that say what is done with them, bottom to top. */
+  works: CutWork[];
 }
 export interface CutChoice {
   /** Only these shapes. */
@@ -393,15 +404,17 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
 
   // A closed shape on another layer that lies over the edge of a part: a groove, if it isn't cut through.
   const depths = new Map<Id, { ids: Set<Id>; at: Vec2; over?: Id }>();
-  const shallow = new Set<number>();
+  const shallow = new Set<number>(paths.flatMap((p, i) => (p.shallow ? [i] : [])));
+  const kindOf = (p: CutPath) => layers.get(p.layerId)?.cut?.kind;
+  const sounds = (p: CutPath) => !kindOf(p) && SHALLOW_NAME.test(nameOf(p.layerId));
   for (const x of laid) {
     for (const y of tree.search({ minX: x.minX - JOIN, minY: x.minY - JOIN, maxX: x.maxX + JOIN, maxY: x.maxY + JOIN })) {
       const [p, q] = [paths[x.chain], paths[y.chain]];
-      if (y.chain <= x.chain || p.layerId === q.layerId || !p.closed || !q.closed) continue;
+      if (y.chain <= x.chain || p.layerId === q.layerId || !p.closed || !q.closed || p.shallow || q.shallow) continue;
       const over = shared(x.prim, y.prim);
       const at = over?.at ?? intersectPrims(x.prim, y.prim).find((h) => primContains(x.prim, h.u1) && primContains(y.prim, h.u2) && ![x.piece.a, x.piece.b, y.piece.a, y.piece.b].some((e) => dist(e, h.point) <= JOIN * 2))?.point;
       if (!at) continue;
-      const [sp, sq] = [SHALLOW.test(nameOf(p.layerId)), SHALLOW.test(nameOf(q.layerId))];
+      const [sp, sq] = [sounds(p), sounds(q)];
       const upper = sp !== sq ? (sp ? x.chain : y.chain) : areaOf(p) < areaOf(q) ? x.chain : y.chain;
       const layerId = paths[upper].layerId;
       shallow.add(upper);
@@ -411,7 +424,7 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
     }
   }
   paths.forEach((p, i) => {
-    if (!p.closed || !SHALLOW.test(nameOf(p.layerId))) return;
+    if (!p.closed || !sounds(p)) return;
     shallow.add(i);
     const d = depths.get(p.layerId) ?? { ids: new Set<Id>(), at: p.points[0] };
     p.ids.forEach((id) => d.ids.add(id));
@@ -422,15 +435,24 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
       type: "depth",
       ids: [...d.ids],
       at: d.at,
-      message: `${d.over ? `What is on layer "${nameOf(layerId)}" lies over the edge of a part on layer "${nameOf(d.over)}" near ${place(d.at)}.` : `Layer "${nameOf(layerId)}" sounds like work that doesn't go all the way through.`} That is right for a groove, but cut all the way through it would open or split the part. The file can't say how deep, and the area counts it as cut through: tell the shop the depth of this layer.`,
+      message: `${d.over ? `What is on layer "${nameOf(layerId)}" lies over the edge of a part on layer "${nameOf(d.over)}" near ${place(d.at)}.` : `Layer "${nameOf(layerId)}" sounds like work that doesn't go all the way through.`} ${layers.get(layerId)?.cut?.kind ? "Both are cut all the way through, so it opens or splits the part." : "It counts as cut all the way through, which would open or split the part. For a groove, set the layer to pocket or engrave and give its depth."}`,
     });
+
+  for (const l of layers.values()) {
+    const on = paths.filter((p) => p.layerId === l.id);
+    if (!on.length) continue;
+    const ids = on.flatMap((p) => p.ids);
+    if ((l.cut?.kind === "pocket" || l.cut?.kind === "engrave") && !l.cut.depth) out.push({ type: "depth", ids, at: on[0].points[0], message: `Layer "${l.name}" is set to ${l.cut.kind}, but not how deep. Give its depth.` });
+    const odd = l.cut?.kind === "drill" ? on.filter((p) => !p.circle) : [];
+    if (odd.length) out.push({ type: "drill", ids: odd.flatMap((p) => p.ids), at: odd[0].points[0], message: `Layer "${l.name}" is set to drill, but ${count(odd.length, "shape on it is", "shapes on it are")} not a round hole.` });
+  }
 
   /** 1 when the waste lies to the left of an outline as its points run, -1 to the right. */
   const waste = paths.map((p) => {
-    if (!p.closed) return 0;
+    if (!p.closed || (p.shallow && kindOf(p) !== "pocket")) return 0;
     const flat = flatPath(p);
     const turn = flat.reduce((s, a, i) => s + cross(a, flat[(i + 1) % flat.length]), 0) > 0 ? 1 : -1;
-    return p.depth! % 2 ? turn : -turn;
+    return p.shallow || p.depth! % 2 ? turn : -turn;
   });
   const near = new Map<string, { type: "slot" | "space" | "thin"; d: number; at: Vec2; a: number; b: number }>();
   const look = (x: Laid, from: Vec2, dir: Vec2, side: "waste" | "material", reach: number) => {
@@ -441,7 +463,7 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
     for (const y of tree.search(b)) {
       const last = paths[y.chain].points.length - 1;
       const step = Math.abs(x.i - y.i);
-      if (!paths[y.chain].closed || shallow.has(y.chain) || (y.chain === x.chain && (step <= 1 || step === last))) continue;
+      if (!paths[y.chain].closed || (paths[x.chain].shallow ? y.chain !== x.chain : shallow.has(y.chain)) || (y.chain === x.chain && (step <= 1 || step === last))) continue;
       for (const h of intersectPrims(ray, y.prim)) {
         if (!primContains(ray, h.u1) || !primContains(y.prim, h.u2)) continue;
         const d = dist(from, h.point);
@@ -457,7 +479,8 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
   };
   for (const x of laid) {
     const w = waste[x.chain];
-    if (!w || shallow.has(x.chain)) continue;
+    const pocket = !!paths[x.chain].shallow;
+    if (!w || (shallow.has(x.chain) && !pocket)) continue;
     const arc = x.prim.t === "arc" ? x.prim : null;
     const length = arc ? arc.r * arc.sweep : dist(x.piece.a, x.piece.b);
     const reach = Math.max(width, THIN);
@@ -471,24 +494,27 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
       const along = arc ? scale({ x: arc.c.y - at.y, y: at.x - arc.c.x }, Math.sign(x.piece.bulge) / arc.r) : normalize(sub(x.piece.b, x.piece.a));
       const left = { x: -along.y, y: along.x };
       look(x, at, scale(left, w), "waste", width);
-      look(x, at, scale(left, -w), "material", THIN);
+      if (!pocket) look(x, at, scale(left, -w), "material", THIN);
     }
   }
   const found = [...near.values()].sort((p, q) => p.d - q.d);
   for (const f of found) {
-    if (f.type === "slot" && cutter) out.push({ type: "slot", ids: paths[f.a].ids, at: f.at, message: `A slot or notch is only ${say(f.d)} wide near ${place(f.at)}: a cutter of ${say(cutter)} doesn't fit in.` });
+    if (f.type === "slot" && cutter) out.push({ type: "slot", ids: paths[f.a].ids, at: f.at, message: `A slot, notch or pocket is only ${say(f.d)} wide near ${place(f.at)}: a cutter of ${say(cutter)} doesn't fit in.` });
     if (f.type === "space") out.push({ type: "space", ids: both(f.a, f.b), at: f.at, message: `Two parts are only ${say(f.d)} apart near ${place(f.at)}: ${cutter ? `a cutter of ${say(cutter)}` : `a usual router cutter (${say(width)})`} would cut into one of them. Move them further apart.` });
     if (f.type === "thin") out.push({ type: "thin", ids: both(f.a, f.b), at: f.at, message: `Only ${say(f.d)} of material is left near ${place(f.at)}, which breaks out easily.` });
   }
   if (!cutter) return out;
 
-  const small = paths.filter((p, i) => p.circle && p.depth! % 2 && !shallow.has(i) && p.circle.r * 2 < cutter - JOIN);
+  const small = paths.filter((p, i) => p.circle && kindOf(p) !== "drill" && (kindOf(p) === "pocket" || (p.depth! % 2 && !shallow.has(i))) && p.circle.r * 2 < cutter - JOIN);
   if (small.length) out.push({ type: "drill", ids: small.flatMap((p) => p.ids), at: small[0].circle!.c, message: `${count(small.length, "round hole is", "round holes are")} narrower than the cutter of ${say(cutter)}: ${small.length === 1 ? "it has" : "they have"} to be drilled.` });
   const corners: { at: Vec2; ids: Id[] }[] = [];
+  // Where a groove runs out over the edge of its part, its corners lie in the open.
+  const parts = paths.filter((p) => p.closed && !p.shallow && p.depth === 0).map(flatPath);
+  const inPart = (q: Vec2) => !parts.length || (parts.some((ring) => pointInRing(q, ring)) && !tree.search({ minX: q.x - JOIN, minY: q.y - JOIN, maxX: q.x + JOIN, maxY: q.y + JOIN }).some((o) => !paths[o.chain].shallow && closestOnPrim(o.prim, q).distance <= JOIN));
   const pieces = new Map(laid.map((x) => [`${x.chain} ${x.i}`, x]));
   for (const x of laid) {
     const w = waste[x.chain];
-    if (!w || shallow.has(x.chain) || paths[x.chain].circle) continue;
+    if (!w || (shallow.has(x.chain) && !paths[x.chain].shallow) || paths[x.chain].circle) continue;
     const y = pieces.get(`${x.chain} ${(x.i + 1) % paths[x.chain].points.length}`);
     if (!y) continue;
     // An arc turns by twice the angle between its chord and its ends.
@@ -497,7 +523,7 @@ function cutterNotes(paths: CutPath[], laid: Laid[], tree: RBush<Laid>, layers: 
     const real = Math.atan2(Math.sin(turn), Math.cos(turn));
     const tight = x.prim.t === "arc" && x.piece.bulge * w > 0 && x.prim.r < cutter / 2 - JOIN;
     if (tight) corners.push({ at: primPoint(x.prim, (x.prim as { start: number; sweep: number }).start + (x.prim as { sweep: number }).sweep / 2), ids: [x.piece.id] });
-    if (real * w > SHARP) corners.push({ at: x.piece.b, ids: [x.piece.id, y.piece.id] });
+    if (real * w > SHARP && (!paths[x.chain].shallow || inPart(x.piece.b))) corners.push({ at: x.piece.b, ids: [x.piece.id, y.piece.id] });
   }
   if (corners.length) out.push({ type: "corner", ids: [...new Set(corners.flatMap((c) => c.ids))], at: corners[0].at, message: `${count(corners.length, "inside corner is", "inside corners are")} sharper than a round cutter can cut, the first at ${place(corners[0].at)}. A cutter of ${say(cutter)} leaves them round, with a radius of ${say(cutter / 2)}. That matters only where another part has to fit in.` });
   return out;
@@ -510,6 +536,9 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
   const tol = Math.max(JOIN, Math.min(choice.gap ?? 0, MAX_GAP));
   const problems: CutProblem[] = [];
   const pictures = pictureGroups(doc);
+  const cutOf = (id: Id) => layers.get(id)?.cut;
+  /** Engraving follows lines: they may be open, meet and cross. */
+  const free = (id: Id) => cutOf(id)?.kind === "engrave";
 
   const goes = (e: Entity, l: Layer | undefined) => {
     if (e.bufferOf || e.kind === "guide" || !l) return false;
@@ -566,7 +595,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
     const old = seen.get(`${layerId} ${key(p)}`);
     if (old && old.id !== p.id) return false;
     const any = seen.get(key(p));
-    if (any && any.layer !== layerId) across.set(`${any.id} ${p.id}`, { a: any.id, b: p.id, at: p.a });
+    if (any && any.layer !== layerId && !endsInside(cutOf(any.layer)) && !endsInside(cutOf(layerId))) across.set(`${any.id} ${p.id}`, { a: any.id, b: p.id, at: p.a });
     return !old;
   };
   const note = (p: Piece, layerId: Id) => {
@@ -591,7 +620,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
       return fresh;
     });
     const joined = chainsOf(pieces, tol);
-    forks.push(...joined.forks);
+    if (!free(layer.id)) forks.push(...joined.forks);
     if (tol > JOIN) {
       const now = places(pieces, tol);
       const before = places(pieces, JOIN);
@@ -610,17 +639,17 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
     const points = pieces.map((p) => ({ ...p.a, ...(p.bulge ? { bulge: p.bulge } : {}) }));
     const circle = closed ? circleOf(pieces.map((p) => p.a), pieces.map((p) => p.bulge)) : null;
     if (!closed) points.push({ ...pieces[pieces.length - 1].b });
-    return { layerId, closed, points, ids: [...new Set(pieces.map((p) => p.id))], ...(circle ? { circle } : {}) };
+    return { layerId, closed, points, ids: [...new Set(pieces.map((p) => p.id))], ...(circle ? { circle } : {}), ...(endsInside(cutOf(layerId)) ? { shallow: true as const } : {}) };
   });
 
   // Ends that meet nothing. Where three lines meet, it can't be told which of them is the outline.
   const forkIds = new Set(forks.flatMap((f) => f.ids));
   for (const f of forks) problems.push({ type: "open", ids: f.ids, at: f.at, message: `${f.ids.length > 2 ? count(f.ids.length, "shape") : "Several lines"} meet in one point at ${place(f.at)}, so it can't be told which lines are the outline. Every outline needs its own lines, and each end may meet only one other end.` });
-  const ends = paths.flatMap((p, i) => (p.closed ? [] : [p.points[0], p.points[p.points.length - 1]].map((at) => ({ i, at }))));
+  const ends = paths.flatMap((p, i) => (p.closed || free(p.layerId) ? [] : [p.points[0], p.points[p.points.length - 1]].map((at) => ({ i, at }))));
   const looseAt = new RBush<BBox & { i: number; at: Vec2 }>().load(ends.map(({ i, at }) => ({ minX: at.x, minY: at.y, maxX: at.x, maxY: at.y, i, at })));
   const size = (p: CutPath) => p.points.reduce((s, q) => Math.max(s, Math.abs(q.x - p.points[0].x), Math.abs(q.y - p.points[0].y)), 0);
   paths.forEach((p, i) => {
-    if (p.closed || p.ids.some((id) => forkIds.has(id))) return;
+    if (p.closed || free(p.layerId) || p.ids.some((id) => forkIds.has(id))) return;
     const [a, b] = [p.points[0], p.points[p.points.length - 1]];
     const reach = Math.max(1, size(p) / 10);
     const next = [a, b]
@@ -652,7 +681,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
   const told = new Set<string>();
   for (const x of laid) {
     for (const y of tree.search({ minX: x.minX - JOIN, minY: x.minY - JOIN, maxX: x.maxX + JOIN, maxY: x.maxY + JOIN })) {
-      if (y.chain < x.chain || (y.chain === x.chain && y.i <= x.i) || chains[x.chain].layerId !== chains[y.chain].layerId) continue;
+      if (y.chain < x.chain || (y.chain === x.chain && y.i <= x.i) || chains[x.chain].layerId !== chains[y.chain].layerId || free(chains[x.chain].layerId)) continue;
       const ids = [...new Set([x.piece.id, y.piece.id])];
       const pair = `${x.chain} ${y.chain}`;
       const over = shared(x.prim, y.prim);
@@ -683,7 +712,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
   if (!paths.length) problems.unshift({ type: "empty", ids: [], message: "There is nothing to cut in what you chose." });
 
   // Which outline lies in which: an odd one is a hole.
-  const closed = paths.filter((p) => p.closed).map((p) => {
+  const closed = paths.filter((p) => p.closed && !p.shallow).map((p) => {
     const flat = flatPath(p);
     const xs = flat.map((q) => q.x);
     const ys = flat.map((q) => q.y);
@@ -707,7 +736,9 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
     ];
   });
   const notes = [...cutterNotes(paths, laid, tree, layers, choice.cutter, say), ...slants];
-  const boxes = laid.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }));
+  // A groove may be drawn past the edges of its part; the part has the size and the corner.
+  const through = paths.some((p) => p.closed && !p.shallow) ? laid.filter((x) => !paths[x.chain].shallow) : laid;
+  const boxes = through.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }));
   return {
     paths,
     problems,
@@ -717,6 +748,10 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
     box: boxes.length ? boxes.reduce(unionBox) : null,
     parts: closed.filter((c) => c.p.depth! % 2 === 0).length,
     holes: closed.filter((c) => c.p.depth! % 2 === 1).length,
-    open: paths.length - closed.length,
+    open: paths.filter((p) => !p.closed && !free(p.layerId)).length,
+    works: doc.layers.flatMap((l) => {
+      const shapes = paths.filter((p) => p.layerId === l.id).length;
+      return l.cut && shapes ? [{ layerId: l.id, ...l.cut, shapes }] : [];
+    }),
   };
 }

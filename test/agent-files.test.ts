@@ -50,6 +50,19 @@ describe("file tools, app side", () => {
     expect(open.note).toContain("Not ready to cut");
   });
 
+  test("a groove on a layer with work and depth is no hole, and names its layer in the file", async () => {
+    await run("set_layer", { name: "Part" });
+    await run("add_shapes", { shapes: [{ kind: "rect", from: { x: 0, y: 0 }, to: { x: 300, y: 600 } }] });
+    expect(await run("set_layer", { name: "Groove", work: "pocket", depth: "3/8 in" })).toMatchObject({ created: true });
+    await run("add_shapes", { shapes: [{ kind: "rect", from: { x: 0, y: 290 }, to: { x: 300, y: 310 } }] });
+    const r = await run("export_cutting", { path: "side.dxf", units: "in" });
+    expect(r).toMatchObject({ ready: true, parts: 1, holes: 0, layerNames: ["Groove_pocket_0.375in"] });
+    // An existing layer takes the work too; inches sent as a bare number and a depth without work are refused.
+    expect(await run("set_layer", { name: "Groove", work: "pocket", depth: 6 })).toMatchObject({ created: false, depth: 6 });
+    await expect(run("set_layer", { name: "Groove", work: "pocket", depth: 0.375 })).rejects.toThrow("3/8 in");
+    await expect(run("set_layer", { name: "Groove", depth: 5 })).rejects.toThrow("Give work");
+  });
+
   test("save returns the .tcad bytes and marks the drawing saved; open loads them back", async () => {
     await drawPlate();
     expect(store().isDirty()).toBe(true);

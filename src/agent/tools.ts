@@ -1,7 +1,7 @@
 // Runs Agent Bridge tools against the open drawing. No DOM: the host passes in
 // the things that need the UI (asking the user, zooming the view, rendering).
 // Every change is one commit labelled "Agent: <tool>", so it is one undo step.
-import type { CadDocument, Entity, Layer } from "../kernel/types";
+import { LAYER_WORK, type CadDocument, type Entity, type Layer, type LayerCut } from "../kernel/types";
 import { transformEntity } from "../kernel/edit";
 import { entityBBox } from "../kernel/prims";
 import { addPatch, removePatch, replacePatch } from "../state/ops";
@@ -50,6 +50,18 @@ export { AgentToolError, type AgentHost } from "./common";
 // ---------------------------------------------------------------- tools
 
 const told = (warnings: string[]) => (warnings.length ? { warnings } : {});
+
+/** What a CNC machine does with a layer, from the arguments of set_layer. */
+function layerWork(a: Args): LayerCut | undefined {
+  const { work, depth } = a as { work?: LayerCut["kind"]; depth?: number };
+  if (work === undefined) return depth === undefined ? undefined : fail("Give work with depth: pocket, engrave or drill.");
+  if (!LAYER_WORK.includes(work)) fail(`'work' must be one of ${LAYER_WORK.join(", ")}`);
+  if (depth === undefined || depth === 0) return { kind: work };
+  if (typeof depth !== "number" || !(depth > 0 && depth <= 1000)) fail("'depth' must be a depth in mm, or text with its unit");
+  if (depth < 0.5) fail(`A depth of ${depth} mm is hardly a scratch. For inches write text, such as "3/8 in".`);
+  if (work === "through") fail("What is cut through needs no depth. For a groove or a recess use work pocket.");
+  return { kind: work, depth };
+}
 
 /** Panel layouts and 3D walls are what a model looks for as "panel", "window" or "table". */
 function setsHint(doc: CadDocument): string {
@@ -196,18 +208,20 @@ const handlers: Record<string, Handler> = {
   },
 
   set_layer(a) {
-    onlyKeys(a, ["name"], "set_layer");
+    onlyKeys(a, ["name", "work", "depth"], "set_layer");
+    const cut = layerWork(a);
     const { doc } = store();
     guardEditable(doc);
     if (typeof a.name !== "string" || !a.name.trim() || a.name.length > 80) fail("'name' must be a layer name (1-80 characters)");
     const name = (a.name as string).trim();
     const existing = findLayer(doc, name);
     if (existing) {
+      if (cut && JSON.stringify(cut) !== JSON.stringify(existing.cut)) store().commit({ label: `${AGENT_LABEL}layer work`, ops: [{ op: "layer", before: existing, after: { ...existing, cut }, index: doc.layers.indexOf(existing) }] });
       if (existing.id !== doc.activeLayerId) store().commit({ label: `${AGENT_LABEL}set layer`, ops: [{ op: "activeLayer", before: doc.activeLayerId, after: existing.id }] });
-      return { layer: existing.name, created: false, scale: `1:${+existing.scale.toFixed(4)}` };
+      return { layer: existing.name, created: false, ...(cut ?? existing.cut ? { work: (cut ?? existing.cut)!.kind, depth: (cut ?? existing.cut)!.depth } : {}), scale: `1:${+existing.scale.toFixed(4)}` };
     }
     const active = findLayer(doc, doc.activeLayerId);
-    const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48 };
+    const layer: Layer = { id: newId("layer"), name, visible: true, locked: false, scale: active?.scale ?? 48, ...(cut ? { cut } : {}) };
     store().commit({
       label: `${AGENT_LABEL}new layer`,
       ops: [

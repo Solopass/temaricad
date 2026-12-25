@@ -1,6 +1,7 @@
 // Agent Bridge tool definitions: names, descriptions and JSON schemas.
 // Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
+import { LAYER_WORK } from "../kernel/types";
 import { FADE, MATERIAL_IDS } from "../kernel/materials";
 import { DETAIL_KINDS, DETAIL_SYSTEMS, FRAMINGS, JOINT_FILLS } from "../kernel/panelDetails";
 import { ACROSS, CORNER_KINDS, SYSTEM_IDS, UP } from "../kernel/panels";
@@ -288,8 +289,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "set_layer",
-    description: "Make a layer active, creating it if no layer has that name. New shapes go on the active layer. A new layer gets the drawing's scale.",
-    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 } }, ["name"]),
+    description: "Make a layer active, creating it if no layer has that name. New shapes go on the active layer. A new layer gets the drawing's scale. work and depth are only for parts cut on a CNC machine, for what is not cut through: grooves and recesses are pocket, lines or outlines to follow are engrave.",
+    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, work: { type: "string", enum: [...LAYER_WORK], description: "Leave out for a layer that is cut through." }, depth: { ...len, minimum: 0, description: "How deep, from the top. Leave out for holes drilled through." } }, ["name"]),
   },
   {
     name: "undo",
@@ -946,7 +947,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export_cutting",
     description:
-      "Export a clean DXF for a CNC machine to the agent folder: only the shapes to cut, full size, as closed outlines and true circles on their own layers, without texts, dimensions or tables. Use this and not export when something will be cut. Returns the same check as check_cutting; ready: false means a shop would send the file back. For a panel layout use export_panel_cuts.",
+      "Export a clean DXF for a CNC machine to the agent folder: only the shapes to cut, full size, as closed outlines and true circles on their own layers, without texts, dimensions or tables; work and depth of set_layer go into the layer names. Use this and not export when something will be cut. Returns the same check as check_cutting; ready: false means a shop would send the file back. For a panel layout use export_panel_cuts.",
     inputSchema: obj({ path: relPath(".dxf"), ...cutChoice }, ["path"]),
     file: "write",
   },

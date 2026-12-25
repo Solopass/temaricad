@@ -1,6 +1,6 @@
 // Layers and document settings.
 import { STRIP_TEXTS, TITLE_FORMS, TITLE_TEXTS, readTitleBlock } from "../../kernel/titleBlock";
-import type { Layer } from "../../kernel/types";
+import { LAYER_WORK, type Layer, type LayerCut } from "../../kernel/types";
 import { DIM_SETTING_KEYS, DIM_SETTING_RULES, STANDARDS, dimStyleOf } from "../../kernel/dimensions";
 import { formatLength } from "../../kernel/units";
 import { type DimChanges, dimStyleOp, dropLooksOps, importedLooks } from "../../state/dimSettings";
@@ -8,10 +8,10 @@ import { BUILTIN_SYMBOLS } from "../../kernel/builtinSymbols";
 import { titleBlockOf } from "../../state/titleBlock";
 import { changeTitleBlock } from "../../state/titleBlockChange";
 import { layerDeleteOps } from "../../state/layerDelete";
-import { CommandError, layerByRef, register } from "../registry";
+import { CommandError, layerByRef, lengthArg, register } from "../registry";
 import { newId } from "../session";
 
-const layerOut = (l: Layer) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, frozen: !!l.frozen, scale: l.scale, color: l.color, dash: l.dash });
+const layerOut = (l: Layer) => ({ id: l.id, name: l.name, visible: l.visible, locked: l.locked, frozen: !!l.frozen, scale: l.scale, color: l.color, dash: l.dash, ...(l.cut ? { work: l.cut.kind, ...(l.cut.depth ? { depth: l.cut.depth } : {}) } : {}) });
 
 register({
   name: "layer.list",
@@ -29,7 +29,21 @@ const LAYER_PROPS = {
   scale: { type: "number", exclusiveMinimum: 0, description: "Model mm per paper mm (48 = 1/4\" = 1'-0\")." },
   color: { type: "string" },
   dash: { type: "string" },
+  work: { enum: [...LAYER_WORK, "none"], description: "What a CNC machine does with this layer: through (cut out), pocket (clear the inside to a depth), engrave (follow the line) or drill. none: not said, which counts as cut through." },
+  depth: { description: "How deep, from the top of the material, for pocket, engrave and drill: a number in mm or a text with a unit. 0 takes it off; a drill layer without one goes through." },
 };
+/** The deepest that makes sense, mm. */
+const MAX_DEPTH = 1000;
+
+/** The CNC work after a change of `work`, `depth` or both. */
+function workOf(a: Record<string, unknown>, units: Parameters<typeof lengthArg>[1], old?: LayerCut): LayerCut | undefined {
+  const kind = (a.work ?? old?.kind) as LayerCut["kind"] | "none" | undefined;
+  const depth = a.depth === undefined ? old?.depth : Math.round(lengthArg(a.depth, units, "depth") * 1e6) / 1e6;
+  if (depth !== undefined && !(depth >= 0 && depth <= MAX_DEPTH)) throw new CommandError("bad_args", `"depth" must be from 0 to ${MAX_DEPTH} mm.`, { argument: "depth" });
+  if (a.depth !== undefined && depth && (!kind || kind === "none" || kind === "through")) throw new CommandError("bad_args", "A depth goes with work pocket, engrave or drill. What is cut through needs none.", { argument: "depth" });
+  if (!kind || kind === "none") return undefined;
+  return { kind, ...(depth && kind !== "through" ? { depth } : {}) };
+}
 
 /** Type-check the optional layer properties shared by layer.add and layer.set. */
 function checkLayerProps(a: Record<string, unknown>) {
@@ -60,7 +74,8 @@ register({
     if (doc.layers.some((l) => l.id === id)) throw new CommandError("bad_args", `A layer with id "${id}" already exists.`, { id });
     const active = doc.layers.find((l) => l.id === doc.activeLayerId);
     const scale = a.scale === undefined ? (active?.scale ?? 48) : (a.scale as number);
-    const layer: Layer = { id, name, visible: a.visible !== false, locked: a.locked === true, scale, ...(a.frozen ? { frozen: true } : {}), ...(typeof a.color === "string" && a.color ? { color: a.color } : {}), ...(typeof a.dash === "string" && a.dash ? { dash: a.dash } : {}) };
+    const cut = workOf(a, doc.units);
+    const layer: Layer = { id, name, visible: a.visible !== false, locked: a.locked === true, scale, ...(a.frozen ? { frozen: true } : {}), ...(typeof a.color === "string" && a.color ? { color: a.color } : {}), ...(typeof a.dash === "string" && a.dash ? { dash: a.dash } : {}), ...(cut ? { cut } : {}) };
     s.commit({
       label: "New Layer",
       ops: [
@@ -79,13 +94,18 @@ register({
   args: { type: "object", properties: { layer: { type: "string", description: "Layer id or name." }, ...LAYER_PROPS }, required: ["layer"], additionalProperties: false },
   run(s, a) {
     const before = layerByRef(s, a.layer);
-    const { layer: _ref, ...changes } = a;
-    if (!Object.keys(changes).length) throw new CommandError("bad_args", "Give at least one property to change.");
+    const { layer: _ref, work, depth, ...changes } = a;
+    if (!Object.keys(changes).length && work === undefined && depth === undefined) throw new CommandError("bad_args", "Give at least one property to change.");
     checkLayerProps(changes);
     if (typeof changes.name === "string") changes.name = changes.name.trim();
     if (typeof changes.name === "string" && s.doc.layers.some((l) => l.id !== before.id && l.name === changes.name)) throw new CommandError("bad_args", `A layer named "${changes.name}" already exists.`, { name: changes.name });
     const after = { ...before, ...changes } as Layer;
     for (const k of ["color", "dash"] as const) if (changes[k] === "") delete after[k];
+    if (work !== undefined || depth !== undefined) {
+      const cut = workOf(a, s.doc.units, before.cut);
+      if (cut) after.cut = cut;
+      else delete after.cut;
+    }
     // Not frozen is stored as no flag (as layer.add and the Layers palette do), so frozen:false on a thawed layer changes nothing.
     if (changes.frozen === false) delete after.frozen;
     if (JSON.stringify(before) !== JSON.stringify(after)) s.commit({ label: "Change Layer", ops: [{ op: "layer", before, after, index: s.doc.layers.findIndex((l) => l.id === before.id) }] });

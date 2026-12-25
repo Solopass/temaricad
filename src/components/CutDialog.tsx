@@ -5,8 +5,9 @@ import { viewportRef } from "../canvas/controller";
 import { checkCut } from "../io/cutShapes";
 import { MAX_GAP, USUAL_CUTTER } from "../kernel/cutPaths";
 import { isImperial } from "../kernel/panels";
-import type { Id } from "../kernel/types";
+import type { Id, LayerCut } from "../kernel/types";
 import { exportCutShapes } from "../state/fileCommands";
+import { updateLayer } from "../state/layers";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { LengthField } from "./LengthField";
 import { useEscape } from "./useEscape";
@@ -22,36 +23,55 @@ export function CutDialog({ onClose }: { onClose(): void }) {
   const [set, setSet] = useState<Record<Id, boolean>>({});
   const [unit, setUnit] = useState<"in" | "mm">(() => (isImperial(doc.units) ? "in" : "mm"));
   const [gap, setGap] = useState(0);
+  const [plainNames, setPlainNames] = useState(false);
   const [cutter, setCutter] = useState(() => (isImperial(doc.units) ? 6.35 : USUAL_CUTTER));
   const layers = useMemo(() => {
     const used = new Set(doc.entities.filter((e) => !e.bufferOf && e.kind !== "text" && e.kind !== "dimension" && e.kind !== "guide").map((e) => e.layerId));
-    return doc.layers.filter((l) => used.has(l.id)).map((l) => ({ id: l.id, name: l.name, on: set[l.id] ?? (l.visible && !l.frozen && l.plot !== false) }));
+    return doc.layers.filter((l) => used.has(l.id)).map((l) => ({ id: l.id, name: l.name, cut: l.cut, on: set[l.id] ?? (l.visible && !l.frozen && l.plot !== false) }));
   }, [doc, set]);
   const r = useMemo(() => {
     const choice = only ? { ids: picked } : { layers: new Set(layers.filter((l) => l.on).map((l) => l.id)) };
     return checkCut(doc, useDocumentStore.getState().index.ctx, { ...choice, unit, gap, cutter });
   }, [doc, only, picked, layers, unit, gap, cutter]);
+  const setWork = (id: Id, kind: LayerCut["kind"] | "", depth?: number) => updateLayer(id, { cut: kind ? { kind, ...(depth && kind !== "through" ? { depth } : {}) } : undefined }, "Change Layer Work");
   const todo = r.problems.filter((p) => !p.fixed);
+  const shallow = r.paths.filter((p) => p.shallow).length;
   const done = r.problems.filter((p) => p.fixed);
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
   const show = (ids: Id[], at?: { x: number; y: number }) => viewportRef.current?.showPlace(ids, at);
   return (
     <div className="fixed right-4 top-16 z-[60]">
       <div className="mac-frame p-[3px]" role="dialog" aria-label="Export for CNC Cutting" style={{ outline: "1px solid #000", outlineOffset: -4 }}>
-        <div className="flex max-h-[calc(100vh-96px)] w-[340px] flex-col gap-2 overflow-auto p-4 text-[12px]">
+        <div className="flex max-h-[calc(100vh-96px)] w-[380px] flex-col gap-2 overflow-auto p-4 text-[12px]">
           <b>Export for CNC Cutting</b>
           <p>A DXF with only the shapes to cut, at full size. Texts and dimensions stay out.</p>
           <label className="flex items-center gap-1">
             <input type="radio" name="cut-what" checked={!only} onChange={() => setOnly(false)} />
             Everything on these layers:
           </label>
-          <div className={`ml-5 max-h-[110px] overflow-auto border border-black p-1 ${only ? "opacity-50" : ""}`}>
+          <div className={`ml-5 max-h-[110px] overflow-auto border border-black p-1 `}>
             {!layers.length && "There are no shapes in this drawing."}
             {layers.map((l) => (
-              <label key={l.id} className="flex items-center gap-1">
-                <input type="checkbox" checked={l.on} disabled={only} onChange={() => setSet((s) => ({ ...s, [l.id]: !l.on }))} />
-                <span className="truncate">{l.name}</span>
-              </label>
+              <div key={l.id} className="flex items-center gap-1">
+                <label className="flex min-w-0 flex-1 items-center gap-1">
+                  <input type="checkbox" checked={l.on} disabled={only} onChange={() => setSet((s) => ({ ...s, [l.id]: !l.on }))} />
+                  <span className="truncate" title={l.name}>
+                    {l.name}
+                  </span>
+                </label>
+                <select className="mac-field" aria-label={`Work on ${l.name}`} title="What the machine does with this layer. Not set counts as cut through." value={l.cut?.kind ?? ""} onChange={(e) => setWork(l.id, e.target.value as LayerCut["kind"] | "", l.cut?.depth)}>
+                  <option value="">not set</option>
+                  <option value="through">cut through</option>
+                  <option value="pocket">pocket</option>
+                  <option value="engrave">engrave</option>
+                  <option value="drill">drill</option>
+                </select>
+                {l.cut && l.cut.kind !== "through" && (
+                  <span title={`How deep, from the top of the material.${l.cut.kind === "drill" ? " 0: all the way through." : ""}`}>
+                    <LengthField label="Depth" value={l.cut.depth ?? 0} min={0} max={1000} width={56} onChange={(v) => setWork(l.id, l.cut!.kind, v)} />
+                  </span>
+                )}
+              </div>
             ))}
           </div>
           <div className="flex items-center gap-1">
@@ -78,11 +98,18 @@ export function CutDialog({ onClose }: { onClose(): void }) {
           <div className="whitespace-nowrap" title="Slots, corners and the room between parts are checked for a cutter this wide. 0 for a laser or another beam.">
             <LengthField label="Cutter width" value={cutter} min={0} max={100} width={64} onChange={setCutter} />
           </div>
+          {r.works.some((w) => w.kind !== "through") && (
+            <label className="flex items-center gap-1" title="Many shops and CNC programs read the depth from the layer name, such as Shelf_pocket_0.375in. Untick it to keep your own names.">
+              <input type="checkbox" checked={!plainNames} onChange={(e) => setPlainNames(!e.target.checked)} />
+              Put work and depth in the layer names
+            </label>
+          )}
           <div className="border border-black p-2" role="status">
             <b style={{ color: r.ready ? "#00642d" : "#d6001c" }}>{r.ready ? "Ready to cut" : r.paths.length ? `Not ready yet: ${n(todo.length, "thing")} to look at` : "Nothing to cut"}</b>
             {r.paths.length > 0 && (
               <div>
                 {n(r.parts, "part")}, {n(r.holes, "hole")}
+                {shallow > 0 && `, ${n(shallow, "shape")} not cut through`}
                 {r.open > 0 && `, ${n(r.open, "open line")}`}. Overall {r.width} x {r.height} {r.unit}{r.area > 0 && `, area ${r.size2} ${r.unit === "in" ? "sq in" : "mm²"}`}.
               </div>
             )}
@@ -105,7 +132,7 @@ export function CutDialog({ onClose }: { onClose(): void }) {
           {r.notes.length > 0 && (
             <div>
               <b>Is this meant?</b>
-              <ul className="flex max-h-[120px] flex-col gap-1 overflow-auto">
+              <ul className="flex max-h-[180px] flex-col gap-1 overflow-auto">
                 {r.notes.slice(0, 50).map((p, i) => (
                   <li key={i} className="flex items-start gap-1">
                     <span className="flex-1">{p.message}</span>
@@ -129,7 +156,7 @@ export function CutDialog({ onClose }: { onClose(): void }) {
             <button className="mac-btn" onClick={onClose}>
               Close
             </button>
-            <button className="mac-btn" disabled={!r.paths.length} style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={() => void exportCutShapes(r)}>
+            <button className="mac-btn" disabled={!r.paths.length} style={{ boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={() => void exportCutShapes(r, plainNames)}>
               {r.ready || !r.paths.length ? "Export DXF" : "Export Anyway"}
             </button>
           </div>
