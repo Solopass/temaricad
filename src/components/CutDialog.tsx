@@ -9,6 +9,7 @@ import type { Id, LayerCut } from "../kernel/types";
 import { exportCutShapes } from "../state/fileCommands";
 import { updateLayer } from "../state/layers";
 import { useDocumentStore } from "../state/useDocumentStore";
+import { CutSheetsPart } from "./CutSheetsPart";
 import { LengthField } from "./LengthField";
 import { useEscape } from "./useEscape";
 
@@ -49,7 +50,7 @@ export function CutDialog({ onClose }: { onClose(): void }) {
             <input type="radio" name="cut-what" checked={!only} onChange={() => setOnly(false)} />
             Everything on these layers:
           </label>
-          <div className={`ml-5 max-h-[110px] overflow-auto border border-black p-1 `}>
+          <div className={`shrink-0 ml-5 max-h-[110px] overflow-auto border border-black p-1 `}>
             {!layers.length && "There are no shapes in this drawing."}
             {layers.map((l) => (
               <div key={l.id} className="flex items-center gap-1">
@@ -115,7 +116,7 @@ export function CutDialog({ onClose }: { onClose(): void }) {
             )}
           </div>
           {todo.length > 0 && (
-            <ul className="flex max-h-[200px] flex-col gap-1 overflow-auto">
+            <ul className="shrink-0 flex max-h-[200px] flex-col gap-1 overflow-auto">
               {todo.slice(0, 50).map((p, i) => (
                 <li key={i} className="flex items-start gap-1">
                   <span className="flex-1">{p.message}</span>
@@ -132,7 +133,7 @@ export function CutDialog({ onClose }: { onClose(): void }) {
           {r.notes.length > 0 && (
             <div>
               <b>Is this meant?</b>
-              <ul className="flex max-h-[180px] flex-col gap-1 overflow-auto">
+              <ul className="shrink-0 flex max-h-[180px] flex-col gap-1 overflow-auto">
                 {r.notes.slice(0, 50).map((p, i) => (
                   <li key={i} className="flex items-start gap-1">
                     <span className="flex-1">{p.message}</span>
@@ -152,6 +153,7 @@ export function CutDialog({ onClose }: { onClose(): void }) {
               ))}
             </div>
           )}
+          <CutSheetsPart r={r} cutter={cutter} plainNames={plainNames} show={show} />
           <div className="flex justify-end gap-2">
             <button className="mac-btn" onClick={onClose}>
               Close

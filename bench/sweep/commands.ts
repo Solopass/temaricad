@@ -273,6 +273,7 @@ export const GOOD: Record<string, Good> = {
   "opening.add": ["walls", { wall: "W1", symbol: "builtin:door-single", at: 1000 }],
   "cut.check": ["shapes", { ids: ["R1"], units: "mm", gap: 0.5, cutter: 6 }],
   "export.cut": ["shapes", { layers: ["Extra"], units: "in", gap: 0.5, keepPlace: true, plainNames: true }],
+  "export.cutsheets": ["shapes", { ids: ["R1"], units: "in", width: 2000, height: 3000, space: 10, margin: 10, turn: "any", copies: 2, cutter: 6 }],
   "panels.cut": ["panels", (i) => ({ id: i.panels, side: "back", units: "mm", hole: 8 })],
   "panels.edit": ["panels", (i) => ({ id: i.panels, panelWidth: 1000, joint: 12 })],
   "panels.export": ["panels", (i) => ({ id: i.panels })],
