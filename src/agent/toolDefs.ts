@@ -139,6 +139,7 @@ const SHAPE_SCHEMAS = [
   shape("curve", [["points", { type: "array", items: point, minItems: 3 }]], [NAME, ON_LAYER, ["closed", { type: "boolean" }], ...FILL, ...PEN]),
   shape("rect", [["from", point], ["to", point]], [NAME, ON_LAYER, ["cornerRadius", mm("corner radius")], ...FILL, ...PEN]),
   shape("rect", [["center", point], ["width", mm("width")], ["height", mm("height")]], [NAME, ON_LAYER, ["cornerRadius", mm("corner radius")], ["rotation", deg("rotation")], ...FILL, ...PEN]),
+  shape("slot", [["center", point], ["length", mm("over all, with the round ends")], ["width", mm("width")]], [NAME, ON_LAYER, ["rotation", deg("rotation; 0 lies flat, 90 stands up")], ...FILL, ...PEN]),
   shape("circle", [["center", point], ["r", mm("radius")]], [NAME, ON_LAYER, ...FILL, ...PEN]),
   shape("arc", [["center", point], ["r", mm("radius")], ["startDeg", deg("start angle")], ["endDeg", deg("end angle")]], [NAME, ON_LAYER, ...PEN]),
   shape("ellipse", [["center", point], ["rx", mm("x radius")], ["ry", mm("y radius")]], [NAME, ON_LAYER, ["rotation", deg("rotation")], ...FILL, ...PEN]),
@@ -244,7 +245,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "add_shapes",
     description:
       `Add one or more shapes in a single undo step; returns their new ids. ${UNITS} ` +
-      "Shapes: line {a,b}; polyline {points, closed?}; rect {from, to} (two opposite corners) or {center, width, height, rotation?}, with cornerRadius? (half the height makes a slot with round ends); " +
+      "Shapes: line {a,b}; polyline {points, closed?}; rect {from, to} (two opposite corners) or {center, width, height, rotation?}, with cornerRadius?; slot {center, length, width, rotation?}: a slot with round ends, length is its size over all; " +
       "path {points, closed?}: an outline with straight and curved sides: a point with via is reached by an arc through via, e.g. a half disc: points (0,0), (100,0), (0,0) via (50,50), closed. To close with a curve, end on the first point. " +
       "curve {points, closed?}: one smooth line through a few points, for free forms. " +
       "circle {center, r}; arc {center, r, startDeg, endDeg} (CCW from start to end); ellipse {center, rx, ry, rotation?}; " +
@@ -1018,7 +1019,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "check_cutting",
     description:
-      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. ready does not mean that the shape is right: compare width, height and area (square units, without the holes) with the task, and read notes. An edge that slants, a round end that is only partly round and an empty layer for a groove stop the file: repair them, or say with meant that the task asks for it. Parts too close together have to move apart. Keep sizes the task gives; tell the user about a note that goes against them. Without ids or layers it checks everything visible.",
+      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. ready does not mean that the shape is right: compare width, height, area (square units, without the holes) and sizes (every part, hole, slot and pocket over all) with the task, and read notes. An edge that slants, a round end that is only partly round and an empty layer for a groove stop the file: repair them, or say with meant that the task asks for it. Parts too close together have to move apart. Keep sizes the task gives; tell the user about a note that goes against them. Without ids or layers it checks everything visible.",
     inputSchema: obj(cutChoice, []),
   },
   {
