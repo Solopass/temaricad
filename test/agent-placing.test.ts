@@ -134,9 +134,9 @@ describe("openings placed by words", () => {
 
   test("lights in an underside, and rows of windows each by themselves", async () => {
     const light = { x: "evenly", y: "middle", width: "1 ft", height: "1 ft" };
-    await run("draw_panels", { name: "canopy", face: "soffit", width: "20 ft", height: "6 ft", panelWidth: "4 ft", panelHeight: "3 ft", openings: [{ ...light, name: "A" }, { ...light, name: "B" }] });
+    await run("draw_panels", { name: "canopy", face: "soffit", width: "20 ft", height: "9 ft", panelWidth: "4 ft", panelHeight: "3 ft", openings: [{ ...light, name: "A" }, { ...light, name: "B" }] });
     expect(xs()).toEqual({ A: 6, B: 13 });
-    expect(ys()).toEqual([2.5, 2.5]);
+    expect(ys()).toEqual([4, 4]);
     store().load(newDocument());
     const up = (name: string) => ({ ...win(name), y: "9 ft", height: "4 ft" });
     await run("draw_panels", { ...shop, openings: [win("A"), up("C"), win("B"), up("D"), up("E")] });
