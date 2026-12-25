@@ -605,7 +605,7 @@ export function placePanels(doc: CadDocument, ctx: PrimContext | undefined, p: P
   const rest = doc.entities.filter((e) => !used.has(e.id));
   const draw = (k: number) => newPanels(doc, p, { x: 0, y: 0 }, { ...look, k }, table);
   /** The table at the right, below the wall beside the notes, or below the notes. */
-  const ways = (k: number): Arrangement<ReturnType<typeof draw>>[] => {
+  const lay = (k: number): Arrangement<ReturnType<typeof draw>>[] => {
     const made = draw(k);
     const boxes = boxesOf(doc, p, made.shapes, made.table, k);
     if (!made.table.length) return [{ boxes, made }];
@@ -622,6 +622,9 @@ export function placePanels(doc: CadDocument, ctx: PrimContext | undefined, p: P
       return { made: { ...made, table: there }, boxes: [...boxes.slice(0, -1), { minX: list.minX + by.x, maxX: list.maxX + by.x, minY: list.minY + by.y, maxY: list.maxY + by.y }] };
     });
   };
+  // Every paper size is tried at the same few scales, and a large wall takes a while to draw.
+  const laid = new Map<number, ReturnType<typeof lay>>();
+  const ways = (k: number) => laid.get(k) ?? laid.set(k, lay(k)).get(k)!;
   const layer = doc.layers.find((l) => l.id === look.layerId);
   // The page is as large as the active layer's scale makes it.
   const paged = look.layerId === doc.activeLayerId;
