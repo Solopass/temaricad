@@ -20,6 +20,7 @@ import { openSchedule } from "../state/openingSchedule";
 import { dimensionFloorPlan } from "../state/planDimsCommand";
 import { openCorners } from "../state/cornerRelief";
 import { openHoles } from "../state/panelHoles";
+import { openCompare } from "../state/compareVersions";
 import { openPdfPanels } from "../state/panelsFromPdf";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
@@ -214,6 +215,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         { label: "Export Panel Cutting Files (DXF)", run: () => void exportCuttingFiles() },
         { label: "Export PNG", shortcut: sc("file.png"), run: () => void exportPngFile() },
         { label: "Save onto Copy of PDF", disabled: !ds.doc.underlay?.paper, run: () => void saveOntoPdf() },
+        { label: "Compare Versions…", run: openCompare },
         { label: "Plot (PDF / SVG)…", shortcut: sc("file.plot"), run: () => setPlotOpen(true) },
       ],
     },
