@@ -17,6 +17,17 @@ const E = (id: string, x: number, y: number, rx: number, ry: number): Entity => 
 const T = (id: string, x: number, y: number, text: string, height = 2.5): Entity => ({ id, layerId: "", kind: "text", position: { x, y }, text, height, rotation: 0, align: "center" });
 const def = (id: string, name: string, entities: Entity[]): SymbolDef => ({ id: `builtin:${id}`, name, origin: { x: 0, y: 0 }, entities });
 
+/** A dashed line at `at` from `from` to `to`, in pieces: a symbol in a wall takes the line type of the wall. */
+const dashes = (id: string, from: number, to: number, at: number, n = 5, upright = false): Entity[] => {
+  const step = (to - from) / (n - 0.4);
+  return Array.from({ length: n }, (_, i) => {
+    const [p, q] = [from + i * step, from + (i + 0.6) * step];
+    return upright ? L(`${id}${i}`, at, p, at, q) : L(`${id}${i}`, p, at, q, at);
+  });
+};
+/** How far the fold of a half open bifold door stands out: its leaves are a quarter of the opening wide. */
+const FOLD = Math.sqrt(0.5 ** 2 - 0.22 ** 2) * W;
+
 /** Fixtures, furniture and electrical symbols. Origin at the centre, top (back) toward +y, millimetres. */
 export const FIXTURE_SYMBOLS: SymbolDef[] = [
   def("tub", "Bathtub", [R("o", -762, -380, 762, 380), R("i", -700, -320, 700, 320), E("d", -520, 0, 40, 40)]),
@@ -58,10 +69,47 @@ export const BUILTIN_SYMBOLS: SymbolDef[] = [
     ],
   },
   {
+    // Two panels side by side in their tracks, for a patio or a closet.
+    id: "builtin:door-sliding",
+    name: "Door (sliding)",
+    origin: { x: 0, y: 0 },
+    opening: { width: 2 * W, depth: "fixed" },
+    entities: [R("p1", -W, 0, 50, 38), R("p2", -50, -38, W, 0)],
+  },
+  {
+    // The leaf, and dashed the pocket in the wall that it slides into.
+    id: "builtin:door-pocket",
+    name: "Door (pocket)",
+    origin: { x: 0, y: 0 },
+    opening: { width: W, depth: "fixed" },
+    entities: [R("leaf", -W / 2, -18, W / 2, 18), ...dashes("a", (-3 * W) / 2, -W / 2, 28), ...dashes("b", (-3 * W) / 2, -W / 2, -28), L("end", (-3 * W) / 2, -28, (-3 * W) / 2, 28)],
+  },
+  {
+    // Two pairs of leaves, half folded.
+    id: "builtin:door-bifold",
+    name: "Door (bifold)",
+    origin: { x: 0, y: 0 },
+    opening: { width: 2 * W },
+    entities: [L("a1", -W, 0, -0.78 * W, FOLD), L("a2", -0.78 * W, FOLD, -0.56 * W, 0), L("b1", W, 0, 0.78 * W, FOLD), L("b2", 0.78 * W, FOLD, 0.56 * W, 0)],
+  },
+  {
+    // The door shut, and dashed where it hangs under the ceiling when it is open: 7 ft deep.
+    id: "builtin:door-garage",
+    name: "Door (garage, overhead)",
+    origin: { x: 0, y: 0 },
+    opening: { width: 9 * 304.8, depth: "fixed" },
+    entities: [
+      R("leaf", -4.5 * 304.8, -25, 4.5 * 304.8, 25),
+      ...dashes("t", -4.5 * 304.8, 4.5 * 304.8, 7 * 304.8, 12),
+      ...dashes("l", 150, 7 * 304.8, -4.5 * 304.8, 9, true),
+      ...dashes("r", 150, 7 * 304.8, 4.5 * 304.8, 9, true),
+    ],
+  },
+  {
     id: "builtin:window",
     name: "Window",
     origin: { x: 0, y: 0 },
-    opening: { width: W },
+    opening: { width: W, depth: "fixed" },
     entities: [L("g", -W / 2, 0, W / 2, 0), L("s1", -W / 2, 38, W / 2, 38), L("s2", -W / 2, -38, W / 2, -38)],
   },
   {

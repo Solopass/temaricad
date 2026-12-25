@@ -4,11 +4,11 @@
 import { DOOR_NUMBERS, WINDOW_NUMBERS } from "../kernel/openingTags";
 import { dimGeometry, dimStyleOf, textBox } from "../kernel/dimensions";
 import { isImperial } from "../kernel/panels";
-import { type PrimContext, bandOffsets, entityBBox, flattenPrim, primsOf, textCorners, toPrims, transformPrim } from "../kernel/prims";
+import { type PrimContext, bandOffsets, entityBBox, flattenPrim, primsOf, symbolInOpening, textCorners, toPrims, transformPrim } from "../kernel/prims";
 import { pointInRings } from "../kernel/regionOps";
 import { layoutTable } from "../kernel/table";
 import { textWidth } from "../kernel/textMetrics";
-import { multiply, scaling, translation } from "../kernel/transform";
+import { multiply } from "../kernel/transform";
 import type { BBox, CadDocument, Entity, Id, Layer, TableSpec, WallEntity, WallOpening } from "../kernel/types";
 import { formatLength } from "../kernel/units";
 import { type Vec2, add, dist, dot, normalize, perp, scale, sub } from "../kernel/vec";
@@ -104,6 +104,17 @@ const fail = (message: string): never => {
   throw new Error(message);
 };
 
+/** What the type column says of the program's own doors and windows. */
+const BUILTIN_TYPES: Record<Id, string> = {
+  "builtin:door-single": "SWING",
+  "builtin:door-double": "DOUBLE SWING",
+  "builtin:door-sliding": "SLIDING",
+  "builtin:door-pocket": "POCKET",
+  "builtin:door-bifold": "BIFOLD",
+  "builtin:door-garage": "OVERHEAD",
+  "builtin:window": "",
+};
+
 /** The doors and windows of all walls that show. Openings without a symbol are plain gaps, and not listed. */
 export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: ScheduledOpening[]; plain: number } {
   const walls = planWalls(doc);
@@ -143,7 +154,7 @@ export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: Schedul
     let leaves = 0;
     const frame = kind === "door" ? solveWalls([{ ...wall, openings: [o] }]).get(wall.id)?.frames[0] : undefined;
     if (frame) {
-      const M = multiply(frame.T, multiply(scaling(def.opening?.width ? o.width / def.opening.width : 1), translation(-def.origin.x, -def.origin.y)));
+      const M = multiply(frame.T, symbolInOpening(def, o.width));
       const arcs = def.entities.flatMap((e) => toPrims(e, { symbols }, 1)).map((p) => transformPrim(p, M)).flatMap((p) => (p.t === "arc" && p.r >= LEAF && p.sweep <= Math.PI + 1e-6 ? [p] : []));
       leaves = arcs.length;
       if (leaves === 1) {
@@ -160,7 +171,7 @@ export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: Schedul
       const look = reverse ? scale(leaf.to, -1) : leaf.to;
       hand = `${dot(sub(leaf.hinge, mid), { x: look.y, y: -look.x }) > 0 ? "RH" : "LH"}${reverse ? "R" : ""}`;
     }
-    const builtin = def.id === "builtin:door-single" ? "SWING" : def.id === "builtin:door-double" ? "DOUBLE SWING" : def.id === "builtin:window" ? "" : def.name.toUpperCase();
+    const builtin = BUILTIN_TYPES[def.id] ?? def.name.toUpperCase();
     const sides = outside > 0 ? [right, left] : [left, right];
     const location = !rooms.length ? "" : (kind === "window" && outside ? sides.filter((n) => n !== null) : sides).map((n) => (n === null ? "EXTERIOR" : n || "UNNAMED")).join(" / ");
     return { wall, o, kind, mid, along, across, outside, location, hand, type: o.type ?? builtin, ...(leaf ? { leaf } : {}) };

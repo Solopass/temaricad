@@ -754,6 +754,12 @@ export function holeRings(e: Extract<Entity, { kind: "polyline" }>, tol: number)
   });
 }
 
+/** From a door or window symbol's own coordinates to those of an opening of this width (the frame of `solveWalls`). */
+export function symbolInOpening(def: SymbolDef, width: number): Transform2D {
+  const k = def.opening?.width ? width / def.opening.width : 1;
+  return multiply(scaling(k, def.opening?.depth === "fixed" ? 1 : k), translation(-def.origin.x, -def.origin.y));
+}
+
 /** Offsets (left-normal distances) of the two faces of a double line / wall. */
 export function bandOffsets(width: number, justify: "center" | "left" | "right"): [number, number] {
   if (justify === "left") return [0, width];
@@ -888,8 +894,7 @@ export function toPrims(e: Entity, ctx?: PrimContext, depth = 0): Prim[] {
       for (const { opening, T } of solved.frames) {
         const def = opening.symbolId ? symbolLookup(ctx, opening.symbolId) : undefined;
         if (!def || depth > 16) continue;
-        const k = def.opening?.width ? opening.width / def.opening.width : 1;
-        const M = multiply(T, multiply(scaling(k), translation(-def.origin.x, -def.origin.y)));
+        const M = multiply(T, symbolInOpening(def, opening.width));
         for (const child of def.entities) for (const p of toPrims(child, ctx, depth + 1)) out.push(transformPrim(p, M));
       }
       return out;

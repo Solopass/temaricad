@@ -943,7 +943,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "insert_symbols",
     description:
-      "Place one or more symbols in a single call: door-single, door-double, window, north, section, or a library symbol id. " +
+      "Place one or more symbols in a single call: door-single, door-double, door-sliding (patio, closet), door-pocket, door-bifold, door-garage, window, north, section, or a library symbol id. " +
       `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing: put it on the side of the room it opens into, not of the hall). Without wallId it is only drawn on top. To move a door or window or turn it round, give replace with the old position: the new one takes its place. A door that would hit a wall or another door is hinged on the other side or moved a little (movedTo). scale is a factor: 0.9 makes a 3 ft door 90%. Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
     inputSchema: obj(
       { symbols: { type: "array", minItems: 1, maxItems: 100, items: obj({ symbol: { type: "string" }, position: point, wallId: { type: "string" }, replace: point, rotationDeg: num, scale: positive }, ["symbol", "position"]) } },
