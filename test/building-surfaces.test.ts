@@ -7,7 +7,7 @@ import { entityHatch, hatchScale, patternById, PATTERNS } from "../src/kernel/ha
 import { BUILTIN_SYMBOLS } from "../src/kernel/builtinSymbols";
 import type { Entity } from "../src/kernel/types";
 
-const wall = (fill: string): Entity => ({ id: `w-${fill}`, layerId: "0", kind: "rect", center: { x: 0, y: 1219.2 + 10 }, width: 3000, height: 2438.4, rotation: 0, style: { fill } }) as Entity;
+const wall = (fill: string): Entity => ({ id: `w-${fill}`, layerId: "0", kind: "polyline", closed: true, points: [[0, 10], [3000, 10], [3000, 2448.4], [0, 2448.4]].map(([x, y]) => ({ x, y })), style: { fill } }) as Entity;
 
 test("8 ft of lap siding has 16 courses at any layer scale", () => {
   const p = patternById("lap-siding")!;
