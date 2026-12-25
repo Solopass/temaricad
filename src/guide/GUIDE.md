@@ -266,6 +266,13 @@ Writes a DXF with only the shapes to cut, at full size, for a router, laser, wat
 ### Tracing over a Picture or PDF
 - **Picture or PDF behind the drawing**: **View ▸ Picture or PDF Behind Drawing…** puts a photo, a scan or a page of a PDF behind the drawing to trace over. A PDF page comes in at its true size when **Printed at** shows the scale it was printed at; a single scale written on the page is found for you. The arrows turn the pages, each at the same place and scale, so the floors of one set lie on each other. **Set True Size…**: click two points and type their real distance. While you trace a PDF, the cursor snaps to the ends, crossings, middles and circle centres of its lines, as the **Modifiers** palette is set; **Snap to its lines** turns that off. A scan has no lines to snap to. Do **Set True Size…** for pictures, and to check a PDF, since many are shrunk to fit other paper. To give a 3D view the angle of the picture, select the view first, then **Match 3D View…** and drag at least 5 corners of the blue box onto the same corners in the picture; **Corners of** switches to one piece, such as the panels. The picture is saved with the drawing and never plotted. CLI/MCP: `underlay.set`, `underlay.info`, `underlay.remove`, `solids.match`; `export.png` with `underlay` shows it.
 
+### Saving onto a Copy of the PDF
+- With a PDF page behind the drawing, **File ▸ Save onto Copy of PDF** saves a new PDF: the original with what you drew added to that page, at the right place and scale, as sharp lines. Everything that was in the PDF stays as it was, and the original file is never changed. The copy gets the name of the original with `with changes` after it.
+- What shows and plots is added. Hide the layers that should stay out. Things are drawn at their real size, so a small hole is a small dot on a sheet at 1/4" = 1'-0". What is already in the PDF can't be moved or changed.
+- The drawing keeps only a picture of the page, so the PDF itself is needed. The desktop app looks where it was, then beside the drawing. When it isn't there, or in a browser, you are asked to choose it. When the file was changed since, you are asked first, and a page of another size is refused.
+- Not possible: PDFs that are protected (encrypted), or whose index is damaged; the message says which. A signed PDF works, but PDF programs will say that the copy was changed after signing.
+- CLI/MCP: `underlay.export plan.tcad --out copy.pdf`, with `--pdf` when the original was moved.
+
 ### Turning a Picture into Lines
 To get lines from a photo, JPG or PNG without tracing by hand, turn it into a DXF with openvector, then open that file.
 1. Install the CLI (Node.js 22.19 or later): `npm install openvector`.

@@ -9,6 +9,7 @@ import { Dialog, type DialogField } from "./Dialog";
 import { PlotDialog } from "./PlotDialog";
 import { FIND_PICTURES, findPictures } from "../state/pictureLoad";
 import { drawFlatPatterns, drawPanelView } from "../state/flatCommands";
+import { saveOntoPdf } from "../state/originalPdf";
 import { exportCuttingFiles, exportDxfFile, exportPanelList, exportPngFile, importDxfIntoDrawing, newDrawing, openCutting, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
 import { asksWhere, setAsksWhere } from "../state/askWhere";
 import type { PaletteId, PaletteState } from "../App";
@@ -208,6 +209,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         { label: "Export Panel List (Excel)", run: () => void exportPanelList() },
         { label: "Export Panel Cutting Files (DXF)", run: () => void exportCuttingFiles() },
         { label: "Export PNG", shortcut: sc("file.png"), run: () => void exportPngFile() },
+        { label: "Save onto Copy of PDF", disabled: !ds.doc.underlay?.paper, run: () => void saveOntoPdf() },
         { label: "Plot (PDF / SVG)…", shortcut: sc("file.plot"), run: () => setPlotOpen(true) },
       ],
     },

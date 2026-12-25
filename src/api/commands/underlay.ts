@@ -1,8 +1,11 @@
 // A picture behind the drawing to trace over, and turning a 3D view to match one.
 import { boxCorners, matchView } from "../../kernel/matchView";
 import { viewSpace } from "../../kernel/solidItems";
-import { MAX_FADE, type Underlay, imageSize, printedAt, scaleUnderlay, underlayBox } from "../../kernel/underlay";
+import { MAX_FADE, type Underlay, imageSize, printedAt, readSource, scaleUnderlay, underlayBox } from "../../kernel/underlay";
 import { linesNear, readPacked } from "../../kernel/underlayLines";
+import { isPdf } from "../../io/pdfPage";
+import { PdfProblem } from "../../io/pdfRead";
+import { drawingOntoPdf, isSamePdf, noPdfBehind } from "../../state/ontoPdf";
 import type { Op } from "../../state/ops";
 import { CommandError, editableEntities, lengthArg, pointArg, register } from "../registry";
 import type { SessionLike } from "../session";
@@ -10,7 +13,7 @@ import { ID, reading, redrawView, viewArg } from "./solids";
 
 const POINT = { description: '[x, y], "x,y" or {x, y}.' };
 const r = (v: number) => Math.round(v * 1000) / 1000;
-const about = (u: Underlay) => ({ at: [r(u.at.x), r(u.at.y)], width: r(u.w * u.size), height: r(u.h * u.size), pixels: [u.w, u.h], mmPerPixel: u.size, ...(u.paper ? { printed: r(printedAt(u)!) } : {}), fade: u.fade, hidden: !!u.hidden, ...(u.lines ? { snaps: !!linesNear(u) } : {}) });
+const about = (u: Underlay) => ({ at: [r(u.at.x), r(u.at.y)], width: r(u.w * u.size), height: r(u.h * u.size), pixels: [u.w, u.h], mmPerPixel: u.size, ...(u.paper ? { printed: r(printedAt(u)!) } : {}), ...(u.pdf ? { pdf: { name: u.pdf.name, ...(u.pdf.path ? { path: u.pdf.path } : {}), page: u.pdf.page } } : {}), fade: u.fade, hidden: !!u.hidden, ...(u.lines ? { snaps: !!linesNear(u) } : {}) });
 const put = (s: SessionLike, label: string, next: Underlay | undefined, image?: string) => {
   const { underlay, underlayImage } = s.doc;
   const swap = image !== undefined || !next;
@@ -31,6 +34,7 @@ register({
       printed: { type: "number", exclusiveMinimum: 0, description: "The scale the PDF page was printed at: model mm per mm of paper (48 = 1/4\" = 1'-0\", 100 = 1:100). Default: the scale written on the page if there is just one, else the scale of the active layer." },
       paper: { type: "number", exclusiveMinimum: 0, description: "Mm of paper per pixel. Filled in when image is a PDF file; leave it out otherwise." },
       lines: { type: "object", description: "The lines of the page, for the cursor to snap to in the app. Filled in when image is a PDF file; leave it out otherwise." },
+      pdf: { type: "object", description: "Which PDF file it is, for underlay.export. Filled in when image is a PDF file; leave it out otherwise." },
       snap: { type: "boolean", description: "Whether the cursor snaps to the lines of a PDF page in the app. Default true." },
       at: { ...POINT, description: `Where its lower left corner goes. ${POINT.description}` },
       width: { description: "How wide it is on the drawing (a length)." },
@@ -44,7 +48,7 @@ register({
     if (!Object.keys(a).length) throw new CommandError("bad_args", "Give image, at, width, scale, printed, fade, snap or hidden.");
     if ([a.width, a.scale, a.printed].filter((v) => v !== undefined).length > 1) throw new CommandError("bad_args", "Give only one of width, scale and printed.", { argument: "scale" });
     if (a.page !== undefined) throw new CommandError("bad_args", "page needs image to be a PDF file, given by name on the command line.", { argument: "page" });
-    if ((a.paper !== undefined || a.lines !== undefined) && a.image === undefined) throw new CommandError("bad_args", "paper and lines go with image.", { argument: "paper" });
+    if ((a.paper !== undefined || a.lines !== undefined || a.pdf !== undefined) && a.image === undefined) throw new CommandError("bad_args", "paper, lines and pdf go with image.", { argument: "paper" });
     const units = s.doc.units;
     let u = s.doc.underlay;
     if (a.image !== undefined) {
@@ -56,7 +60,8 @@ register({
       const wide = u ? u.w * u.size : 280 * drawn;
       const paper = a.paper as number | undefined;
       const lines = readPacked(a.lines);
-      u = { at: u?.at ?? { x: 0, y: 0 }, size: paper ? paper * ((u && printedAt(u)) ?? drawn) : wide / size.w, ...size, ...(paper ? { paper } : {}), ...(lines ? { lines } : {}), ...(u?.noSnap ? { noSnap: true } : {}), fade: u?.fade ?? 0.5 };
+      const pdf = paper ? readSource(a.pdf) : null;
+      u = { at: u?.at ?? { x: 0, y: 0 }, size: paper ? paper * ((u && printedAt(u)) ?? drawn) : wide / size.w, ...size, ...(paper ? { paper } : {}), ...(pdf ? { pdf } : {}), ...(lines ? { lines } : {}), ...(u?.noSnap ? { noSnap: true } : {}), fade: u?.fade ?? 0.5 };
     }
     if (!u) throw new CommandError("not_found", "There is no picture behind this drawing. Give image.", { argument: "image" });
     if (a.printed !== undefined) {
@@ -95,6 +100,47 @@ register({
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
   run: (s) => (s.doc.underlay ? { picture: about(s.doc.underlay), box: underlayBox(s.doc.underlay) } : { picture: null }),
+});
+
+register({
+  name: "underlay.export",
+  summary:
+    "A copy of the PDF behind the drawing with the drawing added to its page: at the right place and scale, as sharp lines, everything already in the PDF unchanged. What shows and plots is added; hide the layers that should stay out. Returns base64 in `base64`; with the CLI use --out. The original is never written to.",
+  mutates: false,
+  args: {
+    type: "object",
+    properties: {
+      pdf: { type: "string", description: "The original PDF. With the CLI: a file name, only needed when the PDF is no longer where it was. Otherwise base64." },
+      page: { type: "integer", minimum: 1, description: "Which page is behind the drawing. Only for drawings made before this was remembered." },
+      changed: { type: "boolean", description: "true: use the PDF although it is not the same file as the one behind the drawing any more. Its page must still have the same size." },
+      monochrome: { type: "boolean", description: "Draw everything black." },
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const none = noPdfBehind(s.doc);
+    if (none) throw new CommandError("not_found", none);
+    const source = s.doc.underlay!.pdf;
+    if (a.pdf === undefined) throw new CommandError("bad_args", `Give pdf: the original PDF${source ? ` "${source.name}"` : ""}. The drawing keeps only a picture of it.`, { argument: "pdf" });
+    if (a.page !== undefined && source && a.page !== source.page) throw new CommandError("bad_args", `Page ${source.page} is the one behind the drawing.`, { argument: "page" });
+    let bytes: Uint8Array;
+    try {
+      bytes = Uint8Array.from(atob(String(a.pdf)), (c) => c.charCodeAt(0));
+    } catch {
+      throw new CommandError("bad_args", '"pdf" must be a PDF file as base64.', { argument: "pdf" });
+    }
+    if (!isPdf(bytes)) throw new CommandError("bad_args", "That is not a PDF.", { argument: "pdf" });
+    if (source && a.changed !== true && !isSamePdf(bytes, source)) throw new CommandError("bad_args", `That is not the same file as the "${source.name}" that was put behind the drawing: another PDF, or another version. Give changed: true to use it anyway, and check afterwards that everything lies in the right place.`, { argument: "pdf" });
+    try {
+      const r = drawingOntoPdf(s.doc, s.index.ctx ?? {}, bytes, { page: a.page as number | undefined, monochrome: a.monochrome === true });
+      let out = "";
+      for (let i = 0; i < r.pdf.length; i += 8190) out += btoa(String.fromCharCode(...r.pdf.subarray(i, i + 8190)));
+      return { format: "pdf", page: r.page, drawn: r.drawn, outside: r.outside, ...(r.notes.length ? { notes: r.notes } : {}), bytes: r.pdf.length, base64: out };
+    } catch (e) {
+      if (e instanceof PdfProblem) throw new CommandError("no_result", e.message);
+      throw e;
+    }
+  },
 });
 
 register({

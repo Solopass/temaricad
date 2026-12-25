@@ -3,6 +3,18 @@ import type { BBox } from "./types";
 import { type PackedLines, readPacked } from "./underlayLines";
 import type { Vec2 } from "./vec";
 
+/** Where a PDF page came from. Its file is needed again to save the drawing onto a copy of it. */
+export interface PdfSource {
+  name: string;
+  /** Not known in a browser. */
+  path?: string;
+  /** From 1. */
+  page: number;
+  /** Its length and fingerprint, to tell whether it is still the same file. */
+  bytes: number;
+  print: string;
+}
+
 export interface Underlay {
   /** Lower left corner, model mm. */
   at: Vec2;
@@ -13,6 +25,7 @@ export interface Underlay {
   h: number;
   /** Mm of paper per pixel, when it is a page of a PDF. */
   paper?: number;
+  pdf?: PdfSource;
   /** How much of it is faded away: 0 as it is, 1 gone. */
   fade: number;
   hidden?: true;
@@ -31,13 +44,20 @@ export const isImage = (v: unknown): v is string => typeof v === "string" && v.l
 
 export const underlayBox = (u: Underlay): BBox => ({ minX: u.at.x, minY: u.at.y, maxX: u.at.x + u.w * u.size, maxY: u.at.y + u.h * u.size });
 
+export function readSource(raw: unknown): PdfSource | null {
+  const s = raw as Partial<PdfSource> | null;
+  if (!s || typeof s !== "object" || typeof s.name !== "string" || !s.name || s.name.length > 500 || !Number.isInteger(s.page) || s.page! < 1 || !Number.isInteger(s.bytes) || !pos(s.bytes) || typeof s.print !== "string" || !/^[0-9a-f]{16}$/.test(s.print)) return null;
+  return { name: s.name, ...(typeof s.path === "string" && s.path && s.path.length <= 4000 ? { path: s.path } : {}), page: s.page!, bytes: s.bytes, print: s.print };
+}
+
 /** A saved picture's place, checked again. Null when it is damaged. */
 export function readUnderlay(raw: unknown): Underlay | null {
   const u = raw as Partial<Underlay> | null;
   if (!u || typeof u !== "object" || !Number.isFinite(u.at?.x) || !Number.isFinite(u.at?.y) || !pos(u.size) || !pos(u.w) || !pos(u.h)) return null;
   const lines = readPacked(u.lines);
+  const pdf = pos(u.paper) ? readSource(u.pdf) : null;
   const fade = typeof u.fade === "number" && u.fade >= 0 ? Math.min(MAX_FADE, u.fade) : 0;
-  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(u.hidden ? { hidden: true } : {}), ...(lines ? { lines } : {}), ...(u.noSnap ? { noSnap: true } : {}) };
+  return { at: { x: u.at!.x, y: u.at!.y }, size: u.size, w: u.w, h: u.h, fade, ...(pos(u.paper) ? { paper: u.paper } : {}), ...(pdf ? { pdf } : {}), ...(u.hidden ? { hidden: true } : {}), ...(lines ? { lines } : {}), ...(u.noSnap ? { noSnap: true } : {}) };
 }
 
 /** The scale a PDF page was printed at: model mm per mm of paper. */

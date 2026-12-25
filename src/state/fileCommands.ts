@@ -67,7 +67,7 @@ export const drawingPlace = (): string | null => store().filePath ?? currentPlac
 const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, "");
 
 /** Save an export or another new file without asking where, unless the user wants to be asked. Says where it went. */
-export async function saveNew(opts: { suggestedName: string; filters: { name: string; extensions: string[] }[]; data: string | Uint8Array }, note?: string) {
+export async function saveNew(opts: { suggestedName: string; filters: { name: string; extensions: string[] }[]; data: string | Uint8Array; keep?: Parameters<typeof saveFile>[0]["keep"] }, note?: string) {
   const r = await saveFile({ ...opts, ...(asksWhere() ? {} : { beside: drawingPlace() }) });
   if (!r) return null;
   const where = r.placed && r.path ? `Saved as "${r.name}" in ${folderOf(r.path)}.` : "";

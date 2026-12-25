@@ -5,6 +5,8 @@ import { execute, listCommands, type Envelope } from "../../src/api/commands/ind
 import "../../src/api/commands/png";
 import { storeSession } from "../../src/state/storeSession";
 import { newDocument, useDocumentStore } from "../../src/state/useDocumentStore";
+import { rasterize } from "../../src/api/rasterize";
+import { buildPdf } from "../../src/io/pdfWriter";
 import type { CadDocument } from "../../src/kernel/types";
 import { checkChange, nonFinite, report, skip, snapshot, start, store, type Sure } from "./world";
 
@@ -51,6 +53,8 @@ function must(name: string, args: Args = {}): any {
 type Ids = Record<string, any>;
 
 const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAfbLI3wAAAABJRU5ErkJggg==";
+/** One page of 72 x 72 points with a square on it. */
+const PAGE_PDF = btoa(buildPdf([{ width: 72, height: 72, ops: ["10 10 20 20 re f"] }]));
 export const DXF_LINE = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n100\n21\n50\n0\nENDSEC\n0\nEOF\n";
 
 const builders: Record<string, () => Ids> = {
@@ -128,6 +132,12 @@ const builders: Record<string, () => Ids> = {
   picture: () => {
     builders.shapes();
     must("underlay.set", { image: PIXEL, at: [0, 0], width: 500 });
+    return {};
+  },
+  page: () => {
+    builders.shapes();
+    // 300 dots per inch, as the page itself would come in.
+    must("underlay.set", { image: `data:image/png;base64,${rasterize('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"/>', 300, "#ffffff").base64}`, paper: 25.4 / 300, printed: 100, at: [0, 0] });
     return {};
   },
   history: () => {
@@ -278,6 +288,7 @@ export const GOOD: Record<string, Good> = {
   "text.replace": ["sheet", { find: "steel", replace: "iron" }],
   "to-layer": ["shapes", { ids: ["R1"], layer: "Extra" }],
   trim: ["shapes", { id: "L1", at: [800, 0], cutters: ["L2"] }],
+  "underlay.export": ["page", { pdf: PAGE_PDF, page: 1 }],
   "underlay.info": ["picture", {}],
   "underlay.remove": ["picture", {}],
   "underlay.set": ["picture", { at: [5, 5], width: 500, fade: 0.3 }],
