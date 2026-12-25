@@ -372,7 +372,7 @@ const isPoint = (v: unknown) => (Array.isArray(v) && v.length === 2 && v.every((
 function spoil(command: string, key: string, schema: any, value: unknown): Bad[] {
   const out: Bad[] = [];
   const add = (value: unknown, why: string, refuse = false) => out.push({ value, why, refuse });
-  const names = REFERENCES.includes(key) && !(key === "no" && command === "revisions.add") && !(key === "layer" && /^layer\.add$/.test(command));
+  const names = REFERENCES.includes(key) && !(key === "no" && command === "revisions.add") && !(key === "layer" && /^layer\.add$/.test(command)) && command !== "draw.mark"; // a mark may point to a view that is drawn later
   if (schema?.enum) add("nosuch", "not one of the choices", true);
   else if (isPoint(value) && key !== "widths") {
     add("abc", "not a point", true);

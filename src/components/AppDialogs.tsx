@@ -1,5 +1,5 @@
 // Text prompt, yes/no and message boxes, in the app's own style (see state/dialogs.ts).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { settle, useDialogStore, type DialogRequest } from "../state/dialogs";
 import { DxfImportDialog } from "./DxfImportDialog";
 
@@ -17,6 +17,13 @@ function Box({ req }: { req: Exclude<DialogRequest, { kind: "dxfUnits" }> }) {
   const [text, setText] = useState(req.kind === "prompt" ? req.initial : "");
   const cancel = () => settle(req.id, req.kind === "prompt" ? null : false);
   const ok = () => settle(req.id, req.kind === "prompt" ? text : true);
+
+  // A click on the drawing that opens this box takes the focus back right after, so the field asks for it once more.
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const t = setTimeout(() => document.activeElement !== field.current && field.current?.focus());
+    return () => clearTimeout(t);
+  }, [req.id]);
 
   const careful = req.kind === "confirm" && !!req.careful;
 
@@ -52,6 +59,7 @@ function Box({ req }: { req: Exclude<DialogRequest, { kind: "dxfUnits" }> }) {
           <p className="mb-3 whitespace-pre-wrap">{req.message}</p>
           {req.kind === "prompt" && (
             <input
+              ref={field}
               autoFocus
               className="mac-field w-full"
               value={text}

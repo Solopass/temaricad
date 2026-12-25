@@ -119,7 +119,7 @@ function spoil(key: string, s: any, value: unknown, tool: string): { value: unkn
     add(123, "a number for text", false);
     add("", "empty", false);
     const isNewName = key === "name" && !tool.startsWith("edit_");
-    const names = REFERENCES.includes(key) && !(key === "no" && tool === "add_revision") && !(tool === "edit_revision" && key === "to");
+    const names = REFERENCES.includes(key) && !(key === "no" && tool === "add_revision") && !(tool === "edit_revision" && key === "to") && !(tool === "mark_views"); // a mark may point to a view that is drawn later
     if (names || (key === "name" && !isNewName)) add("nosuch", "a name that does not exist", true);
     add("x".repeat(3000), "3000 letters", false);
   } else if (s.type === "boolean") add("yes", "text for yes or no", false);

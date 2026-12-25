@@ -150,7 +150,7 @@ interface Make {
 function pen(make: Make, group: Id, tag: string) {
   const k = make.layer.scale || 1;
   const base = () => ({ id: make.newId(), layerId: make.layer.id, groups: [group], tags: [tag] });
-  const style = (s: StyleRef): StyleRef => ({ fill: "none", ...(make.color ? { color: make.color } : {}), ...s });
+  const style = (s: StyleRef): StyleRef => ({ ...(make.color ? { color: make.color } : {}), ...s });
   return {
     k,
     line: (points: Vec2[], s: StyleRef, closed = false): Entity => ({ ...base(), kind: "polyline", points, closed, style: style(s) }),
