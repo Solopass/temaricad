@@ -15,7 +15,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | DXF fidelity | Exact export, the original file kept and only changes put in, sheets, tables, pictures and fonts shown, comparison tool | Dec 2026 |
 | 3D views | Boxes, cylinders and outlines in isometric or perspective, walls cut away layer by layer, materials, callouts, real sizes, matching a view to a picture | Dec 2026 |
 | Wall panels | Layouts with numbers and tables, corners, gridlines and floors, sheets to order, Excel list, details, wall sections, fastening layouts, flat patterns, cutting files, a hole pattern copied to drawn panels of other sizes, dimensions from the edges to the holes, a check of panel holes and numbers, gables, stepped and leaning walls, soffits | Dec 2026 |
-| Drawing sets | Full title block, sheet titles and numbers, sheet index, one PDF, revision clouds and triangles, sheets that show only the layers they are told to, true scale in the title block | Dec 2026 |
+| Drawing sets | Full title block, sheet titles and numbers, sheet index, one PDF, revision clouds and triangles, view titles with section, elevation and detail marks that follow the set, gridlines, sheets that show only the layers they are told to, true scale in the title block | Dec 2026 |
 | Text | Tables, callouts, paragraphs that wrap, words on sheets, find and replace | Dec 2026 |
 | CNC parts | A DXF with only the shapes to cut, a check whether it is ready and what a cutter of a given width would get wrong, a depth for grooves, pockets, engravings and drilled holes, round holes that stay round after Subtract, parts laid out on sheets of material, room for the cutter in inside corners (dogbones and T-bones) | Dec 2026 |
 | Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines, saving the drawing onto a copy of the PDF, reading panels and holes from a PDF sheet | Dec 2026 |
@@ -67,11 +67,15 @@ Floor plans:
 - Sliding, pocket, bifold and garage doors get no hand in the door schedule.
 - The door and window schedules don't change by themselves when the plan does: `check` says so, and the window brings them up to date. Doors aren't numbered after room numbers (101A), as in large buildings. No columns for rough openings, frames, hardware, fire rating or glass values; remarks take them. Doors and windows from another program's DXF are plain blocks, so they aren't listed. The hand of double and sliding doors is left empty.
 
+Titles and marks:
+
+- Gridlines aren't tied to the columns or walls they stand on: they don't move along, and two of them drawn in two steps both begin at 1 or A.
+- One mark points to one view. The four-way mark for the walls of a room is four single marks.
+
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts had to be drawn by hand, line by line:
 
 - Outside views, building sections, and roof, foundation and framing plans made from the floor plan.
 - Wall sections and details of framed walls and their foundations (the ready ones are for panel walls), and interior elevations.
-- Titles under the drawings and the marks for sections, elevations, details and gridlines, with sheet numbers that follow the set.
 - Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
 - The title block gives a scale on covers and schedules too, where professional sheets give none.
 

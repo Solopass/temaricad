@@ -6,6 +6,14 @@ export const DOOR_NUMBERS = "door numbers";
 export const WINDOW_NUMBERS = "window numbers";
 export const isOpeningNumber = (e: Entity): boolean => !!e.tags?.some((t) => t === DOOR_NUMBERS || t === WINDOW_NUMBERS);
 
+/** Titles under views, and the marks for sections, elevations, details and gridlines (state/viewMarks). */
+export const VIEW_TITLE = "view title";
+export const MARK_TAGS = { section: "section mark", elevation: "elevation mark", detail: "detail mark", grid: "gridline" } as const;
+const VIEW_MARKS = new Set<string>([VIEW_TITLE, ...Object.values(MARK_TAGS)]);
+export const isViewMark = (e: Entity): boolean => !!e.tags?.some((t) => VIEW_MARKS.has(t));
+/** Notes about the building that are drawn as shapes, and are no part of it. */
+export const isPlanNote = (e: Entity): boolean => isOpeningNumber(e) || isViewMark(e);
+
 /** Longest mark, and longest type or remark, in letters. */
 export const MARK_LENGTH = 8;
 export const WORDS_LENGTH = 200;

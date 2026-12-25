@@ -21,6 +21,7 @@ import type { BuildCtx, MethodDef, Shape, ToolDef } from "./defs";
 import { boxOf as boxOfThese } from "../state/sheetIndex";
 import { showMessage } from "../state/dialogs";
 import { type MarkPlace, cloudOn, isMarked, latestRevision, markRevision, openRevisions, outlineAround } from "../state/revisions";
+import { draw, lookTo, placeMark, placeTitle, sideOf } from "../state/viewMarkCommands";
 import { viewOf } from "../state/solidViews";
 import { partAt, viewDimNear, viewDimShape } from "../state/viewNotes";
 
@@ -1081,5 +1082,50 @@ const REVISION: ToolDef = {
   ],
 };
 
-export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY, LENGTHEN, REVISION];
+/** Rays from a point to the next ones, while the clicks for a mark are not complete. */
+const linesOf = (pts: Vec2[]): { shapes?: Shape[] } => (pts.length > 1 ? { shapes: [{ kind: "polyline", points: pts.slice(0, 2), closed: false }] } : {});
+const gridMethod = (axis: "x" | "y"): MethodDef => ({
+  id: axis === "x" ? "gridUp" : "gridLevel",
+  label: axis === "x" ? "Gridlines, Upright" : "Gridlines, Level",
+  points: "many",
+  min: 1,
+  prompts: [`Click a point on the first ${axis === "x" ? "upright" : "level"} line`, "Click the next line (Enter or double-click to finish)"],
+  preview: () => ({}),
+  edit: (pts, ctx) => {
+    // The second click of a double-click lands on the last line again.
+    const at = [...new Set(pts.map((p) => Math.round(p[axis] * 1e6) / 1e6))];
+    if (activeLayerEditable(ctx)) draw("draw.grid", { [axis]: at });
+    return null;
+  },
+});
+/** Each asks for its words after the last click, and draws then. */
+const VIEWMARK: ToolDef = {
+  id: "viewmark",
+  label: "Titles & Marks",
+  key: "4",
+  methods: [
+    { id: "title", label: "View Title", points: 1, prompts: ["Click where the title goes: its left end, under the view"], edit: ([at], ctx) => (activeLayerEditable(ctx) && void placeTitle(at), null) },
+    {
+      id: "section",
+      label: "Section Mark",
+      points: 3,
+      prompts: ["Click the start of the cut line", "Click its end", "Click the side the section looks to"],
+      preview: linesOf,
+      edit: ([from, to, side], ctx) => (activeLayerEditable(ctx) && void placeMark({ kind: "section", from, to, look: sideOf(from, to, side) }), null),
+    },
+    { id: "elevation", label: "Elevation Mark", points: 2, prompts: ["Click where the mark goes", "Click the way it looks"], preview: linesOf, edit: ([at, to], ctx) => (activeLayerEditable(ctx) && void placeMark({ kind: "elevation", at, look: lookTo(at, to) }), null) },
+    {
+      id: "detail",
+      label: "Detail Mark",
+      points: 3,
+      prompts: ["Click the middle of what is enlarged", "Click how far the circle around it goes", "Click where the mark goes"],
+      preview: ([center, edge]) => (edge && dist(center, edge) > 0 ? { shapes: [{ kind: "circle", center, r: dist(center, edge) }] } : {}),
+      edit: ([center, edge, at], ctx) => (activeLayerEditable(ctx) && void placeMark({ kind: "detail", center, radius: dist(center, edge), at }), null),
+    },
+    gridMethod("x"),
+    gridMethod("y"),
+  ],
+};
+
+export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY, LENGTHEN, REVISION, VIEWMARK];
 

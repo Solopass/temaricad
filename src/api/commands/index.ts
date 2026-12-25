@@ -19,6 +19,7 @@ import "./walls3d";
 import "./viewNotes";
 import "./tables";
 import "./revisions";
+import "./viewMarks";
 import "./panels";
 import "./panelDetails";
 import "./panelFlats";

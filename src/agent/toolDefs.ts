@@ -849,6 +849,28 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "mark_views",
+    description:
+      "Titles under the views of a drawing (floor plan, elevation, section, detail), the marks that send the reader from one view to another, and gridlines, as on professional sheets. The app draws circles, arrows and lines and fills in view numbers, sheet numbers and scales, and keeps them right when a view or sheet gets another number, so never build these from circles and texts. " +
+      "titles: name, and under (ids or names of what the view shows) or at (left end of the title). Titles and all marks of one call are drawn together, so a mark can point to a title of the same call. " +
+      "marks: view is the name or number of the view it points to. section needs from, to (the cut line) and look (the way it looks on the page); elevation needs at and look; detail needs at, with around or center and radius for what is enlarged. " +
+      "grid: x and y, the places of the upright and level gridlines; the app labels them 1, 2, 3 and A, B, C.",
+    inputSchema: obj(
+      {
+        titles: { type: "array", minItems: 1, maxItems: 50, items: obj({ name: { type: "string" }, number: { type: "string", description: "Leave out for the next free one." }, under: ids, at: point, scale: { type: "string", description: "Only for other words than the scale, such as NOT TO SCALE." } }, ["name"]) },
+        marks: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          items: obj({ kind: { type: "string", enum: ["section", "elevation", "detail"] }, view: { type: "string" }, from: point, to: point, look: { type: "string", enum: ["up", "down", "left", "right"] }, whole: { type: "boolean", description: "section: draw all of the cut line, not only its ends." }, at: point, small: { type: "boolean", description: "elevation: a small one, for inside a room." }, around: ids, center: point, radius: size }, ["kind", "view"]),
+        },
+        grid: obj({ x: { type: "array", items: len }, y: { type: "array", items: len }, xLabels: { type: "array", items: { type: "string" } }, yLabels: { type: "array", items: { type: "string" } }, whole: { type: "boolean", description: "false: only beside the plan, not through it." } }, []),
+        layer: { type: "string", description: "Default: the active layer." },
+      },
+      [],
+    ),
+  },
+  {
     name: "add_rooms",
     description:
       "Build one or more rectangular rooms from their inside size: the app places the walls around them. Use this instead of add_walls for rooms. " +
@@ -1155,6 +1177,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   add_revision: "sheet",
   edit_revision: "sheet",
   draw_revision: "sheet",
+  mark_views: "sheet",
   add_sheet_text: "sheet",
   edit_sheet_text: "sheet",
 

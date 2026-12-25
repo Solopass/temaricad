@@ -101,10 +101,10 @@ const TOOL_OF: Record<string, string> = {
   "panels.edit": "edit_panels", "panels.info": "edit_panels", "draw.panels": "draw_panels", "details.edit": "edit_panel_details", "draw.details": "draw_panel_details", "draw.flats": "draw_panel_flats", "draw.sections": "draw_panel_sections", "draw.fixings": "draw_panel_fixings",
   "sections.edit": "edit_panel_sections", "fixings.edit": "edit_panel_fixings", "revisions.list": "list_revisions", "revisions.add": "add_revision", "revisions.edit": "edit_revision", "revisions.remove": "edit_revision", "draw.revision": "draw_revision",
   "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
-  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.schedule": "schedule_openings", "opening.add": "insert_symbols", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
+  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.schedule": "schedule_openings", "views.list": "mark_views", "draw.viewTitle": "mark_views", "draw.mark": "mark_views", "draw.grid": "mark_views", "opening.add": "insert_symbols", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
   "panels.read": "read_panels", "holes.copy": "copy_holes", "holes.check": "check_holes", "draw.holeDims": "dimension_holes", "cut.check": "check_cutting", "corners.relieve": "relieve_corners", "export.cut": "export_cutting", "export.cutsheets": "export_cutting", "panels.cut": "export_panel_cuts",
 };
-export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+(?:\.[a-z0-9]+)+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
+export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+(?:\.[a-zA-Z0-9]+)+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
 
 /** Run `fn`'s commands as one undo step called `label`. If it fails, nothing is done. */
 export function oneStep<T>(label: string, fn: (run: RunCommand) => T): T {
@@ -310,6 +310,29 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       ...(usual ? { tellUser: `Heights are missing. If the task or the user gives none, ask, or call schedule_openings again with the usual ones, ${JSON.stringify(usual)}, and tell the user that you assumed them.` } : {}),
       ...drawingWarnings(true, notes),
     };
+  },
+
+  mark_views(a) {
+    onlyKeys(a, ["titles", "marks", "grid", "layer"], "mark_views");
+    const list = (key: string) => (a[key] === undefined ? [] : Array.isArray(a[key]) ? a[key].map((v, i) => obj(v, `${key}[${i}]`)) : fail(`'${key}' must be a list`));
+    const [titles, marks] = [list("titles"), list("marks")];
+    if (!titles.length && !marks.length && a.grid === undefined) fail("Give titles, marks or grid.");
+    const on = a.layer === undefined ? {} : { layer: a.layer };
+    const named = (v: unknown, key: string) => (v === undefined ? {} : { [key]: idsArg({ ids: v }).flatMap(idsFor) });
+    return oneStep("titles and marks", (run) => {
+      // Titles first, so that the marks find them.
+      const made = titles.map(({ under, ...t }) => run("draw.viewTitle", { ...t, ...named(under, "under"), ...on }) as { number: string; name: string; sheet: string | null });
+      const drawn = marks.map(({ around, ...m }) => run("draw.mark", { ...m, ...named(around, "around"), ...on }) as { name: string; view?: { number: string; sheet: string | null }; note?: string });
+      const grid = a.grid === undefined ? undefined : (run("draw.grid", { ...obj(a.grid, "grid"), ...on }) as { x: string[]; y: string[] });
+      const notes = [...new Set(drawn.flatMap((m) => m.note ?? []))].map(toolWords);
+      return {
+        ...(made.length ? { titles: made.map(({ number, name, sheet }) => ({ number, name, sheet })) } : {}),
+        ...(drawn.length ? { marks: drawn.map((m) => ({ kind: m.name, ...(m.view ? { view: m.view.number, sheet: m.view.sheet } : {}) })) } : {}),
+        ...(grid ? { grid: { x: grid.x, y: grid.y } } : {}),
+        ...([...made, ...drawn.flatMap((m) => m.view ?? [])].some((v) => v.sheet === null) ? { sheets: "Views without a sheet show - for it until add_layout or edit_viewports shows them on one. The numbers then follow by themselves." } : {}),
+        ...drawingWarnings(true, notes.length ? notes : undefined),
+      };
+    });
   },
 
   relieve_corners(a) {

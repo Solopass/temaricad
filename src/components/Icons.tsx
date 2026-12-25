@@ -99,6 +99,14 @@ export function ToolIcon({ id }: { id: ToolId }) {
         );
       case "revision":
         return <path d="M4 6 a3 3 0 0 1 6 -1 a3 3 0 0 1 6 1 a3.2 3.2 0 0 1 0 6 a3 3 0 0 1 -6 1 a3 3 0 0 1 -6 -1 a3.2 3.2 0 0 1 0 -6 Z" {...S} />;
+      case "viewmark":
+        return (
+          <g>
+            <circle cx="10" cy="11" r="6" {...S} />
+            <path d="M4 11 L16 11" {...S} />
+            <path d="M5 6.5 L10 1.5 L15 6.5 Z" fill="currentColor" stroke="none" />
+          </g>
+        );
       case "lengthen":
         return (
           <g>

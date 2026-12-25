@@ -132,6 +132,12 @@ const builders: Record<string, () => Ids> = {
     must("opening.add", { wall: "W3", symbol: "builtin:window", at: 2000 });
     return i;
   },
+  views: () => {
+    const i = builders.shapes();
+    must("draw.viewTitle", { name: "PLAN", at: [0, -600] });
+    must("draw.mark", { kind: "elevation", view: "PLAN", at: [3000, 0], look: "left" });
+    return i;
+  },
   symbols: () => {
     builders.shapes();
     must("symbol.make", { ids: ["C1"], name: "Hole" });
@@ -226,6 +232,11 @@ export const GOOD: Record<string, Good> = {
   "draw.dim": ["shapes", { type: "vertical", from: [1000, 0], to: [1000, 400], offset: 100 }],
   "draw.planDims": ["walls", { openings: "center" }],
   "draw.schedule": ["openings", { doorHeight: 2032, windowHeight: 1200, windowSill: 900, doors: "type", set: [{ mark: "A", type: "CASEMENT", height: 1000 }] }],
+  "draw.viewTitle": ["shapes", { name: "PLAN", at: [0, -600] }],
+  "draw.mark": ["shapes", { kind: "section", view: "PLAN", from: [0, 200], to: [1000, 200], look: "up" }],
+  "draw.grid": ["walls", { x: [0, 4000], y: [0, 3000] }],
+  "views.list": ["views", {}],
+  "views.edit": ["views", { view: "PLAN", number: "3", name: "ROOF PLAN" }],
   "draw.dim3d": ["solids", (i) => ({ view: i.solids, measure: "width" })],
   "draw.ellipse": ["empty", { center: [0, 0], rx: 50, ry: 20, rotationDeg: 30 }],
   "draw.fixings": ["panels", (i) => ({ layout: i.panels, spacing: 600, at: [8000, 0] })],

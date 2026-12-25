@@ -2,7 +2,7 @@
 // is recomputed from the surrounding walls after every committed change, in the same undo step.
 import { findEnclosedRegionWithHoles, pointInRings, ringArea } from "../kernel/regionOps";
 import { type PrimContext, bandOffsets } from "../kernel/prims";
-import { isOpeningNumber } from "../kernel/openingTags";
+import { isPlanNote } from "../kernel/openingTags";
 import { formatRoomArea } from "../kernel/units";
 import type { CadDocument, Entity, RoomTag, TextEntity, WallEntity } from "../kernel/types";
 import { type Vec2, dist, dot, normalize, perp, sub } from "../kernel/vec";
@@ -18,7 +18,7 @@ type Drawing = Pick<CadDocument, "entities" | "layers">;
 export function roomBoundaries(doc: Drawing): Entity[] {
   const layers = new Map(doc.layers.map((l) => [l.id, l]));
   const editing = new Set(doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-  return doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !isOpeningNumber(e) && e.revision === undefined && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
+  return doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !isPlanNote(e) && e.revision === undefined && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
 }
 
 /** How far a line may end from a wall and still reach it, mm. */

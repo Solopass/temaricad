@@ -7,6 +7,7 @@ import { EntityIndex } from "../kernel/spatialIndex";
 import { normalizeSheet } from "../state/sheetModel";
 import { type Patch, applyOps, invert, syncContext } from "../state/ops";
 import { viewNoteOps } from "../state/viewNotes";
+import { viewTextOps } from "../state/viewMarks";
 import { withDependents } from "../state/dependents";
 import { roomTagOps } from "../state/roomTags";
 import { editingSymbol, emptiesEditBuffer, nestsSymbol, symbolEditOp } from "../state/symbolEditOps";
@@ -121,6 +122,12 @@ export function commitPatch(s: SessionState, p: Patch): Changes {
   if (noteOps.length) {
     next = applyOps(next, s.index, noteOps);
     recorded = [...recorded, ...noteOps];
+  }
+  // Marks follow the titles they point to, and the numbers of the sheets.
+  const viewOps = viewTextOps(next, recorded);
+  if (viewOps.length) {
+    next = applyOps(next, s.index, viewOps);
+    recorded = [...recorded, ...viewOps];
   }
   const full2 = [...s.undoStack, { label: p.label, ops: recorded }];
   const undoStack = full2.slice(-UNDO_LIMIT);
