@@ -17,7 +17,7 @@ import { isWindow } from "./doorSwing";
 import { around, onSheet, over, seat, takenBy } from "./fitSheet";
 import type { Op } from "./ops";
 import { planWalls } from "./planDims";
-import { isRoomTag, roomRings } from "./roomTags";
+import { isRoomTag, roomRings, walledRings } from "./roomTags";
 import { after } from "./sheetIndex";
 import { normalizeSheet } from "./sheetModel";
 import { findSymbol } from "./symbols";
@@ -135,7 +135,8 @@ export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: Schedul
   const roomAt = (p: Vec2): string | null => {
     const there = rooms.filter((r) => pointInRings(p, r.rings)).map((r) => r.name);
     if (there.length) return [...new Set(there)].join(" / ");
-    const rings = roomRings(p, doc, ctx);
+    // So is a porch without a name: only walls make a room.
+    const rings = walledRings(p, doc, ctx);
     // A frame drawn round the whole plan doesn't make a room of the garden.
     return !rings || rooms.some((r) => pointInRings(r.seed, [rings[0]])) ? null : "";
   };
@@ -146,7 +147,10 @@ export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: Schedul
     const [lo, hi] = bandOffsets(wall.thickness, wall.justify);
     const at = (off: number) => add(add(wall.a, scale(along, o.at)), scale(across, off));
     const [right, left] = [roomAt(at(lo - PROBE)), roomAt(at(hi + PROBE))];
-    const outside = (right === null) === (left === null) ? 0 : left === null ? 1 : -1;
+    // A porch or a patio with a name is a place to list, but it is outdoors all the same.
+    const open = (off: number, name: string | null) => name === null || !walledRings(at(off), doc, ctx);
+    const [outRight, outLeft] = [open(lo - PROBE, right), open(hi + PROBE, left)];
+    const outside = outRight === outLeft ? 0 : outLeft ? 1 : -1;
     const kind = isWindow(doc, o.symbolId) ? "window" : "door";
     const def = findSymbol(doc, o.symbolId!)!;
     const mid = at((lo + hi) / 2);
