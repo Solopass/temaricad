@@ -1,11 +1,11 @@
 // Associative room tags: text entities carrying `room` data whose label (name + net area)
 // is recomputed from the surrounding walls after every committed change, in the same undo step.
 import { findEnclosedRegionWithHoles, pointInRings, ringArea } from "../kernel/regionOps";
-import type { PrimContext } from "../kernel/prims";
+import { type PrimContext, bandOffsets } from "../kernel/prims";
 import { isOpeningNumber } from "../kernel/openingTags";
 import { formatRoomArea } from "../kernel/units";
-import type { CadDocument, Entity, RoomTag, TextEntity } from "../kernel/types";
-import type { Vec2 } from "../kernel/vec";
+import type { CadDocument, Entity, RoomTag, TextEntity, WallEntity } from "../kernel/types";
+import { type Vec2, dist, dot, normalize, perp, sub } from "../kernel/vec";
 import type { Op } from "./ops";
 
 type EntityLike = Pick<CadDocument, "entities" | "layers" | "units">;
@@ -21,8 +21,35 @@ export function roomBoundaries(doc: Drawing): Entity[] {
   return doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !isOpeningNumber(e) && e.revision === undefined && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
 }
 
-/** Outline of the closed room around `seed` (then its islands), measured to the wall faces, doorways too. Null when it is not enclosed. */
-export const roomRings = (seed: Vec2, doc: Drawing, ctx?: PrimContext): Vec2[][] | null => findEnclosedRegionWithHoles(seed, roomBoundaries(doc), ctx, "faces");
+/** How far a line may end from a wall and still reach it, mm. */
+const REACH = 5;
+
+/** Does this point lie in the wall, or at its face? */
+function touches(w: WallEntity, p: Vec2): boolean {
+  const d = normalize(sub(w.b, w.a));
+  const [u, off] = [dot(sub(p, w.a), d), dot(sub(p, w.a), perp(d))];
+  const [lo, hi] = bandOffsets(w.thickness, w.justify);
+  return u > -w.thickness && u < dist(w.a, w.b) + w.thickness && off > lo - REACH && off < hi + REACH;
+}
+
+/**
+ * Outline of the room that walls make around `seed`, or null when they don't close one. A bathtub, a kitchen counter or
+ * a porch slab is no wall and takes nothing off a room. A single straight line from wall to wall does divide one.
+ */
+export function walledRings(seed: Vec2, doc: Drawing, ctx?: PrimContext): Vec2[][] | null {
+  const all = roomBoundaries(doc);
+  const walls = all.filter((e): e is WallEntity => e.kind === "wall");
+  if (!walls.length) return null;
+  const lines = all.filter((e) => e.kind === "line" && [e.a, e.b].every((p) => walls.some((w) => touches(w, p))));
+  return findEnclosedRegionWithHoles(seed, [...walls, ...lines], ctx, "faces");
+}
+
+/**
+ * Outline of the closed room around `seed` (then its islands), measured to the wall faces, doorways too. Null when it is
+ * not enclosed. Where walls alone don't close it, everything drawn counts: a plan made of lines, or a porch.
+ */
+export const roomRings = (seed: Vec2, doc: Drawing, ctx?: PrimContext): Vec2[][] | null =>
+  walledRings(seed, doc, ctx) ?? findEnclosedRegionWithHoles(seed, roomBoundaries(doc), ctx, "faces");
 
 /** The labels that stand in the same closed room as `at`. */
 export function tagsAt(at: Vec2, doc: Drawing, ctx?: PrimContext): (TextEntity & { room: RoomTag })[] {

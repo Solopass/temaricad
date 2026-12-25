@@ -90,3 +90,43 @@ describe("room tags", () => {
     expect(imp.doc.entities.some((e) => e.kind === "text" && e.text.includes("LIVING"))).toBe(true);
   });
 });
+
+describe("what is no wall takes nothing off a room", () => {
+  const room = () => {
+    const s = new Session(newDocument());
+    const run = (name: string, args: object) => { const r = execute(s, name, args as any); if (!r.ok) throw new Error(r.error.message); };
+    run("draw.wall", { id: "s", from: [0, 0], to: [4000, 0], thickness: 100 });
+    run("draw.wall", { id: "e", from: [4000, 0], to: [4000, 3000], thickness: 100 });
+    run("draw.wall", { id: "n", from: [4000, 3000], to: [0, 3000], thickness: 100 });
+    run("draw.wall", { id: "w", from: [0, 3000], to: [0, 0], thickness: 100 });
+    run("room.tag", { name: "BATH", at: [2000, 1500] });
+    return { s, run, area: () => Math.round((s.doc.entities.find((e) => e.kind === "text" && e.room) as any).room.area / 1e4) / 100 };
+  };
+  test("a tub against the wall, a counter round the corner and a table", () => {
+    const { run, area } = room();
+    expect(area()).toBe(11.31);
+    run("symbol.place", { symbol: "builtin:tub", at: [812, 430] });
+    run("draw.polyline", { points: [[2000, 2950], [2000, 2350], [3350, 2350], [3350, 50]] });
+    run("draw.line", { from: [50, 2350], to: [600, 2350] });
+    run("draw.rect", { from: [1000, 1200], to: [1500, 1700] });
+    expect(area()).toBe(11.31);
+  });
+  test("a line from wall to wall divides it", () => {
+    const { run, area } = room();
+    run("draw.line", { from: [1000, 50], to: [1000, 2950] });
+    expect(area()).toBe(8.56);
+  });
+  test("a porch in front of a door is outdoors, with a name or without", () => {
+    const { s, run } = room();
+    run("opening.add", { wall: "s", symbol: "builtin:door-single", at: 2000 });
+    run("draw.rect", { from: [1200, -1500], to: [2800, -50] });
+    const { openingsIn } = require("../src/state/openingSchedule");
+    const [door] = openingsIn(s.doc).list;
+    expect(door.location).toContain("EXTERIOR");
+    expect(door.outside).not.toBe(0);
+    run("room.tag", { name: "PORCH", at: [2000, -700] });
+    const [again] = openingsIn(s.doc).list;
+    expect(again.location).toContain("PORCH");
+    expect(again.outside).toBe(door.outside);
+  });
+});

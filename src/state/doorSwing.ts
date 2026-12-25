@@ -8,7 +8,7 @@ import { multiply } from "../kernel/transform";
 import type { CadDocument, Id, WallEntity, WallOpening } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { fitOpening, solveWalls } from "../kernel/wallSolver";
-import { roomBoundaries, roomRings } from "./roomTags";
+import { roomBoundaries, walledRings } from "./roomTags";
 import { findSymbol } from "./symbols";
 
 /** Where a door sits in its wall and which way it opens. */
@@ -108,7 +108,7 @@ function clearPlace(doc: CadDocument, wall: WallEntity, door: WallOpening, solid
 /** A door from one room to another, not one to outside. */
 function isInside(doc: CadDocument, wall: WallEntity, door: WallOpening, ctx?: PrimContext): boolean {
   const [lo, hi] = bandOffsets(wall.thickness, wall.justify);
-  return [lo - STEP_THROUGH, hi + STEP_THROUGH].every((off) => roomRings(onWall(wall, door.at, off), doc, ctx));
+  return [lo - STEP_THROUGH, hi + STEP_THROUGH].every((off) => walledRings(onWall(wall, door.at, off), doc, ctx));
 }
 
 /** Every door that can't open freely, and every pair of doors that get in each other's way. */

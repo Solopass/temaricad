@@ -8,7 +8,7 @@ import type { CadDocument, Id, WallEntity } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { fitOpening, wallParam } from "../kernel/wallSolver";
 import { isWindow } from "./doorSwing";
-import { isRoomTag, roomBoundaries, roomRings } from "./roomTags";
+import { isRoomTag, roomBoundaries, roomRings, walledRings } from "./roomTags";
 
 export interface RoomProblem {
   problem: "shared_space" | "no_door" | "cut_off" | "through_bathroom" | "through_bedroom" | "only_outdoors" | "no_front_door" | "window_inside" | "no_window" | "small_step";
@@ -123,7 +123,8 @@ function planOf(doc: CadDocument, named: Room[][], ctx?: PrimContext): Plan {
     at(p) {
       const known = spaces.findIndex((s) => pointInRings(p, s.rings));
       if (known >= 0) return known;
-      const rings = roomRings(p, doc, ctx);
+      // A porch drawn in front of a door is still outside.
+      const rings = walledRings(p, doc, ctx);
       // A frame drawn round the whole plan doesn't make a room of the garden.
       if (!rings || named.some((s) => pointInRings(s[0].seed, [rings[0]]))) return OUTSIDE;
       return spaces.push({ rooms: [], rings, bath: false }) - 1;
