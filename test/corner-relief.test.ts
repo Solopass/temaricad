@@ -1,6 +1,7 @@
 // corners.relieve: room for square corners where a round cutter goes. Whether they fit is worked out apart from the
 // code that makes them: a cutter is moved over the opening, and the whole square opening must get cut.
 import { describe, expect, test } from "bun:test";
+import { unzipSync } from "fflate";
 import { execute } from "../src/api/commands";
 import { Session, newDocument } from "../src/api/session";
 import { importDxf } from "../src/io/dxfCodec";
@@ -136,6 +137,20 @@ describe("a slot in a plate", () => {
     expect(run(back, "cut.check", { cutter: 6 })).toMatchObject({ ready: true, parts: 1, holes: 1 });
     expect(run(back, "corners.relieve", { remove: true })).toEqual({ square: 4 });
   });
+});
+
+test("parts laid out on sheets keep the room in their corners", () => {
+  const s = start();
+  rect(s, "P", 0, 0, 200, 100);
+  rect(s, "S", 50, 30, 40, 18);
+  run(s, "corners.relieve", { cutter: 6 });
+  const { base64, sheets } = run(s, "export.cutsheets", { width: 500, height: 500, copies: 2, units: "mm" });
+  const files = unzipSync(Buffer.from(base64, "base64"));
+  const dxf = Object.keys(files).filter((n) => n.endsWith(".dxf"));
+  expect([sheets.length, dxf.length]).toEqual([1, 1]);
+  const back = new Session(importDxf(new TextDecoder().decode(files[dxf[0]])).doc);
+  expect(run(back, "cut.check")).toMatchObject({ ready: true, parts: 2, holes: 2 });
+  expect(run(back, "corners.relieve", { remove: true })).toEqual({ square: 8 });
 });
 
 describe("which corners", () => {

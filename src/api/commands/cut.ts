@@ -1,6 +1,9 @@
 // CNC cutting: a DXF with only the shapes to cut, what a shop would send back (kernel/cutPaths, io/cutShapes), and room
 // for the cutter in inside corners (state/cornerRelief).
 import { type CutCheck, type CutExport, checkCut, cutLayerName, cutShapesDxf } from "../../io/cutShapes";
+import { MAX_PIECES, MAX_SHEET, cutSheetFiles, cutSheets, usualGap, usualMargin, usualSheet } from "../../io/cutSheets";
+import { toBase64 } from "../../io/base64";
+import { type TurnChoice, TURNS } from "../../kernel/nest";
 import { MAX_GAP, USUAL_CUTTER, cutPaths, sizesOf } from "../../kernel/cutPaths";
 import { AT_CORNER, planRelief, planSquare } from "../../state/cornerRelief";
 import { MM_PER } from "../../kernel/units";
@@ -73,6 +76,61 @@ register({
     const content = cutShapesDxf(s.doc, r, { keepPlace: a.keepPlace === true, plainNames });
     const names = plainNames ? [] : r.works.map((w) => cutLayerName(s.doc.layers.find((l) => l.id === w.layerId)!, r.unit));
     return { format: "dxf", ...told(s, r), ...(names.length ? { layerNames: names } : {}), bytes: new TextEncoder().encode(content).length, content };
+  },
+});
+
+register({
+  name: "export.cutsheets",
+  summary:
+    "The parts of export.cut laid out on sheets of material, so that less is wasted: a zip with a full-size DXF for every sheet, 0,0 at the lower left corner of the sheet, with a picture of all sheets and instructions. Every part keeps its holes, pockets and engravings. Parts are fitted by their real shape, into notches and large holes too. It is a good arrangement, not proven to be the best. The sheet's outline is not in the files, so that it isn't cut. Fails when cut.check isn't ready or a part fits on no sheet. For a shop that lays parts out itself or wants one part per file, use export.cut. Returns base64 in `base64`; on the command line use --out sheets.zip.",
+  mutates: false,
+  args: {
+    type: "object",
+    properties: {
+      ...CHOICE,
+      width: { description: "Sheet from left to right, a number in mm or a text with a unit. Default 48 in, or 1220 mm in a file in mm." },
+      height: { description: "Sheet from bottom to top. Default 96 in, or 2440 mm in a file in mm." },
+      space: { description: "Room between two parts, at least the width of the cutter. Default 1/2 in or 12 mm, or twice a wider cutter; 1/4 in or 6 mm for a beam (cutter 0)." },
+      margin: { description: "Room left free along the edge of the sheet. Default 1/2 in or 12 mm; 1/4 in or 6 mm for a beam." },
+      turn: { enum: [...TURNS], description: "How parts may be turned. half (default): only end for end, so that wood grain keeps its direction. any: quarter turns too, for material without grain; often saves material. none: as drawn." },
+      copies: { type: "integer", minimum: 1, maximum: MAX_PIECES, description: "How many of every part. Default 1." },
+      plainNames: { type: "boolean", description: "Keep the layer names as they are, without work and depth." },
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const o = choice(s, a);
+    const r = checkCut(s.doc, s.index.ctx, o);
+    const cutter = o.cutter ?? USUAL_CUTTER;
+    const length = (name: string, usual: number, min: number) => {
+      if (a[name] === undefined) return usual;
+      const v = lengthArg(a[name], s.doc.units, name);
+      if (!(v >= min && v <= MAX_SHEET)) throw new CommandError("bad_args", `"${name}" must be from ${r2(min)} to ${MAX_SHEET} mm.`, { argument: name });
+      return v;
+    };
+    const [w, h] = usualSheet(r.unit);
+    const n = cutSheets(r, {
+      width: length("width", w, 10),
+      height: length("height", h, 10),
+      gap: length("space", usualGap(r.unit, cutter), o.cutter ?? 0),
+      margin: length("margin", usualMargin(r.unit, cutter), 0),
+      turn: (a.turn as TurnChoice | undefined) ?? "half",
+      copies: (a.copies as number | undefined) ?? 1,
+    });
+    if (!n.sheets.length) throw new CommandError("no_result", [...n.problems.map((p) => p.message), ...(r.paths.length && !r.ready ? r.problems.filter((p) => !p.fixed).map((p) => p.message) : [])].slice(0, MOST).join(" "));
+    const { zip, files } = cutSheetFiles(s.doc, r, n, a.plainNames === true);
+    const u = (mm: number) => (r.unit === "in" ? +(mm / MM_PER.in).toFixed(4) : r2(mm));
+    return {
+      format: "zip",
+      units: r.unit,
+      sheet: { width: u(n.width), height: u(n.height), margin: u(n.margin), space: u(n.gap), turn: n.turn },
+      parts: n.parts,
+      sheets: n.sheets.map((x, i) => ({ file: files[i], parts: x.parts })),
+      used: +n.used.toFixed(3),
+      ...(n.stray.length ? { warnings: [`Left out, because they lie on no part: ${n.stray.slice(0, MOST).join(", ")}.`] } : {}),
+      bytes: zip.length,
+      base64: toBase64(zip),
+    };
   },
 });
 
