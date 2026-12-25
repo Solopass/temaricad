@@ -1,5 +1,6 @@
 // Find and replace for words, wherever a drawing has them: text, callouts, room names, dimensions, tables, symbols,
 // the words on sheets, sheet titles and the title block. Nothing here touches the screen or the store.
+import { isOpeningNumber } from "../kernel/openingTags";
 import { layoutTable } from "../kernel/table";
 import { STRIP_TEXTS } from "../kernel/titleBlock";
 import type { CadDocument, Entity, Id, Layout, SymbolDef, TextEntity, TitleBlock } from "../kernel/types";
@@ -97,7 +98,7 @@ export function placesOf(doc: CadDocument): Place[] {
       if (tables.has(table.carrier.id)) continue;
       tables.add(table.carrier.id);
       const { carrier, members, spec } = table;
-      const why = spec.panels || spec.sheets ? DRAWN : members.every((m) => canSelect(doc, m)) ? undefined : HIDDEN;
+      const why = spec.panels || spec.sheets || spec.openings ? DRAWN : members.every((m) => canSelect(doc, m)) ? undefined : HIDDEN;
       const edit = (f: (t: { rows: string[][]; title?: string }) => void) => (d: Draft) => {
         const t = d.tables.get(carrier.id) ?? { rows: spec.rows.map((r) => [...r]), title: spec.title };
         f(t);
@@ -118,7 +119,7 @@ export function placesOf(doc: CadDocument): Place[] {
           return { ...now, room, text: roomLabel(room, room.area, doc.units) };
         }),
       });
-    } else if (e.text) out.push({ text: e.text, where: e.callout ? "a callout" : "the drawing", entity: e.id, locked: e.revision || (group && drawn.has(group)) ? DRAWN : locked, put: set(e, words) });
+    } else if (e.text) out.push({ text: e.text, where: e.callout ? "a callout" : "the drawing", entity: e.id, locked: e.revision || isOpeningNumber(e) || (group && drawn.has(group)) ? DRAWN : locked, put: set(e, words) });
   }
 
   for (const l of doc.layouts ?? []) {

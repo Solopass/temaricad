@@ -2,6 +2,7 @@
 // is recomputed from the surrounding walls after every committed change, in the same undo step.
 import { findEnclosedRegionWithHoles, ringArea } from "../kernel/regionOps";
 import type { PrimContext } from "../kernel/prims";
+import { isOpeningNumber } from "../kernel/openingTags";
 import { formatRoomArea } from "../kernel/units";
 import type { CadDocument, Entity, RoomTag, TextEntity } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
@@ -17,7 +18,7 @@ type Drawing = Pick<CadDocument, "entities" | "layers">;
 export function roomBoundaries(doc: Drawing): Entity[] {
   const layers = new Map(doc.layers.map((l) => [l.id, l]));
   const editing = new Set(doc.entities.flatMap((e) => (e.bufferInst ? [e.bufferInst] : [])));
-  return doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && e.revision === undefined && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
+  return doc.entities.filter((e) => e.kind !== "dimension" && e.kind !== "text" && e.kind !== "guide" && !isOpeningNumber(e) && e.revision === undefined && !e.bufferOf && !editing.has(e.id) && layers.get(e.layerId)?.visible !== false && !layers.get(e.layerId)?.frozen);
 }
 
 /** Outline of the closed room around `seed` (then its islands), measured to the wall faces, doorways too. Null when it is not enclosed. */

@@ -825,6 +825,23 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: obj({ ids, openings: { type: "string", enum: ["center", "edges"] } }, []),
   },
   {
+    name: "schedule_openings",
+    description:
+      "Number the doors and windows of a floor plan and draw the door schedule and the window schedule, the tables that list them with their sizes. The app finds every door and window, numbers them (doors 1, 2, 3 in circles, windows of one kind A, B, C in hexagons), reads widths, rooms and door hands from the plan and places everything, so never build this from texts, circles or add_table. " +
+      "Call it after all doors and windows are in, and again after a change: it brings all of it up to date and the numbers stay the same. A plan doesn't show heights: give doorHeight, windowHeight and windowSill (lower edge above the floor) for all that have none yet, and set for single ones. " +
+      "set: each with mark (the number on the plan, from an earlier call) or at (a point at one door or window), and what to change: height, sill, type (such as CASEMENT or SLIDING), remarks, newMark. doors: each (default, every door its own number) or type (equal doors share one).",
+    inputSchema: obj(
+      {
+        doorHeight: size,
+        windowHeight: size,
+        windowSill: len,
+        set: { type: "array", minItems: 1, maxItems: 100, items: obj({ mark: { type: "string" }, at: point, height: size, sill: len, type: { type: "string" }, remarks: { type: "string" }, newMark: { type: "string" } }, []) },
+        doors: { type: "string", enum: ["each", "type"] },
+      },
+      [],
+    ),
+  },
+  {
     name: "add_rooms",
     description:
       "Build one or more rectangular rooms from their inside size: the app places the walls around them. Use this instead of add_walls for rooms. " +
@@ -1080,6 +1097,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
 
   add_rooms: "building",
   dimension_plan: "building",
+  schedule_openings: "building",
   add_walls: "building",
   set_wall_style: "building",
   tag_rooms: "building",

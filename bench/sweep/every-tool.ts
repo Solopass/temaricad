@@ -72,6 +72,7 @@ const GOOD: Record<string, Good> = {
   boolean: { on: "empty drawing", first: [["add_shapes", square]], args: () => ({ op: "union", ids: [id("a"), id("b")] }) },
   add_dimensions: { on: plate, args: { dimensions: [{ type: "horizontal", p1: { x: 0, y: 0 }, p2: { x: 200, y: 0 }, offset: -20 }] } },
   dimension_plan: { on: "empty drawing", first: [["add_rooms", { rooms: [{ name: "Office", x: 0, y: 0, width: 4000, height: 3000 }], thickness: 115 }]], args: { openings: "edges" } },
+  schedule_openings: { on: "empty drawing", first: [["add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, thickness: 115, name: "w1" }] }], ["insert_symbols", { symbols: [{ symbol: "door-single", position: { x: 1000, y: 0 }, wallId: "w1" }, { symbol: "window", position: { x: 3000, y: 0 }, wallId: "w1" }] }]], args: { doorHeight: 2032, windowHeight: 1200, windowSill: 900, doors: "each", set: [{ mark: "A", type: "CASEMENT", remarks: "TEMPERED", height: 1000, sill: 1000, newMark: "B" }] } },
   add_rooms: { on: "empty drawing", args: { rooms: [{ name: "Office", x: 0, y: 0, width: 4000, height: 3000 }], thickness: 115 } },
   add_walls: { on: "empty drawing", args: { walls: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, thickness: 115, name: "w1" }] } },
   set_wall_style: { on: "empty drawing", first: [["add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, name: "w1" }] }]], args: () => ({ walls: [{ ids: [id("w1")], style: "insulated" }] }) },

@@ -90,7 +90,7 @@ function moved(e: Entity, T: Transform2D): Entity {
           : {}),
         // A mirror keeps a→b order, so distances along the wall are unchanged apart from scale,
         // but what was on the left of the wall is now on the right: doors swing the other way.
-        openings: e.openings?.map((o) => ({ ...o, at: o.at * s, width: o.width * s, ...(mirror ? { swingFlip: !o.swingFlip } : {}) })),
+        openings: e.openings?.map((o) => ({ ...o, at: o.at * s, width: o.width * s, ...(o.height ? { height: o.height * s } : {}), ...(o.sill ? { sill: o.sill * s } : {}), ...(mirror ? { swingFlip: !o.swingFlip } : {}) })),
       };
     case "polyline":
       return {
