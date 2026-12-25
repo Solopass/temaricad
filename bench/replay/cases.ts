@@ -1,6 +1,6 @@
 // The mistakes of the local AI's test nights that `bun run replay` plays again. The calls of each are in cases/<name>.json,
 // as they were logged. Here stands what went wrong and what TemariCad does about it now.
-import { layerNotes } from "./look";
+import { layerNotes, roomLabels } from "./look";
 
 export interface Case {
   name: string;
@@ -55,8 +55,8 @@ export const CASES: Case[] = [
   { name: "sheet-cuts-off", from: FIRST, what: "a sheet that cuts off the panel list", told: /cuts off .*the panel list/ },
   { name: "small-on-the-sheet", from: FIRST, what: "a drawing that fills a fifth of its sheet", told: /would be small on this sheet, so the sheet shows it at 1:48/ },
   { name: "sheet-made-twice", from: SECOND, what: "two sheets that show the same", refused: /has a sheet of its own already/ },
-  { name: "window-touches-door", from: FIRST, what: "a window right against the door, with no panel between", open: true, told: /(touch|no panel between|right against)/ },
-  { name: "panels-six-meters", from: FIRST, what: "panels 6 m high, which nobody makes", told: /[Tt]oo (large|long|high)/, open: true },
+  { name: "window-touches-door", from: FIRST, what: "a window right against the door, with no panel between", told: /stand right against each other, with no panel between them/ },
+  { name: "panels-six-meters", from: FIRST, what: "panels of up to 6 m asked for, which nobody makes", told: /too large to make from a sheet of/ },
   // Floor plans
   { name: "looks-for-rooms", from: SECOND, what: "seven refused searches for rooms, doors and windows", now: () => true },
   { name: "wall-drawn-twice", from: SECOND, what: "walls drawn on top of the walls that were there", refused: /would lie on wall/ },
@@ -70,6 +70,7 @@ export const CASES: Case[] = [
   { name: "inside-size-outside", from: SECOND, what: "an outside dimension that measures the inside", told: /reads 6600 mm; from outside face to outside face it is/ },
   { name: "dimension-through-plan", from: SECOND, what: "a dimension that runs through the rooms", told: /runs through 2 rooms/ },
   { name: "typed-room-names", from: SECOND, what: "room areas typed by hand to silence a warning", told: /plain text inside a room/ },
+  { name: "rooms-labelled-twice", from: FIRST, what: "rooms that got a second label over the first", told: /Labelled already, so no second label was made/, now: () => roomLabels() === 5 },
   // 3D
   { name: "studs-without-thickness", from: FIRST, what: "a wall refused three times because the studs' depth stood in the wrong field", now: () => true },
   { name: "wall-without-labels", from: FIRST, what: "a wall in 3D whose layers had no labels", now: () => layerNotes() },
@@ -83,6 +84,7 @@ export const CASES: Case[] = [
   { name: "right-slots", from: SECOND, what: "a plate with a hole and two slots", right: true },
   { name: "right-drawer-side", from: SECOND, what: "a board with a groove and two holes", right: true },
   { name: "right-shop-front", from: FIRST, what: "a shop front with a door and two windows", right: true },
+  { name: "right-window-to-one-side", from: FIRST, what: "a wall in mm with a door at the left and a window placed by its size", right: true, mayWarn: /^(The joints across are|One row or column is only)/ },
   { name: "right-gable", from: FIRST, what: "a gable wall of 30 feet", right: true, mayWarn: /lies off the sheet/ },
   { name: "right-canopy", from: FIRST, what: "a canopy with two lights", right: true, mayWarn: /^The joints across are/ },
   { name: "right-house", from: SECOND, what: "a house with five rooms", right: true },

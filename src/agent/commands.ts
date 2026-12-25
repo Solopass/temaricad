@@ -16,6 +16,7 @@ import { sheetRoom, titleBlockOf } from "../state/titleBlock";
 import { normalizeSheet, paperMm, setOnSheet } from "../state/sheetModel";
 import { bestScale, fillingWindows, fuller, mainExtent, onOneThing, refilled, share, smallWarning, uncut, untitled, windowAround } from "./sheetFill";
 import { viewOf } from "../state/solidViews";
+import { tagsAt } from "../state/roomTags";
 import { hidingCuts, orderOf, placedLayers, readyLayers, refuseTurned } from "./wallLayers";
 import { byWords, offJoints, underside } from "./lights";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
@@ -338,6 +339,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   tag_rooms(a) {
     onlyKeys(a, ["rooms"], "tag_rooms");
+    const there = new Set<string>();
     const rooms = asOneStep(a, "rooms", 100, "room tags", (r, run) => {
       const changing = r.id !== undefined;
       onlyKeys(r, changing ? ["id", "name", "at", "showArea"] : ["name", "at", "labelAt", "size", "showArea"], "room");
@@ -355,6 +357,16 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
         const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
         drawable(layer);
         const labelAt = pointArg(r, "labelAt", false);
+        // add_rooms has labelled its rooms already: a second label with the same name would lie over the first.
+        const same = typeof r.name === "string" && tagsAt(at!, doc, store().index.ctx).find((e) => plainName(e.room.name) === plainName(r.name as string));
+        if (same) {
+          if (labelAt || (r.showArea !== undefined && r.showArea !== (same.room.showArea !== false))) {
+            editable(doc, [same.id]);
+            run("room.update", { id: same.id, ...(labelAt ? { labelAt } : {}), ...(r.showArea === undefined ? {} : { showArea: r.showArea }) });
+          }
+          there.add(same.room.name);
+          return same.id;
+        }
         // The command takes paper mm; the agent works in model mm.
         const height = r.size === undefined ? {} : { height: numArg(r, "size", { pos: true }) / layerScaleOf(doc, layer.id) };
         done = run("room.tag", { ...args, ...(labelAt ? { labelAt } : {}), ...height }) as RoomResult;
@@ -363,7 +375,11 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     });
     // Read at the end: a later item may have changed an earlier one.
     const ids = new Set(rooms);
-    return { rooms: listRooms().filter((r) => ids.has(r.id)).map(roomInfo), ...drawingWarnings() };
+    return {
+      rooms: listRooms().filter((r) => ids.has(r.id)).map(roomInfo),
+      ...(there.size ? { note: `Labelled already, so no second label was made: ${[...there].map((n) => JSON.stringify(n)).join(", ")}.` } : {}),
+      ...drawingWarnings(),
+    };
   },
 
   set_wall_style(a) {
@@ -1182,6 +1198,7 @@ interface DetailsResult {
   sheet?: string;
   details: { letter: string; kind: string; title: string }[];
 }
+const plainName = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 /** The panel layout that goes by this name. */
 export function panelsId(name: string): string {
   const { doc } = store();

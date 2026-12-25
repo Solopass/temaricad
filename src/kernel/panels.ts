@@ -836,10 +836,29 @@ export function layoutPanels(p: PanelLayout, units: UnitSystem): PanelPicture {
   }
   const big = p.sheet ? types.filter((t) => !fitsSheet(t.flat, p)) : [];
   if (big.length) warnings.push(`Too large for a sheet of ${text(p.sheet![0])} x ${text(p.sheet![1])}${p.direction ? ` with the finish running ${p.direction}` : ""}: ${big.map((t) => t.mark).join(", ")}.`);
+  // Windows cut the panels smaller than was asked for, so a size nobody makes would go unnoticed until a window moves.
+  if (p.sheet && !big.length) {
+    const [short, long] = [...p.sheet].sort((a, b) => a - b);
+    const tall = p.panelHeight >= p.panelWidth;
+    if (Math.max(p.panelWidth, p.panelHeight) > long || Math.min(p.panelWidth, p.panelHeight) > short)
+      warnings.push(`Panels up to ${text(p.panelWidth)} x ${text(p.panelHeight)} are allowed, which is too large to make from a sheet of ${text(p.sheet[0])} x ${text(p.sheet[1])}. Openings and joints keep them smaller here (up to ${text(Math.max(...types.map((t) => (tall ? t.height : t.width))))} ${tall ? "high" : "wide"}), but give a largest size that can be made.`);
+  }
+  for (const [door, window] of touching(p, gap)) warnings.push(`${door} and ${window} stand right against each other, with no panel between them. That is right when they are one unit; if not, move one so that a panel fits between.`);
   const widest = p.system ? SYSTEMS[p.system].joint : 0;
   if (p.system && p.system !== "plain" && p.joint < widest - 0.01) warnings.push(`The joint is ${text(p.joint)}. Makers of ${p.system} panels ask for ${text(widest)} or more, so that the panels can grow in the heat.`);
   if (types.some((t) => !t.cuts)) warnings.push(`Not a simple cut-out, see the drawing: ${types.filter((t) => !t.cuts).map((t) => t.mark).join(", ")}.`);
   return { panels, types, columns: x.spans, rows: y.spans, joints, warnings };
+}
+/** Doors with a window beside them and no room for a panel between the two, by name. */
+function touching(p: PanelLayout, gap: number): [string, string][] {
+  // Lights in a soffit are neither.
+  if (p.face === "soffit") return [];
+  const called = (o: PanelOpening) => o.name || (isDoor(o) ? "A door" : "a window");
+  return p.openings.filter(isDoor).flatMap((d) =>
+    p.openings
+      .filter((o) => !isDoor(o) && o.y < d.y + d.height - EPS && d.y < o.y + o.height - EPS && Math.max(o.x - d.x - d.width, d.x - o.x - o.width) <= 2 * gap + EPS)
+      .map((o): [string, string] => [called(d), called(o)]),
+  );
 }
 /** Face of a panel on both sides of a corner, mm². */
 export const faceArea = (q: Panel) => q.area + wrapped(q) * q.height;

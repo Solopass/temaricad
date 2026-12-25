@@ -71,6 +71,19 @@ describe("tag_rooms", () => {
     expect(store().index.get(walls[0])).toBeDefined();
   });
 
+  test("a room that has its label already gets no second one, only what is new about it", async () => {
+    const [{ id }] = (await run("tag_rooms", { rooms: two })).rooms;
+    const before = steps();
+    const r = await run("tag_rooms", { rooms: [{ name: "kitchen ", at: { x: 1000, y: 800 } }] });
+    expect(r.rooms.map((x: any) => x.id)).toEqual([id]);
+    expect(r.note).toContain('no second label was made: "KITCHEN"');
+    expect([steps(), store().doc.entities.length]).toEqual([before, 7]);
+    await run("tag_rooms", { rooms: [{ name: "KITCHEN", at: { x: 1000, y: 800 }, labelAt: { x: 1200, y: 900 }, showArea: false }] });
+    expect(ent(id)).toMatchObject({ text: "KITCHEN", position: { x: 1200, y: 900 } });
+    // Another name in the same space is a wall that is missing, so that is still told.
+    expect((await run("tag_rooms", { rooms: [{ name: "PANTRY", at: { x: 1000, y: 800 } }] })).warnings.join()).toContain('"KITCHEN" and "PANTRY" are in one space');
+  });
+
   test("moving a tag's point outside every room is refused", async () => {
     const [{ id }] = (await run("tag_rooms", { rooms: two })).rooms;
     await expect(run("tag_rooms", { rooms: [{ id, at: { x: 99999, y: 0 } }] })).rejects.toThrow(/not inside a closed room/);

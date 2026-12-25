@@ -10,3 +10,6 @@ export function layerNotes(last?: string): boolean {
   if (walls.length !== 1 || (last && back?.name !== last)) return false;
   return (last ? [back] : layers).every((l) => notes.some((n) => n.part === l?.name && /\d/.test(n.text)));
 }
+
+/** How many rooms' labels the drawing has. */
+export const roomLabels = () => store().doc.entities.filter((e) => e.kind === "text" && e.room).length;

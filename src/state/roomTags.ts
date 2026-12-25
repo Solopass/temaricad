@@ -1,6 +1,6 @@
 // Associative room tags: text entities carrying `room` data whose label (name + net area)
 // is recomputed from the surrounding walls after every committed change, in the same undo step.
-import { findEnclosedRegionWithHoles, ringArea } from "../kernel/regionOps";
+import { findEnclosedRegionWithHoles, pointInRings, ringArea } from "../kernel/regionOps";
 import type { PrimContext } from "../kernel/prims";
 import { isOpeningNumber } from "../kernel/openingTags";
 import { formatRoomArea } from "../kernel/units";
@@ -23,6 +23,12 @@ export function roomBoundaries(doc: Drawing): Entity[] {
 
 /** Outline of the closed room around `seed` (then its islands), measured to the wall faces, doorways too. Null when it is not enclosed. */
 export const roomRings = (seed: Vec2, doc: Drawing, ctx?: PrimContext): Vec2[][] | null => findEnclosedRegionWithHoles(seed, roomBoundaries(doc), ctx, "faces");
+
+/** The labels that stand in the same closed room as `at`. */
+export function tagsAt(at: Vec2, doc: Drawing, ctx?: PrimContext): (TextEntity & { room: RoomTag })[] {
+  const rings = roomRings(at, doc, ctx);
+  return rings ? doc.entities.filter(isRoomTag).filter((e) => !e.bufferOf && pointInRings(e.room.seed, rings)) : [];
+}
 
 /** Net area (mm²) of the closed region around `seed`, or undefined when it is not enclosed. */
 export function roomArea(seed: Vec2, doc: Drawing, ctx?: PrimContext): number | undefined {

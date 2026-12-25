@@ -166,5 +166,8 @@ describe("openings placed by words", () => {
     expect(said(await run("draw_panels", { ...shop, openings: [{ ...door, x: "18 ft" }, win("L", "6 ft"), win("R", "26 ft")] }))).toMatch(/^D1: 5486\.40 mm to the left end of the wall and 4876\.80 mm to the right end, so 304\.80 mm beside the middle/m);
     store().load(newDocument());
     expect(said(await run("draw_panels", { ...shop, openings: [{ ...door, x: "3 ft" }] }))).not.toContain("beside the middle");
+    // Its left edge is at the middle of the wall, but the only other opening is at one end: it was put there on purpose.
+    store().load(newDocument());
+    expect(said(await run("draw_panels", { ...shop, openings: [{ ...door, x: "3 ft" }, win("W", "20 ft")] }))).not.toContain("beside the middle");
   });
 });
