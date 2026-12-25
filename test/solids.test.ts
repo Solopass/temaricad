@@ -58,6 +58,23 @@ describe("3D views", () => {
     expect(compared).toBeGreaterThan(300);
   });
 
+  test("a plate with many blocks in front, apart and over each other, shows between them", () => {
+    let seed = 5;
+    const rnd = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
+    const boxes = [{ x: 0, y: 40, z: 0, w: 400, d: 10, h: 300 }, ...Array.from({ length: 70 }, () => ({ x: rnd(38) * 10, y: rnd(2) * 10, z: rnd(28) * 10, w: 10 + rnd(3) * 10, d: 10 + rnd(2) * 10, h: 10 + rnd(3) * 10 }))];
+    const pic = drawSolids(boxes.map((b, i) => sweep(b, colour(i))), "front-right");
+    const seen = { plate: 0, block: 0 };
+    for (let n = 0; n < 600; n++) {
+      const at = { x: rnd(4000) / 10 + 0.0137, y: 40, z: rnd(3000) / 10 + 0.0393 };
+      const hit = firstHit(boxes, EYES["front-right"], at);
+      if (!hit || hit.clear < 0.5) continue;
+      const shown = pic.areas.filter((a) => pointInRings(cameraFor("front-right", solidsBox([])).project(at), [a.outer, ...a.holes]));
+      expect(shown.map((a) => a.solid)).toEqual([hit.box]);
+      seen[hit.box ? "block" : "plate"]++;
+    }
+    expect(Math.min(seen.plate, seen.block)).toBeGreaterThan(100);
+  });
+
   test("the same holds in perspective, from any side", () => {
     let seed = 11;
     const rnd = (n: number) => (seed = (seed * 16807) % 2147483647) % n;

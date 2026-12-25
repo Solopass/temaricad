@@ -242,6 +242,34 @@ const TOUCH = 0.01;
 /** Smaller specks are left out, mm². */
 const SPECK = 0.01;
 
+/** Whether `g` lies behind `f` wherever they could overlap, seen from their boxes alone: then it can't cover any of it. */
+function surelyBehind(g: Face, f: Face): boolean {
+  const [a, b, c] = [0, 1, 2].map((i) => g.depth[i] - f.depth[i]);
+  // A little wider, for the rounding of the cut. The gap in depth is linear, so it is largest at a corner.
+  const [x0, y0, x1, y1] = [Math.max(f.box[0], g.box[0]) - TOUCH, Math.max(f.box[1], g.box[1]) - TOUCH, Math.min(f.box[2], g.box[2]) + TOUCH, Math.min(f.box[3], g.box[3]) + TOUCH];
+  return (a > 0 ? a * x1 : a * x0) + (b > 0 ? b * y1 : b * y0) + c < -TOUCH;
+}
+
+/** The same rings in fewer lists: those whose boxes are clear of each other go together, so they can be cut away in one go. */
+function apart(covers: Rings[]): Rings[] {
+  const lists: { rings: Rings; boxes: Face["box"][] }[] = [];
+  for (const rings of covers) {
+    const box: Face["box"] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const r of rings) for (const p of r) {
+      box[0] = Math.min(box[0], p.x);
+      box[1] = Math.min(box[1], p.y);
+      box[2] = Math.max(box[2], p.x);
+      box[3] = Math.max(box[3], p.y);
+    }
+    const home = lists.find((l) => l.boxes.every((b) => box[0] > b[2] + TOUCH || box[2] < b[0] - TOUCH || box[1] > b[3] + TOUCH || box[3] < b[1] - TOUCH));
+    if (home) {
+      home.rings.push(...rings);
+      home.boxes.push(box);
+    } else lists.push({ rings: [...rings], boxes: [box] });
+  }
+  return lists.map((l) => l.rings);
+}
+
 export function drawSolids(solids: Sweep[], view: ViewSpec): SolidPicture {
   const cam = cameraFor(view, solidsBox(solids));
   const faces = solids.flatMap((s, i) => facesOf(s, i, cam));
@@ -251,6 +279,7 @@ export function drawSolids(solids: Sweep[], view: ViewSpec): SolidPicture {
     for (let j = 0; j < faces.length; j++) {
       const g = faces[j];
       if (i === j || g.box[0] >= f.box[2] || g.box[2] <= f.box[0] || g.box[1] >= f.box[3] || g.box[3] <= f.box[1]) continue;
+      if (surelyBehind(g, f)) continue;
       const both = overlap(f, g);
       const area = areaOf(both);
       if (area < SPECK) continue;
@@ -270,7 +299,7 @@ export function drawSolids(solids: Sweep[], view: ViewSpec): SolidPicture {
     // The biggest first: what they leave is often nothing, and then the rest needn't be cut away.
     covers.sort((a, b) => b.area - a.area);
     let left: Rings = f.rings;
-    for (const { rings } of covers) {
+    for (const rings of apart(covers.map((c) => c.rings))) {
       left = booleanPolygons(left, rings, "subtract");
       if (areaOf(left) < SPECK) return [];
     }
