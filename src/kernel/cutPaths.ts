@@ -50,9 +50,18 @@ export interface CutProblem {
   /** Where to look, in drawing mm. */
   at?: Vec2;
 }
+/** Something that may well be meant, but is worth a look: the outline is whole and the shape still odd. */
+export interface CutNote {
+  message: string;
+  ids: Id[];
+  at: Vec2;
+}
 export interface CutResult {
   paths: CutPath[];
   problems: CutProblem[];
+  notes: CutNote[];
+  /** What is left of the parts after their holes, mm². */
+  area: number;
   /** Nothing is left that a person has to look at. */
   ready: boolean;
   box: BBox | null;
@@ -161,6 +170,28 @@ function places(pieces: Piece[], tol: number): number[] {
   return ends.map((_, i) => find(i));
 }
 
+/**
+ * The end of `p` and the start of `q` in one point, without turning a straight edge: a line gets longer or shorter in
+ * its own direction. Where that can't be, a short line fills the gap.
+ */
+function meet(p: Piece, q: Piece): [Piece, ...Piece[]] {
+  const gap = dist(p.b, q.a);
+  if (gap <= JOIN) return [{ ...p, b: q.a }, q];
+  /** The line still runs the same way and has some length. */
+  const keeps = (o: Piece, a: Vec2, b: Vec2) => dot(sub(b, a), sub(o.b, o.a)) > 0 && dist(a, b) > JOIN;
+  const off = (o: Piece, x: Vec2) => Math.abs(cross(normalize(sub(o.b, o.a)), sub(x, o.a)));
+  // Two lines in line with each other, or a line that points at the end of an arc.
+  if (!p.bulge && off(p, q.a) <= JOIN && keeps(p, p.a, q.a)) return [{ ...p, b: q.a }, q];
+  if (!q.bulge && off(q, p.b) <= JOIN && keeps(q, p.b, q.b)) return [p, { ...q, a: p.b }];
+  if (!p.bulge && !q.bulge) {
+    const [d, e] = [normalize(sub(p.b, p.a)), normalize(sub(q.b, q.a))];
+    const x = Math.abs(cross(d, e)) > 1e-6 ? add(p.b, scale(d, cross(sub(q.a, p.b), e) / cross(d, e))) : null;
+    // A corner far from the gap would be one that nobody drew.
+    if (x && dist(x, p.b) <= gap * 2 && dist(x, q.a) <= gap * 2 && keeps(p, p.a, x) && keeps(q, x, q.b)) return [{ ...p, b: x }, { ...q, a: x }];
+  }
+  return [p, pieceOf(p.id, p.b, q.a), q];
+}
+
 function chainsOf(pieces: Piece[], tol: number): { chains: Chain[]; forks: { at: Vec2; ids: Id[] }[] } {
   const place = places(pieces, tol);
   const at = new Map<number, number[]>();
@@ -188,9 +219,17 @@ function chainsOf(pieces: Piece[], tol: number): { chains: Chain[]; forks: { at:
     if (!list.length) return;
     const closed = last < 0 || (list.length > 1 && place[last] === place[start]);
     // Ends that were a little apart now are one point.
-    for (let i = 0; i + 1 < list.length; i++) list[i] = { ...list[i], b: list[i + 1].a };
-    if (closed) list[list.length - 1] = { ...list[list.length - 1], b: list[0].a };
-    chains.push({ pieces: list, closed });
+    const out = [list[0]];
+    for (const next of list.slice(1)) out.push(...meet(out.pop()!, next));
+    if (closed && out.length === 1) {
+      if (dist(out[0].a, out[0].b) > JOIN) out.push(pieceOf(out[0].id, out[0].b, out[0].a));
+      else out[0] = { ...out[0], b: out[0].a };
+    } else if (closed) {
+      const [end, ...rest] = meet(out.pop()!, out[0]);
+      out[0] = rest.pop()!;
+      out.push(end, ...rest);
+    }
+    chains.push({ pieces: out, closed });
   };
   // First from every place that isn't a plain joint, then the rings that are left.
   for (const [, ends] of at) if (ends.length !== 2) for (const e of ends) take(e);
@@ -288,6 +327,46 @@ const flatPath = (p: CutPath): Vec2[] =>
     const n = Math.max(2, Math.ceil(arc.sweep / 0.2));
     return Array.from({ length: n }, (_, k) => primPoint(arc, a.bulge! > 0 ? arc.start + (arc.sweep * k) / n : arc.start + arc.sweep * (1 - k / n)));
   });
+
+/** What an outline encloses, mm², arcs counted exactly. */
+function areaOf(p: CutPath): number {
+  if (p.circle) return Math.PI * p.circle.r ** 2;
+  return Math.abs(
+    p.points.reduce((sum, a, i) => {
+      const b = p.points[(i + 1) % p.points.length];
+      const turn = 4 * Math.atan(a.bulge ?? 0);
+      const r = a.bulge ? dist(a, b) / 2 / Math.sin(turn / 2) : 0;
+      return sum + cross(a, b) / 2 + (r * r * (turn - Math.sin(turn))) / 2;
+    }, 0),
+  );
+}
+
+/** How far from square an edge may be over its whole length, mm, before it is pointed out. */
+const SQUARE = 0.02;
+/** An edge that is off by no more than this was hardly meant to slant, degrees. */
+const NEARLY = 2;
+
+/**
+ * Straight edges of an outline that aren't square to its other ones: a corner that was left out makes one, and the
+ * outline is closed all the same. The outline may lie at any angle; most of its length says what is square.
+ */
+function slantsOf(p: CutPath): { a: Vec2; b: Vec2; off: number }[] {
+  if (!p.closed || p.circle) return [];
+  const edges = p.points.map((a, i) => ({ a, b: p.points[(i + 1) % p.points.length], arc: !!a.bulge })).filter((e) => !e.arc).map((e) => ({ ...e, len: dist(e.a, e.b), dir: Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x) }));
+  /** Angle to the nearest square direction, radians. */
+  const from = (dir: number, main: number) => dir - main - Math.round((dir - main) / (Math.PI / 2)) * (Math.PI / 2);
+  const square = (e: (typeof edges)[number], main: number) => e.len * Math.abs(Math.sin(from(e.dir, main))) <= SQUARE;
+  let best = { len: 0, main: 0 };
+  // The long edges say it; short ones of a many-sided curve needn't be tried.
+  for (const { dir } of [{ dir: 0 }, ...[...edges].sort((x, y) => y.len - x.len).slice(0, 12)]) {
+    const len = edges.reduce((s, e) => s + (square(e, dir) ? e.len : 0), 0);
+    if (len > best.len + JOIN) best = { len, main: dir };
+  }
+  const all = edges.reduce((s, e) => s + e.len, 0);
+  // With hardly any square edges it is a shape of its own, such as a hexagon or a traced curve.
+  if (best.len < all / 2) return [];
+  return edges.filter((e) => e.len > 1 && !square(e, best.main)).map((e) => ({ a: e.a, b: e.b, off: Math.abs((from(e.dir, best.main) * 180) / Math.PI) }));
+}
 
 export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice: CutChoice = {}): CutResult {
   const say = choice.say ?? ((mm: number) => `${+mm.toFixed(2)} mm`);
@@ -481,10 +560,23 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
     const q = interiorPoint(c.flat);
     c.p.depth = around.search({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y }).filter((o) => o !== c && o.minX <= c.minX + JOIN && o.maxX >= c.maxX - JOIN && o.minY <= c.minY + JOIN && o.maxY >= c.maxY - JOIN && pointInRing(q, o.flat)).length;
   }
+  const notes = paths.flatMap((p): CutNote[] => {
+    const all = slantsOf(p);
+    const line = (e: (typeof all)[number]) => `from ${place(e.a)} to ${place(e.b)}`;
+    const near = all.filter((e) => e.off <= NEARLY);
+    const rest = all.filter((e) => e.off > NEARLY).sort((x, y) => dist(y.a, y.b) - dist(x.a, x.b));
+    const middle = (e: (typeof all)[number]) => scale(add(e.a, e.b), 0.5);
+    return [
+      ...(near.length ? [{ ids: p.ids, at: middle(near[0]), message: `${near.length === 1 ? "An edge is" : `${near.length} edges are`} almost square to the others, but not quite: ${near.slice(0, 3).map((e) => `${line(e)}, ${+e.off.toFixed(2) || "less than 0.01"}° off`).join("; ")}.` }] : []),
+      ...(rest.length ? [{ ids: p.ids, at: middle(rest[0]), message: `${rest.length === 1 ? "An edge slants" : `${rest.length} edges slant`}: ${rest.slice(0, 3).map(line).join("; ")}${rest.length > 3 ? "; and more" : ""}. Is that meant, or is a corner missing?` }] : []),
+    ];
+  });
   const boxes = laid.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }));
   return {
     paths,
     problems,
+    notes,
+    area: closed.reduce((s, c) => s + (c.p.depth! % 2 ? -1 : 1) * areaOf(c.p), 0),
     ready: problems.every((p) => p.fixed),
     box: boxes.length ? boxes.reduce(unionBox) : null,
     parts: closed.filter((c) => c.p.depth! % 2 === 0).length,

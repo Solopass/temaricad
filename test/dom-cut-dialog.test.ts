@@ -54,7 +54,7 @@ test("an open outline is named, and the window says ready once it is closed", as
   expect(m.button("Export Anyway")).toBeDefined();
   await act(async () => run("draw.line", { from: [0, 0.5], to: [0, 0] }));
   expect(m.status()).toContain("Ready to cut");
-  expect(m.status()).toContain("1 part, 0 holes. Overall 100 x 50 mm.");
+  expect(m.status()).toContain("1 part, 0 holes. Overall 100 x 50 mm, area 2");
   await m.press("Export DXF");
   await act(async () => void (await Bun.sleep(20)));
   expect(saved!.name).toEndWith(".dxf");

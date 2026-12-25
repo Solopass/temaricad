@@ -79,7 +79,7 @@ export function CutDialog({ onClose }: { onClose(): void }) {
             {r.paths.length > 0 && (
               <div>
                 {n(r.parts, "part")}, {n(r.holes, "hole")}
-                {r.open > 0 && `, ${n(r.open, "open line")}`}. Overall {r.width} x {r.height} {r.unit}.
+                {r.open > 0 && `, ${n(r.open, "open line")}`}. Overall {r.width} x {r.height} {r.unit}{r.area > 0 && `, area ${r.size2} ${r.unit === "in" ? "sq in" : "mm²"}`}.
               </div>
             )}
           </div>
@@ -97,6 +97,21 @@ export function CutDialog({ onClose }: { onClose(): void }) {
               ))}
               {todo.length > 50 && <li>And {todo.length - 50} more.</li>}
             </ul>
+          )}
+          {r.notes.length > 0 && (
+            <div>
+              <b>Is this meant?</b>
+              <ul className="flex max-h-[120px] flex-col gap-1 overflow-auto">
+                {r.notes.slice(0, 50).map((p, i) => (
+                  <li key={i} className="flex items-start gap-1">
+                    <span className="flex-1">{p.message}</span>
+                    <button className="mac-btn px-1" onClick={() => show(p.ids, p.at)}>
+                      Show
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {done.length > 0 && (
             <div className="text-[11px] text-[#444]">

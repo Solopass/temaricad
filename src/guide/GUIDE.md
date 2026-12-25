@@ -254,8 +254,9 @@ A layout is a sheet of paper with one or more windows (viewports) on the drawing
 Writes a DXF with only the shapes to cut, at full size, for a router, laser, waterjet or plasma cutter. The window stays open beside the drawing and checks it again after every change.
 - **What goes in**: everything on the layers you tick, or only the selected shapes. Texts, dimensions, tables, 3D views and revision marks stay out. Words to engrave must be drawn as shapes.
 - **Ready to cut**: the window says so, or lists what is wrong: outlines that are open, the same line on two layers, lines that lie partly on each other or cross, dashed lines. **Show** goes to the place.
+- **Is this meant?** lists edges that slant while most of the outline is square. A corner you left out makes such an edge, and the outline is closed all the same. The area helps to notice it, too.
 - **Done for you in the file**: line ends that touch become one outline, a shape drawn exactly twice goes in once, and ellipses and smooth curves become arcs that stay within 0.01 mm of the curve. The drawing itself is not changed.
-- **Close gaps up to** joins ends that don't quite meet, at most 5 mm apart. Leave it at 0 and fix the drawing if you want to see each one.
+- **Close gaps up to** joins ends that don't quite meet, at most 5 mm apart. Straight edges get longer or shorter and keep their direction. Leave it at 0 and fix the drawing if you want to see each one.
 - The file keeps your layer names, so give each kind of work (cut through, pocket, drill) its own layer. Its lower left corner lies at 0,0, and inner holes come before the outline around them.
 - **Set in the machine's own program**: cutter size, which side of the line to cut, depth, tabs and how parts lie on the sheet. Inside corners come out as round as the cutter. Compare the overall size in the window with the size the machine's program shows, before you cut.
 

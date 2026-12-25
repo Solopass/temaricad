@@ -181,3 +181,45 @@ test("nothing to cut is refused in words", () => {
   expect(!r.ok && r.error.message).toContain("nothing to cut");
   expect(check(make([])).ready).toBe(false);
 });
+
+test("closing a gap keeps the edges square: they get longer or shorter, and don't turn", () => {
+  const corners = (list: any[]) => {
+    const r = cut(make(list), { gap: 0.5 });
+    expect(r).toMatchObject({ ready: true, parts: 1 });
+    expect(r.notes).toBeUndefined();
+    return (r.back.entities[0] as PolylineEntity).points.map((p) => [+p.x.toFixed(4), +p.y.toFixed(4)]).sort().join(" ");
+  };
+  const square = "0,0 0,50 100,0 100,50";
+  // The right side stops short of the top edge, or runs past it; the loop is walked from every side.
+  for (const top of [49.6, 50.4]) {
+    const lines = [line(0, 0, 100, 0), line(100, 0, 100, top), line(100, 50, 0, 50), line(0, 50, 0, 0)];
+    for (let i = 0; i < 4; i++) expect(corners([...lines.slice(i), ...lines.slice(0, i)])).toBe(square);
+  }
+  // Both edges stop short, and an edge in two parts.
+  expect(corners([line(0, 0, 100, 0), line(100, 0, 100, 49.8), line(99.7, 50, 0, 50), line(0, 50, 0, 0)])).toBe(square);
+  // Side by side, no corner can close it, so a short line does.
+  expect(corners([line(0, 0, 100, 0), line(100, 0, 100, 25), line(100.4, 25, 100.4, 50), line(100.4, 50, 0, 50), line(0, 50, 0, 0)])).toBe("0,0 0,50 100,0 100,25 100.4,25 100.4,50");
+});
+
+test("a missing corner is pointed out, with the area, and is still ready", () => {
+  const slots = [[600, 0], [600, 300], [459, 300], [459, 150], [441, 150], [441, 300], [309, 300], [309, 150], [291, 150], [291, 300], [159, 300], [159, 150], [141, 150], [141, 300]];
+  const shape = (points: number[][]): Part<Entity> => ({ kind: "polyline", closed: true, points: points.map(([x, y]) => ({ x, y })) });
+  const whole = check(make([shape([[0, 0], ...slots, [0, 300]])]));
+  expect(whole).toMatchObject({ ready: true, area: 600 * 300 - 3 * 18 * 150 });
+  expect(whole.notes).toBeUndefined();
+  const bad = check(make([shape([[0, 0], ...slots])]));
+  expect(bad).toMatchObject({ ready: true, area: whole.area - (141 * 300) / 2 });
+  expect(bad.notes).toHaveLength(1);
+  expect(bad.notes[0].message).toContain("An edge slants: from (141 mm, 300 mm) to (0 mm, 0 mm)");
+  // Turned as a whole it is just as square; a hair off square is said in its own words; a hexagon is itself.
+  const turn = ([x, y]: number[]) => [x * Math.cos(0.3) - y * Math.sin(0.3), x * Math.sin(0.3) + y * Math.cos(0.3)];
+  expect(check(make([shape([[0, 0], ...slots, [0, 300]].map(turn))])).notes).toBeUndefined();
+  expect(check(make([shape([[0, 0], [100, 0], [100, 49.6], [0, 50]])])).notes[0].message).toContain("almost square");
+  expect(check(make([shape([0, 1, 2, 3, 4, 5].map((i) => [50 * Math.cos((i * Math.PI) / 3), 50 * Math.sin((i * Math.PI) / 3)]))])).notes).toBeUndefined();
+});
+
+test("a hole's size is drawn in the same font as the other sizes in a picture", async () => {
+  const { rasterize } = await import("../src/api/rasterize");
+  const say = (sign: string) => rasterize(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="5" y="30" font-family="Helvetica, Arial, sans-serif" font-size="24">${sign}40.00 mm</text></svg>`, 200, "white").base64;
+  expect(say("⌀")).toBe(say("Ø"));
+});

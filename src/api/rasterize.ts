@@ -33,6 +33,8 @@ export function rasterize(svg: string, width: number, background: string): PngRe
   }
   let img: ReturnType<InstanceType<typeof Resvg>["render"]>;
   let png: Uint8Array;
+  // Arial and Helvetica have no ⌀, and resvg then sets the whole text in another font. Ø stands in, as in the PDF.
+  svg = svg.replaceAll("⌀", "Ø");
   try {
     img = new Resvg(svg, { fitTo: { mode: "width", value: width }, ...(background === "none" ? {} : { background }) }).render();
     png = img.asPng();

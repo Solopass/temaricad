@@ -30,9 +30,11 @@ const told = (r: CutCheck) => ({
   units: r.unit,
   width: r.width,
   height: r.height,
+  area: r.size2,
   parts: r.parts,
   holes: r.holes,
   openLines: r.open,
+  ...(r.notes.length ? { notes: r.notes.slice(0, MOST).map((n) => ({ message: n.message, ids: n.ids.slice(0, MOST), at: { x: r2(n.at.x), y: r2(n.at.y) } })) } : {}),
   problems: r.problems.slice(0, MOST).map((p) => ({ type: p.type, ...(p.fixed ? { fixed: true } : {}), message: p.message, ids: p.ids.slice(0, MOST), ...(p.at ? { at: { x: r2(p.at.x), y: r2(p.at.y) } } : {}) })),
   ...(r.problems.length > MOST ? { moreProblems: r.problems.length - MOST } : {}),
 });
@@ -40,7 +42,7 @@ const told = (r: CutCheck) => ({
 register({
   name: "cut.check",
   summary:
-    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. Compare width and height with the size the part should have.",
+    "Is it ready to cut on a CNC machine? Looks for open outlines, lines drawn twice or on top of each other, outlines that cross, and dashed lines, and says what a cutting file leaves out (texts, dimensions, tables). `fixed` marks what export.cut takes care of by itself; ready is true when nothing else is left. `notes` point out edges that slant, which a missing corner causes too; they don't change ready. Compare width, height and area (square units, holes taken off) with what the part should have.",
   mutates: false,
   args: { type: "object", properties: CHOICE, additionalProperties: false },
   run: (s, a) => told(checkCut(s.doc, s.index.ctx, choice(s, a))),

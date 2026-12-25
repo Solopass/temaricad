@@ -939,7 +939,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "check_cutting",
     description:
-      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. Without ids or layers it checks everything visible.",
+      "Check whether shapes are ready for a CNC machine (router, laser, plasma, waterjet): finds open outlines, lines drawn twice or on top of each other, crossing outlines and dashed lines, and gives the overall size, parts and holes. Problems with fixed: true are taken care of by export_cutting; repair the others, then check again. ready does not mean that the shape is right: compare width, height and area (square units, without the holes) with the task, and read notes: an edge that slants without being asked for means a corner point is missing or wrong. Without ids or layers it checks everything visible.",
     inputSchema: obj(cutChoice, []),
   },
   {
