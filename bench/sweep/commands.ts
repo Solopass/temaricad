@@ -58,6 +58,15 @@ const builders: Record<string, () => Ids> = {
     must("doc.set", { units: "mm" });
     return {};
   },
+  "drilled panels": () => {
+    must("doc.set", { units: "mm" });
+    must("draw.rect", { id: "P1", from: [0, 0], to: [1500, 1400] });
+    must("draw.text", { text: "M-1", at: [300, 300], height: 2 });
+    for (const [i, x] of [50, 750, 1450].entries()) for (const [j, y] of [60, 700, 1340].entries()) must("draw.circle", { center: [x, y], r: i === 1 && j === 1 ? 2.5 : 5 });
+    must("draw.polyline", { id: "P2", points: [[1510, 0], [3610, 0], [3610, 900], [2600, 900], [2600, 2000], [1510, 2000]], closed: true });
+    must("draw.text", { text: "M-2", at: [1800, 300], height: 2 });
+    return {};
+  },
   shapes: () => {
     must("doc.set", { units: "mm" });
     must("layer.add", { id: "extra", name: "Extra" });
@@ -215,6 +224,8 @@ export const GOOD: Record<string, Good> = {
   get: ["shapes", { id: "R1" }],
   group: ["shapes", { ids: ["R1", "C1"] }],
   history: ["history", {}],
+  "holes.check": ["drilled panels", { panels: ["M-1"], edge: 20, thickness: 10, fixed: 5 }],
+  "holes.copy": ["drilled panels", { from: ["M-1"], to: ["M-2"], edges: { bottom: 75 }, spacing: 700, fixed: 5, replace: true }],
   "import.dxf": ["shapes", { text: DXF_LINE, merge: true }],
   join: ["shapes", { ids: ["L1", "L4"] }],
   "layer.active": ["shapes", { layer: "Extra" }],

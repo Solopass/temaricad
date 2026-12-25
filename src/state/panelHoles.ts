@@ -1,0 +1,470 @@
+// Panels with holes in the drawing: closed shapes, the circles in them, and the numbers written on them. Copies a hole
+// pattern from some to others (kernel/holePattern), and looks for what a shop would ask about.
+import RBush from "rbush";
+import { EDGES, type Doubt, type Edge, LEAST_EDGE, MOST_APART, MOST_EDGE, type PatternOptions, type PatternPanel, type PatternSource, farthestApart, planHoles, rowText } from "../kernel/holePattern";
+import { depthIn } from "../kernel/panelShape";
+import { isImperial, sizeText } from "../kernel/panels";
+import { type PrimContext, textCorners } from "../kernel/prims";
+import { entityToRings, pointInRings, ringArea } from "../kernel/regionOps";
+import type { BBox, CadDocument, CircleEntity, Entity, Id, TextEntity } from "../kernel/types";
+import type { Vec2 } from "../kernel/vec";
+import type { Op } from "./ops";
+
+/** Arrange ▸ Panel Holes. */
+export const openHoles = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "holes.open" }));
+
+/** The names of holes made here, so that they can be listed and found again. */
+export const HOLE_TAG = "panel hole";
+export const FIXED_TAG = "fixed hole";
+export const DOUBT_TAG = "check this hole";
+
+/** A circle wider than this is not a hole for a rivet or a screw, mm. Our own choice, as are the next ones. */
+export const MAX_HOLE = 30;
+const MIN_HOLE = 1;
+/** Rings drawn around a hole to make it easier to see go along with it, up to this width. */
+const MAX_RING = 150;
+/** Shapes narrower than this are not panels but labels and marks. */
+const MIN_PANEL = 60;
+/** Panels with no more than this between them lie side by side. */
+const JOINT = 60;
+/** Holes nearer to each other than this would run together or leave too little between them. */
+const MIN_APART = 25;
+/** Holes that differ by less than this were drilled with the same bit. */
+const SAME_BIT = 0.3;
+
+const MARK = /^(?:[A-Z]{1,2} ?|[A-Z]{1,4}[-.] ?)\d{1,4}[A-Z]?$/i;
+const NO_HOLES = /\bno\s+(?:\w+\s+)?holes?\b/i;
+const FIXED = /(^|[^a-z])fix(ed)?([^a-z]|$)/i;
+
+export interface PanelHole {
+  /** Its circles, the hole itself first and then rings around it. */
+  circles: CircleEntity[];
+  c: Vec2;
+  /** Width of the hole, mm. */
+  d: number;
+  fixed: boolean;
+}
+export interface HolePanel {
+  e: Entity;
+  rings: Vec2[][];
+  box: BBox;
+  /** The number written on it, if any. */
+  mark: string | null;
+  /** Texts on it that say it gets no holes. */
+  none: string | null;
+  holes: PanelHole[];
+  /** What to call it in a message. */
+  name: string;
+}
+export interface FoundHoles {
+  panels: HolePanel[];
+  /** How the fixed holes were told from the others: null when they can't be. */
+  fixedBy: "layer" | "size" | null;
+  /** Widths of the holes there are, mm. */
+  sizes: number[];
+  /** Circles as small as a hole that touch the outline of a panel from outside. */
+  loose: { circle: CircleEntity; panel: HolePanel }[];
+}
+
+const boxOf = (pts: Vec2[]): BBox => ({ minX: Math.min(...pts.map((p) => p.x)), minY: Math.min(...pts.map((p) => p.y)), maxX: Math.max(...pts.map((p) => p.x)), maxY: Math.max(...pts.map((p) => p.y)) });
+const widthOf = (b: BBox) => b.maxX - b.minX;
+const heightOf = (b: BBox) => b.maxY - b.minY;
+const letters = (mark: string) => (/^[a-z]+/i.exec(mark)?.[0] ?? "").toUpperCase();
+const sameMark = (a: string) => a.toUpperCase().replace(/[\s.-]/g, "");
+
+/** Every closed shape that can be a panel, with the holes and the number on it. `fixed`: the width of the fixed holes, when it was given. */
+export function findHoles(doc: CadDocument, ctx?: PrimContext, fixed?: number): FoundHoles {
+  const shown = new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id));
+  const layerName = new Map(doc.layers.map((l) => [l.id, l.name]));
+  // Details, flat patterns, sections and fastening layouts are pictures of panels, with marks for holes that have no real size.
+  const views = new Set(doc.entities.flatMap((e) => (e.kind === "polyline" && (e.panelDetails || e.panelFlats || e.panelView || e.view3d) ? (e.groups ?? []).slice(-1) : [])));
+  const layouts = new Set(doc.entities.flatMap((e) => (e.kind === "polyline" && e.panels ? (e.groups ?? []).slice(-1) : [])));
+  const ents = doc.entities.filter((e) => !e.bufferOf && e.revision === undefined && shown.has(e.layerId) && !e.groups?.some((g) => views.has(g)));
+
+  type Shape = HolePanel & { area: number; order: number };
+  const shapes: Shape[] = [];
+  ents.forEach((e, order) => {
+    if (e.kind !== "rect" && !(e.kind === "polyline" && e.closed && !e.panels) && !(e.kind === "polygon" && !e.mask && !e.picture)) return;
+    const rings = entityToRings(e, ctx);
+    if (!rings) return;
+    const box = boxOf(rings[0]);
+    if (Math.min(widthOf(box), heightOf(box)) < MIN_PANEL) return;
+    shapes.push({ e, rings, box, mark: null, none: null, holes: [], name: e.tags?.[0] ?? e.id, area: Math.abs(ringArea(rings[0])), order });
+  });
+  const tree = new RBush<BBox & { s: Shape }>().load(shapes.map((s) => ({ ...s.box, s })));
+  /** The shapes around a point, the smallest first. Of two on top of each other, the one drawn first. */
+  const around = (p: Vec2): Shape[] =>
+    tree
+      .search({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y })
+      .map((x) => x.s)
+      .filter((s) => pointInRings(p, s.rings))
+      .sort((a, b) => (Math.abs(a.area - b.area) < 1e-3 * a.area ? a.order - b.order : a.area - b.area));
+
+  // Numbers. One in a small box of its own belongs to the shape around that box.
+  const labels = new Set<Shape>();
+  const written: { t: TextEntity; mid: Vec2 }[] = [];
+  for (const t of ents) {
+    if (t.kind !== "text" || !t.text.trim() || t.room) continue;
+    const b = boxOf(textCorners(t, ctx));
+    const mid = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+    written.push({ t, mid });
+    const [inner, outer] = around(mid);
+    if (outer && widthOf(b) * heightOf(b) > 0.2 * inner.area && b.minX >= inner.box.minX && b.maxX <= inner.box.maxX && b.minY >= inner.box.minY && b.maxY <= inner.box.maxY) labels.add(inner);
+  }
+  const holder = (p: Vec2) => around(p).find((s) => !labels.has(s));
+  for (const { t, mid } of written) {
+    const s = holder(mid);
+    if (!s) continue;
+    const first = t.text.trim().split(/\n/)[0].trim();
+    if (s.mark === null && (MARK.test(first) || (/^\d{1,4}$/.test(first) && t.groups?.some((g) => layouts.has(g)) && t.style?.bold))) s.mark = first;
+    if (NO_HOLES.test(t.text)) s.none = t.text.trim().replace(/\s+/g, " ");
+  }
+
+  // Holes, with the rings around them.
+  const circles = ents.filter((e): e is CircleEntity => e.kind === "circle" && e.r * 2 <= MAX_RING && e.r * 2 >= MIN_HOLE).sort((a, b) => a.r - b.r);
+  const at = new Map<string, PanelHole>();
+  const loose: FoundHoles["loose"] = [];
+  const spots = (c: Vec2) => [0, 1, -1].flatMap((i) => [0, 1, -1].map((j) => `${Math.round(c.x) + i},${Math.round(c.y) + j}`));
+  for (const c of circles) {
+    const same = spots(c.center).map((k) => at.get(k)).find((h) => h && Math.hypot(h.c.x - c.center.x, h.c.y - c.center.y) < 0.5);
+    if (same) {
+      same.circles.push(c);
+      continue;
+    }
+    if (c.r * 2 > MAX_HOLE) continue;
+    const s = holder(c.center);
+    if (!s) {
+      const near = tree.search({ minX: c.center.x - c.r, minY: c.center.y - c.r, maxX: c.center.x + c.r, maxY: c.center.y + c.r }).map((x) => x.s).find((x) => !labels.has(x) && Math.abs(depthIn(x.rings, c.center)) < c.r);
+      if (near) loose.push({ circle: c, panel: near });
+      continue;
+    }
+    const hole: PanelHole = { circles: [c], c: c.center, d: 2 * c.r, fixed: false };
+    at.set(`${Math.round(c.center.x)},${Math.round(c.center.y)}`, hole);
+    s.holes.push(hole);
+  }
+
+  const panels = shapes.filter((s) => !labels.has(s));
+  for (const p of panels) if (p.mark) p.name = p.mark;
+  const holes = panels.flatMap((p) => p.holes);
+  const sizes: number[] = [];
+  for (const d of holes.map((h) => h.d).sort((a, b) => a - b)) if (!sizes.length || d - sizes.at(-1)! > SAME_BIT) sizes.push(d);
+  // Which ones are fixed: by what their layer or their name says, else the smallest size, when that is the rare one.
+  const says = (h: PanelHole) => h.circles.some((c) => FIXED.test(layerName.get(c.layerId) ?? "") || c.tags?.some((t) => FIXED.test(t)));
+  let fixedBy: FoundHoles["fixedBy"] = null;
+  if (fixed !== undefined) {
+    for (const h of holes) h.fixed = Math.abs(h.d - fixed) <= SAME_BIT;
+    fixedBy = holes.some((h) => h.fixed) ? "size" : null;
+  } else {
+    // Both count: on one sheet some can be named and others only drawn smaller.
+    const said = holes.filter(says);
+    const small = sizes.length > 1 ? holes.filter((h) => h.d <= sizes[0] + SAME_BIT) : [];
+    if (small.length * 2 < holes.length && small.length) {
+      for (const h of small) h.fixed = true;
+      fixedBy = "size";
+    }
+    if (said.length && said.length < holes.length) {
+      for (const h of said) h.fixed = true;
+      fixedBy ??= "layer";
+    }
+  }
+  return { panels, fixedBy, sizes, loose };
+}
+
+/** The panels among the shapes: those with holes, and those numbered the way they are. */
+function numbered(f: FoundHoles): HolePanel[] {
+  const kinds = new Set(f.panels.flatMap((p) => (p.holes.length && p.mark ? [letters(p.mark)] : [])));
+  return f.panels.filter((p) => p.holes.length || (p.mark && (!kinds.size || kinds.has(letters(p.mark)))));
+}
+
+/** The panels that ids, numbers or names stand for. An id can also be that of a hole or a number on the panel. */
+export function panelsFor(doc: CadDocument, f: FoundHoles, refs: string[], ctx?: PrimContext): { panels: HolePanel[]; missing: string[]; double: { ref: string; panels: HolePanel[] }[] } {
+  const out = new Set<HolePanel>();
+  const missing: string[] = [];
+  const double: { ref: string; panels: HolePanel[] }[] = [];
+  for (const ref of refs) {
+    const byId = f.panels.find((p) => p.e.id === ref);
+    const e = byId ? null : doc.entities.find((x) => x.id === ref);
+    if (byId) out.add(byId);
+    else if (e) {
+      const mid = e.kind === "circle" ? e.center : e.kind === "text" ? centre(boxOf(textCorners(e, ctx))) : null;
+      const on = mid && f.panels.filter((p) => pointInRings(mid, p.rings)).sort((a, b) => Math.abs(ringArea(a.rings[0])) - Math.abs(ringArea(b.rings[0])))[0];
+      if (on) out.add(on);
+      else missing.push(ref);
+    } else {
+      const key = sameMark(ref);
+      const hits = f.panels.filter((p) => p.mark && sameMark(p.mark) === key);
+      const named = hits.length ? hits : f.panels.filter((p) => p.e.tags?.some((t) => t.toLowerCase() === ref.trim().toLowerCase()));
+      if (!named.length) missing.push(ref);
+      // Several shapes can share a name on purpose, but not a panel number.
+      else if (hits.length > 1) double.push({ ref, panels: hits });
+      else for (const p of named) out.add(p);
+    }
+  }
+  return { panels: [...out], missing, double };
+}
+const centre = (b: BBox): Vec2 => ({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
+
+/** Is another panel along each side, over at least half of it? */
+function besideOf(p: HolePanel, all: HolePanel[]): Record<Edge, boolean> {
+  const share = (a0: number, a1: number, b0: number, b1: number) => (Math.min(a1, b1) - Math.max(a0, b0)) / (a1 - a0);
+  const { box: b } = p;
+  const covered = { left: 0, right: 0, top: 0, bottom: 0 };
+  for (const q of all) {
+    if (q === p) continue;
+    const c = q.box;
+    const [x, y] = [Math.max(0, share(b.minX, b.maxX, c.minX, c.maxX)), Math.max(0, share(b.minY, b.maxY, c.minY, c.maxY))];
+    const next = (gap: number) => gap > -1 && gap <= JOINT;
+    if (next(b.minX - c.maxX)) covered.left += y;
+    if (next(c.minX - b.maxX)) covered.right += y;
+    if (next(c.minY - b.maxY)) covered.top += x;
+    if (next(b.minY - c.maxY)) covered.bottom += x;
+  }
+  return { left: covered.left >= 0.5, right: covered.right >= 0.5, top: covered.top >= 0.5, bottom: covered.bottom >= 0.5 };
+}
+
+const local = (p: HolePanel) => (v: Vec2): Vec2 => ({ x: v.x - p.box.minX, y: v.y - p.box.minY });
+const patternPanel = (p: HolePanel, all: HolePanel[]): PatternPanel => ({ rings: p.rings.map((r) => r.map(local(p))), width: widthOf(p.box), height: heightOf(p.box), beside: besideOf(p, all) });
+const sizeWords = (p: HolePanel, doc: CadDocument) => `${sizeText(widthOf(p.box), doc.units)} x ${sizeText(heightOf(p.box), doc.units)}${isImperial(doc.units) ? "" : " mm"}`;
+export { sizeWords as panelSize };
+/** A shape that was turned: its rows and columns would not run along its edges. */
+const turned = (p: HolePanel) => !p.rings[0].some((a, i, r) => Math.abs(a.x - r[(i + 1) % r.length].x) < 1e-3 || Math.abs(a.y - r[(i + 1) % r.length].y) < 1e-3);
+
+export interface CopyOptions extends PatternOptions {
+  /** Take away the holes that a panel has already. Otherwise such a panel is left alone. */
+  replace?: boolean;
+  /** Width of the fixed holes. Missing: told by the layer, or by their size. */
+  fixed?: number;
+}
+export interface CopiedPanel {
+  panel: HolePanel;
+  holes: { id: Id; at: Vec2; fixed: boolean; doubt?: true }[];
+  rows: number;
+  columns: number;
+  /** From the left edge to the right one, and from the top down. */
+  across: string;
+  down: string;
+}
+export interface HoleDoubt {
+  panels: string[];
+  text: string;
+  holes: Id[];
+}
+export interface CopyPlan {
+  ops: Op[];
+  done: CopiedPanel[];
+  /** Panels that got nothing, and why. */
+  skipped: { panel: HolePanel; why: string }[];
+  /** How it worked, once for all panels. */
+  how: string[];
+  doubts: HoleDoubt[];
+  removed: number;
+}
+
+/** What to draw to give the panels `to` the holes of the panels `from`. */
+export function copyHoles(doc: CadDocument, f: FoundHoles, from: HolePanel[], to: HolePanel[], o: CopyOptions, newId: () => Id): CopyPlan {
+  const say = (mm: number) => sizeText(mm, doc.units) + (isImperial(doc.units) ? "" : " mm");
+  const wall = [...new Set([...numbered(f), ...from, ...to])];
+  const sources = from.map((p): PatternSource => ({ ...patternPanel(p, wall), name: p.name, holes: p.holes.map((h) => ({ at: local(p)(h.c), fixed: h.fixed })) }));
+  const skipped: CopyPlan["skipped"] = [];
+  const done: CopiedPanel[] = [];
+  const added: Entity[] = [];
+  const gone = new Set<Id>();
+  const doubts = new Map<string, HoleDoubt>();
+  const doubt = (panel: string, d: { text: string; holes: Id[] }) => {
+    const known = doubts.get(d.text);
+    if (known) {
+      known.panels.push(panel);
+      known.holes.push(...d.holes);
+    } else doubts.set(d.text, { panels: [panel], ...d });
+  };
+  const layers = new Map(doc.layers.map((l) => [l.id, l]));
+  const ownGroups = new Set(doc.entities.flatMap((e) => (e.kind === "polyline" && e.panels ? (e.groups ?? []).slice(-1) : [])));
+  const sides: Record<"free" | "joint", string[]> = { free: [], joint: [] };
+  let inLayout = false;
+  for (const panel of to) {
+    const skip = (why: string) => void skipped.push({ panel, why });
+    if (from.includes(panel)) skip("the holes come from this panel");
+    else if (panel.none) skip(`it says ${JSON.stringify(panel.none.slice(0, 60))}`);
+    else if (panel.holes.length && !o.replace) skip(`it has ${panel.holes.length === 1 ? "a hole" : `${panel.holes.length} holes`} already`);
+    else if (panel.holes.some((h) => h.circles.some((c) => c.locked || layers.get(c.layerId)?.locked))) skip("its holes are locked");
+    else if (turned(panel)) skip("it stands at an angle. Turn it straight first");
+    else {
+      const plan = planHoles(sources, patternPanel(panel, wall), doc.units, o);
+      if (!plan.holes.length) {
+        skip("no hole fits on it at these distances from its edges");
+        continue;
+      }
+      for (const h of panel.holes) for (const c of h.circles) gone.add(c.id);
+      const beside = besideOf(panel, wall);
+      for (const kind of ["free", "joint"] as const) {
+        const list = plan.unlikeSides.filter((e) => beside[e] === (kind === "joint"));
+        if (list.length) sides[kind].push(`${panel.name} (${list.join(", ")})`);
+      }
+      const layout = panel.e.groups?.some((g) => ownGroups.has(g));
+      inLayout ||= !!layout;
+      // Holes move along with a panel that is in a group. A layout made by the program counts its shapes, so they stay out of that one.
+      const groups = layout ? undefined : panel.e.groups;
+      const doubtful = new Set(plan.doubts.flatMap((d) => d.holes));
+      const holes = plan.holes.map((h, n) => {
+        const at = { x: panel.box.minX + h.at.x, y: panel.box.minY + h.at.y };
+        const ids = from[h.from.source].holes[h.from.hole].circles.map((c) => {
+          const { id: _i, groups: _g, locked: _l, tags: _t, center: _c, ...look } = c;
+          const id = newId();
+          added.push({ ...look, id, center: at, tags: [HOLE_TAG, ...(h.fixed ? [FIXED_TAG] : []), ...(h.doubt || doubtful.has(n) ? [DOUBT_TAG] : [])], ...(groups?.length ? { groups } : {}) });
+          return id;
+        });
+        return { id: ids[0], at, fixed: h.fixed, ...(h.doubt || doubtful.has(n) ? { doubt: true as const } : {}) };
+      });
+      const height = heightOf(panel.box);
+      done.push({ panel, holes, rows: plan.ys.length, columns: plan.xs.length, across: rowText(plan.xs, widthOf(panel.box), doc.units), down: rowText(plan.ys.map((y) => height - y).reverse(), height, doc.units) });
+      plan.doubts.forEach((d: Doubt) => doubt(panel.name, { text: d.text, holes: d.holes.map((n) => holes[n].id) }));
+      for (const h of holes) {
+        const depth = depthIn(panel.rings, h.at);
+        if (depth < LEAST_EDGE - 0.05) doubt(panel.name, { text: `Holes stand less than ${say(LEAST_EDGE)} from an edge, the least that Trespa allows.`, holes: [h.id] });
+      }
+    }
+  }
+  const bare = (list: string[]) => list.map((x) => x.replace(/ \([a-z, ]+\)$/, ""));
+  const some = (list: string[]) => (list.length > 15 ? `${list.slice(0, 15).join(", ")} and ${list.length - 15} more` : list.join(", "));
+  if (sides.free.length) doubts.set("free", { panels: bare(sides.free), text: `These edges have no panel beside them, and the source has none like that, so they got the distance of an edge beside a panel: ${some(sides.free)}. At a window, at the end or at the foot of a wall it is often another one. Add a panel from such a place to the sources, or give the distance.`, holes: [] });
+  if (sides.joint.length) doubts.set("joint", { panels: bare(sides.joint), text: `These edges have a panel beside them, and on the source that edge is free: ${some(sides.joint)}. Check the distance.`, holes: [] });
+  for (const d of doubts.values()) d.panels = [...new Set(d.panels)];
+  const kinds = [...new Set(from.flatMap((p) => p.holes.map((h) => h.d)))];
+  const fixedFrom = from.filter((p) => p.holes.some((h) => h.fixed));
+  const how: string[] = [];
+  if (done.length) {
+    how.push(`The holes keep the distances to the edges that they have on ${from.map((p) => p.name).join(", ")}. Rows and columns between them are spread evenly, to the nearest ${isImperial(doc.units) ? '1/16"' : "mm"}, with ${o.spacing ? `no more than ${say(o.spacing)} between holes` : `as many as it takes to stay near ${say(farthestApart(sources))}, the most there is between two holes on the source`}.`);
+    if (f.fixedBy && fixedFrom.length) how.push(`One fixed hole on each panel: ${f.fixedBy === "layer" ? "told by its layer or name" : `taken to be the ${say(from.flatMap((p) => p.holes).find((h) => h.fixed)!.d)} one, the smaller size`}.`);
+    if (inLayout) how.push("Panels of a panel layout: the panel cutting files take their holes from the fastening layout, not from these circles.");
+    how.push("Spacing and fasteners depend on the wind and on what is behind the panels, so an engineer has to agree before anyone drills.");
+  }
+  if (done.length && !fixedFrom.length) doubt(done[0].panel.name, { text: `No fixed hole was found on the source${kinds.length < 2 ? ", because all its holes have the same size" : ""}, so the copies have none either. Every panel needs one that holds it in place.`, holes: [] });
+  for (const p of fixedFrom) if (p.holes.filter((h) => h.fixed).length > 1) doubt(p.name, { text: "It has more than one fixed hole. The copies get one, since two would keep a panel from moving in the heat.", holes: [] });
+  const at = doc.entities.length - gone.size;
+  const removed = doc.entities.map((entity, index) => ({ op: "remove" as const, entity, index })).filter((x) => gone.has(x.entity.id)).reverse();
+  return { ops: [...removed, ...added.map((entity, n) => ({ op: "add" as const, entity, index: at + n }))], done, skipped, how, doubts: [...doubts.values()], removed: gone.size };
+}
+
+// ------------------------------------------------------------- the check
+
+export interface HoleProblem {
+  type: "double-number" | "no-fixed-hole" | "more-fixed-holes" | "near-edge" | "over-edge" | "close-together" | "far-from-edge" | "far-apart";
+  message: string;
+  ids: Id[];
+  at?: Vec2;
+}
+export interface HoleCheck {
+  problems: HoleProblem[];
+  /** What may be meant, and what couldn't be checked. */
+  notes: { message: string; ids: Id[] }[];
+  panels: number;
+  holes: number;
+  fixed: number;
+}
+export interface CheckOptions {
+  /** Least from the middle of a hole to an edge, mm. */
+  edge?: number;
+  /** Thickness of the panels, mm. Without it the greatest distances aren't checked. */
+  thickness?: number;
+}
+
+export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}, only?: HolePanel[]): HoleCheck {
+  const say = (mm: number) => sizeText(mm, doc.units) + (isImperial(doc.units) ? "" : " mm");
+  const least = o.edge ?? LEAST_EDGE;
+  const all = numbered(f);
+  const list = only ?? all;
+  const drilled = list.filter((p) => p.holes.length);
+  const problems: HoleProblem[] = [];
+  const notes: HoleCheck["notes"] = [];
+  const problem = (type: HoleProblem["type"], message: string, ids: Id[], at?: Vec2) => void problems.push({ type, message, ids, ...(at ? { at } : {}) });
+  const names = (ps: HolePanel[]) => (ps.length > 12 ? `${ps.slice(0, 12).map((p) => p.name).join(", ")} and ${ps.length - 12} more` : ps.map((p) => p.name).join(", "));
+
+  // The same number twice.
+  const marks = new Map<string, HolePanel[]>();
+  for (const p of all) if (p.mark) marks.set(sameMark(p.mark), [...(marks.get(sameMark(p.mark)) ?? []), p]);
+  for (const ps of marks.values()) {
+    if (ps.length < 2 || !ps.some((p) => list.includes(p))) continue;
+    const ids = ps.map((p) => p.e.id);
+    const key = (p: HolePanel) => `${Math.round(widthOf(p.box))} ${Math.round(heightOf(p.box))} ${p.holes.length}`;
+    const spread = ps.some((p) => Math.abs(widthOf(p.box) - widthOf(ps[0].box)) > 1 || Math.abs(heightOf(p.box) - heightOf(ps[0].box)) > 1);
+    if (spread) problem("double-number", `${ps.length} panels of different sizes are marked ${ps[0].mark}: ${ps.map((p) => sizeWords(p, doc)).join(" and ")}. Each needs its own number, or the shop can't tell them apart.`, ids, centre(ps[1].box));
+    else if (new Set(ps.map(key)).size > 1) problem("double-number", `${ps.length} panels are marked ${ps[0].mark} and have the same size, but not the same holes (${ps.map((p) => p.holes.length).join(" and ")}).`, ids, centre(ps[1].box));
+    else notes.push({ message: `${ps.length} equal panels are marked ${ps[0].mark}. That is right when a number stands for a kind of panel, and wrong when every panel has its own.`, ids });
+  }
+
+  // The fixed hole.
+  if (f.fixedBy) {
+    for (const p of drilled) {
+      const fixed = p.holes.filter((h) => h.fixed);
+      if (!fixed.length) problem("no-fixed-hole", `${p.name} has ${p.holes.length === 1 ? "a hole" : `${p.holes.length} holes`} but no fixed one. Every panel needs one that holds it in place, nearest its middle.`, [p.e.id], centre(p.box));
+      else if (fixed.length > 1) problem("more-fixed-holes", `${p.name} has ${fixed.length} fixed holes. With more than one the panel can't move in the heat, and it may crack or bend.`, fixed.map((h) => h.circles[0].id), fixed[1].c);
+    }
+  } else if (drilled.length) notes.push({ message: f.sizes.length < 2 ? `All holes are ${say(f.sizes[0])}, so the fixed hole of each panel can't be told from the others, and wasn't checked. Draw fixed holes in their own size, or on a layer with "fixed" in its name.` : "It isn't clear which holes are the fixed ones, so they weren't checked. Say how wide the fixed holes are, or draw them on a layer with \"fixed\" in its name.", ids: [] });
+
+  // Edges, and holes that run together.
+  for (const p of drilled) {
+    const near = p.holes.map((h) => ({ h, d: depthIn(p.rings, h.c) }));
+    const over = near.filter(({ h, d }) => d < h.d / 2);
+    const close = near.filter(({ h, d }) => d >= h.d / 2 && d < least - 0.05);
+    if (over.length) problem("over-edge", `${over.length === 1 ? "A hole" : `${over.length} holes`} of ${p.name} ${over.length === 1 ? "runs" : "run"} over its edge.`, over.map(({ h }) => h.circles[0].id), over[0].h.c);
+    if (close.length) {
+      const worst = close.reduce((a, b) => (b.d < a.d ? b : a));
+      problem("near-edge", `${close.length === 1 ? "A hole" : `${close.length} holes`} of ${p.name} ${close.length === 1 ? "is" : "are"} too near the edge: ${say(worst.d)}${close.length === 1 ? "" : " at the nearest"} to the middle of the hole, and it should be ${say(least)} or more${o.edge === undefined ? " (Trespa)" : ""}.`, close.map(({ h }) => h.circles[0].id), worst.h.c);
+    }
+    const sorted = [...p.holes].sort((a, b) => a.c.x - b.c.x);
+    const pairs: PanelHole[][] = [];
+    sorted.forEach((a, i) => {
+      for (let j = i + 1; j < sorted.length && sorted[j].c.x - a.c.x < MIN_APART; j++) if (Math.hypot(sorted[j].c.x - a.c.x, sorted[j].c.y - a.c.y) < MIN_APART) pairs.push([a, sorted[j]]);
+    });
+    if (pairs.length) problem("close-together", `${pairs.length === 1 ? "Two holes" : `${pairs.length} pairs of holes`} of ${p.name} are less than ${say(MIN_APART)} apart. One may be left over from an earlier version.`, [...new Set(pairs.flat().map((h) => h.circles[0].id))], pairs[0][0].c);
+  }
+  for (const p of new Set(f.loose.map((l) => l.panel))) {
+    if (!list.includes(p)) continue;
+    const mine = f.loose.filter((l) => l.panel === p);
+    problem("over-edge", `${mine.length === 1 ? "A hole" : `${mine.length} holes`} on the edge of ${p.name} ${mine.length === 1 ? "lies" : "lie"} half outside it.`, mine.map((l) => l.circle.id), mine[0].circle.center);
+  }
+
+  // The greatest distances depend on the thickness.
+  if (o.thickness) {
+    const thick = o.thickness;
+    const reach = MOST_EDGE * thick;
+    // Boards of 10 mm are sold as 3/8", which is a little less.
+    const limit = [...MOST_APART].reverse().find((r) => r.thick <= thick + 0.5);
+    for (const p of drilled) {
+      const cs = p.holes.map((h) => h.c);
+      const away: Record<Edge, number> = { left: Math.min(...cs.map((c) => c.x)) - p.box.minX, right: p.box.maxX - Math.max(...cs.map((c) => c.x)), top: p.box.maxY - Math.max(...cs.map((c) => c.y)), bottom: Math.min(...cs.map((c) => c.y)) - p.box.minY };
+      const far = EDGES.filter((e) => away[e] > reach + 0.5);
+      if (far.length) problem("far-from-edge", `The holes of ${p.name} stay ${say(Math.max(...far.map((e) => away[e])))} away from its ${far.join(", ")} edge${far.length > 1 ? "s" : ""}. Trespa allows ${MOST_EDGE} times the thickness, ${say(reach)}, or the edge can bend.`, [p.e.id], centre(p.box));
+      if (!limit) continue;
+      let worst: { d: number; most: number; a: PanelHole; b: PanelHole } | null = null;
+      for (const up of [false, true]) {
+        const rows = new Map<number, PanelHole[]>();
+        const [along, level] = up ? [(h: PanelHole) => h.c.y, (h: PanelHole) => h.c.x] : [(h: PanelHole) => h.c.x, (h: PanelHole) => h.c.y];
+        for (const h of p.holes) {
+          const key = [...rows.keys()].find((k) => Math.abs(k - level(h)) < 5) ?? level(h);
+          rows.set(key, [...(rows.get(key) ?? []), h]);
+        }
+        for (const row of rows.values()) {
+          row.sort((a, b) => along(a) - along(b));
+          const most = row.length > 2 ? limit.more : limit.two;
+          row.slice(1).forEach((b, i) => {
+            const d = along(b) - along(row[i]);
+            if (d > most + 0.5 && (!worst || d - most > worst.d - worst.most)) worst = { d, most, a: row[i], b };
+          });
+        }
+      }
+      const w = worst as { d: number; most: number; a: PanelHole; b: PanelHole } | null;
+      if (w) problem("far-apart", `Holes of ${p.name} are ${say(w.d)} apart. For boards of ${say(thick)} Trespa allows ${say(w.most)}, and less where the wind is strong.`, [w.a.circles[0].id, w.b.circles[0].id], { x: (w.a.c.x + w.b.c.x) / 2, y: (w.a.c.y + w.b.c.y) / 2 });
+    }
+    if (!limit && drilled.length) notes.push({ message: `Trespa gives no distances between holes for boards thinner than ${say(MOST_APART[0].thick)}, so those weren't checked.`, ids: [] });
+  } else if (drilled.length) notes.push({ message: "How far apart holes may be, and how far from the edges at most, depends on the thickness of the panels. Give it to check that too.", ids: [] });
+
+  if (!only) {
+    const bare = all.filter((p) => !p.holes.length && !p.none);
+    if (bare.length && drilled.length) notes.push({ message: `No holes on ${names(bare)}. Is that meant?`, ids: bare.map((p) => p.e.id) });
+    const told = all.filter((p) => p.none && p.holes.length);
+    if (told.length) notes.push({ message: `${names(told)} ${told.length === 1 ? "has" : "have"} holes and a text that says there are none.`, ids: told.map((p) => p.e.id) });
+  }
+  const holes = drilled.flatMap((p) => p.holes);
+  return { problems, notes, panels: list.length, holes: holes.length, fixed: holes.filter((h) => h.fixed).length };
+}

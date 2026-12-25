@@ -98,7 +98,7 @@ const TOOL_OF: Record<string, string> = {
   "sections.edit": "edit_panel_sections", "fixings.edit": "edit_panel_fixings", "revisions.list": "list_revisions", "revisions.add": "add_revision", "revisions.edit": "edit_revision", "revisions.remove": "edit_revision", "draw.revision": "draw_revision",
   "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
   "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
-  "cut.check": "check_cutting", "export.cut": "export_cutting", "panels.cut": "export_panel_cuts",
+  "holes.copy": "copy_holes", "holes.check": "check_holes", "cut.check": "check_cutting", "export.cut": "export_cutting", "panels.cut": "export_panel_cuts",
 };
 export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+(?:\.[a-z0-9]+)+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
 
@@ -295,6 +295,31 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     if (ids && !ids.length) fail("'ids' is empty. Leave it out to dimension the whole plan.");
     const { created, notes, ...made } = oneStep("plan dimensions", (run) => run("draw.planDims", { ...(ids ? { ids } : {}), ...(a.openings === undefined ? {} : { openings: a.openings }) })) as { created: string[]; notes?: string[] };
     return { added: created.length, ...made, ...drawingWarnings(true, notes) };
+  },
+
+  async copy_holes(a, host) {
+    onlyKeys(a, ["from", "to", "edges", "spacing", "fixed", "replace"], "copy_holes");
+    let kept = {};
+    if (a.replace === true) {
+      // Tried first, so that nobody is asked about a call that can't work anyway.
+      const restore = snapshotStore();
+      const had = store().doc;
+      const r = execute(agentSession, "holes.copy", a);
+      const now = new Set(store().doc.entities.map((e) => e.id));
+      if (r.ok) restore();
+      else fail(toolWords(r.error.message));
+      const own = ownObjects();
+      const others = had.entities.filter((e) => !now.has(e.id) && !own.has(e.id)).length;
+      if (others) kept = await okToRemove(host, `replace ${others === 1 ? "a hole" : `${others} holes`} it didn't draw`);
+    }
+    const r = oneStep("copy holes", (run) => run("holes.copy", a)) as { doubts: unknown[] };
+    return { ...r, ...(r.doubts.length ? { tellUser: "Tell the user every doubt, with its panel numbers, before anyone drills." } : {}), ...kept };
+  },
+
+  check_holes(a) {
+    onlyKeys(a, ["panels", "edge", "thickness", "fixed"], "check_holes");
+    const r = execute(storeSession, "holes.check", a);
+    return r.ok ? r.data : fail(toolWords(r.error.message));
   },
 
   tag_rooms(a) {
