@@ -8,12 +8,14 @@ import { entityToRings, pointInRings, ringArea } from "../../kernel/regionOps";
 import type { BBox, Entity, Id } from "../../kernel/types";
 import { type Vec2, cross, dist, sub } from "../../kernel/vec";
 import { scheduleProblems } from "../../state/openingSchedule";
+import { isViewMark } from "../../kernel/openingTags";
+import { lostMarks } from "../../state/viewMarks";
 import { marksOf } from "../../state/revisionMarks";
 import { register } from "../registry";
 import type { SessionLike } from "../session";
 
 export interface Problem {
-  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away" | "dimension-inside" | "schedule";
+  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away" | "dimension-inside" | "schedule" | "mark";
   ids: Id[];
   message: string;
 }
@@ -87,7 +89,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
 
   // Closed shapes, with their outline worked out once.
   const closed = solidItems.flatMap((x) => {
-    if (x.e.kind === "wall" || x.e.revision !== undefined) return [];
+    if (x.e.kind === "wall" || x.e.revision !== undefined || isViewMark(x.e)) return [];
     const rings = entityToRings(x.e, ctx);
     return rings ? [{ ...x, rings, area: Math.abs(ringArea(rings[0])) }] : [];
   });
@@ -195,7 +197,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
 
   // Line ends that nearly meet.
   const ends = solidItems.flatMap((x) => {
-    if (ours.has(x.e.groups?.at(-1) ?? "")) return [];
+    if (ours.has(x.e.groups?.at(-1) ?? "") || isViewMark(x.e)) return [];
     if (x.e.kind !== "line" && x.e.kind !== "arc" && !(x.e.kind === "polyline" && !x.e.closed)) return [];
     const prims = primsOf(x.e, ctx);
     if (!prims.length) return [];
@@ -212,6 +214,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   });
 
   out.push(...spacing(closed));
+  out.push(...lostMarks(doc).map((m) => ({ type: "mark" as const, ...m })));
 
   // One object far from all the others: usually a slip in a coordinate.
   if (solidItems.length >= 4) {

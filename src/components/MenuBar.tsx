@@ -418,6 +418,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           "-",
           { label: "Dimension Floor Plan", disabled: !ds.doc.entities.some((e) => e.kind === "wall"), run: dimensionFloorPlan },
           { label: "Door and Window Schedule…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" && e.openings?.length), run: openSchedule },
+          { label: "Titles & Marks", disabled: noEdit, run: () => useToolStore.getState().setTool("viewmark") },
           { label: "Flip Dimension", shortcut: sc("dim.flip"), disabled: !editable.some((e) => e.kind === "dimension"), run: flipSelectedDimensions },
           { label: "Dimension Text…", shortcut: sc("dim.text"), disabled: !editable.some((e) => e.kind === "dimension"), run: () => editDimensionText() },
           { label: "Flip Door Swing", shortcut: sc("wall.swing"), disabled: !editable.some((e) => e.kind === "wall" && e.openings?.length), run: flipDoorSwings },

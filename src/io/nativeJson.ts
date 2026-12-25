@@ -130,6 +130,10 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
     else delete any.tags;
   }
   if (any.revision !== undefined && (typeof any.revision !== "string" || !any.revision.trim())) delete any.revision;
+  if (any.view !== undefined) {
+    const v = any.view as { part?: unknown; of?: unknown } | null;
+    if (e.kind !== "text" || !v || !["number", "name", "scale", "sheet"].includes(v.part as string) || (v.of !== undefined && (typeof v.of !== "string" || !v.of))) delete any.view;
+  }
   if (e.kind !== "dimension" && typeof any.groupId === "string") {
     e.groups = [any.groupId as string, ...(Array.isArray(e.groups) ? e.groups : [])];
     delete any.groupId;

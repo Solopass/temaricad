@@ -75,6 +75,7 @@ const GOOD: Record<string, Good> = {
   add_dimensions: { on: plate, args: { dimensions: [{ type: "horizontal", p1: { x: 0, y: 0 }, p2: { x: 200, y: 0 }, offset: -20 }] } },
   dimension_plan: { on: "empty drawing", first: [["add_rooms", { rooms: [{ name: "Office", x: 0, y: 0, width: 4000, height: 3000 }], thickness: 115 }]], args: { openings: "edges" } },
   schedule_openings: { on: "empty drawing", first: [["add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, thickness: 115, name: "w1" }] }], ["insert_symbols", { symbols: [{ symbol: "door-single", position: { x: 1000, y: 0 }, wallId: "w1" }, { symbol: "window", position: { x: 3000, y: 0 }, wallId: "w1" }] }]], args: { doorHeight: 2032, windowHeight: 1200, windowSill: 900, doors: "each", set: [{ mark: "A", type: "CASEMENT", remarks: "TEMPERED", height: 1000, sill: 1000, newMark: "B" }] } },
+  mark_views: { on: plate, args: () => ({ titles: [{ name: "PLATE", number: "1", under: [id("plate")], scale: "FULL SIZE" }, { name: "SIDE", at: { x: 400, y: 0 } }], marks: [{ kind: "section", view: "SIDE", from: { x: 100, y: -20 }, to: { x: 100, y: 160 }, look: "right", whole: true }, { kind: "elevation", view: "SIDE", at: { x: -60, y: 60 }, look: "right", small: true }, { kind: "detail", view: "PLATE", at: { x: 260, y: 160 }, center: { x: 180, y: 110 }, radius: 15 }, { kind: "detail", view: "PLATE", at: { x: 260, y: 60 }, around: [id("edge")] }], grid: { x: [0, 200], y: [0, 130], xLabels: ["1", "2"], yLabels: ["A", "B"], whole: false } }) },
   add_rooms: { on: "empty drawing", args: { rooms: [{ name: "Office", x: 0, y: 0, width: 4000, height: 3000 }], thickness: 115 } },
   add_walls: { on: "empty drawing", args: { walls: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, thickness: 115, name: "w1" }] } },
   set_wall_style: { on: "empty drawing", first: [["add_walls", { walls: [{ a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, name: "w1" }] }]], args: () => ({ walls: [{ ids: [id("w1")], style: "insulated" }] }) },
@@ -118,7 +119,7 @@ function spoil(key: string, s: any, value: unknown, tool: string): { value: unkn
     add(123, "a number for text", false);
     add("", "empty", false);
     const isNewName = key === "name" && !tool.startsWith("edit_");
-    const names = REFERENCES.includes(key) && !(key === "no" && tool === "add_revision") && !(tool === "edit_revision" && key === "to");
+    const names = REFERENCES.includes(key) && !(key === "no" && tool === "add_revision") && !(tool === "edit_revision" && key === "to") && !(tool === "mark_views"); // a mark may point to a view that is drawn later
     if (names || (key === "name" && !isNewName)) add("nosuch", "a name that does not exist", true);
     add("x".repeat(3000), "3000 letters", false);
   } else if (s.type === "boolean") add("yes", "text for yes or no", false);

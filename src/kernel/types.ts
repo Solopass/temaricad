@@ -433,6 +433,16 @@ export interface TableSpec {
   openings?: "door" | "door-types" | "window";
 }
 
+/**
+ * number and name are typed in the title itself; everything else follows by itself: the scale from the window that shows
+ * the title, and in a mark the number of the title and of its sheet.
+ */
+export interface ViewText {
+  part: "number" | "name" | "scale" | "sheet";
+  /** In a mark: the group of the title it points to, or its name or number while there is no such title yet. */
+  of?: string;
+}
+
 export interface TextEntity extends EntityBase {
   kind: "text";
   /** Baseline anchor point. */
@@ -450,6 +460,8 @@ export interface TextEntity extends EntityBase {
   /** Makes this an associative room tag; `text` is then generated, not typed. */
   room?: RoomTag;
   callout?: Callout;
+  /** On the words of a title under a view, and of the marks that point to one (state/viewMarks). */
+  view?: ViewText;
   /** On the first text of a table: what the table is made from, where its top left corner is seen from this text, and how many shapes it has. */
   table?: TableSpec & { corner: Vec2; shapes: number };
 }

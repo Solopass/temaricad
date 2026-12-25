@@ -25,6 +25,7 @@ export const WRITING_RULES = [
   "- add_dimensions: horizontal, vertical or aligned with p1, p2 and offset; radius or diameter of a circle or arc.",
   "- dimension_plan, for floor plans in place of add_dimensions: one step without any numbers, after all walls, doors and windows. It places every outside dimension itself.",
   "- schedule_openings, when the task asks for door and window numbers or a schedule: one step after all doors and windows, with doorHeight, windowHeight and windowSill, and set for types and remarks. The program numbers them, finds widths and rooms and draws the tables.",
+  "- mark_views, when the task asks for titles under views, section, elevation or detail marks, or gridlines: titles, marks and grid in one step, after the views are drawn. The program draws the symbols and fills in view numbers, sheet numbers and scales.",
   "- boolean: union, subtract or intersect, with the closed shapes in order. It replaces them with one new shape in the color and fill of the first.",
   "- copy_entities: which shapes, dx, dy, angleDeg, about, count, or mirrorX (the x of the mirror line) or mirrorY. move_rotate_scale: which shapes, dx, dy, angleDeg, scale, about, mirrorX, mirrorY.",
   "- arrange: items (names, in order), direction row or column, then gap, or inside (the name of a shape to spread them in evenly) with margin; alignX left, center or right; alignY bottom, middle or top.",
@@ -64,7 +65,7 @@ function alsoNeeds(task: string) {
     panels: /\b(claddings|soffits|gables|fascias|joints|flat\s+patterns|composites|phenolics|facades?|façades?|rainscreens?|cutting\s+files?|fastening|fasteners|rivets?|wall\s+sections?)\b/.test(text),
     solids: /\b(shelves|bookshel(f|ves)|boxes|cylinders|cutaways|studs|girts|chairs|tables|desks|cabinets|brackets|beds?|sofas?|couch(es)?|benches|bench|stools?|3-d)\b/.test(text),
     part: /\b(offset|fillet\w*|chamfer\w*|bevel\w*|round(ed)?|trim\w*|extend\w*|split\w*|merge\w*|union|subtract\w*|intersect\w*|cut|cuts|cutting|holes?|notch\w*|cnc|router|laser|plasma|water\s*jet|machin\w*|engrav\w*|dxf)\b/.test(text),
-    sheet: /\b(sheets|layouts|viewports|title\s*blocks|pdfs|paper|pages?|plot\w*|revis\w+|clouds?|notes?)\b/.test(text),
+    sheet: /\b(sheets|layouts|viewports|title\s*blocks|pdfs|paper|pages?|plot\w*|revis\w+|clouds?|notes?|grid\s*lines?|(section|elevation|detail)\s+(marks?|markers?|bubbles?|symbols?)|view\s+(titles?|numbers?)|titles)\b/.test(text),
     files: /\b(save\w*|files?|dxf|svg|png|excel|find|replace|rename|exports|exported|prints|printed)\b/.test(text),
   };
 }
@@ -83,7 +84,7 @@ export function writingRulesFor(task: string, _drawing = ""): string {
       if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms") || line.startsWith("- dimension_plan") || line.startsWith("- schedule_openings")) return wantBuilding || also.building;
       if (line.startsWith("- draw_panels") || line.startsWith("- copy_holes") || line.startsWith("- dimension_holes") || line.startsWith("- read_panels")) return wantPanels || also.panels;
       if (line.startsWith("- draw_solids") || line.startsWith("- draw_wall_view")) return wantSolids || also.solids;
-      if (line.startsWith("- set_sheet")) return wantSheet || also.sheet || also.files;
+      if (line.startsWith("- set_sheet") || line.startsWith("- mark_views")) return wantSheet || also.sheet || also.files;
       return true;
     })
     .join("\n");
