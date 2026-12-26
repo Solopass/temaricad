@@ -78,14 +78,21 @@ Outside views:
 - They don't change by themselves when the plan does: `check` says so, and calling the command again draws them anew.
 - Not tried with the local AI model yet.
 
+Building sections:
+
+- They share the limits of the roof plan: one floor, level ground. The floor is a concrete slab on the ground with footings under the outside walls only; no crawl space or basement, and none under bearing walls inside.
+- The cut is one straight line. Walls and roof are drawn as solid shapes, without studs, sheathing or trusses. Sizes that weren't given are usual ones and named as assumed; nobody has calculated them.
+- They don't change by themselves when the plan does: `check` says so, and calling the command again draws them anew.
+- Not tried with the local AI model yet.
+
 Titles and marks:
 
 - Gridlines aren't tied to the columns or walls they stand on: they don't move along, and two of them drawn in two steps both begin at 1 or A.
 - One mark points to one view. The four-way mark for the walls of a room is four single marks.
 
-House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts had to be drawn by hand, line by line:
+House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
-- Building sections, and foundation and framing plans made from the floor plan.
+- Foundation and framing plans made from the floor plan.
 - Wall sections and details of framed walls and their foundations (the ready ones are for panel walls), and interior elevations.
 - Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.

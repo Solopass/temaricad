@@ -1,6 +1,6 @@
 // Outside views of a building, worked out from the walls of its floor plan, the heights of its doors and windows and its
 // roof plan. The line of the ground carries what a view was made with (PolylineEntity.elevation), so that it can be drawn again.
-import { type ElevationOpening, type ElevationSpec, type PieceRole, elevationOf } from "../kernel/elevation";
+import { type Elevation, type ElevationOpening, type ElevationSpec, type PieceRole, elevationOf } from "../kernel/elevation";
 import { REAL_PATTERNS } from "../kernel/hatch";
 import { isImperial } from "../kernel/panels";
 import { ROOF_SIDES, type RoofSide } from "../kernel/roof";
@@ -9,7 +9,7 @@ import type { CadDocument, Entity, Id, Layer, PolylineEntity, StyleRef } from ".
 import { formatLength } from "../kernel/units";
 import { type Vec2, add, dot, normalize, perp, scale, sub } from "../kernel/vec";
 import { bandOffsets } from "../kernel/prims";
-import { pointInRings } from "../kernel/regionOps";
+import { pointInRing, pointInRings } from "../kernel/regionOps";
 import { openingsIn, usualHeights } from "./openingSchedule";
 import { planWalls } from "./planDims";
 import { type FoundRoof, slopeWords } from "./roof";
@@ -29,8 +29,8 @@ export type ElevationRecipe = ElevationLook & { origin: Vec2; shapes: number; ma
 
 const IN = 25.4;
 export const usualLook = (units: CadDocument["units"]) => (isImperial(units) ? { ground: 8 * IN, trim: 3.5 * IN } : { ground: 200, trim: 90 });
-const POST = 140;
-const BEAM = 290;
+export const POST = 140;
+export const BEAM = 290;
 
 /** Whether a point lies at one of the outside walls. */
 const atOutside = (rings: Vec2[][], p: Vec2, within: number) =>
@@ -40,8 +40,8 @@ const atOutside = (rings: Vec2[][], p: Vec2, within: number) =>
       return p.x > Math.min(a.x, b.x) - within && p.x < Math.max(a.x, b.x) + within && p.y > Math.min(a.y, b.y) - within && p.y < Math.max(a.y, b.y) + within;
     }),
   );
-/** Doors, windows and gaps in the outside walls of a building, with usual heights where none are given. `assumed` counts those. */
-function openingsOf(doc: CadDocument, rings: Vec2[][]): { list: ElevationOpening[]; assumed: number } {
+/** Doors, windows and gaps in the outside walls of a building, or in all of them, with usual heights where none are given. `assumed` counts those. */
+export function openingsOf(doc: CadDocument, rings: Vec2[][], inner = false): { list: ElevationOpening[]; assumed: number } {
   const usual = usualHeights(doc.units);
   const known = new Map(openingsIn(doc).list.map((x) => [x.o, x]));
   let assumed = 0;
@@ -50,7 +50,7 @@ function openingsOf(doc: CadDocument, rings: Vec2[][]): { list: ElevationOpening
     const [lo, hi] = bandOffsets(w.thickness, w.justify);
     return (w.openings ?? []).flatMap((o): ElevationOpening[] => {
       const mid = add(add(w.a, scale(along, o.at)), scale(perp(along), (lo + hi) / 2));
-      if (!atOutside(rings, mid, w.thickness * 0.6)) return [];
+      if (!atOutside(rings, mid, w.thickness * 0.6) && !(inner && rings.some((r) => pointInRing(mid, r)))) return [];
       const x = known.get(o);
       const kind = x?.kind ?? "gap";
       if (o.height === undefined || (kind === "window" && o.sill === undefined)) assumed++;
@@ -61,8 +61,8 @@ function openingsOf(doc: CadDocument, rings: Vec2[][]): { list: ElevationOpening
   return { list, assumed };
 }
 /** Short words for what the views were made from, to notice a change later. */
-function signature(roof: FoundRoof, list: ElevationOpening[]): string {
-  const s = JSON.stringify([roof.spec, list], (_k, v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v));
+export function signature(roof: FoundRoof, list: ElevationOpening[], more?: unknown): string {
+  const s = JSON.stringify([roof.spec, list, ...(more === undefined ? [] : [more])], (_k, v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v));
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0;
   return h.toString(36);
@@ -120,43 +120,44 @@ export function elevationSet(doc: CadDocument, roof: FoundRoof): ElevationSet {
   return { assumed, made: signature(roof, list), roof: roof.carrier.groups?.at(-1) ?? roof.carrier.id, spec: (look) => ({ roof: roof.spec, openings: list, ground: look.ground, trim: look.trim, post: POST, beam: BEAM }) };
 }
 
-const SOLID = (fillColor: string, penWeight: number): StyleRef => ({ fill: "solid", fillColor, penWeight });
+export const SOLID = (fillColor: string, penWeight: number): StyleRef => ({ fill: "solid", fillColor, penWeight });
 /** Room for the marks with the heights at the left, paper mm. */
 export const LEVELS = 40;
 
-export function elevationShapes(doc: CadDocument, set: ElevationSet, look: ElevationLook, o: { at: Vec2; layer: Layer; newId(prefix?: string): Id; group?: Id }): MadeElevation {
-  const spec = set.spec(look);
-  const view = elevationOf(spec, look.side);
+/** The looks of pieces that outside views and sections share. */
+export const PLAIN = {
+  base: SOLID("#ececec", 0.35),
+  trim: SOLID("#ffffff", 0.25),
+  glass: SOLID("#e4ebf0", 0.18),
+  door: SOLID("#ffffff", 0.35),
+  post: SOLID("#ffffff", 0.35),
+  board: SOLID("#ffffff", 0.35),
+  line: { penWeight: 0.18 },
+  dash: { penWeight: 0.13, dash: "hidden" },
+} satisfies Partial<Record<PieceRole, StyleRef>>;
+
+export interface DrawAt {
+  at: Vec2;
+  layer: Layer;
+  newId(prefix?: string): Id;
+  group?: Id;
+}
+/** Draws the pieces of a view, the heights at its left and the slope of the roof. */
+export function drawView(doc: CadDocument, view: Elevation, o: DrawAt, tag: string, styles: Partial<Record<PieceRole, StyleRef>>, levels: [string, number][]) {
   const k = o.layer.scale || 1;
   const group = o.group ?? o.newId("g");
-  const base = () => ({ id: o.newId(), layerId: o.layer.id, groups: [group], tags: [ELEVATION] });
+  const base = () => ({ id: o.newId(), layerId: o.layer.id, groups: [group], tags: [tag] });
   const to = (p: Vec2): Vec2 => ({ x: p.x + o.at.x, y: p.y + o.at.y });
   const line = (points: Vec2[], style: StyleRef, closed = false): PolylineEntity => ({ ...base(), kind: "polyline", points: points.map(to), closed, style });
   const text = (words: string, at: Vec2, height: number, align: "left" | "center" | "right" = "left"): Entity => ({ ...base(), kind: "text", text: words, position: to(at), height, rotation: 0, align });
-  const cover = (pattern: string): StyleRef => (pattern === "none" ? SOLID("#ffffff", 0.35) : { fill: pattern, penWeight: 0.35 });
-  const styles: Record<PieceRole, StyleRef> = {
-    wall: cover(look.siding),
-    roof: { ...cover(look.roofing), penWeight: 0.5 },
-    base: SOLID("#ececec", 0.35),
-    trim: SOLID("#ffffff", 0.25),
-    glass: SOLID("#e4ebf0", 0.18),
-    door: SOLID("#ffffff", 0.35),
-    post: SOLID("#ffffff", 0.35),
-    board: SOLID("#ffffff", 0.35),
-    line: { penWeight: 0.18 },
-    dash: { penWeight: 0.13, dash: "hidden" },
-  };
-  const [left, right] = view.ends;
+  const [left] = view.ends;
   const shapes: Entity[] = view.pieces.map((p) => {
-    const e = line(p.rings[0], styles[p.role], p.role !== "dash" && p.rings[0].length > 2);
+    const e = line(p.rings[0], styles[p.role] ?? {}, p.role !== "dash" && p.rings[0].length > 2);
     return p.rings.length > 1 ? { ...e, holes: p.rings.slice(1).map((r) => r.map(to)) } : e;
   });
 
-  // The ground, and the heights beside it.
-  const ground = line([{ x: left - 12 * k, y: -look.ground }, { x: right + 12 * k, y: -look.ground }], { penWeight: 0.7 });
-  shapes.push(ground);
   const x0 = left - LEVELS * k;
-  const levels: [string, number][] = [["TOP OF ROOF", view.top], ["TOP OF WALL", spec.roof.plate], ["FLOOR", 0], ["GROUND", -look.ground]];
+  // The heights beside it.
   let last = Infinity;
   for (const [name, z] of levels) {
     shapes.push(line([{ x: x0, y: z }, { x: left - 4 * k, y: z }], { penWeight: 0.18, dash: "dashdot" }));
@@ -192,6 +193,17 @@ export function elevationShapes(doc: CadDocument, set: ElevationSet, look: Eleva
       shapes.push(text(rise, { x: a.x - dir * 0.8 * k, y: (a.y + c.y) / 2 - 0.7 * k }, 2, dir > 0 ? "right" : "left"));
     } else shapes.push(text(words, { x: (b.x + c.x) / 2, y: c.y + 0.8 * k }, 2, "center"));
   }
+  return { k, group, shapes, line, text, x0 };
+}
+
+export function elevationShapes(doc: CadDocument, set: ElevationSet, look: ElevationLook, o: DrawAt): MadeElevation {
+  const spec = set.spec(look);
+  const view = elevationOf(spec, look.side);
+  const cover = (pattern: string): StyleRef => (pattern === "none" ? SOLID("#ffffff", 0.35) : { fill: pattern, penWeight: 0.35 });
+  const { k, group, shapes, line, x0 } = drawView(doc, view, o, ELEVATION, { ...PLAIN, wall: cover(look.siding), roof: { ...cover(look.roofing), penWeight: 0.5 } }, [["TOP OF ROOF", view.top], ["TOP OF WALL", spec.roof.plate], ["FLOOR", 0], ["GROUND", -look.ground]]);
+  const [left, right] = view.ends;
+  const ground = line([{ x: left - 12 * k, y: -look.ground }, { x: right + 12 * k, y: -look.ground }], { penWeight: 0.7 });
+  shapes.push(ground);
   ground.elevation = { ...look, origin: { x: left - 12 * k, y: -look.ground }, shapes: shapes.length, made: set.made, roof: set.roof };
   return { group, shapes, box: { minX: x0, minY: -look.ground, maxX: right + 12 * k, maxY: view.top + 8 * k }, walls: view.walls };
 }

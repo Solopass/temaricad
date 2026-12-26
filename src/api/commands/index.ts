@@ -22,6 +22,7 @@ import "./revisions";
 import "./viewMarks";
 import "./roof";
 import "./elevations";
+import "./sections";
 import "./panels";
 import "./panelDetails";
 import "./panelFlats";
