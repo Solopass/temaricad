@@ -20,7 +20,7 @@ import { planWalls } from "./planDims";
 import { isRoomTag, roomRings, walledRings } from "./roomTags";
 import { after } from "./sheetIndex";
 import { normalizeSheet } from "./sheetModel";
-import { findSymbol } from "./symbols";
+import { findSymbol } from "./symbolParts";
 import { type FoundTable, redrawTable, tableOf, tableShapes } from "./tables";
 
 /** Paper mm: height of the numbers, radius of the circle (1/4" across) and of the hexagon, and the room around them. */

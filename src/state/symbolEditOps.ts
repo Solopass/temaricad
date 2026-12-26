@@ -4,7 +4,7 @@ import { symbolTransform } from "../kernel/prims";
 import { invert, multiply, rotation, scaling, translation } from "../kernel/transform";
 import type { Op } from "./ops";
 import { transformEntity } from "../kernel/edit";
-import { explodeChild } from "./symbols";
+import { explodeChild } from "./symbolParts";
 
 /** True when symbol `from` is `target` or nests it, directly or through other definitions. */
 export function nestsSymbol(doc: CadDocument, from: Id, target: Id): boolean {

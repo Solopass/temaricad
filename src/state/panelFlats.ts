@@ -10,7 +10,7 @@ import type { CadDocument, DimensionEntity, Entity, Id, Layout, PanelFlats, Poly
 import { type Vec2, dist } from "../kernel/vec";
 import type { Op } from "./ops";
 import { type DetailsLook, type PlacedDetails, detailScale, placeSet, setAgain } from "./panelDetails";
-import { readable } from "./panels";
+import { readable } from "./panelDims";
 
 type Doc = Pick<CadDocument, "units" | "standard" | "dimStyle">;
 /** Most patterns in one set; more would need paper larger than the largest. */

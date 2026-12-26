@@ -9,7 +9,7 @@ import type { CadDocument, Id, WallEntity, WallOpening } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { fitOpening, solveWalls } from "../kernel/wallSolver";
 import { roomBoundaries, walledRings } from "./roomTags";
-import { findSymbol } from "./symbols";
+import { findSymbol } from "./symbolParts";
 
 /** Where a door sits in its wall and which way it opens. */
 export type DoorPlace = Pick<WallOpening, "at" | "hingeFlip" | "swingFlip">;

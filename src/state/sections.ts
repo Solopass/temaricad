@@ -8,7 +8,8 @@ import { type Look, type SectionSpec, bestCut, sectionOf } from "../kernel/secti
 import { textWidth } from "../kernel/textMetrics";
 import type { CadDocument, DimensionEntity, Entity, Id, PolylineEntity, StyleRef } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
-import { BEAM, type DrawAt, POST, PLAIN, SOLID, drawView, openingsOf, signature } from "./elevations";
+import { BEAM, type DrawAt, POST, drawView, openingsOf, signature } from "./elevations";
+import { PLAIN, SOLID } from "./looks";
 import { planWalls } from "./planDims";
 import type { FoundRoof } from "./roof";
 import { isRoomTag, roomRings } from "./roomTags";

@@ -1,6 +1,6 @@
 // A set of panel details in the drawing: one group of plain shapes in a frame. The frame carries what the set is
 // made from, so it can be opened, changed and drawn again where it stands, and follows its panel layout.
-import { type DetailKind, type DetailPicture, type Look, type PanelDetails, DETAIL_KINDS, DETAIL_TITLES, detailDefaults, detailLetter, detailNotes, drawDetail, readDetails } from "../kernel/panelDetails";
+import { type DetailKind, type DetailPicture, type PanelDetails, DETAIL_KINDS, DETAIL_TITLES, detailDefaults, detailLetter, detailNotes, drawDetail, readDetails } from "../kernel/panelDetails";
 import { ENDS, type PanelLayout, isDoor, isImperial, layoutPanels, sizeText, uprightOnly } from "../kernel/panels";
 import type { PrimContext } from "../kernel/prims";
 import { transformEntity } from "../kernel/edit";
@@ -9,6 +9,7 @@ import { type Transform2D, apply } from "../kernel/transform";
 import type { BBox, CadDocument, DimensionEntity, Entity, Id, Layout, PolylineEntity, StyleRef, TextEntity, UnitSystem } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { fitOnSheet, larger, sheetOps, sheetWords, measuring, onSheet, over, takenBy } from "./fitSheet";
+import { LOOKS } from "./looks";
 import type { Op, Patch } from "./ops";
 import { canSelect } from "./selection";
 import { normalizeSheet, paperMm, sheetBounds } from "./sheetModel";
@@ -35,30 +36,6 @@ const TITLE = 17;
 const BUBBLE = 5;
 export const ENGINEER = "#0a4fb0";
 const WARN = "#b00018";
-
-/** Wood and concrete are cut through; insulation gets a tint under its pattern. */
-export const LOOKS: Record<Look, StyleRef> = {
-  panel: { fill: "solid", fillColor: "#7f978d", penWeight: 0.2 },
-  metal: { fill: "solid", fillColor: "#b9bfc6", penWeight: 0.18 },
-  seen: { fill: "solid", fillColor: "#f1f2f4", penWeight: 0.13 },
-  insulation: { fill: "solid", fillColor: "#f8edc4", penWeight: 0.13 },
-  sheathing: { fill: "solid", fillColor: "#e6e0d6", penWeight: 0.25 },
-  wood: { fill: "solid", fillColor: "#e8c998", penWeight: 0.25 },
-  concrete: { fill: "concrete", penWeight: 0.35 },
-  sealant: { fill: "solid", fillColor: "#5b5f66", penWeight: 0.13 },
-  rod: { fill: "solid", fillColor: "#ffffff", penWeight: 0.18 },
-  strip: { fill: "solid", fillColor: "#5f7a6f", penWeight: 0.18 },
-  frame: { fill: "solid", fillColor: "#d9dde2", penWeight: 0.35 },
-  glass: { fill: "solid", fillColor: "#cfe6f2", penWeight: 0.13 },
-  fastener: { fill: "solid", fillColor: "#3c4046", penWeight: 0.13 },
-  membrane: { color: "#1f6fc4", penWeight: 0.6 },
-  flashing: { penWeight: 0.5 },
-  hidden: { dash: "dashed", penWeight: 0.25 },
-  thin: { penWeight: 0.13 },
-  perforated: { dash: "dotted", penWeight: 0.6 },
-  earth: { fill: "earth", noOutline: true, penWeight: 0.13, color: "#7a6a55" },
-  board: { fill: "solid", fillColor: "#e9eaec", penWeight: 0.18 },
-};
 
 /** Half size is 6" = 1'-0". */
 export const detailScale = (scale: number, doc: Doc) => (isImperial(doc.units) ? `${sizeText((12 * 25.4) / scale, doc.units)} = 1'-0"` : `1:${+scale.toFixed(2)}`);

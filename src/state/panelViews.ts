@@ -15,8 +15,9 @@ import { formatDimension, formatLength } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
 import { type SectionSettings, sectionDefaults, sectionNotes, sectionTitle, wallSection } from "../kernel/wallSection";
 import type { Op } from "./ops";
-import { type DetailsLook, ENGINEER, LOOKS, type PlacedDetails, detailScale, detailsFor, placeSet, setAgain, wordColumn } from "./panelDetails";
-import { fine, readable } from "./panels";
+import { LOOKS } from "./looks";
+import { type DetailsLook, ENGINEER, type PlacedDetails, detailScale, detailsFor, placeSet, setAgain, wordColumn } from "./panelDetails";
+import { fine, readable } from "./panelDims";
 
 type Doc = Pick<CadDocument, "units" | "standard" | "dimStyle">;
 
