@@ -122,3 +122,24 @@ test("the rules name the tools when the task is about a cut list", () => {
   for (const task of ["make a cut list from walls.pdf", "do a take-off of the oak panels", "check the pdf for problems"]) expect(writingRulesFor(task)).toContain("- read_cut_list");
   expect(writingRulesFor("draw a kitchen")).not.toContain("read_cut_list");
 });
+
+test("the counted panels go on the drawing, and the cutting files have their numbers and holes", async () => {
+  await expect(call("place_cut_list", {})).rejects.toThrow(/read_cut_list first/);
+  await call("read_cut_list", { path: "wall.pdf", color: "all" });
+  await expect(call("place_cut_list", {})).rejects.toThrow(/one color/);
+  const list = await call("read_cut_list", { path: "wall.pdf", color: "oak" });
+  await expect(call("export_panel_cuts", { path: "cuts.zip" })).rejects.toThrow(/place_cut_list/);
+  const r = await call("place_cut_list", {});
+  expect(r.status).toBe(list.status);
+  expect(r).toMatchObject({ placed: 16, tellUser: expect.stringContaining("Don't call the list certain") });
+  const cuts = await call("export_panel_cuts", { path: "cuts.zip" });
+  const files = Object.keys(unzipSync(readFileSync(join(dir, "cuts.zip")))).filter((f) => f.endsWith(".dxf"));
+  expect(files.sort()).toEqual(list.sizes.map((s: { panel: string }) => `${s.panel}_face.dxf`).sort());
+  expect(JSON.stringify(cuts)).toContain("NO PANEL HAS HOLES");
+  // Its own panels are drawn again without asking; the user's drawing goes back in one step.
+  await call("correct_cut_list", { action: "leave_out", panel: (await call("read_cut_list", { path: "wall.pdf", color: "oak" })).doubts[0].ids[0] });
+  await call("place_cut_list", { replace: true });
+  expect(store().doc.entities.filter((e) => e.kind !== "text")).toHaveLength(15);
+  store().undo();
+  expect(store().doc.entities.filter((e) => e.kind !== "text")).toHaveLength(16);
+}, 60_000);

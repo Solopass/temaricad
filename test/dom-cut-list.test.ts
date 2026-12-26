@@ -136,3 +136,39 @@ test("a color is chosen, counted, and corrected by clicking, and the drawing kee
   await act(async () => root.unmount());
   el.remove();
 }, 90_000);
+
+test("the counted panels are put on the drawing, and updated after a correction", async () => {
+  useDocumentStore.getState().load(newDocument());
+  const { subscribeNotices } = await import("../src/state/notices");
+  let told = "";
+  const stop = subscribeNotices((n) => void (told = n?.message ?? told));
+  const pdf = pdfOf(cutSheet());
+  let closed = 0;
+  const openIt = async (label: string) => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => root.render(createElement(CutListDialog, { onClose: () => void closed++ })));
+    const until = async (what: () => unknown) => { for (let i = 0; i < 300 && !what(); i++) await act(async () => Bun.sleep(30)); };
+    const input = el.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [{ name: "wall.pdf", arrayBuffer: async () => pdf.slice().buffer }] });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+    await until(() => el.querySelector('input[name="cut-color"]'));
+    await act(async () => el.querySelector<HTMLInputElement>('input[name="cut-color"]:not([aria-label])')!.click());
+    await until(() => el.querySelector("tbody"));
+    const button = [...el.querySelectorAll("button")].find((b) => b.textContent === label)!;
+    expect(button.disabled).toBe(false);
+    const n = closed;
+    await act(async () => button.click());
+    await until(() => closed > n);
+    await act(async () => root.unmount());
+    el.remove();
+  };
+  const outlines = () => useDocumentStore.getState().doc.entities.filter((e) => e.kind !== "text");
+  await openIt("Put Panels on Drawing");
+  expect([closed, outlines().length]).toEqual([1, 15]);
+  expect(told).toContain("15 panels");
+  await openIt("Update Panels on Drawing");
+  expect([closed, outlines().length]).toEqual([2, 15]);
+  stop();
+}, 60_000);

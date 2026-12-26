@@ -43,3 +43,24 @@ test("without a layout nothing is saved, and it says how to make one", async () 
   expect(saved).toBeNull();
   expect(told()).toContain("There is no panel layout in this drawing");
 });
+
+test("numbered panels that are drawn get files too, and unlike ones their own number", async () => {
+  const s = new Session(newDocument());
+  const { READ_TAG } = await import("../src/state/panelHoles");
+  for (const x of [0, 1100]) {
+    execute(s, "draw.rect", { from: [x, 0], to: [x + 1000, 800] });
+    execute(s, "draw.text", { text: "P-1", at: [x + 300, 300], height: 1.5 });
+  }
+  execute(s, "draw.circle", { center: [50, 50], r: 4 });
+  execute(s, "draw.circle", { center: [1150, 90], r: 4 });
+  const doc = { ...s.doc, entities: s.doc.entities.map((e) => ({ ...e, tags: [READ_TAG, "place 1:10,10", "from pdf 0123456789abcdef 100 wall.pdf", "color OAK"] })) };
+  useDocumentStore.getState().load(doc);
+  await exportCuttingFiles();
+  expect(told()).toContain("1 panel got another number");
+  expect(Object.keys(unzipSync(saved!.data)).filter((n) => n.endsWith(".dxf")).sort()).toEqual(["P-1A_face.dxf", "P-1_face.dxf"]);
+  expect(told()).toContain("1 panel got another number");
+  const texts = () => useDocumentStore.getState().doc.entities.flatMap((e) => (e.kind === "text" ? [e.text] : []));
+  expect(texts()).toEqual(["P-1", "P-1A"]);
+  useDocumentStore.getState().undo();
+  expect(texts()).toEqual(["P-1", "P-1"]);
+});

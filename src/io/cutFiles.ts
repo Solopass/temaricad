@@ -60,7 +60,7 @@ export const defaultHole = (p: PanelLayout, unit: "in" | "mm") => (p.returns ? (
 export const defaultSide = (p: PanelLayout): Side => (p.returns ? "back" : "face");
 
 /** An outline whose corners that point into the piece are arcs. The piece lies at the left of the outline. */
-function rounded(ring: Vec2[], r: number): CutPoint[] {
+export function rounded(ring: Vec2[], r: number): CutPoint[] {
   const n = ring.length;
   return ring.flatMap((b, i): CutPoint[] => {
     const [a, c] = [ring[(i + n - 1) % n], ring[(i + 1) % n]];

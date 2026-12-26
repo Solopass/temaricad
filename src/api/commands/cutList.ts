@@ -1,16 +1,22 @@
 // cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
 // with the drawing, and Arrange ▸ Cut List from PDF, count with them.
 import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, MAX_FOLD, MAX_SIDE, MAX_WASTE, SIDES, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
+import { MAX_IMAGE, imageSize, readSource } from "../../kernel/underlay";
+import { readPacked } from "../../kernel/underlayLines";
+import { lengthText } from "../../kernel/readPanels";
+import type { CutList } from "../../state/cutList";
+import { CutDrawProblem, type CutPageSize, drawCutList, originOf } from "../../state/cutPanels";
 import type { CadDocument } from "../../kernel/types";
 import { CommandError, lengthArg, register } from "../registry";
-import type { SessionLike } from "../session";
+import { type SessionLike, newId } from "../session";
 
 const PANEL = { description: 'The panel, by where it is: "page:x,y", as `tcad cutlist ... --pieces` names it, or any place on it, in points of the page from its lower left. Several as a list. Panel numbers such as P-3 change with the sizes, so they don\'t name a panel here.' };
 const PDF = { description: "Which PDF. With the CLI: a file name. Default: the one behind the drawing, or the only one with corrections." };
 const COLOR = { type: "string", description: "The type and color, by words of its name in the color key, or #rrggbb." } as const;
 
 function pdfOf(doc: CadDocument, v: unknown): CutFixes["pdf"] {
-  const known = [...(doc.cutFixes ?? []).map((f) => f.pdf), ...(doc.underlay?.pdf ? [doc.underlay.pdf] : [])];
+  const drawn = new Map(doc.entities.flatMap((e) => { const from = originOf(e); return from ? [[from.print, from.pdf] as const] : []; }));
+  const known = [...(doc.cutFixes ?? []).map((f) => f.pdf), ...(doc.underlay?.pdf ? [doc.underlay.pdf] : []), ...drawn.values()];
   const plain = ({ name, path, bytes, print }: CutFixes["pdf"]) => ({ name, ...(path ? { path } : {}), bytes, print });
   if (v && typeof v === "object") {
     const p = v as CutFixes["pdf"];
@@ -21,8 +27,9 @@ function pdfOf(doc: CadDocument, v: unknown): CutFixes["pdf"] {
   } else if (v === undefined) {
     if (doc.underlay?.pdf) return plain(doc.underlay.pdf);
     if (doc.cutFixes?.length === 1) return plain(doc.cutFixes[0].pdf);
+    if (drawn.size === 1) return plain([...drawn.values()][0]);
   }
-  throw new CommandError("bad_args", v === undefined ? "Say which PDF with pdf: there is none behind this drawing." : "There is no such PDF. Give the name of the file.", { argument: "pdf" });
+  throw new CommandError("bad_args", v === undefined ? "Say which PDF with pdf: there is none behind this drawing, and no panels from just one." : "There is no such PDF. Give the name of the file.", { argument: "pdf" });
 }
 
 function panelsArg(v: unknown): string[] {
@@ -272,6 +279,78 @@ register({
       else delete f.extras;
       return { extra: next };
     });
+  },
+});
+
+/** A counted list from outside: checked as far as the drawing depends on it. */
+function listArg(v: unknown, sheets: unknown): { list: CutList; pages: CutPageSize[] } {
+  const l = v as CutList;
+  const num = (...n: unknown[]) => n.every((x) => typeof x === "number" && Math.abs(x) < 1e6);
+  const points = (r: unknown) => Array.isArray(r) && r.length > 2 && r.length < 10_000 && r.every((p) => p && num(p.x, p.y));
+  const pages = sheets as CutPageSize[];
+  const ok =
+    l && typeof l === "object" && (l.units === "in" || l.units === "mm") && Array.isArray(l.pieces) && l.pieces.length < 50_000 && Array.isArray(l.scales) && Array.isArray(pages) && pages.every((p) => p && num(p.page, p.width, p.height) && p.width > 0 && p.height > 0) &&
+    l.scales.every((s) => s && num(s.page, s.scale) && s.scale > 0) &&
+    l.pieces.every((p) => p && typeof p.key === "string" && placeOf(p.key) && typeof p.id === "string" && num(p.page, p.width, p.height) && p.box && num(p.box.minX, p.box.minY, p.box.maxX, p.box.maxY) && points(p.shape) && (p.angle === undefined || num(p.angle)) && (p.doubt === undefined || typeof p.doubt === "string") && (p.out || (l.scales.some((s) => s.page === p.page) && pages.some((s) => s.page === p.page))));
+  if (!ok) throw new CommandError("bad_args", "Give pdf and color: the name of a PDF file, and the type and color to count. (list is filled in from them.)", { argument: "pdf" });
+  return { list: l, pages };
+}
+
+register({
+  name: "cutlist.draw",
+  summary:
+    "Put the panels of a cut list on the drawing: every counted panel of one type and color of a PDF as a closed outline at true size with its number, where the sheet shows it, pages side by side. Holes can then be put on them (holes.copy), and panels.cut makes the cutting files and a cutting list from the same panels and numbers. From then on `tcad cutlist` with this drawing keeps these numbers. After a correction, draw them again with replace: a panel keeps its number while its size stays, and holes stay where they are. Use a drawing for each color, as numbers start again at P-1.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      pdf: { description: "The PDF, by file name, on the command line. Default: the one behind the drawing, or the only one with corrections." },
+      color: COLOR,
+      pages: { description: "Only these pages, like 2,4. Default: all. Numbers follow the sizes of all pages counted, so count the same pages for the list." },
+      scale: { type: "number", exclusiveMinimum: 0, description: "Model mm per mm of paper. Default: what the written sizes of each page say." },
+      skip: { description: "Letters of areas to leave out." },
+      keep: { description: "Letters of areas to count although they were left out by themselves." },
+      prefix: { type: "string", description: 'What numbers begin with. Default "P-".' },
+      replace: { type: "boolean", description: "Draw the panels of this color anew, after corrections." },
+      list: { type: "object", description: "Filled in from pdf; leave it out." },
+      sheets: { type: "array", items: { type: "object" }, description: "Filled in from pdf; leave it out." },
+      picture: { type: "object", description: "Filled in from pdf; leave it out." },
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const { list, pages } = listArg(a.list, a.sheets);
+    const color = colorArg(a.color);
+    if (!color) throw new CommandError("bad_args", "Say which type and color with color.", { argument: "color" });
+    const pdf = pdfOf(s.doc, a.pdf);
+    const picture = a.picture as { image?: unknown; paper?: unknown; lines?: unknown; pdf?: unknown } | undefined;
+    const size = picture && typeof picture.image === "string" && picture.image.length <= MAX_IMAGE ? imageSize(picture.image) : null;
+    const source = readSource(picture?.pdf);
+    if (picture && (!size || !source || !(typeof picture.paper === "number" && picture.paper > 0 && picture.paper < 1e4))) throw new CommandError("bad_args", "The picture of the page is damaged.", { argument: "picture" });
+    const lines = readPacked(picture?.lines);
+    const behind = picture && !s.doc.underlay ? { ...size!, paper: picture.paper as number, pdf: source!, ...(lines ? { lines } : {}) } : undefined;
+    try {
+      const r = drawCutList(s.doc, s.index.ctx ?? {}, list, { pdf, color, pages, replace: a.replace === true, ...(behind ? { behind } : {}) }, newId);
+      const ops = r.ops.map((o) => (behind && o.op === "docProps" ? { ...o, before: { ...o.before, underlayImage: s.doc.underlayImage }, after: { ...o.after, underlayImage: picture!.image as string } } : o));
+      s.commit({ label: "Cut List on Drawing", ops });
+      const say = (mm: number) => lengthText(mm, list.units);
+      const kinds = new Map<string, { id: string; piece: CutList["pieces"][number]; count: number }>();
+      for (const { piece } of r.panels) kinds.set(piece.id, { id: piece.id, piece, count: (kinds.get(piece.id)?.count ?? 0) + 1 });
+      const unsure = r.panels.filter(({ piece }) => piece.doubt).length;
+      return {
+        color,
+        panels: r.panels.length,
+        numbers: kinds.size,
+        ...(r.removed ? { removed: r.removed } : {}),
+        pages: [...new Set(r.panels.map(({ piece }) => piece.page))],
+        sizes: [...kinds.values()].sort((p, q) => p.id.localeCompare(q.id, "en", { numeric: true })).map(({ id, piece, count }) => ({ panel: id, width: say(piece.width), height: say(piece.height), count })),
+        ...(unsure ? { unsure } : {}),
+        ...(r.notes.length ? { check: r.notes.map((n) => `${n.text} (${n.panels.slice(0, 20).join(", ")}${n.panels.length > 20 ? " and more" : ""})`) } : {}),
+      };
+    } catch (e) {
+      if (e instanceof CutDrawProblem) throw new CommandError("no_result", e.message);
+      throw e;
+    }
   },
 });
 

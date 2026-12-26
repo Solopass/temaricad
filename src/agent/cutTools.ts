@@ -5,13 +5,15 @@ import { fixesOf } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import type { PdfSource } from "../kernel/underlay";
 import { isPdf } from "../io/pdfPage";
-import { type ColorList, type CutCheck, type CutList, type CutLists, type CutPage, CutListProblem, NO_KEY, areaText, colorNamed, foldText, hexOf, makeCutList, nameOf, namedColors, oneOfAll, readCutPage, reasonOf, sheetColors, togetherLists } from "../state/cutList";
+import { type ColorList, type CutCheck, type CutList, type CutLists, type CutPage, CutListProblem, type SheetColor, NO_KEY, areaText, colorNamed, foldText, hexOf, makeCutList, nameOf, namedColors, oneOfAll, readCutPage, reasonOf, sheetColors, togetherLists, wordsOf } from "../state/cutList";
 import { allWorkbook, cutMarkedPdf, cutWorkbook } from "../state/cutListFiles";
 import { CHECK_WARNING, USUAL_QUESTIONS, firstCheck, questionsText } from "../state/firstCheck";
 import { pdfSource } from "../state/ontoPdf";
 import { openPdf } from "../state/pdfFile";
-import { oneStep } from "./commands";
-import { type Args, type Handler, fail, obj, onlyKeys, store } from "./common";
+import { drawArgs, numbersOn, originOf } from "../state/cutPanels";
+import { rememberPdf } from "../state/originalPdf";
+import { okToRemove, oneStep } from "./commands";
+import { type Args, type Handler, fail, obj, onlyKeys, ownObjects, store } from "./common";
 
 /** More pages than this in one call would keep the model waiting too long. */
 const MOST_PAGES = 8;
@@ -123,17 +125,18 @@ function answerForAll(all: CutLists, file: string) {
   };
 }
 
-type Counted = { kind: "one"; list: CutList; name: string } | { kind: "all"; all: CutLists };
+type Counted = { kind: "one"; list: CutList; name: string; color: string } | { kind: "all"; all: CutLists };
 async function count(what: NonNullable<typeof last>): Promise<Counted> {
   const pages = what.pages.map((k) => what.of.pages.get(k)!);
   const fixes = fixesOf(store().doc.cutFixes, what.of.pdf);
-  const o = fixes ? { fixes } : {};
+  // Panels that are on the drawing already keep their numbers.
+  const known = (c: SheetColor) => ({ ...(fixes ? { fixes } : {}), numbers: numbersOn(store().doc, what.of.pdf.print, wordsOf(c), store().index.ctx) });
   if (what.color === "all") {
     const named = namedColors(pages);
     if (!named.length) fail(NO_KEY);
     const done: ColorList[] = [];
     for (const c of named) {
-      done.push(oneOfAll(pages, c, o));
+      done.push(oneOfAll(pages, c, known(c)));
       // The window and the bridge get a turn in between.
       await new Promise((go) => setTimeout(go, 0));
     }
@@ -143,7 +146,7 @@ async function count(what: NonNullable<typeof last>): Promise<Counted> {
   const fit = colorNamed(colors, what.color);
   if (fit.length !== 1) fail(`${fit.length ? `"${what.color}" fits ${fit.length} colors` : `No color is called "${what.color}"`}. There ${colors.length === 1 ? "is" : "are"}: ${colors.slice(0, 20).map((c) => c.name ?? hexOf(c.rgb)).join("; ") || "none"}.`);
   try {
-    return { kind: "one", list: makeCutList(pages, fit[0], o), name: nameOf(fit[0]) };
+    return { kind: "one", list: makeCutList(pages, fit[0], known(fit[0])), name: nameOf(fit[0]), color: wordsOf(fit[0]) };
   } catch (e) {
     if (e instanceof CutListProblem) return fail(e.message);
     throw e;
@@ -246,6 +249,27 @@ export const CUT_HANDLERS: Record<string, Handler> = {
     if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was done. Try again.");
     oneStep("correct cut list", (go) => go(run[0], { ...run[1], pdf }));
     return { changed: did, ...answer(await count(what), pdf.name), note: "Panel numbers can be new after a correction. It is kept in the open drawing; undo takes it back." };
+  },
+
+  async place_cut_list(a, host) {
+    onlyKeys(a, ["replace"], "place_cut_list");
+    const what = before();
+    const { version, loadSeq } = store();
+    const c = await count(what);
+    if (c.kind === "all") return fail("Use read_cut_list with one color first: panel numbers start again for each color, so each needs a drawing of its own.");
+    const args = await drawArgs(c.list, c.color, what.pages.map((k) => what.of.pages.get(k)!), what.of.pdf, () => openPdf(what.of.bytes.slice())).catch((e: Error) => fail(e.message));
+    if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was done. Try again.");
+    let kept = {};
+    if (a.replace === true) {
+      const own = ownObjects();
+      const others = store().doc.entities.filter((e) => originOf(e)?.print === what.of.pdf.print && !own.has(e.id)).length;
+      if (others) kept = await okToRemove(host, `draw ${n(others, "panel")} anew that the user had put on the drawing`);
+    }
+    const r = oneStep("cut list on drawing", (go) => go("cutlist.draw", { ...args, ...(a.replace === true ? { replace: true } : {}) })) as { panels: number; numbers: number; check?: string[] };
+    rememberPdf(what.of.bytes);
+    host.zoomFit();
+    const unsure = unsureIn(c.list);
+    return { status: statusOf(unsure, c.list.count), placed: r.panels, numbers: r.numbers, ...(r.check ? { check: r.check } : {}), ...kept, next: "The panels have the numbers of the list. copy_holes puts holes on them, export_panel_cuts without panels makes a cutting file for every number.", tellUser: tellUser(unsure, !!c.list.fold, c.list.waste !== null, 0, shapedIn(c.list)) };
   },
 
   async set_cut_extras(a) {

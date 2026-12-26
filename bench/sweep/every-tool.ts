@@ -47,6 +47,7 @@ const GOOD: Record<string, Good> = {
   read_panels: { on: "PDF of panels in the folder", args: { path: "panels.pdf", page: 1, numbers: "M-", only: ["M-1"], printed: 48, hole: "5/16 in", replace: true } },
   read_cut_list: { on: "PDF of colored panels in the folder", args: { path: "colors.pdf", color: "oak", pages: [1] } },
   correct_cut_list: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { action: "set_size", panel: "P-2", width: "31 1/2 in" } },
+  place_cut_list: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { replace: true } },
   set_cut_extras: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { said: "1 inch folds and 10 percent waste", fold: "1 in", waste: 10 } },
   export_cut_list: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { path: "oak.xlsx" } },
   check_pdf: { on: "PDF of colored panels in the folder", args: { path: "colors.pdf", asked: "48 x 24 panels", pages: [1] } },

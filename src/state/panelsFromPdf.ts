@@ -9,13 +9,12 @@ import { type Underlay, printedAt, underlayBox } from "../kernel/underlay";
 import { MAX_LINES, packLines } from "../kernel/underlayLines";
 import type { Vec2 } from "../kernel/vec";
 import type { Op } from "./ops";
-import { DOUBT_TAG, FIXED_TAG, HOLE_TAG } from "./panelHoles";
+import { DOUBT_TAG, FIXED_TAG, HOLE_TAG, READ_TAG } from "./panelHoles";
 
 /** Arrange ▸ Panels from PDF. */
 export const openPdfPanels = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "pdfPanels.open" }));
 
-/** On everything that was read from a PDF. Saving onto a copy of that PDF leaves these out: it shows them already. */
-export const READ_TAG = "read from PDF";
+export { READ_TAG };
 /** Holes whose width nobody knows are drawn this wide, mm: too small to be taken for a real one. */
 const NO_SIZE = 1;
 

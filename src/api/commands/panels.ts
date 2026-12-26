@@ -6,6 +6,7 @@ import { panelWorkbook } from "../../kernel/panelList";
 import { sheetOrder } from "../../kernel/panelOrder";
 import type { PolylineEntity } from "../../kernel/types";
 import { CHANGED, type FoundPanels, OFF_SHEET, newPanels, panelTables, panelsOf, placePanels, redrawPanels, wallFromShapes } from "../../state/panels";
+import { type PartOptions, drawnParts, partFiles, renumber } from "../../state/panelParts";
 import { toBase64 } from "../../io/base64";
 import { fixingFor } from "../../state/panelViews";
 import { SIDES, type Side, cuttingFiles } from "../../io/cutFiles";
@@ -189,27 +190,47 @@ register({
   },
 });
 
+function drawnCut(s: SessionLike, o: PartOptions) {
+  const d = drawnParts(s.doc, s.index.ctx);
+  if (!d.groups.length) throw new CommandError("not_found", "There are no numbered panels on this drawing. Read them with panels.read or cutlist.draw, or give the id of a panel layout.");
+  const r = partFiles(s.doc, d, o);
+  if (!r.files.length) throw new CommandError("no_result", `There is nothing to cut. ${r.left.map((l) => `${l.panels.slice(0, 20).join(", ")}: ${l.why}`).join(" ")}`);
+  return { format: "zip", side: r.side, panels: r.panels, inFiles: r.files.reduce((n, f) => n + f.count, 0), holes: r.holes, layers: r.layers, files: r.files.map((f) => ({ ...f, width: +f.width.toFixed(2), height: +f.height.toFixed(2) })), ...(r.left.length ? { left: r.left.map(({ panels, why }) => ({ panels, why })) } : {}), check: r.check, bytes: r.zip.length, base64: toBase64(r.zip) };
+}
+
+register({
+  name: "panels.number",
+  summary: "Give drawn panels that share a number and are not cut alike, such as two of one size with different holes, a letter behind it: P-1, P-1A, P-1B. The most common kind keeps the plain number, and the letter goes again once the holes are the same. Only numbers from a cut list change; those that the sheet itself has belong to whoever drew it, so say sheet: true for them. Run it after the holes are done and before panels.cut.",
+  mutates: true,
+  args: { type: "object", properties: { sheet: { type: "boolean", description: "true: also change numbers that stand on the sheet itself. Only when whoever gave the job agrees." } }, additionalProperties: false },
+  run(s, a) {
+    const r = renumber(s.doc, drawnParts(s.doc, s.index.ctx), a.sheet === true);
+    if (r.ops.length) s.commit({ label: "Number Panels", ops: r.ops });
+    return { changed: r.changed };
+  },
+});
+
 register({
   name: "panels.cut",
   summary:
     "Files for the shop that cuts the panels, as one .zip: a full-size DXF of every panel, unfolded, with a cutting list (Excel) and instructions. Each kind of work has its own layer: CUT, SLIT, VGROOVE (middle of the fold grooves), DRILL, and for phenolic boards RIVET_FIXED and RIVET_SLIDE. The rivet holes come from the fastening layout, so make that first with draw.fixings; without it the files have none. Folded panels are shown from the back, already mirrored, because the grooves are cut from there. " +
-    "`layers` lists the layers that something is on. Panels that share a number are one file. Returns base64 in `base64`; on the command line use --out panels.zip.",
+    "`layers` lists the layers that something is on. Panels that share a number are one file. Without id: files for the numbered panels that are drawn, from panels.read, cutlist.draw or by hand, with their holes as drawn; `left` names those without a file and why, and `check` what to look at first. Returns base64 in `base64`; on the command line use --out panels.zip.",
   mutates: false,
   args: {
     type: "object",
     properties: {
-      id: ID,
+      id: { ...ID, description: "The panel layout: its group id, or the id of any shape in it. Default: the numbered panels that are drawn." },
       side: { enum: [...SIDES], description: "Which side the files show. Default: back for panels with folded edges, face for flat ones." },
       units: { enum: ["in", "mm"], description: "Units of the files. Default: inches in a drawing in feet or inches, else mm." },
       hole: L("Width of the hole drilled in inside corners of folded panels; flat panels get inside corners as round as this hole. Default 1/4\" or 6 mm for folded, 1/2\" or 10 mm for flat panels."),
     },
-    required: ["id"],
     additionalProperties: false,
   },
   run(s, a) {
-    const v = panelsArg(s, a.id);
     const hole = a.hole === undefined ? undefined : lengthArg(a.hole, s.doc.units, "hole");
     if (hole !== undefined && !(hole > 0 && hole <= 50)) throw new CommandError("bad_args", '"hole" must be greater than zero and at most 50 mm.');
+    if (a.id === undefined) return drawnCut(s, { ...(a.side ? { side: a.side as Side } : {}), ...(a.units ? { unit: a.units as "in" | "mm" } : {}), ...(hole ? { hole } : {}) });
+    const v = panelsArg(s, a.id);
     const r = cuttingFiles(v.layout, layoutPanels(v.layout, s.doc.units), s.doc.units, { ...(a.side ? { side: a.side as Side } : {}), ...(a.units ? { unit: a.units as "in" | "mm" } : {}), ...(hole ? { hole } : {}), fixing: fixingFor(s.doc, groupOf(v), v.layout) });
     const warnings = [
       ...(r.left.length ? [`Left out, because their folded edges run into each other: ${r.left.join(", ")}. Make the edges shallower or move a joint.`] : []),

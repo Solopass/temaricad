@@ -45,6 +45,15 @@ export interface CutListOptions {
   waste?: number;
   /** What panel numbers begin with. Default "P-". */
   prefix?: string;
+  /** Numbers that panels have already, on the drawing. They keep them as long as their size stays. */
+  numbers?: CutNumber[];
+}
+/** The number a panel has, by its place on the PDF, and the size it had with it, mm. */
+export interface CutNumber {
+  key: string;
+  id: string;
+  width: number;
+  height: number;
 }
 export interface CutPiece {
   /** Where it is on the page, as "page:x,y": what corrections name it by. */
@@ -69,6 +78,8 @@ export interface CutPiece {
   id: string;
   /** Corners from its lower left one, mm. */
   shape: Vec2[];
+  /** How far it is turned on the page, when it lies on a slope. `shape` is straightened. */
+  angle?: number;
   /** Why it is not certain. One that is `out` as well was found but not counted. */
   doubt?: string;
   /** What was done by hand: its size, left out, added, or said to be right. */
@@ -296,7 +307,7 @@ interface Framed {
   slope?: number;
 }
 /** The axes a panel is measured along: level and plumb, or along its longest side when it lies on a slope. */
-function framed(ring: Vec2[]): Framed {
+export function framed(ring: Vec2[]): Framed {
   const side = ring.map((p, i) => { const q = ring[(i + 1) % ring.length]; return { p, q, l: dist(p, q), a: Math.atan2(q.y - p.y, q.x - p.x) }; });
   const square = (a: number) => Math.min(Math.abs(Math.sin(a)), Math.abs(Math.cos(a))) < 0.012;
   const b = boxOf(ring);
@@ -821,11 +832,11 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   // The most common whole size is number 1; then the rest from large to small, those with something cut out last.
   const common = kinds.filter((k) => isRect(k[0])).sort((a, b) => b.length - a.length || b[0].face - a[0].face)[0];
   kinds.sort((a, b) => Number(b === common) - Number(a === common) || Number(isRect(b[0])) - Number(isRect(a[0])) || b[0].height - a[0].height || b[0].width - a[0].width);
+  const given = numbered(kinds, o.numbers ?? [], o.prefix ?? "P-");
   const joint = median(reads.filter((r) => r.joint).map((r) => r.joint * r.K)) ?? 0;
   const said: CutCheck[] = [];
   const { fold, waste } = extrasFor(o, pages, color, said);
-  const sizes = kinds.map((k, i): CutSize => {
-    const id = `${o.prefix ?? "P-"}${i + 1}`;
+  const sizes = given.map(({ id, of: k }): CutSize => {
     for (const p of k) p.id = id;
     const face = k.reduce((s, p) => s + p.face, 0) / k.length;
     const [w, h] = [k.every((p) => p.written[0]), k.every((p) => p.written[1])];
@@ -894,7 +905,44 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const sheet = total((s) => s.cutWidth * s.cutHeight * s.count);
   // Measured, so no closer than a sixteenth.
   const told = units === "in" ? Math.round(joint / 1.5875) * 1.5875 : Math.round(joint * 2) / 2;
-  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own: _o, r: _r, row: _w, fix: _f, ...p }) => p), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
+  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own, r: _r, row: _w, fix: _f, ...p }) => (own.frame.angle ? { ...p, angle: own.frame.angle } : p)), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
+}
+
+/**
+ * A number for every kind of panel. Those on the drawing stay, because lists and cutting files with them may be out already:
+ * a panel keeps its number while it keeps its size, and a new size gets one that nothing had. Panels of one size can have
+ * several numbers there, when their holes differ.
+ */
+function numbered<P extends CutPiece>(kinds: P[][], known: CutNumber[], prefix: string): { id: string; of: P[] }[] {
+  if (!known.length) return kinds.map((of, i) => ({ id: `${prefix}${i + 1}`, of }));
+  const at = new Map(known.map((q) => [q.key, q]));
+  const had = (p: P) => at.get(p.key) ?? known.find((q) => samePanel(q.key, p.key));
+  const kept = new Map<string, P[][]>();
+  const split = kinds.map((of) => {
+    const by = new Map<string, P[]>();
+    const rest: P[] = [];
+    for (const p of of) {
+      const q = had(p);
+      if (q && Math.abs(q.width - p.width) < 0.5 && Math.abs(q.height - p.height) < 0.5) (by.get(q.id) ?? by.set(q.id, []).get(q.id)!).push(p);
+      else rest.push(p);
+    }
+    for (const [id, ps] of by) (kept.get(id) ?? kept.set(id, []).get(id)!).push(ps);
+    return { of, by, rest };
+  });
+  let last = Math.max(0, ...known.map((q) => Number(/(\d+)[A-Z]?$/i.exec(q.id)?.[1] ?? 0)));
+  const out = split.flatMap(({ of, by, rest }) => {
+    const mine: { id: string; of: P[] }[] = [];
+    for (const [id, ps] of by) {
+      // One number that two kinds have, such as two notches alike in size, stays with the larger group.
+      if (kept.get(id)!.reduce((a, b) => (b.length > a.length ? b : a)) === ps) mine.push({ id, of: ps });
+      else rest.push(...ps);
+    }
+    mine.sort((a, b) => b.of.length - a.of.length || a.id.length - b.id.length);
+    if (!mine.length) return [{ id: `${prefix}${++last}`, of }];
+    mine[0].of.push(...rest);
+    return mine;
+  });
+  return out.sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
 }
 
 const nearest = (all: number[], v: number) => all.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a), all[0] ?? v);
@@ -970,6 +1018,9 @@ export function colorNamed(colors: SheetColor[], ask: string): SheetColor[] {
   return exact.length ? exact : colors.filter((c) => c.name && plain(ask).trim().split(" ").every((w) => plain(c.name!).includes(` ${w}`)));
 }
 export const hexOf = (rgb: Rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
+/** What a color is called on the drawing and in corrections. */
+export const wordsOf = (c: SheetColor) => c.name ?? hexOf(c.rgb);
 
 // ---- Every color of a set ----
 
