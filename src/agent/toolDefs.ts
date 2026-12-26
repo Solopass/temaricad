@@ -224,7 +224,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "list_entities",
-    description: `List entities with id, kind, layer and key geometry. ${UNITS}`,
+    description: `List entities with id, kind, layer and key geometry, or with panels only the panels with these numbers: size, place, holes and how they stand. In a drawing with many panels always ask by number. ${UNITS}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -238,6 +238,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           additionalProperties: false,
         },
         limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50." },
+        panels: { type: "array", items: { type: "string" }, minItems: 1, description: 'Panel numbers written in the drawing, such as ["M-12", "M-14"], or ["all"] for a short list of every panel. Without other fields.' },
       },
       additionalProperties: false,
     },

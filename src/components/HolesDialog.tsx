@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { execute } from "../api/registry";
 import { viewportRef } from "../canvas/controller";
 import { EDGES, type Edge, farthestApart } from "../kernel/holePattern";
+import { sizeText } from "../kernel/panels";
 import type { Id } from "../kernel/types";
 import { type HoleDoubt, type HolePanel, checkHoles, copyHoles, findHoles, panelsFor } from "../state/panelHoles";
 import { panelsToDimension } from "../state/holeDims";

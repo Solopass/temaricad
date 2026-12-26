@@ -359,6 +359,8 @@ export interface HoleProblem {
   message: string;
   ids: Id[];
   at?: Vec2;
+  /** The panel it is about. */
+  panel: string;
 }
 export interface HoleCheck {
   problems: HoleProblem[];
@@ -383,7 +385,7 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
   const drilled = list.filter((p) => p.holes.length);
   const problems: HoleProblem[] = [];
   const notes: HoleCheck["notes"] = [];
-  const problem = (type: HoleProblem["type"], message: string, ids: Id[], at?: Vec2) => void problems.push({ type, message, ids, ...(at ? { at } : {}) });
+  const problem = (type: HoleProblem["type"], panel: HolePanel, message: string, ids: Id[], at?: Vec2) => void problems.push({ type, message, ids, ...(at ? { at } : {}), panel: panel.name });
   const names = (ps: HolePanel[]) => (ps.length > 12 ? `${ps.slice(0, 12).map((p) => p.name).join(", ")} and ${ps.length - 12} more` : ps.map((p) => p.name).join(", "));
 
   // The same number twice.
@@ -394,8 +396,8 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
     const ids = ps.map((p) => p.e.id);
     const key = (p: HolePanel) => `${Math.round(widthOf(p.box))} ${Math.round(heightOf(p.box))} ${p.holes.length}`;
     const spread = ps.some((p) => Math.abs(widthOf(p.box) - widthOf(ps[0].box)) > 1 || Math.abs(heightOf(p.box) - heightOf(ps[0].box)) > 1);
-    if (spread) problem("double-number", `${ps.length} panels of different sizes are marked ${ps[0].mark}: ${ps.map((p) => sizeWords(p, doc)).join(" and ")}. Each needs its own number, or the shop can't tell them apart.`, ids, centre(ps[1].box));
-    else if (new Set(ps.map(key)).size > 1) problem("double-number", `${ps.length} panels are marked ${ps[0].mark} and have the same size, but not the same holes (${ps.map((p) => p.holes.length).join(" and ")}).`, ids, centre(ps[1].box));
+    if (spread) problem("double-number", ps[0], `${ps.length} panels of different sizes are marked ${ps[0].mark}: ${ps.map((p) => sizeWords(p, doc)).join(" and ")}. Each needs its own number, or the shop can't tell them apart.`, ids, centre(ps[1].box));
+    else if (new Set(ps.map(key)).size > 1) problem("double-number", ps[0], `${ps.length} panels are marked ${ps[0].mark} and have the same size, but not the same holes (${ps.map((p) => p.holes.length).join(" and ")}).`, ids, centre(ps[1].box));
     else notes.push({ message: `${ps.length} equal panels are marked ${ps[0].mark}. That is right when a number stands for a kind of panel, and wrong when every panel has its own.`, ids });
   }
 
@@ -403,8 +405,8 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
   if (f.fixedBy) {
     for (const p of drilled) {
       const fixed = p.holes.filter((h) => h.fixed);
-      if (!fixed.length) problem("no-fixed-hole", `${p.name} has ${p.holes.length === 1 ? "a hole" : `${p.holes.length} holes`} but no fixed one. Every panel needs one that holds it in place, nearest its middle.`, [p.e.id], centre(p.box));
-      else if (fixed.length > 1) problem("more-fixed-holes", `${p.name} has ${fixed.length} fixed holes. With more than one the panel can't move in the heat, and it may crack or bend.`, fixed.map((h) => h.circles[0].id), fixed[1].c);
+      if (!fixed.length) problem("no-fixed-hole", p, `${p.name} has ${p.holes.length === 1 ? "a hole" : `${p.holes.length} holes`} but no fixed one. Every panel needs one that holds it in place, nearest its middle.`, [p.e.id], centre(p.box));
+      else if (fixed.length > 1) problem("more-fixed-holes", p, `${p.name} has ${fixed.length} fixed holes. With more than one the panel can't move in the heat, and it may crack or bend.`, fixed.map((h) => h.circles[0].id), fixed[1].c);
     }
   } else if (drilled.length) notes.push({ message: f.sizes.length < 2 ? `All holes are ${say(f.sizes[0])}, so the fixed hole of each panel can't be told from the others, and wasn't checked. Draw fixed holes in their own size, or on a layer with "fixed" in its name.` : "It isn't clear which holes are the fixed ones, so they weren't checked. Say how wide the fixed holes are, or draw them on a layer with \"fixed\" in its name.", ids: [] });
 
@@ -413,22 +415,22 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
     const near = p.holes.map((h) => ({ h, d: depthIn(p.rings, h.c) }));
     const over = near.filter(({ h, d }) => d < h.d / 2);
     const close = near.filter(({ h, d }) => d >= h.d / 2 && d < least - 0.05);
-    if (over.length) problem("over-edge", `${over.length === 1 ? "A hole" : `${over.length} holes`} of ${p.name} ${over.length === 1 ? "runs" : "run"} over its edge.`, over.map(({ h }) => h.circles[0].id), over[0].h.c);
+    if (over.length) problem("over-edge", p, `${over.length === 1 ? "A hole" : `${over.length} holes`} of ${p.name} ${over.length === 1 ? "runs" : "run"} over its edge.`, over.map(({ h }) => h.circles[0].id), over[0].h.c);
     if (close.length) {
       const worst = close.reduce((a, b) => (b.d < a.d ? b : a));
-      problem("near-edge", `${close.length === 1 ? "A hole" : `${close.length} holes`} of ${p.name} ${close.length === 1 ? "is" : "are"} too near the edge: ${say(worst.d)}${close.length === 1 ? "" : " at the nearest"} to the middle of the hole, and it should be ${say(least)} or more${o.edge === undefined ? " (Trespa)" : ""}.`, close.map(({ h }) => h.circles[0].id), worst.h.c);
+      problem("near-edge", p, `${close.length === 1 ? "A hole" : `${close.length} holes`} of ${p.name} ${close.length === 1 ? "is" : "are"} too near the edge: ${say(worst.d)}${close.length === 1 ? "" : " at the nearest"} to the middle of the hole, and it should be ${say(least)} or more${o.edge === undefined ? " (Trespa)" : ""}.`, close.map(({ h }) => h.circles[0].id), worst.h.c);
     }
     const sorted = [...p.holes].sort((a, b) => a.c.x - b.c.x);
     const pairs: PanelHole[][] = [];
     sorted.forEach((a, i) => {
       for (let j = i + 1; j < sorted.length && sorted[j].c.x - a.c.x < MIN_APART; j++) if (Math.hypot(sorted[j].c.x - a.c.x, sorted[j].c.y - a.c.y) < MIN_APART) pairs.push([a, sorted[j]]);
     });
-    if (pairs.length) problem("close-together", `${pairs.length === 1 ? "Two holes" : `${pairs.length} pairs of holes`} of ${p.name} are less than ${say(MIN_APART)} apart. One may be left over from an earlier version.`, [...new Set(pairs.flat().map((h) => h.circles[0].id))], pairs[0][0].c);
+    if (pairs.length) problem("close-together", p, `${pairs.length === 1 ? "Two holes" : `${pairs.length} pairs of holes`} of ${p.name} are less than ${say(MIN_APART)} apart. One may be left over from an earlier version.`, [...new Set(pairs.flat().map((h) => h.circles[0].id))], pairs[0][0].c);
   }
   for (const p of new Set(f.loose.map((l) => l.panel))) {
     if (!list.includes(p)) continue;
     const mine = f.loose.filter((l) => l.panel === p);
-    problem("over-edge", `${mine.length === 1 ? "A hole" : `${mine.length} holes`} on the edge of ${p.name} ${mine.length === 1 ? "lies" : "lie"} half outside it.`, mine.map((l) => l.circle.id), mine[0].circle.center);
+    problem("over-edge", p, `${mine.length === 1 ? "A hole" : `${mine.length} holes`} on the edge of ${p.name} ${mine.length === 1 ? "lies" : "lie"} half outside it.`, mine.map((l) => l.circle.id), mine[0].circle.center);
   }
 
   // The greatest distances depend on the thickness.
@@ -441,7 +443,7 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
       const cs = p.holes.map((h) => h.c);
       const away: Record<Edge, number> = { left: Math.min(...cs.map((c) => c.x)) - p.box.minX, right: p.box.maxX - Math.max(...cs.map((c) => c.x)), top: p.box.maxY - Math.max(...cs.map((c) => c.y)), bottom: Math.min(...cs.map((c) => c.y)) - p.box.minY };
       const far = EDGES.filter((e) => away[e] > reach + 0.5);
-      if (far.length) problem("far-from-edge", `The holes of ${p.name} stay ${say(Math.max(...far.map((e) => away[e])))} away from its ${far.join(", ")} edge${far.length > 1 ? "s" : ""}. Trespa allows ${MOST_EDGE} times the thickness, ${say(reach)}, or the edge can bend.`, [p.e.id], centre(p.box));
+      if (far.length) problem("far-from-edge", p, `The holes of ${p.name} stay ${say(Math.max(...far.map((e) => away[e])))} away from its ${far.join(", ")} edge${far.length > 1 ? "s" : ""}. Trespa allows ${MOST_EDGE} times the thickness, ${say(reach)}, or the edge can bend.`, [p.e.id], centre(p.box));
       if (!limit) continue;
       let worst: { d: number; most: number; a: PanelHole; b: PanelHole } | null = null;
       for (const up of [false, true]) {
@@ -461,7 +463,7 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
         }
       }
       const w = worst as { d: number; most: number; a: PanelHole; b: PanelHole } | null;
-      if (w) problem("far-apart", `Holes of ${p.name} are ${say(w.d)} apart. For boards of ${say(thick)} Trespa allows ${say(w.most)}, and less where the wind is strong.`, [w.a.circles[0].id, w.b.circles[0].id], { x: (w.a.c.x + w.b.c.x) / 2, y: (w.a.c.y + w.b.c.y) / 2 });
+      if (w) problem("far-apart", p, `Holes of ${p.name} are ${say(w.d)} apart. For boards of ${say(thick)} Trespa allows ${say(w.most)}, and less where the wind is strong.`, [w.a.circles[0].id, w.b.circles[0].id], { x: (w.a.c.x + w.b.c.x) / 2, y: (w.a.c.y + w.b.c.y) / 2 });
     }
     if (!limit && drilled.length) notes.push({ message: `Trespa gives no distances between holes for boards thinner than ${say(MOST_APART[0].thick)}, so those weren't checked.`, ids: [] });
   } else if (drilled.length) notes.push({ message: "How far apart holes may be, and how far from the edges at most, depends on the thickness of the panels. Give it to check that too.", ids: [] });

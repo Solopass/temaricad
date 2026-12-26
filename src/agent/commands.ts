@@ -21,6 +21,7 @@ import { viewOf } from "../state/solidViews";
 import { tagsAt } from "../state/roomTags";
 import { hidingCuts, orderOf, placedLayers, readyLayers, refuseTurned } from "./wallLayers";
 import { byWords, offJoints, underside } from "./lights";
+import { clearTargets, problemsInShort } from "./panelLists";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { namesFor } from "./madeSets";
 import { besideMiddle, placeOpenings } from "./openingPlaces";
@@ -434,6 +435,8 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
 
   async copy_holes(a, host) {
     onlyKeys(a, ["from", "to", "edges", "spacing", "fixed", "replace"], "copy_holes");
+    const { to, leftOut } = clearTargets(a.to);
+    a = { ...a, to };
     let kept = {};
     if (a.replace === true) {
       // Tried first, so that nobody is asked about a call that can't work anyway.
@@ -448,13 +451,16 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       if (others) kept = await okToRemove(host, `replace ${others === 1 ? "a hole" : `${others} holes`} it didn't draw`);
     }
     const r = oneStep("copy holes", (run) => run("holes.copy", a)) as { doubts: unknown[] };
-    return { ...r, ...(r.doubts.length ? { tellUser: "Tell the user every doubt, with its panel numbers, before anyone drills." } : {}), ...kept };
+    const tell = [...(r.doubts.length ? ["every doubt, with its panel numbers, before anyone drills"] : []), ...(leftOut.length ? ["which panels got no holes and why (leftOut)"] : [])];
+    return { ...r, ...(leftOut.length ? { leftOut } : {}), ...(tell.length ? { tellUser: `Tell the user ${tell.join(", and ")}.` } : {}), ...kept };
   },
 
   check_holes(a) {
     onlyKeys(a, ["panels", "edge", "thickness", "fixed"], "check_holes");
     const r = execute(storeSession, "holes.check", a);
-    return r.ok ? r.data : fail(toolWords(r.error.message));
+    if (!r.ok) return fail(toolWords(r.error.message));
+    const d = r.data as { problems: Parameters<typeof problemsInShort>[0]; notes: { message: string; ids?: string[] }[] };
+    return { ...d, ...(d.problems.length ? { count: d.problems.length } : {}), problems: problemsInShort(d.problems), notes: d.notes.slice(0, 15).map(({ message }) => ({ message })), ...(d.notes.length > 15 ? { moreNotes: d.notes.length - 15 } : {}) };
   },
 
   dimension_holes(a) {

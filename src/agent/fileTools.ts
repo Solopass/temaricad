@@ -32,6 +32,7 @@ import type { CadDocument, UnitSystem } from "../kernel/types";
 import { choseUnits } from "./lengths";
 import { UNIT_NAMES } from "./toolDefs";
 import { cutListFile } from "./cutTools";
+import { numbersOf, togetherPanels } from "./panelLists";
 
 const MAX_OPEN_BYTES = 20 * 1024 * 1024;
 
@@ -358,7 +359,9 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       read: { panels: r.panels.length, holes: r.panels.reduce((s, p) => s + p.holes, 0) },
       scale: r.scale,
       holeKinds: r.holes,
-      panels: short(r.panels.map((p) => `${p.panel ?? `no number (${p.id})`}: ${p.size}, ${p.holes} hole${p.holes === 1 ? "" : "s"}`), 60),
+      panels: short(togetherPanels(r.panels.map((p) => ({ mark: p.panel ?? `no number (${p.id})`, says: `${p.size}, ${p.holes} hole${p.holes === 1 ? "" : "s"}` }))), 60),
+      ...(r.panels.some((p) => p.holes) && r.panels.some((p) => !p.holes) ? { withoutHoles: numbersOf(r.panels.filter((p) => !p.holes).map((p) => p.panel)) } : {}),
+      next: 'copy_holes, dimension_holes and check_holes take panel numbers as they are. For the size and holes of some panels: list_entities {"panels": ["M-12", "M-14"]}. Never list all shapes.',
       doubts: short(r.doubts.map((d) => ({ ...("panels" in d ? { panels: (d.panels as string[]).length > 12 ? `${(d.panels as string[]).slice(0, 12).join(", ")} and ${(d.panels as string[]).length - 12} more` : (d.panels as string[]).join(", ") } : {}), message: d.message })), 25),
       ...(r.notes ? { notes: r.notes } : {}),
       ...(r.doubts.length ? { tellUser: "Tell the user every doubt, with its panel numbers, before anyone cuts or drills." } : {}),

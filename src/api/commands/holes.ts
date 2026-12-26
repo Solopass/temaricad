@@ -8,6 +8,7 @@ import { newId } from "../session";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const MOST = 40;
+const MOST_PROBLEMS = 200;
 
 function lengthIn(s: SessionLike, v: unknown, name: string, lo: number, hi: number): number | undefined {
   if (v === undefined) return undefined;
@@ -103,8 +104,8 @@ register({
       panels: r.panels,
       holes: r.holes,
       fixed: r.fixed,
-      problems: r.problems.slice(0, MOST).map((p) => ({ type: p.type, message: p.message, ids: p.ids.slice(0, MOST), ...(p.at ? { at: { x: r2(p.at.x), y: r2(p.at.y) } } : {}) })),
-      ...(r.problems.length > MOST ? { moreProblems: r.problems.length - MOST } : {}),
+      problems: r.problems.slice(0, MOST_PROBLEMS).map((p) => ({ type: p.type, panel: p.panel, message: p.message, ids: p.ids.slice(0, MOST), ...(p.at ? { at: { x: r2(p.at.x), y: r2(p.at.y) } } : {}) })),
+      ...(r.problems.length > MOST_PROBLEMS ? { moreProblems: r.problems.length - MOST_PROBLEMS } : {}),
       notes: r.notes.map((n) => ({ message: n.message, ...(n.ids.length ? { ids: n.ids.slice(0, MOST) } : {}) })),
       ...(r.holes ? {} : { hint: `No holes were found. Holes are circles up to ${MAX_HOLE} mm wide inside a closed shape; explode symbols first.` }),
     };

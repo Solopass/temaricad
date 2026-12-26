@@ -368,3 +368,48 @@ describe("the agent", () => {
     await expect(agent("copy_holes", { from: ["M-1"], to: ["M-8"] })).rejects.toThrow(/No panel/);
   });
 });
+
+describe("asking the drawing for panels by number", () => {
+  const host = { confirm: async () => true, zoomFit: () => {}, renderPng: async () => ({ png: new Uint8Array(), bbox: null }) };
+  const agent = (name: string, args: object) => runAgentTool(name, args, host) as Promise<any>;
+  const wall = (count: number) => {
+    const s = start();
+    for (let i = 0; i < count; i++) panel(s, `M-${i + 1}`, [i * 2000, 0, 1500, 1400], i % 5 ? { ...wide, fixed: undefined } : undefined);
+    panel(s, "M-3 ", [0, 5000, 900, 1400]);
+    useDocumentStore.getState().load(s.doc);
+  };
+
+  test("five of many: size, holes, the number that is there twice and the one that isn't", async () => {
+    wall(60);
+    const r = await agent("list_entities", { panels: ["M-2", "M-6", "m-3", "M-99"] });
+    expect(r.panels.map((p: any) => [p.panel, p.size, p.holes])).toEqual([["M-2", "1500 x 1400 mm", 9], ["M-6", "1500 x 1400 mm", 0], ["M-3", "1500 x 1400 mm", 9], ["M-3", "900 x 1400 mm", 0]]);
+    expect(r.panels[0]).toMatchObject({ across: "50 + 2 @ 700 + 50", down: "60 + 2 @ 640 + 60", lowerLeftMm: { x: 2000, y: 0 } });
+    expect(r.sameNumber[0]).toContain("Ask the user which one");
+    expect(r.notInTheDrawing).toEqual(["M-99"]);
+    expect(JSON.stringify(r).length).toBeLessThan(1500);
+    await expect(agent("list_entities", { panels: ["M-2"], kind: "text" })).rejects.toThrow(/goes alone/);
+    const all = await agent("list_entities", { panels: ["all"] });
+    expect(all).toMatchObject({ total: 61, withoutHoles: expect.stringContaining("M-1, M-6, M-11") });
+  });
+
+  test("copy_holes does the clear ones and says why the others are left out", async () => {
+    wall(12);
+    const r = await agent("copy_holes", { from: ["M-2"], to: ["M-1", "M-6", "m-3", "M-99"] });
+    expect(r.panels.map((p: any) => p.panel)).toEqual(["M-1", "M-6"]);
+    expect(r.leftOut).toEqual([expect.stringMatching(/^m-3 is on 2 panels of different sizes: 1500 x 1400 mm \(M-3\) and 900/), "M-99 is not in the drawing."]);
+    expect(r.tellUser).toContain("got no holes and why");
+  });
+
+  test("long answers are cut, and say how to ask for less", async () => {
+    wall(60);
+    const r = await agent("list_entities", { limit: 200, kind: "circle" });
+    expect(JSON.stringify(r).length).toBeLessThan(13_000);
+    expect(r.entities.length + r.more).toBe(r.total);
+    const c = await agent("check_holes", {});
+    expect(c.count).toBeGreaterThan(0);
+    // Panels with nothing wrong but the missing fixed hole can't be told here, so one thick board makes the many problems.
+    const thin = await agent("check_holes", { thickness: 6 });
+    expect(thin.problems.find((p: any) => p.type === "far-apart")).toMatchObject({ count: 48, panels: expect.stringContaining("M-2, M-3, M-4, M-5, M-7") });
+    expect(JSON.stringify(thin).length).toBeLessThan(5000);
+  });
+});
