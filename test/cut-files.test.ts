@@ -181,6 +181,7 @@ test("panels.cut finds the fastening layout of the drawing by itself", () => {
   const run = (name: string, args: Record<string, unknown>) => execute(s, name, args) as { ok: boolean; data?: Record<string, unknown> };
   run("draw.panels", { group: "p", width: 3000, height: 2000, panelWidth: 1000, panelHeight: 2000, system: "phenolic" });
   const without = run("panels.cut", { id: "p" }).data!;
+  expect(without.layers).toEqual(["CUT"]);
   expect(without.rivetHoles).toBeUndefined();
   expect(String((without.warnings as string[])[0])).toContain("NO RIVET HOLES");
   expect(run("draw.fixings", { layout: "p", spacing: 500 }).ok).toBe(true);

@@ -1,7 +1,8 @@
 // Agent tools that run the `tcad` commands (src/api/commands) on the open drawing.
 // The adapter adds what those commands leave out: the agent's undo label, its stricter
 // limits (checked by each tool first), and one undo step for a whole call, or no change.
-import { notesOf } from "../state/aiNotes";
+import type { AiNote } from "../kernel/aiNotes";
+import { notesOf, placedNotes } from "../state/aiNotes";
 import type { Patch } from "../state/ops";
 import { tableOf } from "../state/tables";
 import { detailsOf } from "../state/panelDetails";
@@ -41,7 +42,7 @@ import { type WallBuild, layerName } from "../kernel/wallBuild";
 import type { ViewSpec } from "../kernel/solidViews";
 import { PAPER_SIZES } from "../io/plot";
 import type { CadDocument, Entity, PaperViewport } from "../kernel/types";
-import { bboxOf, nameTag, idsFor, ownObjects, ownProp, type AgentHost, type Args, type Handler, drawable, editable, fail, findLayer, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, styleArgs, scaleList, sheetInfo, viewportInfo } from "./common";
+import { bboxOf, nameTag, idsFor, ownObjects, ownProp, type AgentHost, type Args, type Handler, drawable, editable, fail, findLayer, readable, guardEditable, idsArg, layerScaleOf, numArg, obj, onlyKeys, pointArg, round, drawingWarnings, rp, store, isImperial, layoutArg, styleArgs, scaleList, sheetInfo, viewportInfo } from "./common";
 import { AGENT_LABEL, DETAILS, PANELS, WALL_STYLE_IDS } from "./toolDefs";
 
 /** The open drawing, with every step named as the agent's: its undo and ownObjects go by that name. */
@@ -142,10 +143,13 @@ export function oneStep<T>(label: string, fn: (run: RunCommand) => T): T {
 /** The last step before the agent began with the note it is at. */
 let noteFrom: Patch | null = null;
 
+/** Changes made after the notes were read and before the first answer, when that were more steps than answers so far: a model may do all notes first and answer them afterwards. */
+let ahead: { steps: Patch[]; left: number } | null = null;
+
 const NOTE_STEP = `${AGENT_LABEL}note`;
 
 /** Whether the agent did anything after a step, and what it added or changed, as far as that is still there. */
-function changedSince(from: Patch | null): { any: boolean; ids: string[] } {
+function changedSince(from: Patch | null): { any: boolean; ids: string[]; steps: Patch[] } {
   const { undoStack, doc } = store();
   let last = from ? undoStack.lastIndexOf(from) : -1;
   if (last < 0) {
@@ -153,9 +157,23 @@ function changedSince(from: Patch | null): { any: boolean; ids: string[] } {
     last = undoStack.length - 1;
     while (last >= 0 && undoStack[last].label.startsWith(AGENT_LABEL) && undoStack[last].label !== NOTE_STEP) last--;
   }
-  const ops = undoStack.slice(last + 1).flatMap((p) => (p.label.startsWith(AGENT_LABEL) ? p.ops : []));
+  const steps = undoStack.slice(last + 1).filter((p) => p.label.startsWith(AGENT_LABEL));
+  const ops = steps.flatMap((p) => p.ops);
   const ids = new Set(ops.flatMap((o) => (o.op === "add" ? [o.entity.id] : o.op === "replace" ? [o.after.id] : [])));
-  return { any: ops.length > 0, ids: doc.entities.flatMap((e) => (ids.has(e.id) ? [e.id] : [])) };
+  return { any: ops.length > 0, ids: doc.entities.flatMap((e) => (ids.has(e.id) ? [e.id] : [])), steps };
+}
+
+/** What of these steps lies at the mark of a note, and is still there. Null when none of them was there. */
+function changedAt(note: AiNote, steps: Patch[]): string[] | null {
+  const { doc, index } = store();
+  const box = placedNotes(doc, index.ctx).find((p) => p.note.no === note.no)?.box ?? note.box;
+  const here = steps.flatMap((p) => p.ops).flatMap((o) => {
+    const both = o.op === "add" || o.op === "remove" ? [o.entity] : o.op === "replace" ? [o.before, o.after] : [];
+    const hit = both.some((e) => { const b = bboxOf([e]); return note.on?.includes(e.id) || (b && b.minX <= box.maxX && b.maxX >= box.minX && b.minY <= box.maxY && b.maxY >= box.minY); });
+    return hit ? [both[0].id] : [];
+  });
+  const ids = new Set(here);
+  return here.length ? doc.entities.flatMap((e) => (ids.has(e.id) ? [e.id] : [])) : null;
 }
 
 /** Run `fn` for each item of a[key] as one undo step called `label`. If one fails, nothing in the call is done. */
@@ -304,9 +322,10 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     });
     const thickness = a.thickness === undefined ? useToolStore.getState().settings.wallThickness : numArg(a, "thickness", { pos: true });
     refuseRoomInRoom(rooms);
-    const { done: made, warnings } = watchRooms(() => oneStep(rooms.length === 1 ? "room" : `${rooms.length} rooms`, (run) => run("room.add", { rooms, thickness, ...(a.style === undefined ? {} : { style: a.style }) }) as AddedRooms));
+    const { done: made, warnings, scaleChanged } = readable(() => watchRooms(() => oneStep(rooms.length === 1 ? "room" : `${rooms.length} rooms`, (run) => run("room.add", { rooms, thickness, ...(a.style === undefined ? {} : { style: a.style }) }) as AddedRooms)));
     const info = new Map(listRooms().map((r) => [r.id, roomInfo(r)]));
     return {
+      ...(scaleChanged ? { scaleChanged } : {}),
       rooms: made.rooms.map((r, i) => ({
         ...(r.id ? info.get(r.id) : { insideMm: { width: rooms[i].width, height: rooms[i].height } }),
         // One wall on a side is the usual case, and can go straight into wallId.
@@ -578,10 +597,10 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const own = ownObjects();
     if (old.some((e) => !own.has(e.id))) fail(`The drawing has a wall ${JSON.stringify(a.name)} already. Change it with edit_wall_view, or give this one another name.`);
     const layers = Array.isArray(a.layers) ? namedLayers(readyLayers(a.layers, true, notes), []) : undefined;
-    const told = drawnView("draw.wall3d", "3D wall", a, { ...wall, ...(layers ? { layers } : {}) }, (run, id) => {
+    const told = readable(() => drawnView("draw.wall3d", "3D wall", a, { ...wall, ...(layers ? { layers } : {}) }, (run, id) => {
       showLayers(run, id, notes);
       if (old.length) store().commit(removePatch(store().doc, `${AGENT_LABEL}delete`, old.map((e) => e.id)));
-    });
+    }));
     if (old.length) notes.push(`It took the place of the wall ${JSON.stringify(told.name)} drawn before. To change a wall use edit_wall_view.`);
     return { ...told, ...wallTold(told.name, notes), ...(a.notes === true ? { labels: labelsOf(told.name) } : {}) };
   },
@@ -621,14 +640,15 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const name = nameTag(a).tags?.[0] ?? `panels-${n}`;
     if (idsFor(name)[0] !== name) fail(`Something in the drawing is called '${name}' already. To change it use edit_panels {"name": ${JSON.stringify(name)}, ...what changes}; for a second wall give another name.`);
     noZeroJoint(a, (a.system as string | undefined) ?? "composite");
-    const { name: _n, title, ...rest } = a;
+    const { name: _n, at: _at, title, ...rest } = a;
     const look = lookFor(a, undefined);
-    const r = oneStep("panel layout", (run) => {
-      const made = run("draw.panels", { ...rest, ...look, ...(title === undefined ? {} : { name: title }), ...(at ? { at } : {}), layer: layer.id, tags: [name] }) as PanelsResult & { group: string; at: [number, number]; sheet?: string };
+    // At another scale the app finds the place, with room for the table and the notes.
+    const r = readable((again) => oneStep("panel layout", (run) => {
+      const made = run("draw.panels", { ...rest, ...look, ...(title === undefined ? {} : { name: title }), ...(at && !again ? { at } : {}), layer: layer.id, tags: [name] }) as PanelsResult & { group: string; at: [number, number]; sheet?: string };
       refuseStacked(made.group);
       return { ...made, ...clearLights(run, made.group, given, notes) };
-    });
-    return { name, ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...withWarnings(panelsTold(r), notes.some(isMoved) ? [] : places), ...(notes.length ? { changed: notes } : {}), note: "The table of panels stands beside or below the wall and goes by the same name." };
+    }));
+    return { name, ...(r.scaleChanged ? { scaleChanged: r.scaleChanged } : {}), ...(look ? { look: { ...look, note: "taken from the finish" } } : {}), at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), ...withWarnings(panelsTold(r), notes.some(isMoved) ? [] : places), ...(notes.length ? { changed: notes } : {}), note: "The table of panels stands beside or below the wall and goes by the same name." };
   },
 
   edit_panels(given) {
@@ -825,6 +845,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const r = execute(agentSession, "note.list", {});
     if (!r.ok) return fail(toolWords(r.error.message));
     noteFrom = store().undoStack.at(-1) ?? null;
+    ahead = null;
     const { open, notes } = r.data as { open: number; notes: { note: number; state: string; said: unknown; marks: { objects: unknown[]; moreObjects?: number } }[] };
     // A small model gets the notes it can do something about, and only the first objects of a large area.
     return {
@@ -844,14 +865,21 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     const note = notesOf(store().doc).find((n) => n.no === a.note);
     if (note && note.state !== "open") return fail(`Note ${note.no} isn't open: ${note.state === "done" ? "it is done already" : "it waits for the user's answer"}. Go on with the others.`);
     const changed = changedSince(noteFrom);
+    if (changed.any) ahead = { steps: changed.steps, left: changed.steps.length };
+    // Nothing since the last answer, but more was done before the first one than has been answered.
+    const early = a.did !== undefined && !changed.any && note && ahead && ahead.left > 0 ? { ids: changedAt(note, ahead.steps) } : null;
+    if (ahead && a.did !== undefined) ahead.left--;
+    const ids = early ? early.ids : changed.any ? changed.ids : null;
     const r = oneStep("note", (run) => {
       if (a.question !== undefined) return run("note.ask", { no: a.note, text: a.question });
       // A model may say it did something that it didn't. What the drawing says counts.
-      return run("note.done", { no: a.note, did: !changed.any ? `${String(a.did).trim()} (Nothing in the drawing changed for this note.)` : a.did, ...(changed.any ? (changed.ids.length ? { changed: changed.ids } : {}) : { check: true }) });
+      const did = ids ? a.did : `${String(a.did).trim()} (${early ? "Several notes were done together, and none of the changes is at this note's mark." : "Nothing in the drawing changed for this note."})`;
+      return run("note.done", { no: a.note, did, ...(ids ? (ids.length ? { changed: ids } : {}) : { check: true }) });
     }) as { note: number; state: string };
     noteFrom = store().undoStack.at(-1) ?? null;
     const left = notesOf(store().doc).filter((n) => n.state === "open").map((n) => n.no);
-    return { note: r.note, state: r.state, stillOpen: left, ...(a.did !== undefined && !changed.any ? { warnings: ["Nothing in the drawing changed since the last note, so the user is told to check this one. If you left something out, tell the user."] } : {}) };
+    const warning = early ? "None of the changes made before is at the mark of this note, so the user is told to check this one." : "Nothing in the drawing changed since the last note, so the user is told to check this one. If you left something out, tell the user.";
+    return { note: r.note, state: r.state, stillOpen: left, ...(a.did !== undefined && !ids ? { warnings: [warning] } : {}) };
   },
 
   list_revisions(a) {
@@ -1188,7 +1216,22 @@ function whichLayers(a: Args): Args {
   const info = execute(agentSession, "wall3d.info", { id: viewId(a.name) });
   if (!info.ok) return a;
   const { layers } = info.data as { layers: { name?: string; kind: string }[] };
+  const list = () => `The layers are ${layers.map((l, i) => `${i}: ${l.name ?? l.kind}`).join(", ")}.`;
+  const same = (v: string) => layers.flatMap((l, i) => (l.name === v ? [i] : []));
+  /** Layers with one name between them, when each of them is named once in a list: the first is meant first. */
+  const inTurn = (all: unknown[]) => {
+    const seen = new Map<string, number>();
+    return all.map((v) => {
+      const hits = typeof v === "string" ? same(v) : [];
+      if (hits.length < 2) return ref(v);
+      if (all.filter((x) => x === v).length !== hits.length) fail(`${hits.length} layers are called ${JSON.stringify(v)}, so nothing was changed. Say which one by its number. ${list()}`);
+      const k = seen.get(v as string) ?? 0;
+      seen.set(v as string, k + 1);
+      return hits[k];
+    });
+  };
   const ref = (v: unknown) => {
+    if (typeof v === "string" && same(v).length > 1) return fail(`${same(v).length} layers are called ${JSON.stringify(v)}, so nothing was changed. Say which one by its number. ${list()}`);
     if (typeof v !== "string" || layers.some((l) => l.name === v)) return v;
     if (/^\d+$/.test(v)) return Number(v);
     // By its kind, or without minding capitals, when only one layer fits.
@@ -1197,11 +1240,19 @@ function whichLayers(a: Args): Args {
     return hits.length === 1 ? hits[0] : v;
   };
   const each = (k: string, fn: (x: Args) => Args) => (Array.isArray(a[k]) ? { [k]: (a[k] as unknown[]).map((x) => (x && typeof x === "object" && !Array.isArray(x) ? fn(x as Args) : x)) } : {});
+  const named = Array.isArray(a.change) ? a.change.filter((c) => c && typeof c === "object" && !Array.isArray(c)) as Args[] : [];
+  const meant = inTurn(named.map((c) => c.layer));
+  const place = (v: unknown) => (typeof v === "string" ? layers.findIndex((l) => l.name === v) : v);
+  // Two different values for one thing of one layer: it was meant for another layer, and the last one would win without a word.
+  named.forEach((c, i) => named.slice(0, i).forEach((d, j) => {
+    const twice = place(meant[i]) === place(meant[j]) ? Object.keys(c).find((k) => k !== "layer" && d[k] !== undefined && JSON.stringify(d[k]) !== JSON.stringify(c[k])) : undefined;
+    if (twice) fail(`'change' gives the layer ${JSON.stringify(c.layer)} two different values for ${twice}, so nothing was changed. If you mean several layers, say each by its number. ${list()}`);
+  }));
   return {
     ...a,
-    ...each("change", (c) => ({ ...c, layer: ref(c.layer) })),
+    ...each("change", (c) => ({ ...c, layer: meant[named.indexOf(c)] })),
     ...each("add", ({ before, after, ...l }) => ({ ...l, ...(before === undefined || before === null ? {} : { before: ref(before) }), ...(after === undefined || after === null ? {} : { after: ref(after) }) })),
-    ...(Array.isArray(a.remove) ? { remove: a.remove.map(ref) } : {}),
+    ...(Array.isArray(a.remove) ? { remove: inTurn(a.remove) } : {}),
   };
 }
 

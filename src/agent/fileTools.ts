@@ -470,6 +470,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     const r = res.data as {
       format: string;
       side: string;
+      layers: string[];
       rivetHoles?: number;
       files: { name: string; width: number; height: number }[];
       warnings?: string[];
@@ -483,7 +484,9 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       panels: a.panels,
       side: r.side,
       ...(r.rivetHoles !== undefined ? { rivetHoles: r.rivetHoles } : {}),
+      layers: r.layers,
       files: r.files,
+      tellUser: `The files have only these layers: ${r.layers.join(", ")}. Name no others.`,
       ...(r.warnings ? { warnings: r.warnings } : {}),
       bytes: r.bytes,
       __file: { base64: r.base64 },

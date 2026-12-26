@@ -46,6 +46,11 @@ test("a list says first what is not certain, and what nobody gave", async () => 
   expect(r.doubts[0]).toMatchObject({ panels: expect.stringContaining("P-"), why: expect.any(String), ids: [expect.stringMatching(/^1:\d+,\d+$/)] });
   expect(r.tellUser).toContain("folded edges were not given");
   expect(r.tellUser).toContain("Don't call the list certain");
+  // Panels with a corner cut out or slanted ends are no rectangles of that size.
+  const shaped = r.sizes.reduce((t: number, q: { shape?: string; count: number }) => t + (q.shape ? q.count : 0), 0);
+  expect(shaped).toBeGreaterThan(0);
+  expect(r.notRectangles).toBe(shaped);
+  expect(r.tellUser).toContain("notched or sloped");
   // Without a doubt it is still not checked.
   const gray = await call("read_cut_list", { path: "wall.pdf", color: "gray" });
   expect(gray.status).toContain("nobody has checked");

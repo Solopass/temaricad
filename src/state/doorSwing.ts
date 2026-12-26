@@ -1,14 +1,15 @@
 // Doors that can't open: the leaf, or the quarter circle it sweeps, runs into a wall, or a wall ends in the doorway.
 // And doors that get in each other's way: two swings that cross, or a leaf that opens across another doorway.
+// And room names under a door's swing.
 // The swing is read from the arcs of the door's symbol, so it works for a double door and for a symbol the user drew.
 // A sliding door has no arc, so only its doorway has to be free.
-import { type PrimContext, bandOffsets, flattenPrim, symbolInOpening, toPrims, transformPrim } from "../kernel/prims";
-import { booleanPolygons, ringArea } from "../kernel/regionOps";
+import { type PrimContext, bandOffsets, entityBBox, flattenPrim, symbolInOpening, toPrims, transformPrim } from "../kernel/prims";
+import { booleanPolygons, pointInRings, ringArea } from "../kernel/regionOps";
 import { multiply } from "../kernel/transform";
-import type { CadDocument, Id, WallEntity, WallOpening } from "../kernel/types";
+import type { BBox, CadDocument, Id, RoomTag, TextEntity, WallEntity, WallOpening } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { fitOpening, solveWalls } from "../kernel/wallSolver";
-import { roomBoundaries, walledRings } from "./roomTags";
+import { isRoomTag, roomBoundaries, roomRings, walledRings } from "./roomTags";
 import { findSymbol } from "./symbolParts";
 
 /** Where a door sits in its wall and which way it opens. */
@@ -166,4 +167,58 @@ export function hangClear(doc: CadDocument, wall: WallEntity, door: WallOpening,
   }
   const place = clearPlace(doc, wall, door, all, reach, false) ?? (hits.some((s) => !s.door) ? clearPlace(doc, wall, door, solids, reach, false) : undefined);
   return place ? { ...door, ...place } : door;
+}
+
+/** A room name that lies on the floor a door sweeps. */
+export interface LabelProblem {
+  problem: "door_hits_label";
+  /** The room tag. */
+  id: Id;
+  name: string;
+  wall: Id;
+  opening: Id;
+  /** The middle of the label now. */
+  position: Vec2;
+  /** The nearest place in the room that is clear of doors, fixtures and other words. */
+  labelSpot?: Vec2;
+}
+
+/** Room names that a door swings over. */
+export function labelProblems(doc: CadDocument, ctx?: PrimContext): LabelProblem[] {
+  const tags = doc.entities.filter(isRoomTag).filter((e) => !e.bufferOf);
+  if (!tags.length) return [];
+  const doors = doorsOf(doc, wallsOf(doc));
+  if (!doors.length) return [];
+  return tags.flatMap((e): LabelProblem[] => {
+    const b = entityBBox(e, ctx);
+    if (!b) return [];
+    const ringAt = (dx: number, dy: number): Vec2[] => [[b.minX, b.minY], [b.maxX, b.minY], [b.maxX, b.maxY], [b.minX, b.maxY]].map(([x, y]) => ({ x: x + dx, y: y + dy }));
+    const door = doors.find((d) => meet(d.ring, ringAt(0, 0)));
+    if (!door) return [];
+    const spot = clearLabel(doc, e, b, doors, ringAt, ctx);
+    return [{ problem: "door_hits_label", id: e.id, name: e.room.name, wall: door.wall, opening: door.door!, position: e.position, ...(spot ? { labelSpot: spot } : {}) }];
+  });
+}
+
+/** The nearest place for a room name where nothing else is, in steps of STEP. */
+function clearLabel(doc: CadDocument, tag: TextEntity & { room: RoomTag }, b: BBox, doors: Solid[], ringAt: (dx: number, dy: number) => Vec2[], ctx?: PrimContext): Vec2 | undefined {
+  const rings = roomRings(tag.room.seed, doc, ctx);
+  if (!rings) return undefined;
+  const [x0, y0, x1, y1] = boxOf(rings[0]);
+  const taken = doc.entities.flatMap((e) => {
+    if (e.id === tag.id || e.bufferOf || !["text", "symbol", "dimension"].includes(e.kind)) return [];
+    const o = entityBBox(e, ctx);
+    return o && o.maxX > x0 && o.minX < x1 && o.maxY > y0 && o.minY < y1 ? [o] : [];
+  });
+  const free = (dx: number, dy: number) => {
+    const ring = ringAt(dx, dy);
+    const [ax, ay, bx, by] = boxOf(ring);
+    if (taken.some((o) => ax < o.maxX && bx > o.minX && ay < o.maxY && by > o.minY)) return false;
+    const middles = ring.map((p, i) => ({ x: (p.x + ring[(i + 1) % 4].x) / 2, y: (p.y + ring[(i + 1) % 4].y) / 2 }));
+    return [...ring, ...middles].every((p) => pointInRings(p, rings)) && !doors.some((d) => meet(d.ring, ring));
+  };
+  const steps = (lo: number, hi: number) => Array.from({ length: Math.max(0, Math.floor(hi / STEP) - Math.ceil(lo / STEP) + 1) }, (_, i) => (Math.ceil(lo / STEP) + i) * STEP);
+  const places = steps(x0 - b.minX, x1 - b.maxX).flatMap((dx) => steps(y0 - b.minY, y1 - b.maxY).map((dy) => ({ dx, dy, far: Math.hypot(dx, dy) }))).sort((p, q) => p.far - q.far);
+  const at = places.find((p) => free(p.dx, p.dy));
+  return at && { x: tag.position.x + at.dx, y: tag.position.y + at.dy };
 }

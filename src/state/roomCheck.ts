@@ -11,7 +11,7 @@ import { isWindow } from "./doorSwing";
 import { isRoomTag, roomBoundaries, roomRings, walledRings } from "./roomTags";
 
 export interface RoomProblem {
-  problem: "shared_space" | "no_door" | "cut_off" | "through_bathroom" | "through_bedroom" | "only_outdoors" | "no_front_door" | "window_inside" | "no_window" | "small_step";
+  problem: "shared_space" | "no_door" | "cut_off" | "through_bathroom" | "through_bedroom" | "only_outdoors" | "no_front_door" | "bath_outdoors" | "window_inside" | "no_window" | "small_step";
   /** The room tags concerned. */
   ids: Id[];
   names: string[];
@@ -19,6 +19,8 @@ export interface RoomProblem {
   doorSpot?: { wall: Id; position: Vec2; to: string; from?: string };
   /** through_bathroom and through_bedroom: the rooms one has to walk through. */
   through?: string[];
+  /** bath_outdoors: the door. */
+  door?: { wall: Id; position: Vec2 };
   /** window_inside: the window. */
   window?: { wall: Id; position: Vec2 };
   /** window_inside and no_window: a place for it in an outside wall of the room. */
@@ -218,7 +220,34 @@ export function roomProblems(doc: CadDocument, ctx?: PrimContext): RoomProblem[]
     const spot = doorSpot(s[0], spaces.filter((x) => x !== s).map((x) => x[0]), walls);
     out.push({ problem: "no_door", ids: s.map((r) => r.id), names: s.map((r) => r.name), ...(spot ? { doorSpot: spot } : {}) });
   }
-  return [...out, ...wayProblems(spaces.filter((s) => !closed.has(s)), plan, doors, walls, closed.size ? null : edges), ...windowProblems(doc, plan, walls, edges)];
+  const ways = wayProblems(spaces.filter((s) => !closed.has(s)), plan, doors, walls, closed.size ? null : edges);
+  const known = new Set(ways.flatMap((p) => p.ids));
+  return [...out, ...ways, ...bathDoors(doc, plan, walls).filter((p) => !p.ids.some((id) => known.has(id))), ...windowProblems(doc, plan, walls, edges)];
+}
+
+/** Doors from a bathroom of a home straight to outside. */
+function bathDoors(doc: CadDocument, plan: Plan, walls: WallEntity[]): RoomProblem[] {
+  if (!plan.spaces.some((s) => !s.bath && s.rooms.some((r) => HOME.test(r.name)))) return [];
+  return walls.flatMap((w) => (w.openings ?? []).flatMap((o): RoomProblem[] => {
+    if (isWindow(doc, o.symbolId)) return [];
+    const sides = bothSides(w, o.at);
+    const [a, b] = sides.map(plan.at);
+    const bath = plan.spaces[a === OUTSIDE ? b : a];
+    if ((a !== OUTSIDE && b !== OUTSIDE) || !bath?.bath) return [];
+    const position = { x: (sides[0].x + sides[1].x) / 2, y: (sides[0].y + sides[1].y) / 2 };
+    return [{ problem: "bath_outdoors", ids: bath.rooms.map((r) => r.id), names: bath.rooms.map((r) => r.name), door: { wall: w.id, position } }];
+  }));
+}
+
+/** What lies on the two sides of a door or window: the name of a room, "outside", or a room without a name. Null in a plan without room names. */
+export function besideOpening(doc: CadDocument, wall: WallEntity, at: number, ctx?: PrimContext): [string, string] | null {
+  const tags = doc.entities.filter(isRoomTag).filter((e) => !e.bufferOf);
+  if (!tags.length) return null;
+  return bothSides(wall, at).map((p) => {
+    const rings = walledRings(p, doc, ctx);
+    if (!rings) return "outside";
+    return tags.find((t) => pointInRings(t.room.seed, rings))?.room.name ?? "a room without a name";
+  }) as [string, string];
 }
 
 /** Windows that look into another room, and bedrooms without one in a plan that has windows. */

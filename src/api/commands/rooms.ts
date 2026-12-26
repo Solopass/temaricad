@@ -4,7 +4,7 @@ import type { RoomTag, TextEntity, WallEntity } from "../../kernel/types";
 import { formatRoomArea } from "../../kernel/units";
 import { wallStyleRef } from "../../kernel/wallStyles";
 import { addPatch, replacePatch } from "../../state/ops";
-import { doorProblems } from "../../state/doorSwing";
+import { doorProblems, labelProblems } from "../../state/doorSwing";
 import { roomProblems } from "../../state/roomCheck";
 import { isRoomTag, roomArea, roomBoundaries, roomLabel, roomSize } from "../../state/roomTags";
 import { type RoomBox, RoomPlanError, SIDES, planRoomWalls } from "../../state/roomWalls";
@@ -184,11 +184,11 @@ register({
 register({
   name: "room.check",
   summary:
-    "Check the named rooms, the doors and the windows. Rooms: two names in one space (`shared_space`: a wall is missing, or an open space has two tags), closed rooms with no door or other way in (`no_door`), rooms whose doors only lead to each other (`cut_off`), rooms of a home that are only reached from outdoors (`only_outdoors`), rooms such as a kitchen that are only reached through a bathroom (`through_bathroom`; a closet, store or laundry may be), a kitchen, a bedroom or the only bathroom behind a bedroom (`through_bedroom`), no door to outside at all (`no_front_door`), and outside walls of neighbours a few inches out of line (`small_step`). `doorSpot` is a spot for a door that solves it, when there is one. Windows: one between two rooms (`window_inside`) and a bedroom without one in a plan that has windows (`no_window`), with a free place in `windowSpot`. Doors, in any wall: one that would swing into a wall (`door_hits_wall`) and two that get in each other's way (`door_hits_door`), with the nearest way to hang it that is clear in `fix`. Only openings cut into a wall count; a door symbol lying on top of a wall doesn't.",
+    "Check the named rooms, the doors and the windows. Rooms: two names in one space (`shared_space`: a wall is missing, or an open space has two tags), closed rooms with no door or other way in (`no_door`), rooms whose doors only lead to each other (`cut_off`), rooms of a home that are only reached from outdoors (`only_outdoors`), rooms such as a kitchen that are only reached through a bathroom (`through_bathroom`; a closet, store or laundry may be), a kitchen, a bedroom or the only bathroom behind a bedroom (`through_bedroom`), no door to outside at all (`no_front_door`), a door from a bathroom straight to outside (`bath_outdoors`), and outside walls of neighbours a few inches out of line (`small_step`). `doorSpot` is a spot for a door that solves it, when there is one. Windows: one between two rooms (`window_inside`) and a bedroom without one in a plan that has windows (`no_window`), with a free place in `windowSpot`. Doors, in any wall: one that would swing into a wall (`door_hits_wall`) and two that get in each other's way (`door_hits_door`), with the nearest way to hang it that is clear in `fix`. Names: one that a door swings over (`door_hits_label`), with a free place in `labelSpot`. Only openings cut into a wall count; a door symbol lying on top of a wall doesn't.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
   run(s) {
-    const problems = [...roomProblems(s.doc, s.index.ctx), ...doorProblems(s.doc, s.index.ctx)];
+    const problems = [...roomProblems(s.doc, s.index.ctx), ...doorProblems(s.doc, s.index.ctx), ...labelProblems(s.doc, s.index.ctx)];
     return { problems, ok: !problems.length };
   },
 });

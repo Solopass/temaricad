@@ -51,6 +51,19 @@ describe("walls in 3D", () => {
     expect((await run("add_callouts", { callouts: [{ text: "VENTILATED", view: "wall", part: "air gap" }] })).callouts[0].pointsAt).toBe("air gap");
   });
 
+  test("layers with one name are changed in turn or by number, never the first one three times", async () => {
+    await wall([{ ...board, name: "board" }, gap, { ...board, name: "board" }, studs]);
+    const sizes = async () => (await run("edit_wall_view", { name: "wall" })).layers.map((l: any) => l.thickness);
+    const before = await sizes();
+    await run("edit_wall_view", { name: "wall", change: [{ layer: "board", thickness: "1 in" }, { layer: "board", thickness: "2 in" }] });
+    expect(await sizes()).toEqual([before[0], before[1], before[2], before[3]].map((v, i) => (i === 0 ? expect.anything() : i === 2 ? expect.anything() : v)));
+    expect((await sizes())[0]).not.toEqual((await sizes())[2]);
+    await expect(run("edit_wall_view", { name: "wall", change: [{ layer: "board", thickness: "3 in" }] })).rejects.toThrow(/2 layers are called "board".*0: board/);
+    await expect(run("edit_wall_view", { name: "wall", change: [{ layer: "metal studs", thickness: "3 in" }, { layer: "metal studs", thickness: "4 in" }] })).rejects.toThrow(/two different values for thickness/);
+    await run("edit_wall_view", { name: "wall", change: [{ layer: 2, thickness: "3 in" }] });
+    expect(await sizes()).toHaveLength(4);
+  });
+
   test("cuts that hide the layers behind are left out", async () => {
     const r = await wall([panels, gap, wool, board, studs, drywall].map((l) => (l === gap ? l : { ...l, cut: { ...cut, top: 0 } })));
     expect(r.changed.join()).toMatch(/cuts of "phenolic panels", .* were left out/);

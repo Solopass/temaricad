@@ -15,7 +15,9 @@ import { handleAt } from "../kernel/handles";
 import { wallParam } from "../kernel/wallSolver";
 import { copyEntities } from "../state/arrange";
 import { type DimChanges, dimStyleOp } from "../state/dimSettings";
-import { hangClear } from "../state/doorSwing";
+import { hangClear, labelProblems } from "../state/doorSwing";
+import { besideOpening } from "../state/roomCheck";
+import { isRoomTag } from "../state/roomTags";
 import { storeSession } from "../state/storeSession";
 import { checkDrawing } from "../api/commands/check";
 import { type Op, addPatch, editPatch, replacePatch } from "../state/ops";
@@ -50,6 +52,7 @@ import {
   pointArg,
   round,
   rp,
+  readable,
   sizeWarnings,
   store,
   styleArgs,
@@ -452,8 +455,8 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       return withStyle(e, styleArgs(w), []) as WallEntity;
     });
     refuseDoubled(doc, walls);
-    const { warnings } = watchRooms(() => store().commit(addPatch(doc, label(walls.length === 1 ? "wall" : `${walls.length} walls`), walls)));
-    return { added: walls.map((w) => ({ id: w.id, ...(w.tags ? { name: w.tags[0] } : {}), a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness), ...drawingWarnings(false, warnings) };
+    const { warnings, scaleChanged } = readable(() => watchRooms(() => store().commit(addPatch(store().doc, label(walls.length === 1 ? "wall" : `${walls.length} walls`), walls))));
+    return { ...(scaleChanged ? { scaleChanged } : {}), added: walls.map((w) => ({ id: w.id, ...(w.tags ? { name: w.tags[0] } : {}), a: rp(w.a), b: rp(w.b) })), thickness: round(walls[0].thickness), ...drawingWarnings(false, warnings) };
   },
 
   insert_symbols(a) {
@@ -465,6 +468,8 @@ export const CAD_HANDLERS: Record<string, Handler> = {
     let doc = start;
     const ops: Op[] = [];
     const failed: { item: number; error: string }[] = [];
+    /** The doors and windows placed now. */
+    const swung = new Set<Id>();
     const place = (s: Args) => {
       onlyKeys(s, ["symbol", "position", "rotationDeg", "scale", "wallId", "replace"], "symbol");
       if (typeof s.symbol !== "string" || !s.symbol) fail("'symbol' must be a symbol name or id");
@@ -505,11 +510,14 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       let added: Id | null = null;
       let moved: Vec2 | undefined;
       let turned = false;
+      let opening: Id | undefined;
       for (const o of p.ops) {
         if (o.op === "replace" && wall && before && o.after.kind === "wall") {
           // The model can't choose the hinge, so a door that would hit a wall gets the other one, or moves a little.
           const made = o.after.openings!.at(-1)!;
           const hung = hangClear(doc, o.after, made, NUDGE, store().index.ctx);
+          opening = hung.id;
+          swung.add(hung.id);
           turned = !!hung.swingFlip !== !!made.swingFlip;
           o.before = before;
           o.after = { ...o.after, openings: [...o.after.openings!.slice(0, -1), hung] };
@@ -522,7 +530,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
         else if (o.op === "symbolDef" && o.after) doc = { ...doc, symbols: [...doc.symbols, o.after] };
       }
       ops.push(...p.ops);
-      return { symbol: s.symbol, ...(added ? { id: added } : { openingIn: wall!.id }), ...(moved ? { movedTo: rp(moved) } : {}), ...(turned ? { note: "Opens to the other side of the wall, because another door was in its way." } : {}) };
+      return { symbol: s.symbol, ...(added ? { id: added } : { openingIn: wall!.id, opening }), ...(moved ? { movedTo: rp(moved) } : {}), ...(turned ? { note: "Opens to the other side of the wall, because another door was in its way." } : {}) };
     };
     // Place what fits and report the rest: one window too many shouldn't cost a resend of them all.
     let item = -1;
@@ -537,8 +545,25 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       }
     }).filter((p) => p !== null);
     if (!placed.length) fail(`Nothing was placed. ${failed.map((f) => `symbols[${f.item}]: ${f.error}`).join("; ")}`);
+    // A name written before the doors came makes room for them. Which way a door opens can't be seen by the model.
+    const { ctx } = store().index;
+    const namesMoved = labelProblems(doc, ctx).flatMap((p) => {
+      const tag = start.entities.find((e) => e.id === p.id);
+      if (!p.labelSpot || !swung.has(p.opening) || !tag || !isRoomTag(tag) || tag.locked || start.layers.some((l) => l.id === tag.layerId && (l.locked || l.frozen))) return [];
+      ops.push({ op: "replace", before: tag, after: { ...tag, position: p.labelSpot, room: { ...tag.room, seed: p.labelSpot } } });
+      return [p.name];
+    });
+    // Which rooms a door or window ends up between, so that one in the wrong part of a long wall is noticed.
+    const said = placed.map((all) => {
+      if (!("openingIn" in all)) return all;
+      const { opening, ...p } = all;
+      const wall = doc.entities.find((e): e is WallEntity => e.kind === "wall" && e.id === p.openingIn);
+      const o = wall?.openings?.find((x) => x.id === opening);
+      const between = wall && o && besideOpening(doc, wall, o.at, ctx);
+      return { ...p, ...(between ? { between } : {}) };
+    });
     store().commit({ label: label(placed.length === 1 ? `place ${placed[0].symbol}` : `place ${placed.length} symbols`), ops });
-    return { placed, ...(failed.length ? { failed } : {}), ...drawingWarnings() };
+    return { placed: said, ...(namesMoved.length ? { namesMoved: `Out of the way of the doors: ${namesMoved.join(", ")}.` } : {}), ...(failed.length ? { failed } : {}), ...drawingWarnings() };
   },
 
   measure(a) {

@@ -188,6 +188,24 @@ describe("the local AI", () => {
     expect((await tool("list_notes")).hint).toBeDefined();
   });
 
+  test("all notes done first and answered afterwards", async () => {
+    const at = (x: number, text: string) => execute(storeSession, "note.add", { text, at: [x, 0] });
+    at(0, "a square here");
+    at(100, "and one here");
+    at(200, "and here");
+    await tool("list_notes");
+    const square = async (x: number) => (await tool("add_shapes", { shapes: [{ kind: "rect", from: { x: x - 5, y: -5 }, to: { x: x + 5, y: 5 } }] })).added[0].id;
+    await square(0);
+    const second = await square(100);
+    await square(300);
+    expect(await tool("answer_note", { note: 1, did: "Drew it." })).not.toHaveProperty("warnings");
+    expect(await tool("answer_note", { note: 2, did: "Drew it." })).not.toHaveProperty("warnings");
+    expect(S().doc.aiNotes![1]).toMatchObject({ state: "done", changed: [second] });
+    // The third square is somewhere else.
+    expect((await tool("answer_note", { note: 3, did: "Drew it." })).warnings[0]).toContain("None of the changes");
+    expect(S().doc.aiNotes![2].check).toBe(true);
+  });
+
   test("taking something away counts as a change", async () => {
     await tool("add_shapes", { shapes: [{ kind: "rect", name: "box", from: { x: 0, y: 0 }, to: { x: 10, y: 10 } }] });
     add("remove the box");
