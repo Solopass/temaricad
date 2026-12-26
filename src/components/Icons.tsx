@@ -99,6 +99,13 @@ export function ToolIcon({ id }: { id: ToolId }) {
         );
       case "revision":
         return <path d="M4 6 a3 3 0 0 1 6 -1 a3 3 0 0 1 6 1 a3.2 3.2 0 0 1 0 6 a3 3 0 0 1 -6 1 a3 3 0 0 1 -6 -1 a3.2 3.2 0 0 1 0 -6 Z" {...S} />;
+      case "note":
+        return (
+          <g>
+            <path d="M3 4 L17 4 L17 13 L10 13 L6 17 L6 13 L3 13 Z" {...S} />
+            <path d="M6 7 L14 7 M6 10 L12 10" {...S} />
+          </g>
+        );
       case "viewmark":
         return (
           <g>

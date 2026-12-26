@@ -41,6 +41,8 @@ const PHRASES: Record<string, (a: A) => string> = {
   export_cutting: (a) => `exporting shapes to cut${named(a.path)}`,
   edit_panel_sections: () => "changing panel wall sections",
   edit_panel_fixings: () => "changing fastening layout",
+  list_notes: () => "reading your notes",
+  answer_note: (a) => `${a.question ? "asking about" : "finishing"} ${typeof a.note === "number" ? `note ${a.note}` : "a note"}`,
   list_revisions: () => "checking revisions",
   add_revision: (a) => `starting revision${named(a.no)}`,
   edit_revision: (a) => (a.remove ? `removing revision${named(a.no)}` : `changing revision${named(a.no)}`),

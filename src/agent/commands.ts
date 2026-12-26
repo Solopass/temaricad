@@ -1,6 +1,8 @@
 // Agent tools that run the `tcad` commands (src/api/commands) on the open drawing.
 // The adapter adds what those commands leave out: the agent's undo label, its stricter
 // limits (checked by each tool first), and one undo step for a whole call, or no change.
+import { notesOf } from "../state/aiNotes";
+import type { Patch } from "../state/ops";
 import { tableOf } from "../state/tables";
 import { detailsOf } from "../state/panelDetails";
 import { VIEW_CHANGED, viewOfPanels } from "../state/panelViews";
@@ -101,6 +103,7 @@ const TOOL_OF: Record<string, string> = {
   "panels.edit": "edit_panels", "panels.info": "edit_panels", "draw.panels": "draw_panels", "details.edit": "edit_panel_details", "draw.details": "draw_panel_details", "draw.flats": "draw_panel_flats", "draw.sections": "draw_panel_sections", "draw.fixings": "draw_panel_fixings",
   "sections.edit": "edit_panel_sections", "fixings.edit": "edit_panel_fixings", "revisions.list": "list_revisions", "revisions.add": "add_revision", "revisions.edit": "edit_revision", "revisions.remove": "edit_revision", "draw.revision": "draw_revision",
   "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
+  "note.list": "list_notes", "note.done": "answer_note", "note.ask": "answer_note",
   "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.roomDims": "dimension_plan", "draw.schedule": "schedule_openings", "draw.roomSchedule": "schedule_rooms", "draw.openingTypes": "draw_window_types", "draw.interiors": "draw_interiors", "draw.roof": "draw_roof", "draw.elevations": "draw_elevations", "draw.section": "draw_section", "draw.wallSection": "draw_wall_section", "draw.foundation": "draw_foundation", "draw.framing": "draw_framing", "views.list": "mark_views", "views.edit": "mark_views", "draw.viewTitle": "mark_views", "draw.mark": "mark_views", "draw.grid": "mark_views", "opening.add": "insert_symbols", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
   "panels.read": "read_panels", "holes.copy": "copy_holes", "holes.check": "check_holes", "draw.holeDims": "dimension_holes", "cut.check": "check_cutting", "corners.relieve": "relieve_corners", "export.cut": "export_cutting", "export.cutsheets": "export_cutting", "panels.cut": "export_panel_cuts",
 };
@@ -131,6 +134,25 @@ export function oneStep<T>(label: string, fn: (run: RunCommand) => T): T {
     useDocumentStore.setState({ undoStack, savedTop: lost ? NEVER_SAVED : savedTop });
   }
   return out;
+}
+
+/** The last step before the agent began with the note it is at. */
+let noteFrom: Patch | null = null;
+
+const NOTE_STEP = `${AGENT_LABEL}note`;
+
+/** Whether the agent did anything after a step, and what it added or changed, as far as that is still there. */
+function changedSince(from: Patch | null): { any: boolean; ids: string[] } {
+  const { undoStack, doc } = store();
+  let last = from ? undoStack.lastIndexOf(from) : -1;
+  if (last < 0) {
+    // Undone, or nothing was read yet: what the agent did last counts, back to a note or a step of the user.
+    last = undoStack.length - 1;
+    while (last >= 0 && undoStack[last].label.startsWith(AGENT_LABEL) && undoStack[last].label !== NOTE_STEP) last--;
+  }
+  const ops = undoStack.slice(last + 1).flatMap((p) => (p.label.startsWith(AGENT_LABEL) ? p.ops : []));
+  const ids = new Set(ops.flatMap((o) => (o.op === "add" ? [o.entity.id] : o.op === "replace" ? [o.after.id] : [])));
+  return { any: ops.length > 0, ids: doc.entities.flatMap((e) => (ids.has(e.id) ? [e.id] : [])) };
 }
 
 /** Run `fn` for each item of a[key] as one undo step called `label`. If one fails, nothing in the call is done. */
@@ -788,6 +810,40 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       panels: r.panels.map((p) => ({ number: p.number, [word]: p.fasteners })),
       ...(r.warnings ? { warnings: r.warnings } : {}),
     };
+  },
+
+  list_notes(a) {
+    onlyKeys(a, [], "list_notes");
+    const r = execute(agentSession, "note.list", {});
+    if (!r.ok) return fail(toolWords(r.error.message));
+    noteFrom = store().undoStack.at(-1) ?? null;
+    const { open, notes } = r.data as { open: number; notes: { note: number; state: string; said: unknown; marks: { objects: unknown[]; moreObjects?: number } }[] };
+    // A small model gets the notes it can do something about, and only the first objects of a large area.
+    return {
+      units: "mm",
+      open,
+      notes: notes.filter((n) => n.state === "open").map(({ note, said, marks }) => {
+        const more = (marks.moreObjects ?? 0) + Math.max(0, marks.objects.length - 15);
+        return { note, said, marks: { ...marks, objects: marks.objects.slice(0, 15), ...(more ? { moreObjects: more } : {}) } };
+      }),
+      ...(open ? {} : { hint: "There is nothing to do: no note is open." }),
+    };
+  },
+
+  answer_note(a) {
+    onlyKeys(a, ["note", "did", "question"], "answer_note");
+    if ((a.did === undefined) === (a.question === undefined)) return fail("Give either did (what you changed) or question (what you need to know), not both.");
+    const note = notesOf(store().doc).find((n) => n.no === a.note);
+    if (note && note.state !== "open") return fail(`Note ${note.no} isn't open: ${note.state === "done" ? "it is done already" : "it waits for the user's answer"}. Go on with the others.`);
+    const changed = changedSince(noteFrom);
+    const r = oneStep("note", (run) => {
+      if (a.question !== undefined) return run("note.ask", { no: a.note, text: a.question });
+      // A model may say it did something that it didn't. What the drawing says counts.
+      return run("note.done", { no: a.note, did: !changed.any ? `${String(a.did).trim()} (Nothing in the drawing changed for this note.)` : a.did, ...(changed.any ? (changed.ids.length ? { changed: changed.ids } : {}) : { check: true }) });
+    }) as { note: number; state: string };
+    noteFrom = store().undoStack.at(-1) ?? null;
+    const left = notesOf(store().doc).filter((n) => n.state === "open").map((n) => n.no);
+    return { note: r.note, state: r.state, stillOpen: left, ...(a.did !== undefined && !changed.any ? { warnings: ["Nothing in the drawing changed since the last note, so the user is told to check this one. If you left something out, tell the user."] } : {}) };
   },
 
   list_revisions(a) {

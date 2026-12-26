@@ -1,6 +1,6 @@
 // Walls, dimensions and the editing tools (trim, extend, split, offset,
 // fillet, chamfer), defined the same declarative way as the drawing tools.
-import type { CadDocument, DimRef, DimensionType, Entity, Id, TextEntity, WallEntity } from "../kernel/types";
+import type { BBox, CadDocument, DimRef, DimensionType, Entity, Id, TextEntity, WallEntity } from "../kernel/types";
 import { bandOffsets, entityBBox, primsOf, closestOnPrim } from "../kernel/prims";
 import { translateEntity } from "../kernel/edit";
 import { chamfer, extendTo, fillet, offsetEntity, splitAt, trimAt, trimPiece, type EditResult } from "../kernel/booleanOps";
@@ -20,6 +20,7 @@ import { postNotice } from "../state/notices";
 import type { BuildCtx, MethodDef, Shape, ToolDef } from "./defs";
 import { boxOf as boxOfThese } from "../state/sheetIndex";
 import { showMessage } from "../state/dialogs";
+import { type NotePlace, placeOf, shapeAt, startNote } from "../state/aiNotes";
 import { type MarkPlace, cloudOn, isMarked, latestRevision, markRevision, openRevisions, outlineAround } from "../state/revisions";
 import { draw, lookTo, placeMark, placeTitle, sideOf } from "../state/viewMarkCommands";
 import { viewOf } from "../state/solidViews";
@@ -1082,6 +1083,46 @@ const REVISION: ToolDef = {
   ],
 };
 
+const boxShape = (b: BBox): Shape[] => (b.maxX > b.minX && b.maxY > b.minY ? [{ kind: "polyline", points: cornersOf([{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }]), closed: true }] : []);
+/** What a click for a note means: the panel or closed shape around it, else the object there with its group, else the point. */
+const notePlace = (p: Vec2, ctx: BuildCtx): NotePlace => {
+  const [doc, pc] = [ctx.doc(), ctx.index().ctx];
+  const e = ctx.entityAt(p);
+  return shapeAt(doc, pc, p) ?? (e && placeOf(doc, pc, [e.groups?.[0] ?? e.id])) ?? { box: { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y } };
+};
+
+/** Marks a place; the words are typed in the window that opens. Nothing changes in the drawing before that. */
+const NOTE: ToolDef = {
+  id: "note",
+  label: "Note for the AI",
+  key: "5",
+  methods: [
+    {
+      id: "object",
+      label: "Note on Panel or Object",
+      points: 1,
+      raw: true,
+      prompts: ["Click the panel, object or point the note is about, then type it"],
+      preview: ([p], ctx) => ({ highlight: boxShape(notePlace(p, ctx).box) }),
+      edit: ([p], ctx) => {
+        startNote(notePlace(p, ctx));
+        return null;
+      },
+    },
+    {
+      id: "area",
+      label: "Note on Area",
+      points: 2,
+      prompts: ["Click a corner of the area the note is about", "Click the opposite corner"],
+      preview: (pts) => (pts.length > 1 ? { shapes: [{ kind: "polyline", points: cornersOf(pts), closed: true }] } : {}),
+      edit: ([a, b]) => {
+        startNote({ box: { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) } });
+        return null;
+      },
+    },
+  ],
+};
+
 /** Rays from a point to the next ones, while the clicks for a mark are not complete. */
 const linesOf = (pts: Vec2[]): { shapes?: Shape[] } => (pts.length > 1 ? { shapes: [{ kind: "polyline", points: pts.slice(0, 2), closed: false }] } : {});
 const gridMethod = (axis: "x" | "y"): MethodDef => ({
@@ -1127,5 +1168,5 @@ const VIEWMARK: ToolDef = {
   ],
 };
 
-export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY, LENGTHEN, REVISION, VIEWMARK];
+export const EDIT_TOOLS: ToolDef[] = [WALL, DIMENSION, TRIM, EXTEND, SPLIT, OFFSET, FILLET, CHAMFER, CLEANUP, SYMBOL, TEXT, MATCH, HATCH, MEASURE, MODIFY, LENGTHEN, REVISION, NOTE, VIEWMARK];
 

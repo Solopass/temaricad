@@ -17,6 +17,7 @@ register({
       layout: { type: "string" },
       monochrome: { type: "boolean" },
       underlay: { type: "boolean", description: "Show the picture behind the drawing too. Default false." },
+      notes: { type: "boolean", description: "Show the notes for the AI with their numbers. Default false." },
       margin: { type: "number" },
       titleBlock: { type: "boolean", description: "Draw the title block (default on for a layout, off for model space)." },
     },

@@ -112,7 +112,7 @@ const UNITS: [UnitSystem, string][] = [
   ["m", "Meters"],
 ];
 
-export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palettes: PaletteState; setPalette(id: PaletteId, v: boolean): void; keysOpen?: boolean; agentOpen?: boolean }) {
+export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }: { palettes: PaletteState; setPalette(id: PaletteId, v: boolean): void; keysOpen?: boolean; agentOpen?: boolean; notesOpen?: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [plotOpen, setPlotOpen] = useState(false);
@@ -480,6 +480,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
         ).map(([id, label, sid]) => ({ label, shortcut: sc(sid), checked: palettes[id], run: () => setPalette(id, !palettes[id]) })),
         "-",
         { label: "Shortcuts", shortcut: sc("window.shortcuts"), checked: Boolean(keysOpen), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "window.shortcuts" })) },
+        { label: "Notes for the AI", shortcut: sc("window.notes"), checked: Boolean(notesOpen), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "window.notes" })) },
         { label: "Agent", shortcut: sc("window.agent"), checked: Boolean(agentOpen), run: () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "window.agent" })) },
         { label: "Agent Bridge", checked: agentOn, run: () => useAgentBridge.getState().setEnabled(!agentOn) },
         { label: "Agent Settings…", run: openAgentSettings },

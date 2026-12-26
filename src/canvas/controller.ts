@@ -4,8 +4,10 @@
 import { detailsOf, openPanelDetails } from "../state/panelDetails";
 import { openPanels, panelsOf } from "../state/panels";
 import { openTable, tableOf } from "../state/tables";
-import type { Entity, Id, PaperViewport, TextEntity } from "../kernel/types";
+import type { BBox, Entity, Id, PaperViewport, TextEntity } from "../kernel/types";
 import { snap, type SnapResult } from "../kernel/snapEngine";
+import { noteColor } from "../kernel/aiNotes";
+import { openNotes, placedNotes, useNotesView } from "../state/aiNotes";
 import { linesNear } from "../kernel/underlayLines";
 import { entityBBox, unionBox } from "../kernel/prims";
 import { dimStyleOf } from "../kernel/dimensions";
@@ -46,6 +48,8 @@ import {
   pictureReader,
   drawGuides,
   drawHandles,
+  drawNote,
+  onNoteBadge,
   drawSnapBadge,
   handlePoints,
   setupCanvas,
@@ -169,6 +173,7 @@ export class ViewportController {
         this.mark("grid", "static", "overlay");
       }),
       useSheetSelection.subscribe(() => this.mark("overlay")),
+      useNotesView.subscribe(() => this.mark("overlay")),
     );
 
     over.addEventListener("pointerdown", this.onDown);
@@ -462,6 +467,18 @@ export class ViewportController {
     this.mark("grid", "static", "overlay");
   }
 
+  /** Bring a place of the model into view, with room around it. */
+  showBox(box: BBox) {
+    if (this.currentLayout()) useLayoutStore.getState().setActive(null);
+    const [w, h] = [box.maxX - box.minX, box.maxY - box.minY];
+    // A point has no size: what can be seen at once stays about as much as it was.
+    const by = Math.max(w, h) || 100 / this.cam.zoom;
+    this.pushView();
+    this.cam = fitBox(this.cam, { minX: box.minX - by, minY: box.minY - by, maxX: box.maxX + by, maxY: box.maxY + by });
+    this.publishView();
+    this.mark("grid", "static", "overlay");
+  }
+
   /** Go to something found: open its sheet, or the model, and bring it into view with room around it. */
   showObject(id: Id | undefined, sheet: Id | undefined) {
     useToolStore.getState().setTool("select");
@@ -719,6 +736,12 @@ export class ViewportController {
     }
     const box = this.over.getBoundingClientRect();
     this.pointer = { screen: { x: ev.clientX - box.left, y: ev.clientY - box.top }, shift: ev.shiftKey, alt: ev.altKey, ctrl: ev.ctrlKey || ev.metaKey };
+    const note = this.noteAt(this.pointer.screen);
+    if (note !== null) {
+      useNotesView.setState({ picked: note });
+      openNotes();
+      return;
+    }
     if (this.route()) useLayoutStore.getState().setSelected(null);
     else if (this.beginViewportDrag(ev)) return;
     const info = this.info(ev);
@@ -1146,6 +1169,20 @@ export class ViewportController {
     });
   }
 
+  private paintNotes(ctx: CanvasRenderingContext2D, cam: Camera) {
+    const { draft, picked, shown } = useNotesView.getState();
+    const { doc, index } = useDocumentStore.getState();
+    if (shown) for (const { note, box } of placedNotes(doc, index.ctx)) drawNote(ctx, cam, box, { label: String(note.no), color: noteColor(note), strong: note.no === picked });
+    if (draft) drawNote(ctx, cam, draft.box, { label: "?", color: noteColor({ state: "open" }), strong: true });
+  }
+
+  /** The number of a note under the pointer, on the drawing itself. The last one drawn is on top. */
+  private noteAt(screen: Vec2): number | null {
+    if (this.currentLayout() || !useNotesView.getState().shown || useToolStore.getState().tool !== "select" || this.tool.busy()) return null;
+    const { doc, index } = useDocumentStore.getState();
+    return [...placedNotes(doc, index.ctx)].reverse().find(({ box }) => onNoteBadge(this.cam, box, screen))?.note.no ?? null;
+  }
+
   private paintOverlay(ctx: CanvasRenderingContext2D, cam: Camera, info: PointerInfo | null, zoomWindow: boolean, vp?: PaperViewport, sheet: ReturnType<typeof openSheet> = null) {
     const dc = { ...this.drawContext(cam, vp), ...(sheet ? { layers: new Map(sheet.doc.layers.map((l) => [l.id, l])) } : {}) };
     const ds = useDocumentStore.getState();
@@ -1214,6 +1251,7 @@ export class ViewportController {
       ctx.lineTo(q.x - 3, q.y + 3);
       ctx.stroke();
     }
+    if (!sheet) this.paintNotes(ctx, cam);
     if (zoomWindow) this.paintZoomWindow(ctx, cam);
     if (ov.marquee) {
       const a = worldToScreen(cam, ov.marquee.a);
