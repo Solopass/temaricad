@@ -176,6 +176,11 @@ function numbered(f: FoundHoles): HolePanel[] {
   return f.panels.filter((p) => p.holes.length || (p.mark && (!kinds.size || kinds.has(letters(p.mark)))));
 }
 
+/** Do two panels have the same size and area? */
+const sameShape = (p: HolePanel, q: HolePanel) =>
+  Math.abs(p.box.maxX - p.box.minX - (q.box.maxX - q.box.minX)) < 0.5 && Math.abs(p.box.maxY - p.box.minY - (q.box.maxY - q.box.minY)) < 0.5 &&
+  Math.abs(Math.abs(ringArea(p.rings[0])) - Math.abs(ringArea(q.rings[0]))) < p.box.maxX - p.box.minX + p.box.maxY - p.box.minY;
+
 /** The panels that ids, numbers or names stand for. An id can also be that of a hole or a number on the panel. */
 export function panelsFor(doc: CadDocument, f: FoundHoles, refs: string[], ctx?: PrimContext): { panels: HolePanel[]; missing: string[]; double: { ref: string; panels: HolePanel[] }[] } {
   const out = new Set<HolePanel>();
@@ -195,8 +200,8 @@ export function panelsFor(doc: CadDocument, f: FoundHoles, refs: string[], ctx?:
       const hits = f.panels.filter((p) => p.mark && sameMark(p.mark) === key);
       const named = hits.length ? hits : f.panels.filter((p) => p.e.tags?.some((t) => t.toLowerCase() === ref.trim().toLowerCase()));
       if (!named.length) missing.push(ref);
-      // Several shapes can share a name on purpose, but not a panel number.
-      else if (hits.length > 1) double.push({ ref, panels: hits });
+      // A number can stand for a kind of panel, on every equal one of a wall. On panels of different sizes one of them is wrong.
+      else if (hits.some((p) => !sameShape(p, hits[0]))) double.push({ ref, panels: hits });
       else for (const p of named) out.add(p);
     }
   }
@@ -333,7 +338,7 @@ export function copyHoles(doc: CadDocument, f: FoundHoles, from: HolePanel[], to
   const fixedFrom = from.filter((p) => p.holes.some((h) => h.fixed));
   const how: string[] = [];
   if (done.length) {
-    how.push(`The holes keep the distances to the edges that they have on ${from.map((p) => p.name).join(", ")}. Rows and columns between them are spread evenly, to the nearest ${isImperial(doc.units) ? '1/16"' : "mm"}, with ${o.spacing ? `no more than ${say(o.spacing)} between holes` : `as many as it takes to stay near ${say(farthestApart(sources))}, the most there is between two holes on the source`}.`);
+    how.push(`The holes keep the distances to the edges that they have on ${[...new Set(from.map((p) => p.name))].join(", ")}. Rows and columns between them are spread evenly, to the nearest ${isImperial(doc.units) ? '1/16"' : "mm"}, with ${o.spacing ? `no more than ${say(o.spacing)} between holes` : `as many as it takes to stay near ${say(farthestApart(sources))}, the most there is between two holes on the source`}.`);
     if (f.fixedBy && fixedFrom.length) how.push(`One fixed hole on each panel: ${f.fixedBy === "layer" ? "told by its layer or name" : `taken to be the ${say(from.flatMap((p) => p.holes).find((h) => h.fixed)!.d)} one, the smaller size`}.`);
     if (inLayout) how.push("Panels of a panel layout: the panel cutting files take their holes from the fastening layout, not from these circles.");
     how.push("Spacing and fasteners depend on the wind and on what is behind the panels, so an engineer has to agree before anyone drills.");
