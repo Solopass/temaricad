@@ -32,7 +32,7 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
   const root = def.file && args.path !== undefined ? dirOf(dirs, args.path) : dirs.dir;
   // Without a path read_panels takes the PDF behind the drawing, which the app finds itself.
   if (def.file === "read" && !(name === "read_panels" && args.path === undefined)) {
-    const f = readAgentFile(root, args.path, name === "read_panels" ? ["pdf"] : ["tcad", "dxf"]);
+    const f = readAgentFile(root, args.path, name === "read_panels" || name === "read_cut_list" || name === "check_pdf" ? ["pdf"] : ["tcad", "dxf"]);
     const r = await hub.call(name, { ...args, path: f.name, _full: resolveInAgentDir(root, args.path), _stamp: fileStamp(resolveInAgentDir(root, args.path)), _file: { base64: Buffer.from(f.bytes).toString("base64") } });
     if ((r as Record<string, unknown> | null)?.__keep) return kept(r as Record<string, unknown>, root);
     return { text: JSON.stringify(r) };
@@ -47,7 +47,7 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
   }
   if (def.file === "write") {
     if (name === "export" && !EXPORT_FORMATS.includes(String(args.format))) throw new ToolCallError("'format' must be dxf, svg, png or pdf");
-    const exts = name === "save_drawing" ? ["tcad"] : name === "export_panel_list" ? ["xlsx"] : name === "export_panel_cuts" ? ["zip"] : name === "export_cutting" ? ["dxf"] : [String(args.format)];
+    const exts = name === "save_drawing" ? ["tcad"] : name === "export_panel_list" ? ["xlsx"] : name === "export_cut_list" ? ["xlsx", "pdf"] : name === "export_panel_cuts" ? ["zip"] : name === "export_cutting" ? ["dxf"] : [String(args.format)];
     const exists = agentFileExists(root, args.path, exts);
     const target = resolveInAgentDir(root, args.path, exts);
     const r = (await hub.call(name, { ...args, _overwrite: exists, _full: target, _stamp: fileStamp(target) })) as Record<string, unknown>;

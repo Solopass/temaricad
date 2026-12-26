@@ -57,7 +57,7 @@ Wall panels:
 - Copying holes: panels standing at an angle, holes inside symbols, and rails or studs behind the panels, which the program doesn't know. Holes copied to the panels of a layout don't go into its cutting files.
 
 Cut lists:
-- Two types with nearly the same color count as one. Panels that a label or a band covers partly can come out too small. An area drawn on two sheets is not found by itself, only pointed out in general. Folded edges and waste count only as far as they are given: bends, folded edges inside notches and spare panels are not worked out, and material is an area, not full sheets. Panel numbers start again for every color. The local agent has no tool for it.
+- Two types with nearly the same color count as one. Panels that a label or a band covers partly can come out too small. An area drawn on two sheets is not found by itself, only pointed out in general. Folded edges and waste count only as far as they are given: bends, folded edges inside notches and spare panels are not worked out, and material is an area, not full sheets. Panel numbers start again for every color. The tools of the local agent were not tried with a model yet.
 
 Comparing versions:
 

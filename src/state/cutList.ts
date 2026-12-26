@@ -651,6 +651,9 @@ function correct(p: Found, fix: CutFix) {
 
 const letterOf = (i: number): string => (i >= 26 ? letterOf(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
 
+/** A doubt without the sizes in it, so that many panels share one line. */
+export const reasonOf = (doubt: string) => doubt.replace(/ Its outline goes on .*?\. /, " ").replace(/^The sheet says both.*$/, "Two different sizes are written there. One of them is in the list.").replace(/^(The sheet says).*$/, "$1 another size than its lines do. The lines are in the list.").replace(/ Its lines say .*$/, " Its lines are in the list.");
+
 export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptions = {}): CutList {
   const checks: CutCheck[] = [];
   const usable = pages.filter((p) => {
@@ -845,7 +848,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   // One line for each reason, with sizes in it left to the pieces themselves.
   const reasons = new Map<string, typeof pieces>();
   for (const p of pieces) if (p.doubt && !areas.find((a) => a.letter === p.area)!.out && p.hand !== "out") {
-    const why = p.doubt.replace(/ Its outline goes on .*?\. /, " ").replace(/^The sheet says both.*$/, "Two different sizes are written there. One of them is in the list.").replace(/^(The sheet says).*$/, "$1 another size than its lines do. The lines are in the list.").replace(/ Its lines say .*$/, " Its lines are in the list.");
+    const why = reasonOf(p.doubt);
     (reasons.get(why) ?? reasons.set(why, []).get(why)!).push(p);
   }
   // Those far from any panel are not even drawn on the marked page.

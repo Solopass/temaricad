@@ -41,6 +41,7 @@ import {
   nameTag, withIds, withStyle, ownObjects, sheetInfo, viewportInfo } from "./common";
 import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS, oneStep } from "./commands";
+import { CUT_HANDLERS } from "./cutTools";
 import { FILE_HANDLERS, keepUnsaved } from "./fileTools";
 import { lengthsInMm } from "./lengths";
 import { drawnOnPanels, refusePartial, roomsAsText } from "./guards";
@@ -76,6 +77,7 @@ const handlers: Record<string, Handler> = {
   ...CAD_HANDLERS,
   ...COMMAND_HANDLERS,
   ...FILE_HANDLERS,
+  ...CUT_HANDLERS,
   get_drawing_info() {
     const { doc, selection } = store();
     const byKind: Record<string, number> = {};
