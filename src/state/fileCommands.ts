@@ -13,6 +13,7 @@ import { type CutSheets, cutSheetFiles } from "../io/cutSheets";
 import { writeXlsx } from "../io/xlsx";
 import { layoutPanels } from "../kernel/panels";
 import { panelWorkbook } from "../kernel/panelList";
+import { drawnParts, partFiles, renumber } from "./panelParts";
 import { fixingFor } from "./panelViews";
 import { selectedPanels } from "./panels";
 import { exportSvg, type PlotStyle } from "../io/svgExporter";
@@ -436,9 +437,24 @@ export const exportPanelList = () =>
     });
   });
 
+/** The same for panels that were read from a PDF or drawn by hand, with their holes. Those with one number and other holes get a letter first. */
+async function cutDrawnPanels() {
+  const first = renumber(store().doc, drawnParts(store().doc, store().index.ctx));
+  if (first.ops.length) store().commit({ label: "Number Panels", ops: first.ops });
+  const { doc, index, fileName } = store();
+  const set = partFiles(doc, drawnParts(doc, index.ctx));
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  const left = set.left.map((l) => ` No file for ${l.panels.slice(0, 8).join(", ")}${l.panels.length > 8 ? ` and ${l.panels.length - 8} more` : ""}: ${l.why}`).join("");
+  if (!set.files.length) return postNotice(`There is nothing to cut.${left}`);
+  const numbers = first.changed.length ? ` ${n(first.changed.length, "panel")} got ${first.changed.length === 1 ? "another number" : "other numbers"}, because panels with one number were not alike.` : "";
+  await saveNew({ suggestedName: `${stem(fileName)} cutting files.zip`, filters: [{ name: "Zip", extensions: ["zip"] }], data: set.zip }, `${n(set.files.length, "cutting file")} saved for ${n(set.files.reduce((s, f) => s + f.count, 0), "panel")}, seen from the finished face.${numbers}${left} Nobody has checked them: READ ME FIRST in the zip says what to look at before anyone cuts.`);
+}
+
 /** A full-size DXF of every panel for the shop that cuts them, in one zip. */
 export const exportCuttingFiles = () =>
   reported("Cutting files", async () => {
+    const drawn = store().doc.entities.some((e) => e.kind === "polyline" && e.panels) ? null : drawnParts(store().doc, store().index.ctx);
+    if (drawn?.groups.length) return cutDrawnPanels();
     const found = chosenPanels();
     if (!found) return;
     const { layout } = found;

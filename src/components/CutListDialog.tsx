@@ -13,9 +13,12 @@ import { parseLength } from "../kernel/units";
 import { pdfPrint } from "../io/pdfStamp";
 import { storeSession } from "../state/storeSession";
 import { useDocumentStore } from "../state/useDocumentStore";
-import { type ColorList, type CutList, type CutLists, type CutPage, type CutPiece, NO_KEY, type SheetColor, areaText, colorAt, foldText, hexOf, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists } from "../state/cutList";
+import { type ColorList, type CutList, type CutLists, type CutPage, type CutPiece, NO_KEY, type SheetColor, areaText, colorAt, foldText, hexOf, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists, wordsOf } from "../state/cutList";
 import { CUT_WARNING, UNSURE, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, numberAt, sizePaint } from "../state/cutListFiles";
+import { drawArgs, numbersOn } from "../state/cutPanels";
 import { saveNew } from "../state/fileCommands";
+import { postNotice } from "../state/notices";
+import { viewportRef } from "../canvas/controller";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
 import { PRINT_SCALES } from "../state/scales";
 import { useEscape } from "./useEscape";
@@ -93,6 +96,8 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const [adding, setAdding] = useState(false);
   const [box, setBox] = useState<{ a: Vec2; b: Vec2 } | null>(null);
   const kept = useDocumentStore((s) => s.doc.cutFixes);
+  /** Panels that are on the drawing already keep their numbers. */
+  const entities = useDocumentStore((s) => s.doc.entities);
   const [list, setList] = useState<CutList | null>(null);
   /** Every color of the color key instead of one. */
   const [every, setEvery] = useState(false);
@@ -199,6 +204,10 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     setAdding(false);
   };
   const fixes = useMemo(() => (file ? fixesOf(kept, file.pdf) : undefined), [kept, file]);
+  const numbers = useMemo(() => {
+    const { doc, index } = useDocumentStore.getState();
+    return file && color ? numbersOn(doc, file.pdf.print, wordsOf(color), index.ctx) : [];
+  }, [entities, file, color]);
   useEffect(() => {
     if (!color || !used.length || reading) return;
     let old = false;
@@ -207,7 +216,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     void breathe().then(() => {
       if (old) return;
       try {
-        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}) }));
+        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}), numbers }));
       } catch (e) {
         setList(null);
         setProblem((e as Error).message);
@@ -218,7 +227,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       old = true;
       setBusy((b) => (b.startsWith("Counting") ? "" : b));
     };
-  }, [color, used, scale, fixes, reading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [color, used, scale, fixes, reading, numbers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One color after the other, so that the window can say which.
   useEffect(() => {
@@ -235,7 +244,8 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
           setBusy(`Counting color ${i + 1} of ${named.length}\u2026`);
           await breathe();
           if (old) return;
-          done.push(oneOfAll(used, c, { ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}) }));
+          const { doc, index } = useDocumentStore.getState();
+          done.push(oneOfAll(used, c, { ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}), numbers: numbersOn(doc, file!.pdf.print, wordsOf(c), index.ctx) }));
         }
         setAll(togetherLists(used, done, fixes));
       } catch (e) {
@@ -412,6 +422,28 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     }
   };
 
+  /** The counted panels as objects of the drawing, to put holes on and to cut from. */
+  const put = async () => {
+    if (!file || !color || !list) return;
+    const mine = run.current;
+    setProblem("");
+    setBusy("Drawing\u2026");
+    try {
+      const args = await drawArgs(list, wordsOf(color), used, file.pdf, async () => open.current!);
+      if (run.current !== mine) return;
+      const r = execute(storeSession, "cutlist.draw", { ...args, ...(numbers.length ? { replace: true } : {}) });
+      if (!r.ok) throw new Error(r.error.message);
+      const d = r.data as { panels: number; check?: string[] };
+      viewportRef.current?.zoomFit();
+      postNotice([`${n(d.panels, "panel")} on the drawing, with the numbers of the list.`, ...(d.check ?? []), "Arrange ▸ Panel Holes puts holes on them. File ▸ Export Panel Cutting Files makes a file for each number."].join(" "));
+      onClose();
+    } catch (e) {
+      if (run.current === mine) {
+        setProblem((e as Error).message);
+        setBusy("");
+      }
+    }
+  };
   const gone = list?.pieces.filter((p) => p.hand === "out").length ?? 0;
   const corrections = fixes ? fixes.panels.length + fixes.areas.length + fixes.sizes.length + fixes.added.length : 0;
   const older = !fixes && !!file && !!kept?.some((f) => f.pdf.name === file.name);
@@ -586,6 +618,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
             <button className="mac-btn" disabled={!paper} onClick={() => void whole()}>Whole Page</button>
             <button className="mac-btn" disabled={!!busy || !(list?.count || counted.length)} onClick={() => void save("list")}>Save Spreadsheet{"\u2026"}</button>
             <button className="mac-btn" disabled={!!busy || !(list?.count || counted.length)} onClick={() => void save("pdf")}>{every ? "Save Marked PDFs" : "Save Marked PDF"}{"\u2026"}</button>
+            {!every && <button className="mac-btn" disabled={!!busy || !list?.count} title="Draws the counted panels at true size with these numbers, for holes and cutting files" onClick={() => void put()}>{numbers.length ? "Update Panels on Drawing" : "Put Panels on Drawing"}</button>}
             <button className="mac-btn" onClick={onClose}>Close</button>
           </div>
         </div>

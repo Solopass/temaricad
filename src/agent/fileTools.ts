@@ -15,7 +15,7 @@ import { displayList, forgetFileHandle, previewPdf, rememberPlace } from "../sta
 import { NEVER_SAVED, newDocument, useDocumentStore } from "../state/useDocumentStore";
 import type { Patch } from "../state/ops";
 import type { readReport } from "../api/commands/readPanels";
-import { ownObjects, type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, drawingWarnings, store, viewportInfo } from "./common";
+import { ownObjects, type AgentHost, type Args, type Handler, fail, layoutArg, numArg, obj, onlyKeys, round, sheetInfo, drawingWarnings, store, viewportInfo } from "./common";
 import { cutOff } from "./guards";
 import { execute } from "../api/commands";
 import { checkDrawing } from "../api/commands/check";
@@ -210,6 +210,37 @@ function allWarnings(): { warnings: { warnings?: string[] }; told: Set<string> }
   // Overlaps that these warnings name are left out of the spatial report.
   const told = new Set(shown.flatMap((p) => (p.type === "text-overlap" ? [pairKey(p.ids[0], p.ids[1])] : [])));
   return { warnings: all.length ? { warnings: all } : {}, told };
+}
+
+/** Cutting files of panels that are drawn: read from a PDF, put there from a cut list, or drawn by hand. */
+async function drawnCuts(a: Args, host: AgentHost, path: string) {
+  const { side, units, hole } = a;
+  const options = { ...(side !== undefined ? { side } : {}), ...(units !== undefined ? { units } : {}), ...(hole !== undefined ? { hole } : {}) };
+  // Refused before anything changes.
+  const first = execute(storeSession, "panels.cut", options);
+  if (!first.ok) fail(toolWords(first.error.message));
+  await okToOverwrite(a, host, path);
+  const { changed } = oneStep("number panels", (run) => run("panels.number", {})) as { changed: { from: string; to: string }[] };
+  const res = execute(storeSession, "panels.cut", options);
+  if (!res.ok) return fail(toolWords(res.error.message));
+  const r = res.data as { side: string; panels: number; inFiles: number; holes: number; layers: string[]; files: { name: string; count: number }[]; left?: { panels: string[]; why: string }[]; check: string[]; bytes: number; base64: string };
+  const missing = r.panels - r.inFiles;
+  return {
+    status: `NOT CHECKED: ${r.files.length} files for ${r.inFiles} of ${r.panels} panels.`,
+    exported: path,
+    format: "zip",
+    side: r.side,
+    layers: r.layers,
+    holes: r.holes,
+    files: r.files.length > 30 ? { first: r.files.slice(0, 30).map((f) => `${f.name} x ${f.count}`), more: r.files.length - 30 } : r.files.map((f) => `${f.name} x ${f.count}`),
+    ...(r.left ? { withoutFile: r.left } : {}),
+    ...(changed.length ? { newNumbers: changed.slice(0, 20).map((c) => `${c.from} is now ${c.to}`), why: "Panels with one number were not alike, so each kind got its own." } : {}),
+    check: r.check,
+    tellUser: `Tell the user ${missing ? `that ${missing} panels have no file and why, and ` : ""}every point of check. Say that nobody has checked the files. Never call them ready to cut.`,
+    bytes: r.bytes,
+    __file: { base64: r.base64 },
+    __token: handOver("export", path, a),
+  };
 }
 
 export const FILE_HANDLERS: Record<string, Handler> = {
@@ -456,9 +487,10 @@ export const FILE_HANDLERS: Record<string, Handler> = {
 
   async export_panel_cuts(a, host) {
     onlyKeys(a, ["panels", "path", "side", "units", "hole", "_overwrite", "_full", "_stamp"], "export_panel_cuts");
-    if (typeof a.panels !== "string" || !a.panels) return fail("'panels' must be the name of a panel layout");
+    if (a.panels !== undefined && (typeof a.panels !== "string" || !a.panels)) return fail("'panels' must be the name of a panel layout. Leave it out for panels from a PDF or drawn by hand");
     const path = pathArg(a, ["zip"]);
-    const id = panelsId(a.panels);
+    if (a.panels === undefined) return drawnCuts(a, host, path);
+    const id = panelsId(a.panels as string);
     const { side, units, hole } = a;
     const res = execute(storeSession, "panels.cut", {
       id,

@@ -8,7 +8,7 @@
 //
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
-import { withOriginal, withPicture, withSheet } from "./pictureFile";
+import { withCutList, withOriginal, withPicture, withSheet } from "./pictureFile";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { compareCommand } from "./compare";
@@ -392,9 +392,9 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const results: Envelope[] = [];
     let changed = emptyChange();
     for (const [i, step] of steps.entries()) {
-      if (step.command === "underlay.export" || step.command === "panels.read") {
+      if (step.command === "underlay.export" || step.command === "panels.read" || step.command === "cutlist.draw") {
         try {
-          step.args = step.command === "panels.read" ? withSheet(step.args, session.doc.underlay, file) : withOriginal(step.args, session.doc.underlay?.pdf, file);
+          step.args = step.command === "cutlist.draw" ? withCutList(step.args, session, file) : step.command === "panels.read" ? withSheet(step.args, session.doc.underlay, file) : withOriginal(step.args, session.doc.underlay?.pdf, file);
         } catch (e) {
           return fail("batch", "bad_args", `Step ${i + 1}: ${(e as Error).message}`, 2);
         }
@@ -424,6 +424,11 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       Object.assign(args, withPicture(cmdName, args));
       if (cmdName === "underlay.export") Object.assign(args, withOriginal(args, session.doc.underlay?.pdf, file));
       if (cmdName === "panels.read") Object.assign(args, withSheet(args, session.doc.underlay, file));
+      if (cmdName === "cutlist.draw") {
+        const made = withCutList(args, session, file);
+        for (const k of Object.keys(args)) delete args[k];
+        Object.assign(args, made);
+      }
     } catch (e) {
       return fail(cmdName, "bad_args", (e as Error).message, 2);
     }
@@ -576,6 +581,7 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
       const cmd = resolveName(name);
       try {
         Object.assign(args, withPicture(cmd, args, io.cwd));
+        if (cmd === "cutlist.draw") throw new Error("In the open window: Arrange > Cut List from PDF, then Put on Drawing. Or save the drawing and give its file name instead of --live.");
         if (cmd === "panels.read") {
           const about = await bridgeExec(info, { command: "underlay.info", args: {} });
           Object.assign(args, withSheet(args, about.ok ? (about.data as { picture: { pdf?: PdfSource } | null }).picture : null, null, io.cwd));

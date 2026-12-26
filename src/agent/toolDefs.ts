@@ -514,6 +514,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "place_cut_list",
+    description:
+      "Put the panels that read_cut_list counted last on the drawing: outlines at true size with the numbers of the list. Use it when these panels need holes or cutting files: then copy_holes, then export_panel_cuts without panels. One color for each drawing. After correct_cut_list call it again with replace.",
+    inputSchema: obj({ replace: { type: "boolean", description: "Draw them anew after a correction. Holes stay where they are." } }, []),
+  },
+  {
     name: "set_cut_extras",
     description:
       "Put folded edges and waste into the cut list that read_cut_list counted last. Only when the user names the amounts. Never guess them or use a usual amount: without them, tell the user that they are not given. 0 means that the user said there are none.",
@@ -604,16 +610,16 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export_panel_cuts",
     description:
-      "Export shop cutting files for a panel layout as one .zip inside the agent folder: full-size unfolded DXF of every panel (CUT, SLIT, VGROOVE, DRILL, RIVET_FIXED, RIVET_SLIDE layers), Excel cutting list, and instructions. Run draw_panel_fixings first for phenolic rivet holes.",
+      "Export shop cutting files as one .zip inside the agent folder: a full-size DXF for every panel number (CUT, SLIT, VGROOVE, DRILL, RIVET_FIXED, RIVET_SLIDE layers), Excel cutting list, and instructions. With panels: a layout made by draw_panels, unfolded; run draw_panel_fixings first for phenolic rivet holes. Without panels: the numbered panels on the drawing from read_panels or place_cut_list, with their holes. Tell the user which panels have no file and everything in check.",
     inputSchema: obj(
       {
-        panels: { type: "string", description: "Name of the panel layout." },
         path: relPath(".zip"),
+        panels: { type: "string", description: "Name of the panel layout. Leave it out for panels from a PDF or drawn by hand." },
         side: { type: "string", enum: ["face", "back"], description: "Default: back for folded panels, face for flat ones." },
         units: { type: "string", enum: ["in", "mm"], description: "Default: inches for imperial drawings, else mm." },
         hole: { ...size, description: "Inside corner hole diameter (up to 50 mm). Default 1/4 in (6 mm) folded, 1/2 in (10 mm) flat." },
       },
-      ["panels", "path"],
+      ["path"],
     ),
     file: "write",
   },
@@ -1373,6 +1379,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   read_panels: "panels",
   read_cut_list: "panels",
   correct_cut_list: "panels",
+  place_cut_list: "panels",
   set_cut_extras: "panels",
   export_cut_list: "panels",
   check_pdf: "panels",

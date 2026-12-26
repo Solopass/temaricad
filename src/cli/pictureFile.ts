@@ -4,7 +4,13 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { basename, dirname, resolve } from "node:path";
 import { isPdf } from "../io/pdfPage";
 import { type PdfSource, imageSize } from "../kernel/underlay";
+import { fixesOf } from "../kernel/cutFixes";
+import type { PrimContext } from "../kernel/prims";
+import type { CadDocument } from "../kernel/types";
+import type { CutList } from "../state/cutList";
+import { type CutPageSize, numbersOn, originOf } from "../state/cutPanels";
 import { isSamePdf, pdfSource } from "../state/ontoPdf";
+import { cutListCommand } from "./cutList";
 import { readPdfPage, readPdfSheet } from "./pdfPage";
 
 const MAX_BYTES = 15_000_000;
@@ -15,7 +21,7 @@ export function withPicture(command: string, args: Record<string, unknown>, cwd 
   if (command === "underlay.set") return typeof args.image === "string" ? { ...args, ...readUnderlayFile(args.image, args, cwd) } : args;
   if (command === "import.dxf" && args.pictures && typeof args.pictures === "object")
     return { ...args, pictures: Object.fromEntries(Object.entries(args.pictures).map(([name, at]) => [name, typeof at === "string" ? readImage(at, cwd) : at])) };
-  if (command.startsWith("cutlist.") && typeof args.pdf === "string") {
+  if (command.startsWith("cutlist.") && command !== "cutlist.draw" && typeof args.pdf === "string") {
     // Only which PDF it is counts. One that isn't here can still be known to the drawing by its name.
     const path = resolve(cwd, args.pdf);
     if (!existsSync(path) || !statSync(path).isFile()) return args;
@@ -67,6 +73,38 @@ export function withSheet(args: Record<string, unknown>, behind: { pdf?: Partial
   if (behind) return { ...rest, sheet, scales, pdf: undefined, page: undefined };
   const { image, paper, lines } = readPdfPage(path, page);
   return { ...rest, sheet, scales, picture: { image, paper, ...(lines ? { lines } : {}), pdf: pdfSource(bytesOf(path), basename(path), path, page ?? 1) }, pdf: undefined, page: undefined };
+}
+
+/**
+ * cutlist.draw takes a list that was counted, not a file. Here pdf is a file name, and color says what to count. The
+ * drawing's own corrections and numbers count too. A single page is put behind an empty drawing as well.
+ */
+export function withCutList(args: Record<string, unknown>, { doc, index }: { doc: CadDocument; index: { ctx?: PrimContext } }, drawing: string | null, cwd = process.cwd()): Record<string, unknown> {
+  if (args.list !== undefined) return args;
+  const kept = doc.cutFixes?.length === 1 ? doc.cutFixes[0].pdf : undefined;
+  const drawn = doc.entities.flatMap((e) => originOf(e) ?? []);
+  const source = doc.underlay?.pdf ?? kept ?? (drawn.every((d) => d.print === drawn[0].print) ? drawn[0]?.pdf : undefined);
+  if (args.pdf === undefined && !source) throw new Error("Say which PDF to count with pdf.");
+  const path = args.pdf === undefined ? findOriginal(source!, drawing, cwd) : find(String(args.pdf), cwd);
+  if (!isPdf(startOf(path))) throw new Error(`"${basename(path)}" is not a PDF.`);
+  if (statSync(path).size > MAX_PDF) throw new Error(`"${basename(path)}" is larger than 200 MB.`);
+  const { color: named, pages, scale, skip, keep, prefix, pdf: _p, ...rest } = args;
+  // Panels that are drawn again are of the color that they were.
+  const colors = [...new Set(drawn.map((d) => d.color))];
+  const color = named === undefined && args.replace === true && colors.length === 1 ? colors[0] : named;
+  if (typeof color !== "string" || !color.trim() || /^all$/i.test(color.trim())) throw new Error('Say which type and color to draw with color. "tcad cutlist sheet.pdf" names them.');
+  const words = (v: unknown) => (Array.isArray(v) ? v.map(String) : String(v).split(/[\s,;]+/).filter(Boolean));
+  const numbers = pages === undefined ? undefined : words(pages).map(Number);
+  if (numbers && !(numbers.length && numbers.every((k) => Number.isInteger(k) && k >= 1))) throw new Error('"pages" must be page numbers, like 2,4.');
+  if (scale !== undefined && !(typeof scale === "number" && scale > 0)) throw new Error('"scale" must be a number above zero, like 64.');
+  const bytes = new Uint8Array(readFileSync(path));
+  const { page: _n, ...pdf } = pdfSource(bytes, basename(path), path, 1);
+  const fixes = fixesOf(doc.cutFixes, pdf);
+  const known = [...new Set(drawn.flatMap((d) => (d.print === pdf.print ? [d.color] : [])))];
+  const made = cutListCommand({ pdf: path, color, raw: true, ...(numbers ? { pages: numbers } : {}), ...(scale ? { scale } : {}), ...(skip === undefined ? {} : { skip: words(skip) }), ...(keep === undefined ? {} : { keep: words(keep) }), ...(prefix === undefined ? {} : { prefix: String(prefix) }), ...(fixes ? { fixes } : {}), numbers: known.map((c) => ({ color: c, list: numbersOn(doc, pdf.print, c, index.ctx) })) }) as { list: CutList; color: string; sheets: CutPageSize[] };
+  const on = [...new Set(made.list.pieces.filter((p) => !p.out).map((p) => p.page))];
+  const picture = !doc.underlay && on.length === 1 ? readPdfPage(path, on[0]) : null;
+  return { ...rest, ...made, pdf, ...(picture ? { picture: { image: picture.image, paper: picture.paper, ...(picture.lines ? { lines: picture.lines } : {}), pdf: { ...pdf, page: on[0] } } } : {}) };
 }
 
 function findOriginal(source: Partial<PdfSource>, drawing: string | null, cwd: string): string {

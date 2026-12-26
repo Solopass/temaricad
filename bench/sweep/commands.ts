@@ -325,6 +325,8 @@ export const GOOD: Record<string, Good> = {
   "cutlist.clear": ["cut list", { panel: "1:100,100" }],
   "cutlist.extra": ["cut list", { fold: "25mm", top: "40mm", waste: 10, color: "oak" }],
   "cutlist.fixes": ["cut list", {}],
+  "cutlist.draw": ["cut list", { color: "oak", replace: true, sheets: [{ page: 1, width: 800, height: 600 }], list: { units: "in", scales: [{ page: 1, scale: 48 }], pieces: [100, 300].map((x) => ({ key: `1:${x},100`, id: "P-1", page: 1, width: 1200, height: 600, box: { minX: x - 35, minY: 82, maxX: x + 35, maxY: 118 }, shape: [{ x: 0, y: 0 }, { x: 1200, y: 0 }, { x: 1200, y: 600 }, { x: 0, y: 600 }] })) } }],
+  "panels.number": ["drilled panels", { sheet: true }],
   "corners.relieve": ["notched part", { ids: ["N1", "N2"], cutter: 6, style: "tbone", at: [[140, 60], [30, 30]], layers: ["layer-1"] }],
   "export.cut": ["shapes", { layers: ["Extra"], units: "in", gap: 0.5, keepPlace: true, plainNames: true }],
   "export.cutsheets": ["shapes", { ids: ["R1"], units: "in", width: 2000, height: 3000, space: 10, margin: 10, turn: "any", copies: 2, cutter: 6 }],

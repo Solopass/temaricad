@@ -18,6 +18,8 @@ export const openHoles = () => void window.dispatchEvent(new CustomEvent("temari
 export const HOLE_TAG = "panel hole";
 export const FIXED_TAG = "fixed hole";
 export const DOUBT_TAG = "check this hole";
+/** On everything that was read from a PDF. Saving onto a copy of that PDF leaves these out: it shows them already. */
+export const READ_TAG = "read from PDF";
 
 /** A circle wider than this is not a hole for a rivet or a screw, mm. Our own choice, as are the next ones. */
 export const MAX_HOLE = 30;
@@ -50,6 +52,8 @@ export interface HolePanel {
   box: BBox;
   /** The number written on it, if any. */
   mark: string | null;
+  /** The text with that number. */
+  label?: TextEntity;
   /** Texts on it that say it gets no holes. */
   none: string | null;
   holes: PanelHole[];
@@ -88,7 +92,8 @@ export function findHoles(doc: CadDocument, ctx?: PrimContext, fixed?: number): 
     const rings = entityToRings(e, ctx);
     if (!rings) return;
     const box = boxOf(rings[0]);
-    if (Math.min(widthOf(box), heightOf(box)) < MIN_PANEL) return;
+    // What was read from a PDF is known to be a panel, also when it is a strip.
+    if (Math.min(widthOf(box), heightOf(box)) < MIN_PANEL && !e.tags?.includes(READ_TAG)) return;
     shapes.push({ e, rings, box, mark: null, none: null, holes: [], name: e.tags?.[0] ?? e.id, area: Math.abs(ringArea(rings[0])), order });
   });
   const tree = new RBush<BBox & { s: Shape }>().load(shapes.map((s) => ({ ...s.box, s })));
@@ -116,7 +121,7 @@ export function findHoles(doc: CadDocument, ctx?: PrimContext, fixed?: number): 
     const s = holder(mid);
     if (!s) continue;
     const first = t.text.trim().split(/\n/)[0].trim();
-    if (s.mark === null && (MARK.test(first) || (/^\d{1,4}$/.test(first) && t.groups?.some((g) => layouts.has(g)) && t.style?.bold))) s.mark = first;
+    if (s.mark === null && (MARK.test(first) || (/^\d{1,4}$/.test(first) && t.groups?.some((g) => layouts.has(g)) && t.style?.bold))) [s.mark, s.label] = [first, t];
     if (NO_HOLES.test(t.text)) s.none = t.text.trim().replace(/\s+/g, " ");
   }
 

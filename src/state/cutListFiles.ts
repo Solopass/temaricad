@@ -4,6 +4,7 @@ import { plotOver } from "../io/pdfPlotter";
 import { n } from "../io/pdfWriter";
 import type { Mark } from "../io/plot";
 import { type Cell, type Sheet, writeXlsx } from "../io/xlsx";
+import { depthIn } from "../kernel/panelShape";
 import { lengthText, spotIn } from "../kernel/readPanels";
 import { pointInRing, ringArea } from "../kernel/regionOps";
 import { POINT_MM } from "../kernel/sheetPage";
@@ -101,7 +102,7 @@ export function numberAt(p: Pick<CutPiece, "ring" | "id">): { at: Vec2; h: numbe
   const fit = (long: number, short: number) => Math.min(11, 0.75 * short * full, (0.9 * long) / wide);
   // Upright only where that makes it clearly larger.
   const across = angle > 1.5 && fit(u1 - u0, v1 - v0) < 1.25 * fit(v1 - v0, u1 - u0);
-  return { at: full > 0.98 || pointInRing(middle, ring) ? middle : spotIn(ring), h: Math.max(1.2, across ? fit(v1 - v0, u1 - u0) : fit(u1 - u0, v1 - v0)), angle: across ? 0 : Math.abs(angle) < 0.01 ? 0 : angle };
+  return { at: full > 0.98 || (pointInRing(middle, ring) && depthIn([ring], middle) > 0.2 * Math.min(u1 - u0, v1 - v0)) ? middle : spotIn(ring), h: Math.max(1.2, across ? fit(v1 - v0, u1 - u0) : fit(u1 - u0, v1 - v0)), angle: across ? 0 : Math.abs(angle) < 0.01 ? 0 : angle };
 }
 
 const mm = (p: Vec2): Vec2 => ({ x: p.x * POINT_MM, y: p.y * POINT_MM });

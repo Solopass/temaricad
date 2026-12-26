@@ -11,8 +11,11 @@ import { type CutFixes, type CutFold, fixesOf } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import { parseDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
-import { type CutPage, NO_KEY, colorNamed, foldText, hexOf, inArea, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists } from "../state/cutList";
+import { type CutNumber, type CutPage, NO_KEY, colorNamed, foldText, hexOf, inArea, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists, wordsOf } from "../state/cutList";
 import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from "../state/cutListFiles";
+import { numbersOn, originOf } from "../state/cutPanels";
+import type { CadDocument } from "../kernel/types";
+import { Session } from "../api/session";
 import { openHere } from "./openPdf";
 
 export interface CutAsk {
@@ -30,8 +33,13 @@ export interface CutAsk {
   /** Folded edges, mm, and waste in percent. */
   fold?: CutFold;
   waste?: number;
-  /** A drawing whose corrections count. */
+  /** A drawing whose corrections count, and the numbers of the panels that are on it. */
   drawing?: string;
+  /** Instead of a drawing: its corrections and numbers for this PDF, as cutlist.draw has them. */
+  fixes?: CutFixes;
+  numbers?: { color: string; list: CutNumber[] }[];
+  /** Only the list itself, for cutlist.draw. */
+  raw?: true;
   /** Also tell every panel with its place, or only those that are not certain. */
   pieces?: true | "unsure";
   /** The spreadsheet, and the marked PDF. For every color, `marked` is what the names of the PDFs begin with. */
@@ -52,12 +60,21 @@ export function cutListCommand(ask: CutAsk): Record<string, unknown> {
   return answer;
 }
 
+/** What the list of one color has to go by: corrections, and the numbers of panels that are on the drawing. */
+type Known = { fixes?: CutFixes; numbers(color: string): CutNumber[] };
+function knownIn(ask: CutAsk, notes: string[]): Known {
+  if (ask.drawing === undefined) return { ...(ask.fixes ? { fixes: ask.fixes } : {}), numbers: (c) => ask.numbers?.find((n) => n.color === c)?.list ?? [] };
+  const { doc } = parseDocument(readFileSync(ask.drawing, "utf8"));
+  const print = pdfPrint(new Uint8Array(readFileSync(ask.pdf)));
+  const drawn = doc.entities.some((e) => originOf(e)?.print === print);
+  const fixes = fixesIn(doc, ask.pdf, notes, drawn);
+  return { ...(fixes ? { fixes } : {}), numbers: (c) => numbersOn(doc, print, c, drawn ? new Session(doc).index.ctx : undefined) };
+}
 /** The corrections a drawing keeps for this PDF, and a word when it has none. */
-function fixesIn(drawing: string, pdf: string, notes: string[]): CutFixes | undefined {
-  const { doc } = parseDocument(readFileSync(drawing, "utf8"));
+function fixesIn(doc: CadDocument, pdf: string, notes: string[], drawn: boolean): CutFixes | undefined {
   const bytes = new Uint8Array(readFileSync(pdf));
   const mine = fixesOf(doc.cutFixes, { bytes: bytes.length, print: pdfPrint(bytes) });
-  if (!mine) notes.push(doc.cutFixes?.some((f) => f.pdf.name === basename(pdf)) ? `The corrections in the drawing are for another version of ${basename(pdf)}, so they were not used.` : "The drawing has no corrections for this PDF.");
+  if (!mine && !drawn) notes.push(doc.cutFixes?.some((f) => f.pdf.name === basename(pdf)) ? `The corrections in the drawing are for another version of ${basename(pdf)}, so they were not used.` : "The drawing has no corrections for this PDF.");
   return mine;
 }
 
@@ -75,8 +92,9 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
   const fit = colorNamed(colors, ask.color);
   if (fit.length !== 1) throw new Error(`${fit.length ? `"${ask.color}" fits ${fit.length} colors` : `No color is called "${ask.color}"`}. There ${shown.length === 1 ? "is" : "are"}: ${shown.map((c) => c.name ?? c.color).join("; ") || "none"}.`);
   const notes: string[] = [];
-  const fixes = ask.drawing === undefined ? undefined : fixesIn(ask.drawing, ask.pdf, notes);
-  const list = makeCutList(pages, fit[0], { ...ask, ...(fixes ? { fixes } : {}) });
+  const known = knownIn(ask, notes);
+  const list = makeCutList(pages, fit[0], { ...ask, ...(known.fixes ? { fixes: known.fixes } : {}), numbers: known.numbers(wordsOf(fit[0])) });
+  if (ask.raw) return { list, color: wordsOf(fit[0]), sheets: pages.map((p) => ({ page: p.page, width: p.sheet.width, height: p.sheet.height })) };
   const name = ask.name ?? fit[0].name ?? hexOf(fit[0].rgb);
   if (ask.out) writeFileSync(ask.out, cutWorkbook(list, name));
   if (ask.marked) {
@@ -121,8 +139,8 @@ function every(ask: CutAsk, pages: CutPage[]): Record<string, unknown> {
   const colors = namedColors(pages);
   if (!colors.length) throw new Error(NO_KEY);
   const notes: string[] = [];
-  const fixes = ask.drawing === undefined ? undefined : fixesIn(ask.drawing, ask.pdf, notes);
-  const all = togetherLists(pages, colors.map((c) => oneOfAll(pages, c, { ...ask, ...(fixes ? { fixes } : {}) })), fixes);
+  const { fixes, numbers } = knownIn(ask, notes);
+  const all = togetherLists(pages, colors.map((c) => oneOfAll(pages, c, { ...ask, ...(fixes ? { fixes } : {}), numbers: numbers(wordsOf(c)) })), fixes);
   const lists = all.colors.flatMap((c) => (c.list?.count ? [{ name: c.name, list: c.list }] : []));
   if (!lists.length) throw new Error(`No panels were found in any color of the color key. ${all.colors.find((c) => c.problem)?.problem ?? ""}`.trim());
   if (ask.out) writeFileSync(ask.out, allWorkbook(all));
