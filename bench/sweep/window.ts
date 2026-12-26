@@ -45,7 +45,7 @@ const state = () =>
     };
   });
 
-type Start = "empty" | "shapes" | "selected" | "panels" | "solid" | "sheet" | "tools" | "parts" | "drilled" | "pdf";
+type Start = "empty" | "shapes" | "selected" | "panels" | "solid" | "sheet" | "tools" | "parts" | "drilled" | "house" | "pdf";
 
 /** A new page holding a known drawing. */
 async function open(start: Start) {
@@ -103,6 +103,13 @@ async function open(start: Start) {
       for (const x of [2050, 2750, 3450]) for (const y of [-2940, -2300, -1660]) run("draw.circle", { center: [x, y], r: 5 });
       run("draw.polyline", { id: "N1", points: [[0, -3000], [300, -3000], [300, -2900], [160, -2900], [160, -2940], [140, -2940], [140, -2900], [0, -2900]], closed: true });
       pick = ["N1"];
+    }
+    if (start === "house") {
+      // Rooms with names, a window, a door and a roof: for schedules and the plans and views made from a floor plan.
+      run("room.add", { rooms: [{ name: "Living", x: 0, y: -9000, width: 5000, height: 4000 }, { name: "Bath", x: 5100, y: -9000, width: 2500, height: 4000 }], thickness: 150 });
+      const wall = useDocumentStore.getState().doc.entities.find((e: any) => e.kind === "wall" && Math.abs(e.a.y - e.b.y) < 1).id;
+      run("opening.add", { wall, at: 1500, symbol: "builtin:window" });
+      run("draw.roof", {});
     }
     if (start === "pdf") {
       const s = useDocumentStore.getState();
@@ -217,13 +224,13 @@ async function controls(what: string, again: () => Promise<void>) {
 const QUIET = /^(Paste|Fit to Drawing|Fit Page|Previous View|Cut|Copy|Reset Palettes|Update Sheet References)$/;
 
 /** Items that open in any drawing but only have something to do in this one, which is tried too, with every control of the dialog. */
-const BEST: Record<string, Start> = { "Panel Holes…": "drilled", "Room in Inside Corners…": "drilled", "Export for CNC Cutting…": "drilled", "Door and Window Schedule…": "parts" };
+const BEST: Record<string, Start> = { "Panel Holes…": "drilled", "Room in Inside Corners…": "drilled", "Export for CNC Cutting…": "drilled", "Door and Window Schedule…": "parts", "Room Finish Schedule…": "house", "Outside Views…": "house", "Building Section…": "house", "Wall Section…": "house", "Foundation Plan…": "house", "Roof Framing Plan…": "house" };
 
 async function menus() {
   await open("shapes");
   const titles = await page(() => [...document.querySelectorAll("[data-menubar] button[aria-haspopup]")].map((b) => b.textContent!.trim()));
   if (!titles.length) return finding("high", "the menu bar", "no menus", "menus");
-  const starts: Start[] = ["shapes", "selected", "panels", "solid", "parts", "drilled", "pdf", "sheet", "empty"];
+  const starts: Start[] = ["shapes", "selected", "panels", "solid", "parts", "drilled", "house", "pdf", "sheet", "empty"];
   for (const menu of titles) {
     // Which items each drawing enables.
     const enabled = new Map<string, Start[]>();

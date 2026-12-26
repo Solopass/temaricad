@@ -31,6 +31,7 @@ import { FramingDialog } from "./components/FramingDialog";
 import { WallSectionDialog } from "./components/WallSectionDialog";
 import { SectionDialog } from "./components/SectionDialog";
 import { RoofDialog } from "./components/RoofDialog";
+import { RoomScheduleDialog } from "./components/RoomScheduleDialog";
 import { ScheduleDialog } from "./components/ScheduleDialog";
 import { TableDialog } from "./components/TableDialog";
 import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
@@ -105,6 +106,7 @@ export default function App() {
   const [wallCut, setWallCut] = useState(false);
   const [foundation, setFoundation] = useState(false);
   const [framing, setFraming] = useState(false);
+  const [roomSchedule, setRoomSchedule] = useState(false);
   const [cutting, setCutting] = useState(false);
   const [holes, setHoles] = useState(false);
   const [corners, setCorners] = useState(false);
@@ -165,6 +167,7 @@ export default function App() {
       if (id === "wallSection.open") setWallCut(true);
       if (id === "foundation.open") setFoundation(true);
       if (id === "framing.open") setFraming(true);
+      if (id === "roomSchedule.open") setRoomSchedule(true);
       // All stand at the right side, so one makes room for the other.
       if (id === "cut.open" || id === "holes.open" || id === "corners.open" || id === "pdfPanels.open") {
         setPdfPanels(id === "pdfPanels.open");
@@ -207,6 +210,7 @@ export default function App() {
         if (typeof t === "string") postNotice(t);
         // Its rows come from the plan, so it opens where they are made.
         else if (t?.spec.openings) setSchedule(true);
+        else if (t?.spec.rooms) setRoomSchedule(true);
         else setTable({ table: t });
       }
       const palettes: Record<string, PaletteId> = {
@@ -254,6 +258,7 @@ export default function App() {
       {roof && <RoofDialog onClose={() => setRoof(false)} />}
       {foundation && <FoundationDialog onClose={() => setFoundation(false)} />}
       {framing && <FramingDialog onClose={() => setFraming(false)} />}
+      {roomSchedule && <RoomScheduleDialog onClose={() => setRoomSchedule(false)} />}
       {wallCut && <WallSectionDialog onClose={() => setWallCut(false)} />}
       {section && <SectionDialog onClose={() => setSection(false)} />}
       {outside && <ElevationsDialog onClose={() => setOutside(false)} />}

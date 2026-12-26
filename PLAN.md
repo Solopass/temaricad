@@ -108,6 +108,13 @@ Roof framing plans of houses:
 - Openings in the roof for a chimney, skylight or attic hatch are not drawn. Only buildings with level and upright walls.
 - Not tried with the local AI model yet.
 
+Room finish schedules:
+
+- One entry for all walls of a room. A wall that differs goes in the remarks. No codes with a legend, products, colors or finish plan.
+- Numbers go in the order one reads the plan, from the top left, on one floor. Door numbers don't follow room numbers.
+- Usual finishes are chosen by the name of the room, and are a proposal only.
+- Not tried with the local AI model yet.
+
 Titles and marks:
 
 - Gridlines aren't tied to the columns or walls they stand on: they don't move along, and two of them drawn in two steps both begin at 1 or A.
@@ -116,7 +123,7 @@ Titles and marks:
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
 - Interior elevations, and details of window jambs and wet rooms.
-- Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
+- Dimensions inside rooms, and drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.
 
 Sheets, text and revisions:

@@ -850,6 +850,21 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "schedule_rooms",
+    description:
+      "Draw the room finish schedule of a floor plan: a table with a row for every named room, saying what covers its floor, base, walls and ceiling, how high the ceiling is, and remarks. The app finds the rooms and places the table, so never build it from texts or add_table. Call it after the rooms have names, and again after a change. " +
+      "set: what the task or user says of some rooms, each with room (its name or number; all rooms with that name change) or at (a point in it), and floor, base, walls, ceiling, height (of the ceiling), remarks or number. usual: true fills everything else with usual finishes for a house. ceilingHeight: for rooms that have none yet. numbers: true gives every room a number, 101 and on.",
+    inputSchema: obj(
+      {
+        set: { type: "array", minItems: 1, maxItems: 100, items: obj({ room: { type: "string" }, at: point, floor: { type: "string" }, base: { type: "string" }, walls: { type: "string" }, ceiling: { type: "string" }, height: size, remarks: { type: "string" }, number: { type: "string" } }, []) },
+        usual: { type: "boolean" },
+        ceilingHeight: size,
+        numbers: { type: "boolean" },
+      },
+      [],
+    ),
+  },
+  {
     name: "draw_roof",
     description:
       "Draw the roof plan of a building from its walls: the app works out eaves, ridges, hips and valleys and draws them with slope arrows beside the floor plan, so never draw these from lines. " +
@@ -1230,6 +1245,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   add_rooms: "building",
   dimension_plan: "building",
   schedule_openings: "building",
+  schedule_rooms: "building",
   draw_roof: "building",
   draw_elevations: "building",
   draw_section: "building",

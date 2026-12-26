@@ -10,6 +10,7 @@ import "./tags";
 import "./rooms";
 import "./planDims";
 import "./schedule";
+import "./roomSchedule";
 import "./holes";
 import "./holeDims";
 import "./readPanels";
