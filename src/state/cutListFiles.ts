@@ -15,6 +15,8 @@ import { type CutList, type CutPiece, areaText, inArea } from "./cutList";
 export const CUT_WARNING = "No professional has checked this list. Compare it with the sheets before anyone orders or cuts.";
 const PAINTS = ["#ff9f1c", "#2ec4b6", "#7aa6ff", "#ff6b8b", "#9bd24a", "#c08cff", "#ffd23f", "#5fc8f0"];
 const TEXT = "#0b2e83";
+/** The outline of a panel that is not certain. */
+export const UNSURE = "#d6001c";
 
 /** The color a size has on the marked PDF. */
 export function sizePaint(list: CutList, id: string): string {
@@ -28,12 +30,15 @@ export function cutWorkbook(list: CutList, name: string): Uint8Array {
   const size = (mm: number) => +(inch ? mm / 25.4 : mm).toFixed(3);
   const round = (mm2: number) => +inArea(mm2, list.units).toFixed(2);
   const total = (i: number, rows: Cell[][]): Cell => ({ sum: [2, rows.length + 1], value: +rows.reduce((s, r) => s + (r[i] as number), 0).toFixed(2) });
-  const rows: Cell[][] = list.sizes.map((s) => [s.id, name, say(s.width), say(s.height), s.count, size(s.width), size(s.height), round(s.face), round(s.face * s.count), round(s.cover), s.words || "rectangle", s.written === "written" ? "written on the sheet" : s.written === "drawn" ? "measured from the lines" : `${s.written}, the other measured`, s.areas.map(([a, k]) => `${a}: ${k}`).join(", ")]);
+  const rows: Cell[][] = list.sizes.map((s) => [s.id, name, say(s.width), say(s.height), s.count, size(s.width), size(s.height), round(s.face), round(s.face * s.count), round(s.cover), s.words || "rectangle", s.written === "written" ? "written on the sheet" : s.written === "drawn" ? "measured from the lines" : `${s.written}, the other measured`, s.areas.map(([a, k]) => `${a}: ${k}`).join(", "), s.unsure || null]);
+  // Every piece that is not certain, on its own line.
+  const unsure: Cell[][] = list.pieces.filter((p) => p.doubt && !list.areas.find((a) => a.letter === p.area)?.out).map((p) => [p.id || "not counted", p.page, p.area, say(p.width), say(p.height), p.doubt!]);
   const used = list.areas.filter((a) => a.pieces);
   const areas: Cell[][] = used.map((a) => [a.letter, a.page, a.out ? "no" : "yes", a.out ? 0 : a.pieces, a.out ? 0 : round(a.face), a.why ?? (a.out ? "left out by hand" : "")]);
   return writeXlsx([
-    { name: "Cut list", widths: [9, 26, 14, 14, 10, 10, 10, 11, 12, 16, 44, 26, 30], total: true, rows: [["Panel #", "Type and color", "Width", "Height", "Quantity", `Width ${unit}`, `Height ${unit}`, `${area} each`, `${area} total`, `Wall covered with joints, ${area}`, "Shape", "Size from", "Areas"], ...rows, ["Total", null, null, null, total(4, rows), null, null, null, total(8, rows), total(9, rows)]] },
+    { name: "Cut list", widths: [9, 26, 14, 14, 10, 10, 10, 11, 12, 16, 44, 26, 30, 10], total: true, rows: [["Panel #", "Type and color", "Width", "Height", "Quantity", `Width ${unit}`, `Height ${unit}`, `${area} each`, `${area} total`, `Wall covered with joints, ${area}`, "Shape", "Size from", "Areas", "Not sure"], ...rows, ["Total", null, null, null, total(4, rows), null, null, null, total(8, rows), total(9, rows)]] },
     { name: "Areas", widths: [8, 8, 12, 10, 12, 60], total: true, rows: [["Area", "Page", "Counted", "Panels", area, "Note"], ...areas, ["Total", null, null, total(3, areas), total(4, areas)]] },
+    ...(unsure.length ? [{ name: "Not sure", widths: [12, 8, 8, 14, 14, 90], rows: [["Panel #", "Page", "Area", "Width", "Height", "Why"], ...unsure] }] : []),
     { name: "To check", widths: [8, 110], rows: [["Page", "What to check"], [null, CUT_WARNING], ...list.scales.map((s): Cell[] => [s.page, `Read at a scale of 1:${+s.scale.toFixed(1)}.`]), [null, list.joint ? `Joint between panels: ${say(list.joint)}, measured. Wall covered counts half of the joint on every side of a panel.` : "No joint between panels was found."], ...list.checks.map((c): Cell[] => [c.page ?? null, c.text])] },
   ]);
 }
@@ -78,7 +83,7 @@ export function cutMarkedPdf(bytes: Uint8Array, list: CutList, name: string): { 
       const rgb = [1, 3, 5].map((i) => n(parseInt(c.slice(i, i + 2), 16) / 255)).join(" ");
       return `${rgb} rg ${p.ring.map((q, i) => `${n(q.x)} ${n(q.y)} ${i ? "l" : "m"}`).join(" ")} h f`;
     });
-    const marks: Mark[] = mine.map((p) => ({ t: "stroke", pts: p.ring.map(mm), closed: true, pen: p.out ? 0.1 : 0.15, color: p.out ? "#8a8a8a" : TEXT }));
+    const marks: Mark[] = mine.map((p) => ({ t: "stroke", pts: p.ring.map(mm), closed: true, pen: p.doubt && !p.out ? 0.6 : p.out ? 0.1 : 0.15, color: p.out ? "#8a8a8a" : p.doubt ? UNSURE : TEXT }));
     for (const p of mine) {
       if (p.out) continue;
       const { at, h, angle } = numberAt(p);
@@ -92,7 +97,7 @@ export function cutMarkedPdf(bytes: Uint8Array, list: CutList, name: string): { 
       marks.push(plate(at, w, 12), words(text, at, 9, 0, "#b00018"));
     }
     const here = mine.filter((p) => !p.out);
-    const title = `${name}: ${here.length} panel${here.length === 1 ? "" : "s"} on this page, ${areaText(here.reduce((s, p) => s + p.face, 0), list.units)}. Numbers as in the cut list. Not checked by a professional.`;
+    const title = `${name}: ${here.length} panel${here.length === 1 ? "" : "s"} on this page, ${areaText(here.reduce((s, p) => s + p.face, 0), list.units)}. Numbers as in the cut list.${here.some((p) => p.doubt) ? " Red outline: not sure, see the list." : ""} Not checked by a professional.`;
     const w = textWidth(title, 9, { bold: true }) + 10;
     const at = { x: 6 + w / 2, y: page.height - 12 };
     marks.push(plate(at, w, 14), words(title, at, 9));

@@ -37,6 +37,8 @@ export interface CutListOptions {
   keep?: string[];
   /** Single panels to leave out, by their key. */
   without?: string[];
+  /** Small bits to count although they were left out as too small, by their key. */
+  also?: string[];
   /** What panel numbers begin with. Default "P-". */
   prefix?: string;
 }
@@ -62,6 +64,8 @@ export interface CutPiece {
   id: string;
   /** Corners from its lower left one, mm. */
   shape: Vec2[];
+  /** Why it is not certain. One that is `out` as well was found but not counted. */
+  doubt?: string;
 }
 export interface CutArea {
   letter: string;
@@ -87,6 +91,8 @@ export interface CutSize {
   words: string;
   written: "written" | "drawn" | "width written" | "height written";
   areas: [string, number][];
+  /** How many of them are not certain. */
+  unsure: number;
 }
 export interface CutCheck {
   text: string;
@@ -245,6 +251,22 @@ function scaleOfOutlines(p: CutPage, said: Said[]): { value: number; agree: numb
   return top.n >= 5 && top.n >= 2 * rest.n ? { value, agree: top.n, of: top.n + rest.n } : null;
 }
 
+/** The scale as exactly as the page tells it: a tenth of a percent is an eighth of an inch on a long panel. `named` is the one written on it. */
+function closely(p: CutPage, texts: SheetText[], said: Said[], units: SheetUnits, about: number, named?: number): number {
+  const pairs = readDims(p.sheet, texts, about, units).dims.map((d) => ({ v: d.value / (d.b - d.a) / POINT_MM, span: d.b - d.a }));
+  for (const { box } of outlinesOn(p.sheet, { least: 4, most: 1500 })) for (const s of said) for (const up of [false, true]) {
+    const span = up ? high(box) : wide(box);
+    if (Math.abs(s.v / span / POINT_MM / about - 1) < 0.01 && (over(s, upright(box), up) ?? 99) < 40) pairs.push({ v: s.v / span / POINT_MM, span });
+  }
+  // Long ones tell it best, as lines are rounded by the same bit whatever their length.
+  const good = pairs.filter((q) => Math.abs(q.v / about - 1) < 0.01 && q.span > 20).sort((a, b) => a.v - b.v);
+  const half = good.reduce((t, q) => t + q.span, 0) / 2;
+  let sum = 0;
+  const middle = good.find((q) => (sum += q.span) >= half)?.v;
+  if (middle === undefined || good.length < 12) return named ?? about;
+  return named !== undefined && Math.abs(middle / named - 1) < 0.0015 ? named : middle;
+}
+
 interface Framed {
   frame: Frame;
   /** From the lower left of the frame, in points, straightened. */
@@ -283,7 +305,98 @@ function framed(ring: Vec2[]): Framed {
   return { frame: { c: { x: c.x * cos - c.y * sin, y: c.x * sin + c.y * cos }, angle, w: wide(t), h: high(t) }, ring: turned.map((p) => ({ x: p.x - t.minX, y: p.y - t.minY })) };
 }
 
+/** A piece while its size is being worked out. */
+interface Found extends CutPiece {
+  drawn: [number, number];
+  dims: [number | null, number | null];
+  own: Framed;
+  r: Read;
+  /** The box of all panels side by side with the same height, and of those above each other with the same width. */
+  row?: [Box | null, Box | null];
+}
+
+const cutAcross = (p: Found, whole: Box) => (wide(whole) - wide(p.box) > high(whole) - high(p.box) ? 0 : 1);
+/** Whether a written size fits the whole outline of a panel that is partly covered, and none fits what shows of it. */
+function settled(p: Found, ring: Vec2[]): boolean {
+  const box = boxOf(ring);
+  const i = cutAcross(p, box);
+  return p.dims[i] === null && written(p.r, box, upright(box), i === 1) !== null;
+}
+
+/** Something is drawn over a side of it. Where a written size settles its whole outline that counts, else what shows. */
+function covered(p: Found, ring: Vec2[], sure: Box[]) {
+  const box = boxOf(ring);
+  const i = cutAcross(p, box);
+  const [lo, hi] = i ? (["minY", "maxY"] as const) : (["minX", "maxX"] as const);
+  if (p.dims[i] === null && sure.some((b) => Math.abs(b[lo] - box[lo]) < 0.12 && Math.abs(b[hi] - box[hi]) < 0.12)) {
+    const own = framed(ring);
+    Object.assign(p, { ring, box, own, dims: [written(p.r, box, own.frame, false), written(p.r, box, own.frame, true)], drawn: [own.frame.w * p.r.K, own.frame.h * p.r.K], doubt: "Something is drawn over a part of it. A size on the sheet fits its whole outline, and that is counted." });
+  } else p.doubt = `Something is drawn over a part of it. Its outline goes on beneath, to ${[wide(box), high(box)].map((v) => { const step = p.r.units === "in" ? 25.4 / 8 : 1; return lengthText(Math.round((v * p.r.K) / step) * step, p.r.units); }).join(" x ")}. What shows is counted.`;
+}
+
+/** The dimensions that some lines on the page fit, by where their texts stand. */
+function fitting(dims: SheetDim[]): (s: Said) => boolean {
+  return (s) => dims.some((d) => Math.abs(d.value - s.v) < 0.1 && Math.abs((d.up ? s.at.y : s.at.x) - (d.a + d.b) / 2) < 0.5 * (d.b - d.a) + 2 * s.h && Math.abs((d.up ? s.at.x : s.at.y) - d.at) < 2.5 * s.h);
+}
+
+/** A size written over the middle of a panel, or of its row, that is close to what is drawn and not it. */
+function misfit(p: Found, i: 0 | 1): number | null {
+  const drawn = p.drawn[i];
+  const near = (f: Frame, far: number) => p.r.said.filter((q) => { const off = Math.abs(q.v - drawn); return off < 0.1 * drawn && off > 0.2 * p.r.K && (over(q, f, i === 1) ?? 99) < far && !p.r.fits(q); }).map((q) => q.v);
+  const all = [...near(p.own.frame, 20), ...(p.row?.[i] ? near(upright(p.row[i]!), 40) : [])];
+  return all.sort((a, b) => Math.abs(a - drawn) - Math.abs(b - drawn))[0] ?? null;
+}
+
+/** Panels in a row share their height, and those above each other their width: a dimension at the end of a row is for all of it. */
+function alongRows(ps: Found[]) {
+  for (const i of [0, 1] as const) {
+    const [lo, hi, a, b] = i ? (["minY", "maxY", "minX", "maxX"] as const) : (["minX", "maxX", "minY", "maxY"] as const);
+    const plain = ps.filter((p) => !p.own.frame.angle).sort((p, q) => p.box[a] - q.box[a]);
+    const seen = new Set<Found>();
+    for (const first of plain) {
+      if (seen.has(first)) continue;
+      seen.add(first);
+      const row = [first];
+      let end = first.box[b];
+      for (const q of plain) {
+        if (seen.has(q) || q.box[a] < end - 0.5) continue;
+        if (q.box[a] > end + 3 * first.r.joint + 1) break;
+        if (Math.abs(q.box[lo] - first.box[lo]) > 0.12 || Math.abs(q.box[hi] - first.box[hi]) > 0.12) continue;
+        row.push(q);
+        seen.add(q);
+        end = q.box[b];
+      }
+      if (row.length < 2 || row.every((p) => p.dims[i] !== null)) continue;
+      const box = boxOf(row.flatMap((p) => p.ring));
+      for (const p of row) (p.row ??= [null, null])[i] = box;
+      const told = row.map((p) => p.dims[i]).filter((v) => v !== null);
+      const v = told.length ? told.sort((x, y) => told.filter((q) => q === y).length - told.filter((q) => q === x).length)[0] : written(first.r, box, upright(box), i === 1);
+      for (const p of row) p.dims[i] ??= v;
+    }
+  }
+}
+
+/** Bits of the color too small for a panel: the edge of a gray letter, a hinge. One that is in line with a panel beside it is a cut piece. */
+function specks(ps: Found[], all: Found[]) {
+  for (const p of ps) {
+    const [short, long] = [Math.min(...p.drawn), Math.max(...p.drawn)];
+    if (!(long < 150 || short < 64)) continue;
+    const reach = 2 * p.r.joint + 0.8;
+    const beside = all.some((q) => {
+      if (q === p || q.drawn[0] * q.drawn[1] < 2 * p.drawn[0] * p.drawn[1] || Math.max(...q.drawn) < 150) return false;
+      const level = Math.abs(q.box.minY - p.box.minY) < 0.6 && Math.abs(q.box.maxY - p.box.maxY) < 0.6;
+      const plumb = Math.abs(q.box.minX - p.box.minX) < 0.6 && Math.abs(q.box.maxX - p.box.maxX) < 0.6;
+      const [x, y] = [Math.max(q.box.minX - p.box.maxX, p.box.minX - q.box.maxX), Math.max(q.box.minY - p.box.maxY, p.box.minY - q.box.maxY)];
+      return (level && Math.abs(x) < reach) || (plumb && Math.abs(y) < reach);
+    });
+    if (beside) continue;
+    p.out = true;
+    p.doubt = "Very small, and not in line with a panel beside it. Not counted.";
+  }
+}
+
 interface Read {
+  units: SheetUnits;
   page: CutPage;
   texts: SheetText[];
   dims: SheetDim[];
@@ -294,6 +407,8 @@ interface Read {
   faces: Face[];
   loose: { box: Box; area: number }[];
   joint: number;
+  /** Whether a written length is that of lines on the page. */
+  fits(s: Said): boolean;
 }
 
 /** What was read last from a page. Leaving an area or a panel out needs no new reading. */
@@ -324,7 +439,7 @@ function readAnew(p: CutPage, color: SheetColor, given: number | undefined, unit
   const isSample = (b: Box) => samples.some((s) => dist(mid(s), mid(b)) < 3 && Math.abs(wide(s) - wide(b)) < 4);
   const ratio = (v: number) => `1:${+v.toFixed(1)}`;
   if (scale === undefined) {
-    scale = told ? (named.find((v) => near(v, told.value)) ?? told.value) : named.length === 1 ? named[0] : undefined;
+    scale = told ? closely(p, texts, said, units, told.value, named.find((v) => near(v, told.value))) : named.length === 1 ? named[0] : undefined;
     if (scale === undefined && !facesAt(64 * POINT_MM).faces.some((f) => !isSample(f.box))) return null;
     if (scale === undefined) throw new CutListProblem(`Page ${p.page}: ${named.length ? "the page names several scales, and" : "no scale is written on the page, and"} too few dimensions could be read to tell which one is right. Give the scale.`);
     if (!told) checks.push({ page: p.page, text: `Page ${p.page}: too few dimensions could be read to check the scale. ${ratio(scale)} is what the page says. Measure one known size before you use the list.` });
@@ -335,7 +450,8 @@ function readAnew(p: CutPage, color: SheetColor, given: number | undefined, unit
   const [faces, loose] = [found.faces.filter((f) => !isSample(f.box)), found.loose.filter((l) => !isSample(l.box))];
   if (!faces.length && !loose.length) return null;
   if (p.sheet.more) checks.push({ page: p.page, text: `Page ${p.page} has more lines than could be read. Panels can be missing.` });
-  return { page: p, texts, dims: readDims(p.sheet, texts, scale, units).dims, said, K, scale, faces, loose, joint: found.joint };
+  const dims = readDims(p.sheet, texts, scale, units).dims;
+  return { units, page: p, texts, dims, fits: fitting(dims), said, K, scale, faces, loose, joint: found.joint };
 }
 
 /** Panels near to each other are one area. */
@@ -356,17 +472,20 @@ function together(boxes: Box[], reach: number): number[] {
   return boxes.map((_, i) => root(i));
 }
 
-/** Sizes a hair apart are one size. For each value the group it is in. */
+/** Sizes a hair apart are one size. The one most of them have comes first and takes all within `tol` of it, then the next. For each value the group it is in. */
 function groups(values: number[], tol: number): number[] {
-  const order = values.map((_, i) => i).sort((a, b) => values[a] - values[b]);
+  let order = values.map((_, i) => i).sort((a, b) => values[a] - values[b]);
   const out = new Array<number>(values.length);
-  let [g, start] = [-1, -Infinity];
-  for (const i of order) {
-    if (values[i] - start > tol) {
-      g++;
-      start = values[i];
+  for (let g = 0; order.length; g++) {
+    let [from, most] = [0, 0];
+    for (let i = 0, j = 0; i < order.length; i++) {
+      while (j < order.length && values[order[j]] - values[order[i]] <= tol) j++;
+      if (j - i > most) [from, most] = [i, j - i];
     }
-    out[i] = g;
+    const middle = values[order[from + (most >> 1)]];
+    const mine = (i: number) => Math.abs(values[i] - middle) <= tol;
+    for (const i of order) if (mine(i)) out[i] = g;
+    order = order.filter((i) => !mine(i));
   }
   return out;
 }
@@ -395,18 +514,22 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     }
   });
   if (!reads.length && untold.length) throw untold[0];
-  const [skip, keep, without] = [new Set(o.skip?.map((s) => s.toUpperCase())), new Set(o.keep?.map((s) => s.toUpperCase())), new Set(o.without)];
+  const [also, skip, keep, without] = [new Set(o.also), new Set(o.skip?.map((s) => s.toUpperCase())), new Set(o.keep?.map((s) => s.toUpperCase())), new Set(o.without)];
   const say = (mm: number) => lengthText(mm, units);
 
   // ---- Areas ----
   const areas: CutArea[] = [];
-  const pieces: (CutPiece & { drawn: [number, number]; dims: [number | null, number | null]; own: Framed; r: Read })[] = [];
+  const pieces: Found[] = [];
+  let tiny = 0;
   for (const r of reads) {
     const of = together(r.faces.map((f) => f.box), 900 / r.K);
     const sets = new Map<number, Face[]>();
     r.faces.forEach((f, i) => (sets.get(of[i]) ?? sets.set(of[i], []).get(of[i])!).push(f));
     // Specks of the color far from any panel: the edge of a gray letter, a mark.
-    for (const [i, fs] of sets) if (fs.reduce((s, f) => s + Math.abs(ringArea(f.ring)), 0) * r.K * r.K < 46_000) sets.delete(i);
+    for (const [i, fs] of sets) if (fs.reduce((s, f) => s + Math.abs(ringArea(f.ring)), 0) * r.K * r.K < 46_000) {
+      tiny += fs.length;
+      sets.delete(i);
+    }
     const sorted = [...sets.values()].map((fs) => ({ fs, box: boxOf(fs.flatMap((f) => f.ring)) })).sort((a, b) => Math.round((b.box.maxY - a.box.maxY) / 60) || a.box.minX - b.box.minX);
     for (const { fs, box } of sorted) {
       const letter = letterOf(areas.length);
@@ -420,22 +543,35 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
       areas.push({ letter, page: r.page.page, box, pieces: 0, face: 0, out, ...(why ? { why } : {}) });
       if (why && out) checks.push({ page: r.page.page, box, text: `Area ${letter} was left out: ${why}.` });
       fs.sort((a, b) => Math.round((b.box.maxY - a.box.maxY) / 3) || a.box.minX - b.box.minX);
+      const wholes: [Found, Vec2[]][] = [];
       for (const f of fs) {
         const key = `${r.page.page}:${Math.round(mid(f.box).x)},${Math.round(mid(f.box).y)}`;
         const own = framed(f.ring);
         const drawn: [number, number] = [own.frame.w * r.K, own.frame.h * r.K];
         pieces.push({ key, page: r.page.page, area: letter, ring: f.ring, box: f.box, width: drawn[0], height: drawn[1], face: 0, written: [false, false], hidden: f.seen === null, out: out || without.has(key), id: "", shape: [], drawn, dims: [written(r, f.box, own.frame, false), written(r, f.box, own.frame, true)], own, r });
+        const it = pieces[pieces.length - 1];
+        if (f.whole) wholes.push([it, f.whole]);
+        else if (f.seen === null) it.doubt = "It lies completely under a label. The lines around it show.";
+        else if (!f.own && f.ring.length > 8) it.doubt = "Its outline is not closed on the sheet and could not be followed. Measure it by hand.";
       }
+      const mine = pieces.filter((p) => p.area === letter);
+      // One that a written size settles does so for the others of its row.
+      const sure = wholes.filter(([p, ring]) => settled(p, ring)).map(([, ring]) => boxOf(ring));
+      for (const [p, ring] of wholes) covered(p, ring, sure);
+      alongRows(mine);
+      specks(mine.filter((p) => !p.out && !also.has(p.key)), mine);
+      if (mine.length < 3 && !r.dims.some((d) => inBox(d, box, 60)) && !r.said.some((s) => s.at.x > box.minX - 60 && s.at.x < box.maxX + 60 && s.at.y > box.minY - 60 && s.at.y < box.maxY + 60)) for (const p of mine) p.doubt ??= "It stands alone, without any size near it. It may be a logo or a symbol.";
     }
   }
   if (!pieces.length) throw new CutListProblem("No panels of this color were found: nothing closed in by lines or by the end of the color. Point at a panel to choose its color, or check that the page is not a scan.");
 
   // ---- True sizes ----
+  const between: { of: Found[]; text: string }[] = [];
   const step = units === "in" ? 25.4 / 8 : 1;
   for (const i of [0, 1] as const) {
     // Lines are a little rounded on paper, by about a tenth of a point at each end.
     const tol = Math.max(...reads.map((r) => 0.2 * r.K));
-    const of = groups(pieces.map((p) => p.drawn[i]), tol);
+    const of = groups(pieces.map((p) => p.drawn[i]), 0.75 * tol);
     const sets = new Map<number, typeof pieces>();
     pieces.forEach((p, j) => (sets.get(of[j]) ?? sets.set(of[j], []).get(of[j])!).push(p));
     for (const set of sets.values()) {
@@ -448,12 +584,26 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
       const all = count > 0 && (set.length < 5 || count >= 0.2 * set.length || (count >= 3 && count >= 0.75 * cast));
       for (const p of set) {
         const own = p.dims[i];
-        const v = all ? (own !== null && votes.get(Math.round(own * 100) / 100)! > 1 ? own : best) : null;
+        // What is written for others counts here too when it is what is drawn, or when they are on the same wall.
+        const near = set.filter((q) => q.dims[i] !== null && q.area === p.area).map((q) => q.dims[i]!);
+        const beside = near.length && near.every((q) => Math.abs(q - near[0]) < 0.3) ? near[0] : null;
+        const v = own !== null && (votes.get(Math.round(own * 100) / 100)! > 1 || set.length < 5 || Math.abs(own - drawn) < tol) ? own : all && Math.abs(best - drawn) < tol ? best : near.length >= 0.2 * set.filter((q) => q.area === p.area).length ? beside : null;
         p[i ? "height" : "width"] = v ?? Math.round(drawn / step) * step;
         p.written[i] = v !== null;
       }
+      // Just between two eighths another sheet may give the other one.
+      const free = set.filter((p) => !p.out && !p.written[i]);
+      const low = Math.floor(drawn / step) * step;
+      if (units === "in" && free.length > 4 && Math.abs((drawn - low) / step - 0.5) < 0.15) between.push({ of: free, text: `${free.length} between ${lengthText(low, units)} and ${lengthText(low + step, units)} ${i ? "high" : "wide"}` });
     }
   }
+  for (const p of pieces) for (const i of [0, 1] as const) {
+    if (p.doubt || p.written[i]) continue;
+    // Right at the panel stands a size that doesn't fit its lines: it runs from joint to joint, or the drawing is off.
+    const at = misfit(p, i);
+    if (at !== null) p.doubt = `The sheet says ${lengthText(at, units)} ${i ? "high" : "wide"}, its lines ${lengthText(Math.round(p.drawn[i] / step) * step, units)}. The lines are in the list.`;
+  }
+  for (const p of pieces) if (!p.out && Math.min(...p.drawn) < 50) p.doubt ??= `Narrower than ${units === "in" ? '2"' : "50 mm"}. It may be a trim, a joint or a shadow.`;
   for (const p of pieces) {
     const [sx, sy] = [p.width / p.own.frame.w, p.height / p.own.frame.h];
     p.shape = p.own.ring.map((q) => ({ x: q.x * sx, y: q.y * sy }));
@@ -471,6 +621,13 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     if (k) k.push(p);
     else kinds.push([p]);
   }
+  // Where most pieces are full boards of one size, a longer one of the same height lacks a joint, or needs a bigger board.
+  const board = [...kinds].sort((a, b) => b.length - a.length)[0];
+  if (board && board.length > 9 && board.length > 0.2 * pieces.filter((p) => !p.out).length && isRect(board[0])) {
+    const [w, h] = [board[0].width, board[0].height];
+    const wall = new Set(board.map((p) => p.area));
+    for (const p of pieces) if (!p.out && wall.has(p.area) && ((w >= h && Math.abs(p.height - h) < 5 && p.width > w + 25) || (h >= w && Math.abs(p.width - w) < 5 && p.height > h + 25))) p.doubt ??= `Longer than a full panel, which is ${say(Math.max(w, h))}. A joint may be missing on the sheet.`;
+  }
   // The most common whole size is number 1; then the rest from large to small, those with something cut out last.
   const common = kinds.filter((k) => isRect(k[0])).sort((a, b) => b.length - a.length || b[0].face - a[0].face)[0];
   kinds.sort((a, b) => Number(b === common) - Number(a === common) || Number(isRect(b[0])) - Number(isRect(a[0])) || b[0].height - a[0].height || b[0].width - a[0].width);
@@ -483,7 +640,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     const in_ = new Map<string, number>();
     for (const p of k) in_.set(p.area, (in_.get(p.area) ?? 0) + 1);
     const q = k[0];
-    return { id, width: q.width, height: q.height, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, with plumb ends, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_] };
+    return { id, width: q.width, height: q.height, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, with plumb ends, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
   });
   for (const a of areas) {
     const mine = pieces.filter((p) => p.area === a.letter && (a.out || !p.out));
@@ -495,12 +652,22 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const used = pieces.filter((p) => !p.out);
   const ids = (ps: CutPiece[]) => [...new Set(ps.map((p) => p.id))];
   const list = (ps: CutPiece[]) => { const all = ids(ps); return all.length > 8 ? `${all.slice(0, 8).join(", ")} and ${all.length - 8} more` : all.join(", "); };
-  const hidden = used.filter((p) => p.hidden);
-  if (hidden.length) checks.push({ page: hidden[0].page, box: hidden[0].box, ids: ids(hidden), text: `${n(hidden.length, "panel")} (${list(hidden)}) ${hidden.length === 1 ? "lies" : "lie"} completely under a label. ${hidden.length === 1 ? "It was" : "They were"} counted because the lines around ${hidden.length === 1 ? "it" : "them"} show.` });
+  // One line for each reason, with sizes in it left to the pieces themselves.
+  const reasons = new Map<string, typeof pieces>();
+  for (const p of pieces) if (p.doubt && !areas.find((a) => a.letter === p.area)!.out && !without.has(p.key)) {
+    const why = p.doubt.replace(/ Its outline goes on .*?\. /, " ").replace(/^(The sheet says).*$/, "$1 another size than its lines do. The lines are in the list.");
+    (reasons.get(why) ?? reasons.set(why, []).get(why)!).push(p);
+  }
+  // Those far from any panel are not even drawn on the marked page.
+  const bits = [...reasons.values()].find((ps) => ps[0].out)?.length ?? 0;
+  if (tiny) checks.push({ text: `${n(tiny, bits ? "more small bit" : "small bit")} of this color, far from any panel, ${tiny === 1 ? "was" : "were"} not counted.` });
+  for (const [why, ps] of reasons) checks.push({ page: ps[0].page, box: ps[0].box, ids: ids(ps), text: ps[0].out ? `${n(ps.length, "small bit")} of this color ${ps.length === 1 ? "was" : "were"} not counted: too small for a panel, and not in line with one.` : `Not sure about ${n(ps.length, "panel")} (${list(ps)}). ${why}` });
   const thin = used.filter((p) => Math.min(p.width, p.height) < 100);
   if (thin.length) checks.push({ page: thin[0].page, box: thin[0].box, ids: ids(thin), text: `${n(thin.length, "piece")} (${list(thin)}) ${thin.length === 1 ? "is" : "are"} narrower than ${units === "in" ? '4"' : "100 mm"}. Ask whether joints should move.` });
   const free = used.filter((p) => !p.written.every(Boolean));
   if (free.length) checks.push({ page: free[0].page, box: free[0].box, text: `${free.length === used.length ? "No panel has" : `${free.length} of ${used.length} panels don't have`} both sizes written on the sheet. ${free.length === used.length ? "All sizes" : "Theirs"} were measured from its lines, to the nearest ${units === "in" ? '1/8"' : "millimeter"}.` });
+  between.sort((a, b) => b.of.length - a.of.length);
+  if (between.length) checks.push({ page: between[0].of[0].page, box: between[0].of[0].box, text: `Some panels measure just between two eighths, and no size is written for them. The nearer one is in the list; ask for the true size before you order: ${between.slice(0, 4).map((b) => b.text).join("; ")}${between.length > 4 ? `; and ${between.length - 4} more sizes` : ""}.` });
   const differ = used.filter((p) => [0, 1].some((i) => p.written[i] && Math.abs((i ? p.height : p.width) - p.drawn[i]) > 0.6 * p.r.K));
   if (differ.length) {
     const of = [...new Map(differ.map((p) => [p.id, p])).values()];
@@ -517,7 +684,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const total = (f: (s: CutSize) => number) => sizes.reduce((s, q) => s + f(q), 0);
   // Measured, so no closer than a sixteenth.
   const told = units === "in" ? Math.round(joint / 1.5875) * 1.5875 : Math.round(joint * 2) / 2;
-  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own: _o, r: _r, ...p }) => p), areas, joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover) };
+  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own: _o, r: _r, row: _w, ...p }) => p), areas, joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover) };
 }
 
 const nearest = (all: number[], v: number) => all.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a), all[0] ?? v);

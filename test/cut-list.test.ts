@@ -146,3 +146,72 @@ test("a scan and a color that is nowhere say what is wrong", async () => {
   expect(() => makeCutList(pages, { name: null, rgb: [250, 20, 250], spread: 5 })).toThrow("No panels of this color");
   expect(GRAY).not.toBe(OAK);
 });
+
+/** A wall of five gray panels in a row, and what the test puts with them. */
+const row = (s = new Sheet()) => {
+  for (let i = 0; i < 5; i++) s.board(i * 60.5, 0, 60, 24, OAK);
+  return s.dim(0, 60, -14, '60"').dim(60.5, 120.5, -14, '60"').dim(121, 181, -14, '60"').text([200, -60], `SCALE: 1/4" = 1'-0"`);
+};
+const oakAt = async (s: Sheet, o: CutListOptions = { scale: 48 }) => {
+  const pages = await pagesOf(pdfOf(s));
+  return makeCutList(pages, colorAt(pages[0], { x: 150, y: 150 })!, o);
+};
+
+test("a height at the end of a row is for the whole row, also where it is not what is drawn", async () => {
+  // The only height stands left of the first panel and is written a little smaller.
+  const l = await oakAt(row().dim(0, 24, -14, '23 5/8"', true));
+  expect(sizes(l)).toEqual([["P-1", 60, 23.63, 5]]);
+});
+
+test("a dashed line across a panel is no joint, a joint in every other row is one", async () => {
+  const s = new Sheet().text([200, -60], `SCALE: 1/4" = 1'-0"`);
+  for (let r = 0; r < 6; r++) for (let i = 0; i < 4; i++) s.board(i * 48.25 + (r % 2 ? 24 : 0), r * 6.25, 48, 6, OAK);
+  for (let r = 0; r < 6; r += 2) s.board(4 * 48.25, r * 6.25, 23.75, 6, OAK);
+  for (let r = 1; r < 6; r += 2) s.board(0, r * 6.25, 23.75, 6, OAK);
+  s.board(0, 60, 96, 40, OAK);
+  for (let y = 60; y < 98; y += 4) s.line([40, y], [40, y + 2.6], 0.5);
+  const l = await oakAt(s);
+  expect(sizes(l)).toEqual([["P-1", 48, 6, 24], ["P-2", 96, 40, 1], ["P-3", 23.75, 6, 6]]);
+});
+
+test("a panel with something drawn over its edge is counted whole when a size says so, and is marked as not sure", async () => {
+  const cover = (s: Sheet) => s.fill([[121, 18], [181.5, 18], [181.5, 30], [121, 30]], "1 1 1", true);
+  const sure = await oakAt(cover(row().dim(0, 24, -14, '24"', true)).dim(0, 24, 188 + 121, '24"', true));
+  const all = sure.pieces.filter((p) => !p.out);
+  expect(all).toHaveLength(5);
+  expect(all.filter((p) => p.doubt)).toHaveLength(1);
+  expect(all.find((p) => p.doubt)!.doubt).toStartWith("Something is drawn over a part of it.");
+  expect(sure.sizes.reduce((n, s) => n + s.unsure, 0)).toBe(1);
+  const xml = Object.values(unzipSync(cutWorkbook(sure, "Oak"))).map((b) => strFromU8(b)).join("\n");
+  expect(xml).toContain('<sheet name="Not sure"');
+});
+
+test("small bits of the color are left out and named, and can be counted; a cut end of a row stays", async () => {
+  const s = row().board(302.5, 0, 4, 24, OAK).board(20, 40, 3, 3, OAK).board(90, 40, 3, 3, OAK).board(700, 400, 3, 3, OAK);
+  const l = await oakAt(s);
+  expect(l.count).toBe(6);
+  expect(l.checks.find((c) => c.text.includes("small bit"))!.text).toStartWith("1 more small bit");
+  expect(l.checks.some((c) => c.text.startsWith("2 small bits"))).toBe(true);
+  const bit = l.pieces.find((p) => p.out)!;
+  expect((await oakAt(s, { scale: 48, also: [bit.key] })).count).toBe(7);
+});
+
+test("of two outlines a hair apart the one drawn like the other panels counts", async () => {
+  const s = row().dim(0, 24, -14, '24"', true);
+  // A thin gray frame behind the second panel.
+  s.ops.push("0.6 G 0.15 w 233.7 143.2 92.5 37.6 re s");
+  expect(sizes(await oakAt(s))).toEqual([["P-1", 60, 24, 5]]);
+});
+
+test("a size at a panel that its lines don't fit is told", async () => {
+  const l = await oakAt(row().board(0, 60, 80, 30, OAK).dim(0, 80, 98, '77"'));
+  const odd = l.pieces.find((p) => p.doubt)!;
+  expect(odd.doubt).toBe('The sheet says 77" wide, its lines 80". The lines are in the list.');
+});
+
+test("a board longer than the full ones is told", async () => {
+  const s = new Sheet().text([200, -60], `SCALE: 1/4" = 1'-0"`);
+  for (let r = 0; r < 5; r++) for (let i = 0; i < 4; i++) s.board(i * 48.25, r * 6.25, 48, 6, OAK);
+  const l = await oakAt(s.board(0, 5 * 6.25, 72, 6, OAK));
+  expect(l.pieces.filter((p) => p.doubt).map((p) => p.doubt)).toEqual(['Longer than a full panel, which is 48". A joint may be missing on the sheet.']);
+});
