@@ -34,7 +34,7 @@ const ONE_LINE = 100;
 /** Panels narrower than this are often held in another way. */
 const NARROW = 300;
 /** A row may get this much longer steps than the source has before it gets one more hole. It is told. */
-const STRETCH = 1.05;
+const STRETCH = 1.06;
 /** An inner line that stands off its even place by more than this follows something else, such as a rail. */
 const OFF_EVEN = 25;
 /** A corner of a notched panel with no hole this near to where one belongs gets one. */
@@ -91,7 +91,7 @@ export interface HolePlan {
 export interface PatternOptions {
   /** Instead of the distances of the source. */
   edges?: Partial<Record<Edge, number>>;
-  /** Most between two holes. Missing: the most that the sources have, across or up. */
+  /** Most between two holes, both ways. Missing: the most that the sources have, across and up each by itself. */
   spacing?: number;
 }
 
@@ -129,8 +129,30 @@ type Role = "first" | "middle" | "last";
 /** What a place in a row can stand for. In a row of two it is an end as well as the one nearest the middle. */
 const rolesOf = (i: number, n: number): Role[] => [...(i === 0 ? (["first"] as const) : []), ...(i === n - 1 ? (["last"] as const) : []), ...(Math.abs(i - (n - 1) / 2) <= 0.5 ? (["middle"] as const) : [])];
 
-/** The most between two neighbouring lines of holes on these panels. */
-export const farthestApart = (sources: PatternSource[]) => Math.max(0, ...sources.map(read).flatMap((r) => [...steps(r.xs), ...steps(r.ys)]));
+export interface Apart {
+  most: number;
+  /** The sources don't show it this way, so it is from their holes the other way, or from a guide when null. */
+  from?: "other" | null;
+}
+/**
+ * The most between two neighbouring lines of holes on these panels, across and up. Each way counts by itself: holes 18"
+ * apart across and 55" up are no reason to leave 46" across. Two lines alone, near two edges, only show that such a panel
+ * needs no third one, so lines between others are asked first, if need be those of the other way.
+ */
+export function farthestApart(sources: PatternSource[]): { across: Apart; up: Apart } {
+  const all = sources.map(read);
+  const seen = (up: boolean) => {
+    const rows = all.map((r) => (up ? r.ys : r.xs));
+    return { any: Math.max(0, ...rows.flatMap(steps)), inner: Math.max(0, ...rows.filter((v) => v.length > 2).flatMap(steps)) };
+  };
+  const way = (own: ReturnType<typeof seen>, other: ReturnType<typeof seen>): Apart => {
+    if (own.inner || (own.any && own.any >= other.inner)) return { most: own.any };
+    const most = other.inner || other.any;
+    return most ? { most, from: "other" } : { most: MOST_APART[0].two, from: null };
+  };
+  const [x, y] = [seen(false), seen(true)];
+  return { across: way(x, y), up: way(y, x) };
+}
 
 /** The holes for a panel, from one or more panels that have theirs. `sources` in the order they were given; the most alike is used for each thing. */
 export function planHoles(sources: PatternSource[], t: PatternPanel, units: UnitSystem, o: PatternOptions = {}): HolePlan {
@@ -173,7 +195,7 @@ export function planHoles(sources: PatternSource[], t: PatternPanel, units: Unit
   }
 
   // ---- Lines across and up.
-  const most = o.spacing ?? farthestApart(sources);
+  const apart = farthestApart(sources);
   const step = grid(units);
   const axis = (size: number, a: number, b: number, up: boolean): number[] => {
     const inner = size - a - b;
@@ -184,8 +206,10 @@ export function planHoles(sources: PatternSource[], t: PatternPanel, units: Unit
     const same = ranked.find((r) => Math.abs(long(r) - size) < 0.5 && Math.abs(rows(r)[0] - a) < 0.5 && Math.abs(long(r) - rows(r).at(-1)! - b) < 0.5 && (!o.spacing || steps(rows(r)).every((s) => s <= o.spacing! + 0.5)));
     if (same) return rows(same);
     if (inner < ONE_LINE || oneLine(all, size, up)) return [size / 2];
+    const { most, from } = o.spacing ? { most: o.spacing } : up ? apart.up : apart.across;
     const spans = Math.max(1, Math.ceil(inner / (most * (o.spacing ? 1 : STRETCH)) - 1e-6));
     if (inner / spans > most + 1) doubt(`Its ${word} stand ${say(inner / spans)} apart, a little more than the ${say(most)} of the source. One more ${up ? "row" : "column"} would make that ${say(inner / (spans + 1))}.`);
+    if (from !== undefined && spans > 1) doubt(`The source doesn't show how far apart ${word} may stand, so ${from ? `the ${say(most)} between its ${up ? "columns" : "rows"} was used` : `${say(most)} was used, Trespa's most for the thinnest boards`}. Check that.`);
     const even = Array.from({ length: spans + 1 }, (_, i) => a + (i * inner) / spans);
     // Inner lines that the source has a little off their even place keep that.
     const like = ranked.find((r) => rows(r).length === spans + 1);

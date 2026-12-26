@@ -43,7 +43,9 @@ import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS, oneStep } from "./commands";
 import { CUT_HANDLERS } from "./cutTools";
 import { FILE_HANDLERS, keepUnsaved } from "./fileTools";
-import { lengthsInMm } from "./lengths";
+import { lengthsAsDrawn, lengthsInMm } from "./lengths";
+import { READ_TAG } from "../state/panelsFromPdf";
+import { listPanels } from "./panelLists";
 import { drawnOnPanels, refusePartial, roomsAsText } from "./guards";
 import { partsAmong, refusePart } from "./scenes";
 import { madeSets, setsAmong } from "./madeSets";
@@ -72,6 +74,8 @@ function setsHint(doc: CadDocument): string {
   return sets.length ? ` This drawing holds ${sets.slice(0, 12).map((s) => `the ${s.what} "${s.name}" (change it with ${s.changeWith})`).join(", ")}: windows, doors, panels and layers in these are changed with that tool.` : "";
 }
 
+/** Characters of list_entities at the most: about 6,000 tokens. */
+const LONGEST = 12_000;
 
 const handlers: Record<string, Handler> = {
   ...CAD_HANDLERS,
@@ -102,8 +106,12 @@ const handlers: Record<string, Handler> = {
   },
 
   list_entities(a) {
-    onlyKeys(a, ["kind", "layer", "bbox", "limit"], "list_entities");
+    onlyKeys(a, ["kind", "layer", "bbox", "limit", "panels"], "list_entities");
     const { doc, index } = store();
+    if (a.panels !== undefined) {
+      if (Object.keys(a).length > 1) fail("'panels' goes alone: leave out kind, layer, bbox and limit.");
+      return listPanels(a.panels);
+    }
     const limit = Math.min(200, Math.max(1, Math.floor(numArg(a, "limit", { def: 50 }))));
     let ents = doc.entities.filter((e) => !e.bufferOf);
     // Rooms are labels, and doors and windows are part of a wall: the list then has the objects that hold them.
@@ -130,8 +138,20 @@ const handlers: Record<string, Handler> = {
       });
     }
     const shown = ents.slice(0, limit);
+    // A few of these answers in a row would fill all the room that a local model has.
+    const entities: Record<string, unknown>[] = [];
+    let long = 0;
+    for (const e of shown) {
+      const s = summarize(e, doc);
+      long += JSON.stringify(s).length;
+      if (entities.length && long > LONGEST) break;
+      entities.push(s);
+    }
+    const more = ents.length - entities.length;
+    const read = more > 0 && doc.entities.some((e) => e.tags?.includes(READ_TAG));
+    const hint = more > 0 ? { more, hint: `${read ? 'For panels ask by number instead: list_entities {"panels": ["M-12", "M-14"]}. ' : ""}To see others give kind, layer or a bbox.` } : {};
     const sets = setsAmong(doc, shown).slice(0, 20).map(({ name, changeWith }) => ({ name, changeWith }));
-    return { total: ents.length, units: "mm", ...(sets.length ? { sets, setsNote: "Shapes with one of these names belong together: change them with its changeWith tool, not one by one." } : {}), entities: shown.map((e) => summarize(e, doc)) };
+    return { total: ents.length, units: "mm", ...(sets.length ? { sets, setsNote: "Shapes with one of these names belong together: change them with its changeWith tool, not one by one." } : {}), ...hint, entities };
   },
 
   add_shapes(a) {
@@ -301,5 +321,5 @@ export async function runAgentTool(name: string, args: unknown, host: AgentHost)
   if (host.readOnly && !READ_ONLY_TOOLS.has(name)) fail("Nothing may be drawn or changed now. Only write the instructions, as your answer.");
   const a = lengthsInMm(name, args === undefined || args === null ? {} : obj(args, "arguments"));
   // A viewport or file is not an object of the drawing, so its id is left alone.
-  return handlers[name](name === "edit_viewports" ? a : (withIds(a) as Args), host);
+  return lengthsAsDrawn(name, await handlers[name](name === "edit_viewports" ? a : (withIds(a) as Args), host));
 }

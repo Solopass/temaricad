@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { runAgentTool } from "../src/agent/tools";
 import { dimGeometry, dimStyleOf, textBox } from "../src/kernel/dimensions";
+import { parseLength } from "../src/kernel/units";
 import { booleanPolygons } from "../src/kernel/regionOps";
 import type { DimensionEntity } from "../src/kernel/types";
 import { isPartCallout, isViewNote } from "../src/state/viewNotes";
@@ -48,6 +49,19 @@ describe("walls in 3D", () => {
     expect(tip().callout.points[0]).not.toEqual(before);
     expect(crossed()).toBe(0);
     expect((await run("add_callouts", { callouts: [{ text: "VENTILATED", view: "wall", part: "air gap" }] })).callouts[0].pointsAt).toBe("air gap");
+  });
+
+  test("layers with one name are changed in turn or by number, never the first one three times", async () => {
+    await wall([{ ...board, name: "board" }, gap, { ...board, name: "board" }, studs]);
+    const sizes = async () => (await run("edit_wall_view", { name: "wall" })).layers.map((l: any) => l.thickness);
+    const before = await sizes();
+    await run("edit_wall_view", { name: "wall", change: [{ layer: "board", thickness: "1 in" }, { layer: "board", thickness: "2 in" }] });
+    expect(await sizes()).toEqual([before[0], before[1], before[2], before[3]].map((v, i) => (i === 0 ? expect.anything() : i === 2 ? expect.anything() : v)));
+    expect((await sizes())[0]).not.toEqual((await sizes())[2]);
+    await expect(run("edit_wall_view", { name: "wall", change: [{ layer: "board", thickness: "3 in" }] })).rejects.toThrow(/2 layers are called "board".*0: board/);
+    await expect(run("edit_wall_view", { name: "wall", change: [{ layer: "metal studs", thickness: "3 in" }, { layer: "metal studs", thickness: "4 in" }] })).rejects.toThrow(/two different values for thickness/);
+    await run("edit_wall_view", { name: "wall", change: [{ layer: 2, thickness: "3 in" }] });
+    expect(await sizes()).toHaveLength(4);
   });
 
   test("cuts that hide the layers behind are left out", async () => {
@@ -113,7 +127,8 @@ describe("walls in 3D", () => {
 describe("lights in the underside of a canopy", () => {
   const canopy = { width: "20 ft", height: "6 ft", panelWidth: "4 ft", panelHeight: "3 ft", system: "plain" };
   const light = (x: string, y: string) => ({ x, y, width: "1 ft", height: "1 ft" });
-  const openings = async (name: string) => (await run("edit_panels", { name })).openings.map((o: any) => [Math.round(o.x + o.width / 2), Math.round(o.y + o.height / 2)]);
+  const mm = (size: string) => parseLength(size, "mm", true);
+  const openings = async (name: string) => (await run("edit_panels", { name })).openings.map((o: any) => [mm(o.x) + mm(o.width) / 2, mm(o.y) + mm(o.height) / 2].map(Math.round));
 
   test("whole panels, with each light in the middle of one", async () => {
     const r = await run("draw_panels", { ...canopy, title: "Canopy Underside", name: "c", around: "joints", openings: [light("middle at 6 ft", "middle"), light("middle at 14 ft", "middle")] });

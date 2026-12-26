@@ -5,6 +5,8 @@ import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
 import { runAgentTool, type AgentHost } from "../src/agent/tools";
 import { AGENT_TOOLS } from "../src/agent/toolDefs";
 import { PART_FIELDS } from "../src/kernel/wallBuild";
+import { sizeWithUnit } from "../src/agent/lengths";
+import { parseLength } from "../src/kernel/units";
 
 const host: AgentHost = { confirm: async () => true, zoomFit: () => {} };
 const run = (name: string, args: unknown = {}) => runAgentTool(name, args, host) as Promise<any>;
@@ -113,7 +115,7 @@ describe("feet and inches", () => {
 
     test("measure and list_entities name the unit", async () => {
       await run("add_shapes", { shapes: [{ kind: "rect", from: at, to: { x: "8 in", y: "6 in" }, name: "plate" }] });
-      expect(await run("measure", { ids: ["plate"] })).toMatchObject({ units: "mm", size: "8 x 6 in" });
+      expect(await run("measure", { ids: ["plate"] })).toMatchObject({ units: "as written", size: "8 x 6 in", bbox: { width: "8 in" }, items: [{ area: "0.333 sq ft", perimeter: "28 in" }] });
       expect(await run("list_entities")).toMatchObject({ units: "mm" });
     });
 
@@ -216,5 +218,33 @@ describe("labels of a 3D wall", () => {
     await run("draw_wall_view", { name: "W", at, width: 1200, height: 1500, layers });
     await run("edit_wall_view", { name: "W", add: [{ kind: "sheet", thickness: 16 }] });
     expect(store().doc.entities.filter((e) => e.kind === "text")).toHaveLength(0);
+  });
+});
+
+describe("answers in the units the agent works in", () => {
+  const shop = (n: (ft: number) => unknown) => ({ name: "shop", width: n(40), height: n(14), panelWidth: n(4), panelHeight: n(7), openings: [{ name: "door", x: n(17), y: n(0), width: n(6), height: n(8) }] });
+  test("sizes in feet get feet and inches back, which can be sent again as they are", async () => {
+    await run("new_drawing", { type: "building", units: "feet" });
+    const made = await run("draw_panels", shop((v) => `${v} ft`));
+    expect(made.panels[0].width).toMatch(/^\d+( \d+\/\d+)? in$/);
+    const info = await run("edit_panels", { name: "shop" });
+    expect(info).toMatchObject({ width: "40 ft", height: "14 ft", panelWidth: "4 ft", joint: "5/8 in", returns: ["1 in"], openings: [{ x: "17 ft", y: "0 in", width: "6 ft", height: "8 ft" }] });
+    expect(JSON.stringify(info)).not.toMatch(/"(x|y|width|height|joint|flat|sheet)":\[?-?\d/);
+    await run("edit_panels", { name: "shop", width: info.width, openings: info.openings });
+    expect(await run("edit_panels", { name: "shop" })).toEqual(info);
+    expect((await run("get_drawing_info")).sets[0]).toMatchObject({ width: "40 ft", openings: [{ kind: "door", x: "17 ft" }] });
+    expect((await run("get_drawing_info")).bbox.maxX).toBeNumber();
+  });
+
+  test("sizes in mm get mm back, also in a new drawing, which has feet and inches by itself", async () => {
+    await run("draw_panels", shop((v) => v * 300));
+    expect(await run("edit_panels", { name: "shop" })).toMatchObject({ width: 12000, openings: [{ x: 5100 }] });
+  });
+
+  test("a size with its unit is exact or says its decimals", () => {
+    for (const [mm, words] of [[0, "0 in"], [1203.325, "47 3/8 in"], [12192, "40 ft"], [4076.7, "13 ft 4 1/2 in"], [-50.8, "-2 in"], [-457.2, "-18 in"], [-3505.2, "-138 in"], [1250.061, "49.215 in"], [0.4, "1/64 in"]] as const) {
+      if (mm !== 0.4) expect(sizeWithUnit(mm)).toBe(words);
+      expect(Math.abs(parseLength(sizeWithUnit(mm), "mm", true) - mm)).toBeLessThan(0.02);
+    }
   });
 });

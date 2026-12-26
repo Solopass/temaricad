@@ -4,7 +4,8 @@
 // A short list that is right is worth more than a long one, so every check leaves out what it can't be sure of. That
 // nothing was found doesn't mean that nothing is there.
 import { type Box, boxOf, outlinesOn, textBox } from "../kernel/colorFaces";
-import { lengthText, readPanels, unreadable } from "../kernel/readPanels";
+import { SheetProblem, lengthText, readPanels, unreadable } from "../kernel/readPanels";
+import { depthIn } from "../kernel/panelShape";
 import { ringArea } from "../kernel/regionOps";
 import { type SheetDim, type SheetUnits, type Stretch, joinTexts, lengthIn, readDims, stretches, unitsOf } from "../kernel/sheetDims";
 import { POINT_MM, type SheetText } from "../kernel/sheetPage";
@@ -18,7 +19,7 @@ export interface Place {
   /** In points of the page, y up. */
   box: Box;
 }
-export type FindingKind = "scan" | "no-text" | "asked" | "scale" | "same-number" | "color-key" | "size-differs" | "missing-sheets" | "same-area" | "old-layout" | "drawn-twice" | "match-line";
+export type FindingKind = "scan" | "no-text" | "asked" | "scale" | "same-number" | "color-key" | "size-differs" | "missing-sheets" | "same-area" | "old-layout" | "drawn-twice" | "match-line" | "holes";
 export interface Finding {
   /** From 1, as it is marked on the page. */
   no: number;
@@ -362,28 +363,72 @@ function writtenAgainstDrawn(all: Known[], units: SheetUnits, say: Say) {
   }
 }
 
-function sameNumbers(all: Known[], units: SheetUnits, say: Say) {
-  for (const k of all) {
-    if (!k.K) continue;
-    // Only sheets whose panels have numbers: many different ones of one kind, on outlines.
-    const kinds = new Map<string, Set<string>>();
-    for (const t of k.texts) {
-      if (!/^[A-Z]{1,3}-\d+[A-Z]?$/.test(t.text) || t.text === k.sheet || k.pointers.some((q) => holds(q.box, t.c)) || !k.outlines.some((o) => holds(o.box, t.c))) continue;
-      const kind = /^[A-Z]+-/.exec(t.text)![0];
-      (kinds.get(kind) ?? kinds.set(kind, new Set()).get(kind)!).add(t.text);
+/** Closer than this to an edge a hole breaks out: the least that Trespa allows, 20 mm, less a little for the lines on paper. */
+const LEAST_EDGE = 18;
+
+type Panels = ReturnType<typeof readPanels>;
+/** The panels of the sheets that number them, read one by one. Empty for sheets that only name a few of theirs. */
+function numberedPanels(k: Known): Panels[] {
+  if (!k.K) return [];
+  // Different numbers of one kind, on outlines.
+  const kinds = new Map<string, Set<string>>();
+  for (const t of k.texts) {
+    if (!/^[A-Z]{1,3}-\d+[A-Z]?$/.test(t.text) || t.text === k.sheet || k.pointers.some((q) => holds(q.box, t.c)) || !k.outlines.some((o) => holds(o.box, t.c))) continue;
+    const kind = /^[A-Z]+-/.exec(t.text)![0];
+    (kinds.get(kind) ?? kinds.set(kind, new Set()).get(kind)!).add(t.text);
+  }
+  return [...kinds].flatMap(([numbers, marks]) => {
+    if (marks.size < 3) return [];
+    let read: Panels;
+    try {
+      read = readPanels(k.p.sheet, { scale: k.scale!.scale!, named: k.scale!.named, numbers });
+    } catch (e) {
+      if (e instanceof SheetProblem) return [];
+      throw e;
     }
-    for (const [numbers, marks] of kinds) {
-      if (marks.size < 10) continue;
-      const { panels } = readPanels(k.p.sheet, { scale: k.scale!.scale!, named: k.scale!.named, numbers });
-      const by = new Map<string, typeof panels>();
+    // A few of one kind can be anything, such as types of windows. When most outlines have one, they are the panels.
+    return marks.size >= 10 || read.panels.filter((p) => p.mark).length > 0.6 * read.panels.length ? [read] : [];
+  });
+}
+
+function onPanels(all: Known[], units: SheetUnits, say: Say, had: Omit<Finding, "no">[]) {
+  for (const k of all) {
+    const boxes = (ps: Panels["panels"]) => at(k, ...ps.map((p) => { const b = boxOf(p.ring); return { minX: b.minX / k.K!, minY: b.minY / k.K!, maxX: b.maxX / k.K!, maxY: b.maxY / k.K! }; }));
+    for (const { panels, kinds, doubts } of numberedPanels(k)) {
+      const by = new Map<string, Panels["panels"]>();
       for (const p of panels) if (p.mark) (by.get(p.mark) ?? by.set(p.mark, []).get(p.mark)!).push(p);
+      /** Where other panels with the number are all right, how many are meant. */
+      const names = (ps: Panels["panels"]) => {
+        const m = uniq(ps.map((p) => p.mark!)).map((mark) => { const [k, of] = [ps.filter((p) => p.mark === mark).length, by.get(mark)!.length]; return k < of ? `${mark} (${k} of ${of})` : mark; });
+        return m.length > 12 ? `${m.slice(0, 12).join(", ")} and ${m.length - 12} more` : listed(m);
+      };
       for (const [mark, ps] of by) {
-        const sizes: typeof panels = [];
+        const sizes: Panels["panels"] = [];
         for (const p of ps) if (!sizes.some((q) => Math.abs(q.width - p.width) < 20 && Math.abs(q.height - p.height) < 20)) sizes.push(p);
         if (sizes.length < 2) continue;
         const words = listed(sizes.map((p) => `${lengthText(p.width, units)} x ${lengthText(p.height, units)}`));
-        say({ kind: "same-number", places: at(k, ...ps.map((p) => { const b = boxOf(p.ring); return { minX: b.minX / k.K!, minY: b.minY / k.K!, maxX: b.maxX / k.K!, maxY: b.maxY / k.K! }; })), text: `${k.name}: ${mark} is on ${n(ps.length, "panel")} of different sizes: ${words}.`, ask: `On ${k.name} the number ${mark} is on panels of different sizes: ${words}. Which one is ${mark}, and what is the other one's number?` });
+        say({ kind: "same-number", places: boxes(ps), text: `${k.name}: ${mark} is on ${n(ps.length, "panel")} of different sizes: ${words}.`, ask: `On ${k.name} the number ${mark} is on panels of different sizes: ${words}. Which one is ${mark}, and what is the other one's number?` });
       }
+
+      // A written width or height between the very edges of a panel that is another one. Here the ends are sure, so far off counts too.
+      for (const { sizes: d, panel } of doubts) {
+        if (!d?.whole) continue;
+        const p = panels[panel!];
+        const by = Math.abs(d.written - d.drawn);
+        if (!p.mark || by < (units === "in" ? 0.75 * 25.4 : 20) || by > 0.5 * d.written) continue;
+        const [place] = boxes([p]);
+        const [way, size, drawn] = [d.up ? "high" : "wide", lengthText(d.written, units), lengthText(d.drawn, units)];
+        if (had.some((f) => f.kind === "size-differs" && f.places.some((q) => q.page === place.page && (d.up ? Math.abs(q.box.minY - place.box.minY) < 2 && Math.abs(q.box.maxY - place.box.maxY) < 2 : Math.abs(q.box.minX - place.box.minX) < 2 && Math.abs(q.box.maxX - place.box.maxX) < 2)))) continue;
+        say({ kind: "size-differs", places: [place], text: `${k.name}: ${p.mark} is written ${size} ${way}, but drawn ${drawn} ${way}.`, ask: `On ${k.name} panel ${p.mark} is written ${size} ${way}, but drawn ${drawn} ${way}. Which one is right?` });
+      }
+
+      // Holes, where the sheet tells the fixed ones from the others and most panels have one.
+      const drilled = panels.filter((p) => p.mark && p.holes.length);
+      const fixed = (p: Panels["panels"][number]) => p.holes.filter((h) => kinds[h.kind].fixed).length;
+      const without = drilled.filter((p) => p.holes.length > 1 && !fixed(p));
+      if (without.length && without.length < 0.35 * drilled.length) say({ kind: "holes", places: boxes(without), text: `${k.name}: ${names(without)} ${without.length === 1 ? "has holes but no fixed one" : `(${n(without.length, "panel")}) have holes but no fixed one`}. Every panel needs one that holds it in place.`, ask: `On ${k.name} ${names(without)} ${without.length === 1 ? "has" : "have"} no fixed hole, and the other panels do. Which hole is the fixed one?` });
+      const near = drilled.map((p) => ({ p, d: Math.min(...p.holes.map((h) => depthIn([p.ring], h.at))) })).filter(({ d }) => d < LEAST_EDGE);
+      if (near.length) say({ kind: "holes", places: boxes(near.map(({ p }) => p)), text: `${k.name}: ${near.length === 1 ? `a hole on ${near[0].p.mark} is` : `holes on ${names(near.map(({ p }) => p))} are`} too near the edge, ${lengthText(Math.max(0, Math.round((Math.min(...near.map(({ d }) => d)) / 25.4) * 16) / 16) * 25.4, units)} to the middle of the hole${near.length === 1 ? "" : " at the nearest"}. Trespa asks for ${units === "in" ? '13/16"' : "20 mm"} at least.`, ask: `On ${k.name} ${near.length === 1 ? `a hole on ${near[0].p.mark} is` : `holes on ${names(near.map(({ p }) => p))} are`} almost at the edge. Where should ${near.length === 1 ? "it" : "they"} be?` });
     }
   }
 }
@@ -507,8 +552,8 @@ export function firstCheck(pages: CutPage[], asked = "", total = pages.length): 
   pagesWithoutWords(all, say);
   scales(all, units, say);
   colorNames(all, say);
-  sameNumbers(all, units, say);
   writtenAgainstDrawn(all, units, say);
+  onPanels(all, units, say, found);
   if (pages.length === total) missingSheets(all, say);
   sameArea(all, say);
   layers(all, say);

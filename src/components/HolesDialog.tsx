@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { execute } from "../api/registry";
 import { viewportRef } from "../canvas/controller";
 import { EDGES, type Edge, farthestApart } from "../kernel/holePattern";
+import { sizeText } from "../kernel/panels";
 import type { Id } from "../kernel/types";
 import { type HoleDoubt, type HolePanel, checkHoles, copyHoles, findHoles, panelsFor } from "../state/panelHoles";
 import { panelsToDimension } from "../state/holeDims";
@@ -60,7 +61,7 @@ export function HolesDialog({ onClose }: { onClose(): void }) {
   const options = { ...(own ? { edges } : {}), ...(spacing ? { spacing } : {}), replace, ...(fixed ? { fixed } : {}) };
   const plan = useMemo(() => (ready ? copyHoles(doc, found, sources, targets, options, () => "preview") : null), [doc, found, from, to, own, edges, spacing, replace]); // eslint-disable-line react-hooks/exhaustive-deps
   const check = useMemo(() => checkHoles(doc, found, thickness ? { thickness } : {}), [doc, found, thickness]);
-  const usual = useMemo(() => (sources.length ? farthestApart(sources.map((p) => ({ name: p.name, rings: p.rings, width: 0, height: 0, beside: { left: false, right: false, top: false, bottom: false }, holes: p.holes.map((h) => ({ at: h.c, fixed: h.fixed })) }))) : 0), [found, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  const usual = useMemo(() => (sources.length ? farthestApart(sources.map((p) => ({ name: p.name, rings: p.rings, width: 0, height: 0, beside: { left: false, right: false, top: false, bottom: false }, holes: p.holes.map((h) => ({ at: h.c, fixed: h.fixed })) }))) : null), [found, from]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const copy = () => {
     if (!plan) return;
@@ -124,9 +125,10 @@ export function HolesDialog({ onClose }: { onClose(): void }) {
             </div>
           )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span title="0: as far as on the panels the holes come from.">
-              <LengthField label="Most between holes" value={spacing || usual} min={0} max={3000} width={72} onChange={(v) => setSpacing(Math.abs(v - usual) < 0.01 ? 0 : v && Math.max(50, v))} />
+            <span title="Counts across and up. 0: as far as on the panels the holes come from, each way by itself.">
+              <LengthField label="Most between holes" value={spacing} min={0} max={3000} width={72} onChange={(v) => setSpacing(v && Math.max(50, v))} />
             </span>
+            {!spacing && usual && <span className="text-[var(--text-dim)]">{`0: ${sizeText(usual.across.most, doc.units)} across, ${sizeText(usual.up.most, doc.units)} up`}</span>}
             <label className="flex items-center gap-1">
               <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
               Replace holes that are there

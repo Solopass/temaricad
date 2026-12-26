@@ -224,7 +224,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "list_entities",
-    description: `List entities with id, kind, layer and key geometry. ${UNITS}`,
+    description: `List entities with id, kind, layer and key geometry, or with panels only the panels with these numbers: size, place, holes and how they stand. In a drawing with many panels always ask by number. ${UNITS}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -238,6 +238,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           additionalProperties: false,
         },
         limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50." },
+        panels: { type: "array", items: { type: "string" }, minItems: 1, description: 'Panel numbers written in the drawing, such as ["M-12", "M-14"], or ["all"] for a short list of every panel. Without other fields.' },
       },
       additionalProperties: false,
     },
@@ -560,7 +561,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         from: { type: "array", items: { type: "string" }, minItems: 1, description: "Panels that have their holes." },
         to: { type: "array", items: { type: "string" }, minItems: 1, description: "Panels that get them." },
         edges: { ...obj({ left: size, right: size, top: size, bottom: size }, []), description: "Only when the user gives other distances from the holes to the edges for these panels." },
-        spacing: { ...size, description: "Only when the user gives the most between two holes." },
+        spacing: { ...size, description: "Only when the user gives the most between two holes. Without it columns stay as near to each other as on the source, and so do rows." },
         fixed: { ...size, description: "Width of the fixed holes, when the drawing doesn't show which ones they are." },
         replace: { type: "boolean" },
       },

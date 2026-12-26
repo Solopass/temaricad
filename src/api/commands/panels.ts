@@ -193,7 +193,7 @@ register({
   name: "panels.cut",
   summary:
     "Files for the shop that cuts the panels, as one .zip: a full-size DXF of every panel, unfolded, with a cutting list (Excel) and instructions. Each kind of work has its own layer: CUT, SLIT, VGROOVE (middle of the fold grooves), DRILL, and for phenolic boards RIVET_FIXED and RIVET_SLIDE. The rivet holes come from the fastening layout, so make that first with draw.fixings; without it the files have none. Folded panels are shown from the back, already mirrored, because the grooves are cut from there. " +
-    "Panels that share a number are one file. Returns base64 in `base64`; on the command line use --out panels.zip.",
+    "`layers` lists the layers that something is on. Panels that share a number are one file. Returns base64 in `base64`; on the command line use --out panels.zip.",
   mutates: false,
   args: {
     type: "object",
@@ -218,6 +218,6 @@ register({
       ...(v.layout.verified ? [] : [`The ${v.layout.face ?? "wall"} is not marked as measured on site, so the instructions say not to cut yet.`]),
     ];
     if (!r.files.length) throw new CommandError("bad_args", `There is nothing to cut. ${warnings[0]}`);
-    return { format: "zip", side: r.side, ...(r.rivets ? { rivetHoles: r.rivets } : {}), files: r.files.map((f) => ({ ...f, width: +f.width.toFixed(2), height: +f.height.toFixed(2) })), ...(warnings.length ? { warnings } : {}), bytes: r.zip.length, base64: toBase64(r.zip) };
+    return { format: "zip", side: r.side, ...(r.rivets ? { rivetHoles: r.rivets } : {}), layers: r.layers, files: r.files.map((f) => ({ ...f, width: +f.width.toFixed(2), height: +f.height.toFixed(2) })), ...(warnings.length ? { warnings } : {}), bytes: r.zip.length, base64: toBase64(r.zip) };
   },
 });

@@ -65,11 +65,13 @@ const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
 const short = <T,>(list: T[], most: number) => (list.length > most ? { first: list.slice(0, most), more: list.length - most } : list);
 const checksIn = (checks: CutCheck[], most: number) => short(checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), most);
 const unsureIn = (l: CutList) => l.sizes.reduce((s, q) => s + q.unsure, 0);
+/** Panels that aren't plain rectangles: notched ones, and ones cut at an angle. */
+const shapedIn = (l: CutList) => l.sizes.reduce((s, q) => s + (q.rect ? 0 : q.count), 0);
 /** The first thing in every answer about a list. */
 const statusOf = (unsure: number, all: number) => (unsure ? `NOT CERTAIN: ${unsure} of ${n(all, "panel")} ${unsure === 1 ? "is" : "are"} doubtful.` : `The program has no doubt about single panels, but nobody has checked the list of ${n(all, "panel")}.`);
-function tellUser(unsure: number, fold: boolean, waste: boolean, sized = 0): string {
+function tellUser(unsure: number, fold: boolean, waste: boolean, sized = 0, shaped = 0): string {
   const open = [...(fold ? [] : ["folded edges were not given, so the cut size is only the visible face"]), ...(waste ? [] : ["no waste was given"])];
-  return `Say in your answer: ${[...(unsure ? [`${n(unsure, "panel")} ${unsure === 1 ? "is" : "are"} doubtful, which ones and why`] : []), ...(sized ? [`${n(sized, "panel")} ${sized === 1 ? "has" : "have"} a size that was given by hand, not read`] : []), ...open, "nobody has checked the list, so compare it with the sheets before ordering or cutting"].join("; ")}. Don't call the list certain, checked or ready to cut.`;
+  return `Say in your answer: ${[...(unsure ? [`${n(unsure, "panel")} ${unsure === 1 ? "is" : "are"} doubtful, which ones and why`] : []), ...(sized ? [`${n(sized, "panel")} ${sized === 1 ? "has" : "have"} a size that was given by hand, not read`] : []), ...(shaped ? [`${n(shaped, "panel")} ${shaped === 1 ? "is" : "are"} not a plain rectangle but notched or sloped, so the width and height are only the piece to cut ${shaped === 1 ? "it" : "them"} from`] : []), ...open, "nobody has checked the list, so compare it with the sheets before ordering or cutting"].join("; ")}. Don't call the list certain, checked or ready to cut.`;
 }
 const extrasOf = (l: CutList) => ({ folds: l.fold ? foldText(l.fold, l.units) : "not given", waste: l.waste === null ? "not given" : `${l.waste}%` });
 
@@ -91,6 +93,7 @@ function answerFor(list: CutList, name: string, file: string) {
     file,
     color: name,
     panels: list.count,
+    ...(shapedIn(list) ? { notRectangles: shapedIn(list) } : {}),
     faceArea: areaText(list.face, list.units),
     ...(list.fold || list.waste !== null ? { material: areaText(list.order, list.units) } : {}),
     ...extrasOf(list),
@@ -100,7 +103,7 @@ function answerFor(list: CutList, name: string, file: string) {
     ...(bits ? { notCounted: `${n(bits, "small bit")} of this color, too small for a panel.` } : {}),
     ...(list.pieces.some((p) => p.hand) ? { changedByHand: list.pieces.filter((p) => p.hand).length } : {}),
     check: checksIn(list.checks, 12),
-    tellUser: tellUser(unsure, !!list.fold, list.waste !== null, list.pieces.filter((p) => p.hand === "size" && !p.out).length),
+    tellUser: tellUser(unsure, !!list.fold, list.waste !== null, list.pieces.filter((p) => p.hand === "size" && !p.out).length, shapedIn(list)),
   };
 }
 function answerForAll(all: CutLists, file: string) {
@@ -115,7 +118,7 @@ function answerForAll(all: CutLists, file: string) {
     colors: lists.map(({ name, list }) => ({ color: name, panels: list.count, sizes: list.sizes.length, faceArea: areaText(list.face, list.units), ...(list.fold || list.waste !== null ? { material: areaText(list.order, list.units) } : {}), ...extrasOf(list), doubtful: unsureIn(list) })),
     ...(none.length ? { withoutPanels: none } : {}),
     check: checksIn(all.checks, 12),
-    tellUser: tellUser(unsure, lists.every((c) => c.list.fold), lists.every((c) => c.list.waste !== null)),
+    tellUser: tellUser(unsure, lists.every((c) => c.list.fold), lists.every((c) => c.list.waste !== null), 0, lists.reduce((s, c) => s + shapedIn(c.list), 0)),
     next: "read_cut_list with one color gives its sizes and doubts.",
   };
 }

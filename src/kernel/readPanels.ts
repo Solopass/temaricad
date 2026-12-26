@@ -72,6 +72,8 @@ export interface ReadDoubt {
   at?: Vec2;
   /** Index of the panel it is about, when it is one. */
   panel?: number;
+  /** Of a size that differs, mm. `whole`: from edge to edge of the panel. */
+  sizes?: { written: number; drawn: number; up: boolean; whole: boolean };
 }
 export interface PanelReading {
   scale: number;
@@ -356,6 +358,11 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
     if (textTree.search({ minX: d.c.x - d.r, minY: d.c.y - d.r, maxX: d.c.x + d.r, maxY: d.c.y + d.r }).some((t) => dist(t.t.c, d.c) < d.r && t.t.h > 0.4 * d.r)) continue;
     const key = [0, -1, 1].flatMap((i) => [0, -1, 1].map((j) => spot(d.c, i, j))).find((k) => spots.has(k) && dist(spots.get(k)!.c, d.c) < 0.5);
     const old = key && spots.get(key)!;
+    // A black dot that was made a colored one by its line alone: the line is most of what shows.
+    if (old && light(d.fill) && !light(d.stroke) && (d.edge ?? 0) >= 0.5 * d.r && Math.abs(d.r / old.r - 1) < 0.1 && colorName(old.fill) === "black" && colorName(d.stroke) !== "black") {
+      spots.set(key, { ...old, fill: d.stroke });
+      continue;
+    }
     if (old && (light(d.fill) ? !light(old.fill) || old.r <= d.r : !light(old.fill) && d.r < 0.8 * old.r && d.fill === old.fill)) continue;
     spots.set(key || spot(d.c), d);
   }
@@ -451,7 +458,7 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
           else if (Math.abs(there.v - d.value) > 0.5) others.push(step);
         } else if (there) continue;
         else if (d.inside && !mine.some((q) => q !== d && Math.abs(q.a - d.a) < TOUCH && Math.abs(q.b - d.b) < TOUCH && Math.abs(q.value - (q.b - q.a) * K) <= slack(q.value, scale!)))
-          doubts.push({ type: "size-differs", panels: [name], panel: i, at: mm(up ? { x: d.at, y: (d.a + d.b) / 2 } : { x: (d.a + d.b) / 2, y: d.at }), text: `${a === 0 && b === n - 1 ? (up ? "Its height" : "Its width") : up ? "A distance up it" : "A distance across it"} is written as ${d.text}, but drawn as ${say(drawn[b] - drawn[a])}. The drawn one was used.` });
+          doubts.push({ type: "size-differs", panels: [name], panel: i, sizes: { written: d.value, drawn: drawn[b] - drawn[a], up, whole: a === 0 && b === n - 1 }, at: mm(up ? { x: d.at, y: (d.a + d.b) / 2 } : { x: (d.a + d.b) / 2, y: d.at }), text: `${a === 0 && b === n - 1 ? (up ? "Its height" : "Its width") : up ? "A distance up it" : "A distance across it"} is written as ${d.text}, but drawn as ${say(drawn[b] - drawn[a])}. The drawn one was used.` });
       }
       // Dimensions tie places together. Where they form a ring they have to agree; the nearer ones count more.
       const tie = (list: Step[]) => {

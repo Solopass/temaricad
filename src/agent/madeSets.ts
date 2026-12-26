@@ -60,7 +60,7 @@ function carried(e: Entity): { tool: string; tell: (doc?: CadDocument) => Told }
         height: round(p.height),
         panelWidth: round(p.panelWidth),
         panelHeight: round(p.panelHeight),
-        ...(p.openings?.length ? { openings: p.openings.slice(0, 20).map((o) => ({ ...(o.name ? { name: o.name } : {}), kind: o.kind ?? "window", x: round(o.x), y: round(o.y), width: round(o.width), height: round(o.height) })) } : {}),
+        ...(p.openings?.length ? { openings: p.openings.slice(0, 20).map((o) => ({ ...(o.name ? { name: o.name } : {}), kind: o.kind ?? (/\b(door|entry|entrance)/i.test(o.name ?? "") ? "door" : "window"), x: round(o.x), y: round(o.y), width: round(o.width), height: round(o.height) })) } : {}),
       }),
     };
   }

@@ -7,7 +7,7 @@ import type { DocProps } from "../state/ops";
 import { canSelect } from "../state/selection";
 import { PAPER_SIZES } from "../io/plot";
 import { normalizeSheet, paperMm } from "../state/sheetModel";
-import { doorProblems } from "../state/doorSwing";
+import { doorProblems, labelProblems } from "../state/doorSwing";
 import { roomProblems } from "../state/roomCheck";
 import { editingSymbol } from "../state/symbolEditOps";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -271,6 +271,28 @@ function usualScale(size: number, imperial: boolean): number {
   return list.find((s) => size / s <= 250) ?? list[list.length - 1];
 }
 
+/** Larger than this nobody draws at full size: the words would be too small to read beside it, mm. */
+const FULL_SIZE = 2400;
+/**
+ * Draws something, and when it is the first thing in a drawing at 1:1 and as large as a wall or a room, draws it again at
+ * a scale where its words can be read. Afterwards it is too late: panel layouts can't be rescaled. The model sees no
+ * picture, so it doesn't notice. `again` is true the second time.
+ */
+export function readable<T extends object>(draw: (again: boolean) => T): T & { scaleChanged?: string } {
+  const { doc, undoStack } = store();
+  const top = undoStack.at(-1);
+  const wanted = !doc.entities.length && !doc.layouts?.length && doc.layers.every((l) => l.scale === 1 && !l.locked && !l.frozen);
+  const first = draw(false);
+  if (!wanted) return first;
+  const box = bboxOf(store().doc.entities.filter((e) => !["text", "dimension", "symbol", "guide"].includes(e.kind)));
+  const size = box ? Math.max(box.maxX - box.minX, box.maxY - box.minY) : 0;
+  if (size <= FULL_SIZE || layerScaleOf(store().doc, store().doc.activeLayerId) !== 1) return first;
+  while (store().undoStack.length && store().undoStack.at(-1) !== top) store().undo();
+  const scale = usualScale(size, isImperial(doc));
+  store().commit({ label: `${AGENT_LABEL}scale`, ops: doc.layers.map((l, index) => ({ op: "layer" as const, before: l, after: { ...l, scale }, index })) });
+  return { ...draw(true), scaleChanged: `The drawing was at 1:1 (full size), where nobody could read the words on something this large. Its scale is 1:${scale} now. Keep it.` };
+}
+
 /**
  * What the size of the drawing is judged by, set by set. Details, flat patterns and sections of a panel layout have a
  * sheet and a scale of their own, so they are left out. Every layout counts by itself, because walls can stand side by side.
@@ -363,6 +385,7 @@ export function roomWarnings(doors = true): string[] {
     if (p.problem === "through_bathroom") return [`${names} can only be reached through ${p.through!.map((n) => `"${n}"`).join(" and ")}. Nobody should have to walk through a bathroom to get to another room. ${way}`];
     if (p.problem === "only_outdoors") return [`${names} can only be reached from outdoors: there is a door to outside, but none to the other rooms. ${way}`];
     if (p.problem === "through_bedroom") return [`${names} can only be reached through ${p.through!.map((n) => `"${n}"`).join(" and ") || "a bedroom"}. Nobody should have to walk through a bedroom to get there, unless the user asked for it that way. ${way}`];
+    if (p.problem === "bath_outdoors") return [`The door at ${JSON.stringify(rp(p.door!.position))} in wall ${p.door!.wall} leads from ${names} straight to the outside. A bathroom has its door to a hall or a bedroom, unless the user asked for this one. Take it away with undo, or put a window in its place: insert_symbols {"symbols": [{"symbol": "window", "position": ${JSON.stringify(rp(p.door!.position))}, "wallId": "${p.door!.wall}", "replace": ${JSON.stringify(rp(p.door!.position))}}]}.`];
     if (p.problem === "no_front_door") return [`No door leads outside, so nobody can get in, unless this is an upper floor. ${s ? `For a front door into "${p.names[0]}": ${add}` : "Put a front door in an outside wall of the hall or the living room."}`];
     const how = s
       ? `For a door to "${s.to}": ${add}`
@@ -385,9 +408,15 @@ export function doorWarnings(): string[] {
   });
 }
 
+/** Room names that a door swings over, with a free place for them. */
+export function labelWarnings(): string[] {
+  const { doc, index } = store();
+  return labelProblems(doc, index.ctx).map((p) => `A door swings over the name of the room ${JSON.stringify(p.name)}. ${p.labelSpot ? `This place is free: tag_rooms {"rooms": [{"id": "${p.id}", "at": ${JSON.stringify(rp(p.labelSpot))}}]}.` : "There is no free place in the room for the name, so hang the door on its other side."}`);
+}
+
 /** Everything worth telling the model about the drawing: wrong text sizes, room problems and doors that can't open. */
 export function drawingWarnings(doors = true, more: string[] = []): { warnings?: string[] } {
-  const all = [...more, ...(sizeWarnings().warnings ?? []), ...crossedLabels(), ...roomWarnings(doors), ...doorWarnings()];
+  const all = [...more, ...(sizeWarnings().warnings ?? []), ...crossedLabels(), ...roomWarnings(doors), ...doorWarnings(), ...labelWarnings()];
   return all.length ? { warnings: all } : {};
 }
 

@@ -66,7 +66,7 @@ export function refuseRescale(doc: CadDocument, scale: number) {
   const s = setsAmong(doc, doc.entities.filter((e) => layers.has(e.layerId)), true).find((x) => !x.what.startsWith("3D"));
   if (!s) return;
   const now = doc.layers.find((l) => l.id === doc.activeLayerId)?.scale ?? 1;
-  fail(`The ${s.what} ${q(s.name)} was laid out for the scale 1:${+now.toFixed(4)}, and its words would lie over each other at 1:${scale}, so nothing was changed. Keep the scale. To make it larger or smaller on paper use add_layout with show and scale, or export with fit.`);
+  fail(`The ${s.what} ${q(s.name)} was laid out for the scale 1:${+now.toFixed(4)}, and its words would lie over each other at 1:${scale}, so nothing was changed. ${now === 1 && scale > 4 ? `If its words are too small to read: delete_entities {"ids": [${q(s.name)}]}, set the scale, then draw it again.` : "Keep the scale. To make it larger or smaller on paper use add_layout with show and scale, or export with fit."}`);
 }
 
 // ---------------------------------------------------------------- rooms

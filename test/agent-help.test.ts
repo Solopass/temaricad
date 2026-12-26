@@ -6,6 +6,7 @@ import type { SolidItem } from "../src/kernel/solidItems";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
 import { type AgentHost, runAgentTool } from "../src/agent/tools";
 import { mainExtent } from "../src/agent/sheetFill";
+import { parseLength } from "../src/kernel/units";
 import { entityBBox } from "../src/kernel/prims";
 
 const host: AgentHost = { confirm: async () => true, zoomFit: () => {} };
@@ -178,7 +179,7 @@ describe("section cuts on a joint", () => {
     expect(places).toHaveLength(2);
     expect(store().undoStack).toHaveLength(steps);
     const r = await cut(places[0], "6 ft", places[1]);
-    expect(r.sections.map((s: any) => Math.abs(s.x - Math.round(s.x / 1219.2) * 1219.2) < 90)).toEqual([true, false, true]);
+    expect(r.sections.map((s: any) => parseLength(s.x, "mm", true)).map((x: number) => Math.abs(x - Math.round(x / 1219.2) * 1219.2) < 90)).toEqual([true, false, true]);
   });
 
   test("a place beside the wall gets its nearest one too", async () => {

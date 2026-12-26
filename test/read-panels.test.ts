@@ -65,6 +65,17 @@ describe("reading", () => {
       expect(r.doubts.filter((d) => !["not-measured", "hole-size"].includes(d.type))).toEqual([]);
     });
 
+  test("a black dot with a thick blue line around it is a blue one", async () => {
+    const s = wall();
+    s.rect(80, 0, 40, 60.75).text([95, 34], "K-3");
+    holes(s, 80, 0, 40, 60.75);
+    s.dot([100, 2.5], 1.2, "0 0 1", true);
+    s.ops.push(s.ops.pop()!.replace(" 0.3 w ", " 1 w "));
+    const r = await read(s);
+    expect(r.panels.map((p) => p.holes.filter((h) => r.kinds[h.kind].fixed).length)).toEqual([1, 1, 1]);
+    expect(r.panels.map((p) => p.holes.length)).toEqual([6, 6, 6]);
+  });
+
   test("printed smaller than it says: the dimensions give the scale, and it is told", async () => {
     const r = await read(wall("arrows", 60));
     expect(r.scale).toBeCloseTo(60, 0);
