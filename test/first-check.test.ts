@@ -62,7 +62,7 @@ test("sizes and numbers of the instructions that are on no sheet", async () => {
 });
 
 test("instructions are read as people write them", () => {
-  expect(readAsk('10 pcs 70 1/2" x 21 1/4", 4\' x 2\'-6", sheet E-4 and m-68A', "in")).toEqual({ pairs: [[70.5 * 25.4, 21.25 * 25.4], [48 * 25.4, 30 * 25.4]].map((p) => p.map((v) => expect.closeTo(v, 3))) as never, sizes: [], marks: ["E-4", "M-68A"] });
+  expect(readAsk('10 pcs 70 1/2" x 21 1/4", 4\' x 2\'-6", sheet E-4 and m-31B', "in")).toEqual({ pairs: [[70.5 * 25.4, 21.25 * 25.4], [48 * 25.4, 30 * 25.4]].map((p) => p.map((v) => expect.closeTo(v, 3))) as never, sizes: [], marks: ["E-4", "M-31B"] });
   expect(readAsk("planks 7 1/4 by 71 3/8 inches, 1/2\" gap", "in")).toMatchObject({ pairs: [[expect.closeTo(71.375 * 25.4, 3), expect.closeTo(7.25 * 25.4, 3)]], sizes: [expect.closeTo(12.7, 3)] });
   expect(readAsk("Panels 1200 x 600 mm, 20 of them, by Friday 12/20", "mm")).toEqual({ pairs: [[1200, 600]], sizes: [], marks: [] });
 });
