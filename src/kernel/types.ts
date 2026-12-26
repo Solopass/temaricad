@@ -9,6 +9,7 @@ import type { ElevationRecipe } from "../state/elevations";
 import type { WallCutRecipe } from "../state/framedWalls";
 import type { FoundationRecipe } from "../state/foundations";
 import type { FramingRecipe } from "../state/framings";
+import type { TypesRecipe } from "../state/openingTypes";
 import type { SectionRecipe } from "../state/sections";
 import type { RoofSpec } from "./roof";
 import type { SolidsRecipe } from "./solidItems";
@@ -159,6 +160,8 @@ export interface PolylineEntity extends EntityBase {
   foundation?: FoundationRecipe;
   /** On the outside of the first building of a roof framing plan. See state/framings. */
   framing?: FramingRecipe;
+  /** On the frame of the first of the drawings of window and door types. See state/openingTypes. */
+  openingTypes?: TypesRecipe;
 }
 
 export interface DoubleLineEntity extends EntityBase {

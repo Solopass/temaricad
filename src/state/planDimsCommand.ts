@@ -1,4 +1,4 @@
-// Arrange ▸ Dimension Floor Plan and Dimension Rooms. There is nothing to ask: it takes the building of the selected walls, or all of them.
+// Arrange ▸ Dimension Floor Plan, Dimension Rooms and Window Types. There is nothing to ask: dimensions take the building of the selected walls, or all of them.
 import { host } from "../api/host";
 import { execute } from "../api/registry";
 import { postNotice } from "./notices";
@@ -11,7 +11,13 @@ export const dimensionRooms = () => dimension("draw.roomDims");
 function dimension(command: string) {
   const { doc, selection } = useDocumentStore.getState();
   const ids = doc.entities.filter((e) => e.kind === "wall" && selection.has(e.id)).map((e) => e.id);
-  const r = execute(storeSession, command, ids.length ? { ids } : {});
+  draw(command, ids.length ? { ids } : {});
+}
+
+export const drawTypes = (doors: boolean) => draw("draw.openingTypes", { doors });
+
+function draw(command: string, args: Record<string, unknown>) {
+  const r = execute(storeSession, command, args);
   if (!r.ok) return postNotice(r.error.message, "error");
   const { notes } = r.data as { notes?: string[] };
   if (notes?.length) postNotice(notes.join(" "));

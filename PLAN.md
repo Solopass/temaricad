@@ -114,6 +114,13 @@ Dimensions inside rooms:
 - They don't move with the walls. `check` says so, and running it again draws them anew.
 - Not tried with the local AI model yet.
 
+Window and door types:
+
+- One picture per kind, as simple as in the outside views: no grids between panes, no trim, no hardware, and no sections through frames.
+- Sizes are those of the openings on the plan. No rough openings, glass or energy values.
+- When windows with one letter have their hinges left and right, one is drawn and the words say so.
+- Not tried with the local AI model yet.
+
 Room finish schedules:
 
 - One entry for all walls of a room. A wall that differs goes in the remarks. No codes with a legend, products, colors or finish plan.
@@ -129,7 +136,6 @@ Titles and marks:
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
 - Interior elevations, and details of window jambs and wet rooms.
-- Drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.
 
 Sheets, text and revisions:

@@ -18,8 +18,9 @@ import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { openRoomSchedule } from "../state/roomSchedule";
 import { openElevations, openFoundation, openFraming, openRoof, openSection, openWallSection } from "../state/roofCommands";
+import { isWindow } from "../state/doorSwing";
 import { openSchedule } from "../state/openingSchedule";
-import { dimensionFloorPlan, dimensionRooms } from "../state/planDimsCommand";
+import { dimensionFloorPlan, dimensionRooms, drawTypes } from "../state/planDimsCommand";
 import { openCorners } from "../state/cornerRelief";
 import { openHoles } from "../state/panelHoles";
 import { openCompare } from "../state/compareVersions";
@@ -421,6 +422,8 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Dimension Floor Plan", disabled: !ds.doc.entities.some((e) => e.kind === "wall"), run: dimensionFloorPlan },
           { label: "Dimension Rooms", disabled: !ds.doc.entities.some((e) => e.kind === "wall"), run: dimensionRooms },
           { label: "Door and Window Schedule…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" && e.openings?.length), run: openSchedule },
+          { label: "Window Types", disabled: !ds.doc.entities.some((e) => e.kind === "wall" && e.openings?.some((o) => isWindow(ds.doc, o.symbolId))), run: () => drawTypes(false) },
+          { label: "Door and Window Types", disabled: !ds.doc.entities.some((e) => e.kind === "wall" && e.openings?.length), run: () => drawTypes(true) },
           { label: "Room Finish Schedule…", disabled: !ds.doc.entities.some((e) => e.kind === "text" && !!e.room), run: openRoomSchedule },
           { label: "Roof Plan…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openRoof },
           { label: "Outside Views…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openElevations },
