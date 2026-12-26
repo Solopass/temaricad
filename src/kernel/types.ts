@@ -15,6 +15,7 @@ import type { SectionRecipe } from "../state/sections";
 import type { RoofSpec } from "./roof";
 import type { SolidsRecipe } from "./solidItems";
 import type { Picture } from "./picture";
+import type { CutFixes } from "./cutFixes";
 import type { Underlay } from "./underlay";
 import type { Vec2 } from "./vec";
 
@@ -709,6 +710,8 @@ export interface CadDocument {
   /** A picture behind the drawing, to trace over (kernel/underlay): its place, and the PNG or JPEG as a data URL. */
   underlay?: Underlay;
   underlayImage?: string;
+  /** Corrections to cut lists read from PDFs, one entry for each PDF. */
+  cutFixes?: CutFixes[];
   /** The files of placed pictures, as PNG or JPEG data URLs, by the name the picture has for its file. One that isn't here is missing. */
   pictures?: Record<string, string>;
   /** The DXF this drawing was opened from. Exporting puts the changes into it (io/dxfKeep). */

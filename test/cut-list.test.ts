@@ -5,9 +5,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/cli/run";
+import { type CutFixes, readCutFixes } from "../src/kernel/cutFixes";
 import { type CutListOptions, colorAt, colorNamed, makeCutList, readCutPage, sheetColors } from "../src/state/cutList";
 import { cutMarkedPdf, cutWorkbook } from "../src/state/cutListFiles";
 import { Sheet, openPdfHere, pdfOf } from "./sheets";
+import { type SheetPage, POINT_MM } from "../src/kernel/sheetPage";
+import { joinTexts, lengthIn, readDims } from "../src/kernel/sheetDims";
 import { GRAY, OAK, cutSheet, inch } from "./cutSheets";
 
 const pagesOf = async (bytes: Uint8Array) => {
@@ -20,6 +23,8 @@ const listOf = async (s: Sheet | Sheet[], color = "oak", o: CutListOptions = {})
   const pages = await pagesOf(pdfOf(...[s].flat()));
   return makeCutList(pages, colorNamed(sheetColors(pages), color)[0], o);
 };
+/** Corrections as a drawing keeps them. */
+const by = (f: Partial<CutFixes>): CutFixes => ({ pdf: { name: "wall.pdf", bytes: 1, print: "0".repeat(16) }, panels: [], areas: [], sizes: [], added: [], ...f });
 const sizes = (l: Awaited<ReturnType<typeof listOf>>) => l.sizes.map((s) => [s.id, inch(s.width), inch(s.height), s.count]);
 
 test("the color key names the colors, and a panel can be pointed at", async () => {
@@ -82,7 +87,7 @@ test("areas and panels can be left out, and pages without the color don't matter
   const all = await listOf(two);
   expect(all.areas.map((a) => [a.letter, a.page, a.pieces])).toEqual([["A", 2, 15], ["B", 2, 2]]);
   expect(sizes(all)[0]).toEqual(["P-1", 48, 24, 13]);
-  const less = await listOf(two, "oak", { skip: ["b"], without: [all.pieces.find((p) => p.id === "P-2")!.key], prefix: "OAK-" });
+  const less = await listOf(two, "oak", { skip: ["b"], fixes: by({ panels: [{ panel: all.pieces.find((p) => p.id === "P-2")!.key, out: true }] }), prefix: "OAK-" });
   expect(sizes(less)).toEqual([["OAK-1", 48, 24, 11], ["OAK-2", 30, 24, 2], ["OAK-3", 48, 24, 1]]);
   expect(less.areas[1]).toMatchObject({ out: true, pieces: 2 });
 });
@@ -193,7 +198,7 @@ test("small bits of the color are left out and named, and can be counted; a cut 
   expect(l.checks.find((c) => c.text.includes("small bit"))!.text).toStartWith("1 more small bit");
   expect(l.checks.some((c) => c.text.startsWith("2 small bits"))).toBe(true);
   const bit = l.pieces.find((p) => p.out)!;
-  expect((await oakAt(s, { scale: 48, also: [bit.key] })).count).toBe(7);
+  expect((await oakAt(s, { scale: 48, fixes: by({ panels: [{ panel: bit.key, keep: true }] }) })).count).toBe(7);
 });
 
 test("of two outlines a hair apart the one drawn like the other panels counts", async () => {
@@ -214,4 +219,117 @@ test("a board longer than the full ones is told", async () => {
   for (let r = 0; r < 5; r++) for (let i = 0; i < 4; i++) s.board(i * 48.25, r * 6.25, 48, 6, OAK);
   const l = await oakAt(s.board(0, 5 * 6.25, 72, 6, OAK));
   expect(l.pieces.filter((p) => p.doubt).map((p) => p.doubt)).toEqual(['Longer than a full panel, which is 48". A joint may be missing on the sheet.']);
+});
+
+test("corrections by hand change sizes, numbers, totals and both files", async () => {
+  const bytes = pdfOf(cutSheet().board(600, 0, 48, 24, OAK).board(600, 24.5, 48, 24, OAK));
+  const pages = await pagesOf(bytes);
+  const oak = colorNamed(sheetColors(pages), "oak")[0];
+  const read = makeCutList(pages, oak);
+  const [cut, notched] = ["P-2", "P-3"].map((id) => read.pieces.find((p) => p.id === id)!);
+  const b = read.areas[1].box;
+  const IN = 25.4;
+  const fixes = by({
+    // Any place on a panel names it, not only its middle.
+    panels: [{ panel: `1:${(cut.box.minX + 3).toFixed(1)},${(cut.box.minY + 3).toFixed(1)}`, width: 31 * IN }, { panel: notched.key, width: 50 * IN }, { panel: "1:5,5", out: true }],
+    areas: [{ panel: read.pieces.find((p) => p.area === "B")!.key, out: true }],
+    sizes: [{ color: "oak", from: [48 * IN, 24 * IN], to: [47.25 * IN, 24 * IN] }, { color: "slate", from: [30 * IN, 24 * IN], to: [1, 1] }],
+    added: [{ page: 1, color: "oak", box: [read.areas[0].box.minX, read.areas[0].box.maxY + 2, read.areas[0].box.minX + 60, read.areas[0].box.maxY + 32] }, { page: 1, color: "slate", box: [1, 1, 50, 50] }],
+  });
+  const l = makeCutList(pages, oak, { fixes });
+  expect(sizes(l)).toEqual([["P-1", 47.25, 24, 11], ["P-2", 31, 24, 1], ["P-3", 30, 24, 2], ["P-4", 40, 20, 1], ["P-5", 50, 24, 1]]);
+  // The cutout stays as large as it is.
+  expect(l.sizes[4].words).toBe('10" wide x 8" high cut out, top right');
+  expect(l.count).toBe(16);
+  expect(l.face).toBeCloseTo(l.sizes.reduce((t, q) => t + q.count * q.face, 0), 3);
+  expect(l.areas[1]).toMatchObject({ out: true, pieces: 2, box: b });
+  expect(l.unused).toEqual(["1:5,5"]);
+  expect(l.pieces.filter((p) => p.hand === "added")).toHaveLength(1);
+  const files = unzipSync(cutWorkbook(l, "Oak"));
+  expect(strFromU8(files["xl/workbook.xml"])).toContain('<sheet name="By hand"');
+  const marked = await (await openPdfHere(cutMarkedPdf(bytes, l, "Oak").pdf)).sheet(1);
+  expect(marked.sheet.texts.filter((t) => t.text === "P-4")).toHaveLength(1);
+  // A size far from the lines is pointed out, in case it is a slip.
+  const slip = makeCutList(pages, oak, { fixes: by({ panels: [{ panel: cut.key, width: 300 * IN }] }) });
+  expect(slip.checks.some((c) => c.text.includes("slip"))).toBe(true);
+  expect(slip.sizes.find((q) => inch(q.width) === 300)!.written).toBe("by hand");
+});
+
+test("a panel that isn't certain can be confirmed, and added on a page without the color", async () => {
+  const s = row().board(0, 60, 80, 30, OAK).dim(0, 80, 98, '77"');
+  const odd = (await oakAt(s)).pieces.find((p) => p.doubt)!;
+  const sure = await oakAt(s, { fixes: by({ panels: [{ panel: odd.key, keep: true }] }) });
+  expect(sure.pieces.some((p) => p.doubt)).toBe(false);
+  expect(sure.pieces.find((p) => p.key === odd.key)!.hand).toBe("right");
+  const other = new Sheet().text([200, -40], `SCALE: 1/4" = 1'-0"`);
+  const fixes = by({ added: [{ page: 2, color: "PANEL COLOR A: OAK", at: [300, 300], width: 1000, height: 500 }] });
+  expect((await listOf([cutSheet(), other], "oak", { fixes })).checks.some((c) => c.text.includes("was not counted, as that page was left out"))).toBe(true);
+  for (let i = 0; i < 6; i++) other.board(i * 50, 0, 49, 30, GRAY);
+  const l = await listOf([cutSheet(), other], "oak", { fixes });
+  expect(l.areas.at(-1)).toMatchObject({ page: 2, pieces: 1 });
+  expect(l.count).toBe(16);
+});
+
+test("sizes written with +/- and over each other are read", () => {
+  const t = (text: string, x: number, y: number, w: number, h: number) => ({ text, c: { x, y }, w, h, angle: 0 });
+  expect(lengthIn('35 3/4"+/-', "in")).toBeCloseTo(35.75 * 25.4, 6);
+  expect(lengthIn('±12"', "in")).toBeCloseTo(12 * 25.4, 6);
+  expect(lengthIn("+/-", "in")).toBeNull();
+  // A small 36 1/2 stands over a large 35 3/4 whose fraction begins where its 35 ends.
+  const read = joinTexts([t("36", 396, 32.2, 8, 9), t("1", 401.3, 35.4, 3, 6.7), t("2", 401.3, 28.9, 3, 6.7), t('"', 404.1, 32.2, 2.5, 9), t("35", 387.6, 32.6, 12, 13.5), t("3", 395.4, 37.1, 4.2, 9.4), t("4", 395.4, 28, 4.2, 9.4), t('"+/-', 405.9, 32.6, 16.7, 13.5)]);
+  expect(read.map((q) => q.text).sort()).toEqual(['35 3/4"+/-', '36 1/2"']);
+});
+
+test("dimensions on a short stretch, with slashes in two triangles and the line outside, are read", () => {
+  const line = (...pts: [number, number][]) => ({ pts: pts.map(([x, y]) => ({ x, y })), closed: false, fill: null, stroke: "#000000", width: 0.2 });
+  const slash = (y: number) => [[[99, y - 1.2], [99.2, y - 1.2], [101, y + 1.2]], [[99, y - 1.2], [101, y + 1.2], [100.8, y + 1.2]]].map((q) => ({ pts: q.map(([x, y]) => ({ x, y })), closed: true, fill: "#000000", stroke: null }));
+  const page = { width: 500, height: 500, shapes: [line([100, 111.5], [100, 125]), line([100, 97.5], [100, 100]), ...slash(100), ...slash(111.5)], dots: [], texts: [], pictured: 0 } as unknown as SheetPage;
+  const text = { text: '12 1/4"', c: { x: 112, y: 128 }, w: 22, h: 13, angle: 0 };
+  const K = (11.5 * POINT_MM) / (12.25 * 25.4);
+  expect(readDims(page, [text], 1 / K, "in").dims.map((d) => [d.up, Math.round(d.a), Math.round(d.b * 2) / 2])).toEqual([[true, 100, 111.5]]);
+});
+
+test("tcad corrects a list step by step, keeps it in the drawing, and undoes it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cutfix-"));
+  try {
+    const [pdf, plan] = [join(dir, "wall.pdf"), join(dir, "plan.tcad")];
+    writeFileSync(pdf, pdfOf(cutSheet()));
+    const tcad = (...a: string[]) => { const r = run(a); return { code: r.code, ...JSON.parse(r.stdout || r.stderr) }; };
+    const list = (...a: string[]) => tcad("cutlist", pdf, "--color", "oak", ...a).data;
+    expect(tcad("new", plan).ok).toBe(true);
+    const pieces = list("--pieces").pieces;
+    expect(pieces).toHaveLength(15);
+    expect(pieces[0].id).toMatch(/^1:\d+,\d+$/);
+    expect(pieces[0].box).toHaveLength(4);
+    const small = pieces.filter((p: { width: string }) => p.width === '30"').map((p: { id: string }) => p.id);
+    expect(tcad("cutlist.set", plan, "--panel", small.slice(0, 2).join(";"), "--width", '31 1/2"').code).toBe(1);
+    expect(tcad("cutlist.set", plan, "--pdf", pdf, "--panel", small.slice(0, 2).join(";"), "--width", '31 1/2"').data).toMatchObject({ panels: small.slice(0, 2), corrections: 2 });
+    expect(tcad("cutlist.omit", plan, "--panel", small[2]).data.corrections).toBe(3);
+    expect(tcad("cutlist.set", plan, "--was", '48" x 24"', "--color", "oak", "--width", '47 1/4"').data.corrections).toBe(4);
+    expect(tcad("cutlist.add", plan, "--page", "1", "--color", "oak", "--at", "600,600", "--width", '40"', "--height", '20"').data).toMatchObject({ panel: "1:600,600", corrections: 5 });
+    const l = list("--drawing", plan, "--pieces", "unsure");
+    expect(l.panels).toBe(15);
+    expect(l.byHand).toEqual({ size: 13, added: 1, out: 1 });
+    expect(l.sizes.map((s: { width: string; count: number }) => [s.width, s.count])).toEqual([['47 1/4"', 11], ['31 1/2"', 2], ['40"', 1], ['48"', 1]]);
+    expect(tcad("undo", plan).ok).toBe(true);
+    expect(tcad("cutlist.fixes", plan).data.pdfs[0].added).toEqual([]);
+    expect(tcad("cutlist.clear", plan, "--panel", small[2]).data).toMatchObject({ cleared: 1, corrections: 3 });
+    expect(tcad("cutlist.clear", plan, "--panel", "1:9,9").code).toBe(1);
+    expect(tcad("cutlist.clear", plan, "--all").data.corrections).toBe(0);
+    expect(tcad("cutlist.fixes", plan).data.pdfs).toEqual([]);
+    expect(tcad("cutlist.keep", plan, "--pdf", pdf, "--panel", "P-3").error.message).toContain("place on a page");
+    // Another version of the PDF does not take them over silently.
+    tcad("cutlist.keep", plan, "--pdf", pdf, "--panel", small[0]);
+    writeFileSync(pdf, pdfOf(cutSheet().text([10, 200], "REV 2")));
+    expect(list("--drawing", plan).notes[0]).toContain("another version");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("saved corrections are checked again when a drawing is opened", () => {
+  const good = by({ panels: [{ panel: "2:10,20", width: 100 }], sizes: [{ color: "oak", from: [1, 2], to: [3, 4] }] });
+  expect(readCutFixes([good])).toEqual([good]);
+  expect(readCutFixes([{ ...good, panels: [{ panel: "P-3", width: 5 }, { panel: "0:1,1", out: true }, { panel: "1:1,1", width: -4 }], sizes: [{ color: "oak", from: [1], to: [3, 4] }], added: [{ page: 1, color: "oak", at: [1, 1] }] }])).toEqual([]);
+  expect(readCutFixes("no")).toEqual([]);
 });

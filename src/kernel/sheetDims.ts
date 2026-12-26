@@ -65,12 +65,14 @@ function stacked(texts: SheetText[]): SheetText[] {
     const mid = { x: (top.c.x + low.c.x) / 2, y: (top.c.y + low.c.y) / 2 };
     const wide = Math.max(top.w, low.w);
     // The number before it, which may already have the inch mark that stands behind.
-    const host = near.filter((q) => q !== top && q !== low && !gone.has(q) && /^\D{0,2}[\d'’′ -]*["”″]?/.test(q.text) && /[\d"”″]/.test(q.text) && !turned(top, q) && q.h > 0.95 * top.h && q.h < 2.6 * top.h).map((q) => ({ q, d: from(q, mid) })).filter(({ q, d }) => Math.abs(d.up) < 0.45 * q.h && d.along > -q.w / 2 - wide && d.along < q.w / 2 + wide / 2 + 0.5 * q.h).sort((a, b) => Math.abs(a.d.along) - Math.abs(b.d.along))[0];
+    const host = near.filter((q) => q !== top && q !== low && !gone.has(q) && /^\D{0,2}[\d'’′ -]*["”″]?/.test(q.text) && /[\d"”″]/.test(q.text) && !turned(top, q) && q.h > 0.95 * top.h && q.h < 2.6 * top.h).map((q) => ({ q, d: from(q, mid) })).filter(({ q, d }) => !/\/\d/.test((made.get(q) ?? q).text) && Math.abs(d.up) < 0.45 * q.h && d.along > -q.w / 2 - wide && d.along < q.w / 2 + wide / 2 + 0.5 * q.h)
+      // Two sizes can be written over each other: the fraction goes with the number that ends where it begins.
+      .map((f) => ({ ...f, off: Math.abs(f.d.up) + Math.abs(/\d\s*$/.test(f.q.text) ? f.d.along - wide / 2 - f.q.w / 2 : f.d.along) })).sort((a, b) => a.off - b.off)[0];
     if (!host) continue;
     const { q, d } = host;
     const old = made.get(q) ?? q;
     const m = /^(.*?\d)?\s*(["”″].*)?$/.exec(old.text);
-    if (!m || /\/\d/.test(old.text)) continue;
+    if (!m) continue;
     const text = `${m[1] ? `${m[1]} ` : ""}${top.text.trim()}/${low.text.trim()}${m[2] ?? ""}`;
     // Reaches from the number to the end of the fraction.
     const [a, b] = [Math.min(-q.w / 2, d.along - wide / 2), Math.max(q.w / 2, d.along + wide / 2)];
@@ -117,7 +119,7 @@ const FEET = /^(?:(\d+)\s*'(?:\s*-?\s*(?=[\d.]))?)?(?:(?:(\d+)[\s-]+)?(\d+)\/(\d
 
 /** What a text says when it is nothing but a length, in mm. Null for anything else. */
 export function lengthIn(text: string, units: SheetUnits): number | null {
-  const t = plain(text).replace(/^\(\s*(.*?)\s*\)$/, "$1").replace(/\s*(TYP|O\.?C|CLR|CLEAR|REF|V\.?I\.?F|N\.?T\.?S|F\.?[OS]|D\.?O)\.?$/i, "").replace(/^[±~]\s*/, "").trim();
+  const t = plain(text).replace(/^\(\s*(.*?)\s*\)$/, "$1").replace(/\s*(TYP|O\.?C|CLR|CLEAR|REF|V\.?I\.?F|N\.?T\.?S|F\.?[OS]|D\.?O)\.?$/i, "").replace(/^(?:[±~]|\+\s*\/\s*-)\s*|\s*(?:±|\+\s*\/\s*-)$/g, "").trim();
   if (!t) return null;
   if (units === "mm") {
     const m = /^(\d{1,5}(?:[.,]\d+)?)\s*(mm|cm|m)?$/.exec(t);
@@ -181,8 +183,10 @@ interface End {
   p: Vec2;
   up?: boolean;
 }
+const between = (p: Vec2, q: Vec2): Vec2 => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
 function ends(page: SheetPage): End[] {
   const out: End[] = [];
+  const halves: Vec2[] = [];
   for (const s of page.shapes) {
     const n = s.pts.length;
     if (n > 7 || s.dashed) continue;
@@ -195,6 +199,13 @@ function ends(page: SheetPage): End[] {
     const slanted = Math.min(w, h) > 0.35 * Math.max(w, h);
     if (n === 2) {
       if (slanted) out.push({ p: middle });
+      continue;
+    }
+    // The thin box around a slash can come as two thin triangles.
+    if (n === 3 && s.closed && slanted && Math.abs((s.pts[1].x - s.pts[0].x) * (s.pts[2].y - s.pts[0].y) - (s.pts[2].x - s.pts[0].x) * (s.pts[1].y - s.pts[0].y)) < 0.2 * (w * w + h * h)) {
+      const other = halves.findIndex((q) => dist(q, middle) < 0.25 * Math.max(w, h));
+      if (other < 0) halves.push(middle);
+      else out.push({ p: between(halves.splice(other, 1)[0], middle) });
       continue;
     }
     if (n === 3) {
@@ -284,7 +295,9 @@ export function readDims(page: SheetPage, texts: SheetText[], scale?: number, un
           const need = Math.max(0, Math.min(gap[0], b) - a) + Math.max(0, b - Math.max(gap[1], a));
           let have = 0;
           for (const l of linesAt(up, at)) have += Math.max(0, Math.min(l.b, gap[0], b) - Math.max(l.a, a)) + Math.max(0, Math.min(l.b, b) - Math.max(l.a, gap[1], a));
-          if (need > 0.5 && have < 0.8 * need) continue;
+          // On a short stretch the line can stay outside: it comes to each end from beyond.
+          const beyond = () => linesAt(up, at).some((l) => Math.abs(l.b - a) < 1 && l.b - l.a > 1.5) && linesAt(up, at).some((l) => Math.abs(l.a - b) < 1 && l.b - l.a > 1.5);
+          if (need > 0.5 && have < 0.8 * need && (inside || !beyond())) continue;
           out.push({ d: { up, at, a, b, value, text: t.text, inside }, off: Math.abs(at - c), line: need > 0.5 ? 1 : 0 });
         }
       }

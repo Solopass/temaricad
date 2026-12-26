@@ -39,5 +39,6 @@ import "./texts";
 import "./arrange";
 import "./check";
 import "./cut";
+import "./cutList";
 import "./agent";
 export * from "../registry";

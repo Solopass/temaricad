@@ -3,6 +3,7 @@
 import { scheduleFields } from "../kernel/openingTags";
 import { readTitleBlock } from "../kernel/titleBlock";
 import { readPictures, readPlaced } from "../kernel/picture";
+import { readCutFixes } from "../kernel/cutFixes";
 import { isImage, readUnderlay } from "../kernel/underlay";
 import { readDxfSource } from "./dxfKeep";
 import { detailDefaults, readDetails } from "../kernel/panelDetails";
@@ -533,6 +534,9 @@ export function parseDocument(text: string): LoadResult {
   const pictures = readPictures(d.pictures);
   if (pictures) doc.pictures = pictures;
   else delete doc.pictures;
+  const fixes = readCutFixes(d.cutFixes);
+  if (fixes.length) doc.cutFixes = fixes;
+  else delete doc.cutFixes;
   const [picture, image] = [readUnderlay(d.underlay), d.underlayImage];
   if (picture && isImage(image)) Object.assign(doc, { underlay: picture, underlayImage: image });
   else if (d.underlay || image) warnings.push("The picture behind the drawing was damaged and left out.");

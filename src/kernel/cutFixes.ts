@@ -1,0 +1,92 @@
+// Corrections to what the app reads from a PDF for a cut list (state/cutList): a size, a panel left out, confirmed or added.
+// They are saved in the drawing, one entry for each PDF, and belong to a place on a page, as panel numbers follow the sizes.
+import type { PdfSource } from "./underlay";
+import type { Vec2 } from "./vec";
+
+export interface CutFix {
+  /** Where the panel is: "page:x,y", its middle in points of the page as it shows, from the lower left. */
+  panel: string;
+  /** True size, mm. */
+  width?: number;
+  height?: number;
+  /** Left out. */
+  out?: true;
+  /** Right as it is: counted, and no doubt about it. */
+  keep?: true;
+  /** What was meant, to tell when a correction fits no panel any more. */
+  color?: string;
+}
+/** A panel that was not found. In `box` (left, bottom, right, top, in points), or around `at` with a size. */
+export interface CutAdd {
+  page: number;
+  /** Words of the color's name, or #rrggbb. */
+  color: string;
+  box?: [number, number, number, number];
+  at?: [number, number];
+  width?: number;
+  height?: number;
+}
+export interface CutFixes {
+  pdf: Omit<PdfSource, "page">;
+  panels: CutFix[];
+  /** Whole areas switched by hand, by a panel in them. */
+  areas: { panel: string; out: boolean }[];
+  /** All plain rectangles of one size and color that are another size in truth, one after the other. */
+  sizes: { color: string; from: [number, number]; to: [number, number] }[];
+  added: CutAdd[];
+}
+
+export interface CutPlace extends Vec2 {
+  page: number;
+}
+const PANEL = /^(\d{1,5}):(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/;
+export function placeOf(panel: string): CutPlace | null {
+  const m = PANEL.exec(panel);
+  return m && Number(m[1]) > 0 ? { page: Number(m[1]), x: Number(m[2]), y: Number(m[3]) } : null;
+}
+export const panelAt = (page: number, at: Vec2) => `${page}:${Math.round(at.x)},${Math.round(at.y)}`;
+export const middleOf = (a: CutAdd): Vec2 => (a.box ? { x: (a.box[0] + a.box[2]) / 2, y: (a.box[1] + a.box[3]) / 2 } : { x: a.at![0], y: a.at![1] });
+/** Names of one panel can differ by a rounding. */
+export function samePanel(a: string, b: string): boolean {
+  const [p, q] = [placeOf(a), placeOf(b)];
+  return !!p && !!q && p.page === q.page && Math.abs(p.x - q.x) <= 1 && Math.abs(p.y - q.y) <= 1;
+}
+
+export const noFixes = (pdf: CutFixes["pdf"]): CutFixes => ({ pdf, panels: [], areas: [], sizes: [], added: [] });
+export const isEmpty = (f: CutFixes) => !f.panels.length && !f.areas.length && !f.sizes.length && !f.added.length;
+/** The corrections of a PDF, known by its contents. */
+export const fixesOf = (all: CutFixes[] | undefined, pdf: { bytes: number; print: string }) => all?.find((f) => f.pdf.bytes === pdf.bytes && f.pdf.print === pdf.print);
+
+const MOST = 20_000;
+/** A panel is no larger than this, mm. */
+export const MAX_SIDE = 30_000;
+const side = (v: unknown): v is number => typeof v === "number" && v > 0 && v <= MAX_SIDE;
+const place = (v: unknown): v is number => typeof v === "number" && Math.abs(v) < 1e5;
+const text = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 200;
+const list = <T>(v: unknown, read: (x: any) => T | null): T[] => (Array.isArray(v) ? v.slice(0, MOST).flatMap((x) => (x && typeof x === "object" ? (read(x) ?? []) : []) as T[]) : []);
+const pair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every(side);
+
+/** Saved corrections, checked again. What is damaged is left out. */
+export function readCutFixes(raw: unknown): CutFixes[] {
+  return list(raw, (f): CutFixes | null => {
+    const p = f.pdf;
+    if (!p || !text(p.name) || !Number.isInteger(p.bytes) || p.bytes <= 0 || typeof p.print !== "string" || !/^[0-9a-f]{16}$/.test(p.print)) return null;
+    const out: CutFixes = {
+      pdf: { name: p.name, ...(typeof p.path === "string" && p.path && p.path.length <= 4000 ? { path: p.path } : {}), bytes: p.bytes, print: p.print },
+      panels: list(f.panels, (x): CutFix | null => {
+        if (!text(x.panel) || !placeOf(x.panel)) return null;
+        const fix: CutFix = { panel: x.panel, ...(side(x.width) ? { width: x.width } : {}), ...(side(x.height) ? { height: x.height } : {}), ...(x.out === true ? { out: true } : {}), ...(x.keep === true ? { keep: true } : {}), ...(text(x.color) ? { color: x.color } : {}) };
+        return fix.width || fix.height || fix.out || fix.keep ? fix : null;
+      }),
+      areas: list(f.areas, (x) => (text(x.panel) && placeOf(x.panel) && typeof x.out === "boolean" ? { panel: x.panel, out: x.out } : null)),
+      sizes: list(f.sizes, (x) => (text(x.color) && pair(x.from) && pair(x.to) ? { color: x.color, from: [...x.from] as [number, number], to: [...x.to] as [number, number] } : null)),
+      added: list(f.added, (x): CutAdd | null => {
+        if (!text(x.color) || !Number.isInteger(x.page) || x.page < 1) return null;
+        const size = { ...(side(x.width) ? { width: x.width } : {}), ...(side(x.height) ? { height: x.height } : {}) };
+        if (Array.isArray(x.box) && x.box.length === 4 && x.box.every(place) && x.box[2] > x.box[0] && x.box[3] > x.box[1]) return { page: x.page, color: x.color, box: [...x.box] as CutAdd["box"], ...size };
+        return Array.isArray(x.at) && x.at.length === 2 && x.at.every(place) && size.width && size.height ? { page: x.page, color: x.color, at: [...x.at] as [number, number], ...size } : null;
+      }),
+    };
+    return isEmpty(out) ? null : out;
+  });
+}

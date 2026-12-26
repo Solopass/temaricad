@@ -1,4 +1,4 @@
-// Arrange ▸ Cut List from PDF: a PDF is chosen, a color, and areas and panels are left out and counted again.
+// Arrange ▸ Cut List from PDF: a PDF is chosen, a color, and areas and panels are corrected by hand.
 import { afterAll, expect, test } from "bun:test";
 import { installDom, uninstallDom } from "./dom/setup";
 
@@ -16,7 +16,7 @@ const { open } = pdfOpener;
 pdfOpener.open = openPdfHere;
 afterAll(() => void (pdfOpener.open = open));
 
-test("a color is chosen, counted, and parts of it left out", async () => {
+test("a color is chosen, counted, and corrected by clicking, and the drawing keeps it", async () => {
   useDocumentStore.getState().load(newDocument());
   const el = document.createElement("div");
   document.body.appendChild(el);
@@ -49,14 +49,63 @@ test("a color is chosen, counted, and parts of it left out", async () => {
   expect(status()).toStartWith("15 panels, 3 sizes");
   const panel = (label: string) => el.querySelector(`g[aria-label="${label}"]`)!;
   const click = (e: Element) => act(async () => void e.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  const type = (label: string, text: string) => act(async () => {
+    const input = el.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const fixes = () => useDocumentStore.getState().doc.cutFixes?.[0];
   await click(panel("P-2 on page 1"));
+  await click(button("Leave Out"));
   await until(() => status().startsWith("14"));
   expect(el.textContent).toContain("1 panel left out");
   // A panel of the area that is left out brings the area back.
   await click([...el.querySelectorAll('g[aria-label="Not counted on page 1"]')].at(-1)!);
+  await click(button("Count Its Area"));
   await until(() => status().startsWith("16"));
   expect(status()).toStartWith("16 panels");
+  // One panel gets its size, then all of the most common ones.
+  await click(panel("P-2 on page 1"));
+  await type("Panel width", "31 1/2");
+  await click(button("Set Size"));
+  await until(() => status().startsWith("16 panels, 4 sizes"));
+  expect(el.textContent).toContain('Read as 30" x 24"');
+  await click(panel("P-1 on page 1"));
+  await type("Panel width", '47 1/4"');
+  await click(el.querySelector('input[aria-label="All of this size"]')!);
+  await click(button("Set Size"));
+  await until(() => el.querySelector("tbody")!.textContent!.includes('47 1/4"'));
+  expect(el.querySelector("tbody tr")!.textContent).toStartWith('P-1 ?47 1/4"24"13');
+  expect(fixes()!.sizes).toHaveLength(1);
+  // The box of one that was missed, drawn on the page.
+  await click(button("Add a Panel"));
+  const page = el.querySelector('svg[aria-label="The page"]')!;
+  const pointer = (what: string, x: number, y: number) => act(async () => void page.dispatchEvent(new MouseEvent(what, { bubbles: true, clientX: x, clientY: y, buttons: 1 })));
+  await pointer("pointerdown", 20, 20);
+  await pointer("pointermove", 60, 40);
+  await pointer("pointerup", 60, 40);
+  await until(() => status().startsWith("17"));
+  expect(fixes()!.added).toHaveLength(1);
+  expect(button("Take Away")).toBeDefined();
+  await click(button("Take Away"));
+  await until(() => status().startsWith("16"));
+  // Undo in the drawing brings it back, and the window follows.
+  await act(async () => useDocumentStore.getState().undo());
+  await until(() => status().startsWith("17"));
   expect(useDocumentStore.getState().doc.entities).toHaveLength(0);
+
+  // Closed and saved, and the same PDF opened again: everything is as it was.
+  const { parseDocument, serializeDocument } = await import("../src/io/nativeJson");
+  const saved = serializeDocument(useDocumentStore.getState().doc);
+  const before = el.querySelector("tbody")!.textContent;
+  await act(async () => useDocumentStore.getState().load(parseDocument(saved).doc));
+  await give(pdfOf(cutSheet().board(600, 0, 48, 24, OAK).board(600, 24.5, 48, 24, OAK)), "wall.pdf");
+  await until(() => el.querySelector('input[name="cut-color"]') && !el.querySelector("tbody"));
+  await until(() => !el.querySelector<HTMLInputElement>('input[name="cut-color"]')!.disabled);
+  await act(async () => el.querySelector<HTMLInputElement>('input[name="cut-color"]')!.click());
+  await until(() => status().includes("panels"));
+  expect(status()).toStartWith("17 panels");
+  expect(el.querySelector("tbody")!.textContent).toBe(before);
   await act(async () => root.unmount());
   el.remove();
-}, 30_000);
+}, 60_000);

@@ -174,6 +174,10 @@ const builders: Record<string, () => Ids> = {
     must("underlay.set", { image: PIXEL, at: [0, 0], width: 500 });
     return {};
   },
+  "cut list": () => {
+    must("cutlist.set", { pdf: { name: "sheet.pdf", bytes: 1000, print: "0123456789abcdef" }, panel: "1:100,100", width: 900 });
+    return {};
+  },
   page: () => {
     builders.shapes();
     // 300 dots per inch, as the page itself would come in.
@@ -304,6 +308,12 @@ export const GOOD: Record<string, Good> = {
   offset: ["shapes", { id: "R1", distance: 20, side: [-100, -100] }],
   "opening.add": ["walls", { wall: "W1", symbol: "builtin:door-single", at: 1000 }],
   "cut.check": ["shapes", { ids: ["R1"], units: "mm", gap: 0.5, cutter: 6 }],
+  "cutlist.set": ["cut list", { panel: ["1:100,100"], width: 1000, height: 500, color: "oak" }],
+  "cutlist.omit": ["cut list", { panel: "1:100,100", area: true, color: "oak" }],
+  "cutlist.keep": ["cut list", { panel: "1:100,100", area: true, color: "oak" }],
+  "cutlist.add": ["cut list", { page: 2, color: "oak", box: [10, 10, 60, 40], width: 1000, height: 500 }],
+  "cutlist.clear": ["cut list", { panel: "1:100,100" }],
+  "cutlist.fixes": ["cut list", {}],
   "corners.relieve": ["notched part", { ids: ["N1", "N2"], cutter: 6, style: "tbone", at: [[140, 60], [30, 30]], layers: ["layer-1"] }],
   "export.cut": ["shapes", { layers: ["Extra"], units: "in", gap: 0.5, keepPlace: true, plainNames: true }],
   "export.cutsheets": ["shapes", { ids: ["R1"], units: "in", width: 2000, height: 3000, space: 10, margin: 10, turn: "any", copies: 2, cutter: 6 }],
