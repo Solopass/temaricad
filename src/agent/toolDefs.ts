@@ -481,6 +481,76 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     file: "read",
   },
   {
+    name: "read_cut_list",
+    description:
+      "Count the panels of one type and color on the pages of a PDF sheet set, by size, for a cut list: one number for each size, how many, and their area. Never count panels or work out sizes yourself. Without color it only names the colors. It draws nothing and writes no file; export_cut_list writes the files. " +
+      "Tell the user the totals and everything in doubts, and never that the list is certain: real material is ordered and cut from it. A scan can't be read. It can take a minute.",
+    inputSchema: obj(
+      {
+        path: relPath(".pdf"),
+        color: { type: "string", description: "Words of the type or color as the color key names it, such as oak. all: a total for every color." },
+        pages: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Only these pages. Leave it out for all." },
+      },
+      ["path"],
+    ),
+    file: "read",
+  },
+  {
+    name: "correct_cut_list",
+    description:
+      "Correct the cut list that read_cut_list counted last, and only as the user says: set_size gives a panel its true width, height or both (a number such as P-2 changes all panels of that size, an id only one); leave_out takes one panel or a whole area out; add puts in a panel that was missed. It answers with the new list. Doubts can't be settled here: a person has to look at those panels.",
+    inputSchema: obj(
+      {
+        action: { type: "string", enum: ["set_size", "leave_out", "add"] },
+        panel: { type: "string", description: "Number from the last answer, such as P-2, or an id such as 2:310,455." },
+        area: { type: "string", description: "For leave_out: the letter of an area." },
+        width: { type: "string", description: 'With its unit: "59 1/2 in".' },
+        height: { type: "string", description: 'With its unit: "23 1/4 in".' },
+        page: { type: "integer", minimum: 1, description: "For add." },
+        at: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } }, required: ["x", "y"], additionalProperties: false, description: "For add: the middle of the panel in points of the page, from its lower left." },
+      },
+      ["action"],
+    ),
+  },
+  {
+    name: "set_cut_extras",
+    description:
+      "Put folded edges and waste into the cut list that read_cut_list counted last. Only when the user names the amounts. Never guess them or use a usual amount: without them, tell the user that they are not given. 0 means that the user said there are none.",
+    inputSchema: obj(
+      {
+        said: { type: "string", description: "The user's own words that name the amounts." },
+        fold: { type: "string", description: 'What a folded edge adds on every side, with its unit: "1 in". left, right, top and bottom go before it.' },
+        left: { type: "string" },
+        right: { type: "string" },
+        top: { type: "string" },
+        bottom: { type: "string" },
+        waste: { type: "number", minimum: 0, maximum: 100, description: "Percent." },
+        color: { type: "string", description: "Only for this color. Leave it out for all." },
+      },
+      ["said"],
+    ),
+  },
+  {
+    name: "export_cut_list",
+    description: "Write the cut list that read_cut_list counted last into the agent folder: a path ending in .xlsx for the spreadsheet, or in .pdf for a copy of the sheets with the panels colored and numbered (one color). One file for each call. It says again what is doubtful: tell the user.",
+    inputSchema: obj({ path: { type: "string", description: "File name inside the agent folder, such as oak.xlsx or oak.pdf. Not the name of the PDF that was read." } }, ["path"]),
+    file: "write",
+  },
+  {
+    name: "check_pdf",
+    description:
+      "First check of a PDF sheet set before a panel job: true scale against the written one, sizes that contradict each other, numbers used twice, colors missing from the color key, sheets that are missing, and whether what the user asks for is on the sheets. It gives the questions to send to whoever gave the job. Tell the user every finding with its page. No finding doesn't mean that the sheets are right.",
+    inputSchema: obj(
+      {
+        path: relPath(".pdf"),
+        asked: { type: "string", description: "What whoever gave the job wrote, word for word, with its sizes and panel numbers." },
+        pages: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Only these pages. Leave it out for all." },
+      },
+      ["path"],
+    ),
+    file: "read",
+  },
+  {
     name: "copy_holes",
     description:
       "Give panels the hole pattern of other panels, also when sizes differ. Panels are closed shapes with their number written on them; holes are circles in them. It works out all places itself: same distances to the edges, rows and columns spread evenly, more of them on larger panels, one fixed hole each. Never copy or scale the holes yourself. from and to: panel numbers such as M-12, names or ids. Put two or three different panels in from when the drawing has them, such as one at the foot of the wall and one under a window. " +
@@ -1229,7 +1299,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
 ];
 
 /** Tools that change nothing. The only ones allowed while the local model writes instructions. */
-export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions", "list_notes", "check_cutting", "check_holes"]);
+export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions", "list_notes", "check_cutting", "check_holes", "read_cut_list", "check_pdf"]);
 /** For an AI outside the app. The agent the panel starts draws itself, so its bridge leaves this out. */
 export const SEND_INSTRUCTIONS = "send_instructions";
 
@@ -1300,6 +1370,11 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_panel_sections: "panels",
   draw_panel_fixings: "panels",
   read_panels: "panels",
+  read_cut_list: "panels",
+  correct_cut_list: "panels",
+  set_cut_extras: "panels",
+  export_cut_list: "panels",
+  check_pdf: "panels",
   copy_holes: "panels",
   dimension_holes: "panels",
   check_holes: "panels",

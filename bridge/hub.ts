@@ -17,6 +17,8 @@ export interface HubOptions {
   timeoutMs?: number;
   /** Wait for a destructive tool, which waits on the user's Allow/Deny. */
   confirmTimeoutMs?: number;
+  /** For tools that read a sheet set. */
+  slowTimeoutMs?: number;
   /** How long a call waits for the app to connect first. */
   connectWaitMs?: number;
   log?(msg: string): void;
@@ -43,6 +45,9 @@ export interface Hub {
 
 /** Calls that may wait on the user's Allow/Deny (delete, overwrite, discard unsaved work). */
 const DESTRUCTIVE = new Set(AGENT_TOOLS.filter((t) => t.destructive || t.file === "read" || t.file === "write" || t.name === "new_drawing").map((t) => t.name));
+
+/** Reading the pages of a sheet set takes seconds for each page and color. */
+const SLOW = new Set(["read_cut_list", "correct_cut_list", "set_cut_extras", "export_cut_list", "check_pdf"]);
 
 const BUSY = "TemariCAD's own agent is working in the drawing now. Try again when it has finished.";
 
@@ -171,13 +176,13 @@ export function startHub(opts: HubOptions): Hub {
           throw new ToolCallError("TemariCAD was reloaded or reconnected, so the open drawing may have changed. This call was not run. Check with get_drawing_info before going on.");
       }
       const id = `c${++seq}`;
-      const wait = DESTRUCTIVE.has(name) ? (opts.confirmTimeoutMs ?? 120_000) : (opts.timeoutMs ?? 30_000);
+      const wait = SLOW.has(name) ? (opts.slowTimeoutMs ?? 300_000) : DESTRUCTIVE.has(name) ? (opts.confirmTimeoutMs ?? 120_000) : (opts.timeoutMs ?? 30_000);
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id);
           // Close any Allow/Deny box for this call so nothing runs after we gave up.
           if (app === sock) sock.send(JSON.stringify({ type: "cancel", id }));
-          reject(new ToolCallError(DESTRUCTIVE.has(name) ? "The user did not answer in time, so nothing was done." : "TemariCAD did not answer in time."));
+          reject(new ToolCallError(SLOW.has(name) ? "TemariCAD is still reading the PDF. Wait a little, then call it again with fewer pages or one color." : DESTRUCTIVE.has(name) ? "The user did not answer in time, so nothing was done." : "TemariCAD did not answer in time."));
         }, wait);
         pending.set(id, { resolve, reject, timer });
         sock.send(JSON.stringify({ type: "call", id, name, args: args ?? {} }));

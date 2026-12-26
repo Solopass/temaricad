@@ -1,0 +1,263 @@
+// Agent tools for cut lists from a PDF and for the first check of one. People order and cut from what the agent says, so
+// every answer says first whether something is doubtful, and no tool can settle a doubt: that takes a person who looks.
+import { lengthArg } from "../api/registry";
+import { fixesOf } from "../kernel/cutFixes";
+import { lengthText } from "../kernel/readPanels";
+import type { PdfSource } from "../kernel/underlay";
+import { isPdf } from "../io/pdfPage";
+import { type ColorList, type CutCheck, type CutList, type CutLists, type CutPage, CutListProblem, NO_KEY, areaText, colorNamed, foldText, hexOf, makeCutList, nameOf, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists } from "../state/cutList";
+import { allWorkbook, cutMarkedPdf, cutWorkbook } from "../state/cutListFiles";
+import { CHECK_WARNING, USUAL_QUESTIONS, firstCheck, questionsText } from "../state/firstCheck";
+import { pdfSource } from "../state/ontoPdf";
+import { openPdf } from "../state/pdfFile";
+import { oneStep } from "./commands";
+import { type Args, type Handler, fail, obj, onlyKeys, store } from "./common";
+
+/** More pages than this in one call would keep the model waiting too long. */
+const MOST_PAGES = 8;
+
+interface OpenSheets {
+  pdf: Omit<PdfSource, "page">;
+  bytes: Uint8Array;
+  total: number;
+  /** By number. Read once, as each takes seconds. */
+  pages: Map<number, CutPage>;
+}
+let sheets: OpenSheets | null = null;
+/** What the last list was of. It is counted again for every answer, so that corrections and undo always show. */
+let last: { of: OpenSheets; pages: number[]; color: string } | null = null;
+export function forgetCutSheets() {
+  sheets = null;
+  last = null;
+}
+
+function bytesOf(a: Args): Uint8Array {
+  if (typeof a.path !== "string" || !/\.pdf$/i.test(a.path)) fail("'path' must be the name of a PDF in the agent folder (see list_files)");
+  const f = obj(a._file, "file (the bridge didn't send it)");
+  if (typeof f.base64 !== "string") return fail("The bridge sent no file data");
+  const bytes = Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0));
+  if (!isPdf(bytes)) fail("That file is not a PDF.");
+  return bytes;
+}
+
+async function read(a: Args): Promise<{ of: OpenSheets; pages: number[] }> {
+  const bytes = bytesOf(a);
+  if (a.pages !== undefined && !(Array.isArray(a.pages) && a.pages.length && a.pages.every((k) => Number.isInteger(k) && (k as number) >= 1))) fail("'pages' must be a list of page numbers from 1");
+  const { page: _p, ...pdf } = pdfSource(bytes, (a.path as string).split(/[\\/]/).pop()!, typeof a._full === "string" ? a._full : null, 1);
+  const of = sheets?.pdf.print === pdf.print && sheets.pdf.bytes === pdf.bytes ? sheets : { pdf, bytes, total: 0, pages: new Map<number, CutPage>() };
+  // Opening a PDF takes its bytes away.
+  const file = await openPdf(bytes.slice()).catch((e: Error) => fail(e.message));
+  try {
+    of.total = file.pages;
+    const pages = a.pages === undefined ? Array.from({ length: file.pages }, (_, i) => i + 1) : [...new Set(a.pages as number[])].sort((p, q) => p - q);
+    const none = pages.find((k) => k > file.pages);
+    if (none) fail(`There is no page ${none}: the PDF has ${file.pages}.`);
+    if (pages.length > MOST_PAGES) fail(`The PDF has ${file.pages} pages. Give pages: the ones with the panels, at most ${MOST_PAGES}.`);
+    sheets = of;
+    for (const k of pages) if (!of.pages.has(k)) of.pages.set(k, await readCutPage(file, k).catch((e: Error) => fail(e.message)));
+    return { of, pages };
+  } finally {
+    file.close();
+  }
+}
+
+const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+const short = <T,>(list: T[], most: number) => (list.length > most ? { first: list.slice(0, most), more: list.length - most } : list);
+const checksIn = (checks: CutCheck[], most: number) => short(checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), most);
+const unsureIn = (l: CutList) => l.sizes.reduce((s, q) => s + q.unsure, 0);
+/** The first thing in every answer about a list. */
+const statusOf = (unsure: number, all: number) => (unsure ? `NOT CERTAIN: ${unsure} of ${n(all, "panel")} ${unsure === 1 ? "is" : "are"} doubtful.` : `The program has no doubt about single panels, but nobody has checked the list of ${n(all, "panel")}.`);
+function tellUser(unsure: number, fold: boolean, waste: boolean, sized = 0): string {
+  const open = [...(fold ? [] : ["folded edges were not given, so the cut size is only the visible face"]), ...(waste ? [] : ["no waste was given"])];
+  return `Say in your answer: ${[...(unsure ? [`${n(unsure, "panel")} ${unsure === 1 ? "is" : "are"} doubtful, which ones and why`] : []), ...(sized ? [`${n(sized, "panel")} ${sized === 1 ? "has" : "have"} a size that was given by hand, not read`] : []), ...open, "nobody has checked the list, so compare it with the sheets before ordering or cutting"].join("; ")}. Don't call the list certain, checked or ready to cut.`;
+}
+const extrasOf = (l: CutList) => ({ folds: l.fold ? foldText(l.fold, l.units) : "not given", waste: l.waste === null ? "not given" : `${l.waste}%` });
+
+function answerFor(list: CutList, name: string, file: string) {
+  const say = (mm: number) => lengthText(mm, list.units);
+  const unsure = unsureIn(list);
+  const doubts = list.pieces.filter((p) => p.doubt && !list.areas.find((a) => a.letter === p.area)?.out);
+  const areas = list.areas.filter((a) => a.pieces);
+  return {
+    status: statusOf(unsure, list.count),
+    file,
+    color: name,
+    panels: list.count,
+    faceArea: areaText(list.face, list.units),
+    material: areaText(list.order, list.units),
+    ...extrasOf(list),
+    sizes: short(list.sizes.map((s) => ({ panel: s.id, count: s.count, width: say(s.width), height: say(s.height), ...(list.fold ? { cutWidth: say(s.cutWidth), cutHeight: say(s.cutHeight) } : {}), ...(s.words ? { shape: s.words } : {}), ...(s.unsure ? { doubtful: s.unsure } : {}) })), 40),
+    ...(areas.length > 1 ? { areas: short(areas.map((a) => ({ area: a.letter, page: a.page, panels: a.pieces, ...(a.out ? { counted: false } : {}) })), 30) } : {}),
+    ...(doubts.length ? { doubts: short(doubts.map((p) => ({ id: p.key, panel: p.out ? "not counted" : p.id, why: p.doubt! })), 20) } : {}),
+    ...(list.pieces.some((p) => p.hand) ? { changedByHand: list.pieces.filter((p) => p.hand).length } : {}),
+    check: checksIn(list.checks, 12),
+    tellUser: tellUser(unsure, !!list.fold, list.waste !== null, list.pieces.filter((p) => p.hand === "size" && !p.out).length),
+  };
+}
+function answerForAll(all: CutLists, file: string) {
+  const lists = all.colors.flatMap((c) => (c.list?.count ? [{ name: c.name, list: c.list }] : []));
+  const [unsure, count] = [lists.reduce((s, c) => s + unsureIn(c.list), 0), lists.reduce((s, c) => s + c.list.count, 0)];
+  const none = all.colors.filter((c) => !c.list?.count).map((c) => c.name);
+  return {
+    status: statusOf(unsure, count),
+    file,
+    color: "all",
+    panels: count,
+    colors: lists.map(({ name, list }) => ({ color: name, panels: list.count, sizes: list.sizes.length, faceArea: areaText(list.face, list.units), material: areaText(list.order, list.units), ...extrasOf(list), doubtful: unsureIn(list) })),
+    ...(none.length ? { withoutPanels: none } : {}),
+    check: checksIn(all.checks, 12),
+    tellUser: tellUser(unsure, lists.every((c) => c.list.fold), lists.every((c) => c.list.waste !== null)),
+    next: "read_cut_list with one color gives its sizes and doubts.",
+  };
+}
+
+type Counted = { kind: "one"; list: CutList; name: string } | { kind: "all"; all: CutLists };
+async function count(what: NonNullable<typeof last>): Promise<Counted> {
+  const pages = what.pages.map((k) => what.of.pages.get(k)!);
+  const fixes = fixesOf(store().doc.cutFixes, what.of.pdf);
+  const o = fixes ? { fixes } : {};
+  if (what.color === "all") {
+    const named = namedColors(pages);
+    if (!named.length) fail(NO_KEY);
+    const done: ColorList[] = [];
+    for (const c of named) {
+      done.push(oneOfAll(pages, c, o));
+      // The window and the bridge get a turn in between.
+      await new Promise((go) => setTimeout(go, 0));
+    }
+    return { kind: "all", all: togetherLists(pages, done, fixes) };
+  }
+  const colors = sheetColors(pages);
+  const fit = colorNamed(colors, what.color);
+  if (fit.length !== 1) fail(`${fit.length ? `"${what.color}" fits ${fit.length} colors` : `No color is called "${what.color}"`}. There ${colors.length === 1 ? "is" : "are"}: ${colors.slice(0, 20).map((c) => c.name ?? hexOf(c.rgb)).join("; ") || "none"}.`);
+  try {
+    return { kind: "one", list: makeCutList(pages, fit[0], o), name: nameOf(fit[0]) };
+  } catch (e) {
+    if (e instanceof CutListProblem) return fail(e.message);
+    throw e;
+  }
+}
+const answer = (c: Counted, file: string) => (c.kind === "one" ? answerFor(c.list, c.name, file) : answerForAll(c.all, file));
+const before = () => last ?? fail("No cut list was read yet. Use read_cut_list first.");
+
+/** For export_cut_list, which writes a file. */
+export async function cutListFile(kind: "xlsx" | "pdf"): Promise<{ bytes: Uint8Array; told: object }> {
+  const what = before();
+  const c = await count(what);
+  const { status, color, panels, tellUser: tell } = answer(c, what.of.pdf.name);
+  const told = { status, color, panels, tellUser: tell };
+  if (c.kind === "all") return kind === "xlsx" ? { bytes: allWorkbook(c.all), told } : fail("The marked PDF shows one color. Use read_cut_list with one color, then export_cut_list again, for each color.");
+  return { bytes: kind === "xlsx" ? cutWorkbook(c.list, c.name) : cutMarkedPdf(what.of.bytes, c.list, c.name).pdf, told };
+}
+
+/** Sizes for real panels: a number alone could be inches or millimeters. */
+function sized(a: Args, key: string): string | undefined {
+  const v = a[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || !/["'″”′’]|[a-z]/i.test(v)) fail(`Give '${key}' as text with its unit, like "59 1/2 in" or "1511 mm".`);
+  try {
+    lengthArg(v, "mm", key);
+  } catch {
+    fail(`'${key}' is not a size. Give it like "59 1/2 in" or "1511 mm".`);
+  }
+  return v as string;
+}
+
+export const CUT_HANDLERS: Record<string, Handler> = {
+  async read_cut_list(a) {
+    onlyKeys(a, ["path", "color", "pages", "_file", "_full", "_stamp"], "read_cut_list");
+    if (a.color !== undefined && (typeof a.color !== "string" || !a.color.trim() || a.color.length > 200)) fail("'color' must be words of the color's name in the color key, or all");
+    const { of, pages } = await read(a);
+    if (a.color === undefined) {
+      const colors = sheetColors(pages.map((k) => of.pages.get(k)!));
+      return { file: of.pdf.name, pages: of.total, colors: colors.map((c) => c.name ?? hexOf(c.rgb)), next: colors.length ? "Nothing was counted yet. Call read_cut_list again with the color the user asked for, or all." : "No colored panels were found. A scan can't be read." };
+    }
+    const color = (a.color as string).trim();
+    const what = { of, pages, color: /^all$/i.test(color) ? "all" : color };
+    const counted = await count(what);
+    last = what;
+    return answer(counted, of.pdf.name);
+  },
+
+  async correct_cut_list(a) {
+    onlyKeys(a, ["action", "panel", "area", "width", "height", "page", "at"], "correct_cut_list");
+    const what = before();
+    const { version, loadSeq } = store();
+    const c = await count(what);
+    if (c.kind === "all") return fail("Use read_cut_list with one color first: panel numbers start again for each color.");
+    const { list, name } = c;
+    const size = { ...(a.width === undefined ? {} : { width: sized(a, "width") }), ...(a.height === undefined ? {} : { height: sized(a, "height") }) };
+    if (a.panel !== undefined && a.area !== undefined) fail("Give panel or area, not both.");
+    /** The panels that a number or a place means. */
+    const meant = () => {
+      if (typeof a.panel !== "string" || !a.panel.trim()) return fail("Give 'panel': its number in the list, such as P-2, or its id from doubts.");
+      const it = a.panel.trim();
+      const found = list.pieces.filter((p) => !p.out && (p.id.toLowerCase() === it.toLowerCase() || p.key === it));
+      if (!found.length) fail(`There is no counted panel "${it}" in this list. Numbers can change with every correction: use those of the last answer.`);
+      return found;
+    };
+    const pdf = what.of.pdf;
+    let did: string;
+    let run: [string, Record<string, unknown>];
+    if (a.action === "set_size") {
+      if (a.area !== undefined || a.page !== undefined || a.at !== undefined) fail("set_size takes panel, width and height.");
+      if (!size.width && !size.height) fail("Give the true width, height or both.");
+      const found = meant();
+      const now = (k: "width" | "height") => size[k] === undefined || found.every((p) => Math.abs(p[k] - lengthArg(size[k], "mm", k)) < 0.5);
+      if (now("width") && now("height")) fail("The list has that size already, so there is nothing to correct. A doubt can't be settled here: the user looks at the panel in Arrange > Cut List from PDF.");
+      run = ["cutlist.set", { panel: found.map((p) => p.key), ...size, color: name }];
+      did = `Size given by hand for ${n(found.length, "panel")} that ${found.length === 1 ? "was" : "were"} ${found[0].id}.`;
+    } else if (a.action === "leave_out") {
+      if (Object.keys(size).length || a.page !== undefined || a.at !== undefined) fail("leave_out takes panel or area.");
+      if (a.area !== undefined) {
+        const area = list.areas.find((q) => q.letter === String(a.area).toUpperCase() && q.pieces && !q.out) ?? fail(`There is no counted area "${a.area}". There are: ${list.areas.filter((q) => q.pieces && !q.out).map((q) => q.letter).join(", ")}.`);
+        const one = list.pieces.find((p) => p.area === area.letter && p.hand !== "added") ?? fail("That area has only panels added by hand. Leave them out one by one.");
+        run = ["cutlist.omit", { panel: one.key, area: true, color: name }];
+        did = `Area ${area.letter} with ${n(area.pieces, "panel")} left out.`;
+      } else {
+        const found = meant();
+        if (found.length > 1) fail(`${found[0].id} is ${found.length} panels, so say which one by its id (page:x,y, from the lower left of the page): ${found.slice(0, 12).map((p) => p.key).join("; ")}${found.length > 12 ? "; and more" : ""}. Ask the user when you don't know.`);
+        run = ["cutlist.omit", { panel: found[0].key, color: name }];
+        did = `${found[0].id} at ${found[0].key} left out.`;
+      }
+    } else if (a.action === "add") {
+      if (a.panel !== undefined || a.area !== undefined) fail("add takes page, at, width and height.");
+      const at = obj(a.at, "at");
+      if (!what.pages.includes(a.page as number)) fail(`'page' must be a page of this list: ${what.pages.join(", ")}.`);
+      if (typeof at.x !== "number" || typeof at.y !== "number") fail("'at' needs x and y, in points of the page from its lower left.");
+      if (!size.width || !size.height) fail("Give width and height of the added panel.");
+      const sheet = what.of.pages.get(a.page as number)!.sheet;
+      if ((at.x as number) < 0 || (at.y as number) < 0 || (at.x as number) > sheet.width || (at.y as number) > sheet.height) fail(`'at' lies off the page, which is ${Math.round(sheet.width)} by ${Math.round(sheet.height)} points.`);
+      run = ["cutlist.add", { page: a.page, at: [at.x, at.y], ...size, color: name }];
+      did = "One panel added by hand.";
+    } else return fail("'action' must be set_size, leave_out or add. A doubt can't be settled here: the user looks at the panel in Arrange > Cut List from PDF.");
+    if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was done. Try again.");
+    oneStep("correct cut list", (go) => go(run[0], { ...run[1], pdf }));
+    return { changed: did, ...answer(await count(what), pdf.name), note: "Panel numbers can be new after a correction. It is kept in the open drawing; undo takes it back." };
+  },
+
+  async set_cut_extras(a) {
+    onlyKeys(a, ["fold", "left", "right", "top", "bottom", "waste", "color", "said"], "set_cut_extras");
+    const what = before();
+    if (typeof a.said !== "string" || a.said.trim().length < 3) fail("Give 'said': the user's own words that name these amounts. When the user named none, don't use this tool: say that they are not given.");
+    const { said, ...given } = a;
+    const r = oneStep("folded edges and waste", (go) => go("cutlist.extra", { ...given, pdf: what.of.pdf }));
+    return { given: { ...(r as object), corrections: undefined }, said, ...answer(await count(what), what.of.pdf.name) };
+  },
+
+  async check_pdf(a) {
+    onlyKeys(a, ["path", "asked", "pages", "_file", "_full", "_stamp"], "check_pdf");
+    if (a.asked !== undefined && (typeof a.asked !== "string" || a.asked.length > 20_000)) fail("'asked' must be the words of whoever gave the job");
+    const { of, pages } = await read(a);
+    const r = firstCheck(pages.map((k) => of.pages.get(k)!), a.asked as string | undefined, of.total);
+    const asks = r.findings.filter((f) => f.ask).length;
+    return {
+      status: r.findings.length ? `${n(r.findings.length, "finding")}, ${asks} of them to ask about.` : "Nothing was found. That does not mean that the sheets are right.",
+      file: of.pdf.name,
+      pages: r.pages.map((p) => ({ page: p.page, sheet: p.sheet, scaleWritten: p.named.map((k) => `1:${k}`), scaleTrue: p.scale === null ? "can't be told" : `1:${+p.scale.toFixed(1)}` })),
+      findings: short(r.findings.map((f) => ({ no: f.no, text: f.text, ...(f.ask ? { ask: f.ask } : {}), pages: [...new Set(f.places.map((p) => p.page))] })), 25),
+      questions: questionsText(r.findings, of.pdf.name, USUAL_QUESTIONS),
+      tellUser: `Tell the user every finding with its page, and give the questions to send to whoever gave the job. ${CHECK_WARNING}`,
+    };
+  },
+};

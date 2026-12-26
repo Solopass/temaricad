@@ -31,6 +31,7 @@ import { openPdf } from "../state/pdfFile";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { choseUnits } from "./lengths";
 import { UNIT_NAMES } from "./toolDefs";
+import { cutListFile } from "./cutTools";
 
 const MAX_OPEN_BYTES = 20 * 1024 * 1024;
 
@@ -440,6 +441,14 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     const r = res.data as { format: string; sheets: string[]; bytes: number; base64: string };
     await okToOverwrite(a, host, path);
     return { exported: path, format: "xlsx", panels: a.panels, sheets: r.sheets, bytes: r.bytes, __file: { base64: r.base64 }, __token: handOver("export", path, a) };
+  },
+
+  async export_cut_list(a, host) {
+    onlyKeys(a, ["path", "_overwrite", "_full", "_stamp"], "export_cut_list");
+    const path = pathArg(a, ["xlsx", "pdf"]);
+    const { bytes, told } = await cutListFile(/\.pdf$/i.test(path) ? "pdf" : "xlsx");
+    await okToOverwrite(a, host, path);
+    return { exported: path, bytes: bytes.length, ...told, __file: { base64: toBase64(bytes) }, __token: handOver("export", path, a) };
   },
 
   async export_panel_cuts(a, host) {
