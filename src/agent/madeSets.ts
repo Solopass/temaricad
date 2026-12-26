@@ -16,6 +16,10 @@ function carried(e: Entity): { tool: string; tell: (doc?: CadDocument) => Told }
     return { tool: "edit_table", tell: () => ({ what: "table", rows: rows.length, firstRow: rows[0]?.join(" | ").slice(0, 80) }) };
   }
   if (e.kind !== "polyline") return null;
+  if (e.roof) {
+    const r = e.roof;
+    return { tool: "draw_roof", tell: () => ({ what: "roof plan", form: r.form, rise: round(r.slope * 12), plate: round(r.plate), eave: round(r.eave), rake: round(r.rake), ...(r.extras?.length ? { extras: r.extras.length } : {}) }) };
+  }
   if (e.panels) {
     const p = e.panels;
     return {

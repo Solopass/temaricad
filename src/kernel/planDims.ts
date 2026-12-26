@@ -7,6 +7,7 @@
 // `u` runs along a side and `d` into the building, so that one description fits all four.
 import type { Id, WallEntity } from "./types";
 import type { Vec2 } from "./vec";
+import { booleanPolygons, groupLoops, ringArea } from "./regionOps";
 import { solveWalls } from "./wallSolver";
 
 export type PlanSide = "bottom" | "left" | "top" | "right";
@@ -204,6 +205,16 @@ function sideOf(side: PlanSide, bands: Band[], openings: OpeningPoints, done: Se
     ends: corners.length ? points([corners[0], corners[corners.length - 1]]) : [],
     slanted: seen.filter((s) => s.band.dir === "slanted").map((s) => s.band.wall.id),
   };
+}
+
+/** The outside of every building that these walls make, along the outer faces of its walls. */
+export function buildingOutlines(walls: WallEntity[]): Vec2[][] {
+  return groupsOf(bandsOf(walls)).flatMap((bands) => {
+    let rings: Vec2[][] = [];
+    for (const b of bands) rings = rings.length ? booleanPolygons(rings, [b.pts], "union") : [b.pts];
+    const outer = groupLoops(rings).sort((a, b) => Math.abs(ringArea(b.outer)) - Math.abs(ringArea(a.outer)))[0]?.outer;
+    return outer ? [outer] : [];
+  });
 }
 
 /** The buildings that these walls make, and the strings of dimensions each one gets. */

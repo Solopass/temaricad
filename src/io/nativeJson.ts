@@ -8,6 +8,7 @@ import { readDxfSource } from "./dxfKeep";
 import { detailDefaults, readDetails } from "../kernel/panelDetails";
 import { readView } from "../kernel/panelView";
 import { readPanels } from "../kernel/panels";
+import { readRoof } from "../kernel/roof";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
 import { patternById } from "../kernel/hatch";
@@ -241,6 +242,12 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         } catch {
           delete any.panelView;
         }
+      }
+      if (any.roof !== undefined) {
+        const { origin, shapes } = (any.roof ?? {}) as { origin?: unknown; shapes?: unknown };
+        const roof = readRoof(any.roof);
+        if (roof && isPts([origin], 1) && isPos(shapes)) any.roof = { ...roof, origin, shapes };
+        else delete any.roof;
       }
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":
