@@ -13,6 +13,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { dirname, join, resolve } from "node:path";
 import { compareCommand } from "./compare";
 import { type CutAsk, cutListCommand } from "./cutList";
+import { firstCheckCommand } from "./firstCheck";
 import type { UnitSystem } from "../kernel/types";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
 import { Session, newDocument } from "../api/session";
@@ -222,7 +223,7 @@ function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult 
 /** The `help` result for `tcad --help` (no command) or `tcad <cmd> --help`. */
 function helpResult(cmd: string | undefined, format: unknown): CliResult {
   const env = (data: unknown): Envelope => ({ ok: true, command: "help", data, changed: emptyChange(), warnings: [], doc: { revision: 0 } });
-  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "cutlist" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "batch", "schema", "help"] }), format, 0);
+  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "cutlist" || cmd === "firstcheck" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "batch", "schema", "help"] }), format, 0);
   const c = describeCommands().find((x) => x.name === resolveName(cmd));
   if (!c) return fail("help", "unknown_command", `No command named "${cmd}".`, 2);
   return render(env(c), format, 0);
@@ -245,7 +246,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     return render({ ok: true, command: "schema", data: { commands: one }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
   }
   if (name === "help") {
-    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     const c = describeCommands().find((x) => x.name === resolveName(rest[0]));
     if (!c) return fail("help", "unknown_command", `No command named "${rest[0]}".`, 2);
     return render({ ok: true, command: "help", data: c, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
@@ -267,6 +268,27 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       return render({ ok: true, command: "compare", data: compareCommand({ ...(p.flags as object), old: file, now, ...(out ? { out } : {}) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     } catch (e) {
       return fail("compare", "file_format", (e as Error).message, 3);
+    }
+  }
+
+  if (name === "firstcheck") {
+    const bad = (why: string) => fail("firstcheck", "bad_args", why, 2);
+    if (rest.length > 1) return bad('Usage: tcad firstcheck <sheets.pdf> [--asked "what the job giver wrote"] [--pages 2,4] [--usual] [--out checked.pdf]');
+    const unknown = Object.keys(p.flags).find((k) => !["asked", "pages", "usual"].includes(k));
+    if (unknown) return bad(`Unknown flag --${unknown} for firstcheck. Accepted: --asked, --pages, --usual, --out.`);
+    const { asked, usual } = p.flags;
+    if (asked === true || asked === "") return bad('"asked" needs the words of the instructions.');
+    if (usual !== undefined && typeof usual !== "boolean") return bad('"usual" takes no value.');
+    const given = p.flags.pages;
+    const pages = given === undefined ? undefined : (Array.isArray(given) ? given : String(given).split(/[\s,]+/)).filter((v) => v !== "").map(Number);
+    if (pages && (!pages.length || pages.some((k) => !Number.isInteger(k) || k < 1))) return bad('"pages" must be page numbers, like 2,4.');
+    const out = typeof p.reserved.out === "string" ? p.reserved.out : undefined;
+    if (out && !/\.pdf$/i.test(out)) return bad("--out must end in .pdf.");
+    if (out && resolve(out) === resolve(file)) return bad("--out would overwrite the PDF. Choose another name.");
+    try {
+      return render({ ok: true, command: "firstcheck", data: firstCheckCommand({ pdf: file, ...(asked === undefined ? {} : { asked: String(asked) }), ...(pages ? { pages } : {}), ...(usual ? { usual } : {}), ...(out ? { out } : {}) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    } catch (e) {
+      return fail("firstcheck", "file_format", (e as Error).message, 3);
     }
   }
 

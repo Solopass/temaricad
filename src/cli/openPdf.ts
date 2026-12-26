@@ -1,4 +1,4 @@
-// Opening a PDF without a window, for the programs of their own that `tcad compare` and `tcad cutlist` start.
+// Opening a PDF without a window, for the programs of their own that `tcad compare`, `tcad cutlist` and `tcad firstcheck` start.
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { type PageCanvas, pageAsPicture, pageAsPixels, pdfProblem, scalesOn } from "../io/pdfPage";

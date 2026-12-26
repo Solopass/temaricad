@@ -24,6 +24,7 @@ import { dimensionFloorPlan, dimensionRooms, drawInteriors, drawTypes } from "..
 import { openCorners } from "../state/cornerRelief";
 import { openHoles } from "../state/panelHoles";
 import { openCompare } from "../state/compareVersions";
+import { openFirstCheck } from "../state/firstCheck";
 import { openCutList } from "../state/cutList";
 import { openPdfPanels } from "../state/panelsFromPdf";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
@@ -403,6 +404,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
           { label: "Panel Flat Patterns", run: drawFlatPatterns },
           { label: "Wall Sections", run: () => drawPanelView("sections") },
           { label: "Fastening Layout", run: () => drawPanelView("fixings") },
+          { label: "First Check of a PDF…", run: openFirstCheck },
           { label: "Panels from PDF…", run: openPdfPanels },
           { label: "Cut List from PDF…", run: openCutList },
           { label: "Panel Holes…", run: openHoles },

@@ -160,6 +160,20 @@ Reads the panels and their holes straight from a sheet, so that nobody has to tr
 - Afterwards **Panel Holes** copies, dimensions and checks holes, and **Save onto Copy of PDF** adds your new holes and their dimensions to the sheet. New holes get dots as wide as those the sheet has, because at true size they would be too small to see. A panel number that stands where a new hole goes moves a little on the copy, to a free spot on the same panel, and the message after saving names it. Any other word under a new hole stays where it is, because its place may mean something: the message names those too, so look at them.
 - **Before anyone cuts or drills**: Compare the panels with the sheet, above all those in the list. No professional has reviewed this reading. CLI/MCP: `panels.read`.
 
+### First Check of a PDF (`Arrange ▸ First Check of a PDF…`)
+Run this first when you get a new set of sheets. It says what to know before you count or cut anything, and writes the questions for whoever gave you the job.
+
+1. Choose the PDF.
+2. Paste what the job giver wrote, such as `Oak panels 48" x 24", start with M-12`, and press **Check Again**. Sizes and panel numbers in it are looked up on the sheets.
+3. Click a finding to see its place. A number in a box marks it on the page.
+4. Change the questions as you like, press **Copy Questions**, and send them.
+
+- **To ask**: Findings that only the job giver can answer. Each one is a question in the message. **Also ask the usual questions** adds three that no sheet answers: folded edges, waste and numbers.
+- **To know**: Findings that change how you work, such as a sheet that is printed smaller than its scale says, or a wall that goes on on another sheet.
+- **What is checked**: The true scale of every sheet; colors that are missing from the color key or look the same in it; one panel number on panels of different sizes; sizes that are written differently than drawn; detail sheets that are not in the PDF; the same part on two sheets; panels drawn over other panels.
+- **What it can't see**: Scans, pages whose letters are drawn as lines, and anything it is not sure of. An empty list does not mean that the sheets are right.
+- **Save Marked PDF** saves a copy with the places marked. Your PDF stays as it is. CLI: `tcad firstcheck sheets.pdf --asked "..." --out checked.pdf`.
+
 ### Cut List from a PDF (`Arrange ▸ Cut List from PDF…`)
 Counts all panels of one type and color on a sheet and makes the list to cut or order from: one number for each size, how many there are, and their area.
 
