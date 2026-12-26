@@ -3,6 +3,7 @@ import { openPanelDetails } from "../state/panelDetails";
 import { drawFlatPatterns } from "../state/flatCommands";
 import { exportCuttingFiles, exportPanelList, openCutting } from "../state/fileCommands";
 import { openPanels } from "../state/panels";
+import { noteOnSelection } from "../state/noteCommands";
 import { cloudSelection } from "../state/revisionCommands";
 import { openTable } from "../state/tables";
 import { openSolidView } from "../state/solidViewEdit";
@@ -79,6 +80,7 @@ export function ContextMenu() {
         ...(sel.some((e) => e.kind === "polyline" && e.panelDetails) ? [{ label: "Change Panel Details…", run: openPanelDetails }] : []),
         ...(sel.some((e) => e.kind === "text" && e.table) ? [{ label: "Change Table…", run: openTable }] : []),
         ...(sel.some((e) => e.groups?.length) ? [{ label: "Ungroup", run: ungroupSelection }] : []),
+        { label: "Note for the AI…", run: noteOnSelection },
         ...(sel.some((e) => e.revision === undefined) ? [{ label: "Revision Cloud Around This", run: cloudSelection }] : []),
         ...(sel.length ? [{ label: "Export for CNC Cutting…", run: openCutting }] : []),
         { label: "Bring to Front", run: () => reorder("front") },

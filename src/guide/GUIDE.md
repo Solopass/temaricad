@@ -361,6 +361,28 @@ Openvector (https://github.com/Microck/openvector) is a separate AGPL-3.0 tool a
 
 ---
 
+## Notes for the AI
+
+Write on the drawing what should be done, and let an AI do it.
+
+1. Press `5` (or open **Window ▸ Notes for the AI**, `Alt+6`) and click a panel, an object or an empty spot. Press `5` again to mark an area by two corners instead. You can also right-click what is selected and choose **Note for the AI…**.
+2. Type what you want in your own words, such as "make this panel 23 1/2 in wide" or "skip this strip", and press `Enter`. It works on a PDF behind the drawing too.
+3. Ask your AI to do the notes. Claude, or another AI that uses `tcad` or its MCP server, reads them with `note.list`, with the panel, objects and place on the PDF each one marks. The agent on this computer reads them too: ask it to "do the notes on the drawing".
+4. Look at what comes back. The number on the drawing and in the window shows how a note stands:
+
+- **Orange**: open, still to be done.
+- **Red**: the AI has a question, or it did the note but isn't certain and wants you to check.
+- **Green**: done, with what was changed. **Show What Changed** selects it.
+
+Click a number to open its note. Answer a question there, or write what is still wrong: the note is open again. **Remove Finished** takes the green ones away; a red one stays until you have dealt with it.
+
+- Notes are saved with the drawing, and Undo works on them. They never print or export. Untick **Show on drawing** to hide the marks.
+- A mark on an object moves along with it.
+- An AI can be wrong. Check the sizes it gives before anything is cut.
+- CLI/MCP: `note.list`, `note.add`, `note.done`, `note.ask`, `note.answer`, `note.remove`. `export.png --notes true` makes a picture with the marks.
+
+---
+
 ## Agent Bridge (Local AI)
 
 ### What it does
@@ -440,9 +462,9 @@ While an agent works, the badge in the top-right corner says what it is doing an
 ## Shortcuts & Pro Tips
 
 ### Essential Keys
-- **Tool Keys**: `V` Select, `P` Modify, `2` Lengthen, `L` Line, `D` Double Line, `W` Wall, `B` Clean Up, `R` Rect, `C` Circle, `A` Arc, `E` Ellipse, `G` Polygon, `S` Curve, `U` Guide, `M` Dimension, `T` Trim, `X` Extend, `K` Split, `O` Offset, `I` Fillet, `H` Chamfer, `Y` Symbol, `Q` Text, `3` Revision Cloud, `4` Titles & Marks, `N` Match, `Z` Boundary Hatch, `J` Measure.
+- **Tool Keys**: `V` Select, `P` Modify, `2` Lengthen, `L` Line, `D` Double Line, `W` Wall, `B` Clean Up, `R` Rect, `C` Circle, `A` Arc, `E` Ellipse, `G` Polygon, `S` Curve, `U` Guide, `M` Dimension, `T` Trim, `X` Extend, `K` Split, `O` Offset, `I` Fillet, `H` Chamfer, `Y` Symbol, `Q` Text, `3` Revision Cloud, `4` Titles & Marks, `5` Note for the AI, `N` Match, `Z` Boundary Hatch, `J` Measure.
 - **Drawing Control**: `Tab` type in HUD, `Shift` (hold) 45° lock, `Space` (hold) pan, `Enter` or Right-click finish, `Backspace` remove last vertex, `C` close continuous line/wall, `Esc` cancel / return to Select.
-- **View & Window**: `F` Fit Drawing, `Shift+F` Fit Page, `Alt+F` Zoom Selection, `Alt+Left` Previous View, `Alt+G` Grid, `Alt+W` Line Weights, `F1` This Guide, `Ctrl+/` All Shortcuts, `Alt+1..4` Toggle Palettes, `Alt+5` Agent Panel.
+- **View & Window**: `F` Fit Drawing, `Shift+F` Fit Page, `Alt+F` Zoom Selection, `Alt+Left` Previous View, `Alt+G` Grid, `Alt+W` Line Weights, `F1` This Guide, `Ctrl+/` All Shortcuts, `Alt+1..4` Toggle Palettes, `Alt+5` Agent Panel, `Alt+6` Notes for the AI.
 
 ### Pro Drafting Tips
 1. **Press-and-drag OR click-click**: Every 2-point tool supports both classic Mac press-drag-release and click-move-click.

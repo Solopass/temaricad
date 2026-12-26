@@ -53,6 +53,8 @@ const GOOD: Record<string, Good> = {
   check_cutting: { on: plate, args: () => ({ ids: [id("plate"), id("hole")], units: "mm", gap: 0.5, cutter: 6, meant: ["slant"] }) },
   relieve_corners: { on: plate, first: [["add_shapes", { shapes: [{ kind: "rect", from: { x: 60, y: 60 }, to: { x: 90, y: 80 }, name: "slot" }] }]], args: { ids: ["slot"], cutter: "1/8 in", style: "tbone" } },
   export_cutting: { on: plate, args: () => ({ ids: [id("plate"), id("hole")], units: "in", gap: 0.5, cutter: 6, meant: ["slant"], path: "cut.dxf" }) },
+  list_notes: { on: "notes from the user", args: {} },
+  answer_note: { on: "notes from the user", args: { note: 1, did: "Made it higher." } },
   add_revision: { on: plate, args: { text: "Changed", no: "5", date: "2026-01-31" } },
   edit_revision: { on: plate, args: { no: "1", text: "Changed words", date: "2026-02-01" } },
   draw_revision: { on: plate, args: () => ({ around: [id("plate")], no: "1", arc: 6 }) },

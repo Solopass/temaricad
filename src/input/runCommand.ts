@@ -80,6 +80,7 @@ export function runCommand(id: string, host: CommandHost): boolean {
     case "window.attributes":
     case "window.symbols":
     case "window.agent":
+    case "window.notes":
     case "guide.open":
       emit(id);
       return true;

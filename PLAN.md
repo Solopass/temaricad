@@ -1,6 +1,6 @@
 # TemariCad: Plan and status
 
-What is done and what is not, as of 2026-12-25. How it is built is in `ARCHITECTURE.md`; how to use it is in `README.md` and in the
+What is done and what is not, as of 2026-12-26. How it is built is in `ARCHITECTURE.md`; how to use it is in `README.md` and in the
 guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of each milestone are in the git history of this file.
 
 ## Done
@@ -20,6 +20,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | CNC parts | A DXF with only the shapes to cut, a check whether it is ready and what a cutter of a given width would get wrong, a depth for grooves, pockets, engravings and drilled holes, round holes that stay round after Subtract, parts laid out on sheets of material, room for the cutter in inside corners (dogbones and T-bones) | Dec 2026 |
 | Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines, saving the drawing onto a copy of the PDF, reading panels and holes from a PDF sheet | Dec 2026 |
 | Cut lists | All panels of one type and color on the pages of a PDF: one number for each size, count and area, as a spreadsheet and a marked copy of the PDF. Sizes and panels are corrected by clicking or by command, and the drawing keeps it | Dec 2026 |
+| Notes for the AI | A person marks a panel, object or area and types what should be done; Claude (`tcad`, MCP) or the local agent reads the notes, does them, says what changed or asks on the note | Dec 2026 |
 | Comparing versions | Two PDFs or two drawings: a list of what changed with old and new on top of each other, a copy of the PDF with numbered clouds, clouds on the drawing | Dec 2026 |
 | Saving | First save and exports without the file window | Dec 2026 |
 
@@ -157,6 +158,7 @@ Sheets, text and revisions:
 - Changing a layer's scale under a panel layout or a table makes its words lie over each other until it is drawn again, and
   the list may then still lie on the notes. The local agent is not allowed to; the app (`LayersPalette`) and `tcad` (`layer.set`) now warn.
 - Only words can be typed on a sheet: no lines, tables or clouds.
+- Notes for the AI lie on the drawing, not on a sheet, in the cut list window or on several PDF pages at once. No button hands them to the local agent yet: ask it in the Agent panel. No test with a real model so far.
 - Revision clouds don't follow objects that move later, and can't be reshaped.
 - Changing the paper or the scale doesn't check again whether the full title block has room.
 - Turning or cropping the page behind the drawing.

@@ -1,6 +1,7 @@
 // .tcad: the native file. A small wrapper around the CadDocument; the
 // document's own `version` is the schema version (migrated before validation).
 import { scheduleFields } from "../kernel/openingTags";
+import { readAiNotes } from "../kernel/aiNotes";
 import { readTitleBlock } from "../kernel/titleBlock";
 import { readPictures, readPlaced } from "../kernel/picture";
 import { readCutFixes } from "../kernel/cutFixes";
@@ -529,6 +530,9 @@ export function parseDocument(text: string): LoadResult {
     ...(readViews(d.views) ? { views: readViews(d.views) } : {}),
     ...(readLayouts(d.layouts) ? { layouts: readLayouts(d.layouts) } : {}),
   };
+  const notes = readAiNotes(d.aiNotes);
+  if (notes) doc.aiNotes = notes;
+  if (Array.isArray(d.aiNotes) && d.aiNotes.length > (notes?.length ?? 0)) warnings.push(`${d.aiNotes.length - (notes?.length ?? 0)} damaged note(s) for the AI were left out.`);
   const source = readDxfSource(d.dxfSource);
   if (source) doc.dxfSource = source;
   const pictures = readPictures(d.pictures);

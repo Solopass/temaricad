@@ -2,7 +2,7 @@
 // camera in float64; the canvas only ever sees screen pixels.
 import { paintOf } from "../kernel/materials";
 import { canvasPaint } from "./materialPaint";
-import type { CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport, SymbolDef, Id, UnitSystem } from "../kernel/types";
+import type { BBox, CadDocument, DimensionEntity, Entity, Layer, Layout, PaperViewport, SymbolDef, Id, UnitSystem } from "../kernel/types";
 import { type DimStyle, dimGeometry } from "../kernel/dimensions";
 import { TEXT_FONT, cssFont, faceOf } from "../kernel/fonts";
 import { LINE_HEIGHT, shownText, textLines, textWidth } from "../kernel/textMetrics";
@@ -690,6 +690,38 @@ export function drawUnderlay(ctx: CanvasRenderingContext2D, cam: Camera, doc: Ca
   ctx.globalAlpha = 1 - u.fade;
   ctx.imageSmoothingQuality = "high"; // thin lines of a large sheet would break up
   ctx.drawImage(img, p.x, p.y, u.w * u.size * cam.zoom, u.h * u.size * cam.zoom);
+  ctx.restore();
+}
+
+/** Where the number of a note stands on the screen. */
+const NOTE_R = 9;
+export const noteBadge = (cam: Camera, box: BBox): Vec2 => worldToScreen(cam, { x: box.minX, y: box.maxY });
+export const onNoteBadge = (cam: Camera, box: BBox, p: Vec2): boolean => {
+  const c = noteBadge(cam, box);
+  return Math.hypot(p.x - c.x, p.y - c.y) <= NOTE_R + 1;
+};
+/** A note for the AI: a dashed frame around what it is about, and its number. */
+export function drawNote(ctx: CanvasRenderingContext2D, cam: Camera, box: BBox, look: { label: string; color: string; strong?: boolean }) {
+  const a = noteBadge(cam, box);
+  const b = worldToScreen(cam, { x: box.maxX, y: box.minY });
+  ctx.save();
+  ctx.strokeStyle = look.color;
+  ctx.lineWidth = look.strong ? 3 : 1.5;
+  ctx.setLineDash([7, 4]);
+  if (b.x > a.x || b.y > a.y) ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+  ctx.setLineDash([]);
+  ctx.fillStyle = look.color;
+  ctx.beginPath();
+  ctx.arc(a.x, a.y, look.strong ? NOTE_R + 2 : NOTE_R, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "#fff";
+  ctx.stroke();
+  ctx.fillStyle = "#fff";
+  ctx.font = `bold ${look.label.length > 2 ? 9 : 11}px ${TEXT_FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(look.label, a.x, a.y + 0.5);
   ctx.restore();
 }
 

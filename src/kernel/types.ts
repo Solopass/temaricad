@@ -1,6 +1,7 @@
 // Document data model. Everything is plain, serializable data (no functions,
 // no class instances) so it can go straight into the store, undo stack and
 // the .tcad file. Model units are millimetres; angles are radians, CCW.
+import type { AiNote } from "./aiNotes";
 import type { FixingSettings } from "./fixings";
 import type { PanelDetails } from "./panelDetails";
 import type { SectionSettings } from "./wallSection";
@@ -714,6 +715,8 @@ export interface CadDocument {
   cutFixes?: CutFixes[];
   /** The files of placed pictures, as PNG or JPEG data URLs, by the name the picture has for its file. One that isn't here is missing. */
   pictures?: Record<string, string>;
+  /** Notes for the AI (kernel/aiNotes). Shown over the drawing, never plotted or exported. */
+  aiNotes?: AiNote[];
   /** The DXF this drawing was opened from. Exporting puts the changes into it (io/dxfKeep). */
   dxfSource?: DxfSource;
 }

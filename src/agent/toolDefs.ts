@@ -578,6 +578,23 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "list_notes",
+    description: "Read the notes the user put on the drawing for you: their words, and what each one marks (box in mm, panels, objects, groups). Do the ones with state open, one at a time, with the other tools. Then call answer_note for each.",
+    inputSchema: obj({}, []),
+  },
+  {
+    name: "answer_note",
+    description: "After doing what a note asks: note and did, what you changed in one sentence with sizes. When a note isn't clear, or you can't do it: note and question, and change nothing for it. Never guess a size. Give did or question, not both.",
+    inputSchema: obj(
+      {
+        note: { type: "integer", minimum: 1, description: "Number of the note from list_notes." },
+        did: { type: "string", minLength: 1, description: "What you changed." },
+        question: { type: "string", minLength: 1, description: "What you need to know from the user." },
+      },
+      ["note"],
+    ),
+  },
+  {
     name: "list_revisions",
     description: "List the revisions of the drawing, oldest first, with mark counts, display mode (cloud, triangle or none), and which sheets they appear on.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -1212,7 +1229,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
 ];
 
 /** Tools that change nothing. The only ones allowed while the local model writes instructions. */
-export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions", "check_cutting", "check_holes"]);
+export const READ_ONLY_TOOLS = new Set(["get_drawing_info", "list_entities", "measure", "view_drawing", "list_files", "list_revisions", "list_notes", "check_cutting", "check_holes"]);
 /** For an AI outside the app. The agent the panel starts draws itself, so its bridge leaves this out. */
 export const SEND_INSTRUCTIONS = "send_instructions";
 
@@ -1308,6 +1325,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   add_sheet_text: "sheet",
   edit_sheet_text: "sheet",
 
+  list_notes: "core",
+  answer_note: "core",
   find_replace_text: "core",
   edit_underlay: "core",
 

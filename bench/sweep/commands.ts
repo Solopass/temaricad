@@ -112,6 +112,16 @@ const builders: Record<string, () => Ids> = {
     must("revisions.add", { text: "First issue" });
     return { viewport: l.viewport?.id, text: t.id };
   },
+  noted: () => {
+    must("doc.set", { units: "mm" });
+    must("draw.rect", { id: "R1", from: [0, 0], to: [400, 300] });
+    must("note.add", { text: "Make this higher", on: ["R1"] });
+    must("note.add", { text: "Skip this corner", box: [[500, 0], [900, 300]] });
+    must("note.ask", { no: 2, text: "All of it?" });
+    must("note.add", { text: "Add a hole", at: [100, 100] });
+    must("note.done", { no: 3, did: "Added it.", check: true });
+    return {};
+  },
   "two viewports": () => {
     const i = builders.sheet();
     must("viewport.add", { layout: "S1", x: 10, y: 50, w: 100, h: 80, scale: 2, center: [0, 0] });
@@ -322,6 +332,12 @@ export const GOOD: Record<string, Good> = {
   "panels.export": ["panels", (i) => ({ id: i.panels })],
   "panels.info": ["panels", (i) => ({ id: i.panels })],
   purge: ["shapes", { symbols: true, layers: true, zeroLength: true }],
+  "note.add": ["sheet", { text: "Make this higher", box: [[0, 0], [500, 500]] }],
+  "note.answer": ["noted", { no: 1, text: "600 mm" }],
+  "note.ask": ["noted", { no: 1, text: "How high?" }],
+  "note.done": ["noted", { no: 1, did: "It is 600 mm high.", check: true }],
+  "note.list": ["noted", { all: true }],
+  "note.remove": ["noted", { no: 1 }],
   redo: ["history", {}],
   render: ["sheet", { as: "png", width: 600 }],
   "revisions.add": ["sheet", { text: "Second", no: "2", date: "2026-01-31" }],

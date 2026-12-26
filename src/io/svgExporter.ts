@@ -28,6 +28,8 @@ export interface PlotStyle {
   background?: string;
   /** The picture behind the drawing, in model mm. */
   underlay?: { href: string; box: BBox; opacity: number };
+  /** Notes for the AI, drawn over everything. Only for pictures to look at. */
+  notes?: { no: number; box: BBox; color: string }[];
 }
 
 const esc = (s: string) => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -136,6 +138,11 @@ export function exportSvg(dl: DisplayList, st: PlotStyle): string {
     body.push(`<image href="${esc(under.href)}" x="${f(X(minX))}" y="${f(Y(maxY))}" width="${f((maxX - minX) / s)}" height="${f((maxY - minY) / s)}" preserveAspectRatio="none" opacity="${f(under.opacity)}"/>`);
   }
   for (const m of dl.marks) mark(m);
+  for (const n of st.notes ?? []) {
+    const [x, y, w, h] = [X(n.box.minX), Y(n.box.maxY), (n.box.maxX - n.box.minX) / s, (n.box.maxY - n.box.minY) / s];
+    if (w || h) body.push(`<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="none" stroke="${n.color}" stroke-width="0.5" stroke-dasharray="2 1"/>`);
+    body.push(`<circle cx="${f(x)}" cy="${f(y)}" r="2.6" fill="${n.color}"/><text x="${f(x)}" y="${f(y + 1.2)}" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="3.4" text-anchor="middle" fill="#ffffff">${n.no}</text>`);
+  }
   if (sheet) body.push(`<rect x="0" y="0" width="${f(W)}" height="${f(H)}" fill="none" stroke="${colorFor("#000000", st)}" stroke-width="0.4"/>`);
   if (tb) {
     // Same corner as the PDF: 8 mm in from the lower-right of the sheet (or strip).
