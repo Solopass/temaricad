@@ -531,6 +531,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         right: { type: "string" },
         top: { type: "string" },
         bottom: { type: "string" },
+        bend: { type: "string", description: "What one fold takes off, from the shop's test bend, with its unit. Only when the user names it." },
         waste: { type: "number", minimum: 0, maximum: 100, description: "Percent." },
         color: { type: "string", description: "Only for this color. Leave it out for all." },
       },

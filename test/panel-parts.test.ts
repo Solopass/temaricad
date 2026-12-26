@@ -104,17 +104,41 @@ test("after a correction only the corrected panel gets a new number, and its hol
   expect(j.draw("--replace").data.check[0]).toContain("no longer in the list");
 });
 
-test("panels with folded edges get no file, and none is told apart from not said", () => {
+test("folded edges as given are in the files, unfolded and from the back, at the cut size of the list", () => {
   const j = job();
   j.draw();
+  expect(j.cut().data.check.join()).toContain("Nobody has said whether edges fold back");
   tcad("cutlist.extra", j.plan, "--fold", '1"');
-  const no = j.cut();
-  expect(no.code).toBe(1);
-  expect(no.error.message).toContain("edges fold back");
-  tcad("cutlist.extra", j.plan, "--fold", "0");
+  const whole = j.outlines().find((e) => e.kind === "polyline" && e.points.length === 4 && Math.abs(e.points[1].x - e.points[0].x) > 1200)!;
+  // One hole near the left edge of a whole panel, which is at the right when seen from the back.
+  if (whole.kind === "polyline") tcad("draw.circle", j.plan, "--args", JSON.stringify({ center: [Math.min(...whole.points.map((p) => p.x)) + 100, Math.min(...whole.points.map((p) => p.y)) + 200], r: 4 }));
+  tcad("panels.number", j.plan);
   const c = j.cut();
-  expect(c.data.inFiles).toBe(15);
-  expect(c.data.check.join()).not.toContain("fold");
+  expect(c.data).toMatchObject({ side: "back", inFiles: 15, layers: ["CUT", "SLIT", "VGROOVE", "DRILL"] });
+  const file = (panel: string) => c.data.files.find((f: { panel: string }) => f.panel === panel);
+  expect(file("P-1A")).toMatchObject({ name: "P-1A_back.dxf", width: 1270, height: 660.4, holes: 1, folded: true });
+  const dxf = strFromU8(c.files["P-1A_back.dxf"]).replace(/\r/g, "");
+  // 48" + 1" - 100 mm from the left, 1" + 200 mm up, in inches.
+  expect(dxf.includes("\n10\n45.062992\n20\n8.874016\n")).toBe(true);
+  // Every file is as large as the list says that the panel is cut.
+  const cuts = new Map((j.list().sizes as { panel: string; cutWidth: string; cutHeight: string }[]).map((s) => [s.panel, s]));
+  const inches = (mm: number) => `${+(mm / 25.4).toFixed(3)}"`;
+  for (const f of c.data.files as { panel: string; width: number; height: number }[]) expect([f.panel, inches(f.width), inches(f.height)]).toEqual([f.panel, cuts.get(f.panel)!.cutWidth, cuts.get(f.panel)!.cutHeight]);
+  const said = c.data.check.join("\n");
+  expect(said).toContain('Folded edges as given, 1" on every side');
+  expect(said).toContain("how much one fold takes off");
+  expect(said).toContain("Edges in notches and windows fold like the side they face");
+  tcad("cutlist.extra", j.plan, "--bend", '0.08"');
+  expect(j.cut().data.check.join()).not.toContain("takes off");
+  expect(j.cut().data.files.map((f: Size & { width: number }) => f.width)).toEqual(c.data.files.map((f: { width: number }) => f.width));
+  // None is told apart from not said.
+  tcad("cutlist.extra", j.plan, "--fold", "0");
+  expect(j.cut().data).toMatchObject({ inFiles: 15, side: "face" });
+  expect(j.cut().data.check.join()).not.toMatch(/fold/i);
+  // Too deep for the panels.
+  tcad("cutlist.extra", j.plan, "--fold", '20"');
+  expect(JSON.stringify(j.cut())).toContain("run into each other");
+  expect(tcad("cutlist.extra", j.plan, "--bend", '3"').error.message).toContain("at most 20 mm");
 });
 
 test("slanted panels are cut straight, thin ones are not lost, and doubts reach the list", () => {

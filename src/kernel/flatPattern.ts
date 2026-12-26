@@ -1,6 +1,7 @@
 // The flat piece a panel is cut from: its outline with the edges still unfolded, the notches that let them fold, and
 // the lines to fold along. Rules from makers' fabrication guides: the corners are taken out, inside corners are cut at
 // 45 degrees from a drilled hole, and every fold takes a little off the length. In mm from the lower left corner of the face.
+import type { CutFold } from "./cutFixes";
 import type { Panel, PanelLayout } from "./panels";
 import { edgeExtra } from "./panels";
 import type { Vec2 } from "./vec";
@@ -60,14 +61,44 @@ export function flatPattern(p: PanelLayout, drawn: Pick<Panel, "x" | "y" | "widt
   const q = fromFace(p, drawn);
   const returns = p.returns ?? [];
   const D = p.fold ?? 0;
-  const e = edgeExtra(p);
   // A corner takes the same off as any other fold; half of it falls on each side of the groove.
   const [left, right] = [q.wrap?.left, q.wrap?.right].map((w) => (w ? w - D : 0));
   const face = (r: Vec2[]) => r.map((v) => ({ x: v.x - q.x + (left && Math.abs(v.x - q.x) < EPS ? -left : right && Math.abs(v.x - q.x - q.width) < EPS ? right : 0), y: v.y - q.y }));
   const corners = [...(left ? [D / 2] : []), ...(right ? [q.width - D / 2] : [])];
-  const rings = [q.outer, ...q.holes].map(face);
+  const e = edgeExtra(p);
+  return unfold([q.outer, ...q.holes].map(face), { depth: () => e, D, second: returns[1] ? returns[0] - 1.5 * D : Infinity, corners });
+}
+
+/**
+ * A single panel whose edges fold back once, by its outline seen from the face: the outside counter-clockwise, windows
+ * clockwise. `fold`: what each side adds to the sheet, as somebody gave it, so the blank is the face and that. `bend`: what
+ * one fold takes off, when that is known: half of it lies inside the edge of the face, and so does the groove. An edge in a
+ * notch or a window folds like the side it faces.
+ */
+export function foldedPattern(rings: Vec2[][], fold: CutFold, bend = 0): FlatPattern {
+  const f = unfold(rings, { depth: (n) => fold[Math.abs(n.x) > Math.abs(n.y) ? (n.x > 0 ? "right" : "left") : n.y > 0 ? "top" : "bottom"], D: bend, second: Infinity, corners: [] });
+  // Beside a side without a fold, points lie in the middle of a straight cut.
+  const straight = (r: Vec2[]) => r.filter((b, i) => {
+    const [a, c] = [r[(i + r.length - 1) % r.length], r[(i + 1) % r.length]];
+    return Math.abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) > 1e-6 * Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - b.x, c.y - b.y);
+  });
+  return { ...f, outer: straight(f.outer), holes: f.holes.map(straight) };
+}
+
+interface Unfold {
+  /** What an edge adds to the sheet, by the direction it faces. */
+  depth: (normal: Vec2) => number;
+  /** What a fold takes off. */
+  D: number;
+  /** Where the second fold lies, from the edge of the face. */
+  second: number;
+  /** Folds around corners of the building. */
+  corners: number[];
+}
+function unfold(rings: Vec2[][], { depth, D, second, corners }: Unfold): FlatPattern {
   const out: Omit<FlatPattern, "outer" | "holes" | "box" | "area"> = { slits: [], reliefs: [], folds: [], cuts: { x: [], y: [] }, odd: [] };
   let clash = false;
+  let folded = false;
 
   const cut = rings.map((ring) => {
     const n = ring.length;
@@ -83,8 +114,12 @@ export function flatPattern(p: PanelLayout, drawn: Pick<Panel, "x" | "y" | "widt
       const [a, b] = [dirs[(i + n - 1) % n], dirs[i]];
       return Math.abs(a.x * b.y - a.y * b.x) / (1 + a.x * b.x + a.y * b.y);
     });
+    /** How deep each edge folds. */
+    const deeps = dirs.map((u) => depth({ x: u.y, y: -u.x }));
+    folded ||= deeps.some(Boolean);
     const square = (i: number) => Math.abs(lean[i] - 1) < 1e-6;
     ring.forEach((a, i) => {
+      const e = deeps[i];
       if (Math.abs(dirs[i].y) < 1e-6) out.cuts.y.push(a.y - dirs[i].x * e);
       else if (Math.abs(dirs[i].x) < 1e-6) out.cuts.x.push(a.x + dirs[i].y * e);
     });
@@ -92,24 +127,44 @@ export function flatPattern(p: PanelLayout, drawn: Pick<Panel, "x" | "y" | "widt
     ring.forEach((a, i) => {
       if (square(i)) return;
       const turn = (2 * Math.atan(lean[i]) * 180) / Math.PI;
-      out.odd.push({ at: a, angle: convex[i] ? 180 - turn : 180 + turn, stop: convex[i] && e ? Math.max(SKIN, D / 2) * lean[i] : 0 });
+      out.odd.push({ at: a, angle: convex[i] ? 180 - turn : 180 + turn, stop: convex[i] && deeps[i] && deeps[(i + n - 1) % n] ? Math.max(SKIN, D / 2) * lean[i] : 0 });
     });
-    if (!e) {
+    if (!deeps.some(Boolean)) {
       ring.forEach((a, i) => slanted(dirs[i]) && [a, ring[(i + 1) % n]].forEach((q) => (out.cuts.x.push(q.x), out.cuts.y.push(q.y))));
       ring.forEach((v, i) => !convex[i] && out.reliefs.push(v));
       return ring;
     }
-    const second = returns[1] ? returns[0] - 1.5 * D : Infinity;
     const deep = D / 2;
     return ring.flatMap((a, i) => {
       const u = dirs[i];
       const normal = { x: u.y, y: -u.x };
       const j = (i + 1) % n;
       const b = ring[j];
+      const e = deeps[i];
+      /** Depth of the other edge at a corner of this one. */
+      const beside = (v: number) => deeps[v === i ? (i + n - 1) % n : j];
+      /** Where the lines beside this edge and the next one, both at depth d, meet. */
+      const both = (d: number) => add(b, normal, d, u, (convex[j] ? 1 : -1) * d * lean[j]);
+      if (!convex[j]) {
+        if (deeps[j] === e && e) {
+          out.reliefs.push(both(-deep));
+          out.slits.push([both(-deep), both(e)]);
+        } else {
+          // From the corner to where the outsides of the two folded edges meet; none when neither folds. At another angle that is not worked out.
+          const next = { x: dirs[j].y, y: -dirs[j].x };
+          const c = add(b, normal, e ? -deep : 0, next, deeps[j] ? -deep : 0);
+          out.reliefs.push(c);
+          if (e || deeps[j]) out.slits.push([c, add(b, normal, e, next, deeps[j])]);
+          if (deeps[j] !== e && !square(j)) clash = true;
+        }
+      }
+      if (!e) return [...(!beside(i) || convex[i] ? [a] : []), ...(beside(j) && convex[j] ? [b] : [])];
       const short = Math.abs(u.x) > 0.5 ? Math.max(SKIN, deep) : deep;
       /** What the end of a folded edge stops short of its corner, at depth d. */
       const trim = (v: number) => (d: number) => {
-        if (!convex[v]) return d * lean[v];
+        if (!convex[v]) return beside(v) === e ? d * lean[v] : d > 0 ? (d * beside(v)) / e : beside(v) ? d : 0;
+        // An edge that doesn't fold needs no room.
+        if (!beside(v)) return 0;
         // At other angles both edges stop where their backs would touch.
         return (square(v) ? short : Math.max(SKIN, deep) * lean[v]) + Math.max(0, d - second) * lean[v];
       };
@@ -128,14 +183,9 @@ export function flatPattern(p: PanelLayout, drawn: Pick<Panel, "x" | "y" | "widt
         for (const d of [-deep, ...bend]) out.folds.push({ a: at(from + start(d), d), b: at(to - end(d), d) });
         // The ends of a slanted edge, which no straight cut gives.
         if (slanted(u)) for (const q of [at(from + start(e), e), at(to - end(e), e)]) (out.cuts.x.push(q.x), out.cuts.y.push(q.y));
-        pts.push(...(m || convex[i] ? [at(from + start(-deep), -deep), ...bend.map((d) => at(from + start(d), d))] : []), at(from + start(e), e), at(to - end(e), e), ...(m < stops.length - 2 ? [] : convex[j] ? [...bend.map((d) => at(to - end(d), d)), at(to - end(-deep), -deep)] : []));
+        pts.push(...(m || (convex[i] && beside(i)) ? [at(from + start(-deep), -deep), ...bend.map((d) => at(from + start(d), d))] : []), at(from + start(e), e), at(to - end(e), e), ...(m < stops.length - 2 ? [] : convex[j] && beside(j) ? [...bend.map((d) => at(to - end(d), d)), at(to - end(-deep), -deep)] : []));
       });
-      /** Where the lines beside this edge and the next one, both at depth d, meet. */
-      const both = (d: number) => add(b, normal, d, u, (convex[j] ? 1 : -1) * d * lean[j]);
-      if (!convex[j]) {
-        out.reliefs.push(both(-deep));
-        out.slits.push([both(-deep), both(e)]);
-      } else if (!square(j)) pts.push(both(-deep));
+      if (convex[j] && beside(j) && !square(j)) pts.push(both(-deep));
       return pts;
     });
   });
@@ -144,7 +194,7 @@ export function flatPattern(p: PanelLayout, drawn: Pick<Panel, "x" | "y" | "widt
   const [outer, ...holes] = clean;
   const [y0, y1] = [Math.min(...rings[0].map((v) => v.y)), Math.max(...rings[0].map((v) => v.y))];
   for (const x of corners) out.folds.push({ a: { x, y: y0 + D / 2 }, b: { x, y: y1 - D / 2 }, corner: true });
-  if (e && (crosses(clean) || clean.some((r, i) => Math.sign(areaOf(r)) !== Math.sign(areaOf(rings[i]))))) clash = true;
+  if (folded && (crosses(clean) || clean.some((r, i) => Math.sign(areaOf(r)) !== Math.sign(areaOf(rings[i]))))) clash = true;
   return {
     outer, holes, ...out,
     box: { x0: Math.min(...outer.map((v) => v.x)), y0: Math.min(...outer.map((v) => v.y)), x1: Math.max(...outer.map((v) => v.x)), y1: Math.max(...outer.map((v) => v.y)) },

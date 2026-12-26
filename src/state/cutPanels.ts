@@ -1,7 +1,7 @@
 // The panels of a cut list as objects of the drawing: closed outlines at true size with their numbers, where the PDF shows them.
 // From there on the drawing is what counts: holes are put on these panels, the cutting files are made from them, and a list
 // that is counted again (`numbersOn`) takes its numbers from them. So the three can't disagree.
-import { type CutFixes, placeOf, samePanel } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, SIDES, placeOf, samePanel } from "../kernel/cutFixes";
 import { MARK } from "../kernel/panelNumber";
 import type { PrimContext } from "../kernel/prims";
 import { POINT_MM } from "../kernel/sheetPage";
@@ -184,12 +184,14 @@ export function drawCutList(doc: CadDocument, ctx: PrimContext, list: CutList, o
   return { ops, panels: drawn, removed: gone.size, notes };
 }
 
-/** What was said about folded edges for a panel on the drawing: the fold, "none" when there are none, or null when nobody said. */
-export function foldsOf(doc: CadDocument, e: Entity): "folded" | "none" | null {
+/** What was said about the folded edges of a panel on the drawing: what each side adds, "none" when there are none, or null when nobody said. */
+export function foldsOf(doc: CadDocument, e: Entity): { fold: CutFold; bend?: number } | "none" | null {
   const from = originOf(e);
   const print = from?.print ?? doc.underlay?.pdf?.print;
-  const extras = (print ? doc.cutFixes?.find((f) => f.pdf.print === print)?.extras : undefined)?.filter((x) => x.fold) ?? [];
+  const extras = (print ? doc.cutFixes?.find((f) => f.pdf.print === print)?.extras : undefined) ?? [];
   const own = from ? extras.filter((x) => x.color && colorNamed([{ name: from.color, rgb: [0, 0, 0], spread: 0 }], x.color).some((c) => c.name)) : [];
-  const fold = (own.at(-1) ?? extras.find((x) => !x.color))?.fold;
-  return fold ? (fold.left || fold.right || fold.top || fold.bottom ? "folded" : "none") : null;
+  const given = [...own.reverse(), ...extras.filter((x) => !x.color)];
+  const fold = given.find((x) => x.fold)?.fold;
+  const bend = given.find((x) => x.bend !== undefined)?.bend;
+  return fold ? (SIDES.some((k) => fold[k]) ? { fold, ...(bend === undefined ? {} : { bend }) } : "none") : null;
 }
