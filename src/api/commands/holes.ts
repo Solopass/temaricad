@@ -38,7 +38,7 @@ const FIXED = { description: "Width of the fixed holes, a number in mm or a text
 register({
   name: "holes.copy",
   summary:
-    "Give panels the hole pattern of another panel, also when their sizes differ. Panels are closed shapes, holes are circles in them. The distances to the edges stay the same, rows and columns are spread evenly between them, and larger panels get more, so that holes don't stand farther apart than on the source. One hole of each panel is the fixed one. Give several panels in `from` when edges differ, such as one at the bottom of the wall and one under a window: each new panel takes the distances of the one with the same neighbours. `how` says how it worked; `doubts` lists every guess, with the panels and holes it is about, and must be shown to the person before anyone drills. Those holes are also named \"check this hole\".",
+    "Give panels the hole pattern of another panel, also when their sizes differ. Panels are closed shapes, holes are circles in them. The distances to the edges stay the same, rows and columns are spread evenly between them, and larger panels get more, so that holes don't stand farther apart than on the source, across and up each by itself. One hole of each panel is the fixed one. Give several panels in `from` when edges differ, such as one at the bottom of the wall and one under a window: each new panel takes the distances of the one with the same neighbours. `how` says how it worked; `doubts` lists every guess, with the panels and holes it is about, and must be shown to the person before anyone drills. Those holes are also named \"check this hole\".",
   mutates: true,
   args: {
     type: "object",
@@ -46,7 +46,7 @@ register({
       from: { ...PANELS, description: "The panels that have their holes, by number (M-12), name or id." },
       to: { ...PANELS, description: "The panels that get them, by number, name or id." },
       edges: { type: "object", properties: Object.fromEntries(EDGES.map((e) => [e, { description: `To the ${e} edge.` }])), additionalProperties: false, description: "Other distances from the middle of the holes to the edges for these panels, each a number in mm or a text with a unit. Default: as on the source." },
-      spacing: { description: "Most from one hole to the next, a number in mm or a text with a unit. Default: the most there is on the source." },
+      spacing: { description: "Most from one hole to the next, a number in mm or a text with a unit. It counts across and up. Default: the most there is on the source, each way by itself." },
       fixed: FIXED,
       replace: { type: "boolean", description: "Replace the holes a panel has. Default: panels with holes are left alone." },
     },

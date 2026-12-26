@@ -560,7 +560,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         from: { type: "array", items: { type: "string" }, minItems: 1, description: "Panels that have their holes." },
         to: { type: "array", items: { type: "string" }, minItems: 1, description: "Panels that get them." },
         edges: { ...obj({ left: size, right: size, top: size, bottom: size }, []), description: "Only when the user gives other distances from the holes to the edges for these panels." },
-        spacing: { ...size, description: "Only when the user gives the most between two holes." },
+        spacing: { ...size, description: "Only when the user gives the most between two holes. Without it columns stay as near to each other as on the source, and so do rows." },
         fixed: { ...size, description: "Width of the fixed holes, when the drawing doesn't show which ones they are." },
         replace: { type: "boolean" },
       },

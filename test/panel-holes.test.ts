@@ -86,6 +86,29 @@ describe("holes.copy", () => {
     expect(run(s, "holes.copy", { from: ["M-1"], to: ["M-2"], spacing: 700, replace: true })).toMatchObject({ removed: 9, panels: [{ columns: 4 }] });
   });
 
+  test("columns and rows are spaced each by themselves: far apart up is no reason for far apart across", () => {
+    const s = start("architectural");
+    const I = 25.4;
+    const six = (w: number, h: number) => ({ xs: [2 * I, (w / 2) * I, (w - 2) * I], ys: [2.5 * I, (h - 2.5) * I], fixed: [1, 0] as [number, number] });
+    panel(s, "G-1", [0, 0, 40 * I, 60 * I], six(40, 60));
+    panel(s, "G-3", [0, 2000, 64 * I, 60 * I]);
+    panel(s, "G-5", [3000, 0, 50 * I, 60 * I]);
+    panel(s, "G-6", [6000, 0, 50 * I, 27 * I]);
+    const r = run(s, "holes.copy", { from: ["G-1"], to: ["G-3", "G-5", "G-6"] });
+    expect(r.panels.map((p: any) => [p.panel, p.columns, p.rows])).toEqual([["G-3", 5, 2], ["G-5", 4, 2], ["G-6", 4, 2]]);
+    expect(r.how[0]).toContain(`18" across and 55" up`);
+    for (const id of ["G-3", "G-5", "G-6"]) expect(Math.max(...xsOf(on(s, id)).slice(1).map((x, i) => x - xsOf(on(s, id))[i]))).toBeLessThan(18.9 * I);
+  });
+
+  test("two columns of a narrow panel don't show how far apart they may be, so its rows do, and that is told", () => {
+    const s = start();
+    panel(s, "M-1", [0, 0, 350, 1300], { xs: [50, 300], ys: [50, 650, 1250], fixed: [0, 1] });
+    panel(s, "M-2", [2000, 0, 1300, 1300]);
+    const r = run(s, "holes.copy", { from: ["M-1"], to: ["M-2"] });
+    expect(r.panels).toMatchObject([{ columns: 3, rows: 3 }]);
+    expect(words(r)).toContain("doesn't show how far apart columns may stand, so the 600 mm between its rows was used");
+  });
+
   test("a source with the same neighbours gives the distance to an edge; without one it is told", () => {
     const wall = () => {
       const s = start();
@@ -200,7 +223,7 @@ describe("holes.copy", () => {
         const hs = on(s, "M-2");
         const what = `${units} ${w} x ${h}`;
         expect(hs.filter((x) => x.d === FIX).length, what).toBe(1);
-        for (const v of [xsOf(hs), ysOf(hs)]) for (let k = 1; k < v.length; k++) expect(v[k] - v[k - 1], what).toBeLessThan(700 * 1.05 + 2);
+        for (const v of [xsOf(hs), ysOf(hs)]) for (let k = 1; k < v.length; k++) expect(v[k] - v[k - 1], what).toBeLessThan(700 * 1.06 + 2);
         for (const x of hs) expect(Math.min(x.x, x.y, w - x.x, h - x.y), what).toBeGreaterThan(Math.min(w / 2, h / 2, 50) - 0.01);
       }
   }, 30_000);

@@ -338,7 +338,9 @@ export function copyHoles(doc: CadDocument, f: FoundHoles, from: HolePanel[], to
   const fixedFrom = from.filter((p) => p.holes.some((h) => h.fixed));
   const how: string[] = [];
   if (done.length) {
-    how.push(`The holes keep the distances to the edges that they have on ${[...new Set(from.map((p) => p.name))].join(", ")}. Rows and columns between them are spread evenly, to the nearest ${isImperial(doc.units) ? '1/16"' : "mm"}, with ${o.spacing ? `no more than ${say(o.spacing)} between holes` : `as many as it takes to stay near ${say(farthestApart(sources))}, the most there is between two holes on the source`}.`);
+    const { across, up } = farthestApart(sources);
+    const same = Math.abs(across.most - up.most) < 0.5;
+    how.push(`The holes keep the distances to the edges that they have on ${[...new Set(from.map((p) => p.name))].join(", ")}. Rows and columns between them are spread evenly, to the nearest ${isImperial(doc.units) ? '1/16"' : "mm"}, with ${o.spacing ? `no more than ${say(o.spacing)} between holes` : `as many as it takes to stay near the most there is on the source: ${same ? say(up.most) : `${say(across.most)} across and ${say(up.most)} up`}`}.`);
     if (f.fixedBy && fixedFrom.length) how.push(`One fixed hole on each panel: ${f.fixedBy === "layer" ? "told by its layer or name" : `taken to be the ${say(from.flatMap((p) => p.holes).find((h) => h.fixed)!.d)} one, the smaller size`}.`);
     if (inLayout) how.push("Panels of a panel layout: the panel cutting files take their holes from the fastening layout, not from these circles.");
     how.push("Spacing and fasteners depend on the wind and on what is behind the panels, so an engineer has to agree before anyone drills.");
