@@ -4,7 +4,7 @@
 // CutPro). So what a person has to know stands in the file name, the list and the instructions.
 import { strToU8, zipSync } from "fflate";
 import { type FixingSettings, type Hold, fixings, rivetHole } from "../kernel/fixings";
-import { flatPattern } from "../kernel/flatPattern";
+import { type FlatPattern, flatPattern } from "../kernel/flatPattern";
 import { type Panel, type PanelLayout, type PanelPicture, isImperial, samePanel } from "../kernel/panels";
 import { sheetOrder } from "../kernel/panelOrder";
 import type { UnitSystem } from "../kernel/types";
@@ -74,30 +74,36 @@ export function rounded(ring: Vec2[], r: number): CutPoint[] {
   });
 }
 
-/** `rivets`: where the board is held, on the drawing of the wall or soffit, with the radius of each hole. */
-export function cutPart(p: PanelLayout, q: Panel, o: CutOptions, rivets: { at: Vec2; fixed?: true; r: number }[] = []): CutPart {
-  const f = flatPattern(p, q);
+/** A piece whose edges fold, unfolded, from the lower left corner of its blank. `at` puts a point of the face there too. */
+export function foldedPart(f: FlatPattern, back: boolean, r: number): { part: CutPart; at: (v: Vec2) => Vec2 } {
   const { x0, y0, x1, y1 } = f.box;
-  const back = (o.side ?? defaultSide(p)) === "back";
-  const r = (o.hole ?? defaultHole(p, o.unit)) / 2;
   const at = (v: Vec2): Vec2 => ({ x: back ? x1 - v.x : v.x - x0, y: v.y - y0 });
   const line = (a: Vec2, b: Vec2): [Vec2, Vec2] => [at(a), at(b)];
+  return {
+    at,
+    part: {
+      width: x1 - x0,
+      height: y1 - y0,
+      // Turned over, an outline runs the other way round.
+      cut: [f.outer, ...f.holes].map((ring) => (back ? ring.map(at).reverse() : ring.map(at))),
+      slits: f.slits.map(([a, b]) => line(a, b)),
+      grooves: f.folds.map(({ a, b }) => line(a, b)),
+      drill: f.reliefs.map((c) => ({ c: at(c), r })),
+      fixed: [],
+      slide: [],
+      ...(f.clash ? { clash: true as const } : {}),
+    },
+  };
+}
+
+/** `rivets`: where the board is held, on the drawing of the wall or soffit, with the radius of each hole. */
+export function cutPart(p: PanelLayout, q: Panel, o: CutOptions, rivets: { at: Vec2; fixed?: true; r: number }[] = []): CutPart {
+  const r = (o.hole ?? defaultHole(p, o.unit)) / 2;
+  const { part, at } = foldedPart(flatPattern(p, q), (o.side ?? defaultSide(p)) === "back", r);
   // A soffit is drawn as a mirror on the floor shows it; the flat pattern is already turned over.
   const held = rivets.map(({ at: v, fixed, r }) => ({ c: at({ x: p.face ? q.x + q.width - v.x : v.x - q.x, y: v.y - q.y }), r, fixed }));
   const holes = (fixed: boolean) => held.filter((h) => !!h.fixed === fixed).map(({ c, r }) => ({ c, r }));
-  // Turned over, an outline runs the other way round.
-  const rings = [f.outer, ...f.holes].map((ring) => (back ? ring.map(at).reverse() : ring.map(at)));
-  return {
-    width: x1 - x0,
-    height: y1 - y0,
-    cut: p.returns ? rings : rings.map((ring) => rounded(ring, r)),
-    slits: f.slits.map(([a, b]) => line(a, b)),
-    grooves: f.folds.map(({ a, b }) => line(a, b)),
-    drill: p.returns ? f.reliefs.map((c) => ({ c: at(c), r })) : [],
-    fixed: holes(true),
-    slide: holes(false),
-    ...(f.clash ? { clash: true as const } : {}),
-  };
+  return { ...part, ...(p.returns ? {} : { cut: part.cut.map((ring) => rounded(ring, r)), drill: [] }), fixed: holes(true), slide: holes(false) };
 }
 
 interface CutPen {

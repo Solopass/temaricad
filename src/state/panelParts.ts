@@ -2,15 +2,16 @@
 // there from a cut list, or drawn by hand. One number is one part: panels that share a number and differ get no file.
 // (Layouts made by draw.panels have their own way, as they know folds and rivets: io/cutFiles.)
 import { strToU8, zipSync } from "fflate";
-import { type CutPart, type CutPoint, LAYERS, type Side, cutDxf, fileSafe, rounded } from "../io/cutFiles";
+import { type CutPart, LAYERS, type Side, cutDxf, fileSafe, foldedPart, rounded } from "../io/cutFiles";
 import { type Cell, writeXlsx } from "../io/xlsx";
+import { foldedPattern } from "../kernel/flatPattern";
 import { isImperial, sizeText } from "../kernel/panels";
 import type { PrimContext } from "../kernel/prims";
 import { ringArea } from "../kernel/regionOps";
 import type { CadDocument, Entity, Id } from "../kernel/types";
 import { MM_PER } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
-import { framed } from "./cutList";
+import { foldText, framed } from "./cutList";
 import { foldsOf, originOf } from "./cutPanels";
 import type { Op } from "./ops";
 import { DOUBT_TAG, type HolePanel, READ_TAG, checkHoles, findHoles } from "./panelHoles";
@@ -165,16 +166,18 @@ export function renumber(doc: CadDocument, d: DrawnParts, sheet = false): Renumb
 export interface PartOptions {
   side?: Side;
   unit?: "in" | "mm";
-  /** Inside corners get as round as a hole this wide, mm. */
+  /** The hole in inside corners of panels that fold, mm. The others get inside corners as round as it. */
   hole?: number;
 }
 export interface PartFile {
   name: string;
   panel: string;
   count: number;
+  /** What is cut out: with the folded edges, if there are any. */
   width: number;
   height: number;
   holes: number;
+  folded?: true;
 }
 export interface PartSet {
   zip: Uint8Array;
@@ -194,12 +197,17 @@ const names = (all: string[]) => { const one = [...new Set(all)]; return one.len
 
 export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o: PartOptions = {}): PartSet {
   const unit = o.unit ?? (isImperial(doc.units) ? "in" : "mm");
-  const side = o.side ?? "face";
   const r = (o.hole ?? (unit === "in" ? 0.5 * MM_PER.in : 10)) / 2;
+  // As for the panels of a layout: a hole of 1/4" or 6 mm where edges fold.
+  const relief = (o.hole ?? (unit === "in" ? 0.25 * MM_PER.in : 6)) / 2;
   const num = (mm: number) => +(unit === "in" ? mm / MM_PER.in : mm).toFixed(unit === "in" ? 4 : 2);
   const area = (mm2: number) => +(unit === "in" ? mm2 / 92903.04 : mm2 / 1e6).toFixed(2);
   const sq = unit === "in" ? "sq ft" : "m2";
   const all = d.groups.flatMap((g) => g.parts);
+  const said = new Map(all.map((p) => [p, foldsOf(doc, p.panel.e)]));
+  const foldOf = (p: PanelPart) => { const f = said.get(p); return f && f !== "none" ? f : null; };
+  // Grooves are cut in the back.
+  const side = o.side ?? (all.some(foldOf) ? "back" : "face");
 
   const left = new Map<string, { panels: string[]; ids: Id[] }>();
   const leave = (g: PartGroup, why: string) => {
@@ -214,21 +222,29 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   const taken = new Set<string>();
   const on = new Set<string>();
   let round = false;
+  let reliefs = false;
+  let plainHoles = false;
+  const notched: PanelPart[] = [];
+  const folds = all.some(foldOf);
   const off: { mark: string; by: number }[] = [];
   const doubtOf = (p: PanelPart) => originOf(p.panel.e)?.doubt;
   const unsureHoles = (p: PanelPart) => p.panel.holes.some((h) => h.circles.some((c) => c.tags?.includes(DOUBT_TAG)));
   for (const g of d.groups) {
     const kinds = kindsOf(g.parts);
     const [first] = kinds[0];
-    const why = g.parts.some((p) => foldsOf(doc, p.panel.e) === "folded")
-      ? "Their edges fold back. Cutting files with folds for panels from a PDF are not made yet, and a file of the visible face alone would come out too small."
-      : g.parts.some((p) => !sameShape(p, first))
+    const fold = foldOf(first);
+    const flat = fold ? foldedPart(foldedPattern(first.rings, fold.fold, fold.bend), side === "back", relief) : null;
+    const why = g.parts.some((p) => !sameShape(p, first))
         ? "One number stands on panels of different sizes or shapes. Each needs its own number."
         : kinds.length > 1
           ? "Panels with this number have different holes. Each kind needs its own number."
           : g.parts.some((p) => p.holes.some((h) => h.d < REAL_HOLE))
             ? "The width of their holes is not known."
-            : null;
+            : flat?.part.clash
+              ? "Their folded edges run into each other, in a notch or because the panel is too small for them. Ask how those edges are made."
+              : g.parts.some((p) => JSON.stringify(foldOf(p)) !== JSON.stringify(fold))
+                ? "Their edges fold back on some panels with this number and not on others."
+                : null;
     const notes = [...new Set(g.parts.flatMap((p) => doubtOf(p) ?? []))];
     if (g.parts.some(unsureHoles)) notes.push("Places of holes are not certain.");
     const colors = [...new Set(g.parts.flatMap((p) => originOf(p.panel.e)?.color ?? []))].join("; ");
@@ -236,33 +252,38 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
       const p = ps[0];
       const face = Math.abs(ringArea(p.rings[0])) - p.rings.slice(1).reduce((s, q) => s + Math.abs(ringArea(q)), 0);
       const fixed = p.holes.filter((h) => h.fixed).length;
-      return [name, g.mark, ps.length, sizeText(p.width, doc.units), sizeText(p.height, doc.units), num(p.width), num(p.height), area(face), area(face * ps.length), p.rings.length > 1 || p.rings[0].length !== 4 || face < 0.9999 * p.width * p.height ? "notched or slanted, see the file" : "rectangle", p.holes.length - fixed, fixed, colors || null, more.join(" ") || null];
+      return [name, g.mark, ps.length, sizeText(p.width, doc.units), sizeText(p.height, doc.units), num(p.width), num(p.height), ...(folds ? [flat && num(flat.part.width), flat && num(flat.part.height)] : []), area(face), area(face * ps.length), p.rings.length > 1 || p.rings[0].length !== 4 || face < 0.9999 * p.width * p.height ? "notched or slanted, see the file" : "rectangle", p.holes.length - fixed, fixed, colors || null, more.join(" ") || null];
     };
     if (why) {
       leave(g, why);
       for (const k of kinds) rows.push(row("NO FILE", k, [why, ...notes]));
       continue;
     }
-    const at = (p: Vec2): Vec2 => (side === "back" ? { x: first.width - p.x, y: p.y } : p);
-    const rings = first.rings.map((q) => rounded(side === "back" ? q.map(at).reverse() : q, r));
+    const at = flat?.at ?? ((p: Vec2): Vec2 => (side === "back" ? { x: first.width - p.x, y: p.y } : p));
     // Where nothing tells the fixed hole from the others, all are plain holes to drill.
     const known = first.holes.some((h) => h.fixed);
     const circles = (list: PartHole[]) => list.map((h) => ({ c: at(h.c), r: h.d / 2 }));
-    const part: CutPart = { width: first.width, height: first.height, cut: rings as CutPoint[][], slits: [], grooves: [], drill: known ? [] : circles(first.holes), fixed: circles(first.holes.filter((h) => h.fixed)), slide: known ? circles(first.holes.filter((h) => !h.fixed)) : [] };
-    const base = `${fileSafe(g.mark) || "panel"}_${side}`;
-    let name = base;
-    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base}_${i}`;
+    const base: CutPart = flat?.part ?? { width: first.width, height: first.height, cut: first.rings.map((q) => rounded(side === "back" ? q.map(at).reverse() : q, r)), slits: [], grooves: [], drill: [], fixed: [], slide: [] };
+    const part: CutPart = { ...base, drill: [...base.drill, ...(known ? [] : circles(first.holes))], fixed: circles(first.holes.filter((h) => h.fixed)), slide: known ? circles(first.holes.filter((h) => !h.fixed)) : [] };
+    const stem = `${fileSafe(g.mark) || "panel"}_${side}`;
+    let name = stem;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${stem}_${i}`;
     taken.add(name.toLowerCase());
     name += ".dxf";
     zip[name] = strToU8(cutDxf(part, unit));
     on.add("CUT");
     if (part.drill.length) on.add("DRILL");
+    if (part.grooves.length) on.add("VGROOVE");
+    if (part.slits.length) on.add("SLIT");
+    reliefs ||= base.drill.length > 0;
+    plainHoles ||= !known && first.holes.length > 0;
+    if (flat && (first.rings.length > 1 || first.rings[0].length !== 4)) notched.push(first);
     if (part.fixed.length) on.add("RIVET_FIXED");
     if (part.slide.length) on.add("RIVET_SLIDE");
-    round ||= rings.some((q) => q.some((v) => v.bulge));
+    round ||= part.cut.some((q) => q.some((v) => v.bulge));
     const by = Math.max(...g.parts.map((p) => holesOff(first, p) ?? 0));
     if (by > SAME) off.push({ mark: g.mark, by });
-    files.push({ name, panel: g.mark, count: g.parts.length, width: first.width, height: first.height, holes: first.holes.length });
+    files.push({ name, panel: g.mark, count: g.parts.length, width: part.width, height: part.height, holes: first.holes.length, ...(flat ? { folded: true as const } : {}) });
     rows.push(row(name, g.parts, notes));
   }
 
@@ -271,7 +292,11 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   if (off.length) check.push(`The holes are drawn a little differently on panels with the same number, by up to ${sizeText(Math.max(...off.map((q) => q.by)), doc.units)}. The files have the most common or most even way: ${names(off.map((q) => q.mark))}.`);
   const by = (what: string, ps: PanelPart[]) => ps.length && check.push(`${what}: ${names(ps.map((p) => p.mark))}.`);
   if (d.unnumbered.length) check.push(`${d.unnumbered.length} outline${d.unnumbered.length === 1 ? "" : "s"} read from the PDF ${d.unnumbered.length === 1 ? "has" : "have"} no number, so ${d.unnumbered.length === 1 ? "it is" : "they are"} not in the files or the list.`);
-  if (all.some((p) => foldsOf(doc, p.panel.e) === null)) check.push("Nobody has said whether edges fold back. The files show the visible face, with nothing added for folds: ask before anyone cuts.");
+  if ([...said.values()].includes(null)) check.push("Nobody has said whether edges fold back. The files show the visible face, with nothing added for folds: ask before anyone cuts.");
+  const amounts = [...new Set(all.flatMap((p) => { const f = foldOf(p); return f ? [foldText(f.fold, unit)] : []; }))];
+  if (amounts.length) check.push(`Folded edges as given, ${amounts.join("; ")}: the sheet is that much larger than the face. Each edge folds back once, by 90 degrees. Make a test bend and compare before the rest is cut.`);
+  if (all.some((p) => foldOf(p) && foldOf(p)!.bend === undefined)) check.push("Nobody has said how much one fold takes off, so the grooves lie right on the edges of the face. Ask the shop where they go.");
+  by("Edges in notches and windows fold like the side they face, which nobody has said", notched);
   const reasons = new Map<string, PanelPart[]>();
   for (const p of all) { const q = doubtOf(p); if (q) (reasons.get(q) ?? reasons.set(q, []).get(q)!).push(p); }
   const doubtful = [...reasons].sort((a, b) => b[1].length - a[1].length);
@@ -290,10 +315,10 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   for (const [type, ps] of kinds) check.push(`${WORDS[type] ?? type}: ${names(ps)}.`);
 
   if (files.length) {
-    const heads = ["File", "Panel", "Quantity", "Width", "Height", `Width (${unit})`, `Height (${unit})`, `Face, ${sq} each`, `Face, ${sq} total`, "Shape", "Holes, sliding or plain", "Holes, fixed", "Type and color", "Check first"];
+    const heads = ["File", "Panel", "Quantity", "Width", "Height", `Width (${unit})`, `Height (${unit})`, ...(folds ? [`Cut width with folds (${unit})`, `Cut height with folds (${unit})`] : []), `Face, ${sq} each`, `Face, ${sq} total`, "Shape", "Holes, sliding or plain", "Holes, fixed", "Type and color", "Check first"];
     const total = (i: number): Cell => ({ sum: [2, rows.length + 1], value: +rows.reduce((s, q) => s + (q[i] as number), 0).toFixed(2) });
     zip["Cutting list.xlsx"] = writeXlsx([
-      { name: "Cutting list", rows: [heads, ...rows, heads.map((_, i) => (i === 0 ? `Total: ${files.length} files` : i === 2 || i === 8 ? total(i) : null))], widths: [18, 10, 10, 13, 13, 12, 12, 12, 12, 30, 14, 12, 30, 90], total: 1 },
+      { name: "Cutting list", rows: [heads, ...rows, heads.map((_, i) => (i === 0 ? `Total: ${files.length} files` : i === 2 || heads[i] === `Face, ${sq} total` ? total(i) : null))], widths: [18, 10, 10, 13, 13, 12, 12, ...(folds ? [14, 14] : []), 12, 12, 30, 14, 12, 30, 90], total: 1 },
       { name: "Check first", rows: [["What to look at before anything is cut"], ...check.map((c): Cell[] => [c]), ...[...left].map(([why, l]): Cell[] => [`No file for ${l.panels.join(", ")}. ${why}`])], widths: [140] },
     ]);
     const text = [
@@ -301,9 +326,10 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
       "DO NOT CUT YET: no professional has checked these files. Compare sizes and holes with the sheets, and look at the points below.",
       ...[...left].map(([why, l]) => `NO FILE FOR: ${l.panels.join(", ")}. ${why}`),
       ...(check.length ? [`LOOK AT:\r\n${check.map((c) => `  - ${c}`).join("\r\n")}`] : []),
-      `Every DXF is one panel at full size (1:1). The cutting list says how many of each. One drawing unit is one ${unit === "in" ? "inch" : "millimeter"}. The lower left corner is at 0,0.`,
-      side === "back" ? "The files show the BACK of the panel. They are already mirrored: do not mirror them again." : "The files show the FINISHED FACE of the panel. Mirror them if you cut with the finished face down.",
-      `Layers:\r\n${LAYERS.filter((l) => on.has(l.name)).map((l) => `  ${l.name.padEnd(11)} ${l.name === "DRILL" ? "Holes, at the size drawn. Nothing on the drawing says which one is the fixed one." : l.what}`).join("\r\n")}`,
+      `Every DXF is one panel${folds ? ", unfolded," : ""} at full size (1:1). The cutting list says how many of each. One drawing unit is one ${unit === "in" ? "inch" : "millimeter"}. The lower left corner is at 0,0.`,
+      side === "back" ? "The files show the BACK of the panel, as it lies with its finished face down. They are already mirrored: do not mirror them again." : "The files show the FINISHED FACE of the panel. Mirror them if you cut with the finished face down.",
+      `Layers:\r\n${LAYERS.filter((l) => on.has(l.name)).map((l) => `  ${l.name.padEnd(11)} ${l.name === "DRILL" ? [...(reliefs ? [l.what] : []), ...(plainHoles ? ["Holes, at the size drawn. Nothing on the drawing says which one is the fixed one."] : [])].join(" ") : l.what}`).join("\r\n")}`,
+      ...(folds ? ["Shape and depth of the grooves: as the maker of the sheet asks. Holes for clips and corner angles are not in the files, unless they are on the drawing."] : []),
       ...(round ? [`Inside corners have a radius of ${num(r)} ${unit}, or less where an edge is too short for it.`] : []),
     ];
     zip["READ ME FIRST.txt"] = strToU8(`${text.join("\r\n\r\n")}\r\n`);

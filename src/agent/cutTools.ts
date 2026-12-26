@@ -273,7 +273,7 @@ export const CUT_HANDLERS: Record<string, Handler> = {
   },
 
   async set_cut_extras(a) {
-    onlyKeys(a, ["fold", "left", "right", "top", "bottom", "waste", "color", "said"], "set_cut_extras");
+    onlyKeys(a, ["fold", "left", "right", "top", "bottom", "bend", "waste", "color", "said"], "set_cut_extras");
     const what = before();
     if (typeof a.said !== "string" || a.said.trim().length < 3) fail("Give 'said': the user's own words that name these amounts. When the user named none, don't use this tool: say that they are not given.");
     const { said, ...given } = a;

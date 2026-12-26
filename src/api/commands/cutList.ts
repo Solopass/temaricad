@@ -1,6 +1,6 @@
 // cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
 // with the drawing, and Arrange ▸ Cut List from PDF, count with them.
-import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, MAX_FOLD, MAX_SIDE, MAX_WASTE, SIDES, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
+import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, MAX_BEND, MAX_FOLD, MAX_SIDE, MAX_WASTE, SIDES, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
 import { MAX_IMAGE, imageSize, readSource } from "../../kernel/underlay";
 import { readPacked } from "../../kernel/underlayLines";
 import { lengthText } from "../../kernel/readPanels";
@@ -256,6 +256,7 @@ register({
       right: { description: EDGE },
       top: { description: EDGE },
       bottom: { description: EDGE },
+      bend: { description: "What one fold takes off the length, from the shop's test bend, with its unit. The folded edges are given with it taken off already; it only moves the grooves in the cutting files, half of it into the face." },
       waste: { description: "Waste in percent, added to the material." },
       clear: { type: "boolean", description: "true: first forget what was given before for this color, or without color for every one." },
       pdf: PDF,
@@ -265,16 +266,20 @@ register({
   run(s, a) {
     const color = colorArg(a.color);
     const waste = a.waste === undefined ? undefined : wasteArg(a.waste);
-    if (!foldsArg(a) && waste === undefined && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom or waste, or clear: true.", { argument: "fold" });
+    const bend = a.bend === undefined ? undefined : foldArg(a.bend, "bend");
+    if (bend !== undefined && bend > MAX_BEND) throw new CommandError("bad_args", '"bend" is what one fold takes off, so at most 20 mm.', { argument: "bend" });
+    const given = !!foldsArg(a) || waste !== undefined || bend !== undefined;
+    if (!given && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom, bend or waste, or clear: true.", { argument: "fold" });
     const mine = (e: CutExtra) => e.color?.toLowerCase() === color?.toLowerCase();
     return change(s, a, "Folded Edges and Waste", (f) => {
       const old = f.extras?.find(mine);
-      if (a.clear && !old && !foldsArg(a) && waste === undefined) throw new CommandError("not_found", color ? "Nothing was given for this color by itself. Without color, what was given for every color is cleared." : "Nothing was given for every color.");
+      if (a.clear && !old && !given) throw new CommandError("not_found", color ? "Nothing was given for this color by itself. Without color, what was given for every color is cleared." : "Nothing was given for every color.");
       const was = a.clear ? undefined : old;
       const fold = foldsArg(a, was?.fold) ?? was?.fold;
       const percent = waste ?? was?.waste;
-      const next: CutExtra = { ...(color ? { color } : {}), ...(fold ? { fold } : {}), ...(percent === undefined ? {} : { waste: percent }) };
-      const all = [...(f.extras ?? []).filter((e) => !mine(e)), ...(fold || percent !== undefined ? [next] : [])];
+      const takes = bend ?? was?.bend;
+      const next: CutExtra = { ...(color ? { color } : {}), ...(fold ? { fold } : {}), ...(takes === undefined ? {} : { bend: takes }), ...(percent === undefined ? {} : { waste: percent }) };
+      const all = [...(f.extras ?? []).filter((e) => !mine(e)), ...(fold || percent !== undefined || takes !== undefined ? [next] : [])];
       if (all.length) f.extras = all;
       else delete f.extras;
       return { extra: next };

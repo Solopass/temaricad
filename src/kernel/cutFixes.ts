@@ -38,6 +38,8 @@ export interface CutExtra {
   /** The type and color it is for. Without it: all of them that have none of their own. */
   color?: string;
   fold?: CutFold;
+  /** What one fold takes off the length, mm. `fold` has it taken off already; this only says where the grooves go. */
+  bend?: number;
   /** Percent of the material. */
   waste?: number;
 }
@@ -76,6 +78,8 @@ export const fixesOf = (all: CutFixes[] | undefined, pdf: { bytes: number; print
 const MOST = 20_000;
 /** A folded edge is no wider than this, mm. */
 export const MAX_FOLD = 1000;
+/** One fold takes off no more than this, mm. */
+export const MAX_BEND = 20;
 export const MAX_WASTE = 100;
 /** A panel is no larger than this, mm. */
 export const MAX_SIDE = 30_000;
@@ -91,8 +95,8 @@ function readExtra(x: any): CutExtra | null {
   // One that lost its color would count for every other one too.
   if (x.color !== undefined && !text(x.color)) return null;
   const fold = x.fold && typeof x.fold === "object" && SIDES.every((k) => within(x.fold[k], MAX_FOLD)) ? (Object.fromEntries(SIDES.map((k) => [k, x.fold[k]])) as unknown as CutFold) : null;
-  const out: CutExtra = { ...(x.color ? { color: x.color } : {}), ...(fold ? { fold } : {}), ...(within(x.waste, MAX_WASTE) ? { waste: x.waste } : {}) };
-  return out.fold || out.waste !== undefined ? out : null;
+  const out: CutExtra = { ...(x.color ? { color: x.color } : {}), ...(fold ? { fold } : {}), ...(within(x.bend, MAX_BEND) ? { bend: x.bend } : {}), ...(within(x.waste, MAX_WASTE) ? { waste: x.waste } : {}) };
+  return out.fold || out.waste !== undefined || out.bend !== undefined ? out : null;
 }
 
 /** Saved corrections, checked again. What is damaged is left out. */
