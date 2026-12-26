@@ -1,0 +1,92 @@
+// `tcad cutlist sheet.pdf --color "OAK"`: how many panels of each size one type and color has on the pages of a PDF, as a
+// spreadsheet and as a copy of the PDF with the same numbers. Without a color it says which colors there are.
+// The command line is not async, so `run` starts this file as a program of its own (see pdfPage.ts):
+//   bun cutList.ts <JSON of CutAsk>
+// The last line it prints is JSON: the answer, or { problem }.
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { lengthText } from "../kernel/readPanels";
+import { type CutPage, colorNamed, hexOf, inArea, makeCutList, readCutPage, sheetColors } from "../state/cutList";
+import { CUT_WARNING, cutMarkedPdf, cutWorkbook } from "../state/cutListFiles";
+import { openHere } from "./openPdf";
+
+export interface CutAsk {
+  pdf: string;
+  /** From 1. Default: all. */
+  pages?: number[];
+  /** Words of its name in the color key, or #rrggbb. */
+  color?: string;
+  /** What the list calls it. Default: its name in the color key. */
+  name?: string;
+  scale?: number;
+  skip?: string[];
+  keep?: string[];
+  prefix?: string;
+  /** The spreadsheet, and the marked PDF. */
+  out?: string;
+  marked?: string;
+}
+
+/** Throws with what is wrong. */
+export function cutListCommand(ask: CutAsk): Record<string, unknown> {
+  try {
+    readFileSync(ask.pdf);
+  } catch {
+    throw new Error(`There is no file "${ask.pdf}".`);
+  }
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), JSON.stringify(ask)], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28, windowsHide: true });
+  const answer = JSON.parse(r.stdout?.toString().trim().split("\n").at(-1) || '{"problem":"The PDF could not be read."}') as { problem?: string } & Record<string, unknown>;
+  if (answer.problem) throw new Error(answer.problem);
+  return answer;
+}
+
+async function make(ask: CutAsk): Promise<Record<string, unknown>> {
+  const pdf = await openHere(ask.pdf);
+  const wanted = [...new Set(ask.pages ?? Array.from({ length: pdf.pages }, (_, i) => i + 1))].sort((a, b) => a - b);
+  const none = wanted.find((k) => k > pdf.pages);
+  if (none) throw new Error(`There is no page ${none}: the PDF has ${pdf.pages}.`);
+  const pages: CutPage[] = [];
+  for (const k of wanted) pages.push(await readCutPage(pdf, k));
+  const colors = sheetColors(pages);
+  const shown = colors.map((c) => ({ ...(c.name ? { name: c.name } : {}), color: hexOf(c.rgb) }));
+  if (ask.color === undefined) return { pages: pdf.pages, colors: shown, next: colors.length ? "Give one of them with --color." : "No colored panels were found. Give a color as --color #rrggbb." };
+  const fit = colorNamed(colors, ask.color);
+  if (fit.length !== 1) throw new Error(`${fit.length ? `"${ask.color}" fits ${fit.length} colors` : `No color is called "${ask.color}"`}. There ${shown.length === 1 ? "is" : "are"}: ${shown.map((c) => c.name ?? c.color).join("; ") || "none"}.`);
+  const list = makeCutList(pages, fit[0], ask);
+  const name = ask.name ?? fit[0].name ?? hexOf(fit[0].rgb);
+  const notes: string[] = [];
+  if (ask.out) writeFileSync(ask.out, cutWorkbook(list, name));
+  if (ask.marked) {
+    const made = cutMarkedPdf(new Uint8Array(readFileSync(ask.pdf)), list, name);
+    writeFileSync(ask.marked, made.pdf);
+    notes.push(...made.notes);
+  }
+  const say = (mm: number) => lengthText(mm, list.units);
+  const unit = list.units === "in" ? "sqFt" : "m2";
+  const area = (mm2: number) => +inArea(mm2, list.units).toFixed(2);
+  return {
+    color: name,
+    panels: list.count,
+    [unit]: area(list.face),
+    [`${unit}Wall`]: area(list.cover),
+    joint: list.joint ? say(list.joint) : null,
+    scales: list.scales.map((s) => ({ page: s.page, scale: +s.scale.toFixed(2) })),
+    sizes: list.sizes.map((s) => ({ panel: s.id, width: say(s.width), height: say(s.height), count: s.count, [unit]: area(s.face * s.count), ...(s.words ? { shape: s.words } : {}), from: s.written })),
+    areas: list.areas.filter((a) => a.pieces).map((a) => ({ area: a.letter, page: a.page, panels: a.pieces, [unit]: area(a.face), ...(a.out ? { counted: false } : {}), ...(a.why ? { why: a.why } : {}) })),
+    check: [...list.checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), CUT_WARNING],
+    ...(notes.length ? { notes } : {}),
+    ...(ask.out ? { file: ask.out } : {}),
+    ...(ask.marked ? { marked: ask.marked } : {}),
+  };
+}
+
+if (import.meta.main) {
+  let out: Record<string, unknown>;
+  try {
+    out = await make(JSON.parse(process.argv[2]) as CutAsk);
+  } catch (e) {
+    out = { problem: (e as Error).message };
+  }
+  process.stdout.write(`\n${JSON.stringify(out)}\n`, () => process.exit(0));
+}

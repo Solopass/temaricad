@@ -12,6 +12,7 @@ import { withOriginal, withPicture, withSheet } from "./pictureFile";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { compareCommand } from "./compare";
+import { type CutAsk, cutListCommand } from "./cutList";
 import type { UnitSystem } from "../kernel/types";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
 import { Session, newDocument } from "../api/session";
@@ -221,7 +222,7 @@ function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult 
 /** The `help` result for `tcad --help` (no command) or `tcad <cmd> --help`. */
 function helpResult(cmd: string | undefined, format: unknown): CliResult {
   const env = (data: unknown): Envelope => ({ ok: true, command: "help", data, changed: emptyChange(), warnings: [], doc: { revision: 0 } });
-  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "batch", "schema", "help"] }), format, 0);
+  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "cutlist" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "batch", "schema", "help"] }), format, 0);
   const c = describeCommands().find((x) => x.name === resolveName(cmd));
   if (!c) return fail("help", "unknown_command", `No command named "${cmd}".`, 2);
   return render(env(c), format, 0);
@@ -244,7 +245,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     return render({ ok: true, command: "schema", data: { commands: one }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
   }
   if (name === "help") {
-    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     const c = describeCommands().find((x) => x.name === resolveName(rest[0]));
     if (!c) return fail("help", "unknown_command", `No command named "${rest[0]}".`, 2);
     return render({ ok: true, command: "help", data: c, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
@@ -266,6 +267,30 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       return render({ ok: true, command: "compare", data: compareCommand({ ...(p.flags as object), old: file, now, ...(out ? { out } : {}) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     } catch (e) {
       return fail("compare", "file_format", (e as Error).message, 3);
+    }
+  }
+
+  if (name === "cutlist") {
+    const bad = (why: string) => fail("cutlist", "bad_args", why, 2);
+    if (rest.length > 1) return bad('Usage: tcad cutlist <sheet.pdf> [--color "OAK"] [--pages 2,4] [--name "Oak planks"] [--scale 64] [--skip B,C] [--keep D] [--prefix P-] [--out list.xlsx]');
+    const known = ["pages", "color", "name", "scale", "skip", "keep", "prefix"];
+    const unknown = Object.keys(p.flags).find((k) => !known.includes(k));
+    if (unknown) return bad(`Unknown flag --${unknown} for cutlist. Accepted: ${known.map((k) => `--${k}`).join(", ")}, --out.`);
+    const f = p.flags;
+    const parts = (v: unknown) => (Array.isArray(v) ? v : String(v).split(/[\s,]+/)).map(String).filter(Boolean);
+    const pages = f.pages === undefined ? undefined : parts(f.pages).map(Number);
+    if (pages && (!pages.length || pages.some((k) => !Number.isInteger(k) || k < 1))) return bad('"pages" must be page numbers, like 2,4.');
+    if (f.scale !== undefined && !(typeof f.scale === "number" && f.scale > 0)) return bad('"scale" must be a number above 0.');
+    const out = typeof p.reserved.out === "string" ? p.reserved.out : undefined;
+    if (out && !/\.xlsx$/i.test(out)) return bad("--out must end in .xlsx. The marked PDF is written beside it.");
+    if (out && f.color === undefined) return bad("Give --color too. Without --out and --color, cutlist says which colors there are.");
+    const marked = out?.replace(/\.xlsx$/i, " marked up.pdf");
+    if (marked && resolve(marked) === resolve(file)) return bad("--out would overwrite the PDF. Choose another name.");
+    const ask: CutAsk = { pdf: file, ...(pages ? { pages } : {}), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }), ...Object.fromEntries((["color", "name", "prefix"] as const).flatMap((k) => (f[k] === undefined ? [] : [[k, String(f[k])]]))), ...(out ? { out, marked } : {}) };
+    try {
+      return render({ ok: true, command: "cutlist", data: cutListCommand(ask), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    } catch (e) {
+      return fail("cutlist", "file_format", (e as Error).message, 3);
     }
   }
 

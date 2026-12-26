@@ -7,6 +7,8 @@ import { type Box, type Matrix, type Ops, type Paint, by, to, walkPage } from ".
 
 /** More than this is a picture made of lines, not a drawing of panels. */
 const MOST = 400_000;
+/** For cut lists, where a wall can be colored with tens of thousands of small triangles. */
+export const EVERY_LINE = 3_000_000;
 /** Circles larger than this on paper are no holes; they stay shapes. */
 const DOT = 20;
 
@@ -24,11 +26,12 @@ function circleOf(pts: Vec2[]): { c: Vec2; r: number } | null {
   return gap < 1.2 ? { c, r } : null;
 }
 
-export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayLike<any> }, OPS: Ops, page: number[], w: number, h: number, shows: (group: unknown) => boolean): Pick<SheetPage, "shapes" | "dots" | "pictured" | "more"> {
+export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayLike<any> }, OPS: Ops, page: number[], w: number, h: number, shows: (group: unknown) => boolean, most = MOST): Pick<SheetPage, "shapes" | "dots" | "pictured" | "pictures" | "more"> {
   const shapes: SheetShape[] = [];
   const dots: SheetDot[] = [];
   let size = 0;
   let pictured = 0;
+  const pictures: Vec2[][] = [];
 
   const add = (raw: Vec2[], ends: boolean, curved: boolean, p: Paint) => {
     const pts = raw.filter((q, i) => !i || dist(q, raw[i - 1]) > 1e-4);
@@ -47,7 +50,7 @@ export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayL
     size += pts.length;
     const edge = p.stroke === null ? 0 : p.width * Math.sqrt(Math.abs(p.m[0] * p.m[3] - p.m[1] * p.m[2]));
     if (round) dots.push({ ...round, ...(edge > 0 ? { edge } : {}), ...look });
-    else shapes.push({ pts, closed: closed && pts.length > 2, ...look, ...(p.dashed ? { dashed: true as const } : {}), ...(out ? { cut: true as const } : {}), ...(curved ? { curved: true as const } : {}) });
+    else shapes.push({ pts, closed: closed && pts.length > 2, ...look, ...(edge > 0 ? { width: edge } : {}), ...(p.dashed ? { dashed: true as const } : {}), ...(out ? { cut: true as const } : {}), ...(curved ? { curved: true as const } : {}) });
   };
 
   const path = (data: ArrayLike<number>, p: Paint) => {
@@ -96,20 +99,22 @@ export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayL
     const c = [to(m, 0, 0), to(m, 1, 0), to(m, 1, 1), to(m, 0, 1)];
     const wide = Math.min(clip.x1, Math.max(...c.map((p) => p.x))) - Math.max(clip.x0, Math.min(...c.map((p) => p.x)));
     const high = Math.min(clip.y1, Math.max(...c.map((p) => p.y))) - Math.max(clip.y0, Math.min(...c.map((p) => p.y)));
-    if (wide > 0 && high > 0) pictured += (wide * high) / (w * h);
+    if (!(wide > 0 && high > 0)) return;
+    pictured += (wide * high) / (w * h);
+    pictures.push(c);
   };
-  walkPage(ops, OPS, page, w, h, shows, { path, picture, more: () => size < MOST });
-  return { shapes, dots, pictured: Math.min(1, pictured), ...(size >= MOST ? { more: true as const } : {}) };
+  walkPage(ops, OPS, page, w, h, shows, { path, picture, more: () => size < most });
+  return { shapes, dots, pictured: Math.min(1, pictured), ...(pictures.length ? { pictures } : {}), ...(size >= most ? { more: true as const } : {}) };
 }
 
 /** Reads a page. Throws when pdf.js can't. */
-export async function readSheet(pdf: PDFDocumentProxy, n: number, OPS: Ops): Promise<SheetPage> {
+export async function readSheet(pdf: PDFDocumentProxy, n: number, OPS: Ops, most?: number): Promise<SheetPage> {
   const page = await pdf.getPage(n);
   try {
     const { width, height, transform } = page.getViewport({ scale: 1 });
     const m = by([1, 0, 0, -1, 0, height], transform);
     const [ops, layers] = [await page.getOperatorList({ annotationMode: 0 }), await pdf.getOptionalContentConfig()];
-    return { width, height, ...sheetShapes(ops, OPS, m, width, height, (g) => layers.isVisible(g)), texts: await sheetTexts(page, m, width, height) };
+    return { width, height, ...sheetShapes(ops, OPS, m, width, height, (g) => layers.isVisible(g), most), texts: await sheetTexts(page, m, width, height) };
   } finally {
     page.cleanup();
   }

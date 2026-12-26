@@ -8,6 +8,8 @@ export interface SheetShape {
   /** Colors as #rrggbb, "pattern" for a hatch, null where it isn't filled or has no line. */
   fill: string | null;
   stroke: string | null;
+  /** How wide its line is on paper. */
+  width?: number;
   dashed?: true;
   /** Part of it lies outside of what the page shows. */
   cut?: true;
@@ -41,6 +43,8 @@ export interface SheetPage {
   texts: SheetText[];
   /** How much of the page pictures cover, 0 to 1. A scan is one picture. */
   pictured: number;
+  /** Where they lie, by their corners. */
+  pictures?: Vec2[][];
   /** There was more than could be read. */
   more?: true;
 }

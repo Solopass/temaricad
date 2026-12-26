@@ -1,0 +1,675 @@
+// Finds the boards or panels of one color on a page of a PDF: what is seen (the pixels) tells the color and what lies on
+// top, and the lines of the page tell the exact edges. Everything is in points of paper from the lower left corner, y up.
+//
+// Two ways, one after the other. Shapes drawn as closed outlines are taken as they are. What is left of the color is
+// divided by its level and upright lines, for boards drawn with loose lines between them or cut out around windows.
+import RBush from "rbush";
+import { booleanPolygons, pointInRing, ringArea } from "./regionOps";
+import type { SheetPage, SheetShape, SheetText } from "./sheetPage";
+import { type Vec2, dist } from "./vec";
+
+/** The page as it is seen, `k` pixels per point, from its upper left corner. */
+export interface PageLook {
+  w: number;
+  h: number;
+  k: number;
+  rgba: Uint8ClampedArray | Uint8Array;
+}
+export type Rgb = [number, number, number];
+export interface Box {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+export interface Face {
+  /** Counterclockwise. */
+  ring: Vec2[];
+  box: Box;
+  /** Drawn as one closed shape. */
+  own: boolean;
+  /** How much of it shows the color, 0 to 1. What lies under labels is not counted. Null when labels cover all of it. */
+  seen: number | null;
+}
+export interface Faces {
+  faces: Face[];
+  /** Places where the color shows but no panel was found, with their area in square points, largest first. */
+  loose: { box: Box; area: number }[];
+  /** The gap between neighbors, in points. 0 when there is none. */
+  joint: number;
+}
+export interface FaceOptions {
+  /** Smaller than this across is no panel, in points. */
+  least: number;
+  /** Larger than this no panel is, in points. */
+  most: number;
+  /** Only what lies in here. */
+  within?: Box;
+}
+
+/** Pixels per point that a page is looked at with: joints are often a third of a point wide. */
+export const lookAt = (width: number, height: number): number => Math.min(4, Math.max(1, Math.sqrt(32_000_000 / (width * height))));
+
+export const boxOf = (pts: Vec2[]): Box => pts.reduce((b, p) => ({ minX: Math.min(b.minX, p.x), minY: Math.min(b.minY, p.y), maxX: Math.max(b.maxX, p.x), maxY: Math.max(b.maxY, p.y) }), { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
+const wide = (b: Box) => b.maxX - b.minX;
+const high = (b: Box) => b.maxY - b.minY;
+const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+const boxArea = (b: Box) => wide(b) * high(b);
+const grow = (b: Box, by: number): Box => ({ minX: b.minX - by, minY: b.minY - by, maxX: b.maxX + by, maxY: b.maxY + by });
+export const textBox = (t: SheetText): Box => {
+  const [c, s] = [Math.abs(Math.cos(t.angle)), Math.abs(Math.sin(t.angle))];
+  const [x, y] = [(t.w * c + t.h * 0.8 * s) / 2, (t.w * s + t.h * 0.8 * c) / 2];
+  return { minX: t.c.x - x, maxX: t.c.x + x, minY: t.c.y - y, maxY: t.c.y + y };
+};
+
+/** Points on a straight side say nothing. Counterclockwise. */
+export function cornersOf(pts: Vec2[], off = 0.05): Vec2[] {
+  let out = pts.filter((p, i) => dist(p, pts[(i + pts.length - 1) % pts.length]) > 1e-3);
+  for (let again = true; again && out.length > 3; ) {
+    again = false;
+    for (let i = 0; i < out.length && out.length > 3; i++) {
+      const [a, p, b] = [out[(i + out.length - 1) % out.length], out[i], out[(i + 1) % out.length]];
+      const l = dist(a, b);
+      if (l < 1e-6 || Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / l < off) {
+        out.splice(i--, 1);
+        again = true;
+      }
+    }
+  }
+  if (ringArea(out) < 0) out = out.reverse();
+  return out;
+}
+
+const near = (d: PageLook["rgba"], i: number, [r, g, b]: Rgb, off: number) => Math.abs(d[i] - r) <= off && Math.abs(d[i + 1] - g) <= off && Math.abs(d[i + 2] - b) <= off;
+
+/** What a shape is colored with: the color that most of its pixels have, or lie around, and how far they lie from it. */
+export function colorIn(look: PageLook, pts: Vec2[], page: { height: number }): { rgb: Rgb; spread: number } | null {
+  const b = boxOf(pts);
+  const px: number[] = [];
+  const step = Math.max(1 / look.k, Math.sqrt(boxArea(b) / 3000));
+  const rect = pts.length === 4 && Math.abs(ringArea(pts)) > 0.99 * boxArea(b);
+  for (let y = b.minY + step / 2; y < b.maxY; y += step)
+    for (let x = b.minX + step / 2; x < b.maxX; x += step) {
+      const [i, j] = [Math.floor(x * look.k), Math.floor((page.height - y) * look.k)];
+      if (i >= 0 && j >= 0 && i < look.w && j < look.h && (rect || pointInRing({ x, y }, pts))) px.push((j * look.w + i) * 4);
+    }
+  if (px.length < 4) return null;
+  const d = look.rgba;
+  // The fullest box of colors, and then the middle of what lies around it. Texts and lines on the shape fall away.
+  const bins = new Map<number, number>();
+  for (const i of px) {
+    const key = ((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4);
+    bins.set(key, (bins.get(key) ?? 0) + 1);
+  }
+  const top = [...bins].reduce((a, q) => (q[1] > a[1] ? q : a))[0];
+  let rgb: Rgb = [((top >> 8) << 4) + 8, (((top >> 4) & 15) << 4) + 8, ((top & 15) << 4) + 8];
+  let mine: number[] = [];
+  for (const reach of [28, 28]) {
+    mine = px.filter((i) => near(d, i, rgb, reach));
+    if (!mine.length) return null;
+    rgb = [0, 1, 2].map((c) => {
+      const v = mine.map((i) => d[i + c]).sort((p, q) => p - q);
+      return v[v.length >> 1];
+    }) as Rgb;
+  }
+  const spread = Math.sqrt(mine.reduce((s, i) => s + (d[i] - rgb[0]) ** 2 + (d[i + 1] - rgb[1]) ** 2 + (d[i + 2] - rgb[2]) ** 2, 0) / mine.length / 3);
+  return { rgb, spread };
+}
+
+interface Outline {
+  pts: Vec2[];
+  box: Box;
+  /** Color and width of its line. */
+  line: string | null;
+  picture?: true;
+}
+const lineOf = (s: SheetShape) => (s.stroke === null ? null : `${s.stroke} ${(s.width ?? 0).toFixed(2)}`);
+
+/** Closed shapes and pictures that can be a panel, by their corners. */
+export function outlinesOn(page: SheetPage, o: FaceOptions): Outline[] {
+  const out: Outline[] = [];
+  const add = (raw: Vec2[], line: string | null, picture?: true) => {
+    const box = boxOf(raw);
+    if (Math.min(wide(box), high(box)) < o.least || Math.max(wide(box), high(box)) > o.most) return;
+    if (o.within && overlap(box, o.within) < 0.5 * boxArea(box)) return;
+    const pts = cornersOf(raw);
+    if (pts.length < 3 || Math.abs(ringArea(pts)) < 0.15 * boxArea(box)) return;
+    out.push({ pts, box, line, ...(picture ? { picture } : {}) });
+  };
+  for (const s of page.shapes) {
+    if (s.dashed || s.cut || s.pts.length > 60) continue;
+    // Programs color walls with triangles that have no line of their own.
+    if (s.pts.length === 3 && s.fill !== null && (s.stroke === null || s.stroke === s.fill)) continue;
+    // Some programs leave the last side of a shape to be closed by eye.
+    const back = !s.closed && s.pts.length > 3 && dist(s.pts[0], s.pts[s.pts.length - 1]) < 0.2;
+    // Boards cut off by a window or the end of the wall are often drawn with three sides.
+    const [a, b, c, d] = s.pts;
+    const three = !s.closed && s.pts.length === 4 && dist(a, b) > 1 && dist(c, d) > 1 && Math.abs(dist(a, b) - dist(c, d)) < 0.1 && Math.abs(dist(b, c) - dist(a, d)) < 0.1;
+    if (three) add(s.pts, lineOf(s));
+    else if (s.closed || back) add(back ? s.pts.slice(0, -1) : s.pts, lineOf(s));
+  }
+  for (const p of page.pictures ?? []) add(p, null, true);
+  return out;
+}
+
+export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; spread: number }, texts: SheetText[], o: FaceOptions): Faces {
+  const { k, w, h } = look;
+  const reach = Math.min(40, Math.max(18, color.spread * 2.6));
+  const INK = 0;
+  const YES = 1;
+  const UNDER = 2;
+  // ---- What each pixel says: the color, something else, or a label that hides what is there ----
+  const says = new Uint8Array(w * h);
+  for (let i = 0, j = 0; i < says.length; i++, j += 4) if (near(look.rgba, j, color.rgb, reach)) says[i] = YES;
+  const col = (x: number) => Math.min(w - 1, Math.max(0, Math.floor(x * k)));
+  const row = (y: number) => Math.min(h - 1, Math.max(0, Math.floor((page.height - y) * k)));
+  const cover = (b: Box, inside: (p: Vec2) => boolean = () => true) => {
+    for (let j = row(b.maxY); j <= row(b.minY); j++) for (let i = col(b.minX); i <= col(b.maxX); i++) if (inside({ x: (i + 0.5) / k, y: page.height - (j + 0.5) / k })) says[j * w + i] = UNDER;
+  };
+  const written = texts.map((t) => ({ ...grow(textBox(t), 0.6), t }));
+  const writtenTree = new RBush<(typeof written)[number]>().load(written);
+  for (const b of written) cover(b);
+  // Bubbles, tags and the white boxes behind texts.
+  const light = (c: string | null) => c === "#ffffff";
+  // Holes for screws and rivets are part of a board.
+  for (const d of page.dots) if (d.r < 2.5) cover({ minX: d.c.x - d.r, minY: d.c.y - d.r, maxX: d.c.x + d.r, maxY: d.c.y + d.r }, (p) => dist(p, d.c) < d.r + 0.8 / k);
+  for (const d of page.dots) if (writtenTree.search({ minX: d.c.x - d.r, minY: d.c.y - d.r, maxX: d.c.x + d.r, maxY: d.c.y + d.r }).some((q) => dist(q.t.c, d.c) < d.r && q.t.h > 0.25 * d.r)) cover(boxOf([{ x: d.c.x - d.r, y: d.c.y - d.r }, { x: d.c.x + d.r, y: d.c.y + d.r }]), (p) => dist(p, d.c) < d.r + 0.5);
+  for (const s of page.shapes) {
+    if (!s.closed || s.pts.length > 80) continue;
+    const b = boxOf(s.pts);
+    if (boxArea(b) > 8000 || (!light(s.fill) && !s.curved)) continue;
+    // A white box can come as two triangles.
+    const half = s.pts.length === 3;
+    const mine = writtenTree.search(b).filter((q) => (half ? overlap(q, b) > 0.8 * boxArea(q) : pointInRing(q.t.c, s.pts)));
+    if (mine.length && mine.reduce((sum, q) => sum + boxArea(q), 0) * (s.curved ? 14 : 3.5) > boxArea(b)) cover(grow(b, 0.5), s.curved ? (p) => pointInRing(p, s.pts) : undefined);
+  }
+  // Arrowheads and the thick bars of section marks lie on a board, they don't divide it.
+  const dark = (c: string | null) => !!c && /^#[0-5].[0-5].[0-5].$/.test(c) && !near([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as unknown as Uint8Array, 0, color.rgb, 40);
+  for (const s of page.shapes) {
+    if (s.pts.length > 12) continue;
+    const b = boxOf(s.pts);
+    if (Math.max(wide(b), high(b)) > 30) continue;
+    if (s.closed && dark(s.fill) && boxArea(b) < 160) cover(grow(b, 0.7), Math.abs(ringArea(s.pts)) > 0.95 * boxArea(b) ? undefined : (p) => pointInRing(p, s.pts) || s.pts.some((q, i) => near2(p, q, s.pts[(i + 1) % s.pts.length], 0.7)));
+    else if (s.stroke && dark(s.stroke) && (s.width ?? 0) > 1.2) for (let i = 1; i < s.pts.length; i++) cover(grow(boxOf([s.pts[i - 1], s.pts[i]]), s.width! / 2 + 0.7), (p) => near2(p, s.pts[i - 1], s.pts[i], s.width! / 2 + 0.7));
+  }
+  const at = (x: number, y: number) => says[row(y) * w + col(x)];
+
+  // ---- Closed outlines ----
+  /** An edge that shows: along it, or right beside it, is something else than the color. */
+  const step = 1.2 / k;
+  const shows = (a: Vec2, b: Vec2): number => {
+    const l = dist(a, b);
+    const n = Math.max(3, Math.min(60, Math.round(l)));
+    const across = { x: (-(b.y - a.y) / l) * step, y: ((b.x - a.x) / l) * step };
+    let [yes, of] = [0, 0];
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      const v = [at(p.x, p.y), at(p.x + across.x, p.y + across.y), at(p.x - across.x, p.y - across.y)];
+      if (v.includes(UNDER)) continue;
+      of++;
+      if (v.includes(INK)) yes++;
+    }
+    return of ? yes / of : 1;
+  };
+  /** How much of the color shows right inside of a side. */
+  const colored = (a: Vec2, b: Vec2, deep: number): number => {
+    const l = dist(a, b);
+    const n = Math.max(4, Math.min(60, Math.round(l * k)));
+    // Counterclockwise: inside lies to the left.
+    // A little deeper too: a trim or a thick line may run along the end of a wall.
+    const tries = [0.35 + 1 / k, 0.6 + 2 / k, Math.min(2.4, deep)].map((d) => {
+      const to = { x: (-(b.y - a.y) / l) * d, y: ((b.x - a.x) / l) * d };
+      let [yes, of] = [0, 0];
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        const v = at(a.x + (b.x - a.x) * t + to.x, a.y + (b.y - a.y) * t + to.y);
+        if (v === UNDER) continue;
+        of++;
+        if (v === YES) yes++;
+      }
+      return of ? yes / of : 1;
+    });
+    return Math.max(...tries);
+  };
+  /** How much of a shape shows the color. Null when labels hide it. */
+  const part = (pts: Vec2[], b: Box): { seen: number | null; hidden: number } => {
+    const inner = Math.min(0.6, 0.2 * Math.min(wide(b), high(b)));
+    const s = Math.max(0.7 / k, Math.sqrt(boxArea(b) / 900));
+    let [yes, no, under] = [0, 0, 0];
+    const rect = pts.length === 4 && Math.abs(ringArea(pts)) > 0.99 * boxArea(b);
+    for (let y = b.minY + inner; y <= b.maxY - inner; y += s)
+      for (let x = b.minX + inner; x <= b.maxX - inner; x += s) {
+        if (!rect && !pointInRing({ x, y }, pts)) continue;
+        const v = at(x, y);
+        if (v === YES) yes++;
+        else if (v === UNDER) under++;
+        else no++;
+      }
+    const all = yes + no + under;
+    return { seen: all && under < 0.93 * all ? yes / (yes + no) : null, hidden: all ? under / all : 1 };
+  };
+  type Own = Face & { area: number; edge: number; line: string | null; picture?: true };
+  let own: Own[] = [];
+  const same = new Set<string>();
+  const under: Outline[] = [];
+  for (const c of outlinesOn(page, o)) {
+    const key = [c.box.minX, c.box.minY, c.box.maxX, c.box.maxY].map((v) => Math.round(v * 4)).join(" ") + ` ${c.pts.length}`;
+    if (same.has(key)) continue;
+    const { seen } = part(c.pts, c.box);
+    if (seen === null) under.push(c);
+    if (seen === null || seen < 0.5) continue;
+    const l = c.pts.map((p, i) => dist(p, c.pts[(i + 1) % c.pts.length]));
+    const shown = c.pts.map((p, i) => shows(p, c.pts[(i + 1) % c.pts.length]));
+    // Each side has to be seen, not just most of the way round: triangles that color a wall share an edge with it.
+    if (shown.some((v) => v < 0.6) || shown.reduce((sum, v, i) => sum + v * l[i], 0) < 0.8 * l.reduce((p, q) => p + q, 0)) continue;
+    // Something drawn over one side of it leaves a smaller piece, which its lines give.
+    if (c.pts.some((p, i) => colored(p, c.pts[(i + 1) % c.pts.length], 0.12 * Math.min(wide(c.box), high(c.box))) < 0.5 && colored(p, c.pts[(i + 1) % c.pts.length], 0.06 * Math.max(wide(c.box), high(c.box))) < 0.5)) continue;
+    same.add(key);
+    own.push({ ring: c.pts, box: c.box, own: true, seen, area: Math.abs(ringArea(c.pts)), edge: Math.min(...shown), line: c.line, ...(c.picture ? { picture: true as const } : {}) });
+  }
+  own.sort((a, b) => b.area - a.area);
+  const ownTree = new RBush<Box & { f: Own }>().load(own.map((f) => ({ ...f.box, f })));
+  const common = (a: Own, b: Own) => {
+    const over = overlap(a.box, b.box);
+    if (!over || (a.area > 0.985 * boxArea(a.box) && b.area > 0.985 * boxArea(b.box))) return over;
+    return booleanPolygons([a.ring], [b.ring], "intersect").reduce((sum, r) => sum + ringArea(r), 0);
+  };
+  const gone = new Set<Own>();
+  for (const f of own) {
+    // One around several others is the wall, and the picture behind panels that have outlines.
+    const inside = ownTree.search(f.box).map((x) => x.f).filter((q) => q !== f && !gone.has(q) && (q.area < f.area || (f.picture && !q.picture)) && common(q, f) > 0.9 * q.area);
+    const full = inside.reduce((sum, q) => (inside.some((r) => r !== q && r.area > q.area && common(q, r) > 0.8 * q.area) ? sum : sum + q.area), 0);
+    if (full > (inside.length > 1 || f.picture ? 0.55 : 0.97) * f.area) gone.add(f);
+    else if (inside.some((q) => (q.edge > f.edge + 0.15 && q.area > 0.3 * f.area) || (q.area > 0.6 * f.area && (q.seen ?? 0) > (f.seen ?? 0) + 0.05))) gone.add(f);
+    else for (const q of inside) gone.add(q);
+  }
+  own = own.filter((f) => !gone.has(f));
+  // Two that lie half on each other can't both be there. The one that shows more counts.
+  for (const f of own) for (const { f: q } of ownTree.search(f.box)) if (q !== f && !gone.has(f) && !gone.has(q) && common(f, q) > 0.5 * Math.min(f.area, q.area)) gone.add((f.seen ?? 0) >= (q.seen ?? 0) ? q : f);
+  own = own.filter((f) => !gone.has(f));
+
+  // Outlines that a label hides count when they stand in line with a neighbor that shows, and are drawn like it.
+  const placed = new RBush<Box & { f: Own }>().load(own.map((f) => ({ ...f.box, f })));
+  for (let again = true; again; ) {
+    again = false;
+    for (const c of under) {
+      const close = placed.search(grow(c.box, 1.2)).map((x) => x.f);
+      if (close.some((f) => overlap(f.box, c.box) > 0.1 * boxArea(c.box))) continue;
+      const level = (f: Own) => Math.abs(f.box.minY - c.box.minY) < 0.1 && Math.abs(f.box.maxY - c.box.maxY) < 0.1;
+      const plumb = (f: Own) => Math.abs(f.box.minX - c.box.minX) < 0.1 && Math.abs(f.box.maxX - c.box.maxX) < 0.1;
+      if (c.picture || !close.some((f) => f.line === c.line && (level(f) || plumb(f)))) continue;
+      const f: Own = { ring: c.pts, box: c.box, own: true, seen: null, area: Math.abs(ringArea(c.pts)), edge: 1, line: c.line };
+      own.push(f);
+      placed.insert({ ...f.box, f });
+      again = true;
+    }
+  }
+
+  // ---- The gap between neighbors ----
+  const gaps: number[] = [];
+  for (const f of own)
+    for (const { f: q } of placed.search({ ...f.box, maxX: f.box.maxX + 2, maxY: f.box.maxY + 2 })) {
+      if (q === f) continue;
+      const [x, y] = [q.box.minX - f.box.maxX, q.box.minY - f.box.maxY];
+      if (x > 0.03 && y < -0.5) gaps.push(x);
+      else if (y > 0.03 && x < -0.5) gaps.push(y);
+    }
+  gaps.sort((a, b) => a - b);
+  const joint = gaps.length > 2 ? gaps[gaps.length >> 1] : 0;
+
+  // ---- What is left of the color ----
+  const left = says.slice();
+  for (const f of own) {
+    const b = grow(f.box, 0.6);
+    const rect = f.area > 0.985 * boxArea(f.box);
+    for (let j = row(b.maxY); j <= row(b.minY); j++) for (let i = col(b.minX); i <= col(b.maxX); i++) if (rect || pointInRing({ x: (i + 0.5) / k, y: page.height - (j + 0.5) / k }, f.ring)) left[j * w + i] = INK;
+  }
+  // What a label hides and a hair of color above it are no boards of their own.
+  const usual = own.map((f) => Math.min(wide(f.box), high(f.box))).sort((a, b) => a - b)[own.length >> 1] ?? 0;
+  const blobs = patches(left, w, h, k, page.height, o.within);
+  // Boards of one wall are drawn with one kind of line. Others on them are dimensions, leaders and section marks.
+  const kinds = new Map<string, number>();
+  for (const f of own) if (f.line) kinds.set(f.line, (kinds.get(f.line) ?? 0) + 1);
+  const joints = own.length > 3 ? new Set([...kinds].filter(([, v]) => v > 0.02 * own.length).map(([key]) => key)) : null;
+  const segs = new RBush<Box & Seg>().load(straight(page.shapes, joints));
+  const found: Face[] = [];
+  for (const b of blobs) found.push(...divide(b));
+  const faces: Face[] = [...own.map(({ ring, box, seen }) => ({ ring, box, own: true, seen })), ...found];
+
+  // What shows the color and is no panel.
+  for (const f of found) for (let j = row(f.box.maxY + 0.6); j <= row(f.box.minY - 0.6); j++) for (let i = col(f.box.minX - 0.6); i <= col(f.box.maxX + 0.6); i++) if (f.ring.length === 4 || pointInRing({ x: (i + 0.5) / k, y: page.height - (j + 0.5) / k }, f.ring)) left[j * w + i] = INK;
+  const loose = patches(left, w, h, k, page.height, o.within).flatMap((b) => {
+    let n = 0;
+    for (let j = row(b.maxY); j <= row(b.minY); j++) for (let i = col(b.minX); i <= col(b.maxX); i++) if (left[j * w + i] === YES) n++;
+    const area = n / k / k;
+    return area > 2 * o.least * o.least && area > 0.25 * o.least * Math.max(wide(b), high(b)) ? [{ box: b, area }] : [];
+  }).sort((a, b) => b.area - a.area);
+  return { faces, loose, joint };
+
+  /** Divides a patch of color by the lines on it. */
+  function divide(b: Box): Face[] {
+    const area = grow(b, 1.5);
+    // Lines that show, and edges where the color ends.
+    const walls: Seg[] = [];
+    const places: [number[], number[]] = [[], []];
+    for (const s of segs.search(area)) {
+      const [p, q] = s.up ? [Math.max(s.minY, area.minY), Math.min(s.maxY, area.maxY)] : [Math.max(s.minX, area.minX), Math.min(s.maxX, area.maxX)];
+      if (q - p < 0.8) continue;
+      const at0 = s.up ? s.minX : s.minY;
+      const n = Math.max(3, Math.min(80, Math.round((q - p) * 1.5)));
+      let [ink, edge, of] = [0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        const v = p + ((i + 0.5) / n) * (q - p);
+        const on = (d: number) => (s.up ? at(at0 + d, v) : at(v, at0 + d));
+        const [m, l, r] = [on(0), on(-step), on(step)];
+        const [far, off] = [on(-2 * step), on(2 * step)];
+        if (m === UNDER || (l === UNDER && r === UNDER)) continue;
+        of++;
+        if (m === INK || l === INK || r === INK) ink++;
+        if ((far === YES) !== (off === YES)) edge++;
+      }
+      if (!of || (ink < 0.7 * of && edge < 0.7 * of)) continue;
+      places[s.up ? 0 : 1].push(at0);
+      if (s.joint) walls.push({ ...s, ...(s.up ? { minY: p, maxY: q } : { minX: p, maxX: q }) });
+    }
+    const xs = distinct([b.minX, ...places[0], b.maxX].filter((v) => v >= area.minX && v <= area.maxX));
+    const ys = distinct([b.minY, ...places[1], b.maxY].filter((v) => v >= area.minY && v <= area.maxY));
+    const [nx, ny] = [xs.length - 1, ys.length - 1];
+    if (nx < 1 || ny < 1 || nx * ny > 4_000_000) return [];
+    const find = (all: number[], v: number) => {
+      let [lo, hi] = [0, all.length - 1];
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (all[mid] <= v) lo = mid;
+        else hi = mid;
+      }
+      return Math.abs(all[lo] - v) <= Math.abs(all[hi] - v) ? lo : hi;
+    };
+    /** Whether a line runs along the left and the lower side of each cell. */
+    const [upright, level] = [new Float32Array((nx + 1) * ny), new Float32Array(nx * (ny + 1))];
+    for (const s of walls) {
+      if (s.up) {
+        const i = find(xs, s.minX);
+        for (let j = Math.max(0, find(ys, s.minY) - 1); j < ny && ys[j] < s.maxY; j++) upright[j * (nx + 1) + i] += Math.max(0, Math.min(ys[j + 1], s.maxY) - Math.max(ys[j], s.minY)) / (ys[j + 1] - ys[j]);
+      } else {
+        const j = find(ys, s.minY);
+        for (let i = Math.max(0, find(xs, s.minX) - 1); i < nx && xs[i] < s.maxX; i++) level[j * nx + i] += Math.max(0, Math.min(xs[i + 1], s.maxX) - Math.max(xs[i], s.minX)) / (xs[i + 1] - xs[i]);
+      }
+    }
+    const wallAt = (i: number, j: number, up: boolean) => (up ? upright[j * (nx + 1) + i] : level[j * nx + i]) > 0.5;
+    // ---- What each cell shows ----
+    const cell = new Uint8Array(nx * ny);
+    const NO = 0;
+    const OPEN = 2;
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const [cw, ch] = [xs[i + 1] - xs[i], ys[j + 1] - ys[j]];
+        const least = 2.2 / k;
+        if (cw < least || ch < least) {
+          cell[j * nx + i] = OPEN;
+          continue;
+        }
+        const [mx, my] = [Math.min(cw * 0.3, 1.1 / k), Math.min(ch * 0.3, 1.1 / k)];
+        const [sx, sy] = [Math.max(1, Math.min(14, Math.round((cw - 2 * mx) * k))), Math.max(1, Math.min(14, Math.round((ch - 2 * my) * k)))];
+        let [yes, under, all] = [0, 0, 0];
+        // Of a narrow one the lines beside it may cover half: one clear row of pixels is enough.
+        const [thinX, thinY] = [cw * k < 5, ch * k < 5];
+        const [inX, inY] = [new Uint8Array(sx), new Uint8Array(sy)];
+        for (let u = 0; u < sx; u++)
+          for (let v = 0; v < sy; v++) {
+            const [x, y] = [xs[i] + mx + ((u + 0.5) / sx) * (cw - 2 * mx), ys[j] + my + ((v + 0.5) / sy) * (ch - 2 * my)];
+            const s = says[row(y) * w + col(x)];
+            const l = left[row(y) * w + col(x)];
+            all++;
+            if (s === UNDER) under++;
+            else if (l === YES) {
+              yes++;
+              inX[u]++;
+              inY[v]++;
+            }
+          }
+        const clear = (thinX && inX.some((q) => q >= 0.7 * sy)) || (thinY && inY.some((q) => q >= 0.7 * sx));
+        cell[j * nx + i] = under > 0.6 * all && yes < 0.3 * all ? OPEN : clear || yes >= 0.5 * (all - under) && yes ? YES : NO;
+      }
+    // ---- Cells with no line between them are one board ----
+    const of = Int32Array.from(cell, (_, i) => i);
+    const root = (i: number): number => {
+      while (of[i] !== i) i = of[i] = of[of[i]];
+      return i;
+    };
+    const joins = (use: (a: number, b: number) => boolean) => {
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const c = j * nx + i;
+          if (i + 1 < nx && !wallAt(i + 1, j, true) && use(c, c + 1)) of[root(c)] = root(c + 1);
+          if (j + 1 < ny && !wallAt(i, j + 1, false) && use(c, c + nx)) of[root(c)] = root(c + nx);
+        }
+    };
+    joins((a, c) => cell[a] === YES && cell[c] === YES);
+    // What is hidden or too thin to see belongs to the board on both sides of it, or to the one between it and a line.
+    const reachFrom = (i: number, j: number, up: boolean, dir: 1 | -1): number | "line" | null => {
+      for (;;) {
+        const edge = dir > 0 ? 1 : 0;
+        if (up ? wallAt(i, j + edge, false) : wallAt(i + edge, j, true)) return "line";
+        if (up) j += dir;
+        else i += dir;
+        if (i < 0 || j < 0 || i >= nx || j >= ny) return null;
+        const c = j * nx + i;
+        if (cell[c] === YES) return root(c);
+        if (cell[c] === NO) return null;
+      }
+    };
+    const join: [number, number][] = [];
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const c = j * nx + i;
+        if (cell[c] !== OPEN) continue;
+        for (const up of [false, true]) {
+          const [p, q] = [reachFrom(i, j, up, -1), reachFrom(i, j, up, 1)];
+          if (p === null || q === null || (p === "line" && q === "line")) continue;
+          for (const v of [p, q]) if (typeof v === "number") join.push([c, v]);
+        }
+      }
+    const kept = new Set<number>();
+    for (const [c, v] of join) {
+      of[root(c)] = root(v);
+      kept.add(c);
+    }
+    // Hidden cells that only touch other hidden ones: all that a label covers between lines is a board when color lies beside it.
+    joins((a, c) => cell[a] === OPEN && cell[c] === OPEN && !kept.has(a) && !kept.has(c));
+    const groups = new Map<number, number[]>();
+    for (let c = 0; c < cell.length; c++) if (cell[c] !== NO) (groups.get(root(c)) ?? groups.set(root(c), []).get(root(c))!).push(c);
+    const out: Face[] = [];
+    for (const cells of groups.values()) {
+      const sure = cells.some((c) => cell[c] === YES);
+      const box = cells.reduce((q, c) => ({ minX: Math.min(q.minX, xs[c % nx]), maxX: Math.max(q.maxX, xs[(c % nx) + 1]), minY: Math.min(q.minY, ys[Math.floor(c / nx)]), maxY: Math.max(q.maxY, ys[Math.floor(c / nx) + 1]) }), { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
+      if (Math.min(wide(box), high(box)) < o.least || Math.max(wide(box), high(box)) > o.most) continue;
+      if (!sure && (Math.min(wide(box), high(box)) < 0.6 * usual || !closedIn(cells, box))) continue;
+      const raw = around(cells, nx, xs, ys);
+      if (!raw) continue;
+      const ring = smoothed(raw, Math.max(0.3, 1.7 * joint));
+      const { seen } = part(ring, box);
+      const pts = fitted(ring);
+      const fit = boxOf(pts);
+      if (Math.min(wide(fit), high(fit)) < Math.max(o.least, 1.1) || Math.abs(ringArea(pts)) < 0.25 * boxArea(fit)) continue;
+      out.push({ ring: pts, box: fit, own: false, seen: sure ? seen : null });
+    }
+    return out;
+
+    /** A place under a label is a board when lines or color close it in on all sides and there is color beside it. */
+    function closedIn(cells: number[], box: Box): boolean {
+      if (cells.reduce((s, c) => s + (xs[(c % nx) + 1] - xs[c % nx]) * (ys[Math.floor(c / nx) + 1] - ys[Math.floor(c / nx)]), 0) < 0.97 * boxArea(box)) return false;
+      const d = Math.max(1.5 * joint, 1) + 1.5 / k;
+      const beside = (list: [number, number][]) => list.some(([x, y]) => at(x, y) === YES);
+      const xm = [0.1, 0.3, 0.5, 0.7, 0.9].map((t) => box.minX + t * wide(box));
+      const ym = [0.2, 0.5, 0.8].map((t) => box.minY + t * high(box));
+      const sides = [beside(xm.map((x) => [x, box.minY - d])), beside(xm.map((x) => [x, box.maxY + d])), beside(ym.map((y) => [box.minX - d, y])), beside(ym.map((y) => [box.maxX + d, y]))].filter(Boolean).length;
+      const mine = new Set(cells);
+      const lines = cells.every((c) => {
+        const [i, j] = [c % nx, Math.floor(c / nx)];
+        return (mine.has(c - 1) || wallAt(i, j, true)) && (mine.has(c + 1) || wallAt(i + 1, j, true)) && (mine.has(c - nx) || wallAt(i, j, false)) && (mine.has(c + nx) || wallAt(i, j + 1, false));
+      });
+      return lines && sides >= 1;
+    }
+
+    /** Where a board has no line of its own and ends at the outline of its neighbor, the joint is still between them. */
+    function fitted(ring: Vec2[]): Vec2[] {
+      const pts = cornersOf(ring);
+      if (!joint) return pts;
+      const moved = pts.map((p) => ({ ...p }));
+      pts.forEach((p, i) => {
+        const j = (i + 1) % pts.length;
+        const q = pts[j];
+        const up = Math.abs(p.x - q.x) < 1e-6;
+        // Counterclockwise: outside lies to the right.
+        const out = up ? { x: q.y > p.y ? 1 : -1, y: 0 } : { x: 0, y: q.x > p.x ? -1 : 1 };
+        const [lo, hi] = up ? [Math.min(p.y, q.y), Math.max(p.y, q.y)] : [Math.min(p.x, q.x), Math.max(p.x, q.x)];
+        let have = 0;
+        for (const { f } of placed.search(up ? { minX: p.x - 0.1, maxX: p.x + 0.1, minY: lo, maxY: hi } : { minX: lo, maxX: hi, minY: p.y - 0.1, maxY: p.y + 0.1 })) {
+          const mine = up ? (out.x > 0 ? f.box.minX : f.box.maxX) : out.y > 0 ? f.box.minY : f.box.maxY;
+          if (Math.abs(mine - (up ? p.x : p.y)) < 0.1) have += up ? Math.min(hi, f.box.maxY) - Math.max(lo, f.box.minY) : Math.min(hi, f.box.maxX) - Math.max(lo, f.box.minX);
+        }
+        if (have < 0.3 * (hi - lo)) {
+          // The color often runs a hair past the ends of the boards: those above and below tell where they are.
+          const beside = placed.search(grow(up ? { minX: p.x - 0.7, maxX: p.x + 0.7, minY: lo, maxY: hi } : { minX: lo, maxX: hi, minY: p.y - 0.7, maxY: p.y + 0.7 }, 2 * joint)).map(({ f }) => (up ? (out.x > 0 ? f.box.maxX - p.x : p.x - f.box.minX) : out.y > 0 ? f.box.maxY - p.y : p.y - f.box.minY)).filter((v) => v < -0.03 && v > -0.7);
+          if (beside.length) for (const v of [moved[i], moved[j]]) up ? (v.x = p.x + out.x * Math.max(...beside)) : (v.y = p.y + out.y * Math.max(...beside));
+          return;
+        }
+        for (const v of [moved[i], moved[j]]) up ? (v.x = p.x - out.x * joint) : (v.y = p.y - out.y * joint);
+      });
+      return cornersOf(moved);
+    }
+  }
+}
+
+/** Whether a point lies near a line. */
+const near2 = (p: Vec2, a: Vec2, b: Vec2, off: number) => {
+  const l = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+  const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l)) : 0;
+  return dist(p, { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }) <= off;
+};
+
+interface Seg extends Box {
+  up: boolean;
+  /** Can be the edge of a panel, not only the end of a color. */
+  joint: boolean;
+}
+/** The level and upright sides of all shapes. */
+function straight(shapes: SheetShape[], joints: Set<string> | null): (Box & Seg)[] {
+  const out: (Box & Seg)[] = [];
+  for (const s of shapes) {
+    const n = s.pts.length;
+    if (n > 200) continue;
+    for (let i = 0; i < (s.closed ? n : n - 1); i++) {
+      const [p, q] = [s.pts[i], s.pts[(i + 1) % n]];
+      const [dx, dy] = [Math.abs(p.x - q.x), Math.abs(p.y - q.y)];
+      if (Math.min(dx, dy) > 0.06 || Math.max(dx, dy) < 0.8) continue;
+      const up = dy > dx;
+      const mid = up ? (p.x + q.x) / 2 : (p.y + q.y) / 2;
+      const joint = s.stroke !== null && !s.dashed && (!joints || joints.has(lineOf(s)!));
+      out.push(up ? { up, joint, minX: mid, maxX: mid, minY: Math.min(p.y, q.y), maxY: Math.max(p.y, q.y) } : { up, joint, minY: mid, maxY: mid, minX: Math.min(p.x, q.x), maxX: Math.max(p.x, q.x) });
+    }
+  }
+  return out;
+}
+
+function distinct(v: number[]): number[] {
+  v.sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const x of v) if (!out.length || x - out[out.length - 1] > 0.06) out.push(x);
+  return out;
+}
+
+/** Places of the color that hang together, a joint or a label apart at most. */
+function patches(m: Uint8Array, w: number, h: number, k: number, height: number, within?: Box): Box[] {
+  // Looked at in squares of about two points.
+  const s = Math.max(1, Math.round(2 * k));
+  const [cw, ch] = [Math.ceil(w / s), Math.ceil(h / s)];
+  const count = new Uint16Array(cw * ch);
+  const hidden = new Uint16Array(cw * ch);
+  const [i0, i1, j0, j1] = within ? [Math.max(0, Math.floor(within.minX * k)), Math.min(w, Math.ceil(within.maxX * k)), Math.max(0, Math.floor((height - within.maxY) * k)), Math.min(h, Math.ceil((height - within.minY) * k))] : [0, w, 0, h];
+  for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
+    const v = m[j * w + i];
+    if (v === 1) count[Math.floor(j / s) * cw + Math.floor(i / s)]++;
+    else if (v === 2) hidden[Math.floor(j / s) * cw + Math.floor(i / s)]++;
+  }
+  const full = 0.3 * s * s;
+  const seen = new Uint8Array(cw * ch);
+  const out: Box[] = [];
+  for (let c = 0; c < count.length; c++) {
+    if (seen[c] || count[c] < full) continue;
+    const todo = [c];
+    seen[c] = 1;
+    let [x0, x1, y0, y1] = [cw, 0, ch, 0];
+    while (todo.length) {
+      const q = todo.pop()!;
+      const [x, y] = [q % cw, Math.floor(q / cw)];
+      if (count[q] >= full) [x0, x1, y0, y1] = [Math.min(x0, x), Math.max(x1, x), Math.min(y0, y), Math.max(y1, y)];
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const [a, b] = [x + dx, y + dy];
+        const t = b * cw + a;
+        if (a < 0 || b < 0 || a >= cw || b >= ch || seen[t] || (count[t] < full && hidden[t] < full)) continue;
+        seen[t] = 1;
+        todo.push(t);
+      }
+    }
+    // The exact ends, by pixel.
+    let [a, b, d, e] = [w, 0, h, 0];
+    for (let j = Math.max(0, (y0 - 1) * s); j < Math.min(h, (y1 + 2) * s); j++) for (let i = Math.max(0, (x0 - 1) * s); i < Math.min(w, (x1 + 2) * s); i++) if (m[j * w + i] === 1) [a, b, d, e] = [Math.min(a, i), Math.max(b, i + 1), Math.min(d, j), Math.max(e, j + 1)];
+    out.push({ minX: a / k, maxX: b / k, minY: height - e / k, maxY: height - d / k });
+  }
+  return out;
+}
+
+/** The outline around cells of a grid that hang together. Null when it can't be followed. */
+function around(cells: number[], nx: number, xs: number[], ys: number[]): Vec2[] | null {
+  const mine = new Set(cells);
+  const next = new Map<number, number[]>();
+  const at = (i: number, j: number) => j * (nx + 1) + i;
+  const go = (a: number, b: number) => (next.get(a) ?? next.set(a, []).get(a)!).push(b);
+  for (const c of cells) {
+    const [i, j] = [c % nx, Math.floor(c / nx)];
+    if (!mine.has(c - nx)) go(at(i, j), at(i + 1, j));
+    if (i === nx - 1 || !mine.has(c + 1)) go(at(i + 1, j), at(i + 1, j + 1));
+    if (!mine.has(c + nx)) go(at(i + 1, j + 1), at(i, j + 1));
+    if (i === 0 || !mine.has(c - 1)) go(at(i, j + 1), at(i, j));
+  }
+  let best: Vec2[] | null = null;
+  while (next.size) {
+    const start = next.keys().next().value!;
+    const ring: Vec2[] = [];
+    let p = start;
+    do {
+      const to = next.get(p);
+      if (!to) return best;
+      ring.push({ x: xs[p % (nx + 1)], y: ys[Math.floor(p / (nx + 1))] });
+      const q = to.pop()!;
+      if (!to.length) next.delete(p);
+      p = q;
+    } while (p !== start);
+    if (!best || Math.abs(ringArea(ring)) > Math.abs(ringArea(best))) best = ring;
+  }
+  return best;
+}
+
+/** Without steps smaller than `least`: teeth where two lines end a hair apart. Of the two sides beside a step the longer one stays. */
+function smoothed(ring: Vec2[], least: number): Vec2[] {
+  let pts = cornersOf(ring);
+  while (pts.length > 4) {
+    const n = pts.length;
+    let i = 0;
+    for (let j = 1; j < n; j++) if (dist(pts[j], pts[(j + 1) % n]) < dist(pts[i], pts[(i + 1) % n])) i = j;
+    const [a, b, c, d] = [pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n], pts[(i + 2) % n]];
+    if (dist(b, c) >= least) break;
+    const up = Math.abs(b.x - c.x) < 1e-6;
+    // The step runs along one axis; the sides beside it lie at two places on that axis.
+    const level = dist(a, b) >= dist(c, d) ? b : c;
+    const out = pts.map((p) => ({ ...p }));
+    for (const j of dist(a, b) >= dist(c, d) ? [(i + 1) % n, (i + 2) % n] : [(i + n - 1) % n, i]) up ? (out[j].y = level.y) : (out[j].x = level.x);
+    const next = cornersOf(out);
+    if (next.length >= n) break;
+    pts = next;
+  }
+  return pts;
+}
