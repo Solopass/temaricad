@@ -8,7 +8,7 @@ import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
 import type { CadDocument, Entity, Id, PolylineEntity, StyleRef } from "../kernel/types";
 import { formatLength } from "../kernel/units";
 import { type Vec2, add, dot, scale, sub } from "../kernel/vec";
-import { PLAIN } from "./elevations";
+import { PLAIN } from "./looks";
 import { type OpeningKind, type ScheduledOpening, planOpenings, usualHeights } from "./openingSchedule";
 import { type PlanAt, TEXT, fingerprint, planPen } from "./planViews";
 

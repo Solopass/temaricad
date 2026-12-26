@@ -292,7 +292,7 @@ describe("review fixes (M4 final review)", () => {
     const inner = { id: "in", name: "in", origin: { x: 0, y: 0 }, entities: [L("l", 0, 0, 10, 0)] };
     S().commit({ label: "def", ops: [{ op: "symbolDef", before: null, after: inner, index: 0 }] });
     const child: Entity = { id: "c", layerId: "", kind: "symbol", symbolId: "in", position: { x: 0, y: 0 }, rotation: 0, scaleX: 1, scaleY: 1 };
-    const out = explodeChild(child, symbolTransform({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, 2, 1), 2, 1, 0, () => Math.random().toString(36), "layer-1");
+    const out = explodeChild(child, symbolTransform({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, 2, 1), 2, 1, 0, () => Math.random().toString(36), "layer-1", 0, { doc: S().doc });
     expect(out.length).toBe(1);
     expect(out[0].kind === "line" && out[0].b).toEqual({ x: 20, y: 0 });
   });

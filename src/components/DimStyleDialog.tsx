@@ -4,7 +4,8 @@ import { useEscape } from "./useEscape";
 import { DIM_SETTING_RULES, STANDARDS, dimStyleOf } from "../kernel/dimensions";
 import type { ArrowKind, DimSettings } from "../kernel/types";
 import { formatLength } from "../kernel/units";
-import { applyToImported, importedLooks, setDimStyle } from "../state/dimSettings";
+import { importedLooks } from "../state/dimSettings";
+import { applyToImported, setDimStyle } from "../state/dimSettingsCommands";
 import { useDocumentStore } from "../state/useDocumentStore";
 
 const ARROW_LABELS: Record<ArrowKind, string> = { filled: "Filled arrow", open: "Open arrow", tick: "Slash", dot: "Dot" };

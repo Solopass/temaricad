@@ -1,8 +1,8 @@
-// Changing the drawing's dimension settings. One path for the dialog, `tcad` and the agent.
+// Changing the drawing's dimension settings. One path for the dialog, `tcad` and the agent. The dialog's own steps, on the
+// open drawing, are in dimSettingsCommands.ts.
 import { DIM_SETTING_KEYS } from "../kernel/dimensions";
 import type { CadDocument, DimSettings, DimensionEntity } from "../kernel/types";
 import type { Op } from "./ops";
-import { useDocumentStore } from "./useDocumentStore";
 
 /** Settings to change; `null` puts one back to what the drafting standard says. */
 export type DimChanges = { [K in keyof DimSettings]?: DimSettings[K] | null };
@@ -29,15 +29,3 @@ export const dropLooksOps = (doc: CadDocument): Op[] =>
     const { look: _look, textShift: _shift, ...after } = before;
     return { op: "replace", before, after };
   });
-
-export function applyToImported() {
-  const { doc, commit } = useDocumentStore.getState();
-  const ops = dropLooksOps(doc);
-  if (ops.length) commit({ label: "Dimension Settings", ops });
-}
-
-export function setDimStyle(changes: DimChanges) {
-  const { doc, commit } = useDocumentStore.getState();
-  const op = dimStyleOp(doc, changes);
-  if (op) commit({ label: "Dimension Settings", ops: [op] });
-}

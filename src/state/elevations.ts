@@ -10,6 +10,7 @@ import { formatLength } from "../kernel/units";
 import { type Vec2, add, dot, normalize, perp, scale, sub } from "../kernel/vec";
 import { bandOffsets } from "../kernel/prims";
 import { pointInRing, pointInRings } from "../kernel/regionOps";
+import { PLAIN, SOLID } from "./looks";
 import { openingsIn, usualHeights } from "./openingSchedule";
 import { planWalls } from "./planDims";
 import { type FoundRoof, slopeWords } from "./roof";
@@ -120,21 +121,8 @@ export function elevationSet(doc: CadDocument, roof: FoundRoof): ElevationSet {
   return { assumed, made: signature(roof, list), roof: roof.carrier.groups?.at(-1) ?? roof.carrier.id, spec: (look) => ({ roof: roof.spec, openings: list, ground: look.ground, trim: look.trim, post: POST, beam: BEAM }) };
 }
 
-export const SOLID = (fillColor: string, penWeight: number): StyleRef => ({ fill: "solid", fillColor, penWeight });
 /** Room for the marks with the heights at the left, paper mm. */
 export const LEVELS = 40;
-
-/** The looks of pieces that outside views and sections share. */
-export const PLAIN = {
-  base: SOLID("#ececec", 0.35),
-  trim: SOLID("#ffffff", 0.25),
-  glass: SOLID("#e4ebf0", 0.18),
-  door: SOLID("#ffffff", 0.35),
-  post: SOLID("#ffffff", 0.35),
-  board: SOLID("#ffffff", 0.35),
-  line: { penWeight: 0.18 },
-  dash: { penWeight: 0.13, dash: "hidden" },
-} satisfies Partial<Record<PieceRole, StyleRef>>;
 
 export interface DrawAt {
   at: Vec2;
