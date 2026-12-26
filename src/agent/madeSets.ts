@@ -37,6 +37,10 @@ function carried(e: Entity): { tool: string; tell: (doc?: CadDocument) => Told }
     const { frame, spacing } = e.framing;
     return { tool: "draw_framing", tell: () => ({ what: "roof framing plan", frame, spacing: round(spacing) }) };
   }
+  if (e.interior) {
+    const { look, cabinets } = e.interior;
+    return { tool: "draw_interiors", tell: () => ({ what: "view of an inside wall", look, cabinets }) };
+  }
   if (e.openingTypes) {
     const { doors } = e.openingTypes;
     return { tool: "draw_window_types", tell: () => ({ what: doors ? "drawings of the window and door types" : "drawings of the window types" }) };

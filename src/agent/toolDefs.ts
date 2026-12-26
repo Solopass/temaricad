@@ -857,6 +857,14 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: obj({ doors: { type: "boolean" }, notes: { type: "boolean" } }, []),
   },
   {
+    name: "draw_interiors",
+    description:
+      "Draw views of the inside walls of rooms (interior elevations), as a set of house plans has for kitchens and baths: every wall seen from inside with its doors and windows, counters with cabinets, sink, range, refrigerator, tub, toilet, tile and mirror, with widths, heights, a title, and a mark on the plan. The app reads all of it from the floor plan, so never draw it from lines. " +
+      "Call it after the rooms have names and the fixtures (symbols sink, stove, fridge, dishwasher, tub, toilet, vanity, washer) stand against their walls and counters are drawn as lines about 600 mm from the wall. {} draws every wall of a kitchen, bath or laundry that something stands at. " +
+      "rooms: only these, by name. look: only the walls one sees looking up, right, down or left on the plan. cabinets: false leaves out the wall cabinets, which are a proposal. Called again it draws them anew.",
+    inputSchema: obj({ rooms: { type: "array", minItems: 1, maxItems: 50, items: { type: "string" } }, look: { type: "array", minItems: 1, maxItems: 4, items: { type: "string", enum: ["up", "right", "down", "left"] } }, cabinets: { type: "boolean" } }, []),
+  },
+  {
     name: "schedule_rooms",
     description:
       "Draw the room finish schedule of a floor plan: a table with a row for every named room, saying what covers its floor, base, walls and ceiling, how high the ceiling is, and remarks. The app finds the rooms and places the table, so never build it from texts or add_table. Call it after the rooms have names, and again after a change. " +
@@ -1075,6 +1083,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "insert_symbols",
     description:
       "Place one or more symbols in a single call: door-single, door-double, door-sliding (patio, closet), door-pocket, door-bifold, door-garage, window, north, section, or a library symbol id. " +
+      "Fixtures and furniture: tub (1520 x 760), toilet (400 x 610), vanity (1220 x 560), sink (760 x 560), stove (760 x 660), fridge (760 x 760), dishwasher (610 x 610), washer and dryer (690 x 760), water-heater (560), bed (1520 x 2020). Position is the middle, and the back is at the top; rotationDeg 90 turns the back to the left, -90 to the right, 180 down. Leave a fixture 10 to 50 mm from its wall. " +
       `Give a door or window the wallId of its wall (id or name): it then cuts an opening in that wall at 'position', which must be on that wall (the side of the wall it is on sets the swing: put it on the side of the room it opens into, not of the hall). Without wallId it is only drawn on top. To move a door or window or turn it round, give replace with the old position: the new one takes its place. A door that would hit a wall or another door is hinged on the other side or moved a little (movedTo). scale is a factor: 0.9 makes a 3 ft door 90%. Ones that don't fit are listed in failed; the others are placed, so send only the failed ones again. ${UNITS}`,
     inputSchema: obj(
       { symbols: { type: "array", minItems: 1, maxItems: 100, items: obj({ symbol: { type: "string" }, position: point, wallId: { type: "string" }, replace: point, rotationDeg: num, scale: positive }, ["symbol", "position"]) } },
@@ -1253,6 +1262,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   dimension_plan: "building",
   schedule_openings: "building",
   draw_window_types: "building",
+  draw_interiors: "building",
   schedule_rooms: "building",
   draw_roof: "building",
   draw_elevations: "building",

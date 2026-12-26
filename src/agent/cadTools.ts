@@ -1,6 +1,7 @@
 // Agent tools for drafting edits: copies/arrays, style, offset, fillet, chamfer,
 // trim, extend, split, boolean, dimensions, walls, symbols, measure, document.
 // Each change is one commit labelled "Agent: <tool>".
+import { FIXTURE_SYMBOLS } from "../kernel/builtinSymbols";
 import type { CadDocument, DimRef, DimensionEntity, DraftingStandard, Entity, Id, UnitSystem, WallEntity, WallOpening } from "../kernel/types";
 import { type Vec2, dist } from "../kernel/vec";
 import { type Transform2D, multiply, translation } from "../kernel/transform";
@@ -159,6 +160,7 @@ const pathLength = (e: Entity): number => {
   return len;
 };
 
+const FIXTURES = FIXTURE_SYMBOLS.map((s) => s.id.replace("builtin:", "")).join(", ");
 const SYMBOL_ALIASES: Record<string, string> = {
   "door-single": "builtin:door-single",
   door: "builtin:door-single",
@@ -170,6 +172,7 @@ const SYMBOL_ALIASES: Record<string, string> = {
   window: "builtin:window",
   north: "builtin:north",
   section: "builtin:section",
+  ...Object.fromEntries(FIXTURE_SYMBOLS.map((s) => [s.id.replace("builtin:", ""), s.id])),
 };
 
 /** Distance from p to a wall's centre line segment. */
@@ -467,7 +470,8 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       if (typeof s.symbol !== "string" || !s.symbol) fail("'symbol' must be a symbol name or id");
       const symId = SYMBOL_ALIASES[s.symbol as string] ?? (s.symbol as string);
       let wall: WallEntity | null = null;
-      if (s.wallId !== undefined) {
+      // A toilet or a stove stands at a wall, not in it.
+      if (s.wallId !== undefined && !FIXTURE_SYMBOLS.some((f) => f.id === symId)) {
         const id = oneId(s, "wallId").id;
         const w = doc.entities.find((e) => e.id === id)!;
         if (w.kind !== "wall") return fail("'wallId' must be a wall");
@@ -497,7 +501,7 @@ export const CAD_HANDLERS: Record<string, Handler> = {
       const own = findSymbol(doc, symId)?.opening?.width;
       if (own && scale >= 100) scale /= own;
       const p = placeSymbolPatch(doc, symId, pointArg(s, "position")!, scale, numArg(s, "rotationDeg"), wall, layer.id);
-      if (!p) return fail(wall ? "that opening doesn't fit in the wall there (too close to a wall end or another opening)" : `no symbol '${s.symbol}' (built in: door-single, door-double, door-sliding, door-pocket, door-bifold, door-garage, window, north, section)`);
+      if (!p) return fail(wall ? "that opening doesn't fit in the wall there (too close to a wall end or another opening)" : `no symbol '${s.symbol}' (built in: door-single, door-double, door-sliding, door-pocket, door-bifold, door-garage, window, north, section, ${FIXTURES})`);
       let added: Id | null = null;
       let moved: Vec2 | undefined;
       let turned = false;

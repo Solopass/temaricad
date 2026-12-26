@@ -224,7 +224,7 @@ async function controls(what: string, again: () => Promise<void>) {
 const QUIET = /^(Paste|Fit to Drawing|Fit Page|Previous View|Cut|Copy|Reset Palettes|Update Sheet References)$/;
 
 /** Items that open in any drawing but only have something to do in this one, which is tried too, with every control of the dialog. */
-const BEST: Record<string, Start> = { "Panel Holes…": "drilled", "Room in Inside Corners…": "drilled", "Export for CNC Cutting…": "drilled", "Door and Window Schedule…": "parts", "Window Types": "house", "Door and Window Types": "house", "Room Finish Schedule…": "house", "Outside Views…": "house", "Building Section…": "house", "Wall Section…": "house", "Foundation Plan…": "house", "Roof Framing Plan…": "house" };
+const BEST: Record<string, Start> = { "Panel Holes…": "drilled", "Room in Inside Corners…": "drilled", "Export for CNC Cutting…": "drilled", "Door and Window Schedule…": "parts", "Window Types": "house", "Inside Walls": "house", "Door and Window Types": "house", "Room Finish Schedule…": "house", "Outside Views…": "house", "Building Section…": "house", "Wall Section…": "house", "Foundation Plan…": "house", "Roof Framing Plan…": "house" };
 
 async function menus() {
   await open("shapes");
