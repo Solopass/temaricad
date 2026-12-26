@@ -16,7 +16,7 @@ import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
 import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
-import { openRoof } from "../state/roofCommands";
+import { openElevations, openRoof } from "../state/roofCommands";
 import { openSchedule } from "../state/openingSchedule";
 import { dimensionFloorPlan } from "../state/planDimsCommand";
 import { openCorners } from "../state/cornerRelief";
@@ -419,8 +419,9 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           "-",
           { label: "Dimension Floor Plan", disabled: !ds.doc.entities.some((e) => e.kind === "wall"), run: dimensionFloorPlan },
           { label: "Door and Window Schedule…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" && e.openings?.length), run: openSchedule },
-          { label: "Roof Plan…", disabled: noEdit || !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openRoof },
-          { label: "Titles & Marks", disabled: noEdit, run: () => useToolStore.getState().setTool("viewmark") },
+          { label: "Roof Plan…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openRoof },
+          { label: "Outside Views…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openElevations },
+          { label: "Titles & Marks", run: () => useToolStore.getState().setTool("viewmark") },
           { label: "Flip Dimension", shortcut: sc("dim.flip"), disabled: !editable.some((e) => e.kind === "dimension"), run: flipSelectedDimensions },
           { label: "Dimension Text…", shortcut: sc("dim.text"), disabled: !editable.some((e) => e.kind === "dimension"), run: () => editDimensionText() },
           { label: "Flip Door Swing", shortcut: sc("wall.swing"), disabled: !editable.some((e) => e.kind === "wall" && e.openings?.length), run: flipDoorSwings },

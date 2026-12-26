@@ -24,6 +24,8 @@ export interface RoofPart {
   /** How far it goes past the walls: at the slopes and at the gables. */
   eave: number;
   rake: number;
+  /** Another overhang on one of its sides. */
+  over?: Partial<Record<RoofSide, number>>;
 }
 
 /** z = a x + b y + c */
@@ -41,7 +43,7 @@ export interface Rect {
   maxX: number;
   maxY: number;
 }
-const past = (p: RoofPart, s: RoofSide) => ({ slope: p.eave, gable: p.rake, joined: 0 })[p.sides[s]];
+const past = (p: RoofPart, s: RoofSide) => p.over?.[s] ?? ({ slope: p.eave, gable: p.rake, joined: 0 })[p.sides[s]];
 /** The part as it covers the plan, with what goes past the walls. */
 export const coverOf = (p: RoofPart): Rect => ({ minX: p.minX - past(p, "left"), minY: p.minY - past(p, "bottom"), maxX: p.maxX + past(p, "right"), maxY: p.maxY + past(p, "top") });
 export const ringOf = (r: Rect): Vec2[] => [{ x: r.minX, y: r.minY }, { x: r.maxX, y: r.minY }, { x: r.maxX, y: r.maxY }, { x: r.minX, y: r.maxY }];
@@ -127,12 +129,14 @@ export interface RoofEdge {
   zb: number;
   /** At the outside of the roof, and not over a lower part of it. */
   outer?: boolean;
+  /** Open edges: which way is out, square to the edge. */
+  out?: Vec2;
 }
 const far = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export function roofEdges(parts: RoofPart[], faces = roofFaces(parts)): RoofEdge[] {
   const corners = faces.flatMap((f) => f.rings.flat());
-  const pieces: { a: Vec2; b: Vec2; kind: RoofEdgeKind; plane: Plane; outer?: boolean }[] = [];
+  const pieces: { a: Vec2; b: Vec2; kind: RoofEdgeKind; plane: Plane; outer?: boolean; out?: Vec2 }[] = [];
   const seen = new Set<string>();
   const key = (p: Vec2) => `${Math.round(p.x)},${Math.round(p.y)}`;
   for (const f of faces)
@@ -168,7 +172,7 @@ export function roofEdges(parts: RoofPart[], faces = roofFaces(parts)): RoofEdge
           if (up) {
             // An open edge: the outside, or a step down to a lower roof.
             const falls = up.out < up.z - 1e-9;
-            pieces.push({ a, b, plane: up.plane, kind: slopes(up.plane) ? "rake" : falls ? "high" : "eave", ...(s && t ? {} : { outer: true }) });
+            pieces.push({ a, b, plane: up.plane, kind: slopes(up.plane) ? "rake" : falls ? "high" : "eave", out: up === s ? { x: u.y, y: -u.x } : { x: -u.y, y: u.x }, ...(s && t ? {} : { outer: true }) });
           } else if (s && t && !samePlane(s.plane, t.plane)) {
             const tops = s.out + t.out < s.z + t.z;
             pieces.push({ a, b, plane: s.plane, kind: !tops ? "valley" : slopes(s.plane) ? "hip" : "ridge" });
@@ -196,7 +200,7 @@ export function roofEdges(parts: RoofPart[], faces = roofFaces(parts)): RoofEdge
     }
     out.push(e);
   }
-  return out.map(({ a, b, kind, plane, outer }) => ({ kind, a, b, za: zOf(plane, a), zb: zOf(plane, b), ...(outer ? { outer } : {}) }));
+  return out.map(({ a, b, kind, plane, outer, out }) => ({ kind, a, b, za: zOf(plane, a), zb: zOf(plane, b), ...(outer ? { outer } : {}), ...(out ? { out } : {}) }));
 }
 
 // From the outline of a building to the parts of its roof.
@@ -271,11 +275,29 @@ export function joinTo(p: RoofPart, to: RoofPart): RoofPart {
   return next;
 }
 
+/**
+ * A wing whose eave runs on along the gable of the roof it joins: beside that gable it goes no further out than the
+ * gable's own edge, or a strip of it would hang in front of the gable wall. Two parts then, on the same slopes.
+ */
+function flushWith(p: RoofPart, to: RoofPart, side: RoofSide): RoofPart[] {
+  const wall = { bottom: "minY", right: "maxX", top: "maxY", left: "minX" } as const;
+  const flush = ROOF_SIDES.filter((s) => p.sides[s] === "slope" && to.sides[s] === "gable" && p.eave > to.rake && Math.abs(p[wall[s]] - to[wall[s]]) < LINE);
+  if (!flush.length) return [p];
+  const faces = { bottom: "top", top: "bottom", left: "right", right: "left" } as const;
+  const far = faces[side];
+  const seam = to[wall[far]] + (far === "top" || far === "right" ? 1 : -1) * past(to, far);
+  return [
+    { ...p, [wall[side]]: seam },
+    { ...p, [wall[far]]: seam, sides: { ...p.sides, [far]: "joined" }, over: Object.fromEntries(flush.map((s) => [s, to.rake])) },
+  ];
+}
+
 /** The parts of a roof over a building with square corners. Gables: the largest rectangle carries the main ridge, along its longer side, and the wings run into it. */
 export function partsOver(rings: Vec2[][], form: "gable" | "hip" | "flat", look: RoofLook, ridge?: "x" | "y"): RoofPart[] {
   if (form === "hip") return rectanglesIn(rings).map((r) => ({ ...r, ...look, sides: all("slope") }));
   if (form === "flat") return rectanglesIn(rings).map((r) => ({ ...r, ...look, slope: 0, eave: look.rake, sides: all("gable") }));
   const parts: RoofPart[] = [];
+  const drawn: RoofPart[] = [];
   let rest = rings;
   for (let guard = 0; guard < 40 && rest.length; guard++) {
     const [r] = rectanglesIn(rest);
@@ -285,10 +307,12 @@ export function partsOver(rings: Vec2[][], form: "gable" | "hip" | "flat", look:
     const side = to && against(r, to);
     const along = side ? (side === "bottom" || side === "top" ? "y" : "x") : (ridge ?? (wide(r) >= deep(r) ? "x" : "y"));
     const part: RoofPart = { ...base, sides: gableSides(along) };
-    parts.push(to ? joinTo(part, to) : part);
+    const joined = to ? joinTo(part, to) : part;
+    parts.push(joined);
+    drawn.push(...(to && side ? flushWith(joined, to, side) : [joined]));
     rest = booleanPolygons(rest, [ringOf(r)], "subtract").filter((l) => Math.abs(ringArea(l)) > LINE * LINE);
   }
-  return parts;
+  return drawn;
 }
 
 // What a roof plan is made from, as the drawing keeps it.

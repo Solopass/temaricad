@@ -72,6 +72,12 @@ Roof plans:
 - Only over buildings with level and upright walls that aren't turned on the drawing. One slope and one wall height for the whole house; porches can have their own. No dormers, no mixed gable and hip ends, no shed roof over the house itself.
 - Gutters, downspouts, vents and skylights are drawn by hand, and so are notes such as the kind of shingles.
 
+Outside views:
+
+- Made from the floor plan and the roof plan, so they share the limits of the roof plan. One floor, level ground, one kind of siding for the whole house, steps and railings by hand. Porch posts are 140 mm square and stand at the corners only.
+- They don't change by themselves when the plan does: `check` says so, and calling the command again draws them anew.
+- Not tried with the local AI model yet.
+
 Titles and marks:
 
 - Gridlines aren't tied to the columns or walls they stand on: they don't move along, and two of them drawn in two steps both begin at 1 or A.
@@ -79,7 +85,7 @@ Titles and marks:
 
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts had to be drawn by hand, line by line:
 
-- Outside views, building sections, and foundation and framing plans made from the floor plan.
+- Building sections, and foundation and framing plans made from the floor plan.
 - Wall sections and details of framed walls and their foundations (the ready ones are for panel walls), and interior elevations.
 - Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.

@@ -50,7 +50,10 @@ describe("the shape of a roof", () => {
 
   test("the wing of a gable roof stops at the main ridge", () => {
     const p = partsOver(ell, "gable", look);
-    expect(p.map((x) => x.sides.left)).toEqual(["gable", "slope"]);
+    expect(p.map((x) => x.sides.left)).toEqual(["gable", "slope", "slope"]);
+    // Beside the main gable the eave of the wing comes back to the edge of that gable, 300 and not 400.
+    expect(roofAt(p, { x: -350, y: 5000 })).toBeNull();
+    expect(roofAt(p, { x: -350, y: 6500 })).not.toBeNull();
     expect(lines(p, "ridge")).toEqual(["-300,3000 12300,3000", "2500,10300 2500,3500"].map((l) => l.split(" ").sort().join(" ")).sort());
     expect(lines(p, "valley")).toHaveLength(2);
   });

@@ -1,7 +1,8 @@
-// Arrange ▸ Roof Plan: opens its window, which takes selected rectangles as the posts of porches.
+// Arrange ▸ Outside Views and Arrange ▸ Roof Plan: open their windows. That of the roof takes selected rectangles as the posts of porches.
 import type { Rect } from "../kernel/roof";
 import type { CadDocument, Id } from "../kernel/types";
 
+export const openElevations = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "elevations.open" }));
 export const openRoof = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "roof.open" }));
 
 /** Level rectangles among the selected objects, drawn as rectangles or as closed lines. */
