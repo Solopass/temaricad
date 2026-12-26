@@ -239,6 +239,7 @@ export const GOOD: Record<string, Good> = {
   "draw.roomDims": ["roof", {}],
   "draw.schedule": ["openings", { doorHeight: 2032, windowHeight: 1200, windowSill: 900, doors: "type", set: [{ mark: "A", type: "CASEMENT", height: 1000 }] }],
   "draw.openingTypes": ["openings", { doors: true, notes: true, titles: true }],
+  "draw.interiors": ["roof", { rooms: ["Office"], look: ["up", "left"], cabinets: true, marks: true, titles: true }],
   "draw.roomSchedule": ["roof", { set: [{ room: "Office", floor: "WOOD", height: 2450, number: "A1" }], usual: true, numbers: true }],
   "draw.roof": ["walls", { form: "hip", rise: 8, eave: 400, extras: [{ from: [1000, -2000], to: [3000, -58], form: "gable" }] }],
   "draw.elevations": ["roof", { sides: ["bottom", "left"], siding: "brick-veneer", roofing: "tile", ground: 300, trim: 60 }],

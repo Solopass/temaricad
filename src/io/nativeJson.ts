@@ -13,6 +13,7 @@ import { readFinish } from "../kernel/roomFinish";
 import { readElevation } from "../state/elevations";
 import { readWallCut } from "../state/framedWalls";
 import { readFoundation } from "../state/foundations";
+import { readInterior } from "../state/interiors";
 import { readFraming } from "../state/framings";
 import { readTypes } from "../state/openingTypes";
 import { readSection } from "../state/sections";
@@ -275,6 +276,11 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         const plan = readFoundation(any.foundation);
         if (plan) any.foundation = plan;
         else delete any.foundation;
+      }
+      if (any.interior !== undefined) {
+        const view = readInterior(any.interior);
+        if (view) any.interior = view;
+        else delete any.interior;
       }
       if (any.framing !== undefined) {
         const plan = readFraming(any.framing);

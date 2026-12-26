@@ -20,7 +20,7 @@ import { openRoomSchedule } from "../state/roomSchedule";
 import { openElevations, openFoundation, openFraming, openRoof, openSection, openWallSection } from "../state/roofCommands";
 import { isWindow } from "../state/doorSwing";
 import { openSchedule } from "../state/openingSchedule";
-import { dimensionFloorPlan, dimensionRooms, drawTypes } from "../state/planDimsCommand";
+import { dimensionFloorPlan, dimensionRooms, drawInteriors, drawTypes } from "../state/planDimsCommand";
 import { openCorners } from "../state/cornerRelief";
 import { openHoles } from "../state/panelHoles";
 import { openCompare } from "../state/compareVersions";
@@ -427,6 +427,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Room Finish Schedule…", disabled: !ds.doc.entities.some((e) => e.kind === "text" && !!e.room), run: openRoomSchedule },
           { label: "Roof Plan…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openRoof },
           { label: "Outside Views…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openElevations },
+          { label: "Inside Walls", disabled: !ds.doc.entities.some((e) => e.kind === "text" && !!e.room), run: drawInteriors },
           { label: "Building Section…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openSection },
           { label: "Wall Section…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openWallSection },
           { label: "Foundation Plan…", disabled: !ds.doc.entities.some((e) => e.kind === "wall"), run: openFoundation },

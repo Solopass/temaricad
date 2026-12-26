@@ -73,7 +73,7 @@ export function listedRooms(doc: CadDocument, ctx?: PrimContext): Tag[] {
 }
 
 /** Ceilings hang a little below the top of the walls. Unknown where rooms are open up to the roof. */
-function ceilingFromRoof(doc: CadDocument): number | undefined {
+export function ceilingFromRoof(doc: CadDocument): number | undefined {
   const roofs = roofsOf(doc);
   if (roofs.length !== 1 || [...wallCutsOf(doc), ...sectionsOf(doc)].some((x) => x.recipe.ceiling === "open")) return undefined;
   const { plate } = roofs[0].spec;
