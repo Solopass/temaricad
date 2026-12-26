@@ -140,6 +140,10 @@ describe("panels", () => {
     const [x, y] = marks.pdf.panel.split(":")[1].split(",").map(Number);
     expect(Math.abs(x - px)).toBeLessThanOrEqual(1);
     expect(Math.abs(y - py)).toBeLessThanOrEqual(1);
+    // What the note says goes straight into a correction of the cut list.
+    expect(execute(s, "cutlist.omit", { panel: marks.pdf.panel }).ok).toBe(true);
+    expect(execute(s, "cutlist.add", { page: marks.pdf.page, color: "#c08040", box: marks.pdf.box }).ok).toBe(true);
+    expect(JSON.stringify(s.doc.cutFixes)).toContain("made-up.pdf");
   });
 });
 
