@@ -1,6 +1,6 @@
 // cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
 // with the drawing, and Arrange ▸ Cut List from PDF, count with them.
-import { type CutAdd, type CutFix, type CutFixes, MAX_SIDE, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
+import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, MAX_FOLD, MAX_SIDE, MAX_WASTE, SIDES, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
 import type { CadDocument } from "../../kernel/types";
 import { CommandError, lengthArg, register } from "../registry";
 import type { SessionLike } from "../session";
@@ -57,6 +57,25 @@ function colorArg(v: unknown): string | undefined {
   if (!c || c.length > 200) throw new CommandError("bad_args", '"color" must be words of its name in the color key, or #rrggbb.', { argument: "color" });
   return c;
 }
+/** Folded edges are small, so a number without a unit is asked about: 1 could be an inch or a millimeter. */
+export function foldArg(v: unknown, name: string): number {
+  if (v === 0 || (typeof v === "string" && /^\s*0+(\.0+)?\s*$/.test(v))) return 0;
+  if (typeof v === "number" || (typeof v === "string" && !/["'″”′’a-z]/i.test(v))) throw new CommandError("bad_args", `Give "${name}" with its unit, like 1" or 25mm. 0 is for none.`, { argument: name });
+  const n = lengthArg(v, "mm", name);
+  if (!(n >= 0 && n <= MAX_FOLD)) throw new CommandError("bad_args", `"${name}" must be from 0 to 1 m.`, { argument: name });
+  return n;
+}
+export function wasteArg(v: unknown): number {
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+(\.\d+)?\s*%?\s*$/.test(v) ? parseFloat(v) : NaN;
+  if (!(n >= 0 && n <= MAX_WASTE)) throw new CommandError("bad_args", `"waste" must be a percentage from 0 to ${MAX_WASTE}, like 10.`, { argument: "waste" });
+  return n;
+}
+/** `fold` for all sides, then each side by itself. A side nobody names has none. */
+export function foldsArg(a: Record<string, unknown>, old?: CutFold): CutFold | undefined {
+  if (a.fold === undefined && SIDES.every((k) => a[k] === undefined)) return undefined;
+  const all = a.fold === undefined ? undefined : foldArg(a.fold, "fold");
+  return Object.fromEntries(SIDES.map((k) => [k, a[k] === undefined ? (all ?? old?.[k] ?? 0) : foldArg(a[k], k)])) as unknown as CutFold;
+}
 const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 0.5);
 /** The one added by hand at a place. */
 const addedAt = (f: CutFixes, panel: string) => f.added.findIndex((a) => samePanel(panelAt(a.page, middleOf(a)), panel));
@@ -66,7 +85,7 @@ function change<T>(s: SessionLike, a: Record<string, unknown>, label: string, fn
   const pdf = pdfOf(s.doc, a.pdf);
   const old = s.doc.cutFixes;
   const was = fixesOf(old, pdf);
-  const f: CutFixes = was ? { ...was, pdf, panels: [...was.panels], areas: [...was.areas], sizes: [...was.sizes], added: [...was.added] } : noFixes(pdf);
+  const f: CutFixes = was ? { ...was, pdf, panels: [...was.panels], areas: [...was.areas], sizes: [...was.sizes], added: [...was.added], ...(was.extras ? { extras: [...was.extras] } : {}) } : noFixes(pdf);
   const out = fn(f);
   const rest = [...(old ?? []).filter((x) => x !== was), ...(isEmpty(f) ? [] : [f])];
   s.commit({ label, ops: [{ op: "docProps", before: { cutFixes: old }, after: { cutFixes: rest.length ? rest : undefined } }] });
@@ -195,7 +214,7 @@ register({
 
 register({
   name: "cutlist.clear",
-  summary: "Take corrections of a cut list back: those of panels, those made with was, or all of them. The list then shows again what was read from the PDF.",
+  summary: "Take corrections of a cut list back: those of panels, those made with was, or all of them (folded edges and waste stay; cutlist.extra clears those). The list then shows again what was read from the PDF.",
   mutates: true,
   args: { type: "object", properties: { panel: PANEL, was: { description: "Corrections of all panels of one size: the size from before or after." }, all: { type: "boolean" }, pdf: PDF }, additionalProperties: false },
   run(s, a) {
@@ -205,7 +224,7 @@ register({
     return change(s, a, "Clear Corrections", (f) => {
       const count = () => f.panels.length + f.areas.length + f.sizes.length + f.added.length;
       const before = count();
-      if (a.all) Object.assign(f, noFixes(f.pdf));
+      if (a.all) Object.assign(f, { ...noFixes(f.pdf), ...(f.extras ? { extras: f.extras } : {}) });
       const free = (x: { panel: string }) => !panels.some((p) => samePanel(p, x.panel));
       [f.panels, f.areas] = [f.panels.filter(free), f.areas.filter(free)];
       f.added = f.added.filter((x) => free({ panel: panelAt(x.page, middleOf(x)) }));
@@ -216,10 +235,50 @@ register({
   },
 });
 
+const EDGE = "What this folded edge adds to the sheet (a length with its unit).";
+register({
+  name: "cutlist.extra",
+  summary: "Folded edges and waste for a cut list from a PDF, as whoever gave the job said. The list then has the cut size beside the face size, and the material with waste. Never guess them: without this command the list says that nobody gave them. 0 means none.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      color: { type: "string", description: "The type and color it is for, by words of its name in the color key, or #rrggbb. Default: every one that has none of its own." },
+      fold: { description: 'What a folded edge adds to the sheet on every side of the face, with its unit: 1" or 25mm. left, right, top and bottom go before it.' },
+      left: { description: EDGE },
+      right: { description: EDGE },
+      top: { description: EDGE },
+      bottom: { description: EDGE },
+      waste: { description: "Waste in percent, added to the material." },
+      clear: { type: "boolean", description: "true: first forget what was given before for this color, or without color for every one." },
+      pdf: PDF,
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const color = colorArg(a.color);
+    const waste = a.waste === undefined ? undefined : wasteArg(a.waste);
+    if (!foldsArg(a) && waste === undefined && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom or waste, or clear: true.", { argument: "fold" });
+    const mine = (e: CutExtra) => e.color?.toLowerCase() === color?.toLowerCase();
+    return change(s, a, "Folded Edges and Waste", (f) => {
+      const old = f.extras?.find(mine);
+      if (a.clear && !old && !foldsArg(a) && waste === undefined) throw new CommandError("not_found", color ? "Nothing was given for this color by itself. Without color, what was given for every color is cleared." : "Nothing was given for every color.");
+      const was = a.clear ? undefined : old;
+      const fold = foldsArg(a, was?.fold) ?? was?.fold;
+      const percent = waste ?? was?.waste;
+      const next: CutExtra = { ...(color ? { color } : {}), ...(fold ? { fold } : {}), ...(percent === undefined ? {} : { waste: percent }) };
+      const all = [...(f.extras ?? []).filter((e) => !mine(e)), ...(fold || percent !== undefined ? [next] : [])];
+      if (all.length) f.extras = all;
+      else delete f.extras;
+      return { extra: next };
+    });
+  },
+});
+
 register({
   name: "cutlist.fixes",
-  summary: "The corrections to cut lists from PDFs that this drawing keeps, by PDF.",
+  summary: "The corrections to cut lists from PDFs that this drawing keeps, and the folded edges and waste given for them, by PDF.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
-  run: (s) => ({ pdfs: (s.doc.cutFixes ?? []).map((f) => ({ pdf: f.pdf.name, panels: f.panels, areas: f.areas, sizes: f.sizes, added: f.added.map((x) => ({ panel: panelAt(x.page, middleOf(x)), ...x })) })) }),
+  run: (s) => ({ pdfs: (s.doc.cutFixes ?? []).map((f) => ({ pdf: f.pdf.name, panels: f.panels, areas: f.areas, sizes: f.sizes, added: f.added.map((x) => ({ panel: panelAt(x.page, middleOf(x)), ...x })), ...(f.extras ? { extras: f.extras } : {}) })) }),
 });

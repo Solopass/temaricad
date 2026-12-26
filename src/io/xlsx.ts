@@ -8,8 +8,8 @@ export interface Sheet {
   rows: Cell[][];
   /** Column widths in letters. */
   widths?: number[];
-  /** Makes the last row bold. */
-  total?: boolean;
+  /** How many rows at the end are bold. */
+  total?: number;
 }
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -34,7 +34,7 @@ function names(sheets: Sheet[]): string[] {
 
 function sheetXml(s: Sheet): string {
   const rows = s.rows.map((r, i) => {
-    const style = i === 0 ? ' s="1"' : s.total && i === s.rows.length - 1 ? ' s="2"' : ' s="0"';
+    const style = i === 0 ? ' s="1"' : s.total && i >= s.rows.length - s.total ? ' s="2"' : ' s="0"';
     const cells = r.map((c, j) => {
       const at = `${column(j)}${i + 1}`;
       if (c === null || c === "") return "";

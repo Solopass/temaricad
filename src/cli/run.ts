@@ -21,7 +21,9 @@ import { describeCommands, execute, getCommand, type Changed, type Envelope } fr
 import "../api/commands/png"; // CLI only: needs the native rasteriser
 import { checkRasterizer, pngWidth, rasterize } from "../api/rasterize";
 import { readJournal, removeJournal, writeJournal } from "./journal";
+import { foldsArg, wasteArg } from "../api/commands/cutList";
 import { CommandError } from "../api/registry";
+import { SIDES } from "../kernel/cutFixes";
 import type { PdfSource } from "../kernel/underlay";
 import { KEEP_ORIGINAL, isOriginalOf } from "../state/ontoPdf";
 
@@ -294,8 +296,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
 
   if (name === "cutlist") {
     const bad = (why: string) => fail("cutlist", "bad_args", why, 2);
-    if (rest.length > 1) return bad('Usage: tcad cutlist <sheet.pdf> [--color "OAK"] [--pages 2,4] [--name "Oak planks"] [--scale 64] [--skip B,C] [--keep D] [--prefix P-] [--drawing corrections.tcad] [--pieces] [--out list.xlsx]');
-    const known = ["pages", "color", "name", "scale", "skip", "keep", "prefix", "drawing", "pieces"];
+    if (rest.length > 1) return bad('Usage: tcad cutlist <sheet.pdf> [--color "OAK"|all] [--pages 2,4] [--name "Oak planks"] [--scale 64] [--skip B,C] [--keep D] [--prefix P-] [--fold 1"] [--left|--right|--top|--bottom 1"] [--waste 10] [--drawing corrections.tcad] [--pieces] [--out list.xlsx]');
+    const known = ["pages", "color", "name", "scale", "skip", "keep", "prefix", "drawing", "pieces", "fold", ...SIDES, "waste"];
     const unknown = Object.keys(p.flags).find((k) => !known.includes(k));
     if (unknown) return bad(`Unknown flag --${unknown} for cutlist. Accepted: ${known.map((k) => `--${k}`).join(", ")}, --out.`);
     const f = p.flags;
@@ -306,11 +308,21 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const out = typeof p.reserved.out === "string" ? p.reserved.out : undefined;
     if (out && !/\.xlsx$/i.test(out)) return bad("--out must end in .xlsx. The marked PDF is written beside it.");
     if (out && f.color === undefined) return bad("Give --color too. Without --out and --color, cutlist says which colors there are.");
-    const marked = out?.replace(/\.xlsx$/i, " marked up.pdf");
+    const every = String(f.color ?? "").trim().toLowerCase() === "all";
+    const single = every && (["name", "skip", "keep", "pieces"] as const).find((k) => f[k] !== undefined);
+    if (single) return bad(`--${single} is for one color. Give that color instead of all.`);
+    const marked = every ? out?.replace(/\.xlsx$/i, "") : out?.replace(/\.xlsx$/i, " marked up.pdf");
     if (marked && resolve(marked) === resolve(file)) return bad("--out would overwrite the PDF. Choose another name.");
     if (f.pieces !== undefined && f.pieces !== true && f.pieces !== false && f.pieces !== "unsure") return bad('"pieces" takes nothing, or unsure for only those that are not certain.');
     if (f.drawing !== undefined && !existsSync(String(f.drawing))) return bad(`There is no file "${f.drawing}".`);
-    const ask: CutAsk = { pdf: file, ...(f.drawing === undefined ? {} : { drawing: String(f.drawing) }), ...(f.pieces ? { pieces: f.pieces as true | "unsure" } : {}), ...(pages ? { pages } : {}), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }), ...Object.fromEntries((["color", "name", "prefix"] as const).flatMap((k) => (f[k] === undefined ? [] : [[k, String(f[k])]]))), ...(out ? { out, marked } : {}) };
+    let extra: Pick<CutAsk, "fold" | "waste">;
+    try {
+      const fold = foldsArg(f);
+      extra = { ...(fold ? { fold } : {}), ...(f.waste === undefined ? {} : { waste: wasteArg(f.waste) }) };
+    } catch (e) {
+      return bad((e as Error).message);
+    }
+    const ask: CutAsk = { pdf: file, ...extra, ...(f.drawing === undefined ? {} : { drawing: String(f.drawing) }), ...(f.pieces ? { pieces: f.pieces as true | "unsure" } : {}), ...(pages ? { pages } : {}), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }), ...Object.fromEntries((["color", "name", "prefix"] as const).flatMap((k) => (f[k] === undefined ? [] : [[k, String(f[k])]]))), ...(out ? { out, marked } : {}) };
     try {
       return render({ ok: true, command: "cutlist", data: cutListCommand(ask), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     } catch (e) {

@@ -222,7 +222,7 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
   if (files.length) {
     const heads = ["File", "Panel", "Quantity", `Blank width (${o.unit})`, `Blank height (${o.unit})`, `Face width (${o.unit})`, `Face height (${o.unit})`, "Windows cut out", "Same shape as panel", ...(plan ? ["Fixed rivet holes", "Sliding rivet holes"] : []), ...(p.direction ? ["Finish runs"] : []), ...(p.finish ? ["Finish"] : [])];
     const total: Cell[] = heads.map((_, i) => (i === 0 ? `Total: ${files.length} files` : i === 2 ? { sum: [2, rows.length + 1], value: files.reduce((s, f) => s + f.count, 0) } : null));
-    zip["Cutting list.xlsx"] = writeXlsx([{ name: "Cutting list", rows: [heads, ...rows, total], widths: heads.map((h, i) => (i === 0 || h === "Finish" ? 24 : 16)), total: true }]);
+    zip["Cutting list.xlsx"] = writeXlsx([{ name: "Cutting list", rows: [heads, ...rows, total], widths: heads.map((h, i) => (i === 0 || h === "Finish" ? 24 : 16)), total: 1 }]);
     const on: Record<string, boolean> = { CUT: true, SLIT: slits, VGROOVE: grooves, DRILL: holes, RIVET_FIXED: rivets > 0, RIVET_SLIDE: rivets > 0 };
     const text = [
       `CUTTING FILES${p.name ? `: ${p.name}` : ""}`,

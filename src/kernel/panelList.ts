@@ -46,7 +46,7 @@ export function panelWorkbook(p: PanelLayout, pic: PanelPicture, units: UnitSyst
   ];
   const body = pic.panels.map((q) => columns.map((c) => c[2](q)));
   const total = columns.map((c, i): Cell => (i === 0 ? `Total: ${pic.panels.length}` : c[3] ? { sum: [2, body.length + 1], value: +body.reduce((s, r) => s + (r[i] as number), 0).toFixed(3) } : null));
-  const out: Sheet[] = [{ name: "Panels", rows: [columns.map((c) => c[0]), ...body, total], widths: columns.map((c) => c[1]), total: true }];
+  const out: Sheet[] = [{ name: "Panels", rows: [columns.map((c) => c[0]), ...body, total], widths: columns.map((c) => c[1]), total: 1 }];
   const o = sheetOrder(p, pic);
   if (o) {
     const say = (label: string, v: Cell): Cell[] => [label, v];

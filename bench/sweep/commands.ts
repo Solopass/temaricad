@@ -323,6 +323,7 @@ export const GOOD: Record<string, Good> = {
   "cutlist.keep": ["cut list", { panel: "1:100,100", area: true, color: "oak" }],
   "cutlist.add": ["cut list", { page: 2, color: "oak", box: [10, 10, 60, 40], width: 1000, height: 500 }],
   "cutlist.clear": ["cut list", { panel: "1:100,100" }],
+  "cutlist.extra": ["cut list", { fold: "25mm", top: "40mm", waste: 10, color: "oak" }],
   "cutlist.fixes": ["cut list", {}],
   "corners.relieve": ["notched part", { ids: ["N1", "N2"], cutter: 6, style: "tbone", at: [[140, 60], [30, 30]], layers: ["layer-1"] }],
   "export.cut": ["shapes", { layers: ["Extra"], units: "in", gap: 0.5, keepPlace: true, plainNames: true }],
