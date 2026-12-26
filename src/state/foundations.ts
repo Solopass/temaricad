@@ -1,18 +1,16 @@
 // Foundation plans of houses, from the walls of the floor plan and the porches of the roof plan. The outside of the first
 // foundation wall carries what the plan was made with (PolylineEntity.foundation), so that it can be drawn again.
-import { porchPosts } from "../kernel/elevation";
 import { type FoundationPlan, foundationPlan } from "../kernel/foundation";
 import { BASE } from "../kernel/framedWall";
 import { isImperial, sizeText } from "../kernel/panels";
 import { buildingSolids } from "../kernel/planDims";
 import { booleanPolygons, pointInRing } from "../kernel/regionOps";
-import { type Rect, type RoofSide, roofParts } from "../kernel/roof";
+import type { Rect } from "../kernel/roof";
 import { textWidth } from "../kernel/textMetrics";
 import type { CadDocument, Entity, Id, PolylineEntity } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
-import { POST } from "./elevations";
 import { planWalls } from "./planDims";
-import { type PlanAt, TEXT, planPen } from "./planViews";
+import { type PlanAt, type PorchPlace, TEXT, fingerprint, planPen, porchPlaces } from "./planViews";
 import type { FoundRoof } from "./roof";
 import { usualSection } from "./sections";
 
@@ -45,16 +43,10 @@ export function foundationsOf(doc: Pick<CadDocument, "entities">): FoundFoundati
 export interface FoundationSet {
   plan: FoundationPlan;
   outers: Vec2[][];
-  porches: { rect: Rect; name: string; side: RoofSide }[];
+  porches: PorchPlace[];
   roof: string;
   made: string;
 }
-const hash = (v: unknown) => {
-  const s = JSON.stringify(v, (_k, x) => (typeof x === "number" ? Math.round(x) : x));
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0;
-  return h.toString(36);
-};
 const IN = 25.4;
 const pier = (imperial: boolean) => (imperial ? { round: 12 * IN, pad: 20 * IN, joint: 144 * IN } : { round: 300, pad: 500, joint: 3600 });
 /** The foundation below the walls under a roof, or below all walls of a drawing without one. Null when there are none. */
@@ -63,21 +55,12 @@ export function foundationSet(doc: CadDocument, roof?: FoundRoof): FoundationSet
   if (!outers.length) return null;
   const imperial = isImperial(doc.units);
   const [{ STEM, PAST }, P] = [BASE(imperial), pier(imperial)];
-  const porches = !roof ? [] : porchPosts(roof.spec, roofParts(roof.spec), POST).map(({ x, joined, post, posts }) => {
-    const mid = { x: (x.minX + x.maxX) / 2, y: (x.minY + x.maxY) / 2 };
-    const facing: Record<RoofSide, RoofSide> = { bottom: "top", top: "bottom", left: "right", right: "left" };
-    return {
-      rect: { minX: x.minX, minY: x.minY, maxX: x.maxX, maxY: x.maxY },
-      name: (x.name ?? "PORCH").toUpperCase(),
-      side: joined.length ? facing[joined[0]] : ("bottom" as const),
-      posts: posts.map((c) => ({ x: c.x + (Math.sign(mid.x - c.x) * post) / 2, y: c.y + (Math.sign(mid.y - c.y) * post) / 2 })),
-    };
-  });
+  const porches = roof ? porchPlaces(roof.spec) : [];
   return {
     plan: foundationPlan({ outers, porches, stem: STEM, past: PAST, pier: P.round, pad: P.pad, joint: P.joint }),
     outers, porches,
     roof: roof ? (roof.carrier.groups?.at(-1) ?? roof.carrier.id) : "",
-    made: hash([outers, porches.map((p) => [p.rect, p.name, p.posts])]),
+    made: fingerprint([outers, porches.map((p) => [p.rect, p.name, p.posts])]),
   };
 }
 
@@ -124,44 +107,8 @@ export function foundationShapes(doc: CadDocument, set: FoundationSet, look: Fou
   }
   for (const j of plan.joints) line(j, { dash: "dashdot", penWeight: 0.18 });
 
-  // What is measured: on every side its own corners and porches, and the whole length at the bottom and the left.
   const whole = { ...pen.box };
-  const pts = outers.flat();
-  const ends = (v: number[]) => [Math.min(...v), Math.max(...v)];
-  const [[x0, x1], [y0, y1]] = [ends(pts.map((p) => p.x)), ends(pts.map((p) => p.y))];
-  const near = (a: number, b: number) => Math.abs(a - b) < 5;
-  const at: Record<RoofSide, number[]> = { bottom: [], top: [], left: [], right: [] };
-  for (const r of outers)
-    r.forEach((p, i) => {
-      const q = r[(i + 1) % r.length];
-      if (near(p.x, q.x)) at[near(Math.max(p.y, q.y), y1) && !near(Math.min(p.y, q.y), y0) ? "top" : "bottom"].push(p.x);
-      else at[near(Math.max(p.x, q.x), x1) && !near(Math.min(p.x, q.x), x0) ? "right" : "left"].push(p.y);
-    });
-  for (const { rect: r, side } of porches) {
-    const level = side === "bottom" || side === "top";
-    at[side].push(...(level ? [r.minX, r.maxX] : [r.minY, r.maxY]));
-    // How far it comes out, at the nearer side when it stands in a corner of the house.
-    if (level) {
-      const y = side === "bottom" ? r.minY : r.maxY;
-      at[y > y0 && y < y1 && x1 - r.maxX < r.minX - x0 ? "right" : "left"].push(y);
-    } else {
-      const x = side === "left" ? r.minX : r.maxX;
-      at[x > x0 && x < x1 && y1 - r.maxY < r.minY - y0 ? "top" : "bottom"].push(x);
-    }
-  }
-  const measured = (side: RoofSide, from: number) => {
-    const all = side === "bottom" || side === "top" ? [x0, x1] : [y0, y1];
-    const list = [...at[side], ...all].sort((a, b) => a - b).filter((v, i, l) => !i || !near(v, l[i - 1]));
-    const own = list.length > 2;
-    if (own) pen.string(side, list, from, 1.2);
-    // The whole length, unless the first string tells it already.
-    const total = (side === "bottom" || side === "left") && !(own && list.findIndex((v) => near(v, all[1])) - list.findIndex((v) => near(v, all[0])) === 1);
-    if (total) pen.string(side, all, from, own ? 2.2 : 1.2);
-    return +own + +total;
-  };
-  const rows = { bottom: measured("bottom", whole.minY), left: measured("left", whole.minX), top: measured("top", whole.maxY), right: measured("right", whole.maxX) };
-  const deep = (n: number) => (n ? (n * 8 + 5) * k : 0);
-
+  const rows = pen.measure(outers, porches, whole);
   // The words point at the right end of what they are about, next to them.
   const [right] = plan.panels.map((r) => ({ r, x: r.maxX })).sort((a, b) => b.x - a.x || a.r.minY - b.r.minY);
   const free = porches.filter((p) => p.side === "right").map((p) => p.rect);
@@ -173,7 +120,7 @@ export function foundationShapes(doc: CadDocument, set: FoundationSet, look: Fou
   const spot = (t: number) => (open.length ? open : spots)[Math.floor(t * ((open.length ? open : spots).length - 1))];
   const wallX = edges[0][0].x;
   // The last upright one, so that the line to it crosses it instead of running along.
-  const upright = ([p, q]: [Vec2, Vec2]) => (near(p.x, q.x) ? 1 : 0);
+  const upright = ([p, q]: [Vec2, Vec2]) => (Math.abs(p.x - q.x) < 5 ? 1 : 0);
   const joint = [...plan.joints].sort((a, b) => upright(b) - upright(a) || b[0].x - a[0].x)[0];
   const words = [
     { text: `CONCRETE FOOTING ${size(STEM + 2 * PAST)} WIDE x ${size(HIGH)}, ${pick("2 #4 BARS", "2 BARS 12 MM")}`, tip: { x: wallX + PAST * 0.6, y: spot(0.9) } },
@@ -194,9 +141,9 @@ export function foundationShapes(doc: CadDocument, set: FoundationSet, look: Fou
     if (textWidth(said, TEXT) * k < maxX - minX - 2 * k && maxY - minY > 5 * k) pen.text(said, { x: mid.x, y: mid.y - 0.36 * TEXT * k }, { align: "center" });
     else words.push({ text: said, tip: { x: maxX - (maxX - minX) * 0.3, y: mid.y } });
   }
-  const column = pen.column(whole.maxX + deep(rows.right), words, whole.minY, whole.maxY);
+  const column = pen.column(whole.maxX + rows.right, words, whole.minY, whole.maxY);
 
-  let low = Math.min(whole.minY - deep(rows.bottom), column.low);
+  let low = Math.min(whole.minY - rows.bottom, column.low);
   const title = { x: whole.minX, y: low - TITLE * k };
   if (look.notes) {
     const top = title.y - NOTES * k;
@@ -216,7 +163,7 @@ export function foundationShapes(doc: CadDocument, set: FoundationSet, look: Fou
   return {
     shapes: pen.shapes, group: pen.group, carrier,
     title: { x: title.x + o.by.x, y: title.y + o.by.y },
-    box: there({ minX: whole.minX - deep(rows.left), minY: low, maxX: column.right, maxY: Math.max(whole.maxY + deep(rows.top), column.high) }),
+    box: there({ minX: whole.minX - rows.left, minY: low, maxX: column.right, maxY: Math.max(whole.maxY + rows.top, column.high) }),
   };
 }
 

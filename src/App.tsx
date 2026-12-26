@@ -27,6 +27,7 @@ import { PdfPanelsDialog } from "./components/PdfPanelsDialog";
 import { RevisionsDialog } from "./components/RevisionsDialog";
 import { ElevationsDialog } from "./components/ElevationsDialog";
 import { FoundationDialog } from "./components/FoundationDialog";
+import { FramingDialog } from "./components/FramingDialog";
 import { WallSectionDialog } from "./components/WallSectionDialog";
 import { SectionDialog } from "./components/SectionDialog";
 import { RoofDialog } from "./components/RoofDialog";
@@ -103,6 +104,7 @@ export default function App() {
   const [section, setSection] = useState(false);
   const [wallCut, setWallCut] = useState(false);
   const [foundation, setFoundation] = useState(false);
+  const [framing, setFraming] = useState(false);
   const [cutting, setCutting] = useState(false);
   const [holes, setHoles] = useState(false);
   const [corners, setCorners] = useState(false);
@@ -162,6 +164,7 @@ export default function App() {
       if (id === "section.open") setSection(true);
       if (id === "wallSection.open") setWallCut(true);
       if (id === "foundation.open") setFoundation(true);
+      if (id === "framing.open") setFraming(true);
       // All stand at the right side, so one makes room for the other.
       if (id === "cut.open" || id === "holes.open" || id === "corners.open" || id === "pdfPanels.open") {
         setPdfPanels(id === "pdfPanels.open");
@@ -250,6 +253,7 @@ export default function App() {
       {table && <TableDialog table={table.table} onClose={() => setTable(null)} />}
       {roof && <RoofDialog onClose={() => setRoof(false)} />}
       {foundation && <FoundationDialog onClose={() => setFoundation(false)} />}
+      {framing && <FramingDialog onClose={() => setFraming(false)} />}
       {wallCut && <WallSectionDialog onClose={() => setWallCut(false)} />}
       {section && <SectionDialog onClose={() => setSection(false)} />}
       {outside && <ElevationsDialog onClose={() => setOutside(false)} />}

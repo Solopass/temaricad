@@ -32,6 +32,10 @@ function carried(e: Entity): { tool: string; tell: (doc?: CadDocument) => Told }
     const { footing } = e.foundation;
     return { tool: "draw_foundation", tell: () => ({ what: "foundation plan", footing: round(footing) }) };
   }
+  if (e.framing) {
+    const { frame, spacing } = e.framing;
+    return { tool: "draw_framing", tell: () => ({ what: "roof framing plan", frame, spacing: round(spacing) }) };
+  }
   if (e.section) {
     const { look, cut, ceiling } = e.section;
     return { tool: "draw_section", tell: () => ({ what: "building section", look, cut: round(cut), ceiling }) };

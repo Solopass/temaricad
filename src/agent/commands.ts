@@ -101,7 +101,7 @@ const TOOL_OF: Record<string, string> = {
   "panels.edit": "edit_panels", "panels.info": "edit_panels", "draw.panels": "draw_panels", "details.edit": "edit_panel_details", "draw.details": "draw_panel_details", "draw.flats": "draw_panel_flats", "draw.sections": "draw_panel_sections", "draw.fixings": "draw_panel_fixings",
   "sections.edit": "edit_panel_sections", "fixings.edit": "edit_panel_fixings", "revisions.list": "list_revisions", "revisions.add": "add_revision", "revisions.edit": "edit_revision", "revisions.remove": "edit_revision", "draw.revision": "draw_revision",
   "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
-  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.schedule": "schedule_openings", "draw.roof": "draw_roof", "draw.elevations": "draw_elevations", "draw.section": "draw_section", "draw.wallSection": "draw_wall_section", "draw.foundation": "draw_foundation", "views.list": "mark_views", "views.edit": "mark_views", "draw.viewTitle": "mark_views", "draw.mark": "mark_views", "draw.grid": "mark_views", "opening.add": "insert_symbols", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
+  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.schedule": "schedule_openings", "draw.roof": "draw_roof", "draw.elevations": "draw_elevations", "draw.section": "draw_section", "draw.wallSection": "draw_wall_section", "draw.foundation": "draw_foundation", "draw.framing": "draw_framing", "views.list": "mark_views", "views.edit": "mark_views", "draw.viewTitle": "mark_views", "draw.mark": "mark_views", "draw.grid": "mark_views", "opening.add": "insert_symbols", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
   "panels.read": "read_panels", "holes.copy": "copy_holes", "holes.check": "check_holes", "draw.holeDims": "dimension_holes", "cut.check": "check_cutting", "corners.relieve": "relieve_corners", "export.cut": "export_cutting", "export.cutsheets": "export_cutting", "panels.cut": "export_panel_cuts",
 };
 export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+(?:\.[a-zA-Z0-9]+)+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
@@ -340,6 +340,12 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   draw_foundation(a) {
     onlyKeys(a, ["footing", "notes"], "draw_foundation");
     const { created, notes, group: _group, ...made } = oneStep("foundation plan", (run) => run("draw.foundation", a)) as { created: string[]; notes?: string[]; group: string };
+    return { added: created.length, ...made, ...(notes ? { tellUser: notes.map(toolWords).join(" ") } : {}), ...drawingWarnings(true) };
+  },
+
+  draw_framing(a) {
+    onlyKeys(a, ["frame", "spacing", "notes"], "draw_framing");
+    const { created, notes, group: _group, ...made } = oneStep("roof framing plan", (run) => run("draw.framing", a)) as { created: string[]; notes?: string[]; group: string };
     return { added: created.length, ...made, ...(notes ? { tellUser: notes.map(toolWords).join(" ") } : {}), ...drawingWarnings(true) };
   },
 

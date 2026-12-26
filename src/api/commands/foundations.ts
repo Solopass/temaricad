@@ -1,18 +1,14 @@
 // draw.foundation: the foundation plan of a house from its floor plan (state/foundations).
 import { squareCorners } from "../../kernel/roof";
-import { entityBBox, unionBox } from "../../kernel/prims";
-import type { BBox, Entity } from "../../kernel/types";
+import type { Entity } from "../../kernel/types";
 import { formatLength } from "../../kernel/units";
-import type { Vec2 } from "../../kernel/vec";
 import { elevationsOf } from "../../state/elevations";
 import { wallCutsOf } from "../../state/framedWalls";
 import { FOUNDATION, type FoundationLook, foundationSet, foundationShapes, foundationsOf, usualFoundation } from "../../state/foundations";
-import type { Op } from "../../state/ops";
 import { roofsOf } from "../../state/roof";
 import { sectionsOf } from "../../state/sections";
-import { moveTitle, nextNumber, titleShapes, viewTitles } from "../../state/viewMarks";
-import { CommandError, assertLayerWritable, layerByRef, lengthArg, pointArg, register } from "../registry";
-import { newId } from "../session";
+import { CommandError, lengthArg, register } from "../registry";
+import { placePlan } from "./placePlan";
 
 const LEN = { type: ["number", "string"] };
 const bad = (message: string, argument?: string) => new CommandError("bad_args", message, argument ? { argument } : undefined);
@@ -65,50 +61,7 @@ register({
     const from = was?.recipe ?? usual;
     const look: FoundationLook = { ground: sizes.ground ?? from.ground, footing: sizes.footing ?? from.footing, notes: (a.notes as boolean | undefined) ?? from.notes };
 
-    const layer = layerByRef(s, a.layer ?? was?.carrier.layerId ?? s.doc.activeLayerId);
-    assertLayerWritable(layer);
-    if (was) assertLayerWritable(layerByRef(s, was.carrier.layerId));
-    if (was && a.at !== undefined) throw bad('This plan is there already and keeps its place; move it like any group. "at" is for a new one.', "at");
-    const k = layer.scale || 1;
-    let by: Vec2 = was?.by ?? { x: 0, y: 0 };
-    if (!was) {
-      const { box } = foundationShapes(s.doc, set, look, { by, layer, newId });
-      if (a.at !== undefined) {
-        const p = pointArg(a.at, units, "at");
-        by = { x: p.x - box.minX, y: p.y - box.minY };
-      } else {
-        const shown = new Set(s.doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id));
-        const there = s.doc.entities.reduce<BBox | null>((b, e) => {
-          const c = shown.has(e.layerId) && !e.bufferOf && e.kind !== "guide" ? entityBBox(e, s.index.ctx) : null;
-          return b && c ? unionBox(b, c) : (b ?? c);
-        }, null);
-        // Level with the floor plan, so that one can look across from one to the other.
-        by = { x: there ? there.maxX + 25 * k - box.minX : 0, y: 0 };
-      }
-    }
-    const group = was?.carrier.groups?.at(-1);
-    const m = foundationShapes(s.doc, set, look, { by, layer, newId, ...(group ? { group } : {}) });
-    let title = viewTitles(s.doc).find((t) => t.group === was?.recipe.title)?.group;
-    let number: string | undefined;
-    const fresh = m.shapes;
-    if (!was && a.titles !== false) {
-      number = nextNumber(s.doc, layer.id, m.title);
-      const t = titleShapes(s.doc, { number, name: "FOUNDATION PLAN", at: m.title }, { layer, newId });
-      title = t.group;
-      fresh.push(...t.shapes);
-    }
-    if (title) m.carrier.foundation = { ...m.carrier.foundation!, title };
-
-    const gone = new Set(was?.members.map((e) => e.id));
-    const outer = was?.carrier.groups?.slice(0, -1) ?? [];
-    // The title keeps its distance to the plan above it and the notes below it.
-    const [then, now] = [was?.recipe.foot, m.carrier.foundation!.foot];
-    const along = title && then ? moveTitle(s.doc, title, { x: now.x - then.x, y: now.y - then.y }) : [];
-    const ops: Op[] = [];
-    for (let i = s.doc.entities.length - 1; i >= 0; i--) if (gone.has(s.doc.entities[i].id)) ops.push({ op: "remove", entity: s.doc.entities[i], index: i });
-    const n = s.doc.entities.length - ops.length;
-    fresh.forEach((e, i) => ops.push({ op: "add", entity: outer.length ? ({ ...e, groups: [...outer, ...(e.groups ?? [])] } as Entity) : e, index: n + i }));
-    s.commit({ label: "Foundation Plan", ops: [...along, ...ops] });
+    const { made: m, number, created } = placePlan(s, a, { was, name: "FOUNDATION PLAN", label: "Foundation Plan", key: "foundation", make: (at) => foundationShapes(s.doc, set, look, at) });
 
     const l = (mm: number) => formatLength(mm, units);
     const notes = [
@@ -116,6 +69,6 @@ register({
       ...(was ? [] : ["Sizes of footings, walls, slab and piers are usual ones for a small wood-framed house. An engineer or the building department has to confirm them."]),
       ...(roof ? [] : ["Without a roof plan no porches are known. After draw.roof with its porches, call this again."]),
     ];
-    return { group: m.group, name: FOUNDATION, ...(number ? { number } : {}), ...(was ? { replaced: true } : {}), piers: set.plan.piers.length, porches: set.plan.slabs.length, joints: set.plan.joints.length, footing: l(look.footing), created: fresh.map((e) => e.id), bbox: m.box, ...(notes.length ? { notes } : {}) };
+    return { group: m.group, name: FOUNDATION, ...(number ? { number } : {}), ...(was ? { replaced: true } : {}), piers: set.plan.piers.length, porches: set.plan.slabs.length, joints: set.plan.joints.length, footing: l(look.footing), created, bbox: m.box, ...(notes.length ? { notes } : {}) };
   },
 });
