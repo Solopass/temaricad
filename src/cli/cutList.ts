@@ -5,8 +5,12 @@
 // The last line it prints is JSON: the answer, or { problem }.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { type CutFixes, fixesOf } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
+import { parseDocument } from "../io/nativeJson";
+import { pdfPrint } from "../io/pdfStamp";
 import { type CutPage, colorNamed, hexOf, inArea, makeCutList, readCutPage, sheetColors } from "../state/cutList";
 import { CUT_WARNING, cutMarkedPdf, cutWorkbook } from "../state/cutListFiles";
 import { openHere } from "./openPdf";
@@ -23,6 +27,10 @@ export interface CutAsk {
   skip?: string[];
   keep?: string[];
   prefix?: string;
+  /** A drawing whose corrections count. */
+  drawing?: string;
+  /** Also tell every panel with its place, or only those that are not certain. */
+  pieces?: true | "unsure";
   /** The spreadsheet, and the marked PDF. */
   out?: string;
   marked?: string;
@@ -41,6 +49,15 @@ export function cutListCommand(ask: CutAsk): Record<string, unknown> {
   return answer;
 }
 
+/** The corrections a drawing keeps for this PDF, and a word when it has none. */
+function fixesIn(drawing: string, pdf: string, notes: string[]): CutFixes | undefined {
+  const { doc } = parseDocument(readFileSync(drawing, "utf8"));
+  const bytes = new Uint8Array(readFileSync(pdf));
+  const mine = fixesOf(doc.cutFixes, { bytes: bytes.length, print: pdfPrint(bytes) });
+  if (!mine) notes.push(doc.cutFixes?.some((f) => f.pdf.name === basename(pdf)) ? `The corrections in the drawing are for another version of ${basename(pdf)}, so they were not used.` : "The drawing has no corrections for this PDF.");
+  return mine;
+}
+
 async function make(ask: CutAsk): Promise<Record<string, unknown>> {
   const pdf = await openHere(ask.pdf);
   const wanted = [...new Set(ask.pages ?? Array.from({ length: pdf.pages }, (_, i) => i + 1))].sort((a, b) => a - b);
@@ -53,9 +70,10 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
   if (ask.color === undefined) return { pages: pdf.pages, colors: shown, next: colors.length ? "Give one of them with --color." : "No colored panels were found. Give a color as --color #rrggbb." };
   const fit = colorNamed(colors, ask.color);
   if (fit.length !== 1) throw new Error(`${fit.length ? `"${ask.color}" fits ${fit.length} colors` : `No color is called "${ask.color}"`}. There ${shown.length === 1 ? "is" : "are"}: ${shown.map((c) => c.name ?? c.color).join("; ") || "none"}.`);
-  const list = makeCutList(pages, fit[0], ask);
-  const name = ask.name ?? fit[0].name ?? hexOf(fit[0].rgb);
   const notes: string[] = [];
+  const fixes = ask.drawing === undefined ? undefined : fixesIn(ask.drawing, ask.pdf, notes);
+  const list = makeCutList(pages, fit[0], { ...ask, ...(fixes ? { fixes } : {}) });
+  const name = ask.name ?? fit[0].name ?? hexOf(fit[0].rgb);
   if (ask.out) writeFileSync(ask.out, cutWorkbook(list, name));
   if (ask.marked) {
     const made = cutMarkedPdf(new Uint8Array(readFileSync(ask.pdf)), list, name);
@@ -74,6 +92,15 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
     scales: list.scales.map((s) => ({ page: s.page, scale: +s.scale.toFixed(2) })),
     sizes: list.sizes.map((s) => ({ panel: s.id, width: say(s.width), height: say(s.height), count: s.count, [unit]: area(s.face * s.count), ...(s.words ? { shape: s.words } : {}), from: s.written, ...(s.unsure ? { unsure: s.unsure } : {}) })),
     areas: list.areas.filter((a) => a.pieces).map((a) => ({ area: a.letter, page: a.page, panels: a.pieces, [unit]: area(a.face), ...(a.out ? { counted: false } : {}), ...(a.why ? { why: a.why } : {}) })),
+    ...(list.pieces.some((p) => p.hand) ? { byHand: Object.fromEntries((["size", "added", "right", "out"] as const).map((h) => [h, list.pieces.filter((p) => p.hand === h).length] as const).filter(([, k]) => k)) } : {}),
+    ...(list.unused.length ? { unusedCorrections: list.unused } : {}),
+    ...(ask.pieces
+      ? {
+          pieces: list.pieces
+            .filter((p) => ask.pieces === true || (p.doubt && !list.areas.find((a) => a.letter === p.area)!.out))
+            .map((p) => ({ id: p.key, page: p.page, box: [p.box.minX, p.box.minY, p.box.maxX, p.box.maxY].map((v) => +v.toFixed(1)), area: p.area, ...(p.out ? { counted: false } : { panel: p.id }), width: say(p.width), height: say(p.height), ...(p.hand ? { byHand: p.hand } : {}), ...(p.doubt ? { doubt: p.doubt } : {}) })),
+        }
+      : {}),
     check: [...list.checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), CUT_WARNING],
     ...(notes.length ? { notes } : {}),
     ...(ask.out ? { file: ask.out } : {}),

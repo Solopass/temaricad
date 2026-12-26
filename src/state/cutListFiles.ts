@@ -30,15 +30,18 @@ export function cutWorkbook(list: CutList, name: string): Uint8Array {
   const size = (mm: number) => +(inch ? mm / 25.4 : mm).toFixed(3);
   const round = (mm2: number) => +inArea(mm2, list.units).toFixed(2);
   const total = (i: number, rows: Cell[][]): Cell => ({ sum: [2, rows.length + 1], value: +rows.reduce((s, r) => s + (r[i] as number), 0).toFixed(2) });
-  const rows: Cell[][] = list.sizes.map((s) => [s.id, name, say(s.width), say(s.height), s.count, size(s.width), size(s.height), round(s.face), round(s.face * s.count), round(s.cover), s.words || "rectangle", s.written === "written" ? "written on the sheet" : s.written === "drawn" ? "measured from the lines" : `${s.written}, the other measured`, s.areas.map(([a, k]) => `${a}: ${k}`).join(", "), s.unsure || null]);
+  const rows: Cell[][] = list.sizes.map((s) => [s.id, name, say(s.width), say(s.height), s.count, size(s.width), size(s.height), round(s.face), round(s.face * s.count), round(s.cover), s.words || "rectangle", s.written === "by hand" ? "given by hand" : s.written === "written" ? "written on the sheet" : s.written === "drawn" ? "measured from the lines" : `${s.written}, the other measured`, s.areas.map(([a, k]) => `${a}: ${k}`).join(", "), s.unsure || null]);
   // Every piece that is not certain, on its own line.
   const unsure: Cell[][] = list.pieces.filter((p) => p.doubt && !list.areas.find((a) => a.letter === p.area)?.out).map((p) => [p.id || "not counted", p.page, p.area, say(p.width), say(p.height), p.doubt!]);
+  // And every one that someone changed.
+  const hand: Cell[][] = list.pieces.filter((p) => p.hand).map((p) => [p.id || "not counted", p.page, p.area, say(p.width), say(p.height), p.hand === "size" ? `size given by hand, read as ${p.read!.map(say).join(" x ")}` : { added: "added by hand", out: "left out by hand", right: "confirmed by hand" }[p.hand!]]);
   const used = list.areas.filter((a) => a.pieces);
   const areas: Cell[][] = used.map((a) => [a.letter, a.page, a.out ? "no" : "yes", a.out ? 0 : a.pieces, a.out ? 0 : round(a.face), a.why ?? (a.out ? "left out by hand" : "")]);
   return writeXlsx([
     { name: "Cut list", widths: [9, 26, 14, 14, 10, 10, 10, 11, 12, 16, 44, 26, 30, 10], total: true, rows: [["Panel #", "Type and color", "Width", "Height", "Quantity", `Width ${unit}`, `Height ${unit}`, `${area} each`, `${area} total`, `Wall covered with joints, ${area}`, "Shape", "Size from", "Areas", "Not sure"], ...rows, ["Total", null, null, null, total(4, rows), null, null, null, total(8, rows), total(9, rows)]] },
     { name: "Areas", widths: [8, 8, 12, 10, 12, 60], total: true, rows: [["Area", "Page", "Counted", "Panels", area, "Note"], ...areas, ["Total", null, null, total(3, areas), total(4, areas)]] },
     ...(unsure.length ? [{ name: "Not sure", widths: [12, 8, 8, 14, 14, 90], rows: [["Panel #", "Page", "Area", "Width", "Height", "Why"], ...unsure] }] : []),
+    ...(hand.length ? [{ name: "By hand", widths: [12, 8, 8, 14, 14, 60], rows: [["Panel #", "Page", "Area", "Width", "Height", "What was done"], ...hand] }] : []),
     { name: "To check", widths: [8, 110], rows: [["Page", "What to check"], [null, CUT_WARNING], ...list.scales.map((s): Cell[] => [s.page, `Read at a scale of 1:${+s.scale.toFixed(1)}.`]), [null, list.joint ? `Joint between panels: ${say(list.joint)}, measured. Wall covered counts half of the joint on every side of a panel.` : "No joint between panels was found."], ...list.checks.map((c): Cell[] => [c.page ?? null, c.text])] },
   ]);
 }

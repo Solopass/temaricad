@@ -1,5 +1,5 @@
 // underlay.set and import.dxf take pictures as data URLs. On the command line (and over MCP) each may also be a file name.
-// For underlay.set that file may be a PDF: one page of it is drawn as a picture.
+// For underlay.set that file may be a PDF: one page of it is drawn as a picture. For cutlist.* it says which PDF is meant.
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { isPdf } from "../io/pdfPage";
@@ -15,6 +15,14 @@ export function withPicture(command: string, args: Record<string, unknown>, cwd 
   if (command === "underlay.set") return typeof args.image === "string" ? { ...args, ...readUnderlayFile(args.image, args, cwd) } : args;
   if (command === "import.dxf" && args.pictures && typeof args.pictures === "object")
     return { ...args, pictures: Object.fromEntries(Object.entries(args.pictures).map(([name, at]) => [name, typeof at === "string" ? readImage(at, cwd) : at])) };
+  if (command.startsWith("cutlist.") && typeof args.pdf === "string") {
+    // Only which PDF it is counts. One that isn't here can still be known to the drawing by its name.
+    const path = resolve(cwd, args.pdf);
+    if (!existsSync(path) || !statSync(path).isFile()) return args;
+    if (!isPdf(startOf(path))) throw new Error(`"${basename(path)}" is not a PDF.`);
+    const { page: _p, ...pdf } = pdfSource(new Uint8Array(readFileSync(path)), basename(path), path, 1);
+    return { ...args, pdf };
+  }
   return args;
 }
 

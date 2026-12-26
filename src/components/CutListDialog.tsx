@@ -1,11 +1,18 @@
 // Arrange ▸ Cut List from PDF: every panel of one type and color on the pages of a PDF, counted by size and numbered on the
-// sheet. Nothing in the open drawing changes; what comes out is a spreadsheet and a marked copy of the PDF.
+// sheet. What comes out is a spreadsheet and a marked copy of the PDF. Sizes and panels that were read wrong are corrected
+// here by clicking them; the corrections are the commands cutlist.*, and the open drawing keeps them.
 import { type PointerEvent as ReactPointerEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { type PdfPicture, isPdf } from "../io/pdfPage";
 import { isTauri, openFile } from "../io/platform";
 import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { Vec2 } from "../kernel/vec";
+import { execute } from "../api/commands";
+import { type CutFixes, fixesOf, middleOf, panelAt, samePanel } from "../kernel/cutFixes";
+import { parseLength } from "../kernel/units";
+import { pdfPrint } from "../io/pdfStamp";
+import { storeSession } from "../state/storeSession";
+import { useDocumentStore } from "../state/useDocumentStore";
 import { type CutList, type CutPage, type CutPiece, type SheetColor, areaText, colorAt, hexOf, makeCutList, readCutPage, sheetColors } from "../state/cutList";
 import { CUT_WARNING, UNSURE, cutMarkedPdf, cutWorkbook, numberAt, sizePaint } from "../state/cutListFiles";
 import { saveNew } from "../state/fileCommands";
@@ -18,16 +25,16 @@ const pathOf = (ring: Vec2[]) => `M${ring.map((p) => `${+p.x.toFixed(2)} ${+(-p.
 /** Room for the message to show before the work starts. */
 const breathe = () => new Promise((done) => setTimeout(done, 30));
 
-/** The panels of a page, y down. Pointing at one leaves it out, or counts it again. */
-const Panels = memo(function Panels({ list, page, picked, onPanel }: { list: CutList; page: number; picked: string | null; onPanel(p: CutPiece): void }) {
+/** The panels of a page, y down. */
+const Panels = memo(function Panels({ list, page, picked, chosen: one, onPanel }: { list: CutList; page: number; picked: string | null; chosen: string | null; onPanel(p: CutPiece): void }) {
   return (
     <>
       {list.pieces.filter((p) => p.page === page).map((p) => {
         const { at, h, angle } = numberAt(p);
-        const chosen = !p.out && p.id === picked;
+        const chosen = one ? p.key === one : !p.out && p.id === picked;
         return (
           <g key={p.key} role="button" aria-label={`${p.out ? "Not counted" : p.id} on page ${page}`} style={{ cursor: "pointer" }} onClick={() => onPanel(p)}>
-            <path d={pathOf(p.ring)} fill={p.out ? "#888" : sizePaint(list, p.id)} fillOpacity={p.out ? 0.35 : chosen ? 0.85 : 0.5} stroke={p.doubt && !p.out ? UNSURE : "#0b2e83"} strokeWidth={chosen ? 4 : p.doubt && !p.out ? 2.5 : 1} vectorEffect="non-scaling-stroke">{p.doubt && <title>{p.doubt}</title>}</path>
+            <path d={pathOf(p.ring)} fill={p.out ? "#888" : sizePaint(list, p.id)} fillOpacity={p.out ? 0.35 : chosen ? 0.85 : 0.5} stroke={p.doubt && !p.out ? UNSURE : p.hand && !p.out ? "#007a33" : "#0b2e83"} strokeWidth={chosen ? 4 : (p.doubt || p.hand) && !p.out ? 2.5 : 1} vectorEffect="non-scaling-stroke">{p.doubt && <title>{p.doubt}</title>}</path>
             {!p.out && <text transform={`translate(${at.x} ${-at.y}) rotate(${(-angle * 180) / Math.PI})`} dy={0.36 * h} fontSize={h} fontWeight={700} fontFamily="Helvetica, Arial, sans-serif" textAnchor="middle" fill="#0b2e83">{p.id}</text>}
           </g>
         );
@@ -38,7 +45,7 @@ const Panels = memo(function Panels({ list, page, picked, onPanel }: { list: Cut
 
 export function CutListDialog({ onClose }: { onClose(): void }) {
   useEscape(onClose);
-  const [file, setFile] = useState<{ name: string; bytes: Uint8Array; pages: number } | null>(null);
+  const [file, setFile] = useState<{ name: string; bytes: Uint8Array; pages: number; pdf: CutFixes["pdf"] } | null>(null);
   const [pages, setPages] = useState<CutPage[]>([]);
   const [wanted, setWanted] = useState<number[]>([]);
   const [shown, setShown] = useState(1);
@@ -47,10 +54,13 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const [pointed, setPointed] = useState<SheetColor[]>([]);
   const [name, setName] = useState("");
   const [scale, setScale] = useState(0);
-  /** Areas switched by hand, by their letter, and panels left out, by their key. */
-  const [areas, setAreas] = useState<Record<string, boolean>>({});
-  const [without, setWithout] = useState<string[]>([]);
-  const [also, setAlso] = useState<string[]>([]);
+  /** The panel that was clicked, by its key, and what is typed for it. */
+  const [one, setOne] = useState<string | null>(null);
+  const [typed, setTyped] = useState<{ width: string; height: string; all: boolean }>({ width: "", height: "", all: false });
+  /** Drawing the box of a panel that was missed, in points of the page. */
+  const [adding, setAdding] = useState(false);
+  const [box, setBox] = useState<{ a: Vec2; b: Vec2 } | null>(null);
+  const kept = useDocumentStore((s) => s.doc.cutFixes);
   const [list, setList] = useState<CutList | null>(null);
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
@@ -87,7 +97,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     }
     if (run.current === mine) setBusy("");
   };
-  const take = async (bytes: Uint8Array, title: string) => {
+  const take = async (bytes: Uint8Array, title: string, path?: string | null) => {
     const mine = ++run.current;
     setProblem("");
     setBusy("Opening\u2026");
@@ -99,7 +109,9 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       if (run.current !== mine) return pdf.close();
       open.current?.close();
       open.current = pdf;
-      setFile({ name: title, bytes: kept, pages: pdf.pages });
+      setFile({ name: title, bytes: kept, pages: pdf.pages, pdf: { name: title, ...(path ? { path } : {}), bytes: kept.length, print: pdfPrint(kept) } });
+      setOne(null);
+      setAdding(false);
       setPages([]);
       setPictures({});
       setColor(null);
@@ -122,7 +134,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const pick = async () => {
     try {
       const f = await openFile([{ name: "PDF", extensions: ["pdf"] }]);
-      if (f) await take(new Uint8Array(f.bytes), f.name);
+      if (f) await take(new Uint8Array(f.bytes), f.name, f.path);
     } catch (e) {
       setProblem((e as Error).message);
     }
@@ -130,9 +142,8 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const use = (k: number, on: boolean) => {
     const next = on ? [...wanted, k].sort((a, b) => a - b) : wanted.filter((q) => q !== k);
     setWanted(next);
-    // Letters of areas count through all pages, so they start over.
-    setAreas({});
     setPicked(null);
+    setOne(null);
     if (on && open.current && !busy) void read(open.current, next, pages, run.current);
   };
 
@@ -144,11 +155,11 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const choose = (c: SheetColor) => {
     setColor(c);
     setName(c.name ?? "");
-    setAreas({});
-    setWithout([]);
-    setAlso([]);
     setPicked(null);
+    setOne(null);
+    setAdding(false);
   };
+  const fixes = useMemo(() => (file ? fixesOf(kept, file.pdf) : undefined), [kept, file]);
   useEffect(() => {
     if (!color || !used.length || reading) return;
     let old = false;
@@ -157,9 +168,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     void breathe().then(() => {
       if (old) return;
       try {
-        const off = Object.keys(areas).filter((a) => !areas[a]);
-        const on = Object.keys(areas).filter((a) => areas[a]);
-        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), skip: off, keep: on, without, also }));
+        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}) }));
       } catch (e) {
         setList(null);
         setProblem((e as Error).message);
@@ -170,7 +179,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       old = true;
       setBusy((b) => (b.startsWith("Counting") ? "" : b));
     };
-  }, [color, used, scale, areas, without, also, reading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [color, used, scale, fixes, reading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const picture = pictures[shown];
   useEffect(() => {
@@ -203,24 +212,91 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
 
   const showSize = (id: string) => {
     setPicked(id);
+    setOne(null);
     const mine = list!.pieces.filter((p) => !p.out && p.id === id);
     if (mine.length && !mine.some((p) => p.page === shown)) setShown(mine[0].page);
   };
-  const toggle = (p: CutPiece) => {
-    if (drag.current?.moved || busy) return;
-    const area = list!.areas.find((a) => a.letter === p.area)!;
-    // One panel of an area that is left out: count the area.
-    if (area.out) setAreas((a) => ({ ...a, [p.area]: true }));
-    else if (p.out && !without.includes(p.key)) setAlso((w) => [...w, p.key]);
-    else setWithout((w) => (w.includes(p.key) ? w.filter((k) => k !== p.key) : [...w, p.key]));
+  const say = (mm: number) => (list ? lengthText(mm, list.units) : "");
+  const words = color ? (color.name ?? hexOf(color.rgb)) : "";
+  /** Every correction is a command, the same that the agent and scripts use. */
+  const apply = (command: string, args: Record<string, unknown>): boolean => {
+    setProblem("");
+    const r = execute(storeSession, command, { ...args, pdf: file!.pdf });
+    if (!r.ok) setProblem(r.error.message);
+    return r.ok;
+  };
+  const panel = list?.pieces.find((p) => p.key === one) ?? null;
+  const its = panel && list!.areas.find((a) => a.letter === panel.area);
+  const alike = panel && !panel.out ? list!.pieces.filter((p) => !p.out && p.id === panel.id) : [];
+  const click = (p: CutPiece) => {
+    if (drag.current?.moved || busy || adding) return;
+    setOne(p.key);
+    setPicked(p.out ? null : p.id);
+    setTyped({ width: say(p.width), height: say(p.height), all: false });
+  };
+  // Its size can change by a correction, also one that comes from outside.
+  useEffect(() => {
+    if (panel) setTyped((t) => ({ ...t, width: say(panel.width), height: say(panel.height) }));
+  }, [panel?.key, panel?.width, panel?.height]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setSize = () => {
+    if (!panel || !list) return;
+    let size: number[];
+    try {
+      size = [typed.width, typed.height].map((v) => parseLength(v, list.units === "in" ? "architectural" : "mm"));
+      if (!size.every((v) => v > 0)) throw new Error();
+    } catch {
+      return setProblem(`Type both sizes like ${list.units === "in" ? '59 1/2"' : "1210"}.`);
+    }
+    const now = [panel.width, panel.height];
+    const [width, height] = size.map((v, i) => (Math.abs(v - now[i]) < 0.5 ? undefined : v));
+    if (width === undefined && height === undefined) return void apply("cutlist.keep", { panel: panel.key, color: words });
+    const change = { ...(width ? { width } : {}), ...(height ? { height } : {}), color: words };
+    if (!typed.all) return void apply("cutlist.set", { panel: panel.key, ...change });
+    const rect = list.sizes.find((s) => s.id === panel.id)!.rect;
+    // One correction for all plain ones; those that were changed one by one, and notched ones, are named.
+    const single = rect ? alike.filter((p) => p.hand === "added" || fixes?.panels.some((f) => (f.width || f.height) && samePanel(f.panel, p.key))) : alike;
+    if (single.length < alike.length && !apply("cutlist.set", { was: now, ...change })) return;
+    if (single.length) apply("cutlist.set", { panel: single.map((p) => p.key), ...change });
+  };
+  const leave = () => {
+    if (!panel || !apply("cutlist.omit", { panel: panel.key, color: words })) return;
+    if (panel.hand === "added") setOne(null);
+  };
+  const count = () => panel && its && apply("cutlist.keep", its.out ? { panel: panel.key, area: true } : { panel: panel.key, color: words });
+  const own = !!panel && (panel.hand === "added" || !!fixes?.panels.some((f) => samePanel(f.panel, panel.key)));
+  const doubtful = useMemo(() => list?.pieces.filter((p) => p.doubt && !p.out) ?? [], [list]);
+  const next = () => {
+    const p = doubtful[(doubtful.findIndex((q) => q.key === one) + 1) % doubtful.length];
+    setOne(p.key);
+    setPicked(p.id);
+    setTyped({ width: say(p.width), height: say(p.height), all: false });
+    lookAt(p.page, p.box);
+  };
+  const switchArea = (letter: string, on: boolean) => {
+    // A panel that was read, as one added by hand can go again.
+    const p = list!.pieces.find((q) => q.area === letter && q.hand !== "added");
+    if (p) apply(on ? "cutlist.keep" : "cutlist.omit", { panel: p.key, area: true });
+  };
+  const spot = (e: { clientX: number; clientY: number }): Vec2 => {
+    const r = svg.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left - cam.x) / cam.k, y: -(e.clientY - r.top - cam.y) / cam.k };
+  };
+  const addBox = () => {
+    if (!box) return;
+    const b: [number, number, number, number] = [Math.min(box.a.x, box.b.x), Math.min(box.a.y, box.b.y), Math.max(box.a.x, box.b.x), Math.max(box.a.y, box.b.y)].map((v) => +v.toFixed(2)) as [number, number, number, number];
+    setBox(null);
+    if (b[2] - b[0] < 1 || b[3] - b[1] < 1) return;
+    const add = { page: shown, color: words, box: b };
+    if (!apply("cutlist.add", add)) return;
+    setAdding(false);
+    setOne(panelAt(shown, middleOf(add)));
   };
   /** Pointing at the page chooses the color there, as long as none is chosen. */
   const pointAt = (e: React.MouseEvent) => {
     if (drag.current?.moved || color || busy) return;
     const p = used.find((q) => q.page === shown);
     if (!p) return;
-    const r = svg.current!.getBoundingClientRect();
-    const c = colorAt(p, { x: (e.clientX - r.left - cam.x) / cam.k, y: -(e.clientY - r.top - cam.y) / cam.k });
+    const c = colorAt(p, spot(e));
     if (!c) return setProblem("There is no color at that place.");
     setPointed([c]);
     choose(c);
@@ -234,6 +310,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const onMove = (e: ReactPointerEvent) => {
     const d = drag.current;
     if (!d || !e.buttons) return;
+    if (adding) return setBox((b) => b && { ...b, b: spot(e) });
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
     d.moved = true;
     setCam({ ...d.from, x: d.from.x + e.clientX - d.x, y: d.from.y + e.clientY - d.y });
@@ -254,8 +331,9 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     }
   };
 
-  const say = (mm: number) => (list ? lengthText(mm, list.units) : "");
-  const gone = list?.pieces.filter((p) => without.includes(p.key)).length ?? 0;
+  const gone = list?.pieces.filter((p) => p.hand === "out").length ?? 0;
+  const corrections = fixes ? fixes.panels.length + fixes.areas.length + fixes.sizes.length + fixes.added.length : 0;
+  const older = !fixes && !!file && !!kept?.some((f) => f.pdf.name === file.name);
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-6">
       <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Cut List from PDF" style={{ outline: "1px solid #000", outlineOffset: -4 }}>
@@ -294,11 +372,12 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
           {!file && <p>Counts the panels of one type and color on a panel sheet and makes a list to cut or order from: one number for each size, how many, and their area. Works with PDFs from a drawing program. A scan has no lines to measure.</p>}
           {problem && <p role="alert" className="text-[#b00018]">{problem}</p>}
           <div className="flex gap-3">
-            <svg ref={svg} width={W} height={H} aria-label="The page" className="shrink-0 border border-black" style={{ background: "#ddd", touchAction: "none", cursor: color ? "grab" : "crosshair" }} onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, from: cam, moved: false }; }} onPointerMove={onMove} onClick={pointAt} onWheel={onWheel}>
+            <svg ref={svg} width={W} height={H} aria-label="The page" className="shrink-0 border border-black" style={{ background: "#ddd", touchAction: "none", cursor: color && !adding ? "grab" : "crosshair" }} onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, from: cam, moved: false }; if (adding) setBox({ a: spot(e), b: spot(e) }); }} onPointerUp={addBox} onPointerMove={onMove} onClick={pointAt} onWheel={onWheel}>
               <g transform={`translate(${cam.x} ${cam.y}) scale(${cam.k})`}>
                 {paper && <rect x={0} y={-paper.height} width={paper.width} height={paper.height} fill="#fff" />}
                 {paper && picture && <image href={picture.image} x={0} y={-paper.height} width={paper.width} height={paper.height} preserveAspectRatio="none" />}
-                {list && <Panels list={list} page={shown} picked={picked} onPanel={toggle} />}
+                {list && <Panels list={list} page={shown} picked={picked} chosen={one} onPanel={click} />}
+                {box && <rect aria-label="New panel" x={Math.min(box.a.x, box.b.x)} y={-Math.max(box.a.y, box.b.y)} width={Math.abs(box.a.x - box.b.x)} height={Math.abs(box.a.y - box.b.y)} fill="#007a33" fillOpacity={0.3} stroke="#007a33" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
                 {list?.areas.filter((a) => a.page === shown && a.pieces).map((a) => <text key={a.letter} x={(a.box.minX + a.box.maxX) / 2} y={-a.box.maxY - 6 / cam.k} fontSize={14 / cam.k} fontWeight={700} textAnchor="middle" fill="#b00018" stroke="#fff" strokeWidth={4 / cam.k} paintOrder="stroke">{a.letter}{a.out ? " (not counted)" : ""}</text>)}
               </g>
             </svg>
@@ -326,13 +405,45 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
               )}
               <b role="status">{busy || (list ? `${n(list.count, "panel")}, ${n(list.sizes.length, "size")}, ${areaText(list.face, list.units)}${list.joint ? ` (${areaText(list.cover, list.units)} of wall with joints)` : ""}` : "")}</b>
               {list && (
+                <div className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2">
+                  {panel && its ? (
+                    <>
+                      <span className="flex items-center justify-between gap-2"><b>{panel.out ? "Not counted" : panel.id}, page {panel.page}</b><button className="underline" onClick={() => { setOne(null); setPicked(null); }}>Done</button></span>
+                      {panel.doubt && <span style={{ color: UNSURE }}>{panel.doubt}</span>}
+                      {panel.read && <span>Read as {say(panel.read[0])} x {say(panel.read[1])}.</span>}
+                      {!panel.out && (
+                        <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); setSize(); }}>
+                          <label>Width <input className="mac-field w-[76px]" aria-label="Panel width" value={typed.width} onChange={(e) => setTyped({ ...typed, width: e.target.value })} /></label>
+                          <label>Height <input className="mac-field w-[76px]" aria-label="Panel height" value={typed.height} onChange={(e) => setTyped({ ...typed, height: e.target.value })} /></label>
+                          <button type="submit" className="mac-btn px-2" disabled={!!busy}>Set Size</button>
+                          {alike.length > 1 && <label className="flex items-center gap-1"><input type="checkbox" aria-label="All of this size" checked={typed.all} onChange={(e) => setTyped({ ...typed, all: e.target.checked })} />all {alike.length} of {panel.id}</label>}
+                        </form>
+                      )}
+                      <span className="flex flex-wrap gap-2">
+                        {panel.doubt && !panel.out && <button className="mac-btn px-2" disabled={!!busy} onClick={count}>It Is Right</button>}
+                        {panel.out ? <button className="mac-btn px-2" disabled={!!busy} onClick={count}>{its.out ? "Count Its Area" : "Count It"}</button> : <button className="mac-btn px-2" disabled={!!busy} onClick={leave}>{panel.hand === "added" ? "Take Away" : "Leave Out"}</button>}
+                        {own && panel.hand !== "added" && <button className="mac-btn px-2" disabled={!!busy} onClick={() => apply("cutlist.clear", { panel: panel.key })}>As It Was Read</button>}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-[11px] text-[#444]">{adding ? "Draw a box around the panel, from corner to corner." : "Click a panel on the page to type its size, confirm it or leave it out."}</span>
+                  )}
+                  <span className="flex flex-wrap items-center gap-2">
+                    {doubtful.length > 0 && <button className="mac-btn px-2" disabled={!!busy} onClick={next}>Next Not Sure ({doubtful.length})</button>}
+                    <button className="mac-btn px-2" disabled={!!busy || !wanted.includes(shown)} aria-pressed={adding} onClick={() => { setAdding(!adding); setBox(null); setOne(null); }}>{adding ? "Stop Adding" : "Add a Panel"}</button>
+                  </span>
+                  {corrections > 0 && <span className="text-[11px] text-[#444]">{n(corrections, "correction")} for this PDF in the open drawing. Save the drawing to keep {corrections === 1 ? "it" : "them"}.</span>}
+                  {older && <span className="text-[11px]" style={{ color: UNSURE }}>The corrections in this drawing are for another version of this PDF, so they are not used.</span>}
+                </div>
+              )}
+              {list && (
                 <div className="min-h-0 flex-1 overflow-auto">
                   {list.areas.filter((a) => a.pieces).length > 1 && (
                     <div className="pb-2">
                       <b>Areas to count</b>
                       {list.areas.filter((a) => a.pieces).map((a) => (
                         <span key={a.letter} className="flex items-center gap-1">
-                          <input type="checkbox" aria-label={`Area ${a.letter}`} disabled={!!busy} checked={!a.out} onChange={(e) => setAreas((all) => ({ ...all, [a.letter]: e.target.checked }))} />
+                          <input type="checkbox" aria-label={`Area ${a.letter}`} disabled={!!busy} checked={!a.out} onChange={(e) => switchArea(a.letter, e.target.checked)} />
                           <button className="text-left underline" onClick={() => lookAt(a.page, a.box)}>{a.letter}, page {a.page}: {n(a.pieces, "panel")}, {areaText(a.face, list.units)}</button>
                         </span>
                       ))}
@@ -342,14 +453,14 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                     <thead><tr><th>Panel</th><th>Width</th><th>Height</th><th className="text-right">Count</th><th className="text-right">Area</th></tr></thead>
                     <tbody>
                       {list.sizes.map((s) => (
-                        <tr key={s.id} className="cursor-pointer border-b border-[#ddd]" aria-selected={picked === s.id} title={[s.words, s.written === "written" ? "Both sizes are written on the sheet." : "Measured from the lines, where no size is written."].filter(Boolean).join(". ")} style={picked === s.id ? { background: "#cfe0ff" } : undefined} onClick={() => showSize(s.id)}>
+                        <tr key={s.id} className="cursor-pointer border-b border-[#ddd]" aria-selected={picked === s.id} title={[s.words, s.written === "written" ? "Both sizes are written on the sheet." : s.written === "by hand" ? "Given by hand." : "Measured from the lines, where no size is written."].filter(Boolean).join(". ")} style={picked === s.id ? { background: "#cfe0ff" } : undefined} onClick={() => showSize(s.id)}>
                           <td><b>{s.id}</b>{s.rect ? "" : " *"}{s.unsure ? <span style={{ color: UNSURE }} title={`Not sure about ${n(s.unsure, "panel")}`}> ?</span> : null}</td><td>{say(s.width)}</td><td>{say(s.height)}</td><td className="text-right">{s.count}</td><td className="text-right">{areaText(s.face * s.count, list.units)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                   {list.sizes.some((s) => !s.rect) && <p className="pt-1 text-[11px] text-[#444]">* notched or slanted. The spreadsheet says how.</p>}
-                  <p className="pt-1 text-[11px] text-[#444]">{list.sizes.some((s) => s.unsure) ? "Red outline and ?: not sure, see below. " : ""}Click a panel on the page to leave it out, or to count it again.{gone ? ` ${n(gone, "panel")} left out.` : ""}</p>
+                  <p className="pt-1 text-[11px] text-[#444]">{list.sizes.some((s) => s.unsure) ? "Red outline and ?: not sure, see below. " : ""}Green outline: corrected or confirmed by hand.{gone ? ` ${n(gone, "panel")} left out.` : ""}</p>
                   <div className="pt-2">
                     <b>To check</b>
                     <ul className="flex flex-col gap-1">
