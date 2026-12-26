@@ -864,7 +864,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         heel: len,
         eave: len,
         rake: len,
-        extras: { type: "array", maxItems: 50, items: obj({ name: { type: "string" }, from: point, to: point, form: { type: "string", enum: ["gable", "hip", "shed", "flat"] }, rise: { ...positive, maximum: 48 }, plate: size }, ["from", "to"]) },
+        extras: { type: "array", maxItems: 50, items: obj({ from: point, to: point, name: { type: "string" }, form: { type: "string", enum: ["gable", "hip", "shed", "flat"] }, rise: { ...positive, maximum: 48 }, plate: size }, ["from", "to"]) },
         walls: { ...ids, description: "Only when the drawing has several buildings: the walls of the one meant." },
         at: { ...point, description: "Lower left corner of the roof plan. Leave it out: the app puts it at the right of the drawing." },
       },

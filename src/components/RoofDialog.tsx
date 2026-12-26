@@ -5,7 +5,6 @@ import { execute } from "../api/registry";
 import type { RoofForm } from "../kernel/roof";
 import { isImperial, sizeText } from "../kernel/panels";
 import { parseLength } from "../kernel/units";
-import { postNotice } from "../state/notices";
 import { roofsOf, usualRoof } from "../state/roof";
 import { selectedRects } from "../state/roofCommands";
 import { storeSession } from "../state/storeSession";
@@ -37,6 +36,7 @@ export function RoofDialog({ onClose }: { onClose(): void }) {
   const [slope, setSlope] = useState(String(+(feet ? start.slope * 12 : (Math.atan(start.slope) * 180) / Math.PI).toFixed(2)));
   const [ridge, setRidge] = useState<string>(old?.ridge ?? "");
   const [sizes, setSizes] = useState<Record<Size, string>>({ plate: show(start.plate), heel: show(start.heel), eave: show(start.eave), rake: show(start.rake) });
+  const [fault, setFault] = useState("");
   const [shed, setShed] = useState(false);
   const length = (text: string) => {
     try {
@@ -57,7 +57,7 @@ export function RoofDialog({ onClose }: { onClose(): void }) {
       ...Object.fromEntries(SIZES.map(([k]) => [k, length(sizes[k])])),
       ...(porches.length ? { extras: porches.map((b) => ({ from: [b.minX, b.minY], to: [b.maxX, b.maxY], form: shed ? "shed" : "gable" })) } : {}),
     });
-    if (!r.ok) return postNotice(r.error.message, "error");
+    if (!r.ok) return setFault(r.error.message);
     if (!old) host().emit("fit");
     onClose();
   };
@@ -110,6 +110,7 @@ export function RoofDialog({ onClose }: { onClose(): void }) {
           ) : (
             <p>{old?.extras?.length ? "The porch roof stays as it is." : "For a porch: draw a rectangle around its posts, touching the house, and select it before you open this window."}</p>
           )}
+          {fault && <p role="alert" style={{ color: "#b00018" }}>{fault}</p>}
           <div className="flex justify-end gap-2">
             <button className="mac-btn" onClick={onClose}>
               Cancel

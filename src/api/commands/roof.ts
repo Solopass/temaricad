@@ -22,6 +22,9 @@ const grown = (b: BBox | null, c: BBox | null) => (b && c ? unionBox(b, c) : (b 
 
 function slopeOf(a: Record<string, unknown>, where = ""): number | undefined {
   if (a.rise !== undefined && a.degrees !== undefined) throw bad(`Give either "rise" or "degrees"${where}.`);
+  // The schema of a list's items isn't checked everywhere.
+  if (a.rise !== undefined && !((a.rise as number) > 0 && (a.rise as number) <= 48)) throw bad(`"rise" must be more than 0 and at most 48${where}.`, "rise");
+  if (a.degrees !== undefined && !((a.degrees as number) > 0 && (a.degrees as number) <= 75)) throw bad(`"degrees" must be more than 0 and at most 75${where}.`, "degrees");
   return a.rise !== undefined ? (a.rise as number) / 12 : a.degrees !== undefined ? Math.tan(((a.degrees as number) * Math.PI) / 180) : undefined;
 }
 
@@ -77,7 +80,7 @@ register({
     const len = (o: Record<string, unknown>, k: string, name = k) => {
       if (o[k] === undefined) return undefined;
       const v = lengthArg(o[k], units, name);
-      if (v < 0) throw bad(`"${name}" must not be below zero.`, name);
+      if (v < 0 || (v === 0 && k === "plate")) throw bad(`"${name}" must ${k === "plate" ? "be more than" : "not be below"} zero.`, name);
       return v;
     };
     const point = (v: unknown, name: string) => pointArg(v, units, name);
