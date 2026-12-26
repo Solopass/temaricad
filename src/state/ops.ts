@@ -3,6 +3,7 @@
 // updates the CadDocument (immutably) and the EntityIndex together, and is
 // used for commit, undo, redo and file load alike.
 import type { AiNote } from "../kernel/aiNotes";
+import type { CutFixes } from "../kernel/cutFixes";
 import type { Underlay } from "../kernel/underlay";
 import type { CadDocument, DimSettings, DraftingStandard, Entity, Id, Layer, Layout, SavedView, Sheet, SymbolDef, TitleBlock, UnitSystem, WallEntity } from "../kernel/types";
 import type { EntityIndex } from "../kernel/spatialIndex";
@@ -42,6 +43,7 @@ export interface DocProps {
   underlay?: Underlay;
   underlayImage?: string;
   pictures?: Record<string, string>;
+  cutFixes?: CutFixes[];
   layouts?: Layout[];
   aiNotes?: AiNote[];
 }
@@ -88,7 +90,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
   let layers = doc.layers;
   let symbols = doc.symbols;
   let activeLayerId = doc.activeLayerId;
-  let props: DocProps = { units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle, sheet: doc.sheet, titleBlock: doc.titleBlock, layouts: doc.layouts, views: doc.views, underlay: doc.underlay, underlayImage: doc.underlayImage, pictures: doc.pictures, aiNotes: doc.aiNotes };
+  let props: DocProps = { units: doc.units, standard: doc.standard, dimStyle: doc.dimStyle, sheet: doc.sheet, titleBlock: doc.titleBlock, layouts: doc.layouts, views: doc.views, underlay: doc.underlay, underlayImage: doc.underlayImage, pictures: doc.pictures, cutFixes: doc.cutFixes, aiNotes: doc.aiNotes };
   const touchedSymbols: Id[] = [];
   let wallsTouched = false;
   let layersTouched = false;
@@ -191,6 +193,7 @@ export function applyOps(doc: CadDocument, index: EntityIndex, ops: Op[]): CadDo
     underlayImage: props.underlayImage,
     pictures: props.pictures,
     aiNotes: props.aiNotes,
+    cutFixes: props.cutFixes,
   };
   syncContext(next, index, { symbols: touchedSymbols, walls: wallsTouched, dims: layersTouched });
   return next;

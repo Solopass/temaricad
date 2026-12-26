@@ -1,0 +1,225 @@
+// cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
+// with the drawing, and Arrange ▸ Cut List from PDF, count with them.
+import { type CutAdd, type CutFix, type CutFixes, MAX_SIDE, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
+import type { CadDocument } from "../../kernel/types";
+import { CommandError, lengthArg, register } from "../registry";
+import type { SessionLike } from "../session";
+
+const PANEL = { description: 'The panel, by where it is: "page:x,y", as `tcad cutlist ... --pieces` names it, or any place on it, in points of the page from its lower left. Several as a list. Panel numbers such as P-3 change with the sizes, so they don\'t name a panel here.' };
+const PDF = { description: "Which PDF. With the CLI: a file name. Default: the one behind the drawing, or the only one with corrections." };
+const COLOR = { type: "string", description: "The type and color, by words of its name in the color key, or #rrggbb." } as const;
+
+function pdfOf(doc: CadDocument, v: unknown): CutFixes["pdf"] {
+  const known = [...(doc.cutFixes ?? []).map((f) => f.pdf), ...(doc.underlay?.pdf ? [doc.underlay.pdf] : [])];
+  const plain = ({ name, path, bytes, print }: CutFixes["pdf"]) => ({ name, ...(path ? { path } : {}), bytes, print });
+  if (v && typeof v === "object") {
+    const p = v as CutFixes["pdf"];
+    if (typeof p.name === "string" && p.name && Number.isInteger(p.bytes) && p.bytes > 0 && /^[0-9a-f]{16}$/.test(p.print)) return plain(p);
+  } else if (typeof v === "string") {
+    const named = known.filter((p) => p.name.toLowerCase() === v.split(/[\\/]/).at(-1)!.toLowerCase());
+    if (named.length && named.every((p) => p.print === named[0].print)) return plain(named[0]);
+  } else if (v === undefined) {
+    if (doc.underlay?.pdf) return plain(doc.underlay.pdf);
+    if (doc.cutFixes?.length === 1) return plain(doc.cutFixes[0].pdf);
+  }
+  throw new CommandError("bad_args", v === undefined ? "Say which PDF with pdf: there is none behind this drawing." : "There is no such PDF. Give the name of the file.", { argument: "pdf" });
+}
+
+function panelsArg(v: unknown): string[] {
+  const all = (Array.isArray(v) ? v : [v]).flatMap((x) => {
+    const s = String(x ?? "");
+    const found = [...s.matchAll(/\d+\s*:\s*-?[\d.]+\s*,\s*-?[\d.]+/g)].map((m) => m[0].replace(/\s+/g, ""));
+    return s.replace(/\d+\s*:\s*-?[\d.]+\s*,\s*-?[\d.]+/g, "").replace(/[\s;,]+/g, "") ? [""] : found;
+  });
+  if (!all.length || all.some((p) => !placeOf(p))) throw new CommandError("bad_args", '"panel" must be a place on a page, like "2:310,455".', { argument: "panel" });
+  return all;
+}
+function sideArg(v: unknown, s: SessionLike, name: string): number {
+  const n = lengthArg(v, s.doc.units, name);
+  if (!(n > 0 && n <= MAX_SIDE)) throw new CommandError("bad_args", `"${name}" must be above zero and at most 30 m.`, { argument: name });
+  return n;
+}
+function sizeArg(v: unknown, s: SessionLike): [number, number] {
+  const parts = Array.isArray(v) ? v : String(v).split(/\s*[x×]\s*/i);
+  if (parts.length !== 2) throw new CommandError("bad_args", '"was" must be a width and a height, like 60" x 8".', { argument: "was" });
+  return [sideArg(parts[0], s, "was"), sideArg(parts[1], s, "was")];
+}
+function pointsArg(v: unknown, many: number, name: string): number[] | undefined {
+  if (v === undefined) return undefined;
+  const all = (Array.isArray(v) ? v : String(v).split(/[\s,;]+/)).map((x) => (x === "" ? NaN : Number(x)));
+  if (all.length !== many || all.some((x) => !(Math.abs(x) < 1e5))) throw new CommandError("bad_args", `"${name}" must be ${many} numbers, in points of the page.`, { argument: name });
+  return all;
+}
+/** Checked before anything changes: words longer than any name would not be read back. */
+function colorArg(v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  const c = String(v).trim();
+  if (!c || c.length > 200) throw new CommandError("bad_args", '"color" must be words of its name in the color key, or #rrggbb.', { argument: "color" });
+  return c;
+}
+const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 0.5);
+/** The one added by hand at a place. */
+const addedAt = (f: CutFixes, panel: string) => f.added.findIndex((a) => samePanel(panelAt(a.page, middleOf(a)), panel));
+
+/** Changes the corrections of one PDF, as one step to undo. */
+function change<T>(s: SessionLike, a: Record<string, unknown>, label: string, fn: (f: CutFixes) => T): T & { corrections: number } {
+  const pdf = pdfOf(s.doc, a.pdf);
+  const old = s.doc.cutFixes;
+  const was = fixesOf(old, pdf);
+  const f: CutFixes = was ? { ...was, pdf, panels: [...was.panels], areas: [...was.areas], sizes: [...was.sizes], added: [...was.added] } : noFixes(pdf);
+  const out = fn(f);
+  const rest = [...(old ?? []).filter((x) => x !== was), ...(isEmpty(f) ? [] : [f])];
+  s.commit({ label, ops: [{ op: "docProps", before: { cutFixes: old }, after: { cutFixes: rest.length ? rest : undefined } }] });
+  return { ...out, corrections: f.panels.length + f.areas.length + f.sizes.length + f.added.length };
+}
+/** Puts a correction in place of an older one for the same panel. */
+function put(f: CutFixes, panel: string, next: (old: CutFix | undefined) => CutFix) {
+  const old = f.panels.find((x) => samePanel(x.panel, panel));
+  f.panels = [...f.panels.filter((x) => !samePanel(x.panel, panel)), next(old)];
+}
+
+register({
+  name: "cutlist.set",
+  summary: "Give panels of a cut list from a PDF their true size: single ones by panel, or all plain rectangles of one size and color by was. The list then counts them with it, without a doubt for single ones. The PDF itself never changes.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      panel: PANEL,
+      was: { description: 'Instead of panel: the size in the list that all of them have, like 60" x 8". Needs color, width and height.' },
+      width: { description: "The true width (a length)." },
+      height: { description: "The true height (a length)." },
+      color: COLOR,
+      pdf: PDF,
+    },
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const color = colorArg(a.color);
+    if ((a.panel === undefined) === (a.was === undefined)) throw new CommandError("bad_args", "Give either panel or was.", { argument: "panel" });
+    if (a.width === undefined && a.height === undefined) throw new CommandError("bad_args", "Give width, height or both.", { argument: "width" });
+    const size = { ...(a.width === undefined ? {} : { width: sideArg(a.width, s, "width") }), ...(a.height === undefined ? {} : { height: sideArg(a.height, s, "height") }) };
+    if (a.was !== undefined) {
+      const from = sizeArg(a.was, s);
+      if (!color) throw new CommandError("bad_args", "was needs color: the same size can be there in another one.", { argument: "color" });
+      const to: [number, number] = [size.width ?? from[0], size.height ?? from[1]];
+      if (near(from, to)) throw new CommandError("bad_args", "That is the size they have.", { argument: "width" });
+      return change(s, a, "Correct Panel Size", (f) => {
+        f.sizes.push({ color: color!, from, to });
+        return { from, to };
+      });
+    }
+    const panels = panelsArg(a.panel);
+    return change(s, a, "Correct Panel Size", (f) => {
+      for (const p of panels) {
+        const i = addedAt(f, p);
+        if (i >= 0) f.added[i] = { ...f.added[i], ...size };
+        else put(f, p, (old) => ({ panel: p, ...(old?.width ? { width: old.width } : {}), ...(old?.height ? { height: old.height } : {}), ...size, ...(color ? { color } : {}) }));
+      }
+      return { panels };
+    });
+  },
+});
+
+register({
+  name: "cutlist.omit",
+  summary: "Leave panels out of a cut list from a PDF, or with area: true the whole area each of them is in, such as the end of a wall that another sheet shows too. One that was added by hand is taken away again.",
+  mutates: true,
+  args: { type: "object", properties: { panel: PANEL, area: { type: "boolean", description: "true: all panels of the area." }, color: COLOR, pdf: PDF }, required: ["panel"], additionalProperties: false },
+  run(s, a) {
+    const panels = panelsArg(a.panel);
+    const color = colorArg(a.color);
+    return change(s, a, "Leave Panel Out", (f) => {
+      for (const p of panels) {
+        const i = addedAt(f, p);
+        if (a.area) f.areas = [...f.areas.filter((x) => !samePanel(x.panel, p)), { panel: p, out: true }];
+        else if (i >= 0) f.added.splice(i, 1);
+        else put(f, p, () => ({ panel: p, out: true, ...(color ? { color } : {}) }));
+      }
+      return { panels };
+    });
+  },
+});
+
+register({
+  name: "cutlist.keep",
+  summary: "Say that panels of a cut list from a PDF are right as they are: they count, also a small bit that was left out, and are no longer marked as not sure. With area: true, count the whole area.",
+  mutates: true,
+  args: { type: "object", properties: { panel: PANEL, area: { type: "boolean", description: "true: count the area each of them is in." }, color: COLOR, pdf: PDF }, required: ["panel"], additionalProperties: false },
+  run(s, a) {
+    const panels = panelsArg(a.panel);
+    const color = colorArg(a.color);
+    return change(s, a, "Confirm Panel", (f) => {
+      for (const p of panels) {
+        if (a.area) f.areas = [...f.areas.filter((x) => !samePanel(x.panel, p)), { panel: p, out: false }];
+        else if (addedAt(f, p) < 0) put(f, p, (old) => ({ panel: p, ...(old?.width ? { width: old.width } : {}), ...(old?.height ? { height: old.height } : {}), keep: true, ...(color ? { color } : {}) }));
+      }
+      return { panels };
+    });
+  },
+});
+
+register({
+  name: "cutlist.add",
+  summary: "Add a panel that a cut list from a PDF missed: in a box on the page, measured from it when no size is given, or around a point with width and height.",
+  mutates: true,
+  args: {
+    type: "object",
+    properties: {
+      page: { type: "integer", minimum: 1 },
+      color: COLOR,
+      box: { description: "Left, bottom, right and top, in points of the page from its lower left: [x1, y1, x2, y2]." },
+      at: { description: "Instead of box: its middle, x and y." },
+      width: { description: "The true width (a length)." },
+      height: { description: "The true height (a length)." },
+      pdf: PDF,
+    },
+    required: ["page", "color"],
+    additionalProperties: false,
+  },
+  run(s, a) {
+    const size = { ...(a.width === undefined ? {} : { width: sideArg(a.width, s, "width") }), ...(a.height === undefined ? {} : { height: sideArg(a.height, s, "height") }) };
+    const [box, at] = [pointsArg(a.box, 4, "box") as CutAdd["box"], pointsArg(a.at, 2, "at") as CutAdd["at"]];
+    if (!box === !at) throw new CommandError("bad_args", "Give either box or at.", { argument: "box" });
+    if (box && !(box[2] - box[0] > 0.5 && box[3] - box[1] > 0.5)) throw new CommandError("bad_args", '"box" must be left, bottom, right, top.', { argument: "box" });
+    if (at && !(size.width && size.height)) throw new CommandError("bad_args", "at needs width and height.", { argument: "at" });
+    const add: CutAdd = { page: a.page as number, color: colorArg(a.color)!, ...(box ? { box } : { at }), ...size };
+    const panel = panelAt(add.page, middleOf(add));
+    return change(s, a, "Add Panel", (f) => {
+      if (addedAt(f, panel) >= 0) throw new CommandError("bad_args", "A panel was already added there. Change it with cutlist.set.", { argument: "box" });
+      f.added.push(add);
+      return { panel };
+    });
+  },
+});
+
+register({
+  name: "cutlist.clear",
+  summary: "Take corrections of a cut list back: those of panels, those made with was, or all of them. The list then shows again what was read from the PDF.",
+  mutates: true,
+  args: { type: "object", properties: { panel: PANEL, was: { description: "Corrections of all panels of one size: the size from before or after." }, all: { type: "boolean" }, pdf: PDF }, additionalProperties: false },
+  run(s, a) {
+    if ([a.panel, a.was, a.all || undefined].filter((v) => v !== undefined).length !== 1) throw new CommandError("bad_args", "Give one of panel, was and all: true.", { argument: "panel" });
+    const panels = a.panel === undefined ? [] : panelsArg(a.panel);
+    const was = a.was === undefined ? null : sizeArg(a.was, s);
+    return change(s, a, "Clear Corrections", (f) => {
+      const count = () => f.panels.length + f.areas.length + f.sizes.length + f.added.length;
+      const before = count();
+      if (a.all) Object.assign(f, noFixes(f.pdf));
+      const free = (x: { panel: string }) => !panels.some((p) => samePanel(p, x.panel));
+      [f.panels, f.areas] = [f.panels.filter(free), f.areas.filter(free)];
+      f.added = f.added.filter((x) => free({ panel: panelAt(x.page, middleOf(x)) }));
+      if (was) f.sizes = f.sizes.filter((x) => !near(x.from, was) && !near(x.to, was));
+      if (count() === before) throw new CommandError("not_found", "There is no such correction.");
+      return { cleared: before - count() };
+    });
+  },
+});
+
+register({
+  name: "cutlist.fixes",
+  summary: "The corrections to cut lists from PDFs that this drawing keeps, by PDF.",
+  mutates: false,
+  args: { type: "object", properties: {}, additionalProperties: false },
+  run: (s) => ({ pdfs: (s.doc.cutFixes ?? []).map((f) => ({ pdf: f.pdf.name, panels: f.panels, areas: f.areas, sizes: f.sizes, added: f.added.map((x) => ({ panel: panelAt(x.page, middleOf(x)), ...x })) })) }),
+});
