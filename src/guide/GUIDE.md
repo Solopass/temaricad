@@ -165,12 +165,13 @@ Counts all panels of one type and color on a sheet and makes the list to cut or 
 
 1. Choose the PDF. Up to six pages are read at once; in a longer set, go to each page you want and tick **Count this page**.
 2. Choose the type and color. The names come from the color key on the sheet. If there is none, click a panel on the page.
-3. Look at the panels on the page. Areas have red letters: untick one that should not count, such as the end of a wall that is drawn on two sheets. Click a single panel to leave it out, and again to count it.
+3. Look at the panels on the page, first at those with a red outline. Areas have red letters: untick one that should not count, such as the end of a wall that is drawn on two sheets. Click a single panel to leave it out, and again to count it.
 4. Read **To check**. A click on a line goes to the place.
 5. **Save Spreadsheet** and **Save Marked PDF** write the two files. The marked PDF is a copy with the same numbers on the panels; your PDF stays as it is.
 
 - **Numbers**: Panels of the same size have the same number. The most common whole size is P-1. A notched or slanted panel has its own number, and shares it only with panels of the same shape, not with mirrored ones.
 - **Sizes**: Sizes written on the sheet are used where they stand at the panel and fit the lines. The others are measured from the lines, to the nearest 1/8" or millimeter, and the spreadsheet says which is which. On a sheet at a small scale, a measured size can be off by about 1/4".
+- **Not sure**: Red outlines and a **?** mark panels that need a look: something is drawn over them, a size written there does not fit the lines, the outline is not closed, or they are longer than a full board. The spreadsheet lists each of them with the reason, on the tab **Not sure**. They are counted, so change the list if you find one is wrong. Bits too small for a panel are gray and not counted; click one to count it.
 - **Scale**: Sheets are often printed a little smaller than they say. The written sizes tell the true scale, and you are told when it isn't the one on the page. Details drawn larger are left out, and named.
 - **Two areas**: The area of the panels, and the wall they cover together with the joints. Waste, folded edges and spare panels are not in either.
 - **Not possible**: A scan has no lines to measure. Two types with nearly the same color can't be told apart: check the marked PDF.

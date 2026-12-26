@@ -72,7 +72,7 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
     [`${unit}Wall`]: area(list.cover),
     joint: list.joint ? say(list.joint) : null,
     scales: list.scales.map((s) => ({ page: s.page, scale: +s.scale.toFixed(2) })),
-    sizes: list.sizes.map((s) => ({ panel: s.id, width: say(s.width), height: say(s.height), count: s.count, [unit]: area(s.face * s.count), ...(s.words ? { shape: s.words } : {}), from: s.written })),
+    sizes: list.sizes.map((s) => ({ panel: s.id, width: say(s.width), height: say(s.height), count: s.count, [unit]: area(s.face * s.count), ...(s.words ? { shape: s.words } : {}), from: s.written, ...(s.unsure ? { unsure: s.unsure } : {}) })),
     areas: list.areas.filter((a) => a.pieces).map((a) => ({ area: a.letter, page: a.page, panels: a.pieces, [unit]: area(a.face), ...(a.out ? { counted: false } : {}), ...(a.why ? { why: a.why } : {}) })),
     check: [...list.checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), CUT_WARNING],
     ...(notes.length ? { notes } : {}),

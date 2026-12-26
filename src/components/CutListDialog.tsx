@@ -7,7 +7,7 @@ import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { Vec2 } from "../kernel/vec";
 import { type CutList, type CutPage, type CutPiece, type SheetColor, areaText, colorAt, hexOf, makeCutList, readCutPage, sheetColors } from "../state/cutList";
-import { CUT_WARNING, cutMarkedPdf, cutWorkbook, numberAt, sizePaint } from "../state/cutListFiles";
+import { CUT_WARNING, UNSURE, cutMarkedPdf, cutWorkbook, numberAt, sizePaint } from "../state/cutListFiles";
 import { saveNew } from "../state/fileCommands";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
 import { PRINT_SCALES } from "../state/scales";
@@ -27,7 +27,7 @@ const Panels = memo(function Panels({ list, page, picked, onPanel }: { list: Cut
         const chosen = !p.out && p.id === picked;
         return (
           <g key={p.key} role="button" aria-label={`${p.out ? "Not counted" : p.id} on page ${page}`} style={{ cursor: "pointer" }} onClick={() => onPanel(p)}>
-            <path d={pathOf(p.ring)} fill={p.out ? "#888" : sizePaint(list, p.id)} fillOpacity={p.out ? 0.35 : chosen ? 0.85 : 0.5} stroke={chosen ? "#d6001c" : "#0b2e83"} strokeWidth={chosen ? 3 : 1} vectorEffect="non-scaling-stroke" />
+            <path d={pathOf(p.ring)} fill={p.out ? "#888" : sizePaint(list, p.id)} fillOpacity={p.out ? 0.35 : chosen ? 0.85 : 0.5} stroke={p.doubt && !p.out ? UNSURE : "#0b2e83"} strokeWidth={chosen ? 4 : p.doubt && !p.out ? 2.5 : 1} vectorEffect="non-scaling-stroke">{p.doubt && <title>{p.doubt}</title>}</path>
             {!p.out && <text transform={`translate(${at.x} ${-at.y}) rotate(${(-angle * 180) / Math.PI})`} dy={0.36 * h} fontSize={h} fontWeight={700} fontFamily="Helvetica, Arial, sans-serif" textAnchor="middle" fill="#0b2e83">{p.id}</text>}
           </g>
         );
@@ -50,6 +50,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   /** Areas switched by hand, by their letter, and panels left out, by their key. */
   const [areas, setAreas] = useState<Record<string, boolean>>({});
   const [without, setWithout] = useState<string[]>([]);
+  const [also, setAlso] = useState<string[]>([]);
   const [list, setList] = useState<CutList | null>(null);
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
@@ -145,6 +146,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     setName(c.name ?? "");
     setAreas({});
     setWithout([]);
+    setAlso([]);
     setPicked(null);
   };
   useEffect(() => {
@@ -157,7 +159,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       try {
         const off = Object.keys(areas).filter((a) => !areas[a]);
         const on = Object.keys(areas).filter((a) => areas[a]);
-        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), skip: off, keep: on, without }));
+        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), skip: off, keep: on, without, also }));
       } catch (e) {
         setList(null);
         setProblem((e as Error).message);
@@ -168,7 +170,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       old = true;
       setBusy((b) => (b.startsWith("Counting") ? "" : b));
     };
-  }, [color, used, scale, areas, without, reading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [color, used, scale, areas, without, also, reading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const picture = pictures[shown];
   useEffect(() => {
@@ -209,6 +211,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     const area = list!.areas.find((a) => a.letter === p.area)!;
     // One panel of an area that is left out: count the area.
     if (area.out) setAreas((a) => ({ ...a, [p.area]: true }));
+    else if (p.out && !without.includes(p.key)) setAlso((w) => [...w, p.key]);
     else setWithout((w) => (w.includes(p.key) ? w.filter((k) => k !== p.key) : [...w, p.key]));
   };
   /** Pointing at the page chooses the color there, as long as none is chosen. */
@@ -340,13 +343,13 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                     <tbody>
                       {list.sizes.map((s) => (
                         <tr key={s.id} className="cursor-pointer border-b border-[#ddd]" aria-selected={picked === s.id} title={[s.words, s.written === "written" ? "Both sizes are written on the sheet." : "Measured from the lines, where no size is written."].filter(Boolean).join(". ")} style={picked === s.id ? { background: "#cfe0ff" } : undefined} onClick={() => showSize(s.id)}>
-                          <td><b>{s.id}</b>{s.rect ? "" : " *"}</td><td>{say(s.width)}</td><td>{say(s.height)}</td><td className="text-right">{s.count}</td><td className="text-right">{areaText(s.face * s.count, list.units)}</td>
+                          <td><b>{s.id}</b>{s.rect ? "" : " *"}{s.unsure ? <span style={{ color: UNSURE }} title={`Not sure about ${n(s.unsure, "panel")}`}> ?</span> : null}</td><td>{say(s.width)}</td><td>{say(s.height)}</td><td className="text-right">{s.count}</td><td className="text-right">{areaText(s.face * s.count, list.units)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                   {list.sizes.some((s) => !s.rect) && <p className="pt-1 text-[11px] text-[#444]">* notched or slanted. The spreadsheet says how.</p>}
-                  <p className="pt-1 text-[11px] text-[#444]">Click a panel on the page to leave it out, or to count it again.{gone ? ` ${n(gone, "panel")} left out.` : ""}</p>
+                  <p className="pt-1 text-[11px] text-[#444]">{list.sizes.some((s) => s.unsure) ? "Red outline and ?: not sure, see below. " : ""}Click a panel on the page to leave it out, or to count it again.{gone ? ` ${n(gone, "panel")} left out.` : ""}</p>
                   <div className="pt-2">
                     <b>To check</b>
                     <ul className="flex flex-col gap-1">

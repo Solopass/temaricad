@@ -30,6 +30,8 @@ export interface Face {
   own: boolean;
   /** How much of it shows the color, 0 to 1. What lies under labels is not counted. Null when labels cover all of it. */
   seen: number | null;
+  /** Its whole outline, when something drawn over one side covers a part of it. */
+  whole?: Vec2[];
 }
 export interface Faces {
   faces: Face[];
@@ -125,6 +127,11 @@ interface Outline {
 }
 const lineOf = (s: SheetShape) => (s.stroke === null ? null : `${s.stroke} ${(s.width ?? 0).toFixed(2)}`);
 
+const convex = (pts: Vec2[]) => {
+  const turns = pts.map((p, i) => { const [q, r] = [pts[(i + 1) % pts.length], pts[(i + 2) % pts.length]]; return Math.sign((q.x - p.x) * (r.y - q.y) - (q.y - p.y) * (r.x - q.x)); });
+  return turns.every((t) => t === turns[0] && t);
+};
+
 /** Closed shapes and pictures that can be a panel, by their corners. */
 export function outlinesOn(page: SheetPage, o: FaceOptions): Outline[] {
   const out: Outline[] = [];
@@ -145,7 +152,9 @@ export function outlinesOn(page: SheetPage, o: FaceOptions): Outline[] {
     // Boards cut off by a window or the end of the wall are often drawn with three sides.
     const [a, b, c, d] = s.pts;
     const three = !s.closed && s.pts.length === 4 && dist(a, b) > 1 && dist(c, d) > 1 && Math.abs(dist(a, b) - dist(c, d)) < 0.1 && Math.abs(dist(b, c) - dist(a, d)) < 0.1;
-    if (three) add(s.pts, lineOf(s));
+    // One end can be plumb and the other square to the slope. Whether the fourth side shows is looked at later.
+    const four = !s.closed && s.pts.length === 4 && convex(s.pts) && [[dist(a, b), dist(c, d)], [dist(b, c), dist(a, d)]].every(([p, q]) => Math.min(p, q) > 1 && Math.max(p, q) < 1.3 * Math.min(p, q));
+    if (three || four) add(s.pts, lineOf(s));
     else if (s.closed || back) add(back ? s.pts.slice(0, -1) : s.pts, lineOf(s));
   }
   for (const p of page.pictures ?? []) add(p, null, true);
@@ -253,6 +262,8 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
   let own: Own[] = [];
   const same = new Set<string>();
   const under: Outline[] = [];
+  /** Those that something drawn over one side covers partly. */
+  const wholes: Outline[] = [];
   for (const c of outlinesOn(page, o)) {
     const key = [c.box.minX, c.box.minY, c.box.maxX, c.box.maxY].map((v) => Math.round(v * 4)).join(" ") + ` ${c.pts.length}`;
     if (same.has(key)) continue;
@@ -264,7 +275,9 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     // Each side has to be seen, not just most of the way round: triangles that color a wall share an edge with it.
     if (shown.some((v) => v < 0.6) || shown.reduce((sum, v, i) => sum + v * l[i], 0) < 0.8 * l.reduce((p, q) => p + q, 0)) continue;
     // Something drawn over one side of it leaves a smaller piece, which its lines give.
-    if (c.pts.some((p, i) => colored(p, c.pts[(i + 1) % c.pts.length], 0.12 * Math.min(wide(c.box), high(c.box))) < 0.5 && colored(p, c.pts[(i + 1) % c.pts.length], 0.06 * Math.max(wide(c.box), high(c.box))) < 0.5)) continue;
+    const bare = c.pts.filter((p, i) => colored(p, c.pts[(i + 1) % c.pts.length], 0.12 * Math.min(wide(c.box), high(c.box))) < 0.5 && colored(p, c.pts[(i + 1) % c.pts.length], 0.06 * Math.max(wide(c.box), high(c.box))) < 0.5).length;
+    if (bare === 1 && c.pts.length === 4 && Math.abs(ringArea(c.pts)) > 0.985 * boxArea(c.box)) wholes.push(c);
+    if (bare) continue;
     same.add(key);
     own.push({ ring: c.pts, box: c.box, own: true, seen, area: Math.abs(ringArea(c.pts)), edge: Math.min(...shown), line: c.line, ...(c.picture ? { picture: true as const } : {}) });
   }
@@ -276,7 +289,29 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     return booleanPolygons([a.ring], [b.ring], "intersect").reduce((sum, r) => sum + ringArea(r), 0);
   };
   const gone = new Set<Own>();
+  // The same panel is often drawn twice a hair apart: itself, and the frame or trim behind it. The one drawn as most panels
+  // of this color are counts, and one that a picture or a filling ends at before that.
+  const often = new Map<string | null, number>();
+  for (const f of own) if (!f.picture) often.set(f.line, (often.get(f.line) ?? 0) + 1);
+  const twin = (a: Own, b: Own) => (["minX", "maxX", "minY", "maxY"] as const).every((e) => Math.abs(a.box[e] - b.box[e]) < 2) && common(a, b) > 0.88 * Math.max(a.area, b.area);
+  const exact = (a: Own, b: Own) => (["minX", "maxX", "minY", "maxY"] as const).every((e) => Math.abs(a.box[e] - b.box[e]) < 0.1);
+  const filled = (f: Own) => ownTree.search(f.box).some(({ f: q }) => q.picture && q !== f && exact(q, f));
   for (const f of own) {
+    if (f.picture || gone.has(f)) continue;
+    for (const { f: q } of ownTree.search(f.box)) {
+      if (q === f || q.picture || gone.has(q) || exact(f, q) || !twin(f, q)) continue;
+      const [a, b] = [filled(f), filled(q)];
+      const better = a !== b ? a : (often.get(f.line) ?? 0) > 2 * (often.get(q.line) ?? 0);
+      if (better) gone.add(q);
+    }
+  }
+  // Where pictures end exactly at the outlines of the panels, one without such an outline tells the size better than a frame near it.
+  const pictures = own.filter((f) => f.picture);
+  const lined = (f: Own) => ownTree.search(f.box).some(({ f: q }) => !q.picture && exact(q, f));
+  if (pictures.length > 3 && pictures.filter(lined).length > 0.6 * pictures.length)
+    for (const f of pictures) if (!lined(f)) for (const { f: q } of ownTree.search(f.box)) if (!q.picture && twin(f, q)) gone.add(q);
+  for (const f of own) {
+    if (gone.has(f)) continue;
     // One around several others is the wall, and the picture behind panels that have outlines.
     const inside = ownTree.search(f.box).map((x) => x.f).filter((q) => q !== f && !gone.has(q) && (q.area < f.area || (f.picture && !q.picture)) && common(q, f) > 0.9 * q.area);
     const full = inside.reduce((sum, q) => (inside.some((r) => r !== q && r.area > q.area && common(q, r) > 0.8 * q.area) ? sum : sum + q.area), 0);
@@ -335,6 +370,11 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
   const segs = new RBush<Box & Seg>().load(straight(page.shapes, joints));
   const found: Face[] = [];
   for (const b of blobs) found.push(...divide(b));
+  for (const f of found) {
+    // Three sides in common, and the fourth goes on beneath what covers it.
+    const c = wholes.filter((q) => overlap(q.box, f.box) > 0.95 * boxArea(f.box) && (["minX", "maxX", "minY", "maxY"] as const).filter((e) => Math.abs(q.box[e] - f.box[e]) < 0.5 + joint).length === 3).sort((p, q) => boxArea(p.box) - boxArea(q.box))[0];
+    if (c) f.whole = c.pts;
+  }
   const faces: Face[] = [...own.map(({ ring, box, seen }) => ({ ring, box, own: true, seen })), ...found];
 
   // What shows the color and is no panel.
@@ -571,7 +611,41 @@ function straight(shapes: SheetShape[], joints: Set<string> | null): (Box & Seg)
       out.push(up ? { up, joint, minX: mid, maxX: mid, minY: Math.min(p.y, q.y), maxY: Math.max(p.y, q.y) } : { up, joint, minY: mid, maxY: mid, minX: Math.min(p.x, q.x), maxX: Math.max(p.x, q.x) });
     }
   }
-  return out;
+  return withoutDashes(out);
+}
+
+/** Dashed lines often come as a row of short lines. They are hidden edges and section marks, not joints between panels. */
+function withoutDashes(all: (Box & Seg)[]): (Box & Seg)[] {
+  const rows = new Map<string, (Box & Seg)[]>();
+  for (const s of all) {
+    if (!s.joint || Math.max(wide(s), high(s)) >= 12) continue;
+    const key = `${s.up} ${Math.round((s.up ? s.minX : s.minY) * 10)}`;
+    (rows.get(key) ?? rows.set(key, []).get(key)!).push(s);
+  }
+  for (const row of rows.values()) {
+    const [lo, hi] = row[0].up ? (["minY", "maxY"] as const) : (["minX", "maxX"] as const);
+    row.sort((a, b) => a[lo] - b[lo]);
+    let run = [row[0]];
+    const end = () => {
+      if (run.length > 2) for (const s of run) s.joint = false;
+    };
+    for (let i = 1; i < row.length; i++) {
+      const [a, b] = [row[i - 1], row[i]];
+      const [l, gap] = [Math.min(a[hi] - a[lo], b[hi] - b[lo]), b[lo] - a[hi]];
+      // Joints between boards in a row are much narrower than the boards, and those of every other row are further apart than long.
+      if (Math.abs(b[lo] - a[lo]) < 0.1) {
+        run.push(b); // drawn twice
+        continue;
+      }
+      if (gap > 0.25 * l && gap < 0.8 * l && Math.max(a[hi] - a[lo], b[hi] - b[lo]) < 1.3 * l) run.push(b);
+      else {
+        end();
+        run = [b];
+      }
+    }
+    end();
+  }
+  return all;
 }
 
 function distinct(v: number[]): number[] {
