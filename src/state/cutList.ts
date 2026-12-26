@@ -442,12 +442,24 @@ function read(p: CutPage, color: SheetColor, scale: number | undefined, units: S
   return [last.got];
 }
 
+const near = (a: number, b: number) => Math.abs(a / b - 1) < 0.012;
+/**
+ * The scale of a page. `told` is what its written sizes agree on, null when too few could be read; `named` are those written on
+ * it. `scale` comes from the sizes, else it is the only one named, else it is missing. `texts` are those of `joinTexts`, and
+ * `units` are those of all pages together.
+ */
+export function pageScale(p: CutPage, texts: SheetText[], units: SheetUnits): { scale?: number; told: { value: number; agree: number; of: number } | null; named: number[] } {
+  const said = lengthsOf(texts, units);
+  const told = readDims(p.sheet, texts, undefined, units).scale ?? scaleOfOutlines(p, said);
+  const named = [...new Set(p.scales)];
+  const scale = told ? closely(p, texts, said, units, told.value, named.find((v) => near(v, told.value))) : named.length === 1 ? named[0] : undefined;
+  return { ...(scale === undefined ? {} : { scale }), told, named };
+}
+
 function readAnew(p: CutPage, color: SheetColor, given: number | undefined, units: SheetUnits, checks: CutCheck[], must: boolean): Read | null {
   const texts = joinTexts(p.sheet.texts);
   const said = lengthsOf(texts, units);
-  const told = readDims(p.sheet, texts, undefined, units).scale ?? scaleOfOutlines(p, said);
-  const near = (a: number, b: number) => Math.abs(a / b - 1) < 0.012;
-  const named = [...new Set(p.scales)];
+  const { told, named, scale: own } = pageScale(p, texts, units);
   let scale = given;
   const facesAt = (K: number) => colorFaces(p.sheet, p.look, color, texts, { least: LEAST / K, most: MAX_PANEL / K });
   // The samples of the color key are no panels.
@@ -455,7 +467,7 @@ function readAnew(p: CutPage, color: SheetColor, given: number | undefined, unit
   const isSample = (b: Box) => samples.some((s) => dist(mid(s), mid(b)) < 3 && Math.abs(wide(s) - wide(b)) < 4);
   const ratio = (v: number) => `1:${+v.toFixed(1)}`;
   if (scale === undefined) {
-    scale = told ? closely(p, texts, said, units, told.value, named.find((v) => near(v, told.value))) : named.length === 1 ? named[0] : undefined;
+    scale = own;
     if (scale === undefined && !must && !facesAt(64 * POINT_MM).faces.some((f) => !isSample(f.box))) return null;
     if (scale === undefined) throw new CutListProblem(`Page ${p.page}: ${named.length ? "the page names several scales, and" : "no scale is written on the page, and"} too few dimensions could be read to tell which one is right. Give the scale.`);
     if (!told) checks.push({ page: p.page, text: `Page ${p.page}: too few dimensions could be read to check the scale. ${ratio(scale)} is what the page says. Measure one known size before you use the list.` });
