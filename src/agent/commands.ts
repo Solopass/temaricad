@@ -101,7 +101,7 @@ const TOOL_OF: Record<string, string> = {
   "panels.edit": "edit_panels", "panels.info": "edit_panels", "draw.panels": "draw_panels", "details.edit": "edit_panel_details", "draw.details": "draw_panel_details", "draw.flats": "draw_panel_flats", "draw.sections": "draw_panel_sections", "draw.fixings": "draw_panel_fixings",
   "sections.edit": "edit_panel_sections", "fixings.edit": "edit_panel_fixings", "revisions.list": "list_revisions", "revisions.add": "add_revision", "revisions.edit": "edit_revision", "revisions.remove": "edit_revision", "draw.revision": "draw_revision",
   "sheet.text": "add_sheet_text", "sheet.texts": "edit_sheet_text", "sheet.text.edit": "edit_sheet_text", "sheet.text.delete": "edit_sheet_text", "text.find": "find_replace_text", "text.replace": "find_replace_text", "underlay.info": "edit_underlay", "underlay.set": "edit_underlay", "underlay.remove": "edit_underlay",
-  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.schedule": "schedule_openings", "draw.roomSchedule": "schedule_rooms", "draw.roof": "draw_roof", "draw.elevations": "draw_elevations", "draw.section": "draw_section", "draw.wallSection": "draw_wall_section", "draw.foundation": "draw_foundation", "draw.framing": "draw_framing", "views.list": "mark_views", "views.edit": "mark_views", "draw.viewTitle": "mark_views", "draw.mark": "mark_views", "draw.grid": "mark_views", "opening.add": "insert_symbols", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
+  "table.edit": "edit_table", "draw.table": "add_table", "draw.callout": "add_callouts", "draw.planDims": "dimension_plan", "draw.roomDims": "dimension_plan", "draw.schedule": "schedule_openings", "draw.roomSchedule": "schedule_rooms", "draw.roof": "draw_roof", "draw.elevations": "draw_elevations", "draw.section": "draw_section", "draw.wallSection": "draw_wall_section", "draw.foundation": "draw_foundation", "draw.framing": "draw_framing", "views.list": "mark_views", "views.edit": "mark_views", "draw.viewTitle": "mark_views", "draw.mark": "mark_views", "draw.grid": "mark_views", "opening.add": "insert_symbols", "draw.dim3d": "add_view_dimensions", "layout.add": "add_layout", "viewport.set": "edit_viewports", "viewport.add": "edit_viewports",
   "panels.read": "read_panels", "holes.copy": "copy_holes", "holes.check": "check_holes", "draw.holeDims": "dimension_holes", "cut.check": "check_cutting", "corners.relieve": "relieve_corners", "export.cut": "export_cutting", "export.cutsheets": "export_cutting", "panels.cut": "export_panel_cuts",
 };
 export const toolWords = (message: string) => message.replace(/\b[a-z0-9]+(?:\.[a-zA-Z0-9]+)+\b/g, (w) => (Object.hasOwn(TOOL_OF, w) ? TOOL_OF[w] : w));
@@ -293,12 +293,23 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   },
 
   dimension_plan(a) {
-    onlyKeys(a, ["ids", "openings"], "dimension_plan");
+    onlyKeys(a, ["ids", "openings", "inside"], "dimension_plan");
+    if (a.inside !== undefined && typeof a.inside !== "boolean") fail("'inside' must be true or false");
     if (a.openings !== undefined && a.openings !== "center" && a.openings !== "edges") fail("'openings' must be center or edges");
     const ids = a.ids === undefined ? undefined : editable(store().doc, idsArg(a)).map((e) => e.id);
     if (ids && !ids.length) fail("'ids' is empty. Leave it out to dimension the whole plan.");
-    const { created, notes, ...made } = oneStep("plan dimensions", (run) => run("draw.planDims", { ...(ids ? { ids } : {}), ...(a.openings === undefined ? {} : { openings: a.openings }) })) as { created: string[]; notes?: string[] };
-    return { added: created.length, ...made, ...drawingWarnings(true, notes) };
+    type Made = { created: string[]; notes?: string[] };
+    const [{ created, notes, ...made }, rooms] = oneStep("plan dimensions", (run) => {
+      const outside = run("draw.planDims", { ...(ids ? { ids } : {}), ...(a.openings === undefined ? {} : { openings: a.openings }) }) as Made;
+      if (!a.inside) return [outside, null] as const;
+      // A room that can't be measured, or is measured already, is no reason to lose the outside.
+      try {
+        return [outside, run("draw.roomDims", ids ? { ids } : {}) as Made] as const;
+      } catch (e) {
+        return [outside, { created: [], notes: [(e as Error).message] } as Made] as const;
+      }
+    });
+    return { added: created.length + (rooms?.created.length ?? 0), ...made, ...(rooms ? { insideRooms: rooms.created.length } : {}), ...drawingWarnings(true, rooms?.notes ? [...(notes ?? []), ...rooms.notes] : notes) };
   },
 
   schedule_openings(a) {

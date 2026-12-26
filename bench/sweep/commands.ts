@@ -236,6 +236,7 @@ export const GOOD: Record<string, Good> = {
   "draw.details": ["panels", (i) => ({ layout: i.panels, at: [0, -6000], scale: 4 })],
   "draw.dim": ["shapes", { type: "vertical", from: [1000, 0], to: [1000, 400], offset: 100 }],
   "draw.planDims": ["walls", { openings: "center" }],
+  "draw.roomDims": ["roof", {}],
   "draw.schedule": ["openings", { doorHeight: 2032, windowHeight: 1200, windowSill: 900, doors: "type", set: [{ mark: "A", type: "CASEMENT", height: 1000 }] }],
   "draw.roomSchedule": ["roof", { set: [{ room: "Office", floor: "WOOD", height: 2450, number: "A1" }], usual: true, numbers: true }],
   "draw.roof": ["walls", { form: "hip", rise: 8, eave: 400, extras: [{ from: [1000, -2000], to: [3000, -58], form: "gable" }] }],

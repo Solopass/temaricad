@@ -9,6 +9,7 @@ import "./edit";
 import "./tags";
 import "./rooms";
 import "./planDims";
+import "./roomDims";
 import "./schedule";
 import "./roomSchedule";
 import "./holes";

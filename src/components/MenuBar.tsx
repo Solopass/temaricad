@@ -19,7 +19,7 @@ import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
 import { openRoomSchedule } from "../state/roomSchedule";
 import { openElevations, openFoundation, openFraming, openRoof, openSection, openWallSection } from "../state/roofCommands";
 import { openSchedule } from "../state/openingSchedule";
-import { dimensionFloorPlan } from "../state/planDimsCommand";
+import { dimensionFloorPlan, dimensionRooms } from "../state/planDimsCommand";
 import { openCorners } from "../state/cornerRelief";
 import { openHoles } from "../state/panelHoles";
 import { openCompare } from "../state/compareVersions";
@@ -419,6 +419,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Explode Symbol", shortcut: sc("arrange.explode"), disabled: !editable.some((e) => e.kind === "symbol"), run: explodeSelection },
           "-",
           { label: "Dimension Floor Plan", disabled: !ds.doc.entities.some((e) => e.kind === "wall"), run: dimensionFloorPlan },
+          { label: "Dimension Rooms", disabled: !ds.doc.entities.some((e) => e.kind === "wall"), run: dimensionRooms },
           { label: "Door and Window Schedule…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" && e.openings?.length), run: openSchedule },
           { label: "Room Finish Schedule…", disabled: !ds.doc.entities.some((e) => e.kind === "text" && !!e.room), run: openRoomSchedule },
           { label: "Roof Plan…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openRoof },

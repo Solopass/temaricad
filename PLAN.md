@@ -108,6 +108,12 @@ Roof framing plans of houses:
 - Openings in the roof for a chimney, skylight or attic hatch are not drawn. Only buildings with level and upright walls.
 - Not tried with the local AI model yet.
 
+Dimensions inside rooms:
+
+- Widths and lengths of rooms between drawn wall faces. Doors inside, cabinets and fixtures are not measured, and slanted walls are left out.
+- They don't move with the walls. `check` says so, and running it again draws them anew.
+- Not tried with the local AI model yet.
+
 Room finish schedules:
 
 - One entry for all walls of a room. A wall that differs goes in the remarks. No codes with a legend, products, colors or finish plan.
@@ -123,7 +129,7 @@ Titles and marks:
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
 - Interior elevations, and details of window jambs and wet rooms.
-- Dimensions inside rooms, and drawings of the window types.
+- Drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.
 
 Sheets, text and revisions:
