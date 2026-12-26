@@ -221,6 +221,21 @@ describe("holes.copy", () => {
   });
 });
 
+test("a number on several equal panels means all of them, as on walls with one number per kind of panel", () => {
+  const s = start();
+  panel(s, "M-11", [0, 0, 1500, 1400]);
+  panel(s, "M-12", [2000, 0, 1500, 1400], wide);
+  panel(s, "M-21", [5000, 0, 1500, 700]);
+  panel(s, "M-22", [7000, 0, 1500, 700]);
+  for (const id of ["M-11", "M-12", "M-21", "M-22"]) run(s, "text.replace", { find: id, replace: id.slice(0, 3) });
+  // Only the second M-1 has holes: they are the pattern.
+  const r = run(s, "holes.copy", { from: ["M-1"], to: ["M-2"] });
+  expect(r.panels.map((p: any) => p.id)).toEqual(["M-21", "M-22"]);
+  expect(on(s, "M-22")).toEqual(on(s, "M-21"));
+  expect(on(s, "M-22").length).toBeGreaterThan(3);
+  expect(on(s, "M-11")).toEqual([]);
+});
+
 describe("holes.check", () => {
   const types = (r: any) => r.problems.map((p: any) => p.type).sort();
 

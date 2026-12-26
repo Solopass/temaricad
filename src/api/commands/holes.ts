@@ -55,7 +55,9 @@ register({
   },
   run(s, a) {
     const f = found(s, a.fixed);
-    const from = panelArgs(s, f, a.from, "from");
+    // Of equal panels with one number, those that have holes show the pattern.
+    const named = panelArgs(s, f, a.from, "from");
+    const from = named.filter((p) => p.holes.length || !p.mark || !named.some((q) => q.mark === p.mark && q.holes.length));
     const to = panelArgs(s, f, a.to, "to");
     const bare = from.filter((p) => !p.holes.length);
     if (bare.length) throw new CommandError("bad_args", `${bare.map((p) => p.name).join(", ")} ${bare.length === 1 ? "has" : "have"} no holes to copy. Holes are circles up to ${MAX_HOLE} mm wide, not symbols, inside the outline of the panel.`, { argument: "from" });
