@@ -365,7 +365,7 @@ Write on the drawing what should be done, and let an AI do it.
 
 1. Press `5` (or open **Window ▸ Notes for the AI**, `Alt+6`) and click a panel, an object or an empty spot. Press `5` again to mark an area by two corners instead. You can also right-click what is selected and choose **Note for the AI…**.
 2. Type what you want in your own words, such as "make this panel 23 1/2 in wide" or "skip this strip", and press `Enter`. It works on a PDF behind the drawing too.
-3. Ask your AI to do the notes. Claude, or another AI that uses `tcad` or its MCP server, reads them with `note.list`, with the panel, objects and place on the PDF each one marks. The agent on this computer reads them too: ask it to "do the notes on the drawing".
+3. Ask your AI to do the notes. Claude, or another AI that uses `tcad` or its MCP server, reads them with `note.list`, with the panel, objects and place on the PDF each one marks. For the agent on this computer, press **Let the Agent Do … Open Notes** (desktop app): it works through the orange ones in a new conversation. **Instructions first** is skipped, because the notes are the instructions.
 4. Look at what comes back. The number on the drawing and in the window shows how a note stands:
 
 - **Orange**: open, still to be done.

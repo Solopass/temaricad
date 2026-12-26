@@ -165,6 +165,7 @@ export default function App() {
       const id = (e as CustomEvent<string>).detail;
       if (id === "window.shortcuts") updateKeys((v) => !v);
       if (id === "window.agent") updateAgent((v) => !v);
+      if (id === "agent.open") updateAgent(() => true);
       if (id === "edit.find") setFind((n) => n + 1);
       if (id === "agent.settings") setAgentSettings(true);
       if (id === "notes.open") setNotes(true);

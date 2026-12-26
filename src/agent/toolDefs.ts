@@ -579,7 +579,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "list_notes",
-    description: "Read the notes the user put on the drawing for you: their words, and what each one marks (box in mm, panels, objects, groups). Do the ones with state open, one at a time, with the other tools. Then call answer_note for each.",
+    description: "Read the open notes the user put on the drawing for you: their words, and what each one marks (box in mm, panels, objects, groups). Do them one at a time with the other tools, and call answer_note after each.",
     inputSchema: obj({}, []),
   },
   {

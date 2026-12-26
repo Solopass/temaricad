@@ -100,6 +100,15 @@ const REQUESTS: [RegExp, (m: RegExpMatchArray) => Promise<unknown>][] = [
     await changeWindow(before, (o) => ({ height: o.height + Number(m[1]) }));
     await say(`Made ${before} ${m[1]} mm taller.`);
   }],
+  [/^The user put notes on the open drawing/, async () => {
+    const { notes } = (await call("list_notes")).data;
+    for (const n of notes) {
+      const name = /window (\w+)/.exec(n.said[0].text)?.[1];
+      if (name) await changeWindow(name, (o) => ({ x: o.x + 600 }));
+      await call("answer_note", { note: n.note, ...(name ? { did: `Moved ${name} 600 mm to the right.` } : { question: "Which one?" }) });
+    }
+    await say("The notes are done.");
+  }],
   [/^What did I ask first/, () => say(`You asked: ${said[0]}`)],
   [/^Delete (\w+)/, async (m) => {
     const r = await call("delete_entities", { ids: [m[1]] });
