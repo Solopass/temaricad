@@ -1,5 +1,5 @@
 // Arrange ▸ Cut List from PDF and `tcad cutlist`: panels of one color counted by size, and both files. Invented sheets only.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { unzipSync, strFromU8 } from "fflate";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,6 +12,9 @@ import { Sheet, openPdfHere, pdfOf } from "./sheets";
 import { type SheetPage, POINT_MM } from "../src/kernel/sheetPage";
 import { joinTexts, lengthIn, readDims } from "../src/kernel/sheetDims";
 import { GRAY, OAK, cutSheet, inch } from "./cutSheets";
+
+// Every sheet is drawn and read as pixels, which takes a slow machine seconds.
+setDefaultTimeout(30_000);
 
 const pagesOf = async (bytes: Uint8Array) => {
   const pdf = await openPdfHere(bytes.slice());

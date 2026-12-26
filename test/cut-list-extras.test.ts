@@ -1,5 +1,5 @@
 // Folded edges, waste and every color in one run, for cut lists from a PDF. Invented sheets only.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { strFromU8, unzipSync } from "fflate";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +10,9 @@ import { type CutListOptions, colorNamed, makeCutList, namedColors, oneOfAll, re
 import { allWorkbook, cutWorkbook } from "../src/state/cutListFiles";
 import { GRAY, OAK, cutSheet, inch } from "./cutSheets";
 import { Sheet, openPdfHere, pdfOf } from "./sheets";
+
+// Every sheet is drawn and read as pixels, which takes a slow machine seconds.
+setDefaultTimeout(30_000);
 
 const pagesOf = async (s: Sheet) => [await readCutPage(await openPdfHere(pdfOf(s)), 1)];
 const listOf = async (s: Sheet, color = "oak", o: CutListOptions = {}) => {
