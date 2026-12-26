@@ -97,6 +97,32 @@ test("one number on panels of different sizes", async () => {
   expect(f.places).toHaveLength(2);
 });
 
+/** Five panels in a row, 60" high, with six holes each; `odd` changes some. The lower middle hole is the fixed one, unless none is told. */
+function drilledSheet(odd: Record<string, { written?: string; free?: true; near?: true; bare?: true }>) {
+  const s = new Sheet();
+  ["V-1", "V-2", "V-3", "V-4", "V-5"].forEach((name, i) => {
+    const [x, o] = [i * 42, odd[name] ?? {}];
+    s.rect(x, 0, 40, 60).text([x + 20, 34], name).dim(x, x + 40, 72, o.written ?? `40"`);
+    if (o.bare) return;
+    for (const [c, X] of [x + (o.near ? 0.4 : 2), x + 20, x + 38].entries()) for (const Y of [2.5, 57.5]) s.dot([X, Y], 1.2, c === 1 && Y < 30 && !o.free ? "0 0 1" : "0 0 0");
+  });
+  s.dim(0, 60, -14, `5'-0"`, true).dot([300, 60], 3).text([345, 60], '5/16" SLIDING HOLE').dot([300, 45], 3, "0 0 1").text([345, 45], '7/32" FIXED HOLE');
+  return named(s.text([200, -40], `SCALE: 1/4" = 1'-0"`), "E-1");
+}
+
+test("a small sheet with numbered panels: a size far from the drawn one, a missing fixed hole, a hole at the edge", async () => {
+  const r = await check([drilledSheet({ "V-2": { written: `48"` }, "V-3": { free: true }, "V-4": { near: true }, "V-5": { bare: true } })]);
+  expect(r.findings.map((f) => f.text)).toEqual([
+    `E-1: V-2 is written 48" wide, but drawn 40" wide.`,
+    "E-1: V-3 has holes but no fixed one. Every panel needs one that holds it in place.",
+    `E-1: a hole on V-4 is too near the edge, 3/8" to the middle of the hole. Trespa asks for 13/16" at least.`,
+  ]);
+  expect(r.findings.every((f) => f.ask && f.places.length === 1)).toBe(true);
+  expect((await check([drilledSheet({})])).findings).toEqual([]);
+  // Where most panels have no fixed hole, the sheet leaves them out on purpose or tells them in another way.
+  expect((await check([drilledSheet({ "V-1": { free: true }, "V-2": { free: true }, "V-3": { free: true } })])).findings).toEqual([]);
+});
+
 test("details on sheets that are not in the PDF", async () => {
   const s = named(cutSheet(), "E-1");
   for (const [i, d] of ["D-1", "D-2", "D-3", "D-9", "S-4", "E-1"].entries()) bubble(s, 300 + i * 40, 200, String(i + 1), d);
