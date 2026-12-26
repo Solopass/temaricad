@@ -23,6 +23,7 @@ import "./walls3d";
 import "./viewNotes";
 import "./tables";
 import "./revisions";
+import "./notes";
 import "./viewMarks";
 import "./roof";
 import "./elevations";

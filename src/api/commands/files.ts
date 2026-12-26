@@ -1,5 +1,7 @@
 // Whole-drawing commands: undo history and file formats. Export commands return
 // their file as `content` (text) so any front end can write it where it likes.
+import { noteColor } from "../../kernel/aiNotes";
+import { placedNotes } from "../../state/aiNotes";
 import { baseName } from "../../kernel/picture";
 import { isImage, underlayBox } from "../../kernel/underlay";
 import { missingPictures, wantedBy } from "../../io/pictureFiles";
@@ -106,6 +108,7 @@ register({
       titleBlock: { type: "boolean", description: "Draw the title block. Default: on for a layout (framed on its sheet), off for model space." },
       background: { type: "string", description: 'CSS color behind the drawing, or "none" for transparent. Default "#ffffff".' },
       underlay: { type: "boolean", description: "Show the picture behind the drawing too (underlay.set). Default false. Model space only." },
+      notes: { type: "boolean", description: "Show the notes for the AI (note.list) with their numbers. Default false. Model space only." },
     },
     additionalProperties: false,
   },
@@ -126,14 +129,15 @@ register({
       const { underlay: u, underlayImage: href } = s.doc;
       const under = a.underlay === true && u && href ? { href, box: underlayBox(u), opacity: 1 - u.fade } : undefined;
       const drawn = plotExtent(s, true);
-      const ext = under ? (drawn ? unionBox(drawn, under.box) : under.box) : drawn;
+      const notes = a.notes === true ? placedNotes(s.doc, s.index.ctx).map(({ note, box }) => ({ no: note.no, box, color: noteColor(note) })) : [];
+      const ext = [...(under ? [under.box] : []), ...notes.map((n) => n.box)].reduce<BBox | null>((all, b) => (all ? unionBox(all, b) : b), drawn);
       if (!ext) throw new CommandError("no_result", "The drawing has nothing visible to export.");
       const span = Math.max(ext.maxX - ext.minX, ext.maxY - ext.minY, 1e-6);
       scale = a.scale === undefined ? span / 270 : Number(a.scale);
       if (!(scale > 0)) throw new CommandError("bad_args", '"scale" must be greater than zero.', { argument: "scale" });
       const dl: DisplayList = buildDisplayList(withScaleLines(s.doc, { scale, fit: a.scale === undefined }), s.index.ctx ?? {}, Math.max(1e-4, 0.02 * scale));
-      if (under) dl.bbox = ext;
-      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(under ? { underlay: under } : {}), ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc, null, true, { scale, fit: a.scale === undefined }) } : {}) });
+      if (under || notes.length) dl.bbox = ext;
+      content = exportSvg(dl, { scale, monochrome, margin, ...bgOpt, ...(under ? { underlay: under } : {}), ...(notes.length ? { notes } : {}), ...(a.titleBlock === true ? { titleBlock: titleBlockLocal(s.doc, null, true, { scale, fit: a.scale === undefined }) } : {}) });
     }
     return { format: "svg", scale, bytes: bytesOf(content), content };
   },

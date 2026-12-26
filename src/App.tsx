@@ -19,6 +19,8 @@ import { SolidViewDialog } from "./components/SolidViewDialog";
 import { WallViewDialog } from "./components/WallViewDialog";
 import { PictureDialog } from "./components/PictureDialog";
 import { FindPalette } from "./components/FindPalette";
+import { useNotesView } from "./state/aiNotes";
+import { NotesPalette } from "./components/NotesPalette";
 import { CutDialog } from "./components/CutDialog";
 import { CornersDialog } from "./components/CornersDialog";
 import { HolesDialog } from "./components/HolesDialog";
@@ -99,6 +101,11 @@ export default function App() {
   const [solidView, setSolidView] = useState<{ view: FoundView | null; wall: boolean; pieces?: SolidsRecipe } | null>(null);
   /** Counts up when the window is asked for again, so that the cursor goes back into it. */
   const [find, setFind] = useState(0);
+  const [notes, setNotes] = useState(false);
+  // Closing the notes window drops a note that was begun and not added.
+  useEffect(() => {
+    if (!notes) useNotesView.setState({ draft: null, picked: null });
+  }, [notes]);
   const [revisions, setRevisions] = useState(false);
   const [schedule, setSchedule] = useState(false);
   const [roof, setRoof] = useState(false);
@@ -160,6 +167,8 @@ export default function App() {
       if (id === "window.agent") updateAgent((v) => !v);
       if (id === "edit.find") setFind((n) => n + 1);
       if (id === "agent.settings") setAgentSettings(true);
+      if (id === "notes.open") setNotes(true);
+      if (id === "window.notes") setNotes((v) => !v);
       if (id === "revisions.open") setRevisions(true);
       if (id === "compare.open") setComparing(true);
       if (id === "cutList.open") setCutList(true);
@@ -231,7 +240,7 @@ export default function App() {
   }, []);
   return (
     <div className="flex h-full flex-col">
-      <MenuBar palettes={open} setPalette={setOpen} keysOpen={keysOpen} agentOpen={agentOpen} />
+      <MenuBar palettes={open} setPalette={setOpen} keysOpen={keysOpen} agentOpen={agentOpen} notesOpen={notes} />
       <MethodsBar />
       <div className="relative min-h-0 flex-1">
         <Viewport />
@@ -242,6 +251,7 @@ export default function App() {
         {open.layers && <LayersPalette onClose={() => setOpen("layers", false)} />}
         {open.attributes && <AttributesPalette onClose={() => setOpen("attributes", false)} />}
         {find > 0 && <FindPalette asked={find} onClose={() => setFind(0)} />}
+        {notes && <NotesPalette onClose={() => setNotes(false)} />}
         {open.symbols && <SymbolsPalette onClose={() => setOpen("symbols", false)} />}
       </div>
       {agentOpen && <AgentPanel onClose={() => updateAgent(() => false)} />}

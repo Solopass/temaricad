@@ -200,12 +200,12 @@ export class DrawTool implements Tool {
     return this.pts.length > 0 || this.drawing;
   }
   wantsSnap() {
-    return !this.isPick(this.pts.length);
+    return !this.method.raw && !this.isPick(this.pts.length);
   }
 
   private place(e: { p: Vec2; raw: Vec2; ids?: Id[]; screen?: Vec2 }) {
     const i = this.pts.length;
-    const p = this.isPick(i) ? e.raw : e.p;
+    const p = this.method.raw || this.isPick(i) ? e.raw : e.p;
     // An entity pick must land on something.
     const bctx = this.isPick(i) ? this.buildCtx() : null;
     const picked = bctx ? (this.method.allowLockedPicks?.includes(i) ? bctx.sourceEntityAt!(p) : bctx.entityAt(p)) : null;

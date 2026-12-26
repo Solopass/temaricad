@@ -64,6 +64,8 @@ export interface MethodDef {
   freehand?: boolean;
   /** Indices of clicks that pick an entity (raw cursor, must hit something) rather than a point. */
   rawPicks?: number[];
+  /** Clicks take the cursor itself, without snapping, and may land on nothing. */
+  raw?: boolean;
   /** Indices of entity picks that are only read from, so they may land on locked objects or locked layers. */
   allowLockedPicks?: number[];
   /** A many-point method that finishes when the cursor returns to the first point. */
@@ -441,7 +443,7 @@ const DRAW_TOOLS: ToolDef[] = [
   },
 ];
 
-const ORDER: ToolId[] = ["select", "modify", "lengthen", "line", "doubleLine", "wall", "cleanup", "rect", "circle", "arc", "ellipse", "polygon", "spline", "guide", "dimension", "trim", "extend", "split", "offset", "fillet", "chamfer", "symbol", "text", "viewmark", "revision", "match", "hatch", "measure"];
+const ORDER: ToolId[] = ["select", "modify", "lengthen", "line", "doubleLine", "wall", "cleanup", "rect", "circle", "arc", "ellipse", "polygon", "spline", "guide", "dimension", "trim", "extend", "split", "offset", "fillet", "chamfer", "symbol", "text", "viewmark", "revision", "note", "match", "hatch", "measure"];
 const ALL = [...DRAW_TOOLS, ...EDIT_TOOLS];
 /** Tools in palette order. */
 export const TOOLS: ToolDef[] = ORDER.map((id) => ALL.find((t) => t.id === id)!);

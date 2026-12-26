@@ -3,6 +3,7 @@ import { newDocument } from "../../src/state/useDocumentStore";
 import type { CadDocument } from "../../src/kernel/types";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { addNote } from "../../src/state/aiNotes";
 import { pdfOpener } from "../../src/state/pdfFile";
 import { Sheet, openPdfHere, pdfOf } from "../../test/sheets";
 import { call, dir, report, start, store } from "./world";
@@ -52,6 +53,13 @@ const builders: Record<string, () => Promise<void>> = {
       { kind: "text", text: "M-2", position: { x: 1800, y: 300 }, size: 100 },
       ...[50, 750, 1450].flatMap((x, i) => [60, 700, 1340].map((y, j) => ({ kind: "circle", center: { x, y }, r: i === 1 && j === 1 ? 2.5 : 5 }))),
     ] });
+  },
+  "notes from the user": async () => {
+    await must("new_drawing", { type: "part", units: "mm" });
+    await must("add_shapes", { shapes: [{ kind: "rect", name: "one", from: { x: 0, y: 0 }, to: { x: 400, y: 300 } }] });
+    // The user puts notes down, there is no tool for it.
+    for (const [text, no] of [["Make this higher", 1], ["Skip this corner", 2], ["Add a hole", 3]] as const) store().commit(addNote(store().doc, { box: { minX: 0, minY: 0, maxX: 100 * no, maxY: 100 } }, text).patch);
+    await must("answer_note", { note: 2, question: "Which corner?" });
   },
   "rooms": async () => {
     await must("new_drawing", { type: "building", units: "architectural" });

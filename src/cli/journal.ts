@@ -19,7 +19,7 @@ interface JournalFile {
   redo: Patch[];
 }
 
-const DOC_PROP_KEYS = ["units", "standard", "dimStyle", "sheet", "titleBlock", "views", "layouts", "underlay", "underlayImage", "pictures"] as const;
+const DOC_PROP_KEYS = ["units", "standard", "dimStyle", "sheet", "titleBlock", "views", "layouts", "underlay", "underlayImage", "pictures", "aiNotes"] as const;
 
 /** JSON drops `undefined`, which is how docProps ops clear optional fields, so spell it `null` on disk. */
 const mapProps = (p: Patch, from: unknown, to: unknown): Patch => ({

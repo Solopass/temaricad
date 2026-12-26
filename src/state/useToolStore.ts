@@ -32,6 +32,7 @@ export type ToolId =
   | "modify"
   | "lengthen"
   | "revision"
+  | "note"
   | "viewmark";
 
 export type TrimModeSetting = "both" | "first" | "none";
@@ -136,6 +137,7 @@ const DEFAULT_METHODS: Record<ToolId, string> = {
   modify: "move",
   lengthen: "delta",
   revision: "box",
+  note: "object",
   viewmark: "title",
 };
 
