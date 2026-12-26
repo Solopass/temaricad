@@ -92,6 +92,13 @@ Wall sections of houses:
 - The words can't be changed one by one without losing the change when the views are drawn again.
 - Not tried with the local AI model yet.
 
+Foundation plans of houses:
+
+- A concrete slab with walls and footings below the outside walls, all at one level. No crawl space, basement, step in the footings or garage floor, and no footings below inside walls that carry something; a note on the plan says so.
+- Porches come from the roof plan, with piers at their corners only. Terraces, steps and pipes through the slab are not drawn.
+- Only buildings with level and upright walls. Sizes are usual ones; nobody has calculated them.
+- Not tried with the local AI model yet.
+
 Titles and marks:
 
 - Gridlines aren't tied to the columns or walls they stand on: they don't move along, and two of them drawn in two steps both begin at 1 or A.
@@ -99,7 +106,7 @@ Titles and marks:
 
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
-- Foundation and framing plans made from the floor plan.
+- Roof framing plans.
 - Interior elevations, and details of window jambs and wet rooms.
 - Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.

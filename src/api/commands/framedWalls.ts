@@ -12,7 +12,7 @@ import type { Op } from "../../state/ops";
 import { planWalls } from "../../state/planDims";
 import { roofsOf } from "../../state/roof";
 import { sectionsOf } from "../../state/sections";
-import { type Look, markShapes, nextNumber, titleShapes, viewTitles } from "../../state/viewMarks";
+import { type Look, markShapes, nextNumber, titleFollows, titleShapes, viewTitles } from "../../state/viewMarks";
 import { CommandError, assertLayerWritable, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId } from "../session";
 
@@ -150,6 +150,7 @@ register({
     const titles = viewTitles(s.doc);
     const gone = new Set<string>();
     const fresh: Entity[] = [];
+    const along: Op[] = [];
     const numbers = new Map<string, number>();
     const told: { view: WallView; group: string; number?: string; replaced?: true; bbox: BBox }[] = [];
 
@@ -205,6 +206,7 @@ register({
         if (title) {
           titleOf.set(view, title);
           m.carrier.wallCut = { ...m.carrier.wallCut!, title };
+          if (was) along.push(...titleFollows(doc, s.index.ctx, was.members, m.shapes, layer.scale || 1, title));
         }
         for (const e of m.shapes) fresh.push(outer.length ? ({ ...e, groups: [...outer, ...(e.groups ?? [])] } as Entity) : e);
         told.push({ view, group: m.group, ...(number ? { number } : {}), ...(was ? { replaced: true as const } : {}), bbox: { minX: m.box.minX + place.x, minY: m.box.minY + place.y, maxX: m.box.maxX + place.x, maxY: m.box.maxY + place.y } });
@@ -244,7 +246,7 @@ register({
     for (let i = s.doc.entities.length - 1; i >= 0; i--) if (dead(s.doc.entities[i])) ops.push({ op: "remove", entity: s.doc.entities[i], index: i });
     const n = s.doc.entities.length - ops.filter((o) => o.op === "remove").length;
     fresh.forEach((e, i) => ops.push({ op: "add", entity: e, index: n + i }));
-    s.commit({ label: "Wall Section", ops });
+    s.commit({ label: "Wall Section", ops: [...along, ...ops] });
 
     const { look, place } = jobs[0];
     const l = (mm: number) => formatLength(mm, units);

@@ -8,7 +8,7 @@ import type { Op } from "../../state/ops";
 import { PLAN_DIMS } from "../../state/planDims";
 import { roofsOf } from "../../state/roof";
 import { type FoundSection, LOOK_WAYS, SECTION, type SectionLook, sectionSet, sectionShapes, sectionsOf, usualSection } from "../../state/sections";
-import { type Look, MARK_R, markShapes, nextNumber, titleShapes, viewTitles } from "../../state/viewMarks";
+import { type Look, MARK_R, markShapes, nextNumber, titleFollows, titleShapes, viewTitles } from "../../state/viewMarks";
 import { CommandError, assertLayerWritable, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId } from "../session";
 
@@ -119,6 +119,7 @@ register({
     const titles = viewTitles(s.doc);
     const gone = new Set<string>();
     const fresh: Entity[] = [];
+    const along: Op[] = [];
     const views = jobs.map(({ was, look }) => {
       const at = was?.at ?? placeFor(look);
       const on = was && a.layer === undefined ? layerByRef(s, was.carrier.layerId) : layer;
@@ -137,6 +138,7 @@ register({
         extra.push(...t.shapes);
       }
       if (title) m.ground.section = { ...m.ground.section!, title };
+      if (was && title) along.push(...titleFollows(s.doc, s.index.ctx, was.members, m.shapes, on.scale || 1, title));
       // The mark on the plan, on both sides past the roof and the dimensions there. A section that is cut elsewhere takes it along.
       const mine = (e: Entity) => e.kind === "text" && e.view?.of !== undefined && e.view.of === title;
       const marks = was && title ? s.doc.entities.filter(mine) : [];
@@ -172,7 +174,7 @@ register({
     for (let i = s.doc.entities.length - 1; i >= 0; i--) if (gone.has(s.doc.entities[i].id)) ops.push({ op: "remove", entity: s.doc.entities[i], index: i });
     const n = s.doc.entities.length - ops.length;
     fresh.forEach((e, i) => ops.push({ op: "add", entity: e, index: n + i }));
-    s.commit({ label: "Building Section", ops });
+    s.commit({ label: "Building Section", ops: [...along, ...ops] });
 
     const { look } = jobs[0];
     const l = (mm: number) => formatLength(mm, units);

@@ -68,7 +68,7 @@ const METRIC_STUDS = [95, 120, 145, 170, 195, 220];
 const PLATE = 38;
 const IN = 25.4;
 /** Slab, gravel, foundation wall, how far the footing goes past it, its height, and the insulation beside the slab. */
-const BASE = (imperial: boolean) => (imperial ? { SLAB: 4 * IN, GRAVEL: 4 * IN, STEM: 8 * IN, PAST: 6 * IN, HIGH: 8 * IN, EDGE: 2 * IN, DOWN: 24 * IN } : { SLAB: 100, GRAVEL: 100, STEM: 200, PAST: 150, HIGH: 200, EDGE: 50, DOWN: 600 });
+export const BASE = (imperial: boolean) => (imperial ? { SLAB: 4 * IN, GRAVEL: 4 * IN, STEM: 8 * IN, PAST: 6 * IN, HIGH: 8 * IN, EDGE: 2 * IN, DOWN: 24 * IN } : { SLAB: 100, GRAVEL: 100, STEM: 200, PAST: 150, HIGH: 200, EDGE: 50, DOWN: 600 });
 const DECK = 12;
 const CEILING = 16;
 /** Brick with the air behind it. */

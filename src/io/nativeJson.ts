@@ -11,6 +11,7 @@ import { readPanels } from "../kernel/panels";
 import { readRoof } from "../kernel/roof";
 import { readElevation } from "../state/elevations";
 import { readWallCut } from "../state/framedWalls";
+import { readFoundation } from "../state/foundations";
 import { readSection } from "../state/sections";
 import { readTable } from "../kernel/table";
 import { cleanFill } from "../kernel/materials";
@@ -266,6 +267,11 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         const view = readWallCut(any.wallCut);
         if (view) any.wallCut = view;
         else delete any.wallCut;
+      }
+      if (any.foundation !== undefined) {
+        const plan = readFoundation(any.foundation);
+        if (plan) any.foundation = plan;
+        else delete any.foundation;
       }
       return isPts(e.points, 2) && typeof e.closed === "boolean";
     case "polygon":
