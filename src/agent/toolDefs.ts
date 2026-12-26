@@ -888,6 +888,22 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "draw_section",
+    description:
+      "Draw a building section, the house cut through from the footings to the roof: the app works out cut walls, windows, floor, foundation, ceiling and roof, the rooms behind the cut with doors and windows, room names, heights, the title, and the section mark on the floor plan, so never draw these from lines. " +
+      "Call it after draw_roof; {} cuts across the ridge at a good place. look: which way one looks on the floor plan. cut: where the cut runs, its x for left and right, its y for up and down. ceiling: flat with an attic, or open up to the roof. footing: bottom of the footings below the ground. Called again without look and cut it draws the sections that are there anew. For the wall of a panel layout use draw_panel_sections.",
+    inputSchema: obj(
+      {
+        look: { type: "string", enum: ["up", "down", "left", "right"] },
+        cut: { type: "number" },
+        ceiling: { type: "string", enum: ["flat", "open"] },
+        footing: len,
+        insulation: len,
+      },
+      [],
+    ),
+  },
+  {
     name: "mark_views",
     description:
       "Titles under the views of a drawing (floor plan, elevation, section, detail), the marks that send the reader from one view to another, and gridlines, as on professional sheets. The app draws circles, arrows and lines and fills in view numbers, sheet numbers and scales, and keeps them right when a view or sheet gets another number, so never build these from circles and texts. " +
@@ -1184,6 +1200,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   schedule_openings: "building",
   draw_roof: "building",
   draw_elevations: "building",
+  draw_section: "building",
   add_walls: "building",
   set_wall_style: "building",
   tag_rooms: "building",

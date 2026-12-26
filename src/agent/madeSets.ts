@@ -24,6 +24,10 @@ function carried(e: Entity): { tool: string; tell: (doc?: CadDocument) => Told }
     const { side, siding, roofing } = e.elevation;
     return { tool: "draw_elevations", tell: () => ({ what: "outside view", side, siding, roofing }) };
   }
+  if (e.section) {
+    const { look, cut, ceiling } = e.section;
+    return { tool: "draw_section", tell: () => ({ what: "building section", look, cut: round(cut), ceiling }) };
+  }
   if (e.panels) {
     const p = e.panels;
     return {

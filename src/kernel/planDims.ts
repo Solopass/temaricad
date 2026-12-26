@@ -208,12 +208,21 @@ function sideOf(side: PlanSide, bands: Band[], openings: OpeningPoints, done: Se
 }
 
 /** The outside of every building that these walls make, along the outer faces of its walls. */
-export function buildingOutlines(walls: WallEntity[]): Vec2[][] {
+export const buildingOutlines = (walls: WallEntity[]): Vec2[][] => buildingSolids(walls).map((b) => b.outer);
+
+export interface BuildingSolid {
+  outer: Vec2[];
+  /** The rooms between its walls. */
+  holes: Vec2[][];
+  /** Every wall as one shape, without its openings. */
+  bands: { wall: WallEntity; pts: Vec2[] }[];
+}
+export function buildingSolids(walls: WallEntity[]): BuildingSolid[] {
   return groupsOf(bandsOf(walls)).flatMap((bands) => {
     let rings: Vec2[][] = [];
     for (const b of bands) rings = rings.length ? booleanPolygons(rings, [b.pts], "union") : [b.pts];
-    const outer = groupLoops(rings).sort((a, b) => Math.abs(ringArea(b.outer)) - Math.abs(ringArea(a.outer)))[0]?.outer;
-    return outer ? [outer] : [];
+    const all = groupLoops(rings).sort((a, b) => Math.abs(ringArea(b.outer)) - Math.abs(ringArea(a.outer)))[0];
+    return all ? [{ ...all, bands: bands.map(({ wall, pts }) => ({ wall, pts })) }] : [];
   });
 }
 

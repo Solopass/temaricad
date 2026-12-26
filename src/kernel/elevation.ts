@@ -1,11 +1,13 @@
 // The outside of a building seen from one side: walls up to the roof, the roof, porches, doors and windows, with what
 // stands behind something else left out. Everything is flat pieces with a depth; a piece shows where no other is nearer.
 import { booleanPolygons, groupLoops, ringArea } from "./regionOps";
-import { type Plane, type RoofFace, type RoofPart, type RoofSide, type RoofSpec, roofAt, roofEdges, roofFaces, roofParts, zOf } from "./roof";
+import { type Plane, type RoofEdge, type RoofFace, type RoofPart, type RoofSide, type RoofSpec, roofAt, roofEdges, roofFaces, roofParts, zOf } from "./roof";
 import type { Vec2 } from "./vec";
 
 /** One side of the outside, in a picture of its own: x to the right as somebody stands before it, y the height above the floor. */
-export type PieceRole = "wall" | "base" | "trim" | "glass" | "door" | "line" | "dash" | "post" | "roof" | "board";
+export type PieceRole = "wall" | "base" | "trim" | "glass" | "door" | "line" | "dash" | "post" | "roof" | "board" | SectionRole;
+/** What only a building that is cut through shows. `void` hides what is behind it and isn't drawn. */
+export type SectionRole = "cut" | "concrete" | "gravel" | "insulation" | "inside" | "outside" | "void";
 export interface Piece {
   role: PieceRole;
   /** Closed outlines, the first outside, the others holes; for line and dash an open one. */
@@ -38,7 +40,7 @@ export interface ElevationSpec {
   beam: number;
 }
 
-interface Surface {
+export interface Surface {
   role: PieceRole;
   /** What is drawn of it, when that is less than what it hides. */
   show?: Vec2[][];
@@ -54,13 +56,13 @@ interface Surface {
 }
 
 /** The plan turned so that the viewer stands at the bottom of it. */
-const TURN: Record<RoofSide, (p: Vec2) => Vec2> = {
+export const TURN: Record<RoofSide, (p: Vec2) => Vec2> = {
   bottom: (p) => ({ x: p.x, y: p.y }),
   top: (p) => ({ x: -p.x, y: -p.y }),
   left: (p) => ({ x: -p.y, y: p.x }),
   right: (p) => ({ x: p.y, y: -p.x }),
 };
-const turnPlane = (side: RoofSide, g: Plane): Plane => ({ bottom: g, top: { a: -g.a, b: -g.b, c: g.c }, left: { a: -g.b, b: g.a, c: g.c }, right: { a: g.b, b: -g.a, c: g.c } })[side];
+export const turnPlane = (side: RoofSide, g: Plane): Plane => ({ bottom: g, top: { a: -g.a, b: -g.b, c: g.c }, left: { a: -g.b, b: g.a, c: g.c }, right: { a: g.b, b: -g.a, c: g.c } })[side];
 
 const HUGE = 1e7;
 const hides = (a: Surface, b: Surface): Vec2[][][] => {
@@ -125,10 +127,10 @@ function lineOutside(a: Vec2, b: Vec2, hidden: Vec2[][][]): [Vec2, Vec2][] {
   return spans.map(([s, t]) => [at(s), at(t)]);
 }
 
-const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+export const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 
 /** Doors and windows as they look from outside. */
-function openingPieces(o: ElevationOpening, u: number, trim: number, hingeRight: boolean): { role: PieceRole; ring: Vec2[]; open?: boolean }[] {
+export function openingPieces(o: ElevationOpening, u: number, trim: number, hingeRight: boolean): { role: PieceRole; ring: Vec2[]; open?: boolean }[] {
   const [x0, x1, y0, y1] = [u - o.width / 2, u + o.width / 2, o.sill, o.sill + o.height];
   const out: { role: PieceRole; ring: Vec2[]; open?: boolean }[] = [];
   if (trim) out.push({ role: "trim", ring: box(x0 - trim, y0 - (o.sill > 1 ? trim : 0), x1 + trim, y1 + trim) });
@@ -172,27 +174,10 @@ function openingPieces(o: ElevationOpening, u: number, trim: number, hingeRight:
   return out;
 }
 
-export interface Elevation {
-  pieces: Piece[];
-  /** Left and right end of the walls, posts included, and of everything. */
-  walls: [number, number];
-  ends: [number, number];
-  top: number;
-  /** Sloping edges seen square on, for the sign with the slope: the lower and the upper end. */
-  slopes: { low: Vec2; high: Vec2; slope: number }[];
-}
-
-export function elevationOf(spec: ElevationSpec, side: RoofSide): Elevation {
-  const { roof } = spec;
-  const T = TURN[side];
-  const parts = roofParts(roof);
-  const faces = roofFaces(parts);
-  const edges = roofEdges(parts, faces);
-  const all: Surface[] = [];
-  const upright = (role: PieceRole, rings: Vec2[][], depth: number, more: Partial<Surface> = {}) => rings.length && all.push({ role, rings, p: 0, q: 0, r: depth, ...more });
-
-  /** The line where a wall meets the roof above it, from left to right. */
-  const profile = (a: Vec2, b: Vec2, under: RoofPart[], from: number, to: number): Vec2[] => {
+/** Draws the line where a wall between two points meets the roof above it, from left to right. */
+export const profiler =
+  (T: (p: Vec2) => Vec2, roof: RoofSpec, parts: RoofPart[], edges: RoofEdge[]) =>
+  (a: Vec2, b: Vec2, under: RoofPart[], from: number, to: number): Vec2[] => {
     const at = (u: number) => {
       const t = (u - from) / (to - from);
       return roofAt(under, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })?.z ?? roof.plate;
@@ -219,6 +204,77 @@ export function elevationOf(spec: ElevationSpec, side: RoofSide): Elevation {
     }
     return out;
   };
+
+type Upright = (role: PieceRole, rings: Vec2[][], depth: number, more?: Partial<Surface>) => unknown;
+/** Every porch: floor, posts at the corners, a beam, and what closes the gable above it. */
+export function porches(spec: Pick<ElevationSpec, "roof" | "ground" | "post" | "beam">, T: (p: Vec2) => Vec2, parts: RoofPart[], profile: ReturnType<typeof profiler>, upright: Upright) {
+  const { roof } = spec;
+  const extras = (roof.extras ?? []).map((x, i) => ({ x, part: parts[parts.length - roof.extras!.length + i] }));
+  for (const { x, part } of extras) {
+    const posts = [{ x: x.minX, y: x.minY }, { x: x.maxX, y: x.minY }, { x: x.maxX, y: x.maxY }, { x: x.minX, y: x.maxY }];
+    const plate = part.height - (part.slope ? roof.heel : roof.fascia);
+    const [us, vs] = [posts.map((c) => T(c).x), posts.map((c) => T(c).y)];
+    const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+    upright("base", [box(u0, -spec.ground, u1, 0)], v0);
+    const s = Math.min(spec.post, (u1 - u0) / 4, (v1 - v0) / 4);
+    // The side at the house has no posts.
+    const house = ({ bottom: posts.slice(0, 2), right: posts.slice(1, 3), top: posts.slice(2, 4), left: [posts[3], posts[0]] } as Record<RoofSide, Vec2[]>);
+    const joined = (Object.keys(house) as RoofSide[]).filter((k) => part.sides[k] === "joined" || touches(house[k], roof.rings));
+    for (const c of posts) {
+      if (joined.some((k) => house[k].includes(c))) continue;
+      const t = T(c);
+      const [a, front] = [Math.abs(t.x - u0) < 1 ? u0 : u1 - s, Math.abs(t.y - v0) < 1 ? v0 : v1 - s];
+      upright("post", [box(a, 0, a + s, plate - spec.beam)], front);
+    }
+    const front = posts.map(T).filter((c) => Math.abs(c.y - v0) < 1).sort((a, b) => a.x - b.x);
+    if (front.length < 2) continue;
+    const back = (u: number) => posts.find((c) => Math.abs(T(c).x - u) < 1 && Math.abs(T(c).y - v0) < 1)!;
+    const line = profile(back(u0), back(u1), [part], u0, u1);
+    upright("post", [box(u0, plate - spec.beam, u1, plate)], v0);
+    if (line.some((p) => p.y > plate + roof.heel + 5)) upright("wall", [[{ x: u0, y: plate }, { x: u1, y: plate }, ...line.reverse()]], v0);
+  }
+}
+
+/** What shows of each surface, with what is nearer taken off. */
+export function visible(all: Surface[]): Piece[] {
+  const boxes = all.map((s) => boxOf(s.rings));
+  const pieces: Piece[] = [];
+  all.forEach((s, i) => {
+    const hidden = all.flatMap((o, j) => (j === i || o.on || apart(boxes[i], boxes[j]) ? [] : hides(o, s)));
+    if (s.open) {
+      const pts = s.rings[0];
+      for (let n = 1; n < pts.length; n++) for (const [a, b] of lineOutside(pts[n - 1], pts[n], hidden)) pieces.push({ role: s.role, rings: [[a, b]] });
+      return;
+    }
+    if (s.role === "void") return;
+    let left = s.show ?? s.rings;
+    for (const h of hidden) if (left.length) left = booleanPolygons(left, h, "subtract");
+    left = left.filter(real);
+    for (const g of groupLoops(left)) pieces.push({ role: s.role, rings: [g.outer, ...g.holes] });
+  });
+  return pieces;
+}
+
+export interface Elevation {
+  pieces: Piece[];
+  /** Left and right end of the walls, posts included, and of everything. */
+  walls: [number, number];
+  ends: [number, number];
+  top: number;
+  /** Sloping edges seen square on, for the sign with the slope: the lower and the upper end. */
+  slopes: { low: Vec2; high: Vec2; slope: number }[];
+}
+
+export function elevationOf(spec: ElevationSpec, side: RoofSide): Elevation {
+  const { roof } = spec;
+  const T = TURN[side];
+  const parts = roofParts(roof);
+  const faces = roofFaces(parts);
+  const edges = roofEdges(parts, faces);
+  const all: Surface[] = [];
+  const upright: Upright = (role, rings, depth, more = {}) => rings.length && all.push({ role, rings, p: 0, q: 0, r: depth, ...more });
+
+  const profile = profiler(T, roof, parts, edges);
 
   // Walls, and the openings in them.
   const openings: { o: ElevationOpening; u: number; v: number }[] = [];
@@ -252,31 +308,7 @@ export function elevationOf(spec: ElevationSpec, side: RoofSide): Elevation {
   }
   for (const { o, u, v } of openings) for (const x of openingPieces(o, u, spec.trim, T(o.along).x * o.hinge > 0)) upright(x.role, [x.ring], v, { on: true, ...(x.open ? { open: true } : {}) });
 
-  // Porches: floor, posts at the corners, a beam, and what closes the gable above it.
-  const extras = (roof.extras ?? []).map((x, i) => ({ x, part: parts[parts.length - roof.extras!.length + i] }));
-  for (const { x, part } of extras) {
-    const posts = [{ x: x.minX, y: x.minY }, { x: x.maxX, y: x.minY }, { x: x.maxX, y: x.maxY }, { x: x.minX, y: x.maxY }];
-    const plate = part.height - (part.slope ? roof.heel : roof.fascia);
-    const [us, vs] = [posts.map((c) => T(c).x), posts.map((c) => T(c).y)];
-    const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
-    upright("base", [box(u0, -spec.ground, u1, 0)], v0);
-    const s = Math.min(spec.post, (u1 - u0) / 4, (v1 - v0) / 4);
-    // The side at the house has no posts.
-    const house = ({ bottom: posts.slice(0, 2), right: posts.slice(1, 3), top: posts.slice(2, 4), left: [posts[3], posts[0]] } as Record<RoofSide, Vec2[]>);
-    const joined = (Object.keys(house) as RoofSide[]).filter((k) => part.sides[k] === "joined" || touches(house[k], roof.rings));
-    for (const c of posts) {
-      if (joined.some((k) => house[k].includes(c))) continue;
-      const t = T(c);
-      const [a, front] = [Math.abs(t.x - u0) < 1 ? u0 : u1 - s, Math.abs(t.y - v0) < 1 ? v0 : v1 - s];
-      upright("post", [box(a, 0, a + s, plate - spec.beam)], front);
-    }
-    const front = posts.map(T).filter((c) => Math.abs(c.y - v0) < 1).sort((a, b) => a.x - b.x);
-    if (front.length < 2) continue;
-    const back = (u: number) => posts.find((c) => Math.abs(T(c).x - u) < 1 && Math.abs(T(c).y - v0) < 1)!;
-    const line = profile(back(u0), back(u1), [part], u0, u1);
-    upright("post", [box(u0, plate - spec.beam, u1, plate)], v0);
-    if (line.some((p) => p.y > plate + roof.heel + 5)) upright("wall", [[{ x: u0, y: plate }, { x: u1, y: plate }, ...line.reverse()]], v0);
-  }
+  porches(spec, T, parts, profile, upright);
 
   // Slopes that face the viewer.
   const seen = (f: RoofFace) => ({ g: turnPlane(side, f.plane), rings: f.rings.map((r) => r.map(T)) });
@@ -297,28 +329,14 @@ export function elevationOf(spec: ElevationSpec, side: RoofSide): Elevation {
     }
   }
 
-  // What shows of each.
-  const boxes = all.map((s) => boxOf(s.rings));
-  const pieces: Piece[] = [];
-  all.forEach((s, i) => {
-    const hidden = all.flatMap((o, j) => (j === i || o.on || apart(boxes[i], boxes[j]) ? [] : hides(o, s)));
-    if (s.open) {
-      const pts = s.rings[0];
-      for (let n = 1; n < pts.length; n++) for (const [a, b] of lineOutside(pts[n - 1], pts[n], hidden)) pieces.push({ role: s.role, rings: [[a, b]] });
-      return;
-    }
-    let left = s.show ?? s.rings;
-    for (const h of hidden) if (left.length) left = booleanPolygons(left, h, "subtract");
-    left = left.filter(real);
-    for (const g of groupLoops(left)) pieces.push({ role: s.role, rings: [g.outer, ...g.holes] });
-  });
+  const pieces = visible(all);
   const wallEnds = all.filter((s) => s.role === "wall" || s.role === "base").flatMap((s) => s.rings.flat().map((p) => p.x));
   const everything = all.flatMap((s) => s.rings.flat());
   return { pieces, walls: [Math.min(...wallEnds), Math.max(...wallEnds)], ends: [Math.min(...everything.map((p) => p.x)), Math.max(...everything.map((p) => p.x))], top: Math.max(...everything.map((p) => p.y)), slopes };
 }
 
 /** An outline without the points that lie on a straight wall, which would be drawn as corners. */
-const corners = (ring: Vec2[]): Vec2[] =>
+export const corners = (ring: Vec2[]): Vec2[] =>
   ring.filter((p, i) => {
     const [a, b] = [ring[(i + ring.length - 1) % ring.length], ring[(i + 1) % ring.length]];
     const long = Math.hypot(b.x - a.x, b.y - a.y);

@@ -10,6 +10,7 @@ import { type Vec2, cross, dist, sub } from "../../kernel/vec";
 import { scheduleProblems } from "../../state/openingSchedule";
 import { isViewMark } from "../../kernel/openingTags";
 import { elevationProblems } from "../../state/elevations";
+import { sectionProblems } from "../../state/sections";
 import { roofProblems, roofsOf } from "../../state/roof";
 import { lostMarks } from "../../state/viewMarks";
 import { marksOf } from "../../state/revisionMarks";
@@ -17,7 +18,7 @@ import { register } from "../registry";
 import type { SessionLike } from "../session";
 
 export interface Problem {
-  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away" | "dimension-inside" | "schedule" | "mark" | "roof" | "elevation";
+  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away" | "dimension-inside" | "schedule" | "mark" | "roof" | "elevation" | "section";
   ids: Id[];
   message: string;
 }
@@ -218,6 +219,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   out.push(...spacing(closed));
   out.push(...roofProblems(doc).map((m) => ({ type: "roof" as const, ...m })));
   out.push(...elevationProblems(doc, roofsOf(doc)).map((m) => ({ type: "elevation" as const, ...m })));
+  out.push(...sectionProblems(doc, roofsOf(doc)).map((m) => ({ type: "section" as const, ...m })));
   out.push(...lostMarks(doc).map((m) => ({ type: "mark" as const, ...m })));
 
   // One object far from all the others: usually a slip in a coordinate.
