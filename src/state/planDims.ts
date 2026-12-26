@@ -52,7 +52,7 @@ export const planWalls = (doc: CadDocument): WallEntity[] => {
 const isOurs = (e: Entity): e is DimensionEntity => e.kind === "dimension" && !!e.tags?.includes(PLAN_DIMS);
 
 /** Metric plans show whole millimetres without the unit. A drawing with dimensions, or with settings of its own, keeps how it writes them. */
-function planNumbers(doc: CadDocument): Op | null {
+export function planNumbers(doc: CadDocument): Op | null {
   if (doc.units !== "mm" || doc.dimStyle?.decimals !== undefined || doc.dimStyle?.unitLabel !== undefined || doc.entities.some((e) => e.kind === "dimension")) return null;
   return dimStyleOp(doc, { decimals: 0, unitLabel: false });
 }

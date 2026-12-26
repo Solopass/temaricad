@@ -417,7 +417,7 @@ function tagShapes(kind: OpeningKind, mark: string, at: Vec2, look: { newId(): I
   return [outline, { ...base(), kind: "text", position: { x: at.x, y: at.y - 0.36 * LETTERS * look.k }, text: mark, height: LETTERS, rotation: 0, align: "center" }];
 }
 
-interface Segment {
+export interface Segment {
   a: Vec2;
   b: Vec2;
   box: BBox;
@@ -433,8 +433,8 @@ function away(p: Vec2, s: Segment): number {
 const side = (a: Vec2, b: Vec2, p: Vec2) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 const cuts = (p: Vec2, q: Vec2, s: Segment) => side(p, q, s.a) * side(p, q, s.b) < 0 && side(s.a, s.b, p) * side(s.a, s.b, q) < 0;
 
-/** Lines and words that a number has to stay clear of. */
-function linesOf(doc: CadDocument, ctx: PrimContext | undefined, without: Set<Id>): Segment[] {
+/** Lines and words that a number has to stay clear of. `wall`: a face of a wall, not its doors and windows. */
+export function linesOf(doc: CadDocument, ctx: PrimContext | undefined, without: Set<Id>): Segment[] {
   const layers = new Map(doc.layers.map((l) => [l.id, l]));
   return doc.entities.flatMap((e): Segment[] => {
     const layer = layers.get(e.layerId);

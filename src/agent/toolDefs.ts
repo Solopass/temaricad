@@ -829,8 +829,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "dimension_plan",
     description:
       "Dimension the outside of a whole floor plan in one call, the way architects do: strings on every side to the doors and windows, to the inner walls and corners, and the whole length and width. Use this for floor plans instead of add_dimensions; it finds the walls and does all placing itself, so {} is enough. " +
-      `Call it after all walls, doors and windows are in, and again after a change: it replaces its earlier dimensions, which are named "plan dimensions". ids: walls of one building, only when the drawing has several. openings: center (default in feet and inches) or edges (default in metric) of doors and windows. Returns the bbox it takes, so put titles and notes outside that.`,
-    inputSchema: obj({ ids, openings: { type: "string", enum: ["center", "edges"] } }, []),
+      `Call it after all walls, doors and windows are in, and again after a change: it replaces its earlier dimensions, which are named "plan dimensions" and "room dimensions". ids: walls of one building, only when the drawing has several. openings: center (default in feet and inches) or edges (default in metric) of doors and windows. inside: true also gives every room its width and length between its walls, on lines clear of names, doors and furniture; for when the task asks for room sizes or dimensions inside. Returns the bbox it takes, so put titles and notes outside that.`,
+    inputSchema: obj({ ids, openings: { type: "string", enum: ["center", "edges"] }, inside: { type: "boolean" } }, []),
   },
   {
     name: "schedule_openings",
