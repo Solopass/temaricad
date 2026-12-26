@@ -25,6 +25,7 @@ export const WRITING_RULES = [
   "- add_dimensions: horizontal, vertical or aligned with p1, p2 and offset; radius or diameter of a circle or arc.",
   "- dimension_plan, for floor plans in place of add_dimensions: one step without any numbers, after all walls, doors and windows. It places every outside dimension itself.",
   "- schedule_openings, when the task asks for door and window numbers or a schedule: one step after all doors and windows, with doorHeight, windowHeight and windowSill, and set for types and remarks. The program numbers them, finds widths and rooms and draws the tables.",
+  "- schedule_rooms, when the task asks for a room schedule or a finish schedule: one step after the rooms have names, with what the task says of floors, walls and ceilings in set, and usual for the rest. The program lists the rooms and draws the table.",
   "- draw_roof, when the task asks for a roof or a roof plan of a building: one step after all walls, with form (gable, hip or flat), rise (in 12) or degrees, eave and rake, and extras for porches (from, to, form). The program works out ridges, hips and valleys and places it beside the floor plan.",
   "- draw_elevations, when the task asks for elevations or outside views of a building: one step after draw_roof, with siding and roofing if the task names them. The program draws all four sides with doors, windows, roof, heights and titles.",
   "- draw_section, when the task asks for a section through a house or building: one step after draw_roof. The program cuts it, draws rooms, roof and foundation, and puts the title and the section mark. Not for the wall of a panel layout.",
@@ -67,7 +68,7 @@ function alsoNeeds(task: string) {
   const text = task.toLowerCase();
   return {
     // The wall of a panel task is what the panels go on, drawn by draw_panels itself.
-    building: (!taskDomains(task).wantPanels && /\bwalls?\b/.test(text)) || /\b(doors|windows|kitchens|bedrooms|bathrooms|halls|houses?|homes?|apartments?|offices?|garages?|closets?|hallways?|corridors?|toilets?|(roof|floor)\s+plans?|(hip|gable|flat|shed)\s+roofs?|outside\s+views?|(building|house|cross|longitudinal)[\s-]+sections?|(footings?|foundations?|eaves?|slab\s+edges?|roof\s+framing|truss(es)?|rafters?)|(north|south|east|west|front|rear|exterior)\s+elevations?|porch(es)?)\b/.test(text),
+    building: (!taskDomains(task).wantPanels && /\bwalls?\b/.test(text)) || /\b(doors|windows|kitchens|bedrooms|bathrooms|halls|houses?|homes?|apartments?|offices?|garages?|closets?|hallways?|corridors?|toilets?|(roof|floor)\s+plans?|(hip|gable|flat|shed)\s+roofs?|outside\s+views?|(building|house|cross|longitudinal)[\s-]+sections?|(footings?|foundations?|eaves?|slab\s+edges?|roof\s+framing|(room|finish(es)?)\s+schedules?|truss(es)?|rafters?)|(north|south|east|west|front|rear|exterior)\s+elevations?|porch(es)?)\b/.test(text),
     panels: /\b(claddings|soffits|gables|fascias|joints|flat\s+patterns|composites|phenolics|facades?|façades?|rainscreens?|cutting\s+files?|fastening|fasteners|rivets?|wall\s+sections?)\b/.test(text),
     solids: /\b(shelves|bookshel(f|ves)|boxes|cylinders|cutaways|studs|girts|chairs|tables|desks|cabinets|brackets|beds?|sofas?|couch(es)?|benches|bench|stools?|3-d)\b/.test(text),
     part: /\b(offset|fillet\w*|chamfer\w*|bevel\w*|round(ed)?|trim\w*|extend\w*|split\w*|merge\w*|union|subtract\w*|intersect\w*|cut|cuts|cutting|holes?|notch\w*|cnc|router|laser|plasma|water\s*jet|machin\w*|engrav\w*|dxf)\b/.test(text),
@@ -87,7 +88,7 @@ export function writingRulesFor(task: string, _drawing = ""): string {
   const also = alsoNeeds(task);
   return WRITING_RULES.split("\n")
     .filter((line) => {
-      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms") || line.startsWith("- dimension_plan") || line.startsWith("- schedule_openings") || line.startsWith("- draw_roof") || line.startsWith("- draw_elevations") || line.startsWith("- draw_section") || line.startsWith("- draw_wall_section") || line.startsWith("- draw_foundation") || line.startsWith("- draw_framing")) return wantBuilding || also.building;
+      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms") || line.startsWith("- dimension_plan") || line.startsWith("- schedule_openings") || line.startsWith("- schedule_rooms") || line.startsWith("- draw_roof") || line.startsWith("- draw_elevations") || line.startsWith("- draw_section") || line.startsWith("- draw_wall_section") || line.startsWith("- draw_foundation") || line.startsWith("- draw_framing")) return wantBuilding || also.building;
       if (line.startsWith("- draw_panels") || line.startsWith("- copy_holes") || line.startsWith("- dimension_holes") || line.startsWith("- read_panels")) return wantPanels || also.panels;
       if (line.startsWith("- draw_solids") || line.startsWith("- draw_wall_view")) return wantSolids || also.solids;
       if (line.startsWith("- set_sheet") || line.startsWith("- mark_views")) return wantSheet || also.sheet || also.files;

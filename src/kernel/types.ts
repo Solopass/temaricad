@@ -405,6 +405,19 @@ export interface RoomTag {
   showArea?: boolean;
   /** Last computed net area in mm². Absent when the point is not enclosed. */
   area?: number;
+  /** Room number, shown under the name. */
+  number?: string;
+  /** What the room finish schedule says of it. */
+  finish?: RoomFinish;
+}
+export interface RoomFinish {
+  floor?: string;
+  base?: string;
+  walls?: string;
+  ceiling?: string;
+  /** Of the ceiling above the floor, mm. */
+  height?: number;
+  remarks?: string;
 }
 
 /** A line of text. `height` is the em size in paper mm (× layer scale in the model). */
@@ -449,6 +462,8 @@ export interface TableSpec {
   sheets?: true;
   /** This is a schedule: its rows are the doors or windows of the drawing. "door-types": one row for each kind of door. */
   openings?: "door" | "door-types" | "window";
+  /** This is a room finish schedule: its rows are the rooms of the drawing. */
+  rooms?: true;
 }
 
 /**

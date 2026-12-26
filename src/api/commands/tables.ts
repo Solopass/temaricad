@@ -108,6 +108,7 @@ register({
     if (!lists && !Object.keys(rest).length) throw new CommandError("bad_args", "Give set, add, remove, rows or a setting to change.");
     if (lists && rest.rows !== undefined) throw new CommandError("bad_args", '"rows" replaces all rows: don\'t give set, add or remove with it.', { argument: "rows" });
     if (t.spec.openings && (lists || rest.rows !== undefined)) throw new CommandError("bad_args", "The rows of a door or window schedule come from the plan, and would be written over. Change them with draw.schedule, which takes heights, types, remarks and numbers in set.", { id: a.id });
+    if (t.spec.rooms && (lists || rest.rows !== undefined)) throw new CommandError("bad_args", "The rows of a room finish schedule come from the rooms, and would be written over. Change them with draw.roomSchedule, which takes finishes, ceiling heights and remarks in set.", { id: a.id });
     editableEntities(s, t.members.map((e) => e.id));
     const old = t.spec.rows;
     const row = (n: unknown, arg: string) => (typeof n === "number" && Number.isInteger(n) && old[n] ? n : (() => { throw new CommandError("not_found", `${arg}: no row ${String(n)}. It has rows 0 to ${old.length - 1}.`, { argument: arg }); })());

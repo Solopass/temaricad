@@ -9,6 +9,7 @@ import { detailDefaults, readDetails } from "../kernel/panelDetails";
 import { readView } from "../kernel/panelView";
 import { readPanels } from "../kernel/panels";
 import { readRoof } from "../kernel/roof";
+import { readFinish } from "../kernel/roomFinish";
 import { readElevation } from "../state/elevations";
 import { readWallCut } from "../state/framedWalls";
 import { readFoundation } from "../state/foundations";
@@ -351,6 +352,10 @@ export function entityOk(e: Entity, inSymbol = false): boolean {
         else {
           if (typeof r.showArea !== "boolean") delete r.showArea;
           if (typeof r.area !== "number" || !Number.isFinite(r.area)) delete r.area;
+          if (typeof r.number !== "string" || !r.number) delete r.number;
+          const finish = readFinish(r.finish);
+          if (finish) r.finish = finish;
+          else delete r.finish;
         }
       }
       if (any.table !== undefined) {

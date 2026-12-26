@@ -332,12 +332,37 @@ function rowsOf(list: ScheduledOpening[], now: Marks): ScheduleRow[] {
 /** Feet and inches, or whole millimetres, whatever smaller unit the drawing counts in. */
 export const openingSize = (mm: number | undefined, units: CadDocument["units"]) => (mm === undefined ? "" : isImperial(units) ? formatLength(mm, "architectural") : String(Math.round(mm)));
 
+export interface ScheduleColumn<R> {
+  head: string;
+  cell(r: R): string;
+  align: "left" | "center" | "right";
+  /** Also when there is nothing in it. */
+  always?: boolean;
+  /** Longest line, in thirds of a mm of letters 3 mm high; longer words wrap. */
+  width?: number;
+}
+/** A schedule from its columns, in the look of the one that is there. */
+export function columnTable<R>(rows: R[], columns: ScheduleColumn<R>[], made: Pick<TableSpec, "title" | "openings" | "rooms">, look?: TableSpec): TableSpec {
+  const used = columns.filter((c) => c.always || rows.some((r) => c.cell(r)));
+  const table = [used.map((c) => c.head), ...rows.map((r) => used.map((c) => c.cell(r)))];
+  const height = look?.height ?? 3;
+  // Long words wrap instead of making the table as wide as they are.
+  const widths = used.map((c, i) => (c.width && Math.max(...table.map((r) => textWidth(r[i], height))) > (c.width * height) / 3 - 1.2 * height ? (c.width * height) / 3 : 0));
+  const auto = { align: used.map((c) => c.align), ...(widths.some((w) => w) ? { widths } : {}) };
+  if (!look) return { rows: table, height, lines: "grid", header: true, ...made, ...auto };
+  // A look given by hand stays as long as the columns are the same ones.
+  const { widths: _w, align: _a, ...rest } = look;
+  const { title: _title, ...kind } = made;
+  const fits = look.rows[0].join() === table[0].join();
+  return { ...rest, rows: table, ...kind, ...(fits ? { ...(look.widths ? { widths: look.widths } : {}), ...(look.align ? { align: look.align } : {}) } : auto) };
+}
+
 /** The table: heights always have a column, to be filled in, the others only when there is something to say. */
 export function scheduleTable(rows: ScheduleRow[], kind: NonNullable<TableSpec["openings"]>, units: CadDocument["units"], look?: TableSpec): TableSpec {
   const unit = isImperial(units) ? "" : " (MM)";
   const size = (v: number | undefined) => openingSize(v, units);
   const each = kind === "door";
-  const columns: { head: string; cell(r: ScheduleRow): string; align: "left" | "center" | "right"; always?: boolean; width?: number }[] = [
+  const columns: ScheduleColumn<ScheduleRow>[] = [
     { head: "MARK", cell: (r) => r.mark, align: "center", always: true },
     ...(each ? [{ head: "LOCATION", cell: (r: ScheduleRow) => r.location, align: "left" as const, width: 55 }] : [{ head: "QTY", cell: (r: ScheduleRow) => String(r.count), align: "center" as const, always: true }]),
     { head: `WIDTH${unit}`, cell: (r) => size(r.width), align: "right", always: true },
@@ -346,17 +371,7 @@ export function scheduleTable(rows: ScheduleRow[], kind: NonNullable<TableSpec["
     { head: "TYPE", cell: (r) => r.type, align: "left", width: 40 },
     { head: "REMARKS", cell: (r) => r.remarks, align: "left", width: 60 },
   ];
-  const used = columns.filter((c) => c.always || rows.some((r) => c.cell(r)));
-  const table = [used.map((c) => c.head), ...rows.map((r) => used.map((c) => c.cell(r)))];
-  const height = look?.height ?? 3;
-  // Long words wrap instead of making the table as wide as they are.
-  const widths = used.map((c, i) => (c.width && Math.max(...table.map((r) => textWidth(r[i], height))) > (c.width * height) / 3 - 1.2 * height ? (c.width * height) / 3 : 0));
-  const auto = { align: used.map((c) => c.align), ...(widths.some((w) => w) ? { widths } : {}) };
-  if (!look) return { rows: table, height, lines: "grid", title: kind === "window" ? "WINDOW SCHEDULE" : "DOOR SCHEDULE", header: true, openings: kind, ...auto };
-  // A look given by hand stays as long as the columns are the same ones.
-  const { widths: _w, align: _a, ...rest } = look;
-  const fits = look.rows[0].join() === table[0].join();
-  return { ...rest, rows: table, openings: kind, ...(fits ? { ...(look.widths ? { widths: look.widths } : {}), ...(look.align ? { align: look.align } : {}) } : auto) };
+  return columnTable(rows, columns, { title: kind === "window" ? "WINDOW SCHEDULE" : "DOOR SCHEDULE", openings: kind }, look);
 }
 
 /** The schedules in the drawing. Ones changed by hand are left out. */
@@ -557,7 +572,6 @@ export function drawSchedule(doc: CadDocument, ctx: PrimContext | undefined, opt
   const there = schedulesOf(doc);
   const byHand = doc.entities.filter((e) => e.kind === "text" && !!e.table?.openings && !e.bufferOf && tableOf(doc, e) === "changed").length;
   const tables: SchedulePatch["tables"] = [];
-  const boxAt = (spec: TableSpec, at: Vec2, k: number): BBox => { const p = layoutTable(spec); return { minX: at.x, maxX: at.x + p.width * k, maxY: at.y, minY: at.y - p.height * k }; };
   const free = (t: FoundTable) => t.members.every((e) => !e.locked && !layerOf(e.layerId).locked && !layerOf(e.layerId).frozen);
   let locked = 0;
   for (const t of there) {
@@ -587,24 +601,8 @@ export function drawSchedule(doc: CadDocument, ctx: PrimContext | undefined, opt
   let offSheet = false;
   if (missing.length) {
     const k = look.layer.scale || 1;
-    const made = missing.map((w) => ({ ...w, spec: scheduleTable(w.rows, w.as, doc.units) }));
-    const stack = (from: Vec2) => { let y = from.y; return made.map((m) => { const at = { x: from.x, y }; const box = boxAt(m.spec, at, k); y = box.minY - APART * k; return { ...m, at, box }; }); };
-    const row = (from: Vec2) => { let x = from.x; return made.map((m) => { const at = { x, y: from.y }; const box = boxAt(m.spec, at, k); x = box.maxX + APART * k; return { ...m, at, box }; }); };
-    const shown = new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id));
-    const taken = takenBy(now.entities.filter((e) => !e.bufferOf && shown.has(e.layerId)), ctx);
-    let placed = stack(look.at ?? { x: 0, y: 0 });
-    if (!look.at) {
-      // The dimensions may still have to come: they go around the building.
-      const wait = (now.entities.some((e) => e.kind === "dimension") ? 0 : DIMS) * k;
-      // The inside of the building is no room for a table.
-      const inner = around(planWalls(doc).flatMap((w) => entityBBox(w, ctx) ?? []));
-      const walls = { minX: inner.minX - wait, minY: inner.minY - wait, maxX: inner.maxX + wait, maxY: inner.maxY + wait };
-      const all = around([...taken, walls]);
-      const sheet = normalizeSheet(doc.sheet);
-      const fit = onSheet(doc, [inner], k, sheet) ? [stack, row].flatMap((way) => { const zero = way({ x: 0, y: 0 }); const at = seat(doc, sheet, k, [around(zero.map((z) => z.box))], [...taken, walls]); return at ? [way(at)] : []; })[0] : undefined;
-      placed = fit ?? stack({ x: all.maxX + APART * k, y: all.maxY });
-      offSheet = !fit;
-    }
+    const { placed, offSheet: off } = placeSchedules(now, ctx, missing.map((w) => ({ ...w, spec: scheduleTable(w.rows, w.as, doc.units) })), k, look.at);
+    offSheet = off;
     for (const m of placed) {
       const group = look.newId();
       const shapes = tableShapes(m.spec, m.at, { newId: look.newId, layerId: look.layer.id, k, groups: [group], tags: [m.kind === "door" ? "door schedule" : "window schedule"] });
@@ -614,6 +612,28 @@ export function drawSchedule(doc: CadDocument, ctx: PrimContext | undefined, opt
     }
   }
   return { ops, plan, tables, numbers: places.size + kept.size, crowded, offSheet, byHand };
+}
+
+/** What a table takes with its top left corner there. */
+export const boxAt = (spec: TableSpec, at: Vec2, k: number): BBox => { const p = layoutTable(spec); return { minX: at.x, maxX: at.x + p.width * k, maxY: at.y, minY: at.y - p.height * k }; };
+
+/** Places for new schedules: at the point given, on the sheet where there is room, or at the right of the drawing. */
+export function placeSchedules<T extends { spec: TableSpec }>(doc: CadDocument, ctx: PrimContext | undefined, made: T[], k: number, at?: Vec2): { placed: (T & { at: Vec2; box: BBox })[]; offSheet: boolean } {
+  const stack = (from: Vec2) => { let y = from.y; return made.map((m) => { const p = { x: from.x, y }; const box = boxAt(m.spec, p, k); y = box.minY - APART * k; return { ...m, at: p, box }; }); };
+  const row = (from: Vec2) => { let x = from.x; return made.map((m) => { const p = { x, y: from.y }; const box = boxAt(m.spec, p, k); x = box.maxX + APART * k; return { ...m, at: p, box }; }); };
+  if (at) return { placed: stack(at), offSheet: false };
+  const shown = new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id));
+  const taken = takenBy(doc.entities.filter((e) => !e.bufferOf && shown.has(e.layerId)), ctx);
+  // The dimensions may still have to come: they go around the building.
+  const wait = (doc.entities.some((e) => e.kind === "dimension") ? 0 : DIMS) * k;
+  // The inside of the building is no room for a table.
+  const boxes = planWalls(doc).flatMap((w) => entityBBox(w, ctx) ?? []);
+  const inner = around(boxes.length ? boxes : taken);
+  const walls = { minX: inner.minX - wait, minY: inner.minY - wait, maxX: inner.maxX + wait, maxY: inner.maxY + wait };
+  const all = around([...taken, walls]);
+  const sheet = normalizeSheet(doc.sheet);
+  const fit = onSheet(doc, [inner], k, sheet) ? [stack, row].flatMap((way) => { const zero = way({ x: 0, y: 0 }); const p = seat(doc, sheet, k, [around(zero.map((z) => z.box))], [...taken, walls]); return p ? [way(p)] : []; })[0] : undefined;
+  return { placed: fit ?? stack({ x: all.maxX + APART * k, y: all.maxY }), offSheet: !fit };
 }
 
 /** Does this number stand at this opening? */

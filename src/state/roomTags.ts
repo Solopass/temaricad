@@ -78,7 +78,7 @@ export function roomSize(seed: Vec2, doc: Drawing, ctx?: PrimContext): { width: 
 
 /** The label a tag shows for a computed area. */
 export function roomLabel(room: RoomTag, area: number | undefined, units: CadDocument["units"]): string {
-  return room.showArea === false || area === undefined ? room.name : `${room.name}\n${formatRoomArea(area, units)}`;
+  return [room.name, ...(room.number ? [room.number] : []), ...(room.showArea === false || area === undefined ? [] : [formatRoomArea(area, units)])].join("\n");
 }
 
 /** Recompute one tag; returns the same entity when nothing changed. */

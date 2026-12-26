@@ -67,6 +67,7 @@ const PHRASES: Record<string, (a: A) => string> = {
   add_dimensions: (a) => `adding ${many(a.dimensions, "dimension")}`,
   dimension_plan: () => "dimensioning the floor plan",
   schedule_openings: () => "listing the doors and windows",
+  schedule_rooms: () => "listing the rooms and their finishes",
   draw_roof: () => "drawing the roof plan",
   draw_elevations: () => "drawing the outside views",
   draw_wall_section: () => "drawing the wall section",

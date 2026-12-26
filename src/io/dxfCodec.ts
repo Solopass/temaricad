@@ -27,6 +27,7 @@ import { FADE, FILL_FIELDS, cleanFill } from "../kernel/materials";
 import { wallLayerFills } from "../kernel/wallSolver";
 import { toPath } from "../kernel/path";
 import { interiorPoint, pointInRing, ringArea } from "../kernel/regionOps";
+import { readFinish } from "../kernel/roomFinish";
 import { circleOf, circleRing } from "../kernel/roundBack";
 import type { DimLook, DimNumber, DimensionEntity, LineEnding, PaperViewport, TextEntity, WallEntity } from "../kernel/types";
 import { LINE_HEIGHT, NOTE_NUMBER, shownText, textLines, textWidth } from "../kernel/textMetrics";
@@ -662,7 +663,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
       }
       // A room tag is several TEXT lines: the first carries the tag (and the full label), the rest are skipped on import.
       if (i === 0 && e.kind === "text" && e.room) {
-        const payload = JSON.stringify({ n: String(lines.length), nm: e.room.name, sd: [X(e.room.seed.x), X(e.room.seed.y)], sa: e.room.showArea === false ? 0 : 1, ar: e.room.area, tx: str });
+        const payload = JSON.stringify({ n: String(lines.length), nm: e.room.name, sd: [X(e.room.seed.x), X(e.room.seed.y)], sa: e.room.showArea === false ? 0 : 1, ar: e.room.area, nu: e.room.number, fi: e.room.finish, tx: str });
         g(1001, "TEMARICAD");
         g(1000, "role=room");
         g(1000, `n=${lines.length}`);
@@ -2092,7 +2093,8 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
     if (rec.type === "TEXT" && rec.temari().includes("role=room")) {
       const tags = rec.temari();
       try {
-        const r = JSON.parse(tags.filter((t) => t.startsWith("room=")).map((t) => t.slice(5)).join("")) as { nm: string; sd: number[]; sa: number; ar?: number; tx: string };
+        const r = JSON.parse(tags.filter((t) => t.startsWith("room=")).map((t) => t.slice(5)).join("")) as { nm: string; sd: number[]; sa: number; ar?: number; nu?: unknown; fi?: unknown; tx: string };
+        const finish = readFinish(r.fi);
         const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
         if (typeof r.nm === "string" && Array.isArray(r.sd) && r.sd.length === 2 && r.sd.every((x) => typeof x === "number" && Number.isFinite(x)) && (r.ar === undefined || (typeof r.ar === "number" && Number.isFinite(r.ar))) && typeof r.tx === "string" && Number.isInteger(n) && n >= 1) {
           const h72 = rec.num(72);
@@ -2110,7 +2112,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             height: (textHeight(rec) * k) / 0.72 / textScale(layerId),
             rotation: f ? normAngle(Math.PI - (rec.num(50) * Math.PI) / 180) : (rec.num(50) * Math.PI) / 180,
             align: h72 === 1 || h72 === 4 ? "center" : h72 === 2 ? "right" : "left",
-            room: { name: r.nm, seed: P(r.sd[0], r.sd[1], f), ...(r.sa ? {} : { showArea: false }), ...(typeof r.ar === "number" ? { area: r.ar } : {}) },
+            room: { name: r.nm, seed: P(r.sd[0], r.sd[1], f), ...(r.sa ? {} : { showArea: false }), ...(typeof r.ar === "number" ? { area: r.ar } : {}), ...(typeof r.nu === "string" && r.nu ? { number: r.nu } : {}), ...(finish ? { finish } : {}) },
           });
           return;
         }

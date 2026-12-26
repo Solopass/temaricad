@@ -8,6 +8,7 @@ import { entityToRings, pointInRings, ringArea } from "../../kernel/regionOps";
 import type { BBox, Entity, Id } from "../../kernel/types";
 import { type Vec2, cross, dist, sub } from "../../kernel/vec";
 import { scheduleProblems } from "../../state/openingSchedule";
+import { roomScheduleProblems } from "../../state/roomSchedule";
 import { isViewMark } from "../../kernel/openingTags";
 import { elevationProblems } from "../../state/elevations";
 import { foundationProblems } from "../../state/foundations";
@@ -245,7 +246,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   const listed = new Set(doc.titleBlock?.revisions?.map((r) => r.no));
   for (const no of new Set(marksOf(doc).map((m) => m.no)))
     if (!listed.has(no)) out.push({ type: "revision", ids: marksOf(doc).filter((m) => m.no === no).flatMap((m) => m.members.map((e) => e.id)), message: `The marks of revision ${no} have no line in the title block's list. Add it with revisions.add, or give them another number with revisions.edit.` });
-  for (const p of scheduleProblems(doc, ctx)) out.push({ type: "schedule", ...p });
+  for (const p of [...scheduleProblems(doc, ctx), ...roomScheduleProblems(doc, ctx)]) out.push({ type: "schedule", ...p });
   return { problems: out };
 }
 

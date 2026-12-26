@@ -98,7 +98,7 @@ export function placesOf(doc: CadDocument): Place[] {
       if (tables.has(table.carrier.id)) continue;
       tables.add(table.carrier.id);
       const { carrier, members, spec } = table;
-      const why = spec.panels || spec.sheets || spec.openings ? DRAWN : members.every((m) => canSelect(doc, m)) ? undefined : HIDDEN;
+      const why = spec.panels || spec.sheets || spec.openings || spec.rooms ? DRAWN : members.every((m) => canSelect(doc, m)) ? undefined : HIDDEN;
       const edit = (f: (t: { rows: string[][]; title?: string }) => void) => (d: Draft) => {
         const t = d.tables.get(carrier.id) ?? { rows: spec.rows.map((r) => [...r]), title: spec.title };
         f(t);
