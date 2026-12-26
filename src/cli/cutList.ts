@@ -7,19 +7,19 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type CutFixes, fixesOf } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, fixesOf } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import { parseDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
-import { type CutPage, colorNamed, hexOf, inArea, makeCutList, readCutPage, sheetColors } from "../state/cutList";
-import { CUT_WARNING, cutMarkedPdf, cutWorkbook } from "../state/cutListFiles";
+import { type CutPage, NO_KEY, colorNamed, foldText, hexOf, inArea, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists } from "../state/cutList";
+import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from "../state/cutListFiles";
 import { openHere } from "./openPdf";
 
 export interface CutAsk {
   pdf: string;
   /** From 1. Default: all. */
   pages?: number[];
-  /** Words of its name in the color key, or #rrggbb. */
+  /** Words of its name in the color key, or #rrggbb, or "all" for every one of the color key. */
   color?: string;
   /** What the list calls it. Default: its name in the color key. */
   name?: string;
@@ -27,11 +27,14 @@ export interface CutAsk {
   skip?: string[];
   keep?: string[];
   prefix?: string;
+  /** Folded edges, mm, and waste in percent. */
+  fold?: CutFold;
+  waste?: number;
   /** A drawing whose corrections count. */
   drawing?: string;
   /** Also tell every panel with its place, or only those that are not certain. */
   pieces?: true | "unsure";
-  /** The spreadsheet, and the marked PDF. */
+  /** The spreadsheet, and the marked PDF. For every color, `marked` is what the names of the PDFs begin with. */
   out?: string;
   marked?: string;
 }
@@ -68,6 +71,7 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
   const colors = sheetColors(pages);
   const shown = colors.map((c) => ({ ...(c.name ? { name: c.name } : {}), color: hexOf(c.rgb) }));
   if (ask.color === undefined) return { pages: pdf.pages, colors: shown, next: colors.length ? "Give one of them with --color." : "No colored panels were found. Give a color as --color #rrggbb." };
+  if (ask.color.trim().toLowerCase() === "all") return every(ask, pages);
   const fit = colorNamed(colors, ask.color);
   if (fit.length !== 1) throw new Error(`${fit.length ? `"${ask.color}" fits ${fit.length} colors` : `No color is called "${ask.color}"`}. There ${shown.length === 1 ? "is" : "are"}: ${shown.map((c) => c.name ?? c.color).join("; ") || "none"}.`);
   const notes: string[] = [];
@@ -88,9 +92,13 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
     panels: list.count,
     [unit]: area(list.face),
     [`${unit}Wall`]: area(list.cover),
+    folds: list.fold ? foldText(list.fold, list.units) : "not given",
+    waste: list.waste ?? "not given",
+    [`${unit}Material`]: area(list.sheet),
+    ...(list.waste === null ? {} : { [`${unit}MaterialWithWaste`]: area(list.order) }),
     joint: list.joint ? say(list.joint) : null,
     scales: list.scales.map((s) => ({ page: s.page, scale: +s.scale.toFixed(2) })),
-    sizes: list.sizes.map((s) => ({ panel: s.id, width: say(s.width), height: say(s.height), count: s.count, [unit]: area(s.face * s.count), ...(s.words ? { shape: s.words } : {}), from: s.written, ...(s.unsure ? { unsure: s.unsure } : {}) })),
+    sizes: list.sizes.map((s) => ({ panel: s.id, width: say(s.width), height: say(s.height), cutWidth: say(s.cutWidth), cutHeight: say(s.cutHeight), count: s.count, [unit]: area(s.face * s.count), ...(s.words ? { shape: s.words } : {}), from: s.written, ...(s.unsure ? { unsure: s.unsure } : {}) })),
     areas: list.areas.filter((a) => a.pieces).map((a) => ({ area: a.letter, page: a.page, panels: a.pieces, [unit]: area(a.face), ...(a.out ? { counted: false } : {}), ...(a.why ? { why: a.why } : {}) })),
     ...(list.pieces.some((p) => p.hand) ? { byHand: Object.fromEntries((["size", "added", "right", "out"] as const).map((h) => [h, list.pieces.filter((p) => p.hand === h).length] as const).filter(([, k]) => k)) } : {}),
     ...(list.unused.length ? { unusedCorrections: list.unused } : {}),
@@ -105,6 +113,42 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
     ...(notes.length ? { notes } : {}),
     ...(ask.out ? { file: ask.out } : {}),
     ...(ask.marked ? { marked: ask.marked } : {}),
+  };
+}
+
+/** Every color of the color key: a line for each, one spreadsheet, and a marked PDF for each. */
+function every(ask: CutAsk, pages: CutPage[]): Record<string, unknown> {
+  const colors = namedColors(pages);
+  if (!colors.length) throw new Error(NO_KEY);
+  const notes: string[] = [];
+  const fixes = ask.drawing === undefined ? undefined : fixesIn(ask.drawing, ask.pdf, notes);
+  const all = togetherLists(pages, colors.map((c) => oneOfAll(pages, c, { ...ask, ...(fixes ? { fixes } : {}) })), fixes);
+  const lists = all.colors.flatMap((c) => (c.list?.count ? [{ name: c.name, list: c.list }] : []));
+  if (!lists.length) throw new Error(`No panels were found in any color of the color key. ${all.colors.find((c) => c.problem)?.problem ?? ""}`.trim());
+  if (ask.out) writeFileSync(ask.out, allWorkbook(all));
+  const marked: string[] = [];
+  if (ask.marked) {
+    const bytes = new Uint8Array(readFileSync(ask.pdf));
+    for (const { name, list } of lists) {
+      const made = cutMarkedPdf(bytes, list, name);
+      let to = `${ask.marked} ${fileStem(name)} marked up.pdf`;
+      for (let k = 2; marked.includes(to); k++) to = `${ask.marked} ${fileStem(name)} ${k} marked up.pdf`;
+      writeFileSync(to, made.pdf);
+      marked.push(to);
+      notes.push(...made.notes.filter((s) => !notes.includes(s)));
+    }
+  }
+  const unit = all.units === "in" ? "sqFt" : "m2";
+  const area = (mm2: number) => +inArea(mm2, all.units).toFixed(2);
+  return {
+    color: "all",
+    panels: lists.reduce((s, c) => s + c.list.count, 0),
+    colors: lists.map(({ name, list }, i) => ({ color: name, panels: list.count, sizes: list.sizes.length, [unit]: area(list.face), [`${unit}Wall`]: area(list.cover), folds: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste ?? "not given", [`${unit}Material`]: area(list.sheet), ...(list.waste === null ? {} : { [`${unit}MaterialWithWaste`]: area(list.order) }), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), check: list.checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), ...(marked[i] ? { marked: marked[i] } : {}) })),
+    none: all.colors.filter((c) => !c.list?.count).map((c) => c.name),
+    check: [...all.checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), CUT_WARNING],
+    ...(notes.length ? { notes } : {}),
+    ...(ask.out ? { file: ask.out } : {}),
+    next: "Count one color with --color for its sizes and pieces.",
   };
 }
 

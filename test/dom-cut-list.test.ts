@@ -38,7 +38,7 @@ test("a color is chosen, counted, and corrected by clicking, and the drawing kee
   await give(pdfOf(cutSheet().board(600, 0, 48, 24, OAK).board(600, 24.5, 48, 24, OAK)), "wall.pdf");
   await until(() => el.textContent!.includes("SLATE GRAY"));
   expect(button("Save Spreadsheet").disabled).toBe(true);
-  await act(async () => el.querySelector<HTMLInputElement>('input[name="cut-color"]')!.click());
+  await act(async () => el.querySelector<HTMLInputElement>('input[name="cut-color"]:not([aria-label])')!.click());
   await until(() => status().includes("panels"));
   expect(status()).toStartWith("17 panels, 3 sizes");
   expect(el.querySelector<HTMLInputElement>('input[aria-label="Name"]')!.value).toBe("PANEL COLOR A: OAK");
@@ -102,10 +102,37 @@ test("a color is chosen, counted, and corrected by clicking, and the drawing kee
   await give(pdfOf(cutSheet().board(600, 0, 48, 24, OAK).board(600, 24.5, 48, 24, OAK)), "wall.pdf");
   await until(() => el.querySelector('input[name="cut-color"]') && !el.querySelector("tbody"));
   await until(() => !el.querySelector<HTMLInputElement>('input[name="cut-color"]')!.disabled);
-  await act(async () => el.querySelector<HTMLInputElement>('input[name="cut-color"]')!.click());
+  await act(async () => el.querySelector<HTMLInputElement>('input[name="cut-color"]:not([aria-label])')!.click());
   await until(() => status().includes("panels"));
   expect(status()).toStartWith("17 panels");
   expect(el.querySelector("tbody")!.textContent).toBe(before);
+
+  // Folded edges and waste for this color, then every color at once.
+  expect(el.textContent).toContain("Folded edges are not given");
+  const set = () => click(el.querySelector('form[aria-label="Folded edges and waste"] button')!);
+  await set();
+  expect(el.querySelector('[role="alert"]')!.textContent).toContain("Only whoever gave the job knows them");
+  for (const k of ["left", "right"]) await type(`Folded edge ${k}`, "1");
+  await type("Waste", "10");
+  await set();
+  await until(() => el.querySelector("thead")!.textContent!.includes("Cut width"));
+  expect(fixes()!.extras).toMatchObject([{ color: "PANEL COLOR A: OAK", waste: 10, fold: { top: 0, bottom: 0 } }]);
+  expect(fixes()!.extras![0].fold!.left).toBeCloseTo(25.4, 3);
+  expect(el.querySelector("tbody tr")!.textContent).toContain('47 1/4"24"49 1/4"24"');
+  await until(() => !el.querySelector<HTMLInputElement>('input[aria-label="All colors"]')!.disabled);
+  await act(async () => el.querySelector<HTMLInputElement>('input[aria-label="All colors"]')!.click());
+  await until(() => el.querySelector('table[aria-label="All colors"]'));
+  await until(() => !button("Save Spreadsheet").disabled);
+  expect(status()).toStartWith("19 panels, 2 colors");
+  expect(button("Save Marked PDFs").disabled).toBe(false);
+  expect(el.querySelector<HTMLInputElement>('input[aria-label="Waste"]')!.value).toBe("");
+  await type("Waste", "5");
+  await set();
+  await until(() => fixes()!.extras!.length === 2 && el.querySelector('table[aria-label="All colors"]') && !button("Save Spreadsheet").disabled);
+  await click(el.querySelectorAll('table[aria-label="All colors"] tbody tr')[1]);
+  await until(() => status().startsWith("2 panels"));
+  // It has none of its own, so it shows what was given for all.
+  expect(el.querySelector<HTMLInputElement>('input[aria-label="Waste"]')!.value).toBe("5");
   await act(async () => root.unmount());
   el.remove();
-}, 60_000);
+}, 90_000);

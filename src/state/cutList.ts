@@ -3,7 +3,7 @@
 //
 // People order and cut material from this. What was not certain is in `checks`, with the place to look at.
 import { type Box, type Face, type PageLook, type Rgb, boxOf, colorFaces, colorIn, lookAt, outlinesOn, textBox } from "../kernel/colorFaces";
-import { type CutAdd, type CutFix, type CutFixes, middleOf, panelAt, placeOf, samePanel } from "../kernel/cutFixes";
+import { type CutAdd, type CutFix, type CutFixes, type CutFold, SIDES, middleOf, panelAt, placeOf, samePanel } from "../kernel/cutFixes";
 import { lengthText, unreadable } from "../kernel/readPanels";
 import { pointInRing, ringArea } from "../kernel/regionOps";
 import { type SheetDim, type SheetUnits, joinTexts, lengthIn, readDims, slack, unitsOf } from "../kernel/sheetDims";
@@ -25,6 +25,8 @@ export interface CutPage {
 export interface SheetColor {
   /** What the color key calls it. */
   name: string | null;
+  /** Other names the color key has for the same color, when all of them are counted as one. */
+  also?: string[];
   rgb: Rgb;
   spread: number;
   /** Its sample in the color key, which is no panel. */
@@ -38,6 +40,9 @@ export interface CutListOptions {
   keep?: string[];
   /** Corrections that the drawing keeps for this PDF. */
   fixes?: CutFixes;
+  /** Folded edges, and waste in percent, before those that the drawing keeps. */
+  fold?: CutFold;
+  waste?: number;
   /** What panel numbers begin with. Default "P-". */
   prefix?: string;
 }
@@ -83,8 +88,12 @@ export interface CutArea {
 }
 export interface CutSize {
   id: string;
+  /** Of the visible face. */
   width: number;
   height: number;
+  /** The rectangle one is cut from: the face with its folded edges, and nothing taken off for notches. */
+  cutWidth: number;
+  cutHeight: number;
   count: number;
   /** Of one, mm². */
   face: number;
@@ -119,6 +128,12 @@ export interface CutList {
   count: number;
   face: number;
   cover: number;
+  /** As given, or null when nobody said. */
+  fold: CutFold | null;
+  waste: number | null;
+  /** The rectangles that all panels are cut from, mm², and the same with waste. */
+  sheet: number;
+  order: number;
 }
 export class CutListProblem extends Error {}
 
@@ -519,15 +534,66 @@ function groups(values: number[], tol: number): number[] {
 }
 
 /** Whether a color is the one that words or #rrggbb mean. */
-const isColor = (c: SheetColor, words: string) => (/^#[0-9a-f]{6}$/i.test(words.trim()) ? alike(colorNamed([], words)[0], c) : colorNamed([c], words).length > 0);
+const called = (c: SheetColor): SheetColor[] => [c, ...(c.also ?? []).map((name) => ({ ...c, name }))];
+const isColor = (c: SheetColor, words: string) => (/^#[0-9a-f]{6}$/i.test(words.trim()) ? alike(colorNamed([], words)[0], c) : colorNamed(called(c), words).length > 0);
+const namedOn = (pages: CutPage[]) => pages.filter((p) => !unreadable(p.sheet)).flatMap(colorKey);
+/** Whether words mean this color, and other colors of the color key that they fit as well. A whole name fits only its own. */
+function meant(c: SheetColor, words: string, names: SheetColor[]): { mine: boolean; others: SheetColor[] } {
+  if (!isColor(c, words) || /^#/.test(words)) return { mine: isColor(c, words), others: [] };
+  const own = called(c);
+  const fit = colorNamed([...own, ...names.filter((q) => !own.some((m) => m.name === q.name))], words);
+  return { mine: fit.some((q) => own.includes(q)), others: fit.filter((q) => !own.includes(q)) };
+}
+const bothFit = (c: SheetColor, words: string, others: SheetColor[]) => `"${words}" fits ${[c, ...others].slice(0, 3).map((q) => `"${q.name}"`).join(" and ")}.`;
+
+/** What was given for this color goes before what was given for all. */
+function extrasFor(o: CutListOptions, pages: CutPage[], color: SheetColor, checks: CutCheck[]): { fold: CutFold | null; waste: number | null } {
+  const names = namedOn(pages);
+  const mine = (o.fixes?.extras ?? []).filter((e) => {
+    if (e.color === undefined) return false;
+    const { mine: yes, others } = meant(color, e.color, names);
+    if (yes && others.length) checks.push({ text: `The folded edges and waste given for "${e.color}" were not used: ${bothFit(color, e.color, others)}` });
+    return yes && !others.length;
+  });
+  const all = o.fixes?.extras?.find((e) => e.color === undefined);
+  const pick = <K extends "fold" | "waste">(k: K, what: string) => {
+    const given = mine.filter((e) => e[k] !== undefined);
+    if (o[k] === undefined && given.some((e) => JSON.stringify(e[k]) !== JSON.stringify(given[0][k]))) checks.push({ text: `${what} given more than once for this color, and not the same. The last ones are in the list: those for "${given.at(-1)!.color}".` });
+    return o[k] ?? given.at(-1)?.[k] ?? all?.[k] ?? null;
+  };
+  return { fold: pick("fold", "Folded edges were") as CutFold | null, waste: pick("waste", "Waste was") as number | null };
+}
+
+/** How far a panel's folded edges reach out over the rectangle around its face. */
+function reach(shape: Vec2[], fold: CutFold | null): [number, number] {
+  if (!fold || shape.length < 3) return [0, 0];
+  const turn = ringArea(shape) < 0 ? -1 : 1;
+  // Each edge folds out square to itself, so beside a slanted one the strip also reaches sideways.
+  const strips = shape.flatMap((a, i) => {
+    const b = shape[(i + 1) % shape.length];
+    const long = dist(a, b);
+    if (long < 1e-6) return [a];
+    const [x, y] = [(turn * (b.y - a.y)) / long, (turn * (a.x - b.x)) / long];
+    const f = fold[Math.abs(x) > Math.abs(y) ? (x > 0 ? "right" : "left") : y > 0 ? "top" : "bottom"];
+    return [a, b, { x: a.x + x * f, y: a.y + y * f }, { x: b.x + x * f, y: b.y + y * f }];
+  });
+  const [out, face] = [boxOf(strips), boxOf(shape)];
+  return [wide(out) - wide(face), high(out) - high(face)];
+}
+/** Folded edges in words. */
+export function foldText(f: CutFold, units: SheetUnits): string {
+  if (SIDES.every((k) => f[k] === f.left)) return f.left ? `${lengthText(f.left, units)} on every side` : "none";
+  return SIDES.map((k) => `${k} ${f[k] ? lengthText(f[k], units) : "none"}`).join(", ");
+}
 
 /** Panels added by hand to the pages, in this color. Words that fit two colors of the color key count for neither. */
 function addedOf(fixes: CutFixes | undefined, pages: CutPage[], color: SheetColor, checks: CutCheck[]): CutAdd[] {
-  const names = pages.filter((p) => !unreadable(p.sheet)).flatMap(colorKey).filter((c) => c.name !== color.name);
+  const names = namedOn(pages);
   return (fixes?.added ?? []).filter((a) => {
-    if (!pages.some((p) => p.page === a.page) || !isColor(color, a.color)) return false;
-    const others = /^#/.test(a.color) || colorNamed([color], a.color)[0].name?.toLowerCase() === a.color.toLowerCase() ? [] : colorNamed(names, a.color);
-    if (others.length) checks.push({ page: a.page, text: `The panel added at ${panelAt(a.page, middleOf(a))} was not counted: "${a.color}" fits ${[color, ...others].slice(0, 3).map((c) => `"${c.name}"`).join(" and ")}.` });
+    if (!pages.some((p) => p.page === a.page)) return false;
+    const { mine, others } = meant(color, a.color, names);
+    if (!mine) return false;
+    if (others.length) checks.push({ page: a.page, text: `The panel added at ${panelAt(a.page, middleOf(a))} was not counted: ${bothFit(color, a.color, others)}` });
     return !others.length;
   });
 }
@@ -753,6 +819,8 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const common = kinds.filter((k) => isRect(k[0])).sort((a, b) => b.length - a.length || b[0].face - a[0].face)[0];
   kinds.sort((a, b) => Number(b === common) - Number(a === common) || Number(isRect(b[0])) - Number(isRect(a[0])) || b[0].height - a[0].height || b[0].width - a[0].width);
   const joint = median(reads.filter((r) => r.joint).map((r) => r.joint * r.K)) ?? 0;
+  const said: CutCheck[] = [];
+  const { fold, waste } = extrasFor(o, pages, color, said);
   const sizes = kinds.map((k, i): CutSize => {
     const id = `${o.prefix ?? "P-"}${i + 1}`;
     for (const p of k) p.id = id;
@@ -761,7 +829,8 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     const in_ = new Map<string, number>();
     for (const p of k) in_.set(p.area, (in_.get(p.area) ?? 0) + 1);
     const q = k[0];
-    return { id, width: q.width, height: q.height, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, with plumb ends, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: k.every((p) => p.hand === "size" || p.hand === "added") ? "by hand" : w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
+    const [dw, dh] = reach(q.shape, fold);
+    return { id, width: q.width, height: q.height, cutWidth: q.width + dw, cutHeight: q.height + dh, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, with plumb ends, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: k.every((p) => p.hand === "size" || p.hand === "added") ? "by hand" : w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
   });
   for (const a of areas) {
     const mine = pieces.filter((p) => p.area === a.letter && (a.out || !p.out));
@@ -814,9 +883,15 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   }
   if (usable.length > 1) checks.push({ text: "Sheets often show the end of a wall twice, on both sides of a match line. Leave one of the two areas out." });
   const total = (f: (s: CutSize) => number) => sizes.reduce((s, q) => s + f(q), 0);
+  // Only whoever gave the job knows these, so they are never assumed.
+  const odd = sizes.some((s) => !s.rect) ? " A notched or slanted panel's cut size is the rectangle it comes out of; folded edges inside notches are not worked out." : "";
+  said.push({ text: fold ? `Folded edges, as given: ${foldText(fold, units)}. The cut size is the visible face with them. Ask the shop whether the amount already allows for the bend.${odd}` : `Nobody has said whether edges fold back, so no folded edges are in the cut size: it is the same as the visible face. Ask before anyone cuts.${odd}` });
+  said.push({ text: `${waste === null ? "No waste was given, so none is added to the material." : `Waste, as given: ${waste}%, added to the material.`} The material is the area of all cut sizes together, not how many full sheets to buy.` });
+  checks.unshift(...said);
+  const sheet = total((s) => s.cutWidth * s.cutHeight * s.count);
   // Measured, so no closer than a sixteenth.
   const told = units === "in" ? Math.round(joint / 1.5875) * 1.5875 : Math.round(joint * 2) / 2;
-  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own: _o, r: _r, row: _w, fix: _f, ...p }) => p), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover) };
+  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own: _o, r: _r, row: _w, fix: _f, ...p }) => p), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
 }
 
 const nearest = (all: number[], v: number) => all.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a), all[0] ?? v);
@@ -892,3 +967,61 @@ export function colorNamed(colors: SheetColor[], ask: string): SheetColor[] {
   return exact.length ? exact : colors.filter((c) => c.name && plain(ask).trim().split(" ").every((w) => plain(c.name!).includes(` ${w}`)));
 }
 export const hexOf = (rgb: Rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
+// ---- Every color of a set ----
+
+/** One type and color of a set with its list, or why it has none. */
+export interface ColorList {
+  color: SheetColor;
+  name: string;
+  list: CutList | null;
+  problem?: string;
+}
+export interface CutLists {
+  colors: ColorList[];
+  units: SheetUnits;
+  checks: CutCheck[];
+}
+/** The colors of the color key, each once. Two names for one color are one here, as nothing on the walls tells them apart. */
+export function namedColors(pages: CutPage[]): SheetColor[] {
+  const out: SheetColor[] = [];
+  const plain = (s: string | null) => s!.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  for (const p of pages) for (const c of colorKey(p)) {
+    if (out.some((q) => [q.name, ...(q.also ?? [])].some((s) => plain(s) === plain(c.name)))) continue;
+    const same = out.find((q) => alike(q, c, 3));
+    if (same) (same.also ??= []).push(c.name!);
+    else out.push({ ...c });
+  }
+  return out;
+}
+export const nameOf = (c: SheetColor) => (c.name ? [c.name, ...(c.also ?? [])].join(" / ") : hexOf(c.rgb));
+
+/** The list of one color of a set. A color without panels is no mistake there. */
+export function oneOfAll(pages: CutPage[], color: SheetColor, o: CutListOptions): ColorList {
+  try {
+    return { color, name: nameOf(color), list: makeCutList(pages, color, o) };
+  } catch (e) {
+    if (!(e instanceof CutListProblem)) throw e;
+    return { color, name: nameOf(color), list: null, problem: e.message };
+  }
+}
+
+/** Puts the lists of all colors together, with what only shows when they lie side by side. */
+export function togetherLists(pages: CutPage[], colors: ColorList[], fixes?: CutFixes): CutLists {
+  const checks: CutCheck[] = [];
+  const lists = colors.flatMap((c) => (c.list ? [{ ...c, list: c.list }] : []));
+  for (const c of colors) if (c.color.also) checks.push({ text: `The color key shows ${[c.color.name, ...c.color.also].map((s) => `"${s}"`).join(" and ")} in the same color. They are counted as one; ask which panels are which.` });
+  for (const c of colors) if (!c.list) checks.push({ text: `${c.name}: ${c.problem}` });
+  // Two colors that are nearly the same, or a panel of two colors.
+  for (const [i, a] of lists.entries()) for (const b of lists.slice(i + 1)) {
+    const twice = a.list.pieces.filter((p) => !p.out && b.list.pieces.some((q) => !q.out && q.page === p.page && Math.min(p.box.maxX, q.box.maxX) - Math.max(p.box.minX, q.box.minX) > 0.5 * Math.min(wide(p.box), wide(q.box)) && Math.min(p.box.maxY, q.box.maxY) - Math.max(p.box.minY, q.box.minY) > 0.5 * Math.min(high(p.box), high(q.box))));
+    if (twice.length) checks.push({ page: twice[0].page, box: twice[0].box, ids: [...new Set(twice.map((p) => p.id))], text: `${n(twice.length, "panel")} of ${a.name} ${twice.length === 1 ? "lies" : "lie"} at the same place as panels of ${b.name}, so ${twice.length === 1 ? "it is" : "they are"} counted twice. Leave ${twice.length === 1 ? "it" : "them"} out of one of the two.` });
+  }
+  const nowhere = (fixes?.extras ?? []).filter((e) => e.color !== undefined && !colors.some((c) => isColor(c.color, e.color!)));
+  for (const e of nowhere) checks.push({ text: `Folded edges or waste were given for "${e.color}", which is no color of the color key.` });
+  const none = sheetColors(pages).filter((c) => !c.name && !colors.some((q) => alike(q.color, c)));
+  if (none.length) checks.push({ text: `${n(none.length, "color")} on the sheets ${none.length === 1 ? "is" : "are"} not in the color key, so nothing of ${none.length === 1 ? "it" : "them"} was counted: ${none.slice(0, 8).map((c) => hexOf(c.rgb)).join(", ")}${none.length > 8 ? " and more" : ""}. Most often these are windows, doors or shading.` });
+  if (lists.length > 1) checks.push({ text: "Panel numbers start again for each type and color, so give the color along with the number." });
+  return { colors, units: lists[0]?.list.units ?? unitsOf(pages.flatMap((p) => joinTexts(p.sheet.texts))), checks };
+}
+export const NO_KEY = "No color key with names was found on these pages, so it isn't known which colors are panels. Choose the colors one by one.";

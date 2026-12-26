@@ -26,6 +26,21 @@ export interface CutAdd {
   width?: number;
   height?: number;
 }
+/** What the edges folded back add to the sheet a panel is cut from, on each side of its face as drawn, mm. */
+export interface CutFold {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+/** What whoever gave the job said about cutting. What nobody said is missing, which is not the same as none (0). */
+export interface CutExtra {
+  /** The type and color it is for. Without it: all of them that have none of their own. */
+  color?: string;
+  fold?: CutFold;
+  /** Percent of the material. */
+  waste?: number;
+}
 export interface CutFixes {
   pdf: Omit<PdfSource, "page">;
   panels: CutFix[];
@@ -34,6 +49,7 @@ export interface CutFixes {
   /** All plain rectangles of one size and color that are another size in truth, one after the other. */
   sizes: { color: string; from: [number, number]; to: [number, number] }[];
   added: CutAdd[];
+  extras?: CutExtra[];
 }
 
 export interface CutPlace extends Vec2 {
@@ -53,11 +69,14 @@ export function samePanel(a: string, b: string): boolean {
 }
 
 export const noFixes = (pdf: CutFixes["pdf"]): CutFixes => ({ pdf, panels: [], areas: [], sizes: [], added: [] });
-export const isEmpty = (f: CutFixes) => !f.panels.length && !f.areas.length && !f.sizes.length && !f.added.length;
+export const isEmpty = (f: CutFixes) => !f.panels.length && !f.areas.length && !f.sizes.length && !f.added.length && !f.extras?.length;
 /** The corrections of a PDF, known by its contents. */
 export const fixesOf = (all: CutFixes[] | undefined, pdf: { bytes: number; print: string }) => all?.find((f) => f.pdf.bytes === pdf.bytes && f.pdf.print === pdf.print);
 
 const MOST = 20_000;
+/** A folded edge is no wider than this, mm. */
+export const MAX_FOLD = 1000;
+export const MAX_WASTE = 100;
 /** A panel is no larger than this, mm. */
 export const MAX_SIDE = 30_000;
 const side = (v: unknown): v is number => typeof v === "number" && v > 0 && v <= MAX_SIDE;
@@ -66,11 +85,22 @@ const text = (v: unknown): v is string => typeof v === "string" && v.length > 0 
 const list = <T>(v: unknown, read: (x: any) => T | null): T[] => (Array.isArray(v) ? v.slice(0, MOST).flatMap((x) => (x && typeof x === "object" ? (read(x) ?? []) : []) as T[]) : []);
 const pair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every(side);
 
+export const SIDES = ["left", "right", "top", "bottom"] as const;
+const within = (v: unknown, most: number): v is number => typeof v === "number" && v >= 0 && v <= most;
+function readExtra(x: any): CutExtra | null {
+  // One that lost its color would count for every other one too.
+  if (x.color !== undefined && !text(x.color)) return null;
+  const fold = x.fold && typeof x.fold === "object" && SIDES.every((k) => within(x.fold[k], MAX_FOLD)) ? (Object.fromEntries(SIDES.map((k) => [k, x.fold[k]])) as unknown as CutFold) : null;
+  const out: CutExtra = { ...(x.color ? { color: x.color } : {}), ...(fold ? { fold } : {}), ...(within(x.waste, MAX_WASTE) ? { waste: x.waste } : {}) };
+  return out.fold || out.waste !== undefined ? out : null;
+}
+
 /** Saved corrections, checked again. What is damaged is left out. */
 export function readCutFixes(raw: unknown): CutFixes[] {
   return list(raw, (f): CutFixes | null => {
     const p = f.pdf;
     if (!p || !text(p.name) || !Number.isInteger(p.bytes) || p.bytes <= 0 || typeof p.print !== "string" || !/^[0-9a-f]{16}$/.test(p.print)) return null;
+    const extras = list(f.extras, readExtra);
     const out: CutFixes = {
       pdf: { name: p.name, ...(typeof p.path === "string" && p.path && p.path.length <= 4000 ? { path: p.path } : {}), bytes: p.bytes, print: p.print },
       panels: list(f.panels, (x): CutFix | null => {
@@ -86,6 +116,7 @@ export function readCutFixes(raw: unknown): CutFixes[] {
         if (Array.isArray(x.box) && x.box.length === 4 && x.box.every(place) && x.box[2] > x.box[0] && x.box[3] > x.box[1]) return { page: x.page, color: x.color, box: [...x.box] as CutAdd["box"], ...size };
         return Array.isArray(x.at) && x.at.length === 2 && x.at.every(place) && size.width && size.height ? { page: x.page, color: x.color, at: [...x.at] as [number, number], ...size } : null;
       }),
+      ...(extras.length ? { extras } : {}),
     };
     return isEmpty(out) ? null : out;
   });

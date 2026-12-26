@@ -97,7 +97,7 @@ test("the spreadsheet adds up and the marked PDF has the same numbers", async ()
   const l = await listOf(cutSheet());
   const xml = Object.values(unzipSync(cutWorkbook(l, "Oak"))).map((b) => strFromU8(b)).join("\n");
   expect(xml).toContain('<sheet name="Cut list"');
-  expect(xml).toContain("<f>SUM(E2:E4)</f><v>15</v>");
+  expect(xml).toContain("<f>SUM(C2:C4)</f><v>15</v>");
   expect(xml).toContain("No professional has checked this list");
   const { pdf } = cutMarkedPdf(bytes, l, "Oak");
   // The original stays in it, byte for byte.

@@ -3,13 +3,13 @@ import { openPage } from "../io/pdfStamp";
 import { plotOver } from "../io/pdfPlotter";
 import { n } from "../io/pdfWriter";
 import type { Mark } from "../io/plot";
-import { type Cell, writeXlsx } from "../io/xlsx";
+import { type Cell, type Sheet, writeXlsx } from "../io/xlsx";
 import { lengthText, spotIn } from "../kernel/readPanels";
 import { pointInRing, ringArea } from "../kernel/regionOps";
 import { POINT_MM } from "../kernel/sheetPage";
 import { textWidth } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
-import { type CutList, type CutPiece, areaText, inArea } from "./cutList";
+import { type CutList, type CutLists, type CutPiece, areaText, foldText, inArea } from "./cutList";
 
 /** Shown and saved wherever a list is made. */
 export const CUT_WARNING = "No professional has checked this list. Compare it with the sheets before anyone orders or cuts.";
@@ -23,28 +23,65 @@ export function sizePaint(list: CutList, id: string): string {
   return PAINTS[Math.max(0, list.sizes.findIndex((s) => s.id === id)) % PAINTS.length];
 }
 
-export function cutWorkbook(list: CutList, name: string): Uint8Array {
+const sum = (i: number, rows: Cell[][], digits = 2): Cell => (rows.length ? { sum: [2, rows.length + 1], value: +rows.reduce((s, r) => s + (r[i] as number), 0).toFixed(digits) } : 0);
+const unitOf = (list: CutList) => (list.units === "in" ? "sq ft" : "m²");
+
+/** The rows of one type and color, for every tab. */
+function rowsOf(list: CutList, name: string) {
   const say = (mm: number) => lengthText(mm, list.units);
   const inch = list.units === "in";
-  const [unit, area] = inch ? ["in", "sq ft"] : ["mm", "m²"];
   const size = (mm: number) => +(inch ? mm / 25.4 : mm).toFixed(3);
   const round = (mm2: number) => +inArea(mm2, list.units).toFixed(2);
-  const total = (i: number, rows: Cell[][]): Cell => ({ sum: [2, rows.length + 1], value: +rows.reduce((s, r) => s + (r[i] as number), 0).toFixed(2) });
-  const rows: Cell[][] = list.sizes.map((s) => [s.id, name, say(s.width), say(s.height), s.count, size(s.width), size(s.height), round(s.face), round(s.face * s.count), round(s.cover), s.words || "rectangle", s.written === "by hand" ? "given by hand" : s.written === "written" ? "written on the sheet" : s.written === "drawn" ? "measured from the lines" : `${s.written}, the other measured`, s.areas.map(([a, k]) => `${a}: ${k}`).join(", "), s.unsure || null]);
+  const sizes: Cell[][] = list.sizes.map((s) => [s.id, name, s.count, say(s.width), say(s.height), say(s.cutWidth), say(s.cutHeight), size(s.width), size(s.height), size(s.cutWidth), size(s.cutHeight), round(s.face), round(s.face * s.count), round(s.cover), round(s.cutWidth * s.cutHeight * s.count), s.words || "rectangle", s.written === "by hand" ? "given by hand" : s.written === "written" ? "written on the sheet" : s.written === "drawn" ? "measured from the lines" : `${s.written}, the other measured`, s.areas.map(([a, k]) => `${a}: ${k}`).join(", "), s.unsure || null]);
   // Every piece that is not certain, on its own line.
   const unsure: Cell[][] = list.pieces.filter((p) => p.doubt && !list.areas.find((a) => a.letter === p.area)?.out).map((p) => [p.id || "not counted", p.page, p.area, say(p.width), say(p.height), p.doubt!]);
   // And every one that someone changed.
   const hand: Cell[][] = list.pieces.filter((p) => p.hand).map((p) => [p.id || "not counted", p.page, p.area, say(p.width), say(p.height), p.hand === "size" ? `size given by hand, read as ${p.read!.map(say).join(" x ")}` : { added: "added by hand", out: "left out by hand", right: "confirmed by hand" }[p.hand!]]);
-  const used = list.areas.filter((a) => a.pieces);
-  const areas: Cell[][] = used.map((a) => [a.letter, a.page, a.out ? "no" : "yes", a.out ? 0 : a.pieces, a.out ? 0 : round(a.face), a.why ?? (a.out ? "left out by hand" : "")]);
+  const areas: Cell[][] = list.areas.filter((a) => a.pieces).map((a) => [a.letter, a.page, a.out ? "no" : "yes", a.out ? 0 : a.pieces, a.out ? 0 : round(a.face), a.why ?? (a.out ? "left out by hand" : "")]);
+  const checks: Cell[][] = [...list.scales.map((s): Cell[] => [s.page, `Read at a scale of 1:${+s.scale.toFixed(1)}.`]), [null, list.joint ? `Joint between panels: ${say(list.joint)}, measured. Wall covered counts half of the joint on every side of a panel.` : "No joint between panels was found."], ...list.checks.map((c): Cell[] => [c.page ?? null, c.text])];
+  return { sizes, unsure, hand, areas, checks };
+}
+function sizeTab(tab: string, list: CutList, rows: Cell[][]): Sheet {
+  const [unit, area] = [list.units === "in" ? "in" : "mm", unitOf(list)];
+  // In the heading, where whoever cuts looks.
+  const cut = list.fold ? "" : ", no folds given";
+  const totals: Cell[][] = [["Total", null, sum(2, rows, 0), null, null, null, null, null, null, null, null, null, sum(12, rows), sum(13, rows), sum(14, rows)]];
+  if (list.waste !== null) totals.push([`Material with ${list.waste}% waste`, null, null, null, null, null, null, null, null, null, null, null, null, null, +inArea(list.order, list.units).toFixed(2)]);
+  return { name: tab, widths: [12, 26, 10, 14, 14, 14, 14, 11, 11, 11, 11, 11, 12, 16, 14, 44, 26, 30, 10], total: totals.length, rows: [["Panel #", "Type and color", "Quantity", "Face width", "Face height", `Cut width${cut}`, `Cut height${cut}`, `Face width, ${unit}`, `Face height, ${unit}`, `Cut width, ${unit}`, `Cut height, ${unit}`, `Face, ${area} each`, `Face, ${area} total`, `Wall covered with joints, ${area}`, `Material before waste, ${area}`, "Shape", "Face size from", "Areas", "Not sure"], ...rows, ...totals] };
+}
+const PIECE = ["Panel #", "Page", "Area", "Face width", "Face height"];
+
+export function cutWorkbook(list: CutList, name: string): Uint8Array {
+  const r = rowsOf(list, name);
   return writeXlsx([
-    { name: "Cut list", widths: [9, 26, 14, 14, 10, 10, 10, 11, 12, 16, 44, 26, 30, 10], total: true, rows: [["Panel #", "Type and color", "Width", "Height", "Quantity", `Width ${unit}`, `Height ${unit}`, `${area} each`, `${area} total`, `Wall covered with joints, ${area}`, "Shape", "Size from", "Areas", "Not sure"], ...rows, ["Total", null, null, null, total(4, rows), null, null, null, total(8, rows), total(9, rows)]] },
-    { name: "Areas", widths: [8, 8, 12, 10, 12, 60], total: true, rows: [["Area", "Page", "Counted", "Panels", area, "Note"], ...areas, ["Total", null, null, total(3, areas), total(4, areas)]] },
-    ...(unsure.length ? [{ name: "Not sure", widths: [12, 8, 8, 14, 14, 90], rows: [["Panel #", "Page", "Area", "Width", "Height", "Why"], ...unsure] }] : []),
-    ...(hand.length ? [{ name: "By hand", widths: [12, 8, 8, 14, 14, 60], rows: [["Panel #", "Page", "Area", "Width", "Height", "What was done"], ...hand] }] : []),
-    { name: "To check", widths: [8, 110], rows: [["Page", "What to check"], [null, CUT_WARNING], ...list.scales.map((s): Cell[] => [s.page, `Read at a scale of 1:${+s.scale.toFixed(1)}.`]), [null, list.joint ? `Joint between panels: ${say(list.joint)}, measured. Wall covered counts half of the joint on every side of a panel.` : "No joint between panels was found."], ...list.checks.map((c): Cell[] => [c.page ?? null, c.text])] },
+    sizeTab("Cut list", list, r.sizes),
+    { name: "Areas", widths: [8, 8, 12, 10, 12, 60], total: 1, rows: [["Area", "Page", "Counted", "Panels", unitOf(list), "Note"], ...r.areas, ["Total", null, null, sum(3, r.areas, 0), sum(4, r.areas)]] },
+    ...(r.unsure.length ? [{ name: "Not sure", widths: [12, 8, 8, 14, 14, 90], rows: [[...PIECE, "Why"], ...r.unsure] }] : []),
+    ...(r.hand.length ? [{ name: "By hand", widths: [12, 8, 8, 14, 14, 60], rows: [[...PIECE, "What was done"], ...r.hand] }] : []),
+    { name: "To check", widths: [8, 110], rows: [["Page", "What to check"], [null, CUT_WARNING], ...r.checks] },
   ]);
 }
+
+/** One workbook for all colors: totals first, then a tab for each, and what to check of all of them together. */
+export function allWorkbook(all: CutLists): Uint8Array {
+  const lists = all.colors.flatMap((c) => (c.list?.count ? [{ name: c.name, list: c.list, r: rowsOf(c.list, c.name) }] : []));
+  const area = all.units === "in" ? "sq ft" : "m²";
+  const round = (mm2: number) => +inArea(mm2, all.units).toFixed(2);
+  const each = (k: "areas" | "unsure" | "hand" | "checks") => lists.flatMap(({ name, r }) => r[k].map((row): Cell[] => [name, ...row]));
+  const rows: Cell[][] = lists.map(({ name, list }) => [name, list.count, list.sizes.length, round(list.face), round(list.cover), list.fold ? foldText(list.fold, list.units) : "not given", round(list.sheet), list.waste === null ? "not given" : `${list.waste}%`, round(list.order), list.sizes.reduce((s, q) => s + q.unsure, 0)]);
+  const [areas, unsure, hand] = [each("areas"), each("unsure"), each("hand")];
+  return writeXlsx([
+    { name: "Summary", widths: [34, 10, 10, 12, 16, 26, 16, 12, 16, 10], total: 1, rows: [["Type and color", "Panels", "Sizes", `Face, ${area}`, `Wall covered with joints, ${area}`, "Folded edges", `Material before waste, ${area}`, "Waste", `Material with waste, ${area}`, "Not sure"], ...rows, ["Total", sum(1, rows, 0), sum(2, rows, 0), sum(3, rows), sum(4, rows), null, sum(6, rows), null, sum(8, rows), sum(9, rows, 0)]] },
+    ...lists.map(({ name, list, r }) => sizeTab(name.replace(/[":]/g, " ").replace(/\s+/g, " "), list, r.sizes)),
+    { name: "Areas", widths: [30, 8, 8, 12, 10, 12, 60], rows: [["Type and color", "Area", "Page", "Counted", "Panels", area, "Note"], ...areas] },
+    ...(unsure.length ? [{ name: "Not sure", widths: [30, 12, 8, 8, 14, 14, 90], rows: [["Type and color", ...PIECE, "Why"], ...unsure] }] : []),
+    ...(hand.length ? [{ name: "By hand", widths: [30, 12, 8, 8, 14, 14, 60], rows: [["Type and color", ...PIECE, "What was done"], ...hand] }] : []),
+    { name: "To check", widths: [30, 8, 110], rows: [["Type and color", "Page", "What to check"], [null, null, CUT_WARNING], ...all.checks.map((c): Cell[] => [null, c.page ?? null, c.text]), ...each("checks")] },
+  ]);
+}
+
+/** A file name for one color: without signs that file systems refuse. */
+export const fileStem = (s: string) => s.replace(/[\\/:*?"<>|#]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
 
 /** Where a panel's number stands and how large, in points: as large as fits, turned on a tall or slanted panel. */
 export function numberAt(p: Pick<CutPiece, "ring" | "id">): { at: Vec2; h: number; angle: number } {
