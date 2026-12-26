@@ -240,6 +240,7 @@ export const GOOD: Record<string, Good> = {
   "draw.roof": ["walls", { form: "hip", rise: 8, eave: 400, extras: [{ from: [1000, -2000], to: [3000, -58], form: "gable" }] }],
   "draw.elevations": ["roof", { sides: ["bottom", "left"], siding: "brick-veneer", roofing: "tile", ground: 300, trim: 60 }],
   "draw.section": ["roof", { look: "left", cut: 1500, ceiling: "open", ground: 250, footing: 800, roofDepth: 200, insulation: 300 }],
+  "draw.wallSection": ["roof", { side: "bottom", cut: 1500, details: true, siding: "brick-veneer", roofing: "tile", ceiling: "open", ground: 250, footing: 800, roofDepth: 200, insulation: 300 }],
   "draw.viewTitle": ["shapes", { name: "PLAN", at: [0, -600] }],
   "draw.mark": ["shapes", { kind: "section", view: "PLAN", from: [0, 200], to: [1000, 200], look: "up" }],
   "draw.grid": ["walls", { x: [0, 4000], y: [0, 3000] }],

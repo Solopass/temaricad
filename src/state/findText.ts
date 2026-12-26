@@ -76,7 +76,7 @@ export function replaceWords(text: string, re: RegExp, by: string): string {
 export function placesOf(doc: CadDocument): Place[] {
   const out: Place[] = [];
   // Groups that the program draws, and would no longer draw again after a change by hand.
-  const drawn = new Set(doc.entities.flatMap((e) => (e.kind === "polyline" && (e.view3d || e.panels || e.panelDetails || e.panelFlats || e.panelView || e.roof || e.elevation || e.section) ? (e.groups?.slice(-1) ?? []) : [])));
+  const drawn = new Set(doc.entities.flatMap((e) => (e.kind === "polyline" && (e.view3d || e.panels || e.panelDetails || e.panelFlats || e.panelView || e.roof || e.elevation || e.section || e.wallCut) ? (e.groups?.slice(-1) ?? []) : [])));
   const tables = new Set<Id>();
   const set = (e: Entity, make: (now: Entity, text: string) => Entity | null | false) => (next: string, d: Draft) => {
     const made = make(d.entities.get(e.id) ?? e, next);

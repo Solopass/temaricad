@@ -904,6 +904,24 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "draw_wall_section",
+    description:
+      "Draw a wall section of a wood-framed house with its details: one outside wall cut from the footing to the roof at a large scale, every layer named and measured, and beside it the slab edge, the eave and the window sill and head twice as large, with titles and marks. The app works out all of it, so never draw these from lines. " +
+      "Call it after draw_roof; {} cuts a wall under an eave through a window. side: which wall by the page, not one at a gable. cut: where along it, x for bottom and top, y for left and right. ceiling: flat with trusses, or open with rafters. Called again without side and cut it draws what is there anew. For the wall of a panel layout use draw_panel_sections.",
+    inputSchema: obj(
+      {
+        side: { type: "string", enum: ["bottom", "right", "top", "left"] },
+        cut: { type: "number" },
+        details: { type: "boolean" },
+        siding: { type: "string", enum: [...REAL_PATTERNS, "none"] },
+        roofing: { type: "string", enum: [...REAL_PATTERNS, "none"] },
+        ceiling: { type: "string", enum: ["flat", "open"] },
+        footing: len,
+      },
+      [],
+    ),
+  },
+  {
     name: "mark_views",
     description:
       "Titles under the views of a drawing (floor plan, elevation, section, detail), the marks that send the reader from one view to another, and gridlines, as on professional sheets. The app draws circles, arrows and lines and fills in view numbers, sheet numbers and scales, and keeps them right when a view or sheet gets another number, so never build these from circles and texts. " +
@@ -1201,6 +1219,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_roof: "building",
   draw_elevations: "building",
   draw_section: "building",
+  draw_wall_section: "building",
   add_walls: "building",
   set_wall_style: "building",
   tag_rooms: "building",
