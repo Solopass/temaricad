@@ -335,8 +335,8 @@ function covered(p: Found, ring: Vec2[], sure: Box[]) {
 }
 
 /** The dimensions that some lines on the page fit, by where their texts stand. */
-function fitting(dims: SheetDim[]): (s: Said) => boolean {
-  return (s) => dims.some((d) => Math.abs(d.value - s.v) < 0.1 && Math.abs((d.up ? s.at.y : s.at.x) - (d.a + d.b) / 2) < 0.5 * (d.b - d.a) + 2 * s.h && Math.abs((d.up ? s.at.x : s.at.y) - d.at) < 2.5 * s.h);
+function fitting(dims: SheetDim[], K: number): (s: Said) => boolean {
+  return (s) => dims.some((d) => Math.abs(d.value - s.v) < 0.1 && Math.abs(d.value - (d.b - d.a) * K) < 0.5 * K && Math.abs((d.up ? s.at.y : s.at.x) - (d.a + d.b) / 2) < 0.5 * (d.b - d.a) + 2 * s.h && Math.abs((d.up ? s.at.x : s.at.y) - d.at) < 2.5 * s.h);
 }
 
 /** A size written over the middle of a panel, or of its row, that is close to what is drawn and not it. */
@@ -451,7 +451,7 @@ function readAnew(p: CutPage, color: SheetColor, given: number | undefined, unit
   if (!faces.length && !loose.length) return null;
   if (p.sheet.more) checks.push({ page: p.page, text: `Page ${p.page} has more lines than could be read. Panels can be missing.` });
   const dims = readDims(p.sheet, texts, scale, units).dims;
-  return { units, page: p, texts, dims, fits: fitting(dims), said, K, scale, faces, loose, joint: found.joint };
+  return { units, page: p, texts, dims, fits: fitting(dims, K), said, K, scale, faces, loose, joint: found.joint };
 }
 
 /** Panels near to each other are one area. */
