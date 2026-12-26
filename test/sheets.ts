@@ -28,7 +28,7 @@ export async function openPdfHere(data: Uint8Array): Promise<OpenPdf> {
       frames();
       return pageAsPicture(pdf, n, pdfjs.OPS, (w, h) => createCanvas(w, h) as unknown as PageCanvas);
     },
-    sheet: async (n) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(n)) }),
+    sheet: async (n, most) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS, most), scales: await scalesOn(await pdf.getPage(n)) }),
     close: () => void task.destroy(),
   };
 }
@@ -47,6 +47,9 @@ export class Sheet {
   poly(pts: P[], paint = "s") { this.ops.push(`0 G 0.5 w ${this.path(pts)} ${paint}`); return this; }
   line(a: P, b: P, w = 0.5) { this.ops.push(`0 G ${w} w ${this.path([a, b])} S`); return this; }
   rect(x: number, y: number, w: number, h: number) { return this.poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]); }
+  /** Filled, `rgb` from 0 to 1, with a black outline unless `bare`. */
+  fill(pts: P[], rgb: string, bare = false) { this.ops.push(`${rgb} rg ${this.path(pts)} h f`); return bare ? this : this.poly(pts); }
+  board(x: number, y: number, w: number, h: number, rgb: string, bare = false) { return this.fill([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], rgb, bare); }
   /** `r` in points of paper. */
   dot(p: P, r = 1.2, rgb = "0 0 0", open = false) {
     const [x, y] = this.at(p);

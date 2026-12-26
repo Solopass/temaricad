@@ -23,6 +23,7 @@ import { CutDialog } from "./components/CutDialog";
 import { CornersDialog } from "./components/CornersDialog";
 import { HolesDialog } from "./components/HolesDialog";
 import { CompareDialog } from "./components/CompareDialog";
+import { CutListDialog } from "./components/CutListDialog";
 import { PdfPanelsDialog } from "./components/PdfPanelsDialog";
 import { RevisionsDialog } from "./components/RevisionsDialog";
 import { ElevationsDialog } from "./components/ElevationsDialog";
@@ -112,6 +113,7 @@ export default function App() {
   const [corners, setCorners] = useState(false);
   const [pdfPanels, setPdfPanels] = useState(false);
   const [comparing, setComparing] = useState(false);
+  const [cutList, setCutList] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
   const updateKeys = (f: (prev: boolean) => boolean) =>
@@ -160,6 +162,7 @@ export default function App() {
       if (id === "agent.settings") setAgentSettings(true);
       if (id === "revisions.open") setRevisions(true);
       if (id === "compare.open") setComparing(true);
+      if (id === "cutList.open") setCutList(true);
       if (id === "schedule.open") setSchedule(true);
       if (id === "roof.open") setRoof(true);
       if (id === "elevations.open") setOutside(true);
@@ -267,6 +270,7 @@ export default function App() {
       {corners && <CornersDialog onClose={() => setCorners(false)} />}
       {holes && <HolesDialog onClose={() => setHoles(false)} />}
       {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}
+      {cutList && <CutListDialog onClose={() => setCutList(false)} />}
       {comparing && <CompareDialog onClose={() => setComparing(false)} />}
       {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}

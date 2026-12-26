@@ -6,13 +6,11 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type PageCanvas, isPdf, pageAsPicture, pageAsPixels, pdfProblem, scalesOn } from "../io/pdfPage";
-import { readSheet } from "../io/pdfSheet";
+import { isPdf } from "../io/pdfPage";
 import type { UnitSystem } from "../kernel/types";
 import { type ComparedView, compareDrawings } from "../state/compareVersions";
 import { type ComparedPages, compareFiles, markedDrawing, markedPdf, readDrawings } from "../state/compareFiles";
-import type { OpenPdf } from "../state/pdfFile";
-import { pdfFolders } from "./pdfPage";
+import { openHere } from "./openPdf";
 
 export interface CompareAsk {
   old: string;
@@ -51,24 +49,6 @@ export function compareCommand(ask: CompareAsk): Record<string, unknown> {
   const r = compareDrawings(old, now);
   if (ask.out) writeFileSync(ask.out, markedDrawing(r, basename(ask.now)));
   return { changes: r.views.reduce((n, v) => n + v.changes.length, 0), views: r.views.map((v) => ({ name: v.name, ...(v.unsure ? { unsure: true } : {}), changes: plain(v), notes: v.notes })), ...(notes.length ? { notes } : {}), ...(ask.out ? { file: ask.out } : {}) };
-}
-
-async function openHere(path: string): Promise<OpenPdf> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const { createCanvas } = await import("@napi-rs/canvas");
-  const make = (w: number, h: number) => createCanvas(w, h) as unknown as PageCanvas;
-  try {
-    const pdf = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), ...pdfFolders(), verbosity: 0 }).promise;
-    return {
-      pages: pdf.numPages,
-      read: (n) => pageAsPicture(pdf, n, pdfjs.OPS, make),
-      pixels: (n, k) => pageAsPixels(pdf, n, k, make),
-      sheet: async (n) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(n)) }),
-      close: () => void pdf.cleanup(),
-    };
-  } catch (e) {
-    throw new Error(`"${basename(path)}": ${pdfProblem(e)}`);
-  }
 }
 
 async function pdfs(ask: CompareAsk): Promise<Record<string, unknown>> {

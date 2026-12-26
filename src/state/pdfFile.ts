@@ -7,7 +7,7 @@ export interface OpenPdf {
   pages: number;
   read(page: number): Promise<PdfPicture>;
   /** The page as shapes and texts, and the scales written on it. */
-  sheet(page: number): Promise<{ sheet: SheetPage; scales: number[] }>;
+  sheet(page: number, most?: number): Promise<{ sheet: SheetPage; scales: number[] }>;
   /** The page drawn at so many pixels per point. */
   pixels(page: number, k: number): Promise<PagePixels>;
   close(): void;
@@ -34,7 +34,7 @@ async function inWindow(data: Uint8Array): Promise<OpenPdf> {
       pages: pdf.numPages,
       read: (n) => pageAsPicture(pdf, n, pdfjs.OPS, (width, height) => Object.assign(document.createElement("canvas"), { width, height })),
       pixels: (n, k) => pageAsPixels(pdf, n, k, (width, height) => Object.assign(document.createElement("canvas"), { width, height })),
-      sheet: async (n) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(n)) }),
+      sheet: async (n, most) => ({ sheet: await readSheet(pdf, n, pdfjs.OPS, most), scales: await scalesOn(await pdf.getPage(n)) }),
       close: () => void task.destroy().finally(close),
     };
   } catch (e) {

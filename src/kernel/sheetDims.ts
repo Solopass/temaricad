@@ -31,12 +31,62 @@ function apart(t: SheetText): SheetText[] {
   });
 }
 
+/** Fractions written with one number above the other come as texts of their own: `63 "`, `1` and `2` are 63 1/2". */
+function stacked(texts: SheetText[]): SheetText[] {
+  const bare = texts.filter((t) => /^\d{1,2}$/.test(t.text.trim()));
+  if (bare.length < 2) return texts;
+  /** Where `p` lies as seen from `t`, along its writing and up from it. */
+  const from = (t: SheetText, p: Vec2) => {
+    const [c, s, x, y] = [Math.cos(t.angle), Math.sin(t.angle), p.x - t.c.x, p.y - t.c.y];
+    return { along: x * c + y * s, up: y * c - x * s };
+  };
+  const turned = (a: SheetText, b: SheetText) => Math.abs(Math.sin(a.angle - b.angle)) > 0.02 || Math.cos(a.angle - b.angle) < 0;
+  // Only looks at what lies near: a sheet can have thousands of texts.
+  const cell = 24;
+  const grid = new Map<string, SheetText[]>();
+  const key = (x: number, y: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  for (const t of texts) {
+    const reach = [Math.abs(Math.cos(t.angle)) * t.w / 2 + cell, Math.abs(Math.sin(t.angle)) * t.w / 2 + cell];
+    if (Math.max(...reach) > 40 * cell) continue;
+    for (let x = Math.floor((t.c.x - reach[0]) / cell); x <= Math.floor((t.c.x + reach[0]) / cell); x++)
+      for (let y = Math.floor((t.c.y - reach[1]) / cell); y <= Math.floor((t.c.y + reach[1]) / cell); y++) (grid.get(`${x},${y}`) ?? grid.set(`${x},${y}`, []).get(`${x},${y}`)!).push(t);
+  }
+  const gone = new Set<SheetText>();
+  const made = new Map<SheetText, SheetText>();
+  for (const top of bare) {
+    if (gone.has(top)) continue;
+    const near = grid.get(key(top.c.x, top.c.y)) ?? [];
+    const low = near.find((q) => {
+      if (q === top || gone.has(q) || !/^(2|4|8|16|32|64)$/.test(q.text.trim()) || Number(top.text) >= Number(q.text) || Number(top.text) % 2 === 0 || turned(top, q) || Math.abs(q.h / top.h - 1) > 0.1) return false;
+      const d = from(top, q.c);
+      return d.up < -0.55 * top.h && d.up > -1.5 * top.h && Math.abs(d.along) < 0.5 * top.h;
+    });
+    if (!low) continue;
+    const mid = { x: (top.c.x + low.c.x) / 2, y: (top.c.y + low.c.y) / 2 };
+    const wide = Math.max(top.w, low.w);
+    // The number before it, which may already have the inch mark that stands behind.
+    const host = near.filter((q) => q !== top && q !== low && !gone.has(q) && /^\D{0,2}[\d'’′ -]*["”″]?/.test(q.text) && /[\d"”″]/.test(q.text) && !turned(top, q) && q.h > 0.95 * top.h && q.h < 2.6 * top.h).map((q) => ({ q, d: from(q, mid) })).filter(({ q, d }) => Math.abs(d.up) < 0.45 * q.h && d.along > -q.w / 2 - wide && d.along < q.w / 2 + wide / 2 + 0.5 * q.h).sort((a, b) => Math.abs(a.d.along) - Math.abs(b.d.along))[0];
+    if (!host) continue;
+    const { q, d } = host;
+    const old = made.get(q) ?? q;
+    const m = /^(.*?\d)?\s*(["”″].*)?$/.exec(old.text);
+    if (!m || /\/\d/.test(old.text)) continue;
+    const text = `${m[1] ? `${m[1]} ` : ""}${top.text.trim()}/${low.text.trim()}${m[2] ?? ""}`;
+    // Reaches from the number to the end of the fraction.
+    const [a, b] = [Math.min(-q.w / 2, d.along - wide / 2), Math.max(q.w / 2, d.along + wide / 2)];
+    const by = (a + b) / 2;
+    made.set(q, { ...old, text, w: b - a, c: { x: q.c.x + Math.cos(q.angle) * by, y: q.c.y + Math.sin(q.angle) * by } });
+    gone.add(top).add(low);
+  }
+  return gone.size ? texts.filter((t) => !gone.has(t)).map((t) => made.get(t) ?? t) : texts;
+}
+
 /** Texts that were written in pieces, put together again, and those that belong apart: one line or one size each. */
 export function joinTexts(texts: SheetText[]): SheetText[] {
   const left = (t: SheetText) => ({ x: t.c.x - (Math.cos(t.angle) * t.w) / 2, y: t.c.y - (Math.sin(t.angle) * t.w) / 2 });
   const out: SheetText[] = [];
   const rows = new Map<string, SheetText[]>();
-  for (const t of texts.flatMap(apart)) {
+  for (const t of stacked(texts).flatMap(apart)) {
     const key = `${Math.round(t.angle * 50)} ${Math.round(t.h * 2)} ${Math.round((t.c.y * Math.cos(t.angle) - t.c.x * Math.sin(t.angle)) / Math.max(1, t.h * 0.3))}`;
     rows.set(key, [...(rows.get(key) ?? []), t]);
   }
@@ -52,7 +102,7 @@ export function joinTexts(texts: SheetText[]): SheetText[] {
       if (last && gap > -0.3 * t.h && gap < 0.6 * t.h && !/["”″]\s*$/.test(last.text)) {
         const w: number = along(t) + t.w - along(last);
         const p = left(last);
-        last.text += gap > 0.15 * t.h && !/\s$/.test(last.text) ? ` ${t.text}` : t.text;
+        last.text += (gap > 0.15 * t.h || (/\d$/.test(last.text) && /^\d+\/\d/.test(t.text))) && !/\s$/.test(last.text) ? ` ${t.text}` : t.text;
         last.w = w;
         last.c = { x: p.x + (Math.cos(t.angle) * w) / 2, y: p.y + (Math.sin(t.angle) * w) / 2 };
       } else out.push((last = { ...t }));
@@ -192,6 +242,20 @@ export function readDims(page: SheetPage, texts: SheetText[], scale?: number, un
   });
   const drawn = [false, true].map((up) => long.filter((s) => s.up === up));
 
+  /** The lines at one height, found quickly: a sheet has tens of thousands. */
+  const linesAt = (up: boolean, at: number): Stretch[] => {
+    const all = drawn[+up];
+    let [lo, hi] = [0, all.length];
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (all[mid].at <= at - 0.5) lo = mid + 1;
+      else hi = mid;
+    }
+    let end = lo;
+    while (end < all.length && all[end].at < at + 0.5) end++;
+    return all.slice(lo, end);
+  };
+
   interface Pick {
     d: SheetDim;
     off: number;
@@ -219,7 +283,7 @@ export function readDims(page: SheetPage, texts: SheetText[], scale?: number, un
           const gap = inside && Math.abs(at - c) < deep ? [s - half - 1.4 * t.h, s + half + 1.4 * t.h] : [b, b];
           const need = Math.max(0, Math.min(gap[0], b) - a) + Math.max(0, b - Math.max(gap[1], a));
           let have = 0;
-          for (const l of drawn[+up]) if (Math.abs(l.at - at) < 0.5) have += Math.max(0, Math.min(l.b, gap[0], b) - Math.max(l.a, a)) + Math.max(0, Math.min(l.b, b) - Math.max(l.a, gap[1], a));
+          for (const l of linesAt(up, at)) have += Math.max(0, Math.min(l.b, gap[0], b) - Math.max(l.a, a)) + Math.max(0, Math.min(l.b, b) - Math.max(l.a, gap[1], a));
           if (need > 0.5 && have < 0.8 * need) continue;
           out.push({ d: { up, at, a, b, value, text: t.text, inside }, off: Math.abs(at - c), line: need > 0.5 ? 1 : 0 });
         }
