@@ -88,7 +88,7 @@ export function planPen(o: PlanAt, tag: string) {
   };
 
   return {
-    k, group, shapes, box, line, circle, text,
+    k, group, shapes, box, line, circle, text, string,
     /**
      * What is measured of a house: on every side its own corners and porches, and the whole length at the bottom and the left.
      * `whole` is what the strings stand outside of. Gives back how much room they take on each side.

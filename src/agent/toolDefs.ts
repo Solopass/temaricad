@@ -850,6 +850,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "draw_window_types",
+    description:
+      "Draw the window types of a floor plan, as they stand beside a window schedule: every kind of window once as it looks from outside, with its letter, width and height, sill height, how it opens, how many there are, notes and a title. The app takes all of it from the plan and the schedule, so never draw it from lines. " +
+      "Call it after schedule_openings, where heights and types such as CASEMENT, AWNING or DOUBLE HUNG are given; {} is enough. doors: true draws the door types too. notes: false leaves out the notes. Called again it draws them anew.",
+    inputSchema: obj({ doors: { type: "boolean" }, notes: { type: "boolean" } }, []),
+  },
+  {
     name: "schedule_rooms",
     description:
       "Draw the room finish schedule of a floor plan: a table with a row for every named room, saying what covers its floor, base, walls and ceiling, how high the ceiling is, and remarks. The app finds the rooms and places the table, so never build it from texts or add_table. Call it after the rooms have names, and again after a change. " +
@@ -1245,6 +1252,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   add_rooms: "building",
   dimension_plan: "building",
   schedule_openings: "building",
+  draw_window_types: "building",
   schedule_rooms: "building",
   draw_roof: "building",
   draw_elevations: "building",

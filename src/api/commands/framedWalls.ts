@@ -13,6 +13,7 @@ import { planWalls } from "../../state/planDims";
 import { roofsOf } from "../../state/roof";
 import { sectionsOf } from "../../state/sections";
 import { type Look, markShapes, nextNumber, titleFollows, titleShapes, viewTitles } from "../../state/viewMarks";
+import { ownLayer } from "./placePlan";
 import { CommandError, assertLayerWritable, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId } from "../session";
 
@@ -121,16 +122,10 @@ register({
     const layers = [...s.doc.layers];
     const layerFor = (ref: unknown, name: string, scale: number): Layer => {
       if (ref !== undefined) return layerByRef(s, ref);
-      for (let n = 1; ; n++) {
-        const full = n === 1 ? name : `${name} ${n}`;
-        const there = layers.find((l) => l.name === full);
-        if (there && (there.scale !== scale || there.locked || there.frozen || !there.visible)) continue;
-        if (there) return there;
-        const layer: Layer = { id: newId("layer"), name: full, visible: true, locked: false, scale };
-        ops.push({ op: "layer", before: null, after: layer, index: layers.length });
-        layers.push(layer);
-        return layer;
-      }
+      const { layer, ops: more } = ownLayer(layers, name, scale);
+      ops.push(...more);
+      if (more.length) layers.push(layer);
+      return layer;
     };
     const own = (v: FoundWallCut | undefined) => (v ? layerByRef(s, v.carrier.layerId) : undefined);
     const wallLayer = (a.layer === undefined ? own(old.find((v) => v.recipe.view === "wall")) : undefined) ?? layerFor(a.layer, "Wall sections", isImperial(units) ? 16 : 20);

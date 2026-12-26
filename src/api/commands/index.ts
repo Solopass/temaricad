@@ -12,6 +12,7 @@ import "./planDims";
 import "./roomDims";
 import "./schedule";
 import "./roomSchedule";
+import "./openingTypes";
 import "./holes";
 import "./holeDims";
 import "./readPanels";

@@ -8,6 +8,7 @@ import { entityToRings, pointInRings, ringArea } from "../../kernel/regionOps";
 import type { BBox, Entity, Id } from "../../kernel/types";
 import { type Vec2, cross, dist, sub } from "../../kernel/vec";
 import { scheduleProblems } from "../../state/openingSchedule";
+import { typesProblems } from "../../state/openingTypes";
 import { roomDimProblems } from "../../state/roomDims";
 import { roomScheduleProblems } from "../../state/roomSchedule";
 import { isViewMark } from "../../kernel/openingTags";
@@ -93,7 +94,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   const together = (a: Entity, b: Entity) => !!a.groups?.some((g) => b.groups?.includes(g));
 
   // Groups that the program drew whole, such as panel layouts and details. Their lines end and their words stand where they should.
-  const ours = new Set(items.flatMap(({ e }) => ((e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats || e.panelView || e.wallCut || e.foundation || e.framing || e.elevation || e.section)) || (e.kind === "text" && e.table) ? (e.groups ?? []).slice(-1) : [])));
+  const ours = new Set(items.flatMap(({ e }) => ((e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats || e.panelView || e.wallCut || e.foundation || e.framing || e.openingTypes || e.elevation || e.section)) || (e.kind === "text" && e.table) ? (e.groups ?? []).slice(-1) : [])));
 
   // Closed shapes, with their outline worked out once.
   const closed = solidItems.flatMap((x) => {
@@ -247,7 +248,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   const listed = new Set(doc.titleBlock?.revisions?.map((r) => r.no));
   for (const no of new Set(marksOf(doc).map((m) => m.no)))
     if (!listed.has(no)) out.push({ type: "revision", ids: marksOf(doc).filter((m) => m.no === no).flatMap((m) => m.members.map((e) => e.id)), message: `The marks of revision ${no} have no line in the title block's list. Add it with revisions.add, or give them another number with revisions.edit.` });
-  for (const p of [...scheduleProblems(doc, ctx), ...roomScheduleProblems(doc, ctx)]) out.push({ type: "schedule", ...p });
+  for (const p of [...scheduleProblems(doc, ctx), ...roomScheduleProblems(doc, ctx), ...typesProblems(doc, ctx)]) out.push({ type: "schedule", ...p });
   for (const p of roomDimProblems(doc)) out.push({ type: "dimension-inside", ...p });
   return { problems: out };
 }
