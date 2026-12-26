@@ -317,8 +317,9 @@ describe("plans the local model drew wrong on 2026-12-25", () => {
     const doors = [door(1000, 0, l.bottom), door(5050, 1000, l.right), door(2500, 4050, l.top)];
     const r = await run("insert_symbols", { symbols: [...doors, door(8100, 5500, bath.right)] });
     expect(said(r)).toMatch(/"Bath" can only be reached from outdoors.*For a door from "Bath" to "Kitchen"/);
+    // With a door to the kitchen as well, the one to the garden is what is left to say.
     await run("insert_symbols", call(r, /outdoors/));
-    expect(kinds()).toEqual([]);
+    expect(kinds()).toEqual(["bath_outdoors"]);
 
     useDocumentStore.getState().load(newDocument());
     await run("new_drawing", { type: "building", units: "mm" });

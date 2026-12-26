@@ -3,6 +3,7 @@
 // strict table index types, unique deferred IDs on thin-panel retries, and full shop-drawing round-trips.
 import { describe, expect, test } from "bun:test";
 import "../src/api/commands";
+import { parseLength } from "../src/kernel/units";
 import { execute } from "../src/api/registry";
 import { Session } from "../src/api/session";
 import { runAgentTool } from "../src/agent/tools";
@@ -221,7 +222,7 @@ describe("CAD live invariants", () => {
     expect((back.layouts ?? []).length).toBe((doc.layouts ?? []).length);
   });
 
-  test("imperial panel layout parses feet/inches to exact mm geometry and returns lengthUnit mm", async () => {
+  test("imperial panel layout parses feet/inches to exact mm geometry and tells lengths in feet and inches", async () => {
     useDocumentStore.getState().load({ ...newDocument(), units: "architectural" });
     await call("draw_panels", {
       name: "west",
@@ -233,8 +234,8 @@ describe("CAD live invariants", () => {
     });
     const fix = await call("draw_panel_fixings", { panels: "west", name: "fix" });
     expect(typeof fix.rivets).toBe("number");
-    expect(fix.lengthUnit).toBe("mm");
-    expect((fix.length as number)).toBeGreaterThan(0);
+    expect(fix.lengthUnit).toBeUndefined();
+    expect(parseLength(fix.length as string, "architectural")).toBeGreaterThan(0);
 
     const carrier = useDocumentStore.getState().doc.entities.find((e) => e.kind === "polyline" && e.panels)!;
     expect(carrier.kind === "polyline" && carrier.panels!.width).toBeCloseTo(20 * 304.8, 3);
