@@ -42,7 +42,8 @@ test("a list says first what is not certain, and what nobody gave", async () => 
   const doubtful = r.sizes.reduce((s: number, q: { doubtful?: number }) => s + (q.doubtful ?? 0), 0);
   expect(doubtful).toBeGreaterThan(0);
   expect(r.status).toStartWith(`NOT CERTAIN: ${doubtful} of 16 panels`);
-  expect(r.doubts).toHaveLength(doubtful);
+  expect(r.doubts.reduce((t: number, d: { count: number }) => t + d.count, 0)).toBe(doubtful);
+  expect(r.doubts[0]).toMatchObject({ panels: expect.stringContaining("P-"), why: expect.any(String), ids: [expect.stringMatching(/^1:\d+,\d+$/)] });
   expect(r.tellUser).toContain("folded edges were not given");
   expect(r.tellUser).toContain("Don't call the list certain");
   // Without a doubt it is still not checked.
@@ -69,7 +70,7 @@ test("corrections go into the drawing, one step each, and can't settle a doubt",
   expect(set.sizes.find((s: { width: string }) => s.width === '31 1/2"').count).toBe(3);
   // One number is many panels: which one has to be said.
   await expect(call("correct_cut_list", { action: "leave_out", panel: "P-1" })).rejects.toThrow(/is 11 panels, so say which one by its id/);
-  const alone = r.doubts[0].id;
+  const alone = r.doubts[0].ids[0];
   // Giving a doubtful panel the size it was read with is no correction.
   await expect(call("correct_cut_list", { action: "set_size", panel: alone, height: '24"' })).rejects.toThrow(/already/);
   expect(await call("correct_cut_list", { action: "leave_out", panel: alone })).toMatchObject({ panels: 15, changedByHand: 4 });

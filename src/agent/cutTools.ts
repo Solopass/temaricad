@@ -5,7 +5,7 @@ import { fixesOf } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import type { PdfSource } from "../kernel/underlay";
 import { isPdf } from "../io/pdfPage";
-import { type ColorList, type CutCheck, type CutList, type CutLists, type CutPage, CutListProblem, NO_KEY, areaText, colorNamed, foldText, hexOf, makeCutList, nameOf, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists } from "../state/cutList";
+import { type ColorList, type CutCheck, type CutList, type CutLists, type CutPage, CutListProblem, NO_KEY, areaText, colorNamed, foldText, hexOf, makeCutList, nameOf, namedColors, oneOfAll, readCutPage, reasonOf, sheetColors, togetherLists } from "../state/cutList";
 import { allWorkbook, cutMarkedPdf, cutWorkbook } from "../state/cutListFiles";
 import { CHECK_WARNING, USUAL_QUESTIONS, firstCheck, questionsText } from "../state/firstCheck";
 import { pdfSource } from "../state/ontoPdf";
@@ -76,7 +76,15 @@ const extrasOf = (l: CutList) => ({ folds: l.fold ? foldText(l.fold, l.units) : 
 function answerFor(list: CutList, name: string, file: string) {
   const say = (mm: number) => lengthText(mm, list.units);
   const unsure = unsureIn(list);
-  const doubts = list.pieces.filter((p) => p.doubt && !list.areas.find((a) => a.letter === p.area)?.out);
+  // Every doubtful panel is named, those with one reason together: a cut-off list would leave the rest without a reason.
+  const doubts = new Map<string, typeof list.pieces>();
+  let bits = 0;
+  for (const p of list.pieces) {
+    if (!p.doubt || list.areas.find((a) => a.letter === p.area)?.out) continue;
+    if (p.out) bits++;
+    else (doubts.get(reasonOf(p.doubt)) ?? doubts.set(reasonOf(p.doubt), []).get(reasonOf(p.doubt))!).push(p);
+  }
+  const numbers = (ps: typeof list.pieces) => [...new Set(ps.map((p) => p.id))].map((id) => { const k = ps.filter((p) => p.id === id).length; return k > 1 ? `${id} (${k} of them)` : id; }).join(", ");
   const areas = list.areas.filter((a) => a.pieces);
   return {
     status: statusOf(unsure, list.count),
@@ -84,11 +92,12 @@ function answerFor(list: CutList, name: string, file: string) {
     color: name,
     panels: list.count,
     faceArea: areaText(list.face, list.units),
-    material: areaText(list.order, list.units),
+    ...(list.fold || list.waste !== null ? { material: areaText(list.order, list.units) } : {}),
     ...extrasOf(list),
     sizes: short(list.sizes.map((s) => ({ panel: s.id, count: s.count, width: say(s.width), height: say(s.height), ...(list.fold ? { cutWidth: say(s.cutWidth), cutHeight: say(s.cutHeight) } : {}), ...(s.words ? { shape: s.words } : {}), ...(s.unsure ? { doubtful: s.unsure } : {}) })), 40),
     ...(areas.length > 1 ? { areas: short(areas.map((a) => ({ area: a.letter, page: a.page, panels: a.pieces, ...(a.out ? { counted: false } : {}) })), 30) } : {}),
-    ...(doubts.length ? { doubts: short(doubts.map((p) => ({ id: p.key, panel: p.out ? "not counted" : p.id, why: p.doubt! })), 20) } : {}),
+    ...(doubts.size ? { doubts: [...doubts].sort((a, b) => b[1].length - a[1].length).map(([why, ps]) => ({ panels: numbers(ps), count: ps.length, why, ids: short(ps.map((p) => p.key), 8) })) } : {}),
+    ...(bits ? { notCounted: `${n(bits, "small bit")} of this color, too small for a panel.` } : {}),
     ...(list.pieces.some((p) => p.hand) ? { changedByHand: list.pieces.filter((p) => p.hand).length } : {}),
     check: checksIn(list.checks, 12),
     tellUser: tellUser(unsure, !!list.fold, list.waste !== null, list.pieces.filter((p) => p.hand === "size" && !p.out).length),
@@ -103,7 +112,7 @@ function answerForAll(all: CutLists, file: string) {
     file,
     color: "all",
     panels: count,
-    colors: lists.map(({ name, list }) => ({ color: name, panels: list.count, sizes: list.sizes.length, faceArea: areaText(list.face, list.units), material: areaText(list.order, list.units), ...extrasOf(list), doubtful: unsureIn(list) })),
+    colors: lists.map(({ name, list }) => ({ color: name, panels: list.count, sizes: list.sizes.length, faceArea: areaText(list.face, list.units), ...(list.fold || list.waste !== null ? { material: areaText(list.order, list.units) } : {}), ...extrasOf(list), doubtful: unsureIn(list) })),
     ...(none.length ? { withoutPanels: none } : {}),
     check: checksIn(all.checks, 12),
     tellUser: tellUser(unsure, lists.every((c) => c.list.fold), lists.every((c) => c.list.waste !== null)),
@@ -190,7 +199,7 @@ export const CUT_HANDLERS: Record<string, Handler> = {
     if (a.panel !== undefined && a.area !== undefined) fail("Give panel or area, not both.");
     /** The panels that a number or a place means. */
     const meant = () => {
-      if (typeof a.panel !== "string" || !a.panel.trim()) return fail("Give 'panel': its number in the list, such as P-2, or its id from doubts.");
+      if (typeof a.panel !== "string" || !a.panel.trim()) return fail("Give 'panel': its number in the list, such as P-2, or one of the ids in doubts.");
       const it = a.panel.trim();
       const found = list.pieces.filter((p) => !p.out && (p.id.toLowerCase() === it.toLowerCase() || p.key === it));
       if (!found.length) fail(`There is no counted panel "${it}" in this list. Numbers can change with every correction: use those of the last answer.`);
