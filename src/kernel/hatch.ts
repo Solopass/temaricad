@@ -78,6 +78,9 @@ export const PATTERNS: HatchPattern[] = [
   ...MATERIALS.map((m) => ({ id: m.id, label: m.label, solid: m.color, painted: true })),
 ];
 
+/** What walls and roofs are covered with, in real sizes. */
+export const REAL_PATTERNS = PATTERNS.filter((p) => p.real).map((p) => p.id);
+
 export const patternById = (id: string | undefined) => PATTERNS.find((p) => p.id === id);
 
 /** How much larger than written a pattern is drawn. */

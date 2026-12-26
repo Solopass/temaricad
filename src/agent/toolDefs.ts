@@ -2,6 +2,7 @@
 // Pure data that imports only text, so the MCP bridge server (bridge/) can load it
 // without pulling in the stores. The app runs them in ./tools.ts.
 import { LAYER_WORK } from "../kernel/types";
+import { REAL_PATTERNS } from "../kernel/hatch";
 import { FADE, MATERIAL_IDS } from "../kernel/materials";
 import { DETAIL_KINDS, DETAIL_SYSTEMS, FRAMINGS, JOINT_FILLS } from "../kernel/panelDetails";
 import { ACROSS, CORNER_KINDS, SYSTEM_IDS, UP } from "../kernel/panels";
@@ -872,6 +873,21 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "draw_elevations",
+    description:
+      "Draw the outside views (elevations) of a building from its floor plan: the app works out walls, doors, windows, the roof, porches, ground, heights, slope and titles for all four sides, so never draw these from lines. " +
+      "Call it after draw_roof, which holds the wall height and the porches, and after schedule_openings when heights of doors and windows are given; {} is enough. sides: only when not all four are wanted: bottom is the side at the foot of the plan. siding and roofing: what covers walls and roof. ground: how far the ground lies below the floor. Called again after a change it draws the views anew in their places. It adds titles itself.",
+    inputSchema: obj(
+      {
+        sides: { type: "array", minItems: 1, maxItems: 4, items: { type: "string", enum: ["bottom", "right", "top", "left"] } },
+        siding: { type: "string", enum: [...REAL_PATTERNS, "none"] },
+        roofing: { type: "string", enum: [...REAL_PATTERNS, "none"] },
+        ground: len,
+      },
+      [],
+    ),
+  },
+  {
     name: "mark_views",
     description:
       "Titles under the views of a drawing (floor plan, elevation, section, detail), the marks that send the reader from one view to another, and gridlines, as on professional sheets. The app draws circles, arrows and lines and fills in view numbers, sheet numbers and scales, and keeps them right when a view or sheet gets another number, so never build these from circles and texts. " +
@@ -1167,6 +1183,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   dimension_plan: "building",
   schedule_openings: "building",
   draw_roof: "building",
+  draw_elevations: "building",
   add_walls: "building",
   set_wall_style: "building",
   tag_rooms: "building",

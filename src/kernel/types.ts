@@ -5,6 +5,7 @@ import type { FixingSettings } from "./fixings";
 import type { PanelDetails } from "./panelDetails";
 import type { SectionSettings } from "./wallSection";
 import type { PanelLayout } from "./panels";
+import type { ElevationRecipe } from "../state/elevations";
 import type { RoofSpec } from "./roof";
 import type { SolidsRecipe } from "./solidItems";
 import type { Picture } from "./picture";
@@ -144,6 +145,8 @@ export interface PolylineEntity extends EntityBase {
   panelView?: PanelView & { k: number; shapes: number };
   /** On the outline of a roof plan: what the roof is made from, and where the first point of the outline lies on the floor plan. See state/roof. */
   roof?: RoofSpec & { origin: Vec2; shapes: number };
+  /** On the ground line of an outside view that was made from the floor plan and the roof plan. See state/elevations. */
+  elevation?: ElevationRecipe;
 }
 
 export interface DoubleLineEntity extends EntityBase {

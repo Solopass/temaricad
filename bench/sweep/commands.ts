@@ -126,6 +126,11 @@ const builders: Record<string, () => Ids> = {
     const r = must("room.tag", { name: "Office", at: [2000, 1500], id: "K1" });
     return { room: r.created?.[0] ?? "K1" };
   },
+  roof: () => {
+    const i = builders.openings();
+    must("draw.roof", {});
+    return i;
+  },
   openings: () => {
     const i = builders.walls();
     must("opening.add", { wall: "W1", symbol: "builtin:door-single", at: 1000 });
@@ -233,6 +238,7 @@ export const GOOD: Record<string, Good> = {
   "draw.planDims": ["walls", { openings: "center" }],
   "draw.schedule": ["openings", { doorHeight: 2032, windowHeight: 1200, windowSill: 900, doors: "type", set: [{ mark: "A", type: "CASEMENT", height: 1000 }] }],
   "draw.roof": ["walls", { form: "hip", rise: 8, eave: 400, extras: [{ from: [1000, -2000], to: [3000, -58], form: "gable" }] }],
+  "draw.elevations": ["roof", { sides: ["bottom", "left"], siding: "brick-veneer", roofing: "tile", ground: 300, trim: 60 }],
   "draw.viewTitle": ["shapes", { name: "PLAN", at: [0, -600] }],
   "draw.mark": ["shapes", { kind: "section", view: "PLAN", from: [0, 200], to: [1000, 200], look: "up" }],
   "draw.grid": ["walls", { x: [0, 4000], y: [0, 3000] }],
