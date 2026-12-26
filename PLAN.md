@@ -85,6 +85,13 @@ Building sections:
 - They don't change by themselves when the plan does: `check` says so, and calling the command again draws them anew.
 - Not tried with the local AI model yet.
 
+Wall sections of houses:
+
+- Wood-framed walls on a concrete slab with a footing all around, under an eave or a flat roof. No gable walls, crawl spaces, basements, upper floors, masonry or log walls, and no jamb detail.
+- Studs, bolts, insulation values, slab, footing, gutter and trims are usual sizes from guides of building departments and the residential code. The program doesn't know the place: frost, snow, wind, earthquakes and the energy code can ask for more. No engineer has checked the drawings.
+- The words can't be changed one by one without losing the change when the views are drawn again.
+- Not tried with the local AI model yet.
+
 Titles and marks:
 
 - Gridlines aren't tied to the columns or walls they stand on: they don't move along, and two of them drawn in two steps both begin at 1 or A.
@@ -93,7 +100,7 @@ Titles and marks:
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
 - Foundation and framing plans made from the floor plan.
-- Wall sections and details of framed walls and their foundations (the ready ones are for panel walls), and interior elevations.
+- Interior elevations, and details of window jambs and wet rooms.
 - Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.
 

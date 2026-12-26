@@ -6,6 +6,7 @@ import type { PanelDetails } from "./panelDetails";
 import type { SectionSettings } from "./wallSection";
 import type { PanelLayout } from "./panels";
 import type { ElevationRecipe } from "../state/elevations";
+import type { WallCutRecipe } from "../state/framedWalls";
 import type { SectionRecipe } from "../state/sections";
 import type { RoofSpec } from "./roof";
 import type { SolidsRecipe } from "./solidItems";
@@ -150,6 +151,8 @@ export interface PolylineEntity extends EntityBase {
   elevation?: ElevationRecipe;
   /** On the ground line of a building section that was made from the floor plan and the roof plan. See state/sections. */
   section?: SectionRecipe;
+  /** On the first shape of a wall section or of one of its details. See state/framedWalls. */
+  wallCut?: WallCutRecipe;
 }
 
 export interface DoubleLineEntity extends EntityBase {

@@ -23,6 +23,7 @@ import "./viewMarks";
 import "./roof";
 import "./elevations";
 import "./sections";
+import "./framedWalls";
 import "./panels";
 import "./panelDetails";
 import "./panelFlats";
