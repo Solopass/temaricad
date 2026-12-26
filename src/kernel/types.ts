@@ -8,6 +8,7 @@ import type { PanelLayout } from "./panels";
 import type { ElevationRecipe } from "../state/elevations";
 import type { WallCutRecipe } from "../state/framedWalls";
 import type { FoundationRecipe } from "../state/foundations";
+import type { InteriorRecipe } from "../state/interiors";
 import type { FramingRecipe } from "../state/framings";
 import type { TypesRecipe } from "../state/openingTypes";
 import type { SectionRecipe } from "../state/sections";
@@ -160,6 +161,8 @@ export interface PolylineEntity extends EntityBase {
   foundation?: FoundationRecipe;
   /** On the outside of the first building of a roof framing plan. See state/framings. */
   framing?: FramingRecipe;
+  /** On the outline of the wall in a view of the inside of a room. See state/interiors. */
+  interior?: InteriorRecipe;
   /** On the frame of the first of the drawings of window and door types. See state/openingTypes. */
   openingTypes?: TypesRecipe;
 }

@@ -119,6 +119,15 @@ Dimensions inside rooms:
 - They don't move with the walls. `check` says so, and running it again draws them anew.
 - Not tried with the local AI model yet.
 
+Views of inside walls:
+
+- Walls that are square to the page, of rooms with a name. An island and what else stands free in a room is not drawn.
+- A counter is a line 17 to 28 inches from its wall, in a room with fixtures or a name such as Kitchen. Each cabinet door is as wide as its neighbor; real cabinet sizes, corner cabinets and hinge sides are not worked out.
+- Counters of 36" (vanities 34 1/2"), tile to 84" and the other heights are usual ones and can't be set yet. Finishes stay in the room finish schedule.
+- Ceilings are drawn flat, also where a room is open to the roof.
+- The mark on the plan is left out where a small room has no clear place, and the program says so.
+- Not tried with the local AI model yet.
+
 Window and door types:
 
 - One picture per kind, as simple as in the outside views: no grids between panes, no trim, no hardware, and no sections through frames.
@@ -140,7 +149,7 @@ Titles and marks:
 
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
-- Interior elevations, and details of window jambs and wet rooms.
+- Details of window jambs and wet rooms.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.
 
 Sheets, text and revisions:
