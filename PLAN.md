@@ -99,6 +99,15 @@ Foundation plans of houses:
 - Only buildings with level and upright walls. Sizes are usual ones; nobody has calculated them.
 - Not tried with the local AI model yet.
 
+Roof framing plans of houses:
+
+- The roof only: no floor framing, no wall bracing, no plan of the ceiling joists that tie rafters together.
+- Trusses are lines at even distances. Their shape, girders and hip sets come from the truss maker; a hip roof is shown with rafters.
+- Headers come from one table of the residential code (2018, roof and ceiling, ground snow up to 30 psf). An upper floor, more snow or other wood is not worked out. Rafters, ridge, hips and valleys get no sizes. Metric sizes are the next larger usual ones.
+- Porch beams are sized with the same table, taking the house as the span. Posts stand at porch corners only.
+- Openings in the roof for a chimney, skylight or attic hatch are not drawn. Only buildings with level and upright walls.
+- Not tried with the local AI model yet.
+
 Titles and marks:
 
 - Gridlines aren't tied to the columns or walls they stand on: they don't move along, and two of them drawn in two steps both begin at 1 or A.
@@ -106,7 +115,6 @@ Titles and marks:
 
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
-- Roof framing plans.
 - Interior elevations, and details of window jambs and wet rooms.
 - Dimensions inside rooms, a schedule of room finishes, and drawings of the window types.
 - In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.

@@ -16,7 +16,7 @@ import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
 import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
-import { openElevations, openFoundation, openRoof, openSection, openWallSection } from "../state/roofCommands";
+import { openElevations, openFoundation, openFraming, openRoof, openSection, openWallSection } from "../state/roofCommands";
 import { openSchedule } from "../state/openingSchedule";
 import { dimensionFloorPlan } from "../state/planDimsCommand";
 import { openCorners } from "../state/cornerRelief";
@@ -424,6 +424,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen }: { palette
           { label: "Building Section…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openSection },
           { label: "Wall Section…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openWallSection },
           { label: "Foundation Plan…", disabled: !ds.doc.entities.some((e) => e.kind === "wall"), run: openFoundation },
+          { label: "Roof Framing Plan…", disabled: !ds.doc.entities.some((e) => e.kind === "wall" || (e.kind === "polyline" && e.roof)), run: openFraming },
           { label: "Titles & Marks", run: () => useToolStore.getState().setTool("viewmark") },
           { label: "Flip Dimension", shortcut: sc("dim.flip"), disabled: !editable.some((e) => e.kind === "dimension"), run: flipSelectedDimensions },
           { label: "Dimension Text…", shortcut: sc("dim.text"), disabled: !editable.some((e) => e.kind === "dimension"), run: () => editDimensionText() },

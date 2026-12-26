@@ -929,6 +929,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: obj({ footing: len, notes: { type: "boolean" } }, []),
   },
   {
+    name: "draw_framing",
+    description:
+      "Draw the roof framing plan of a wood-framed house beside its floor plan: trusses, rafters or joists over the walls, ridge, hips, valleys, porch beams and posts, headers over doors and windows with their marks, a table of headers and beams with sizes, dimensions, words, notes and a title. The app works out all of it from the walls, openings and roof, so never draw it from lines. " +
+      "Call it after draw_roof; {} is enough. frame: trusses (made in a shop) or rafters (cut on site), only for a gable roof. spacing: from one to the next. Called again it draws the plan anew.",
+    inputSchema: obj({ frame: { type: "string", enum: ["trusses", "rafters"] }, spacing: len, notes: { type: "boolean" } }, []),
+  },
+  {
     name: "mark_views",
     description:
       "Titles under the views of a drawing (floor plan, elevation, section, detail), the marks that send the reader from one view to another, and gridlines, as on professional sheets. The app draws circles, arrows and lines and fills in view numbers, sheet numbers and scales, and keeps them right when a view or sheet gets another number, so never build these from circles and texts. " +
@@ -1228,6 +1235,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_section: "building",
   draw_wall_section: "building",
   draw_foundation: "building",
+  draw_framing: "building",
   add_walls: "building",
   set_wall_style: "building",
   tag_rooms: "building",

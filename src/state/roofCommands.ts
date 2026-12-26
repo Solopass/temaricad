@@ -1,4 +1,4 @@
-// Arrange ▸ Outside Views, Building Section, Wall Section, Foundation Plan and Roof Plan: open their windows. That of the roof takes selected rectangles as the posts of porches.
+// Arrange ▸ Outside Views, Building Section, Wall Section, Foundation Plan, Roof Framing Plan and Roof Plan: open their windows. That of the roof takes selected rectangles as the posts of porches.
 import type { Rect } from "../kernel/roof";
 import type { CadDocument, Id } from "../kernel/types";
 
@@ -6,6 +6,7 @@ export const openElevations = () => void window.dispatchEvent(new CustomEvent("t
 export const openSection = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "section.open" }));
 export const openWallSection = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "wallSection.open" }));
 export const openFoundation = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "foundation.open" }));
+export const openFraming = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "framing.open" }));
 export const openRoof = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "roof.open" }));
 
 /** Level rectangles among the selected objects, drawn as rectangles or as closed lines. */

@@ -11,6 +11,7 @@ import { scheduleProblems } from "../../state/openingSchedule";
 import { isViewMark } from "../../kernel/openingTags";
 import { elevationProblems } from "../../state/elevations";
 import { foundationProblems } from "../../state/foundations";
+import { framingProblems } from "../../state/framings";
 import { wallCutProblems } from "../../state/framedWalls";
 import { sectionProblems } from "../../state/sections";
 import { roofProblems, roofsOf } from "../../state/roof";
@@ -20,7 +21,7 @@ import { register } from "../registry";
 import type { SessionLike } from "../session";
 
 export interface Problem {
-  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away" | "dimension-inside" | "schedule" | "mark" | "roof" | "elevation" | "section" | "wall-section" | "foundation";
+  type: "revision" | "text-overlap" | "text-too-wide" | "hidden" | "duplicate" | "gap" | "spacing" | "far-away" | "dimension-inside" | "schedule" | "mark" | "roof" | "elevation" | "section" | "wall-section" | "foundation" | "framing";
   ids: Id[];
   message: string;
 }
@@ -90,7 +91,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   const together = (a: Entity, b: Entity) => !!a.groups?.some((g) => b.groups?.includes(g));
 
   // Groups that the program drew whole, such as panel layouts and details. Their lines end and their words stand where they should.
-  const ours = new Set(items.flatMap(({ e }) => ((e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats || e.panelView || e.wallCut || e.foundation)) || (e.kind === "text" && e.table) ? (e.groups ?? []).slice(-1) : [])));
+  const ours = new Set(items.flatMap(({ e }) => ((e.kind === "polyline" && (e.panels || e.panelDetails || e.panelFlats || e.panelView || e.wallCut || e.foundation || e.framing || e.elevation || e.section)) || (e.kind === "text" && e.table) ? (e.groups ?? []).slice(-1) : [])));
 
   // Closed shapes, with their outline worked out once.
   const closed = solidItems.flatMap((x) => {
@@ -224,6 +225,7 @@ export function checkDrawing(s: SessionLike): { problems: Problem[]; skipped?: s
   out.push(...sectionProblems(doc, roofsOf(doc)).map((m) => ({ type: "section" as const, ...m })));
   out.push(...wallCutProblems(doc, roofsOf(doc)).map((m) => ({ type: "wall-section" as const, ...m })));
   out.push(...foundationProblems(doc, roofsOf(doc)).map((m) => ({ type: "foundation" as const, ...m })));
+  out.push(...framingProblems(doc, roofsOf(doc)).map((m) => ({ type: "framing" as const, ...m })));
   out.push(...lostMarks(doc).map((m) => ({ type: "mark" as const, ...m })));
 
   // One object far from all the others: usually a slip in a coordinate.

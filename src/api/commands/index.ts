@@ -25,6 +25,7 @@ import "./elevations";
 import "./sections";
 import "./framedWalls";
 import "./foundations";
+import "./framings";
 import "./panels";
 import "./panelDetails";
 import "./panelFlats";
