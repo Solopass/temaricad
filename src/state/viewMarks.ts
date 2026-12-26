@@ -1,7 +1,9 @@
 // Titles under the views of a drawing set, and the marks that point to them: section, elevation and detail marks with
 // the number of the view over the number of its sheet, and gridlines. The marks and the scale in a title follow by
 // themselves when a view gets another number, moves to another sheet, or a sheet is renumbered.
+import { translateEntity } from "../kernel/edit";
 import { MARK_TAGS, VIEW_TITLE } from "../kernel/openingTags";
+import { type PrimContext, entityBBox, unionBox } from "../kernel/prims";
 import { textWidth } from "../kernel/textMetrics";
 import type { BBox, CadDocument, Entity, Id, Layer, PaperViewport, StyleRef, TextEntity, ViewText } from "../kernel/types";
 import type { Vec2 } from "../kernel/vec";
@@ -45,6 +47,21 @@ export const sheetOfTitle = (doc: CadDocument, t: ViewTitle): string | undefined
 };
 const scaleOf = (doc: CadDocument, layerId: Id, at: Vec2) => windowOf(doc, layerId, at)?.window.scale ?? doc.layers.find((l) => l.id === layerId)?.scale ?? 1;
 export const scaleLine = (doc: CadDocument, layerId: Id, at: Vec2) => `SCALE: ${scaleWords(doc, scaleOf(doc, layerId, at))}`;
+
+/** A title moved with everything that belongs to it. */
+export function moveTitle(doc: Pick<CadDocument, "entities">, group: Id, by: Vec2): Op[] {
+  if (Math.hypot(by.x, by.y) < 0.5) return [];
+  return doc.entities.flatMap((e): Op[] => (groupOf(e) === group ? [{ op: "replace", before: e, after: translateEntity(e, by) }] : []));
+}
+/** A view that is drawn again and now reaches further down, or less far, takes the title below it along. */
+export function titleFollows(doc: Pick<CadDocument, "entities">, ctx: PrimContext | undefined, was: Entity[], now: Entity[], k: number, group?: Id): Op[] {
+  const boxOf = (list: Entity[]) => list.map((e) => entityBBox(e, ctx)).filter((b): b is BBox => !!b).reduce<BBox | null>((a, b) => (a ? unionBox(a, b) : b), null);
+  const [a, b] = [boxOf(was), boxOf(now)];
+  if (!a || !b) return [];
+  const below = (t: ViewTitle) => t.at.x > a.minX - 10 * k && t.at.x < a.maxX && t.at.y < a.minY && t.at.y > a.minY - 30 * k;
+  const title = group ?? viewTitles(doc).filter(below).sort((p, q) => q.at.y - p.at.y || p.at.x - q.at.x)[0]?.group;
+  return title ? moveTitle(doc, title, { x: 0, y: b.minY - a.minY }) : [];
+}
 
 /** The title that is meant: its group, else its name, else its number when only one has it. */
 export function findTitle(titles: ViewTitle[], of: string): ViewTitle | undefined {

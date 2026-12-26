@@ -922,6 +922,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     ),
   },
   {
+    name: "draw_foundation",
+    description:
+      "Draw the foundation plan of a house on a concrete slab beside its floor plan: footings and foundation walls below the outside walls, slab with control joints, porch slabs, piers under posts, dimensions, words, notes and a title. The app works out all of it from the walls, so never draw it from lines. " +
+      "Call it after add_walls or add_rooms, and after draw_roof when the house has a porch; {} is enough. footing: how deep the footings go below the ground. Called again it draws the plan anew.",
+    inputSchema: obj({ footing: len, notes: { type: "boolean" } }, []),
+  },
+  {
     name: "mark_views",
     description:
       "Titles under the views of a drawing (floor plan, elevation, section, detail), the marks that send the reader from one view to another, and gridlines, as on professional sheets. The app draws circles, arrows and lines and fills in view numbers, sheet numbers and scales, and keeps them right when a view or sheet gets another number, so never build these from circles and texts. " +
@@ -1220,6 +1227,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_elevations: "building",
   draw_section: "building",
   draw_wall_section: "building",
+  draw_foundation: "building",
   add_walls: "building",
   set_wall_style: "building",
   tag_rooms: "building",

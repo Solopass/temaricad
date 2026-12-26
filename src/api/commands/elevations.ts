@@ -7,7 +7,7 @@ import type { Vec2 } from "../../kernel/vec";
 import { COVERS, ELEVATION, type ElevationLook, elevationSet, elevationShapes, elevationsOf, sideName, usualLook } from "../../state/elevations";
 import type { Op } from "../../state/ops";
 import { roofsOf } from "../../state/roof";
-import { nextNumber, titleShapes } from "../../state/viewMarks";
+import { nextNumber, titleFollows, titleShapes } from "../../state/viewMarks";
 import { CommandError, assertLayerWritable, layerByRef, lengthArg, pointArg, register } from "../registry";
 import { newId } from "../session";
 
@@ -119,17 +119,19 @@ register({
     const put = (e: Entity) => ops.push({ op: "add", entity: e, index: n++ });
     const titled = a.titles !== false;
     let number = "";
+    const along: Op[] = [];
     for (const m of made) {
       const o = was.get(m.side);
       const outer = o?.carrier.groups?.slice(0, -1) ?? [];
       for (const e of m.shapes) put(outer.length ? ({ ...e, groups: [...outer, ...(e.groups ?? [])] } as Entity) : e);
+      if (o) along.push(...titleFollows(s.doc, s.index.ctx, o.members, m.shapes, k));
       if (o || !titled) continue;
       const at = { x: m.at.x + m.walls[0], y: m.at.y + m.box.minY - TITLE * k };
       const first = nextNumber(s.doc, layer.id, at);
       number = number && Number(number) >= Number(first) ? String(Number(number) + 1) : first;
       for (const e of titleShapes(s.doc, { number, name: m.name, at }, { layer, newId }).shapes) put(e);
     }
-    s.commit({ label: "Outside Views", ops });
+    s.commit({ label: "Outside Views", ops: [...along, ...ops] });
 
     const given = new Set(Object.keys(a));
     const look = lookOf(sides[0]);

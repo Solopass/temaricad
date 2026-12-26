@@ -222,11 +222,13 @@ function covered(s: Session, ids: string[]): string[] {
   return all.flatMap((a, i) => all.slice(i + 1).flatMap((b) => (a.parts.some((p) => p.minX < b.whole.maxX && p.maxX > b.whole.minX && p.minY < b.whole.maxY && p.maxY > b.whole.minY) ? [`${a.id} over ${b.id}`] : [])));
 }
 
-test("a wall that grows moves its list, details and flat patterns out of its way", () => {
-  const imperial = { width: "36'", height: "9'", panelWidth: "4'", panelHeight: "7'", name: "South", openings: [{ x: "6'", y: "3'", width: "5'", height: "4'", name: "W1" }] };
-  const metric = { width: 11000, height: 2700, panelWidth: 1200, panelHeight: 2100, name: "South", openings: [{ x: 1800, y: 900, width: 1500, height: 1200, name: "W1" }] };
-  for (const [units, wall] of [["architectural", imperial], ["mm", metric]] as const)
-    for (const paper of ["letter", "archD"])
+// Every unit and paper by itself, so that one that takes too long or fails stands out.
+for (const units of ["architectural", "mm"] as const)
+  for (const paper of ["letter", "archD"])
+    test(`a wall that grows moves its list, details and flat patterns out of its way: ${units}, ${paper}`, () => {
+      const imperial = { width: "36'", height: "9'", panelWidth: "4'", panelHeight: "7'", name: "South", openings: [{ x: "6'", y: "3'", width: "5'", height: "4'", name: "W1" }] };
+      const metric = { width: 11000, height: 2700, panelWidth: 1200, panelHeight: 2100, name: "South", openings: [{ x: 1800, y: 900, width: 1500, height: 1200, name: "W1" }] };
+      const wall = units === "mm" ? metric : imperial;
       for (const at of [undefined, [2000, 6000]])
         for (const sets of [false, true])
           for (const change of [{ width: units === "mm" ? 12800 : "42'" }, { width: units === "mm" ? 30000 : "100'" }, { height: units === "mm" ? 9000 : "30'" }, { name: "South", finish: "M1 ALZINC JADE, ".repeat(6) }]) {
@@ -248,7 +250,7 @@ test("a wall that grows moves its list, details and flat patterns out of its way
             run("undo");
             expect(JSON.stringify(s.doc.entities)).toBe(before);
           }
-});
+    });
 
 test("a list that is not in the way stays where it was put, also on the wall", () => {
   const { s, run } = start();

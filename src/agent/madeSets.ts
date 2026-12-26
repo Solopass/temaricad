@@ -28,6 +28,10 @@ function carried(e: Entity): { tool: string; tell: (doc?: CadDocument) => Told }
     const { view, side, cut, ceiling } = e.wallCut;
     return { tool: "draw_wall_section", tell: () => ({ what: view === "wall" ? "wall section" : `${view} detail of a wall section`, side, cut: round(cut), ceiling }) };
   }
+  if (e.foundation) {
+    const { footing } = e.foundation;
+    return { tool: "draw_foundation", tell: () => ({ what: "foundation plan", footing: round(footing) }) };
+  }
   if (e.section) {
     const { look, cut, ceiling } = e.section;
     return { tool: "draw_section", tell: () => ({ what: "building section", look, cut: round(cut), ceiling }) };

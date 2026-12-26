@@ -7,6 +7,7 @@ import type { SectionSettings } from "./wallSection";
 import type { PanelLayout } from "./panels";
 import type { ElevationRecipe } from "../state/elevations";
 import type { WallCutRecipe } from "../state/framedWalls";
+import type { FoundationRecipe } from "../state/foundations";
 import type { SectionRecipe } from "../state/sections";
 import type { RoofSpec } from "./roof";
 import type { SolidsRecipe } from "./solidItems";
@@ -153,6 +154,8 @@ export interface PolylineEntity extends EntityBase {
   section?: SectionRecipe;
   /** On the first shape of a wall section or of one of its details. See state/framedWalls. */
   wallCut?: WallCutRecipe;
+  /** On the outside of the first wall of a foundation plan. See state/foundations. */
+  foundation?: FoundationRecipe;
 }
 
 export interface DoubleLineEntity extends EntityBase {

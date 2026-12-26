@@ -206,22 +206,27 @@ export const profiler =
   };
 
 type Upright = (role: PieceRole, rings: Vec2[][], depth: number, more?: Partial<Surface>) => unknown;
+/** The posts of every porch: the corners of its rectangle that don't stand at the house. */
+export function porchPosts(roof: RoofSpec, parts: RoofPart[], post: number) {
+  return (roof.extras ?? []).map((x, i) => {
+    const part = parts[parts.length - roof.extras!.length + i];
+    const corners = [{ x: x.minX, y: x.minY }, { x: x.maxX, y: x.minY }, { x: x.maxX, y: x.maxY }, { x: x.minX, y: x.maxY }];
+    // The side at the house has no posts.
+    const sides = { bottom: corners.slice(0, 2), right: corners.slice(1, 3), top: corners.slice(2, 4), left: [corners[3], corners[0]] } as Record<RoofSide, Vec2[]>;
+    const joined = (Object.keys(sides) as RoofSide[]).filter((k) => part.sides[k] === "joined" || touches(sides[k], roof.rings));
+    return { x, part, corners, joined, post: Math.min(post, (x.maxX - x.minX) / 4, (x.maxY - x.minY) / 4), posts: corners.filter((c) => !joined.some((k) => sides[k].includes(c))) };
+  });
+}
+
 /** Every porch: floor, posts at the corners, a beam, and what closes the gable above it. */
 export function porches(spec: Pick<ElevationSpec, "roof" | "ground" | "post" | "beam">, T: (p: Vec2) => Vec2, parts: RoofPart[], profile: ReturnType<typeof profiler>, upright: Upright) {
   const { roof } = spec;
-  const extras = (roof.extras ?? []).map((x, i) => ({ x, part: parts[parts.length - roof.extras!.length + i] }));
-  for (const { x, part } of extras) {
-    const posts = [{ x: x.minX, y: x.minY }, { x: x.maxX, y: x.minY }, { x: x.maxX, y: x.maxY }, { x: x.minX, y: x.maxY }];
+  for (const { part, corners: posts, posts: free, post: s } of porchPosts(roof, parts, spec.post)) {
     const plate = part.height - (part.slope ? roof.heel : roof.fascia);
     const [us, vs] = [posts.map((c) => T(c).x), posts.map((c) => T(c).y)];
     const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
     upright("base", [box(u0, -spec.ground, u1, 0)], v0);
-    const s = Math.min(spec.post, (u1 - u0) / 4, (v1 - v0) / 4);
-    // The side at the house has no posts.
-    const house = ({ bottom: posts.slice(0, 2), right: posts.slice(1, 3), top: posts.slice(2, 4), left: [posts[3], posts[0]] } as Record<RoofSide, Vec2[]>);
-    const joined = (Object.keys(house) as RoofSide[]).filter((k) => part.sides[k] === "joined" || touches(house[k], roof.rings));
-    for (const c of posts) {
-      if (joined.some((k) => house[k].includes(c))) continue;
+    for (const c of free) {
       const t = T(c);
       const [a, front] = [Math.abs(t.x - u0) < 1 ? u0 : u1 - s, Math.abs(t.y - v0) < 1 ? v0 : v1 - s];
       upright("post", [box(a, 0, a + s, plate - spec.beam)], front);

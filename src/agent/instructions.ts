@@ -28,7 +28,8 @@ export const WRITING_RULES = [
   "- draw_roof, when the task asks for a roof or a roof plan of a building: one step after all walls, with form (gable, hip or flat), rise (in 12) or degrees, eave and rake, and extras for porches (from, to, form). The program works out ridges, hips and valleys and places it beside the floor plan.",
   "- draw_elevations, when the task asks for elevations or outside views of a building: one step after draw_roof, with siding and roofing if the task names them. The program draws all four sides with doors, windows, roof, heights and titles.",
   "- draw_section, when the task asks for a section through a house or building: one step after draw_roof. The program cuts it, draws rooms, roof and foundation, and puts the title and the section mark. Not for the wall of a panel layout.",
-  "- draw_wall_section, when the task asks for a wall section, a foundation or footing detail, an eave detail or a window detail of a house: one step after draw_roof. The program draws the wall section and its details.",
+  "- draw_wall_section, when the task asks for a wall section, a slab edge or footing detail, an eave detail or a window detail of a house: one step after draw_roof. The program draws the wall section and its details.",
+  "- draw_foundation, when the task asks for a foundation plan: one step after the walls, and after draw_roof when there is one, since porches come from it. The program draws footings, slab, joints, piers, sizes, notes and the title.",
   "- mark_views, when the task asks for titles under views, section, elevation or detail marks, or gridlines: titles, marks and grid in one step, after the views are drawn. The program draws the symbols and fills in view numbers, sheet numbers and scales.",
   "- boolean: union, subtract or intersect, with the closed shapes in order. It replaces them with one new shape in the color and fill of the first.",
   "- copy_entities: which shapes, dx, dy, angleDeg, about, count, or mirrorX (the x of the mirror line) or mirrorY. move_rotate_scale: which shapes, dx, dy, angleDeg, scale, about, mirrorX, mirrorY.",
@@ -85,7 +86,7 @@ export function writingRulesFor(task: string, _drawing = ""): string {
   const also = alsoNeeds(task);
   return WRITING_RULES.split("\n")
     .filter((line) => {
-      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms") || line.startsWith("- dimension_plan") || line.startsWith("- schedule_openings") || line.startsWith("- draw_roof") || line.startsWith("- draw_elevations") || line.startsWith("- draw_section") || line.startsWith("- draw_wall_section")) return wantBuilding || also.building;
+      if (line.startsWith("- add_rooms") || line.startsWith("- add_walls") || line.startsWith("- tag_rooms") || line.startsWith("- dimension_plan") || line.startsWith("- schedule_openings") || line.startsWith("- draw_roof") || line.startsWith("- draw_elevations") || line.startsWith("- draw_section") || line.startsWith("- draw_wall_section") || line.startsWith("- draw_foundation")) return wantBuilding || also.building;
       if (line.startsWith("- draw_panels") || line.startsWith("- copy_holes") || line.startsWith("- dimension_holes") || line.startsWith("- read_panels")) return wantPanels || also.panels;
       if (line.startsWith("- draw_solids") || line.startsWith("- draw_wall_view")) return wantSolids || also.solids;
       if (line.startsWith("- set_sheet") || line.startsWith("- mark_views")) return wantSheet || also.sheet || also.files;
