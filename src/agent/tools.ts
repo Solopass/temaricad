@@ -43,7 +43,7 @@ import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS, oneStep } from "./commands";
 import { CUT_HANDLERS } from "./cutTools";
 import { FILE_HANDLERS, keepUnsaved } from "./fileTools";
-import { lengthsInMm } from "./lengths";
+import { lengthsAsDrawn, lengthsInMm } from "./lengths";
 import { READ_TAG } from "../state/panelsFromPdf";
 import { listPanels } from "./panelLists";
 import { drawnOnPanels, refusePartial, roomsAsText } from "./guards";
@@ -321,5 +321,5 @@ export async function runAgentTool(name: string, args: unknown, host: AgentHost)
   if (host.readOnly && !READ_ONLY_TOOLS.has(name)) fail("Nothing may be drawn or changed now. Only write the instructions, as your answer.");
   const a = lengthsInMm(name, args === undefined || args === null ? {} : obj(args, "arguments"));
   // A viewport or file is not an object of the drawing, so its id is left alone.
-  return handlers[name](name === "edit_viewports" ? a : (withIds(a) as Args), host);
+  return lengthsAsDrawn(name, await handlers[name](name === "edit_viewports" ? a : (withIds(a) as Args), host));
 }

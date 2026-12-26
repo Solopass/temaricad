@@ -121,7 +121,7 @@ describe("openings placed by words", () => {
   test("a door in the middle and a window evenly on each side of it", async () => {
     const r = await run("draw_panels", { ...shop, openings: [door, win("L"), win("R")] });
     expect(xs()).toEqual({ D1: 17, L: 4.5, R: 27.5 });
-    expect(said(r)).toContain("D1 at x 5181.6, y 0");
+    expect(said(r)).toContain("D1 at x 5181.6 mm, y 0 mm");
   });
 
   test("the middle at a size, also as a sum and in other words", async () => {

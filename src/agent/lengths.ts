@@ -65,12 +65,86 @@ function convert(value: unknown, schemas: Schema[], at: string): unknown {
 
 const SCHEMAS = new Map(AGENT_TOOLS.map((t) => [t.name, t.inputSchema as Schema]));
 
+// ------------------------------------------------------------- the answers
+
+/** The drawing (loadSeq) in which the agent wrote a size in feet or inches. */
+let inchTalk = -1;
+/** Does the agent get sizes in feet and inches? Not in a new drawing for a task in mm, which has feet and inches by itself. */
+const inchAnswers = () => {
+  const s = store();
+  return isImperial(s.doc) && (inchTalk === s.loadSeq || inchDrawing === s.loadSeq || s.filePath !== null || !!s.doc.underlay?.pdf);
+};
+
+/** A size the way it can be sent back: "47 3/8 in", "13 ft 4 1/2 in". Nothing is rounded away: what is no 64th stays decimal. */
+export function sizeWithUnit(mm: number): string {
+  const inches = mm / 25.4;
+  const n64 = Math.round(Math.abs(inches) * 64);
+  const sign = inches < 0 && n64 ? "-" : "";
+  if (Math.abs(n64 / 64 - Math.abs(inches)) > 0.0006) return `${+inches.toFixed(3)} in`;
+  const feet = Math.floor(n64 / 768);
+  // Panels are told in inches and walls in feet, as people do.
+  const far = n64 >= 120 * 64 || (feet > 0 && n64 % 768 === 0);
+  const left = far ? n64 - feet * 768 : n64;
+  const [whole, part] = [Math.floor(left / 64), left % 64];
+  let [top, under] = [part, 64];
+  while (top && top % 2 === 0) [top, under] = [top / 2, under / 2];
+  const said = [...(whole || !top ? [whole] : []), ...(top ? [`${top}/${under}`] : [])].join(" ");
+  // -(1 ft 6 in) can't be written as one size.
+  if (sign && far && left) return `${+inches.toFixed(6)} in`;
+  return far ? `${sign}${feet} ft${left ? ` ${said} in` : ""}` : `${sign}${said} in`;
+}
+/** For a sentence: in the units the agent works in. */
+export const sayLength = (mm: number) => (inchAnswers() ? sizeWithUnit(mm) : `${Math.round(mm * 1000) / 1000} mm`);
+
+/** What only answers have. */
+const ANSWERED = ["at", "flat", "flatWidth", "flatHeight", "sheet", "length", "minX", "minY", "maxX", "maxY", "x", "y", "width", "height", "returns", "fold", "trim", "perimeter"];
+const PANEL_TOOLS = ["draw_panels", "edit_panels", "draw_panel_details", "edit_panel_details", "draw_panel_flats", "draw_panel_sections", "edit_panel_sections", "draw_panel_fixings", "edit_panel_fixings", "export_panel_cuts"];
+const VIEW_TOOLS = ["draw_wall_view", "edit_wall_view", "edit_solids"];
+const keysOf = new Map<string, Set<string>>();
+/** The fields of a tool that are sizes, by what it takes. */
+function sizeKeys(tool: string): Set<string> {
+  const had = keysOf.get(tool);
+  if (had) return had;
+  const keys = new Set(ANSWERED);
+  const look = (s: Schema) => {
+    for (const x of s.anyOf ?? []) look(x);
+    if (s.items) look(s.items);
+    for (const [k, v] of Object.entries(s.properties ?? {})) {
+      if ([v, ...(v.anyOf ?? []), ...(v.items ? [v.items] : [])].some(isLength)) keys.add(k);
+      look(v);
+    }
+  };
+  const like = tool === "edit_solids" ? ["draw_solids"] : tool === "edit_wall_view" ? ["draw_wall_view"] : tool === "get_drawing_info" ? ["draw_panels", "draw_wall_view"] : [];
+  for (const t of [tool, ...like]) look(SCHEMAS.get(t)!);
+  keysOf.set(tool, keys);
+  return keys;
+}
+function told(v: unknown, keys: Set<string>, size = false): unknown {
+  if (typeof v === "number") return size ? sizeWithUnit(v) : v;
+  if (Array.isArray(v)) return v.map((x) => told(x, keys, size));
+  if (!isObj(v)) return v;
+  return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (k === "lengthUnit" ? [] : k.startsWith("_") ? [[k, x]] : [[k, told(x, keys, keys.has(k))]])));
+}
+
+/** The answer of a tool with its sizes in feet and inches when that is what the agent works in: small models convert mm wrongly. */
+export function lengthsAsDrawn(tool: string, answer: unknown): unknown {
+  if (!isObj(answer) || !inchAnswers()) return answer;
+  // Places on the paper and shapes one by one stay in mm, which these answers say.
+  if (tool === "get_drawing_info") return answer.sets ? { ...answer, sets: told(answer.sets, sizeKeys(tool)) } : answer;
+  if (tool === "measure") {
+    const area = (v: unknown): unknown => (Array.isArray(v) ? v.map(area) : isObj(v) && typeof v.area === "number" ? { ...v, area: `${+(v.area / 92_903.04).toFixed(3)} sq ft` } : v);
+    return { ...(told({ ...answer, items: area(answer.items) }, sizeKeys(tool)) as Args), units: "as written" };
+  }
+  return PANEL_TOOLS.includes(tool) || VIEW_TOOLS.includes(tool) ? told(answer, sizeKeys(tool)) : answer;
+}
+
 /** The arguments of a tool with every size in mm. Refuses sizes that must be inches or feet sent as bare numbers. */
 export function lengthsInMm(tool: string, args: Args): Args {
   const schema = SCHEMAS.get(tool);
   if (!schema) return args;
   refuseTiny(tool, args, schema);
   refuseInches(tool, args, schema);
+  if (usesFeetInches(args, schema)) inchTalk = store().loadSeq;
   return convert(args, [schema], "") as Args;
 }
 

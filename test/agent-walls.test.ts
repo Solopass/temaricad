@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { runAgentTool } from "../src/agent/tools";
 import { dimGeometry, dimStyleOf, textBox } from "../src/kernel/dimensions";
+import { parseLength } from "../src/kernel/units";
 import { booleanPolygons } from "../src/kernel/regionOps";
 import type { DimensionEntity } from "../src/kernel/types";
 import { isPartCallout, isViewNote } from "../src/state/viewNotes";
@@ -113,7 +114,8 @@ describe("walls in 3D", () => {
 describe("lights in the underside of a canopy", () => {
   const canopy = { width: "20 ft", height: "6 ft", panelWidth: "4 ft", panelHeight: "3 ft", system: "plain" };
   const light = (x: string, y: string) => ({ x, y, width: "1 ft", height: "1 ft" });
-  const openings = async (name: string) => (await run("edit_panels", { name })).openings.map((o: any) => [Math.round(o.x + o.width / 2), Math.round(o.y + o.height / 2)]);
+  const mm = (size: string) => parseLength(size, "mm", true);
+  const openings = async (name: string) => (await run("edit_panels", { name })).openings.map((o: any) => [mm(o.x) + mm(o.width) / 2, mm(o.y) + mm(o.height) / 2].map(Math.round));
 
   test("whole panels, with each light in the middle of one", async () => {
     const r = await run("draw_panels", { ...canopy, title: "Canopy Underside", name: "c", around: "joints", openings: [light("middle at 6 ft", "middle"), light("middle at 14 ft", "middle")] });

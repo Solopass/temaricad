@@ -21,6 +21,7 @@ import { viewOf } from "../state/solidViews";
 import { tagsAt } from "../state/roomTags";
 import { hidingCuts, orderOf, placedLayers, readyLayers, refuseTurned } from "./wallLayers";
 import { byWords, offJoints, underside } from "./lights";
+import { sayLength } from "./lengths";
 import { clearTargets, problemsInShort } from "./panelLists";
 import { cutOff, refuseRoomInRoom, refuseStacked, watchRooms } from "./guards";
 import { namesFor } from "./madeSets";
@@ -699,7 +700,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
       sheet?: string;
       sections: { name: string; x: number; details: string[] }[];
     };
-    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), sections: r.sections, ...(a.cuts === undefined && r.sections.length > 1 ? { note: `Without cuts it drew ${r.sections.length} sections: ${r.sections.map((s) => `${s.name} at x ${round(s.x)}`).join(", ")}. If the user asked for one, or for a certain place, undo and give cuts, such as [{"x": ${round(r.sections[0].x)}}].` } : {}) };
+    return { name, at: { x: round(r.at[0]), y: round(r.at[1]) }, ...(r.sheet ? { sheet: r.sheet } : {}), sections: r.sections, ...(a.cuts === undefined && r.sections.length > 1 ? { note: `Without cuts it drew ${r.sections.length} sections: ${r.sections.map((s) => `${s.name} at x ${sayLength(s.x)}`).join(", ")}. If the user asked for one, or for a certain place, undo and give cuts, such as [{"x": "${sayLength(r.sections[0].x)}"}].` } : {}) };
   },
 
   draw_panel_fixings(a) {
@@ -1353,7 +1354,7 @@ function withPlaces(a: Args, was?: { width: number; height: number }): { args: A
   };
   const { openings, placed } = placeOpenings(a.openings, wall);
   const list = openings as Box[];
-  const told = placed ? [`Placed by their lower left corner: ${list.map((o, i) => `${o.name || `opening ${i + 1}`} at x ${round(o.x)}, y ${round(o.y)}`).join("; ")} (mm).`] : [];
+  const told = placed ? [`Placed by their lower left corner: ${list.map((o, i) => `${o.name || `opening ${i + 1}`} at x ${sayLength(o.x)}, y ${sayLength(o.y)}`).join("; ")}.`] : [];
   const sized = !!a.outline || a.width !== undefined || !!was;
   return { args: { ...a, openings }, told: placed ? told : sized ? besideMiddle(openings, wall().width, store().doc.units) : [] };
 }
