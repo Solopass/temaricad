@@ -158,7 +158,7 @@ Sheets, text and revisions:
 - Changing a layer's scale under a panel layout or a table makes its words lie over each other until it is drawn again, and
   the list may then still lie on the notes. The local agent is not allowed to; the app (`LayersPalette`) and `tcad` (`layer.set`) now warn.
 - Only words can be typed on a sheet: no lines, tables or clouds.
-- Notes for the AI lie on the drawing, not on a sheet, in the cut list window or on several PDF pages at once. No button hands them to the local agent yet: ask it in the Agent panel. No test with a real model so far.
+- Notes for the AI lie on the drawing, not on a sheet, in the cut list window or on several PDF pages at once. No test with a real model so far.
 - Revision clouds don't follow objects that move later, and can't be reshaped.
 - Changing the paper or the scale doesn't check again whether the full title block has room.
 - Turning or cropping the page behind the drawing.

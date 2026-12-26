@@ -2,6 +2,8 @@
 // It stays open beside the drawing. The marks themselves are drawn by the canvas (canvas/controller).
 import { useEffect, useRef, useState } from "react";
 import { viewportRef } from "../canvas/controller";
+import { askAgentForNotes, useAgentQueue } from "../agent/agentQueue";
+import { useAgentRun } from "../agent/agentRun";
 import { type AiNote, MAX_NOTE_TEXT, noteColor, noteStateWords } from "../kernel/aiNotes";
 import { notesOf, placeOfSelection, placedNotes, useNotesView } from "../state/aiNotes";
 import { answerNote, dropNotes, noteOnSelection, saveNote } from "../state/noteCommands";
@@ -51,6 +53,14 @@ export function NotesPalette({ onClose }: { onClose(): void }) {
   const list = useRef<HTMLDivElement>(null);
   const seq = useRef(loadSeq);
   const notes = notesOf(doc);
+  const open = notes.filter((n) => n.state === "open").length;
+  const { problem, checkSetup } = useAgentRun();
+  const waiting = useAgentQueue((s) => s.items.some((m) => m.notes));
+  useEffect(() => void checkSetup(), [checkSetup]);
+  const handOver = () => {
+    window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "agent.open" }));
+    askAgentForNotes();
+  };
   const finished = notes.filter((n) => n.state === "done" && !n.check);
 
   // Another drawing: a place marked on the old one means nothing here.
@@ -180,6 +190,9 @@ export function NotesPalette({ onClose }: { onClose(): void }) {
             Remove Finished
           </button>
         </div>
+        <button className="mac-btn" disabled={!open || !!problem || waiting} title={problem ?? "The AI on this computer does the notes in orange, one by one, and answers here"} onClick={handOver}>
+          {waiting ? "Waiting for the Agent" : `Let the Agent Do ${open === 1 ? "1 Open Note" : `${open || ""} Open Notes`.trim()}`}
+        </button>
         <p className="text-[10px] leading-tight">Notes are saved with the drawing. They never print or export.</p>
       </div>
     </Palette>

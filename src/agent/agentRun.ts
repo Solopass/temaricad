@@ -174,6 +174,8 @@ export function describeArgs(args: string): string {
 interface SendOptions {
   /** What the agent gets, when that is more than what the user asked. Such a run starts a new conversation. */
   full?: string;
+  /** The tool groups for `full`, when they are known. */
+  groups?: string;
   /** Shown in the log under the request. */
   plan?: string;
   mode?: "draw" | "instructions";
@@ -248,7 +250,7 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
     const { invoke } = await import("@tauri-apps/api/core");
     set({ problem: await invoke<string | null>("agent_problem").catch((e) => String(e)) });
   },
-  async send(prompt, { full, plan, mode = "draw" } = {}) {
+  async send(prompt, { full, groups, plan, mode = "draw" } = {}) {
     const text = prompt.trim();
     if (!text || get().phase !== "idle") return false;
     const writing = mode === "instructions";
@@ -301,7 +303,7 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
         });
         if (planText !== null) useAgentPlan.getState().show({ task: text, text: planText, from: "local" });
       };
-      const toolGroups = !full && !get().canResume ? toolGroupsFor(text, useDocumentStore.getState().doc) : undefined;
+      const toolGroups = !full && !get().canResume ? toolGroupsFor(text, useDocumentStore.getState().doc) : groups;
       await invoke("agent_start", { prompt: full ?? text, think: get().think, resume: !full && get().canResume, mode, run: get().runToken, toolGroups, onEvent });
     } catch (e) {
       finish();

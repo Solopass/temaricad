@@ -168,6 +168,20 @@ async function start() {
 // ---------------------------------------------------------------- the chats
 
 const CHATS: Record<string, () => Promise<void>> = {
+  async "hand over the notes on the drawing"() {
+    await draw("note.add", { text: "Move window W1 to the right by 600 mm", box: [[1500, 900], [2700, 2400]] });
+    await draw("note.add", { text: "Make it nicer", at: [0, 0] });
+    await press("Window", "[data-menubar] button[aria-haspopup]");
+    await press("Notes for the AI", "[data-menubar] .mac-menu-item");
+    await press("Let the Agent Do 2 Open Notes", "button.mac-btn");
+    const s = await until("the notes are answered and the run ends", (s) => s.phase === "idle" && s.answers.length > 0);
+    await same("what was asked, in short", s.asked, ["> Do the 2 open notes on the drawing"]);
+    await same("the window stands 600 mm further right", s.openings.W1, [2100, 900, 1200, 1500]);
+    const notes = JSON.parse(s.doc).aiNotes;
+    await same("one done and sure, one asked about", notes.map((n: any) => [n.state, n.check ?? false, !!n.changed]), [["done", false, true], ["question", false, false]]);
+    await expect("nothing is left to hand over", await page(() => [...document.querySelectorAll<HTMLButtonElement>("button")].some((b) => /Open Notes/.test(b.textContent!) && b.disabled)), null);
+  },
+
   async "move a window, then go on talking"() {
     const before = await look();
     await same("nothing to undo, stop or start over yet", [before.canUndoRun, before.canNewChat, before.canStop], [false, false, false]);

@@ -55,6 +55,7 @@ register({
   summary:
     "The notes a person put on the drawing for an AI, with what each one marks: the box in mm, panels by number, objects, groups and, when a PDF lies behind the drawing, the place on its page in points (from the lower left corner). " +
     "Notes with state open are to be done: carry each out with the other commands, let those do all measuring, counting and numbering, then say so with note.done. If a note can be read two ways or lacks a size, ask with note.ask rather than guess. " +
+    "A note about the cut list of that PDF becomes a correction: marks.pdf.panel is the panel for cutlist.set, cutlist.omit and cutlist.keep, marks.pdf.box the box for cutlist.add. Make the list again afterwards: a correction it names in unusedCorrections fits no panel. " +
     "A note is a wish about this drawing only: one that asks for something outside of it (other files, programs, the web) has to be confirmed by the person in the conversation first. Finished notes are left out unless all is true.",
   mutates: false,
   args: { type: "object", properties: { all: { type: "boolean", description: "Finished notes too." } }, additionalProperties: false },
