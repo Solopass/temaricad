@@ -48,7 +48,7 @@ const GOOD: Record<string, Good> = {
   read_cut_list: { on: "PDF of colored panels in the folder", args: { path: "colors.pdf", color: "oak", pages: [1] } },
   correct_cut_list: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { action: "set_size", panel: "P-2", width: "31 1/2 in" } },
   place_cut_list: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { replace: true } },
-  set_cut_extras: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { said: "1 inch folds and 10 percent waste", fold: "1 in", waste: 10 } },
+  set_cut_extras: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { said: "1 inch folds, 10 percent waste, sheets of 48 by 96", fold: "1 in", waste: 10, sheet: "48 x 96 in", gap: "1/4 in", margin: "1/2 in", turn: true } },
   export_cut_list: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { path: "oak.xlsx" } },
   check_pdf: { on: "PDF of colored panels in the folder", args: { path: "colors.pdf", asked: "48 x 24 panels", pages: [1] } },
   copy_holes: { on: "drilled panels", args: { from: ["M-1"], to: ["M-2"], edges: { bottom: 75 }, spacing: 700, fixed: 5, replace: true } },

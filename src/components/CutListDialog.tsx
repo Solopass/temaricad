@@ -8,13 +8,15 @@ import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { Vec2 } from "../kernel/vec";
 import { execute } from "../api/commands";
-import { type CutFixes, type CutFold, SIDES, fixesOf, middleOf, panelAt, samePanel } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutStock, SIDES, fixesOf, middleOf, panelAt, samePanel } from "../kernel/cutFixes";
 import { parseLength } from "../kernel/units";
 import { pdfPrint } from "../io/pdfStamp";
 import { storeSession } from "../state/storeSession";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { type ColorList, type CutList, type CutLists, type CutPage, type CutPiece, NO_KEY, type SheetColor, areaText, colorAt, foldText, hexOf, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists, wordsOf } from "../state/cutList";
 import { CUT_WARNING, UNSURE, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, numberAt, sizePaint } from "../state/cutListFiles";
+import { type StockCount, stockSoon } from "../state/cutStock";
+import { stockPdf } from "../state/cutStockFiles";
 import { drawArgs, numbersOn } from "../state/cutPanels";
 import { saveNew } from "../state/fileCommands";
 import { postNotice } from "../state/notices";
@@ -46,11 +48,16 @@ const Panels = memo(function Panels({ list, page, picked, chosen: one, onPanel }
   );
 });
 
-/** Folded edges and waste, as whoever gave the job said. Left empty they are not known, and the list says so. */
-function Extras({ fold, waste, units, all, busy, onSet, onProblem }: { fold: CutFold | null; waste: number | null; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): void; onProblem(text: string): void }) {
-  const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? (fold[k] ? lengthText(fold[k], units) : "0") : ""])), waste: waste === null ? "" : String(waste) }) as Record<(typeof SIDES)[number] | "waste", string>;
+/** Folded edges, waste and the full sheets, as whoever gave the job said. Left empty they are not known, and the list says so. */
+function Extras({ fold, waste, stock, units, all, busy, onSet, onProblem }: { fold: CutFold | null; waste: number | null; stock: CutStock | null; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): void; onProblem(text: string): void }) {
+  const small = (v?: number) => (v === undefined ? "" : v ? lengthText(v, units) : "0");
+  const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? (fold[k] ? lengthText(fold[k], units) : "0") : ""])), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: small(stock?.margin) }) as Record<(typeof SIDES)[number] | "waste" | "wide" | "long" | "gap" | "margin", string>;
   const [typed, setTyped] = useState(show);
-  useEffect(() => setTyped(show()), [fold && SIDES.map((k) => fold[k]).join(), waste, units]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [turn, setTurn] = useState(stock?.turn);
+  useEffect(() => {
+    setTyped(show());
+    setTurn(stock?.turn);
+  }, [fold && SIDES.map((k) => fold[k]).join(), waste, stock && JSON.stringify(stock), units]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = () => {
     const args: Record<string, unknown> = { clear: true };
     try {
@@ -62,18 +69,36 @@ function Extras({ fold, waste, units, all, busy, onSet, onProblem }: { fold: Cut
       return onProblem(`Type what a folded edge adds like ${units === "in" ? '1" or 3/4' : "25"}, or 0 for none.`);
     }
     if (typed.waste.trim()) args.waste = typed.waste;
-    if (Object.keys(args).length === 1 && !fold && waste === null) return onProblem("Type what each folded edge adds, or the waste. Only whoever gave the job knows them.");
+    if (typed.wide.trim() || typed.long.trim()) {
+      try {
+        const size = [typed.wide, typed.long].map((v) => parseLength(v, units === "in" ? "architectural" : "mm"));
+        if (!size.every((v) => v > 0)) throw new Error();
+        args.sheet = size.map((v) => `${+v.toFixed(4)}mm`);
+        for (const k of ["gap", "margin"] as const) if (typed[k].trim()) args[k] = `${+parseLength(typed[k], units === "in" ? "architectural" : "mm").toFixed(4)}mm`;
+      } catch {
+        return onProblem(`Type both sides of a full sheet like ${units === "in" ? '48" and 96"' : "1220 and 2440"}, and the cutter and the margin like ${units === "in" ? '1/4"' : "6"}.`);
+      }
+      if (turn !== undefined) args.turn = turn;
+    } else if (typed.gap.trim() || typed.margin.trim()) return onProblem("Type the size of a full sheet too.");
+    if (Object.keys(args).length === 1 && !fold && waste === null && !stock) return onProblem("Type what each folded edge adds, the waste, or the size of a full sheet. Only whoever gave the job knows them.");
     onSet(args);
   };
   return (
-    <form className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2" aria-label="Folded edges and waste" onSubmit={(e) => { e.preventDefault(); set(); }}>
-      <span><b>Folded edges and waste</b>{all ? " for every color without its own" : ""}</span>
+    <form className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2" aria-label="Folded edges, waste and sheets" onSubmit={(e) => { e.preventDefault(); set(); }}>
+      <span><b>Folded edges, waste and sheets</b>{all ? " for every color without its own" : ""}</span>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {SIDES.map((k) => <label key={k} className="flex items-center gap-1 capitalize">{k} <input className="mac-field w-[46px]" aria-label={`Folded edge ${k}`} value={typed[k]} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })} /></label>)}
         <label className="flex items-center gap-1">Waste <input className="mac-field w-[36px]" aria-label="Waste" value={typed.waste} onChange={(e) => setTyped({ ...typed, waste: e.target.value })} /> %</label>
+      </span>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <label className="flex items-center gap-1">Full sheet <input className="mac-field w-[50px]" aria-label="Full sheet width" value={typed.wide} onChange={(e) => setTyped({ ...typed, wide: e.target.value })} /></label>
+        <label className="flex items-center gap-1">x <input className="mac-field w-[50px]" aria-label="Full sheet height" value={typed.long} onChange={(e) => setTyped({ ...typed, long: e.target.value })} /></label>
+        <label className="flex items-center gap-1" title="Room for the cutter between two pieces">Cutter <input className="mac-field w-[42px]" aria-label="Room for the cutter" value={typed.gap} placeholder={units === "in" ? '1/4"' : "6"} onChange={(e) => setTyped({ ...typed, gap: e.target.value })} /></label>
+        <label className="flex items-center gap-1" title="What stays free along the edges of a sheet">Margin <input className="mac-field w-[42px]" aria-label="Margin of the sheet" value={typed.margin} placeholder="0" onChange={(e) => setTyped({ ...typed, margin: e.target.value })} /></label>
+        <label className="flex items-center gap-1" title="Only when the finish has no direction"><input type="checkbox" checked={!!turn} onChange={(e) => setTurn(e.target.checked)} />Pieces may be turned</label>
         <button type="submit" className="mac-btn px-2" disabled={busy}>Set</button>
       </span>
-      <span className="text-[11px] text-[#444]">{fold ? `Cut size is the face with folded edges: ${foldText(fold, units)}.` : "Folded edges are not given, so the cut size is the same as the face."} {waste === null ? "No waste is given." : ""} Ask whoever gave the job.</span>
+      <span className="text-[11px] text-[#444]">{fold ? `Cut size is the face with folded edges: ${foldText(fold, units)}.` : "Folded edges are not given, so the cut size is the same as the face."} {waste === null ? "No waste is given." : ""}{stock ? "" : " With the size of a full sheet, the list says how many to buy."} Ask whoever gave the job.</span>
     </form>
   );
 }
@@ -259,6 +284,26 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     };
   }, [every, used, scale, fixes, reading]);
   const counted = all?.colors.flatMap((c) => (c.list?.count ? [{ color: c.color, name: c.name, list: c.list }] : [])) ?? [];
+  // How the pieces lie on full sheets takes seconds for a long list, so it comes after the list and the window stays usable.
+  const [stocks, setStocks] = useState(new Map<CutList, StockCount>());
+  useEffect(() => {
+    let old = false;
+    setStocks(new Map());
+    void (async () => {
+      for (const l of all ? counted.map((c) => c.list) : list ? [list] : []) {
+        const s = await stockSoon(l, () => old).catch((e: Error) => void (old || setProblem(e.message)));
+        if (old) return;
+        if (s) setStocks((had) => new Map(had).set(l, s));
+      }
+    })();
+    return () => {
+      old = true;
+    };
+  }, [list, all]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stock = list && stocks.get(list);
+  /** Some sheets are still being worked out, and the spreadsheet names them. */
+  const laying = (all ? counted.map((c) => c.list) : list ? [list] : []).some((l) => l.stock && !stocks.has(l));
+  const cuttable = (all ? counted.map((c) => ({ name: c.name, list: c.list })) : list ? [{ name: "", list }] : []).flatMap((c) => { const s = stocks.get(c.list); return s?.sheets ? [{ ...c, s }] : []; });
   /** What is given for every color, which none of the lists may show. */
   const general = fixes?.extras?.find((e) => e.color === undefined);
 
@@ -398,11 +443,15 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   };
 
   const title = name.trim() || (color ? (color.name ?? hexOf(color.rgb)) : "");
-  const save = async (what: "list" | "pdf") => {
+  const save = async (what: "list" | "pdf" | "sheets") => {
     if (!file || !(list || all)) return;
     const own = file.name.replace(/\.pdf$/i, "");
     const stem = fileStem(`${own} ${title}`);
     try {
+      if (what === "sheets") {
+        for (const c of cuttable) await saveNew({ suggestedName: `${all ? fileStem(`${own} ${c.name}`) : stem} sheets.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }], data: stockPdf(c.list, all ? c.name : title, c.s) }, "How the pieces lie on the full sheets is saved, for the shop.");
+        return;
+      }
       if (all) {
         if (what === "list") return void (await saveNew({ suggestedName: `${fileStem(own)} all colors cut list.xlsx`, filters: [{ name: "Excel", extensions: ["xlsx"] }], data: allWorkbook(all) }));
         for (const c of counted) {
@@ -494,7 +543,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                 {list?.areas.filter((a) => a.page === shown && a.pieces).map((a) => <text key={a.letter} x={(a.box.minX + a.box.maxX) / 2} y={-a.box.maxY - 6 / cam.k} fontSize={14 / cam.k} fontWeight={700} textAnchor="middle" fill="#b00018" stroke="#fff" strokeWidth={4 / cam.k} paintOrder="stroke">{a.letter}{a.out ? " (not counted)" : ""}</text>)}
               </g>
             </svg>
-            <div className="flex min-w-0 flex-1 flex-col gap-2" style={{ height: H }}>
+            <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden pr-1" style={{ height: H }}>
               {file && (
                 <div className="flex shrink-0 flex-col gap-1">
                   <b>Type and color</b>
@@ -523,20 +572,26 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                 </div>
               )}
               <b role="status">{busy || (list ? `${n(list.count, "panel")}, ${n(list.sizes.length, "size")}, ${areaText(list.face, list.units)}${list.joint ? ` (${areaText(list.cover, list.units)} of wall with joints)` : ""}` : all ? `${n(counted.reduce((s, c) => s + c.list.count, 0), "panel")}, ${n(counted.length, "color")}, ${areaText(counted.reduce((s, c) => s + c.list.face, 0), all.units)}` : "")}</b>
-              {(list || all) && <Extras key={all ? "all" : words} all={!!all} fold={all ? (general?.fold ?? null) : list!.fold} waste={all ? (general?.waste ?? null) : list!.waste} units={(all ?? list!).units} busy={!!busy} onProblem={setProblem} onSet={(args) => void apply("cutlist.extra", { ...args, ...(all ? {} : { color: words }) })} />}
+              {(list || all) && <Extras key={all ? "all" : words} all={!!all} fold={all ? (general?.fold ?? null) : list!.fold} waste={all ? (general?.waste ?? null) : list!.waste} stock={all ? (general?.stock ?? null) : list!.stock} units={(all ?? list!).units} busy={!!busy} onProblem={setProblem} onSet={(args) => void apply("cutlist.extra", { ...args, ...(all ? {} : { color: words }) })} />}
+              {list?.stock && (
+                <details className="shrink-0">
+                  <summary className="cursor-pointer" aria-label="Sheets to buy"><b>{stock ? stock.notes[0] : "Working out the full sheets\u2026"}</b></summary>
+                  <ul className="max-h-[110px] overflow-auto text-[11px]">{stock?.notes.slice(1).map((t, i) => <li key={i}>{t}</li>)}</ul>
+                </details>
+              )}
               {all && (
-                <div className="min-h-0 flex-1 overflow-auto">
+                <div className="min-h-[220px] flex-1 overflow-auto">
                   <table className="w-full text-left [&_td+td]:whitespace-nowrap [&_td+td]:pl-2 [&_th+th]:pl-2" aria-label="All colors">
-                    <thead><tr><th>Type and color</th><th className="text-right">Panels</th><th className="text-right">Sizes</th><th className="text-right">Face</th><th className="text-right">Material</th><th className="text-right">Not sure</th></tr></thead>
+                    <thead><tr><th>Type and color</th><th className="text-right">Panels</th><th className="text-right">Sizes</th><th className="text-right">Face</th><th className="text-right">Material</th>{counted.some((c) => c.list.stock) && <th className="text-right">Full sheets</th>}<th className="text-right">Not sure</th></tr></thead>
                     <tbody>
                       {counted.map((c) => (
                         <tr key={c.name} className="cursor-pointer border-b border-[#ddd]" title="Show this color" onClick={() => !busy && choose(c.color)}>
-                          <td><span className="mr-1 inline-block h-3 w-4 border border-black align-middle" style={{ background: hexOf(c.color.rgb) }} />{c.name}</td><td className="text-right">{c.list.count}</td><td className="text-right">{c.list.sizes.length}</td><td className="text-right">{areaText(c.list.face, c.list.units)}</td><td className="text-right">{areaText(c.list.order, c.list.units)}</td><td className="text-right" style={{ color: UNSURE }}>{c.list.sizes.reduce((s, q) => s + q.unsure, 0) || ""}</td>
+                          <td><span className="mr-1 inline-block h-3 w-4 border border-black align-middle" style={{ background: hexOf(c.color.rgb) }} />{c.name}</td><td className="text-right">{c.list.count}</td><td className="text-right">{c.list.sizes.length}</td><td className="text-right">{areaText(c.list.face, c.list.units)}</td><td className="text-right">{areaText(c.list.order, c.list.units)}</td>{counted.some((q) => q.list.stock) && <td className="text-right" title={stocks.get(c.list)?.notes.join(" ")}>{c.list.stock ? (stocks.get(c.list)?.sheets ?? "\u2026") : "no size given"}</td>}<td className="text-right" style={{ color: UNSURE }}>{c.list.sizes.reduce((s, q) => s + q.unsure, 0) || ""}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                  <p className="pt-1 text-[11px] text-[#444]">Click a color to see its panels and correct them. Material is the area of the cut sizes, with waste where it is given.</p>
+                  <p className="pt-1 text-[11px] text-[#444]">Click a color to see its panels and correct them. Material is the area of the cut sizes, with waste where it is given.{cuttable.length > 0 ? " The spreadsheet says what the full sheets assume." : ""}</p>
                   <div className="pt-2">
                     <b>To check</b>
                     <ul className="flex flex-col gap-1">
@@ -579,7 +634,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                 </div>
               )}
               {list && (
-                <div className="min-h-0 flex-1 overflow-auto">
+                <div className="min-h-[220px] flex-1 overflow-auto">
                   {list.areas.filter((a) => a.pieces).length > 1 && (
                     <div className="pb-2">
                       <b>Areas to count</b>
@@ -616,8 +671,9 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
           </div>
           <div className="flex justify-end gap-2">
             <button className="mac-btn" disabled={!paper} onClick={() => void whole()}>Whole Page</button>
-            <button className="mac-btn" disabled={!!busy || !(list?.count || counted.length)} onClick={() => void save("list")}>Save Spreadsheet{"\u2026"}</button>
+            <button className="mac-btn" disabled={!!busy || laying || !(list?.count || counted.length)} onClick={() => void save("list")}>Save Spreadsheet{"\u2026"}</button>
             <button className="mac-btn" disabled={!!busy || !(list?.count || counted.length)} onClick={() => void save("pdf")}>{every ? "Save Marked PDFs" : "Save Marked PDF"}{"\u2026"}</button>
+            {(laying || cuttable.length > 0) && <button className="mac-btn" disabled={!!busy || laying} title="A drawing of every full sheet with its pieces" onClick={() => void save("sheets")}>Save Sheet Layouts{"\u2026"}</button>}
             {!every && <button className="mac-btn" disabled={!!busy || !list?.count} title="Draws the counted panels at true size with these numbers, for holes and cutting files" onClick={() => void put()}>{numbers.length ? "Update Panels on Drawing" : "Put Panels on Drawing"}</button>}
             <button className="mac-btn" onClick={onClose}>Close</button>
           </div>

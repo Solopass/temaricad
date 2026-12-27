@@ -109,7 +109,7 @@ test("a color is chosen, counted, and corrected by clicking, and the drawing kee
 
   // Folded edges and waste for this color, then every color at once.
   expect(el.textContent).toContain("Folded edges are not given");
-  const set = () => click(el.querySelector('form[aria-label="Folded edges and waste"] button')!);
+  const set = () => click(el.querySelector('form[aria-label="Folded edges, waste and sheets"] button')!);
   await set();
   expect(el.querySelector('[role="alert"]')!.textContent).toContain("Only whoever gave the job knows them");
   for (const k of ["left", "right"]) await type(`Folded edge ${k}`, "1");
@@ -119,6 +119,18 @@ test("a color is chosen, counted, and corrected by clicking, and the drawing kee
   expect(fixes()!.extras).toMatchObject([{ color: "PANEL COLOR A: OAK", waste: 10, fold: { top: 0, bottom: 0 } }]);
   expect(fixes()!.extras![0].fold!.left).toBeCloseTo(25.4, 3);
   expect(el.querySelector("tbody tr")!.textContent).toContain('47 1/4"24"49 1/4"24"');
+  // The full sheets come after the list.
+  await type("Room for the cutter", "1/4");
+  await set();
+  expect(el.querySelector('[role="alert"]')!.textContent).toContain("size of a full sheet too");
+  await type("Full sheet width", "48");
+  await type("Full sheet height", "96");
+  await set();
+  await until(() => el.querySelector("summary")?.textContent!.includes("full sheets of"));
+  expect(fixes()!.extras).toMatchObject([{ waste: 10, stock: { gap: 6.35 } }]);
+  expect(el.querySelector("summary")!.textContent).toContain('48" x 96"');
+  expect(el.querySelector("details")!.textContent).toContain('1/4" between two pieces, as given');
+  expect(button("Save Sheet Layouts").disabled).toBe(false);
   await until(() => !el.querySelector<HTMLInputElement>('input[aria-label="All colors"]')!.disabled);
   await act(async () => el.querySelector<HTMLInputElement>('input[aria-label="All colors"]')!.click());
   await until(() => el.querySelector('table[aria-label="All colors"]'));

@@ -522,7 +522,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "set_cut_extras",
     description:
-      "Put folded edges and waste into the cut list that read_cut_list counted last. Only when the user names the amounts. Never guess them or use a usual amount: without them, tell the user that they are not given. 0 means that the user said there are none.",
+      "Put folded edges, waste and the size of a full sheet of material into the cut list that read_cut_list counted last. Only when the user names the amounts. Never guess them or use a usual amount: without them, tell the user that they are not given. 0 means that the user said there are none. With sheet the answer has fullSheets: how many to buy, and what that number assumes.",
     inputSchema: obj(
       {
         said: { type: "string", description: "The user's own words that name the amounts." },
@@ -533,6 +533,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         bottom: { type: "string" },
         bend: { type: "string", description: "What one fold takes off, from the shop's test bend, with its unit. Only when the user names it." },
         waste: { type: "number", minimum: 0, maximum: 100, description: "Percent." },
+        sheet: { type: "string", description: 'The size of a full sheet of material: "48 x 96 in".' },
+        gap: { type: "string", description: "Room for the cutter between two pieces, with its unit. Only when the user names it." },
+        margin: { type: "string", description: "What stays free along the edges of a sheet, with its unit. Only when the user names it." },
+        turn: { type: "boolean", description: "true only when the user says that pieces may be turned on the sheet." },
         color: { type: "string", description: "Only for this color. Leave it out for all." },
       },
       ["said"],
@@ -540,8 +544,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "export_cut_list",
-    description: "Write the cut list that read_cut_list counted last into the agent folder: a path ending in .xlsx for the spreadsheet, or in .pdf for a copy of the sheets with the panels colored and numbered (one color). One file for each call. It says again what is doubtful: tell the user.",
-    inputSchema: obj({ path: { type: "string", description: "File name inside the agent folder, such as oak.xlsx or oak.pdf. Not the name of the PDF that was read." } }, ["path"]),
+    description: "Write the cut list that read_cut_list counted last into the agent folder: a path ending in .xlsx for the spreadsheet, or in .pdf for a copy of the sheets with the panels colored and numbered (one color), or with sheets: true for a PDF of how the pieces lie on the full sheets. One file for each call. It says again what is doubtful: tell the user.",
+    inputSchema: obj({ path: { type: "string", description: "File name inside the agent folder, such as oak.xlsx or oak.pdf. Not the name of the PDF that was read." }, sheets: { type: "boolean", description: "true: the PDF of the full sheets to buy, after set_cut_extras got their size." } }, ["path"]),
     file: "write",
   },
   {

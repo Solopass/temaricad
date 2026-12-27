@@ -34,7 +34,7 @@ const PHRASES: Record<string, (a: A) => string> = {
   read_cut_list: (a) => `counting panels in${named(a.path) || " the PDF"}`,
   place_cut_list: () => "putting the counted panels on the drawing",
   correct_cut_list: () => "correcting the cut list",
-  set_cut_extras: () => "adding folded edges and waste to the cut list",
+  set_cut_extras: () => "adding folded edges, waste or a sheet size to the cut list",
   export_cut_list: (a) => `exporting the cut list${named(a.path)}`,
   check_pdf: (a) => `checking${named(a.path) || " the PDF"} before the job`,
   copy_holes: (a) => `copying holes to ${many(a.to, "panel")}`,

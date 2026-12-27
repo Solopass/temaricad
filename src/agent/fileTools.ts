@@ -478,9 +478,9 @@ export const FILE_HANDLERS: Record<string, Handler> = {
   },
 
   async export_cut_list(a, host) {
-    onlyKeys(a, ["path", "_overwrite", "_full", "_stamp"], "export_cut_list");
+    onlyKeys(a, ["path", "sheets", "_overwrite", "_full", "_stamp"], "export_cut_list");
     const path = pathArg(a, ["xlsx", "pdf"]);
-    const { bytes, told } = await cutListFile(/\.pdf$/i.test(path) ? "pdf" : "xlsx");
+    const { bytes, told } = await cutListFile(/\.pdf$/i.test(path) ? "pdf" : "xlsx", a.sheets === true);
     await okToOverwrite(a, host, path);
     return { exported: path, bytes: bytes.length, ...told, __file: { base64: toBase64(bytes) }, __token: handOver("export", path, a) };
   },

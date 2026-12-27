@@ -1,6 +1,6 @@
 // cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
 // with the drawing, and Arrange ▸ Cut List from PDF, count with them.
-import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, MAX_BEND, MAX_FOLD, MAX_SIDE, MAX_WASTE, SIDES, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
+import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutStock, LEAST_SHEET, MAX_BEND, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_WASTE, SIDES, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
 import { MAX_IMAGE, imageSize, readSource } from "../../kernel/underlay";
 import { readPacked } from "../../kernel/underlayLines";
 import { lengthText } from "../../kernel/readPanels";
@@ -76,6 +76,33 @@ export function wasteArg(v: unknown): number {
   const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+(\.\d+)?\s*%?\s*$/.test(v) ? parseFloat(v) : NaN;
   if (!(n >= 0 && n <= MAX_WASTE)) throw new CommandError("bad_args", `"waste" must be a percentage from 0 to ${MAX_WASTE}, like 10.`, { argument: "waste" });
   return n;
+}
+/** The size of a full sheet, then the room for the cutter, the margin and whether pieces may be turned. What nobody names stays missing. */
+export function stockArg(a: Record<string, unknown>, old?: CutStock): CutStock | undefined {
+  if (["sheet", "gap", "margin", "turn"].every((k) => a[k] === undefined)) return undefined;
+  if (a.sheet === undefined && !old) throw new CommandError("bad_args", 'Give the size of a full sheet too, with sheet, like 4\' x 8\'.', { argument: "sheet" });
+  const small = (k: "gap" | "margin", most: number) => {
+    if (a[k] === undefined) return old?.[k] === undefined ? {} : { [k]: old[k] };
+    const v = foldArg(a[k], k);
+    if (v > most) throw new CommandError("bad_args", `"${k}" must be at most ${most} mm.`, { argument: k });
+    return { [k]: v };
+  };
+  if (a.turn !== undefined && typeof a.turn !== "boolean") throw new CommandError("bad_args", '"turn" must be true or false.', { argument: "turn" });
+  const turn = a.turn ?? old?.turn;
+  let size = old && { width: old.width, height: old.height };
+  if (a.sheet !== undefined) {
+    const parts = (Array.isArray(a.sheet) ? a.sheet.map(String) : String(a.sheet).split(/[x×]/i)).map((s) => s.trim());
+    // One unit at the end is for both: 48 x 96 in.
+    const unit = /[a-z]+$/i.exec(parts[1] ?? "")?.[0] ?? "";
+    if (parts.length === 2 && /^[\d./ -]+$/.test(parts[0])) parts[0] += unit;
+    if (parts.length !== 2 || parts.some((s) => !/["'″”′’a-z]/i.test(s))) throw new CommandError("bad_args", '"sheet" must be a width and a height with their unit, like 48" x 96" or 1220 x 2440 mm.', { argument: "sheet" });
+    const [width, height] = parts.map((s) => lengthArg(s, "mm", "sheet"));
+    if (![width, height].every((v) => v >= LEAST_SHEET && v <= MAX_SIDE)) throw new CommandError("bad_args", '"sheet" must be from 100 mm to 30 m on each side.', { argument: "sheet" });
+    size = { width, height };
+  }
+  const out: CutStock = { ...size!, ...small("gap", MAX_GAP), ...small("margin", MAX_MARGIN), ...(turn === undefined ? {} : { turn }) };
+  if (2 * (out.margin ?? 0) >= Math.min(out.width, out.height)) throw new CommandError("bad_args", '"margin" leaves nothing of the sheet.', { argument: "margin" });
+  return out;
 }
 /** `fold` for all sides, then each side by itself. A side nobody names has none. */
 export function foldsArg(a: Record<string, unknown>, old?: CutFold): CutFold | undefined {
@@ -221,7 +248,7 @@ register({
 
 register({
   name: "cutlist.clear",
-  summary: "Take corrections of a cut list back: those of panels, those made with was, or all of them (folded edges and waste stay; cutlist.extra clears those). The list then shows again what was read from the PDF.",
+  summary: "Take corrections of a cut list back: those of panels, those made with was, or all of them (folded edges, waste and the sheet size stay; cutlist.extra clears those). The list then shows again what was read from the PDF.",
   mutates: true,
   args: { type: "object", properties: { panel: PANEL, was: { description: "Corrections of all panels of one size: the size from before or after." }, all: { type: "boolean" }, pdf: PDF }, additionalProperties: false },
   run(s, a) {
@@ -245,7 +272,7 @@ register({
 const EDGE = "What this folded edge adds to the sheet (a length with its unit).";
 register({
   name: "cutlist.extra",
-  summary: "Folded edges and waste for a cut list from a PDF, as whoever gave the job said. The list then has the cut size beside the face size, and the material with waste. Never guess them: without this command the list says that nobody gave them. 0 means none.",
+  summary: "Folded edges, waste and the size of a full sheet for a cut list from a PDF, as whoever gave the job said. The list then has the cut size beside the face size, the material with waste, and how many full sheets to buy with how the pieces lie on them. Never guess them: without this command the list says that nobody gave them. 0 means none.",
   mutates: true,
   args: {
     type: "object",
@@ -258,6 +285,10 @@ register({
       bottom: { description: EDGE },
       bend: { description: "What one fold takes off the length, from the shop's test bend, with its unit. The folded edges are given with it taken off already; it only moves the grooves in the cutting files, half of it into the face." },
       waste: { description: "Waste in percent, added to the material." },
+      sheet: { description: 'The size of a full sheet of material, with its unit, like 48" x 96". The list then says how many are needed.' },
+      gap: { description: 'Room for the cutter between two pieces on a sheet, with its unit. Without it 1/4" (6 mm) is assumed, and the list says so.' },
+      margin: { description: "What stays free along every edge of a sheet, with its unit. Without it none, and the list says so." },
+      turn: { type: "boolean", description: "true: pieces may lie turned by a quarter on the sheet. Only when the finish has no direction. Without it they all lie the same way." },
       clear: { type: "boolean", description: "true: first forget what was given before for this color, or without color for every one." },
       pdf: PDF,
     },
@@ -268,18 +299,19 @@ register({
     const waste = a.waste === undefined ? undefined : wasteArg(a.waste);
     const bend = a.bend === undefined ? undefined : foldArg(a.bend, "bend");
     if (bend !== undefined && bend > MAX_BEND) throw new CommandError("bad_args", '"bend" is what one fold takes off, so at most 20 mm.', { argument: "bend" });
-    const given = !!foldsArg(a) || waste !== undefined || bend !== undefined;
-    if (!given && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom, bend or waste, or clear: true.", { argument: "fold" });
+    const given = !!foldsArg(a) || ["sheet", "gap", "margin", "turn"].some((k) => a[k] !== undefined) || waste !== undefined || bend !== undefined;
+    if (!given && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom, bend, waste or sheet, or clear: true.", { argument: "fold" });
     const mine = (e: CutExtra) => e.color?.toLowerCase() === color?.toLowerCase();
-    return change(s, a, "Folded Edges and Waste", (f) => {
+    return change(s, a, "Folded Edges, Waste and Sheets", (f) => {
       const old = f.extras?.find(mine);
       if (a.clear && !old && !given) throw new CommandError("not_found", color ? "Nothing was given for this color by itself. Without color, what was given for every color is cleared." : "Nothing was given for every color.");
       const was = a.clear ? undefined : old;
       const fold = foldsArg(a, was?.fold) ?? was?.fold;
       const percent = waste ?? was?.waste;
       const takes = bend ?? was?.bend;
-      const next: CutExtra = { ...(color ? { color } : {}), ...(fold ? { fold } : {}), ...(takes === undefined ? {} : { bend: takes }), ...(percent === undefined ? {} : { waste: percent }) };
-      const all = [...(f.extras ?? []).filter((e) => !mine(e)), ...(fold || percent !== undefined || takes !== undefined ? [next] : [])];
+      const stock = stockArg(a, was?.stock) ?? was?.stock;
+      const next: CutExtra = { ...(color ? { color } : {}), ...(fold ? { fold } : {}), ...(takes === undefined ? {} : { bend: takes }), ...(percent === undefined ? {} : { waste: percent }), ...(stock ? { stock } : {}) };
+      const all = [...(f.extras ?? []).filter((e) => !mine(e)), ...(fold || stock || percent !== undefined || takes !== undefined ? [next] : [])];
       if (all.length) f.extras = all;
       else delete f.extras;
       return { extra: next };
@@ -361,7 +393,7 @@ register({
 
 register({
   name: "cutlist.fixes",
-  summary: "The corrections to cut lists from PDFs that this drawing keeps, and the folded edges and waste given for them, by PDF.",
+  summary: "The corrections to cut lists from PDFs that this drawing keeps, and the folded edges, waste and sheet sizes given for them, by PDF.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
   run: (s) => ({ pdfs: (s.doc.cutFixes ?? []).map((f) => ({ pdf: f.pdf.name, panels: f.panels, areas: f.areas, sizes: f.sizes, added: f.added.map((x) => ({ panel: panelAt(x.page, middleOf(x)), ...x })), ...(f.extras ? { extras: f.extras } : {}) })) }),
