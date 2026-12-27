@@ -231,7 +231,7 @@ const FROM_TASK: Record<string, RegExp> = {
   add_dimensions: /\.(p[12]\.[xy]|offset)$/,
 };
 /** Tools for real panels: in a drawing in feet or inches they never take a number that looks like inches for mm. */
-const FOR_PANELS = ["copy_holes", "check_holes", "read_panels", "export_panel_cuts"];
+const FOR_PANELS = ["copy_holes", "check_holes", "read_panels"];
 /** Above this the numbers of a call are taken for mm: 300 inches is more than any part. */
 const LARGE = 300;
 
