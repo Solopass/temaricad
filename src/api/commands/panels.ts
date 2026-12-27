@@ -192,7 +192,7 @@ register({
 
 function drawnCut(s: SessionLike, o: PartOptions) {
   const d = drawnParts(s.doc, s.index.ctx);
-  if (!d.groups.length) throw new CommandError("not_found", "There are no numbered panels on this drawing. Read them with panels.read or cutlist.draw, or give the id of a panel layout.");
+  if (!d.groups.length && !d.flats.length) throw new CommandError("not_found", "There are no numbered panels on this drawing. Read them with panels.read or cutlist.draw, or give the id of a panel layout.");
   const r = partFiles(s.doc, d, o);
   if (!r.files.length) throw new CommandError("no_result", `There is nothing to cut. ${r.left.map((l) => `${l.panels.slice(0, 20).join(", ")}: ${l.why}`).join(" ")}`);
   return { format: "zip", side: r.side, panels: r.panels, inFiles: r.files.reduce((n, f) => n + f.count, 0), holes: r.holes, layers: r.layers, files: r.files.map((f) => ({ ...f, width: +f.width.toFixed(2), height: +f.height.toFixed(2) })), ...(r.left.length ? { left: r.left.map(({ panels, why }) => ({ panels, why })) } : {}), check: r.check, bytes: r.zip.length, base64: toBase64(r.zip) };
@@ -214,7 +214,7 @@ register({
   name: "panels.cut",
   summary:
     "Files for the shop that cuts the panels, as one .zip: a full-size DXF of every panel, unfolded, with a cutting list (Excel) and instructions. Each kind of work has its own layer: CUT, SLIT, VGROOVE (middle of the fold grooves), DRILL, and for phenolic boards RIVET_FIXED and RIVET_SLIDE. The rivet holes come from the fastening layout, so make that first with draw.fixings; without it the files have none. Folded panels are shown from the back, already mirrored, because the grooves are cut from there. " +
-    "`layers` lists the layers that something is on. Panels that share a number are one file. Without id: files for the numbered panels that are drawn, from panels.read, cutlist.draw or by hand, with their holes as drawn; `left` names those without a file and why, and `check` what to look at first. Returns base64 in `base64`; on the command line use --out panels.zip.",
+    "`layers` lists the layers that something is on. Panels that share a number are one file. Without id: files for the numbered panels that are drawn, from panels.read, cutlist.draw draw.foldedPanel or by hand, with their holes as drawn; `left` names those without a file and why, and `check` what to look at first. Returns base64 in `base64`; on the command line use --out panels.zip.",
   mutates: false,
   args: {
     type: "object",

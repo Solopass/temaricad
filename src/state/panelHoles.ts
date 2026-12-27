@@ -18,6 +18,8 @@ export const openHoles = () => void window.dispatchEvent(new CustomEvent("temari
 export const HOLE_TAG = "panel hole";
 export const FIXED_TAG = "fixed hole";
 export const DOUBT_TAG = "check this hole";
+/** On the outline of a flat piece made by state/foldedPanel. It is no face: state/flatPiece reads it, with its holes. */
+export const FLAT_TAG = "flat piece";
 /** On everything that was read from a PDF. Saving onto a copy of that PDF leaves these out: it shows them already. */
 export const READ_TAG = "read from PDF";
 
@@ -88,6 +90,7 @@ export function findHoles(doc: CadDocument, ctx?: PrimContext, fixed?: number): 
   type Shape = HolePanel & { area: number; order: number };
   const shapes: Shape[] = [];
   ents.forEach((e, order) => {
+    if (e.tags?.includes(FLAT_TAG)) return;
     if (e.kind !== "rect" && !(e.kind === "polyline" && e.closed && !e.panels) && !(e.kind === "polygon" && !e.mask && !e.picture)) return;
     const rings = entityToRings(e, ctx);
     if (!rings) return;

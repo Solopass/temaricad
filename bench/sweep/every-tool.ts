@@ -40,6 +40,7 @@ const GOOD: Record<string, Good> = {
   draw_panel_details: { on: "composite wall", args: { panels: "north", name: "det", insulation: 50 } },
   edit_panel_details: { on: "composite wall", first: [["draw_panel_details", { panels: "north", name: "det" }]], args: { name: "det", fill: "sealant", scale: 4 } },
   draw_panel_flats: { on: "composite wall", args: { panels: "north", name: "flat" } },
+  draw_folded_panel: { on: "empty drawing", args: { panel: "P-1", width: "40 in", height: "24 in", fold: "1 in", left: "2 in", notchFold: "0 in", bend: "0.1 in", clearance: "0 in", quantity: 3, notches: [{ at: "top-right", width: "8 in", height: "6 in" }], openings: [{ x: "10 in", y: "8 in", width: "5 in", height: "5 in" }], holes: [{ x: "2 in", y: "2 in", d: "1/4 in", fixed: true }], replace: true } },
   draw_panel_sections: { on: "composite wall", args: { panels: "north", name: "sec", scale: 4, insulation: 50, sheathing: 16, studs: 400, spacing: 600, columns: 2 } },
   edit_panel_sections: { on: "wall with fastening layout and sections", args: { name: "sec", scale: 4, insulation: 75 } },
   draw_panel_fixings: { on: "composite wall", args: { panels: "north", name: "fix", spacing: 600 } },
