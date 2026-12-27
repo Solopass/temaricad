@@ -220,8 +220,18 @@ const FROM_TASK: Record<string, RegExp> = {
   offset: /^distance$/,
   fillet: /^radius$/,
   chamfer: /^d[12]$/,
+  copy_holes: /^(edges\.|spacing$|fixed$)/,
+  check_holes: /^(edge|thickness|fixed)$/,
+  read_panels: /^hole$/,
+  export_panel_cuts: /^hole$/,
+  set_layer: /^depth$/,
+  export_cutting: /^(gap|cutter)$/,
+  check_cutting: /^(gap|cutter)$/,
+  relieve_corners: /^cutter$/,
   add_dimensions: /\.(p[12]\.[xy]|offset)$/,
 };
+/** Tools for real panels: in a drawing in feet or inches they never take a number that looks like inches for mm. */
+const FOR_PANELS = ["copy_holes", "check_holes", "read_panels"];
 /** Above this the numbers of a call are taken for mm: 300 inches is more than any part. */
 const LARGE = 300;
 
@@ -249,7 +259,7 @@ function refuseInches(tool: string, a: Args, schema: Schema) {
   if (!which) return;
   const mixed = usesFeetInches(a, schema);
   if (mixed && isImperial(store().doc)) choseUnits();
-  const imperial = isImperial(store().doc) && inchDrawing === store().loadSeq;
+  const imperial = isImperial(store().doc) && (inchDrawing === store().loadSeq || FOR_PANELS.includes(tool));
   if (!imperial && !mixed) return;
   const all: Found[] = [];
   eachLength(a, [schema], "", (v, at) => {

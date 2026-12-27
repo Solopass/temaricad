@@ -242,8 +242,12 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   const off: { mark: string; by: number }[] = [];
   const doubtOf = (p: PanelPart) => originOf(p.panel.e)?.doubt;
   const unsureHoles = (p: PanelPart) => p.panel.holes.some((h) => h.circles.some((c) => c.tags?.includes(DOUBT_TAG)));
-  const save = (mark: string | null, part: CutPart): string => {
-    const stem = `${fileSafe(mark ?? "") || "panel"}_${side}`;
+  // Where other panels have their holes, one without them is most likely not finished, and its file has to say so by itself.
+  const most = Math.max(0, ...all.map((p) => p.holes.length), ...d.flats.map((f) => f.holes.length));
+  /** Holes are still to come: none, or a single one on a panel large enough for more. */
+  const unfinished = (p: { width: number; height: number; holes: unknown[] }) => (most && !p.holes.length ? "NO HOLES" : most >= 4 && p.holes.length === 1 && Math.min(p.width, p.height) > 300 ? "ONLY 1 HOLE" : null);
+  const save = (mark: string | null, part: CutPart, open: string | null): string => {
+    const stem = `${fileSafe(mark ?? "") || "panel"}_${side}${open ? `_${open}` : ""}`;
     let name = stem;
     for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${stem}_${i}`;
     taken.add(name.toLowerCase());
@@ -289,7 +293,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     const circles = (list: PartHole[]) => list.map((h) => ({ c: at(h.c), r: h.d / 2 }));
     const base: CutPart = flat?.part ?? { width: first.width, height: first.height, cut: first.rings.map((q) => rounded(side === "back" ? q.map(at).reverse() : q, r)), slits: [], grooves: [], drill: [], fixed: [], slide: [] };
     const part: CutPart = { ...base, drill: [...base.drill, ...(known ? [] : circles(first.holes))], fixed: circles(first.holes.filter((h) => h.fixed)), slide: known ? circles(first.holes.filter((h) => !h.fixed)) : [] };
-    const name = save(g.mark, part);
+    const name = save(g.mark, part, unfinished(first));
     reliefs ||= base.drill.length > 0;
     plainHoles ||= !known && first.holes.length > 0;
     if (flat && (first.rings.length > 1 || first.rings[0].length !== 4)) notched.push(first);
@@ -316,7 +320,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     const cut = f.rings.map((q) => (side === "back" ? q.map(mirror).reverse() : q));
     const part: CutPart = { width: f.width, height: f.height, cut: f.folded.length ? cut : cut.map((q) => rounded(q, r)), slits: mirrored(f.slits), grooves: mirrored(f.folded), drill: [...f.reliefs.map((c) => ({ c: mirror(c.c), r: o.hole ? relief : c.r })), ...(known ? [] : dots(false))], fixed: dots(true), slide: known ? dots(false) : [] };
     const fixed = f.holes.filter((h) => h.fixed).length;
-    const name = why ? "NO FILE" : save(f.mark, part);
+    const name = why ? "NO FILE" : save(f.mark, part, unfinished(f));
     rows.push([name, mark, count, sizeText(f.face.width, doc.units), sizeText(f.face.height, doc.units), num(f.face.width), num(f.face.height), ...(folds ? [f.folded.length ? num(f.width) : null, f.folded.length ? num(f.height) : null] : []), area(f.face.area), area(f.face.area * count), f.face.area < 0.9999 * f.face.width * f.face.height ? "notched or slanted, see the file" : "rectangle", f.holes.length - fixed, fixed, null, [why, ...notes].filter(Boolean).join(" ") || null]);
     if (why) {
       const l = left.get(why) ?? left.set(why, { panels: [], ids: [] }).get(why)!;
@@ -355,9 +359,12 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   for (const [why, ps] of doubtful.slice(0, 12)) by(`Not sure. ${why.replace(/\.$/, "")}`, ps);
   if (doubtful.length > 12) by("Not sure, for other reasons, in the last column of the list", doubtful.slice(12).flatMap(([, ps]) => ps));
   by("Holes in places that are not certain", all.filter(unsureHoles));
+  const noneNeeded = all.filter((p) => !p.holes.length && p.panel.none).map((p) => p.mark);
   const bare = [...all.filter((p) => !p.holes.length).map((p) => p.mark), ...d.flats.filter((f) => !f.holes.length).map((f) => f.mark ?? "a panel without a number")];
-  if (bare.length < all.length + d.flats.length) { if (bare.length) check.push(`WITHOUT HOLES: ${names(bare)}.`); }
+  if (bare.length < all.length + d.flats.length) { if (bare.length) check.push(`WITHOUT HOLES: ${names(bare)}. Their files hold only the outline and have NO HOLES in the name. Don't cut them before somebody has said that they need none${noneNeeded.length ? ` (the drawing says so for ${names(noneNeeded)})` : ""}.`); }
   else check.push("NO PANEL HAS HOLES. If they are fastened through the face, add the holes first.");
+  const single = [...all.filter((p) => unfinished(p) === "ONLY 1 HOLE").map((p) => p.mark), ...d.flats.filter((f) => unfinished(f) === "ONLY 1 HOLE").map((f) => f.mark ?? "a panel without a number")];
+  if (single.length) check.push(`ONLY 1 HOLE, where others have up to ${most}: ${names(single)}. The rest is probably still missing; the files say so in their name.`);
   const only = new Set(all.map((p) => p.panel));
   // What the check says about one number twice stands in `left` already.
   const problems = checkHoles(doc, d.found, {}, d.found.panels.filter((p) => only.has(p))).problems.filter((p) => p.type !== "double-number");

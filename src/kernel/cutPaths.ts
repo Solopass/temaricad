@@ -71,7 +71,7 @@ export interface CutProblem {
 }
 /** Something that may well be meant, but is worth a look: the outline is whole and the shape still odd. */
 export interface CutNote {
-  type: "units" | "outline" | "slant" | "round" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
+  type: "units" | "outline" | "uncut" | "fold" | "slant" | "round" | "depth" | "slot" | "space" | "thin" | "drill" | "corner";
   message: string;
   ids: Id[];
   at: Vec2;
@@ -468,6 +468,34 @@ function uncutOutlines(paths: CutPath[], layers: Map<Id, Layer>, place: (p: Vec2
   });
 }
 
+/** Shapes to engrave or recess, and nothing at all to cut out: right for a sheet that is cut already, else the part is missing. */
+function nothingCut(paths: CutPath[], layers: Map<Id, Layer>): CutNote[] {
+  if (!paths.length || paths.some((p) => !p.shallow)) return [];
+  const names = [...new Set(paths.map((p) => p.layerId))].map((id) => layers.get(id)!).map((l) => `"${l.name}" (${l.cut!.kind})`);
+  return [{ type: "uncut", ids: [], at: paths[0].points[0] ?? paths[0].circle!.c, message: `Nothing is cut through: every shape is on ${names.length === 1 ? "layer" : "the layers"} ${names.join(", ")}, so no part comes out of the sheet.` }];
+}
+
+/** An engraved line this short is no line to fold along, mm. */
+const FOLD_LINE = 20;
+/** Lines to fold along that lie on the edge of the part, where nothing is left to fold: the outline has the size of the face. */
+function foldsOnEdge(paths: CutPath[], layers: Map<Id, Layer>, place: (p: Vec2) => string): CutNote[] {
+  const edges = (p: CutPath) => (p.circle ? [] : p.points.flatMap((a, i) => { const b = p.points[i + 1] ?? (p.closed ? p.points[0] : null); return b && !a.bulge ? [{ a, b }] : []; }));
+  const cut = paths.filter((p) => p.closed && !p.shallow).flatMap(edges);
+  const on = paths.filter((p) => p.shallow && layers.get(p.layerId)?.cut?.kind === "engrave").flatMap((p) => edges(p).flatMap(({ a, b }) => {
+    const l = dist(a, b);
+    if (l < FOLD_LINE) return [];
+    const u = scale(sub(b, a), 1 / l);
+    const shared = cut.reduce((s, e) => {
+      if (Math.abs(cross(u, sub(e.a, a))) > 0.1 || Math.abs(cross(u, sub(e.b, a))) > 0.1) return s;
+      const [q, r] = [dot(u, sub(e.a, a)), dot(u, sub(e.b, a))];
+      return s + Math.max(0, Math.min(l, Math.max(q, r)) - Math.max(0, Math.min(q, r)));
+    }, 0);
+    return shared > l / 2 ? [{ p, a, b }] : [];
+  }));
+  if (!on.length) return [];
+  return [{ type: "fold", ids: [...new Set(on.flatMap((x) => x.p.ids))], at: on[0].a, message: `${count(on.length, "engraved line lies", "engraved lines lie")} on the edge that is cut, such as the one from ${place(on[0].a)} to ${place(on[0].b)}. Nothing is left there to fold: a panel that folds back has to be larger than its face on every side that folds.` }];
+}
+
 /** 1 when the points of an outline run counter-clockwise, else -1. */
 export function turnOf(p: CutPath): 1 | -1 {
   const flat = flatPath(p);
@@ -852,7 +880,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
   });
   // Those holes lie on the corners of the outline on purpose.
   const others = reliefs.size ? laid.filter((x) => !reliefs.has(paths[x.chain].ids[0])) : laid;
-  const notes = [...uncut, ...cutterNotes(paths, others, reliefs.size ? new RBush<Laid>().load(others) : tree, layers, choice.cutter, say), ...slants];
+  const notes = [...uncut, ...nothingCut(paths, layers), ...foldsOnEdge(paths, layers, place), ...cutterNotes(paths, others, reliefs.size ? new RBush<Laid>().load(others) : tree, layers, choice.cutter, say), ...slants];
   // A groove may be drawn past the edges of its part; the part has the size and the corner.
   const through = paths.some((p) => p.closed && !p.shallow) ? laid.filter((x) => !paths[x.chain].shallow) : laid;
   const boxes = through.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }));

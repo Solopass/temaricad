@@ -56,6 +56,9 @@ export { AgentToolError, type AgentHost } from "./common";
 
 const told = (warnings: string[]) => (warnings.length ? { warnings } : {});
 
+/** Deeper than this no line is engraved, mm: 1/4". Our own choice. */
+const DEEPEST = 6.35;
+
 /** What a CNC machine does with a layer, from the arguments of set_layer. */
 function layerWork(a: Args): LayerCut | undefined {
   const { work, depth } = a as { work?: LayerCut["kind"]; depth?: number };
@@ -64,6 +67,7 @@ function layerWork(a: Args): LayerCut | undefined {
   if (depth === undefined || depth === 0) return { kind: work };
   if (typeof depth !== "number" || !(depth > 0 && depth <= 1000)) fail("'depth' must be a depth in mm, or text with its unit");
   if (depth < 0.5) fail(`A depth of ${depth} mm is hardly a scratch. For inches write text, such as "3/8 in".`);
+  if (work === "engrave" && depth > DEEPEST) fail(`${round(depth)} mm (${round(depth / 25.4)} in) is too deep for engrave: panel sheet is 3 to 6 mm thick and would be cut through. For lines to fold along leave depth out when the user gave none. A recess that deep in thick material is work pocket.`);
   if (work === "through") fail("What is cut through needs no depth. For a groove or a recess use work pocket.");
   return { kind: work, depth };
 }
@@ -74,8 +78,17 @@ function setsHint(doc: CadDocument): string {
   return sets.length ? ` This drawing holds ${sets.slice(0, 12).map((s) => `the ${s.what} "${s.name}" (change it with ${s.changeWith})`).join(", ")}: windows, doors, panels and layers in these are changed with that tool.` : "";
 }
 
-/** Characters of list_entities at the most: about 6,000 tokens. */
-const LONGEST = 12_000;
+/** Characters of list_entities at the most: about 2,500 tokens. */
+const LONGEST = 5_000;
+
+/** A panel read from a PDF or a cut list: its place and size, without the names that say where it came from and without every corner. */
+function readInShort(e: Entity, doc: CadDocument): Record<string, unknown> {
+  const { name: _n, points: _p, closed: _c, ...rest } = summarize(e, doc);
+  if (e.kind !== "polyline") return rest;
+  const [xs, ys] = [e.points.map((p) => p.x), e.points.map((p) => p.y)];
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return { ...rest, lowerLeft: { x: round(x), y: round(y) }, width: round(Math.max(...xs) - x), height: round(Math.max(...ys) - y), ...(e.points.length === 4 ? {} : { corners: e.points.length }) };
+}
 
 const handlers: Record<string, Handler> = {
   ...CAD_HANDLERS,
@@ -142,14 +155,14 @@ const handlers: Record<string, Handler> = {
     const entities: Record<string, unknown>[] = [];
     let long = 0;
     for (const e of shown) {
-      const s = summarize(e, doc);
+      const s = e.tags?.includes(READ_TAG) ? readInShort(e, doc) : summarize(e, doc);
       long += JSON.stringify(s).length;
       if (entities.length && long > LONGEST) break;
       entities.push(s);
     }
     const more = ents.length - entities.length;
     const read = more > 0 && doc.entities.some((e) => e.tags?.includes(READ_TAG));
-    const hint = more > 0 ? { more, hint: `${read ? 'For panels ask by number instead: list_entities {"panels": ["M-12", "M-14"]}. ' : ""}To see others give kind, layer or a bbox.` } : {};
+    const hint = more > 0 ? { more, hint: `${read ? 'For panels ask by number instead: list_entities {"panels": ["M-12", "M-14"]}. For the panels of one material or color use read_cut_list with that color, which this list does not know. ' : ""}To see others give kind, layer or a bbox.` } : {};
     const sets = setsAmong(doc, shown).slice(0, 20).map(({ name, changeWith }) => ({ name, changeWith }));
     return { total: ents.length, units: "mm", ...(sets.length ? { sets, setsNote: "Shapes with one of these names belong together: change them with its changeWith tool, not one by one." } : {}), ...hint, entities };
   },

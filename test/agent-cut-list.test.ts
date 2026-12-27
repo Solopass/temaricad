@@ -72,7 +72,9 @@ test("corrections go into the drawing, one step each, and can't settle a doubt",
   await expect(call("correct_cut_list", { action: "set_size", panel: small, width: "31.5" })).rejects.toThrow(/with its unit/);
   const set = await call("correct_cut_list", { action: "set_size", panel: small, width: "31 1/2 in" });
   expect(set.changed).toContain("3 panels");
-  expect(set.sizes.find((s: { width: string }) => s.width === '31 1/2"').count).toBe(3);
+  // Only what is new: the whole list after every correction would fill the room of a local model.
+  expect(set.sizes).toBeUndefined();
+  expect(set.newInTheList).toEqual([expect.stringMatching(/^P-\d+: 3 x 31 1\/2" x /)]);
   // One number is many panels: which one has to be said.
   await expect(call("correct_cut_list", { action: "leave_out", panel: "P-1" })).rejects.toThrow(/is 11 panels, so say which one by its id/);
   const alone = r.doubts[0].ids[0];

@@ -673,6 +673,30 @@ export function findEnclosedRegion(p: Vec2, entities: Entity[], ctx?: PrimContex
 }
 
 /**
+ * findEnclosedRegion for many points between the same shapes: the lines are cut at their crossings once for all of them.
+ * On a sheet with thousands of lines that is most of the work.
+ */
+export function enclosedRegions(entities: Entity[], ctx?: PrimContext): (p: Vec2) => Vec2[] | null {
+  let faces: { pts: Vec2[]; area: number; box: BBox }[] | null = null;
+  const all = () => {
+    const segs: Seg[] = [];
+    for (const e of entities) if (!NOT_REGION.has(e.kind)) segsOf(e, ctx, segs, "middle");
+    if (segs.length < 3) return [];
+    const arr = buildArrangement(segs, true);
+    return arr.faces.flatMap((f) => splitPinches(arr, f)).flatMap((l) => {
+      const pts = l.map((eid) => arr.verts[arr.edges[eid].u]);
+      const area = ringArea(pts);
+      return area > 1e-5 ? [{ pts, area, box: boxOfRing(pts) }] : [];
+    }).sort((a, b) => a.area - b.area);
+  };
+  return (p) => {
+    faces ??= all();
+    const hit = faces.find(({ box: b, pts }) => p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY && pointInRing(p, pts));
+    return hit ? cleanRing(hit.pts) : null;
+  };
+}
+
+/**
  * Like findEnclosedRegion, but when closed shapes sit inside the region they are
  * cut out of it: returns the outline followed by one ring per island (holes).
  */

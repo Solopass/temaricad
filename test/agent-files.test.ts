@@ -58,9 +58,9 @@ describe("file tools, app side", () => {
     const r = await run("export_cutting", { path: "side.dxf", units: "in" });
     expect(r).toMatchObject({ ready: true, parts: 1, holes: 0, layerNames: ["Groove_pocket_0.375in"] });
     // An existing layer takes the work too; inches sent as a bare number and a depth without work are refused.
-    expect(await run("set_layer", { name: "Groove", work: "pocket", depth: 6 })).toMatchObject({ created: false, depth: 6 });
-    await expect(run("set_layer", { name: "Groove", work: "pocket", depth: 0.375 })).rejects.toThrow("3/8 in");
-    await expect(run("set_layer", { name: "Groove", depth: 5 })).rejects.toThrow("Give work");
+    expect(await run("set_layer", { name: "Groove", work: "pocket", depth: "6 mm" })).toMatchObject({ created: false, depth: 6 });
+    await expect(run("set_layer", { name: "Groove", work: "pocket", depth: 0.375 })).rejects.toThrow("0.375 in");
+    await expect(run("set_layer", { name: "Groove", depth: "5 mm" })).rejects.toThrow("Give work");
   });
 
   test("moving shapes to a layer that is made or changed with it is one step to undo", async () => {
