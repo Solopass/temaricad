@@ -13,9 +13,11 @@ import { CHECK_WARNING, USUAL_QUESTIONS, firstCheck, questionsText } from "../st
 import { pdfSource } from "../state/ontoPdf";
 import { openPdf } from "../state/pdfFile";
 import { drawArgs, numbersOn, originOf } from "../state/cutPanels";
+import { flatPieces } from "../state/flatPiece";
+import { drawnParts } from "../state/panelParts";
 import { rememberPdf } from "../state/originalPdf";
 import { okToRemove, oneStep } from "./commands";
-import { type Args, type Handler, fail, obj, onlyKeys, ownObjects, store } from "./common";
+import { type Args, type Handler, drawable, fail, findLayer, obj, onlyKeys, ownObjects, store } from "./common";
 
 /** More pages than this in one call would keep the model waiting too long. */
 const MOST_PAGES = 8;
@@ -287,6 +289,37 @@ export const CUT_HANDLERS: Record<string, Handler> = {
     host.zoomFit();
     const unsure = unsureIn(c.list);
     return { status: statusOf(unsure, c.list.count), placed: r.panels, numbers: r.numbers, ...(r.check ? { check: r.check } : {}), ...kept, next: "The panels have the numbers of the list. copy_holes puts holes on them, export_panel_cuts without panels makes a cutting file for every number.", tellUser: tellUser(unsure, !!c.list.fold, c.list.waste !== null, 0, shapedIn(c.list)) };
+  },
+
+  async draw_folded_panel(a, host) {
+    onlyKeys(a, ["panel", "width", "height", "fold", "left", "right", "top", "bottom", "notchFold", "bend", "clearance", "quantity", "notches", "openings", "holes", "replace"], "draw_folded_panel");
+    const { version, loadSeq, doc, index } = store();
+    const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
+    drawable(layer);
+    const mark = (s: string) => s.toUpperCase().replace(/[\s.-]/g, "");
+    let args: Record<string, unknown> = { ...a };
+    // By its number alone: the one on the drawing has holes too, so it goes before the one in the list.
+    if (typeof a.panel === "string" && a.width === undefined && a.height === undefined && last && !drawnParts(doc, index.ctx).groups.some((g) => mark(g.mark) === mark(a.panel as string))) {
+      const c = await count(last);
+      if (c.kind === "all") return fail("Use read_cut_list with one color first: panel numbers start again for each color.");
+      args = { ...args, list: c.list, color: c.color, pdf: last.of.pdf };
+    }
+    let kept = {};
+    if (a.replace === true && typeof a.panel === "string") {
+      const own = ownObjects();
+      const old = flatPieces(doc, index.ctx).filter((f) => f.mark && mark(f.mark) === mark(a.panel as string));
+      const groups = new Set(old.map((f) => f.group));
+      if (doc.entities.some((e) => e.groups?.some((g) => groups.has(g)) && !own.has(e.id))) kept = await okToRemove(host, `draw panel ${a.panel} anew, which it didn't draw`);
+    }
+    if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was done. Try again.");
+    const r = oneStep("panel drawing", (go) => go("draw.foldedPanel", { ...args, layer: layer.id })) as Record<"face" | "flat", { text: string }> & { panel?: string; quantity?: number; from?: string; folds: string; foldLines: number; holes: number; notGiven?: string[]; sheet?: string; warnings?: string[] };
+    host.zoomFit();
+    return {
+      ...(r.panel ? { panel: r.panel } : {}), ...(r.quantity ? { quantity: r.quantity } : {}), ...(r.from ? { from: r.from } : {}), face: r.face.text, flat: r.flat.text, folds: r.folds, foldLines: r.foldLines, ...(r.holes ? { holes: r.holes } : {}),
+      ...(r.notGiven ? { notGiven: r.notGiven } : {}), ...(r.sheet ? { sheet: r.sheet } : {}), ...(r.warnings ? { warnings: r.warnings } : {}), ...kept,
+      next: "The drawing is complete: outline, fold lines, dimensions, number and notes are on it, so add nothing. Save it. For the cutter: export_cutting for one .dxf, or export_panel_cuts without panels for a .zip with a cutting list.",
+      tellUser: `Say in your answer: ${[...(r.notGiven ? [`nobody has said ${r.notGiven.join("; ")}`] : []), "nobody has checked the drawing, so check the sizes before anyone cuts"].join(", and ")}. Don't call it checked or ready to cut.`,
+    };
   },
 
   async set_cut_extras(a) {

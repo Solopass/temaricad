@@ -270,6 +270,7 @@ export const GOOD: Record<string, Good> = {
   "draw.ellipse": ["empty", { center: [0, 0], rx: 50, ry: 20, rotationDeg: 30 }],
   "draw.fixings": ["panels", (i) => ({ layout: i.panels, spacing: 600, at: [8000, 0] })],
   "draw.flats": ["panels", (i) => ({ layout: i.panels, at: [8000, 0], columns: 3 })],
+  "draw.foldedPanel": ["empty", { panel: "P-1", width: "900 mm", height: "600 mm", fold: "25 mm", top: "30 mm", notchFold: 0, bend: "2 mm", clearance: "3 mm", quantity: 2, notches: [{ at: "top-left", width: "100 mm", height: "80 mm" }], openings: [{ x: "300 mm", y: "200 mm", width: "100 mm", height: "100 mm" }], holes: [{ x: "50 mm", y: "50 mm", d: "6 mm" }] }],
   "draw.guide": ["empty", { point: [0, 0], angle: 45 }],
   "draw.hatch": ["shapes", { at: [200, 550], pattern: "ansi31", scale: 1 }],
   "draw.line": ["empty", { from: [0, 0], to: [100, 50] }],

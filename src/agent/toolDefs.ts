@@ -416,6 +416,44 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: obj({ panels: { type: "string", description: "Name of the panel layout." }, name: nameArg }, ["panels"]),
   },
   {
+    name: "draw_folded_panel",
+    description:
+      "Shop drawing of ONE panel in one step: the flat piece with its corners cut out, fold lines, notches, holes, all dimensions, number, quantity and notes, at full size. Never draw a single panel yourself with shapes, dimensions or texts. Give width and height of the visible face, or only panel: the number of a panel on the drawing or in the cut list that read_cut_list counted last. Give folds, notchFold and quantity only when the user or the sheet says them, never a usual amount: what is missing is stated on the drawing and in notGiven. Every size is text with its unit. Then save the drawing, and for the cutter export_cutting (one .dxf, fold lines on their own layer) or export_panel_cuts without panels (.zip with a cutting list).",
+    inputSchema: obj(
+      {
+        panel: { type: "string", description: "The panel number, such as P-3." },
+        width: { type: "string", description: 'Of the visible face: "47 1/2 in".' },
+        height: { type: "string", description: "Of the visible face." },
+        fold: { type: "string", description: 'What the folded edge adds on every side: "1 in". left, right, top and bottom go before it. "0 in" only when the user says that nothing folds.' },
+        left: { type: "string" },
+        right: { type: "string" },
+        top: { type: "string" },
+        bottom: { type: "string" },
+        notchFold: { type: "string", description: "The same for the edges of notches and openings." },
+        bend: { type: "string", description: "What one fold takes off, only when the user says it." },
+        clearance: { type: "string", description: 'How far the folded edges at the top and bottom stop short of the corners. Without it 4 mm. "0 in" when the user asks for square cut-outs in the corners as large as the folds.' },
+        quantity: { type: "integer", minimum: 1 },
+        notches: {
+          type: "array",
+          maxItems: 40,
+          items: obj(
+            {
+              at: { type: "string", enum: ["top-left", "top-right", "bottom-left", "bottom-right", "left", "right", "top", "bottom"] },
+              width: { type: "string" },
+              height: { type: "string" },
+              from: { type: "string", description: 'Only for a notch in a side: from the left edge of the panel, or from the bottom edge for left and right, to the notch. Or "middle".' },
+            },
+            ["at", "width", "height"],
+          ),
+        },
+        openings: { type: "array", maxItems: 40, items: obj({ x: { type: "string" }, y: { type: "string" }, width: { type: "string" }, height: { type: "string" } }, ["x", "y", "width", "height"]), description: "Windows inside the face. x and y: their lower left corner from that of the face." },
+        holes: { type: "array", maxItems: 500, items: obj({ x: { type: "string" }, y: { type: "string" }, d: { type: "string", description: "Width of the hole." }, fixed: { type: "boolean" } }, ["x", "y", "d"]), description: "x and y: the middle of the hole from the lower left corner of the face." },
+        replace: { type: "boolean", description: "Draw this panel anew when it is drawn already." },
+      },
+      [],
+    ),
+  },
+  {
     name: "draw_panel_sections",
     description:
       "Draw vertical wall sections through a composite or phenolic panel layout, from the foundation to the coping: panels, joints, framing, insulation, sheathing, openings, floor, ground, roof, heights, callouts and detail letters. panels: the name of the layout made by draw_panels. Without cuts they go through the widest window, widest door and a solid part. They follow the layout.",
@@ -615,7 +653,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export_panel_cuts",
     description:
-      "Export shop cutting files as one .zip inside the agent folder: a full-size DXF for every panel number (CUT, SLIT, VGROOVE, DRILL, RIVET_FIXED, RIVET_SLIDE layers), Excel cutting list, and instructions. With panels: a layout made by draw_panels, unfolded; run draw_panel_fixings first for phenolic rivet holes. Without panels: the numbered panels on the drawing from read_panels or place_cut_list, with their holes. Tell the user which panels have no file and everything in check.",
+      "Export shop cutting files as one .zip inside the agent folder: a full-size DXF for every panel number (CUT, SLIT, VGROOVE, DRILL, RIVET_FIXED, RIVET_SLIDE layers), Excel cutting list, and instructions. With panels: a layout made by draw_panels, unfolded; run draw_panel_fixings first for phenolic rivet holes. Without panels: the numbered panels on the drawing from read_panels, place_cut_list or draw_folded_panel, with their holes. Tell the user which panels have no file and everything in check.",
     inputSchema: obj(
       {
         path: relPath(".zip"),
@@ -1379,6 +1417,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_panel_details: "panels",
   edit_panel_details: "panels",
   draw_panel_flats: "panels",
+  draw_folded_panel: "panels",
   draw_panel_sections: "panels",
   draw_panel_fixings: "panels",
   read_panels: "panels",

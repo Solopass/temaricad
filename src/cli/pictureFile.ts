@@ -79,7 +79,7 @@ export function withSheet(args: Record<string, unknown>, behind: { pdf?: Partial
  * cutlist.draw takes a list that was counted, not a file. Here pdf is a file name, and color says what to count. The
  * drawing's own corrections and numbers count too. A single page is put behind an empty drawing as well.
  */
-export function withCutList(args: Record<string, unknown>, { doc, index }: { doc: CadDocument; index: { ctx?: PrimContext } }, drawing: string | null, cwd = process.cwd()): Record<string, unknown> {
+export function withCutList(args: Record<string, unknown>, { doc, index }: { doc: CadDocument; index: { ctx?: PrimContext } }, drawing: string | null, cwd = process.cwd(), behind = true): Record<string, unknown> {
   if (args.list !== undefined) return args;
   const kept = doc.cutFixes?.length === 1 ? doc.cutFixes[0].pdf : undefined;
   const drawn = doc.entities.flatMap((e) => originOf(e) ?? []);
@@ -103,8 +103,16 @@ export function withCutList(args: Record<string, unknown>, { doc, index }: { doc
   const known = [...new Set(drawn.flatMap((d) => (d.print === pdf.print ? [d.color] : [])))];
   const made = cutListCommand({ pdf: path, color, raw: true, ...(numbers ? { pages: numbers } : {}), ...(scale ? { scale } : {}), ...(skip === undefined ? {} : { skip: words(skip) }), ...(keep === undefined ? {} : { keep: words(keep) }), ...(prefix === undefined ? {} : { prefix: String(prefix) }), ...(fixes ? { fixes } : {}), numbers: known.map((c) => ({ color: c, list: numbersOn(doc, pdf.print, c, index.ctx) })) }) as { list: CutList; color: string; sheets: CutPageSize[] };
   const on = [...new Set(made.list.pieces.filter((p) => !p.out).map((p) => p.page))];
-  const picture = !doc.underlay && on.length === 1 ? readPdfPage(path, on[0]) : null;
+  const picture = behind && !doc.underlay && on.length === 1 ? readPdfPage(path, on[0]) : null;
   return { ...rest, ...made, pdf, ...(picture ? { picture: { image: picture.image, paper: picture.paper, ...(picture.lines ? { lines: picture.lines } : {}), pdf: { ...pdf, page: on[0] } } } : {}) };
+}
+
+/** The same for draw.foldedPanel, which takes one panel of the list by its number. Only when a PDF or a color is named. */
+export function withListedPanel(args: Record<string, unknown>, session: Parameters<typeof withCutList>[1], drawing: string | null, cwd = process.cwd()): Record<string, unknown> {
+  if (args.pdf === undefined && args.color === undefined) return args;
+  if (args.width !== undefined || args.height !== undefined) throw new Error("Give the size of the panel, or the PDF and color of a cut list that it is in, not both.");
+  const { sheets: _s, ...rest } = withCutList(args, session, drawing, cwd, false);
+  return rest;
 }
 
 function findOriginal(source: Partial<PdfSource>, drawing: string | null, cwd: string): string {

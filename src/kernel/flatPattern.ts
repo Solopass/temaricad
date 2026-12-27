@@ -20,6 +20,12 @@ export function fromFace<T extends Pick<Panel, "x" | "width" | "outer" | "holes"
 /** Composite sheet. The edges at the top and bottom stop this much short, so that those at the sides fit behind them. */
 export const SKIN = 4;
 
+/** What the shapes of a flat piece are called, so that what cuts them knows them. */
+export const FOLD_LINE_TAG = "fold line";
+export const SLIT_TAG = "corner slit";
+/** A hole in the inside corner of a folded edge. */
+export const RELIEF_TAG = "corner hole";
+
 export interface FlatPattern {
   /** What the router cuts: around the outside, and around windows. */
   outer: Vec2[];
@@ -73,10 +79,12 @@ export function flatPattern(p: PanelLayout, drawn: Pick<Panel, "x" | "y" | "widt
  * A single panel whose edges fold back once, by its outline seen from the face: the outside counter-clockwise, windows
  * clockwise. `fold`: what each side adds to the sheet, as somebody gave it, so the blank is the face and that. `bend`: what
  * one fold takes off, when that is known: half of it lies inside the edge of the face, and so does the groove. An edge in a
- * notch or a window folds like the side it faces.
+ * notch or a window folds like the side it faces, unless `inner` says how deep. `clear`: how far the edges at the top and
+ * bottom stop short of the corners.
  */
-export function foldedPattern(rings: Vec2[][], fold: CutFold, bend = 0): FlatPattern {
-  const f = unfold(rings, { depth: (n) => fold[Math.abs(n.x) > Math.abs(n.y) ? (n.x > 0 ? "right" : "left") : n.y > 0 ? "top" : "bottom"], D: bend, second: Infinity, corners: [] });
+export function foldedPattern(rings: Vec2[][], fold: CutFold, bend = 0, { inner, clear }: { inner?: number; clear?: number } = {}): FlatPattern {
+  const side = (n: Vec2) => fold[Math.abs(n.x) > Math.abs(n.y) ? (n.x > 0 ? "right" : "left") : n.y > 0 ? "top" : "bottom"];
+  const f = unfold(rings, { depth: (n, r, i) => (inner !== undefined && isInner(rings, r, i) ? inner : side(n)), D: bend, second: Infinity, corners: [], ...(clear === undefined ? {} : { clear }) });
   // Beside a side without a fold, points lie in the middle of a straight cut.
   const straight = (r: Vec2[]) => r.filter((b, i) => {
     const [a, c] = [r[(i + r.length - 1) % r.length], r[(i + 1) % r.length]];
@@ -85,22 +93,40 @@ export function foldedPattern(rings: Vec2[][], fold: CutFold, bend = 0): FlatPat
   return { ...f, outer: straight(f.outer), holes: f.holes.map(straight) };
 }
 
+/** Is this edge one of a window or a notch, and not of the outside of the panel? Edge `i` of ring `r` starts at point `i`. */
+export function isInner(rings: Vec2[][], r: number, i: number): boolean {
+  if (r) return true;
+  const ring = rings[0];
+  const n = ring.length;
+  const at = (k: number) => ring[(k + n) % n];
+  const [a, b] = [at(i), at(i + 1)];
+  for (const k of ["x", "y"] as const) {
+    const all = ring.map((p) => p[k]);
+    if (Math.abs(a[k] - b[k]) < EPS && (Math.abs(a[k] - Math.min(...all)) < EPS || Math.abs(a[k] - Math.max(...all)) < EPS)) return false;
+  }
+  // A slanted side has only corners that point out; a notch has at least one that points in.
+  const inward = (k: number) => (at(k).x - at(k - 1).x) * (at(k + 1).y - at(k).y) - (at(k).y - at(k - 1).y) * (at(k + 1).x - at(k).x) < -EPS;
+  return inward(i) || inward(i + 1);
+}
+
 interface Unfold {
-  /** What an edge adds to the sheet, by the direction it faces. */
-  depth: (normal: Vec2) => number;
+  /** What an edge adds to the sheet, by the direction it faces, its outline and its number there. */
+  depth: (normal: Vec2, ring: number, edge: number) => number;
   /** What a fold takes off. */
   D: number;
   /** Where the second fold lies, from the edge of the face. */
   second: number;
   /** Folds around corners of the building. */
   corners: number[];
+  /** How far short of a corner the edges at the top and bottom stop. Missing: the thickness of the sheet. */
+  clear?: number;
 }
-function unfold(rings: Vec2[][], { depth, D, second, corners }: Unfold): FlatPattern {
+function unfold(rings: Vec2[][], { depth, D, second, corners, clear = SKIN }: Unfold): FlatPattern {
   const out: Omit<FlatPattern, "outer" | "holes" | "box" | "area"> = { slits: [], reliefs: [], folds: [], cuts: { x: [], y: [] }, odd: [] };
   let clash = false;
   let folded = false;
 
-  const cut = rings.map((ring) => {
+  const cut = rings.map((ring, r) => {
     const n = ring.length;
     const dirs = ring.map((a, i) => {
       const b = ring[(i + 1) % n];
@@ -115,7 +141,7 @@ function unfold(rings: Vec2[][], { depth, D, second, corners }: Unfold): FlatPat
       return Math.abs(a.x * b.y - a.y * b.x) / (1 + a.x * b.x + a.y * b.y);
     });
     /** How deep each edge folds. */
-    const deeps = dirs.map((u) => depth({ x: u.y, y: -u.x }));
+    const deeps = dirs.map((u, i) => depth({ x: u.y, y: -u.x }, r, i));
     folded ||= deeps.some(Boolean);
     const square = (i: number) => Math.abs(lean[i] - 1) < 1e-6;
     ring.forEach((a, i) => {
@@ -127,7 +153,7 @@ function unfold(rings: Vec2[][], { depth, D, second, corners }: Unfold): FlatPat
     ring.forEach((a, i) => {
       if (square(i)) return;
       const turn = (2 * Math.atan(lean[i]) * 180) / Math.PI;
-      out.odd.push({ at: a, angle: convex[i] ? 180 - turn : 180 + turn, stop: convex[i] && deeps[i] && deeps[(i + n - 1) % n] ? Math.max(SKIN, D / 2) * lean[i] : 0 });
+      out.odd.push({ at: a, angle: convex[i] ? 180 - turn : 180 + turn, stop: convex[i] && deeps[i] && deeps[(i + n - 1) % n] ? Math.max(clear, D / 2) * lean[i] : 0 });
     });
     if (!deeps.some(Boolean)) {
       ring.forEach((a, i) => slanted(dirs[i]) && [a, ring[(i + 1) % n]].forEach((q) => (out.cuts.x.push(q.x), out.cuts.y.push(q.y))));
@@ -159,14 +185,14 @@ function unfold(rings: Vec2[][], { depth, D, second, corners }: Unfold): FlatPat
         }
       }
       if (!e) return [...(!beside(i) || convex[i] ? [a] : []), ...(beside(j) && convex[j] ? [b] : [])];
-      const short = Math.abs(u.x) > 0.5 ? Math.max(SKIN, deep) : deep;
+      const short = Math.abs(u.x) > 0.5 ? Math.max(clear, deep) : deep;
       /** What the end of a folded edge stops short of its corner, at depth d. */
       const trim = (v: number) => (d: number) => {
         if (!convex[v]) return beside(v) === e ? d * lean[v] : d > 0 ? (d * beside(v)) / e : beside(v) ? d : 0;
         // An edge that doesn't fold needs no room.
         if (!beside(v)) return 0;
         // At other angles both edges stop where their backs would touch.
-        return (square(v) ? short : Math.max(SKIN, deep) * lean[v]) + Math.max(0, d - second) * lean[v];
+        return (square(v) ? short : Math.max(clear, deep) * lean[v]) + Math.max(0, d - second) * lean[v];
       };
       // An edge that goes around the corner of the building is two edges, with a 90 degree notch between them.
       const across = Math.abs(u.x) > 0.5 && ring === rings[0] ? corners.map((x) => (x - a.x) * u.x).filter((s) => s > EPS && s < u.l - EPS).sort((s, t) => s - t) : [];

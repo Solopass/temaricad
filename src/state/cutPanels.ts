@@ -187,9 +187,12 @@ export function drawCutList(doc: CadDocument, ctx: PrimContext, list: CutList, o
 /** What was said about the folded edges of a panel on the drawing: what each side adds, "none" when there are none, or null when nobody said. */
 export function foldsOf(doc: CadDocument, e: Entity): { fold: CutFold; bend?: number } | "none" | null {
   const from = originOf(e);
-  const print = from?.print ?? doc.underlay?.pdf?.print;
+  return foldsFor(doc, from?.print ?? doc.underlay?.pdf?.print, from?.color);
+}
+/** The same for a color of a PDF. */
+export function foldsFor(doc: CadDocument, print: string | undefined, color: string | undefined): { fold: CutFold; bend?: number } | "none" | null {
   const extras = (print ? doc.cutFixes?.find((f) => f.pdf.print === print)?.extras : undefined) ?? [];
-  const own = from ? extras.filter((x) => x.color && colorNamed([{ name: from.color, rgb: [0, 0, 0], spread: 0 }], x.color).some((c) => c.name)) : [];
+  const own = color ? extras.filter((x) => x.color && colorNamed([{ name: color, rgb: [0, 0, 0], spread: 0 }], x.color).some((c) => c.name)) : [];
   const given = [...own.reverse(), ...extras.filter((x) => !x.color)];
   const fold = given.find((x) => x.fold)?.fold;
   const bend = given.find((x) => x.bend !== undefined)?.bend;

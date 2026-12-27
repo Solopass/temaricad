@@ -8,7 +8,7 @@
 //
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
-import { withCutList, withOriginal, withPicture, withSheet } from "./pictureFile";
+import { withCutList, withListedPanel, withOriginal, withPicture, withSheet } from "./pictureFile";
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { compareCommand } from "./compare";
@@ -432,9 +432,9 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const results: Envelope[] = [];
     let changed = emptyChange();
     for (const [i, step] of steps.entries()) {
-      if (step.command === "underlay.export" || step.command === "panels.read" || step.command === "cutlist.draw") {
+      if (step.command === "underlay.export" || step.command === "panels.read" || step.command === "cutlist.draw" || step.command === "draw.foldedPanel") {
         try {
-          step.args = step.command === "cutlist.draw" ? withCutList(step.args, session, file) : step.command === "panels.read" ? withSheet(step.args, session.doc.underlay, file) : withOriginal(step.args, session.doc.underlay?.pdf, file);
+          step.args = step.command === "cutlist.draw" ? withCutList(step.args, session, file) : step.command === "draw.foldedPanel" ? withListedPanel(step.args, session, file) : step.command === "panels.read" ? withSheet(step.args, session.doc.underlay, file) : withOriginal(step.args, session.doc.underlay?.pdf, file);
         } catch (e) {
           return fail("batch", "bad_args", `Step ${i + 1}: ${(e as Error).message}`, 2);
         }
@@ -464,8 +464,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       Object.assign(args, withPicture(cmdName, args));
       if (cmdName === "underlay.export") Object.assign(args, withOriginal(args, session.doc.underlay?.pdf, file));
       if (cmdName === "panels.read") Object.assign(args, withSheet(args, session.doc.underlay, file));
-      if (cmdName === "cutlist.draw") {
-        const made = withCutList(args, session, file);
+      if (cmdName === "cutlist.draw" || cmdName === "draw.foldedPanel") {
+        const made = { ...(cmdName === "cutlist.draw" ? withCutList : withListedPanel)(args, session, file) };
         for (const k of Object.keys(args)) delete args[k];
         Object.assign(args, made);
       }

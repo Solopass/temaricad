@@ -28,6 +28,7 @@ const PHRASES: Record<string, (a: A) => string> = {
   edit_panels: () => "changing a panel layout",
   draw_panel_details: () => "drawing panel details",
   draw_panel_flats: () => "drawing flat patterns",
+  draw_folded_panel: (a) => `drawing panel${named(a.panel) || " as it is cut"}`,
   draw_panel_sections: () => "drawing panel wall sections",
   draw_panel_fixings: () => "drawing fastening layout",
   read_panels: (a) => `reading panels from${named(a.path) || " the PDF"}`,

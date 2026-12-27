@@ -34,6 +34,7 @@ import "./framings";
 import "./panels";
 import "./panelDetails";
 import "./panelFlats";
+import "./foldedPanel";
 import "./panelViews";
 import "./underlay";
 import "./texts";

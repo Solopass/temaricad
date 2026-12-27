@@ -13,6 +13,7 @@ import { MM_PER } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
 import { foldText, framed } from "./cutList";
 import { foldsOf, originOf } from "./cutPanels";
+import { type FlatPiece, MISSING_COUNT, flatPieces } from "./flatPiece";
 import type { Op } from "./ops";
 import { DOUBT_TAG, type HolePanel, READ_TAG, checkHoles, findHoles } from "./panelHoles";
 
@@ -48,6 +49,8 @@ export interface DrawnParts {
   groups: PartGroup[];
   /** Outlines read from a PDF that have no number. */
   unnumbered: HolePanel[];
+  /** Panels drawn as the shop cuts them (state/foldedPanel). */
+  flats: FlatPiece[];
 }
 
 const plain = (mark: string) => mark.toUpperCase().replace(/[\s.-]/g, "");
@@ -92,7 +95,7 @@ export function drawnParts(doc: CadDocument, ctx?: PrimContext): DrawnParts & { 
     const key = plain(p.mark!);
     (groups.get(key) ?? groups.set(key, { mark: p.mark!, parts: [] }).get(key)!).parts.push(partOf(p, p.mark!));
   }
-  return { found, groups: [...groups.values()].sort((a, b) => a.mark.localeCompare(b.mark, "en", { numeric: true })), unnumbered: own.filter((p) => !p.mark && p.e.tags?.includes(READ_TAG)) };
+  return { found, groups: [...groups.values()].sort((a, b) => a.mark.localeCompare(b.mark, "en", { numeric: true })), unnumbered: own.filter((p) => !p.mark && p.e.tags?.includes(READ_TAG)), flats: flatPieces(doc, ctx) };
 }
 /** Those that are cut alike, the most common first. The first of each is the one to cut by. */
 export function kindsOf(parts: PanelPart[]): PanelPart[][] {
@@ -193,6 +196,13 @@ export interface PartSet {
   holes: number;
 }
 
+/** Flat pieces with one number must be one part. */
+function sameFlat(a: FlatPiece, b: FlatPiece): boolean {
+  const lines = (p: [Vec2, Vec2][], q: [Vec2, Vec2][]) => p.length === q.length && p.every(([s, t]) => q.some(([u, v]) => (dist(s, u) < SAME && dist(t, v) < SAME) || (dist(s, v) < SAME && dist(t, u) < SAME)));
+  const dots = <T extends { c: Vec2 }>(p: T[], q: T[], like: (x: T, y: T) => boolean) => p.length === q.length && p.every((x) => q.some((y) => dist(x.c, y.c) < SAME && like(x, y)));
+  return a.rings.length === b.rings.length && a.rings.every((r, i) => (i ? b.rings.slice(1).some((q) => sameRing(r, q)) : sameRing(r, b.rings[0]))) && lines(a.folded, b.folded) && lines(a.slits, b.slits) && dots(a.reliefs, b.reliefs, () => true) && dots(a.holes, b.holes, (x, y) => x.fixed === y.fixed && Math.abs(x.d - y.d) < 0.3);
+}
+
 const names = (all: string[]) => { const one = [...new Set(all)]; return one.length > 15 ? `${one.slice(0, 15).join(", ")} and ${one.length - 15} more` : one.join(", "); };
 
 export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o: PartOptions = {}): PartSet {
@@ -203,11 +213,14 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   const num = (mm: number) => +(unit === "in" ? mm / MM_PER.in : mm).toFixed(unit === "in" ? 4 : 2);
   const area = (mm2: number) => +(unit === "in" ? mm2 / 92903.04 : mm2 / 1e6).toFixed(2);
   const sq = unit === "in" ? "sq ft" : "m2";
-  const all = d.groups.flatMap((g) => g.parts);
+  // A panel that has a flat piece is cut by that one.
+  const cutFlat = new Set(d.flats.flatMap((f) => (f.mark ? [plain(f.mark)] : [])));
+  const groups = d.groups.filter((g) => !cutFlat.has(plain(g.mark)));
+  const all = groups.flatMap((g) => g.parts);
   const said = new Map(all.map((p) => [p, foldsOf(doc, p.panel.e)]));
   const foldOf = (p: PanelPart) => { const f = said.get(p); return f && f !== "none" ? f : null; };
   // Grooves are cut in the back.
-  const side = o.side ?? (all.some(foldOf) ? "back" : "face");
+  const side = o.side ?? (all.some(foldOf) || d.flats.some((f) => f.folded.length) ? "back" : "face");
 
   const left = new Map<string, { panels: string[]; ids: Id[] }>();
   const leave = (g: PartGroup, why: string) => {
@@ -225,11 +238,22 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   let reliefs = false;
   let plainHoles = false;
   const notched: PanelPart[] = [];
-  const folds = all.some(foldOf);
+  const folds = all.some(foldOf) || d.flats.some((f) => f.folded.length);
   const off: { mark: string; by: number }[] = [];
   const doubtOf = (p: PanelPart) => originOf(p.panel.e)?.doubt;
   const unsureHoles = (p: PanelPart) => p.panel.holes.some((h) => h.circles.some((c) => c.tags?.includes(DOUBT_TAG)));
-  for (const g of d.groups) {
+  const save = (mark: string | null, part: CutPart): string => {
+    const stem = `${fileSafe(mark ?? "") || "panel"}_${side}`;
+    let name = stem;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${stem}_${i}`;
+    taken.add(name.toLowerCase());
+    name += ".dxf";
+    zip[name] = strToU8(cutDxf(part, unit));
+    for (const [i, x] of [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide].entries()) if (x.length) on.add(LAYERS[i].name);
+    round ||= part.cut.some((q) => q.some((v) => v.bulge));
+    return name;
+  };
+  for (const g of groups) {
     const kinds = kindsOf(g.parts);
     const [first] = kinds[0];
     const fold = foldOf(first);
@@ -265,26 +289,44 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     const circles = (list: PartHole[]) => list.map((h) => ({ c: at(h.c), r: h.d / 2 }));
     const base: CutPart = flat?.part ?? { width: first.width, height: first.height, cut: first.rings.map((q) => rounded(side === "back" ? q.map(at).reverse() : q, r)), slits: [], grooves: [], drill: [], fixed: [], slide: [] };
     const part: CutPart = { ...base, drill: [...base.drill, ...(known ? [] : circles(first.holes))], fixed: circles(first.holes.filter((h) => h.fixed)), slide: known ? circles(first.holes.filter((h) => !h.fixed)) : [] };
-    const stem = `${fileSafe(g.mark) || "panel"}_${side}`;
-    let name = stem;
-    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${stem}_${i}`;
-    taken.add(name.toLowerCase());
-    name += ".dxf";
-    zip[name] = strToU8(cutDxf(part, unit));
-    on.add("CUT");
-    if (part.drill.length) on.add("DRILL");
-    if (part.grooves.length) on.add("VGROOVE");
-    if (part.slits.length) on.add("SLIT");
+    const name = save(g.mark, part);
     reliefs ||= base.drill.length > 0;
     plainHoles ||= !known && first.holes.length > 0;
     if (flat && (first.rings.length > 1 || first.rings[0].length !== 4)) notched.push(first);
-    if (part.fixed.length) on.add("RIVET_FIXED");
-    if (part.slide.length) on.add("RIVET_SLIDE");
-    round ||= part.cut.some((q) => q.some((v) => v.bulge));
     const by = Math.max(...g.parts.map((p) => holesOff(first, p) ?? 0));
     if (by > SAME) off.push({ mark: g.mark, by });
     files.push({ name, panel: g.mark, count: g.parts.length, width: part.width, height: part.height, holes: first.holes.length, ...(flat ? { folded: true as const } : {}) });
     rows.push(row(name, g.parts, notes));
+  }
+
+  // ---- Panels that are drawn as they are cut ----
+  const flatKinds = new Map<string, FlatPiece[]>();
+  for (const f of d.flats) { const key = f.mark ? plain(f.mark) : f.e.id; (flatKinds.get(key) ?? flatKinds.set(key, []).get(key)!).push(f); }
+  const pieces = (f: FlatPiece) => f.count ?? 1;
+  for (const same of flatKinds.values()) {
+    const [f] = same;
+    const mark = f.mark ?? "no number";
+    const count = same.reduce((n, x) => n + pieces(x), 0);
+    const notes = [...new Set(same.flatMap((x) => [...x.doubts.map((q) => `Not sure. ${q}`), ...(x.missing.length ? [`Not given: ${x.missing.join("; ")}.`] : [])]))];
+    const why = same.some((x) => !sameFlat(f, x)) ? "The flat pieces with this number are not alike. Each needs its own number." : null;
+    const mirror = (p: Vec2): Vec2 => (side === "back" ? { x: f.width - p.x, y: p.y } : p);
+    const mirrored = (list: [Vec2, Vec2][]) => list.map(([a, b]): [Vec2, Vec2] => [mirror(a), mirror(b)]);
+    const known = f.holes.some((h) => h.fixed);
+    const dots = (fixed: boolean) => f.holes.filter((h) => h.fixed === fixed).map((h) => ({ c: mirror(h.c), r: h.d / 2 }));
+    const cut = f.rings.map((q) => (side === "back" ? q.map(mirror).reverse() : q));
+    const part: CutPart = { width: f.width, height: f.height, cut: f.folded.length ? cut : cut.map((q) => rounded(q, r)), slits: mirrored(f.slits), grooves: mirrored(f.folded), drill: [...f.reliefs.map((c) => ({ c: mirror(c.c), r: o.hole ? relief : c.r })), ...(known ? [] : dots(false))], fixed: dots(true), slide: known ? dots(false) : [] };
+    const fixed = f.holes.filter((h) => h.fixed).length;
+    const name = why ? "NO FILE" : save(f.mark, part);
+    rows.push([name, mark, count, sizeText(f.face.width, doc.units), sizeText(f.face.height, doc.units), num(f.face.width), num(f.face.height), ...(folds ? [f.folded.length ? num(f.width) : null, f.folded.length ? num(f.height) : null] : []), area(f.face.area), area(f.face.area * count), f.face.area < 0.9999 * f.face.width * f.face.height ? "notched or slanted, see the file" : "rectangle", f.holes.length - fixed, fixed, null, [why, ...notes].filter(Boolean).join(" ") || null]);
+    if (why) {
+      const l = left.get(why) ?? left.set(why, { panels: [], ids: [] }).get(why)!;
+      l.panels.push(mark);
+      l.ids.push(...same.map((x) => x.e.id));
+      continue;
+    }
+    reliefs ||= f.reliefs.length > 0;
+    plainHoles ||= !known && f.holes.length > 0;
+    files.push({ name, panel: mark, count, width: f.width, height: f.height, holes: f.holes.length, ...(f.folded.length ? { folded: true as const } : {}) });
   }
 
   // ---- What to look at ----
@@ -293,18 +335,28 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   const by = (what: string, ps: PanelPart[]) => ps.length && check.push(`${what}: ${names(ps.map((p) => p.mark))}.`);
   if (d.unnumbered.length) check.push(`${d.unnumbered.length} outline${d.unnumbered.length === 1 ? "" : "s"} read from the PDF ${d.unnumbered.length === 1 ? "has" : "have"} no number, so ${d.unnumbered.length === 1 ? "it is" : "they are"} not in the files or the list.`);
   if ([...said.values()].includes(null)) check.push("Nobody has said whether edges fold back. The files show the visible face, with nothing added for folds: ask before anyone cuts.");
-  const amounts = [...new Set(all.flatMap((p) => { const f = foldOf(p); return f ? [foldText(f.fold, unit)] : []; }))];
+  const amounts = [...new Set([...all.flatMap((p) => { const f = foldOf(p); return f ? [foldText(f.fold, unit)] : []; }), ...d.flats.flatMap((f) => (f.folded.length && f.folds ? [f.folds] : []))])];
   if (amounts.length) check.push(`Folded edges as given, ${amounts.join("; ")}: the sheet is that much larger than the face. Each edge folds back once, by 90 degrees. Make a test bend and compare before the rest is cut.`);
   if (all.some((p) => foldOf(p) && foldOf(p)!.bend === undefined)) check.push("Nobody has said how much one fold takes off, so the grooves lie right on the edges of the face. Ask the shop where they go.");
   by("Edges in notches and windows fold like the side they face, which nobody has said", notched);
+  const lacking = new Map<string, FlatPiece[]>();
+  for (const f of d.flats) for (const m of f.missing) (lacking.get(m) ?? lacking.set(m, []).get(m)!).push(f);
+  const flatNames = (fs: FlatPiece[]) => names(fs.map((f) => f.mark ?? "a panel without a number"));
+  for (const [what, fs] of lacking) check.push(`Nobody has said ${what}: ${flatNames(fs)}.${what === MISSING_COUNT ? " The list says 1." : ""}`);
+  for (const f of d.flats) for (const q of f.doubts) check.push(`Not sure. ${q.replace(/\.$/, "")}: ${flatNames([f])}.`);
+  const twice = d.groups.filter((g) => cutFlat.has(plain(g.mark)));
+  for (const g of twice) {
+    const count = d.flats.filter((f) => f.mark && plain(f.mark) === plain(g.mark)).reduce((n, f) => n + pieces(f), 0);
+    if (count !== g.parts.length) check.push(`${g.mark}: its flat piece says ${count} to cut, and ${g.parts.length} are on the drawing.`);
+  }
   const reasons = new Map<string, PanelPart[]>();
   for (const p of all) { const q = doubtOf(p); if (q) (reasons.get(q) ?? reasons.set(q, []).get(q)!).push(p); }
   const doubtful = [...reasons].sort((a, b) => b[1].length - a[1].length);
   for (const [why, ps] of doubtful.slice(0, 12)) by(`Not sure. ${why.replace(/\.$/, "")}`, ps);
   if (doubtful.length > 12) by("Not sure, for other reasons, in the last column of the list", doubtful.slice(12).flatMap(([, ps]) => ps));
   by("Holes in places that are not certain", all.filter(unsureHoles));
-  const drilled = all.filter((p) => p.holes.length);
-  if (drilled.length) by("WITHOUT HOLES", all.filter((p) => !p.holes.length));
+  const bare = [...all.filter((p) => !p.holes.length).map((p) => p.mark), ...d.flats.filter((f) => !f.holes.length).map((f) => f.mark ?? "a panel without a number")];
+  if (bare.length < all.length + d.flats.length) { if (bare.length) check.push(`WITHOUT HOLES: ${names(bare)}.`); }
   else check.push("NO PANEL HAS HOLES. If they are fastened through the face, add the holes first.");
   const only = new Set(all.map((p) => p.panel));
   // What the check says about one number twice stands in `left` already.
@@ -334,5 +386,5 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     ];
     zip["READ ME FIRST.txt"] = strToU8(`${text.join("\r\n\r\n")}\r\n`);
   }
-  return { zip: zipSync(zip), files, layers: LAYERS.map((l) => l.name).filter((l) => on.has(l)), side, panels: all.length, left: [...left].map(([why, l]) => ({ why, ...l })), check, holes: files.reduce((s, f) => s + f.holes * f.count, 0) };
+  return { zip: zipSync(zip), files, layers: LAYERS.map((l) => l.name).filter((l) => on.has(l)), side, panels: all.length + d.flats.reduce((n, f) => n + pieces(f), 0), left: [...left].map(([why, l]) => ({ why, ...l })), check, holes: files.reduce((s, f) => s + f.holes * f.count, 0) };
 }

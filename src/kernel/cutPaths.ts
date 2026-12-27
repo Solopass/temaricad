@@ -8,6 +8,7 @@ import { hasOutline } from "./cover";
 import { intersectPrims } from "./intersections";
 import { type CurvePrim, type EllPrim, type Prim, type PrimContext, bulgeArc, closestOnPrim, isFullEllipse, primBBox, primContains, primDeriv, primPoint, primsOf, unionBox } from "./prims";
 import { withoutRelief } from "./cornerRelief";
+import { FOLD_LINE_TAG, RELIEF_TAG, SLIT_TAG } from "./flatPattern";
 import { interiorPoint, pointInRing } from "./regionOps";
 import { circleOf } from "./roundBack";
 import type { BBox, CadDocument, Entity, Id, Layer, LayerCut } from "./types";
@@ -653,6 +654,8 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
   const text: Id[] = [];
   const out: Record<"table" | "panels" | "view" | "look", Id[]> = { table: [], panels: [], view: [], look: [] };
   const dashed: Id[] = [];
+  const reliefs = new Set<Id>();
+  const slits = new Set<Id>();
   const faceted: Id[] = [];
   /** Shapes that are closed by themselves, and the rest, by layer. */
   const rings = new Map<Id, Chain[]>();
@@ -673,7 +676,10 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
       out.look.push(e.id);
       continue;
     }
-    if ((e.style?.dash ?? layer!.dash ?? "solid") !== "solid") dashed.push(e.id);
+    if ((e.style?.dash ?? layer!.dash ?? "solid") !== "solid" && !(free(e.layerId) && e.tags?.includes(FOLD_LINE_TAG))) dashed.push(e.id);
+    // Made for the inside corners of a folded panel: a hole over its edge, and a cut from there.
+    if (e.tags?.includes(RELIEF_TAG)) reliefs.add(e.id);
+    if (e.tags?.includes(SLIT_TAG)) slits.add(e.id);
     for (const { prims, closed, ring } of outlinesOf(e, ctx)) {
       const round = ring && facetedCircle(ring);
       if (round) faceted.push(e.id);
@@ -753,7 +759,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
   const looseAt = new RBush<BBox & { i: number; at: Vec2 }>().load(ends.map(({ i, at }) => ({ minX: at.x, minY: at.y, maxX: at.x, maxY: at.y, i, at })));
   const size = (p: CutPath) => p.points.reduce((s, q) => Math.max(s, Math.abs(q.x - p.points[0].x), Math.abs(q.y - p.points[0].y)), 0);
   paths.forEach((p, i) => {
-    if (p.closed || free(p.layerId) || p.ids.some((id) => forkIds.has(id))) return;
+    if (p.closed || free(p.layerId) || p.ids.every((id) => slits.has(id)) || p.ids.some((id) => forkIds.has(id))) return;
     const [a, b] = [p.points[0], p.points[p.points.length - 1]];
     const reach = Math.max(1, size(p) / 10);
     const next = [a, b]
@@ -826,7 +832,7 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
   const around = new RBush<(typeof closed)[number]>().load(closed);
   for (const c of closed) {
     const q = interiorPoint(c.flat);
-    c.p.depth = around.search({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y }).filter((o) => o !== c && o.minX <= c.minX + JOIN && o.maxX >= c.maxX - JOIN && o.minY <= c.minY + JOIN && o.maxY >= c.maxY - JOIN && pointInRing(q, o.flat)).length;
+    c.p.depth = reliefs.has(c.p.ids[0]) ? 1 : around.search({ minX: q.x, minY: q.y, maxX: q.x, maxY: q.y }).filter((o) => o !== c && o.minX <= c.minX + JOIN && o.maxX >= c.maxX - JOIN && o.minY <= c.minY + JOIN && o.maxY >= c.maxY - JOIN && pointInRing(q, o.flat)).length;
   }
   const uncut = uncutOutlines(paths, layers, place);
   const slants = paths.flatMap((p): CutNote[] => {
@@ -844,7 +850,9 @@ export function cutPaths(doc: CadDocument, ctx: PrimContext | undefined, choice:
       ...(rest.length ? [{ type: "slant" as const, ids: p.ids, at: middle(rest[0]), message: `${rest.length === 1 ? "An edge slants" : `${rest.length} edges slant`}: ${rest.slice(0, 3).map(line).join("; ")}${rest.length > 3 ? "; and more" : ""}. Is that meant, or is a corner missing?${corners}` }] : []),
     ];
   });
-  const notes = [...uncut, ...cutterNotes(paths, laid, tree, layers, choice.cutter, say), ...slants];
+  // Those holes lie on the corners of the outline on purpose.
+  const others = reliefs.size ? laid.filter((x) => !reliefs.has(paths[x.chain].ids[0])) : laid;
+  const notes = [...uncut, ...cutterNotes(paths, others, reliefs.size ? new RBush<Laid>().load(others) : tree, layers, choice.cutter, say), ...slants];
   // A groove may be drawn past the edges of its part; the part has the size and the corner.
   const through = paths.some((p) => p.closed && !p.shallow) ? laid.filter((x) => !paths[x.chain].shallow) : laid;
   const boxes = through.map(({ minX, minY, maxX, maxY }) => ({ minX, minY, maxX, maxY }));
