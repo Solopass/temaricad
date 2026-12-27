@@ -21,7 +21,7 @@ import { describeCommands, execute, getCommand, type Changed, type Envelope } fr
 import "../api/commands/png"; // CLI only: needs the native rasteriser
 import { checkRasterizer, pngWidth, rasterize } from "../api/rasterize";
 import { readJournal, removeJournal, writeJournal } from "./journal";
-import { foldsArg, wasteArg } from "../api/commands/cutList";
+import { foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
 import { CommandError } from "../api/registry";
 import { SIDES } from "../kernel/cutFixes";
 import type { PdfSource } from "../kernel/underlay";
@@ -296,8 +296,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
 
   if (name === "cutlist") {
     const bad = (why: string) => fail("cutlist", "bad_args", why, 2);
-    if (rest.length > 1) return bad('Usage: tcad cutlist <sheet.pdf> [--color "OAK"|all] [--pages 2,4] [--name "Oak planks"] [--scale 64] [--skip B,C] [--keep D] [--prefix P-] [--fold 1"] [--left|--right|--top|--bottom 1"] [--waste 10] [--drawing corrections.tcad] [--pieces] [--out list.xlsx]');
-    const known = ["pages", "color", "name", "scale", "skip", "keep", "prefix", "drawing", "pieces", "fold", ...SIDES, "waste"];
+    if (rest.length > 1) return bad('Usage: tcad cutlist <sheet.pdf> [--color "OAK"|all] [--pages 2,4] [--name "Oak planks"] [--scale 64] [--skip B,C] [--keep D] [--prefix P-] [--fold 1"] [--left|--right|--top|--bottom 1"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--drawing corrections.tcad] [--pieces] [--out list.xlsx]');
+    const known = ["pages", "color", "name", "scale", "skip", "keep", "prefix", "drawing", "pieces", "fold", ...SIDES, "waste", "sheet", "gap", "margin", "turn"];
     const unknown = Object.keys(p.flags).find((k) => !known.includes(k));
     if (unknown) return bad(`Unknown flag --${unknown} for cutlist. Accepted: ${known.map((k) => `--${k}`).join(", ")}, --out.`);
     const f = p.flags;
@@ -306,7 +306,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     if (pages && (!pages.length || pages.some((k) => !Number.isInteger(k) || k < 1))) return bad('"pages" must be page numbers, like 2,4.');
     if (f.scale !== undefined && !(typeof f.scale === "number" && f.scale > 0)) return bad('"scale" must be a number above 0.');
     const out = typeof p.reserved.out === "string" ? p.reserved.out : undefined;
-    if (out && !/\.xlsx$/i.test(out)) return bad("--out must end in .xlsx. The marked PDF is written beside it.");
+    if (out && !/\.xlsx$/i.test(out)) return bad("--out must end in .xlsx. The PDFs are written beside it.");
     if (out && f.color === undefined) return bad("Give --color too. Without --out and --color, cutlist says which colors there are.");
     const every = String(f.color ?? "").trim().toLowerCase() === "all";
     const single = every && (["name", "skip", "keep", "pieces"] as const).find((k) => f[k] !== undefined);
@@ -315,10 +315,11 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     if (marked && resolve(marked) === resolve(file)) return bad("--out would overwrite the PDF. Choose another name.");
     if (f.pieces !== undefined && f.pieces !== true && f.pieces !== false && f.pieces !== "unsure") return bad('"pieces" takes nothing, or unsure for only those that are not certain.');
     if (f.drawing !== undefined && !existsSync(String(f.drawing))) return bad(`There is no file "${f.drawing}".`);
-    let extra: Pick<CutAsk, "fold" | "waste">;
+    let extra: Pick<CutAsk, "fold" | "waste" | "stock">;
     try {
       const fold = foldsArg(f);
-      extra = { ...(fold ? { fold } : {}), ...(f.waste === undefined ? {} : { waste: wasteArg(f.waste) }) };
+      const stock = stockArg(f);
+      extra = { ...(fold ? { fold } : {}), ...(f.waste === undefined ? {} : { waste: wasteArg(f.waste) }), ...(stock ? { stock } : {}) };
     } catch (e) {
       return bad((e as Error).message);
     }

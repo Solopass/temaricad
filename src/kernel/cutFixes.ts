@@ -33,6 +33,17 @@ export interface CutFold {
   top: number;
   bottom: number;
 }
+/** The sheets that panels are cut from, mm. What nobody said about cutting them is missing. */
+export interface CutStock {
+  width: number;
+  height: number;
+  /** Between two pieces, for the cutter. */
+  gap?: number;
+  /** Left free along every edge of the sheet. */
+  margin?: number;
+  /** Whether a piece may lie turned by a quarter, across the direction of the finish. */
+  turn?: boolean;
+}
 /** What whoever gave the job said about cutting. What nobody said is missing, which is not the same as none (0). */
 export interface CutExtra {
   /** The type and color it is for. Without it: all of them that have none of their own. */
@@ -42,6 +53,8 @@ export interface CutExtra {
   bend?: number;
   /** Percent of the material. */
   waste?: number;
+  /** The full sheets to buy. */
+  stock?: CutStock;
 }
 export interface CutFixes {
   pdf: Omit<PdfSource, "page">;
@@ -81,6 +94,10 @@ export const MAX_FOLD = 1000;
 /** One fold takes off no more than this, mm. */
 export const MAX_BEND = 20;
 export const MAX_WASTE = 100;
+/** Of a full sheet: its smallest side, the room between pieces and the margin, mm. */
+export const LEAST_SHEET = 100;
+export const MAX_GAP = 100;
+export const MAX_MARGIN = 500;
 /** A panel is no larger than this, mm. */
 export const MAX_SIDE = 30_000;
 const side = (v: unknown): v is number => typeof v === "number" && v > 0 && v <= MAX_SIDE;
@@ -91,12 +108,17 @@ const pair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length
 
 export const SIDES = ["left", "right", "top", "bottom"] as const;
 const within = (v: unknown, most: number): v is number => typeof v === "number" && v >= 0 && v <= most;
+function readStock(x: any): CutStock | null {
+  if (!x || typeof x !== "object" || ![x.width, x.height].every((v) => side(v) && v >= LEAST_SHEET)) return null;
+  return { width: x.width, height: x.height, ...(within(x.gap, MAX_GAP) ? { gap: x.gap } : {}), ...(within(x.margin, MAX_MARGIN) ? { margin: x.margin } : {}), ...(typeof x.turn === "boolean" ? { turn: x.turn } : {}) };
+}
 function readExtra(x: any): CutExtra | null {
   // One that lost its color would count for every other one too.
   if (x.color !== undefined && !text(x.color)) return null;
   const fold = x.fold && typeof x.fold === "object" && SIDES.every((k) => within(x.fold[k], MAX_FOLD)) ? (Object.fromEntries(SIDES.map((k) => [k, x.fold[k]])) as unknown as CutFold) : null;
-  const out: CutExtra = { ...(x.color ? { color: x.color } : {}), ...(fold ? { fold } : {}), ...(within(x.bend, MAX_BEND) ? { bend: x.bend } : {}), ...(within(x.waste, MAX_WASTE) ? { waste: x.waste } : {}) };
-  return out.fold || out.waste !== undefined || out.bend !== undefined ? out : null;
+  const stock = readStock(x.stock);
+  const out: CutExtra = { ...(x.color ? { color: x.color } : {}), ...(fold ? { fold } : {}), ...(within(x.bend, MAX_BEND) ? { bend: x.bend } : {}), ...(within(x.waste, MAX_WASTE) ? { waste: x.waste } : {}), ...(stock ? { stock } : {}) };
+  return out.fold || out.stock || out.waste !== undefined || out.bend !== undefined ? out : null;
 }
 
 /** Saved corrections, checked again. What is damaged is left out. */

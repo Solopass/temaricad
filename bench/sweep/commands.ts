@@ -323,7 +323,7 @@ export const GOOD: Record<string, Good> = {
   "cutlist.keep": ["cut list", { panel: "1:100,100", area: true, color: "oak" }],
   "cutlist.add": ["cut list", { page: 2, color: "oak", box: [10, 10, 60, 40], width: 1000, height: 500 }],
   "cutlist.clear": ["cut list", { panel: "1:100,100" }],
-  "cutlist.extra": ["cut list", { fold: "25mm", top: "40mm", waste: 10, color: "oak" }],
+  "cutlist.extra": ["cut list", { fold: "25mm", top: "40mm", waste: 10, sheet: "1220 x 2440 mm", gap: "6mm", margin: "10mm", turn: true, color: "oak" }],
   "cutlist.fixes": ["cut list", {}],
   "cutlist.draw": ["cut list", { color: "oak", replace: true, sheets: [{ page: 1, width: 800, height: 600 }], list: { units: "in", scales: [{ page: 1, scale: 48 }], pieces: [100, 300].map((x) => ({ key: `1:${x},100`, id: "P-1", page: 1, width: 1200, height: 600, box: { minX: x - 35, minY: 82, maxX: x + 35, maxY: 118 }, shape: [{ x: 0, y: 0 }, { x: 1200, y: 0 }, { x: 1200, y: 600 }, { x: 0, y: 600 }] })) } }],
   "panels.number": ["drilled panels", { sheet: true }],

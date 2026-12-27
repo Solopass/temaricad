@@ -6,6 +6,8 @@ import { lengthText } from "../kernel/readPanels";
 import type { PdfSource } from "../kernel/underlay";
 import { isPdf } from "../io/pdfPage";
 import { type ColorList, type CutCheck, type CutList, type CutLists, type CutPage, CutListProblem, type SheetColor, NO_KEY, areaText, colorNamed, foldText, hexOf, makeCutList, nameOf, namedColors, oneOfAll, readCutPage, reasonOf, sheetColors, togetherLists, wordsOf } from "../state/cutList";
+import { type StockCount, sheetText, stockSoon } from "../state/cutStock";
+import { stockPdf } from "../state/cutStockFiles";
 import { allWorkbook, cutMarkedPdf, cutWorkbook } from "../state/cutListFiles";
 import { CHECK_WARNING, USUAL_QUESTIONS, firstCheck, questionsText } from "../state/firstCheck";
 import { pdfSource } from "../state/ontoPdf";
@@ -77,7 +79,12 @@ function tellUser(unsure: number, fold: boolean, waste: boolean, sized = 0, shap
 }
 const extrasOf = (l: CutList) => ({ folds: l.fold ? foldText(l.fold, l.units) : "not given", waste: l.waste === null ? "not given" : `${l.waste}%` });
 
-function answerFor(list: CutList, name: string, file: string) {
+/** The full sheets to buy. The notes say what the number depends on, so they always come along. */
+const boughtOf = (l: CutList, s: StockCount) => ({ buy: s.sheets, size: sheetText(s.asked, l.units), notes: s.notes });
+const SHEETS_TOO = " Give the number of full sheets only together with what its notes say was assumed or left out.";
+
+async function answerFor(list: CutList, name: string, file: string) {
+  const stock = await stockSoon(list);
   const say = (mm: number) => lengthText(mm, list.units);
   const unsure = unsureIn(list);
   // Every doubtful panel is named, those with one reason together: a cut-off list would leave the rest without a reason.
@@ -99,17 +106,20 @@ function answerFor(list: CutList, name: string, file: string) {
     faceArea: areaText(list.face, list.units),
     ...(list.fold || list.waste !== null ? { material: areaText(list.order, list.units) } : {}),
     ...extrasOf(list),
+    ...(stock ? { fullSheets: boughtOf(list, stock) } : {}),
     sizes: short(list.sizes.map((s) => ({ panel: s.id, count: s.count, width: say(s.width), height: say(s.height), ...(list.fold ? { cutWidth: say(s.cutWidth), cutHeight: say(s.cutHeight) } : {}), ...(s.words ? { shape: s.words } : {}), ...(s.unsure ? { doubtful: s.unsure } : {}) })), 40),
     ...(areas.length > 1 ? { areas: short(areas.map((a) => ({ area: a.letter, page: a.page, panels: a.pieces, ...(a.out ? { counted: false } : {}) })), 30) } : {}),
     ...(doubts.size ? { doubts: [...doubts].sort((a, b) => b[1].length - a[1].length).map(([why, ps]) => ({ panels: numbers(ps), count: ps.length, why, ids: short(ps.map((p) => p.key), 8) })) } : {}),
     ...(bits ? { notCounted: `${n(bits, "small bit")} of this color, too small for a panel.` } : {}),
     ...(list.pieces.some((p) => p.hand) ? { changedByHand: list.pieces.filter((p) => p.hand).length } : {}),
     check: checksIn(list.checks, 12),
-    tellUser: tellUser(unsure, !!list.fold, list.waste !== null, list.pieces.filter((p) => p.hand === "size" && !p.out).length, shapedIn(list)),
+    tellUser: tellUser(unsure, !!list.fold, list.waste !== null, list.pieces.filter((p) => p.hand === "size" && !p.out).length, shapedIn(list)) + (stock ? SHEETS_TOO : ""),
   };
 }
-function answerForAll(all: CutLists, file: string) {
+async function answerForAll(all: CutLists, file: string) {
   const lists = all.colors.flatMap((c) => (c.list?.count ? [{ name: c.name, list: c.list }] : []));
+  const stocks: (StockCount | null)[] = [];
+  for (const { list } of lists) stocks.push((await stockSoon(list)) ?? null);
   const [unsure, count] = [lists.reduce((s, c) => s + unsureIn(c.list), 0), lists.reduce((s, c) => s + c.list.count, 0)];
   const none = all.colors.filter((c) => !c.list?.count).map((c) => c.name);
   return {
@@ -117,10 +127,10 @@ function answerForAll(all: CutLists, file: string) {
     file,
     color: "all",
     panels: count,
-    colors: lists.map(({ name, list }) => ({ color: name, panels: list.count, sizes: list.sizes.length, faceArea: areaText(list.face, list.units), ...(list.fold || list.waste !== null ? { material: areaText(list.order, list.units) } : {}), ...extrasOf(list), doubtful: unsureIn(list) })),
+    colors: lists.map(({ name, list }, i) => ({ color: name, panels: list.count, sizes: list.sizes.length, faceArea: areaText(list.face, list.units), ...(list.fold || list.waste !== null ? { material: areaText(list.order, list.units) } : {}), ...extrasOf(list), ...(stocks[i] ? { fullSheets: boughtOf(list, stocks[i]!) } : {}), doubtful: unsureIn(list) })),
     ...(none.length ? { withoutPanels: none } : {}),
     check: checksIn(all.checks, 12),
-    tellUser: tellUser(unsure, lists.every((c) => c.list.fold), lists.every((c) => c.list.waste !== null), 0, lists.reduce((s, c) => s + shapedIn(c.list), 0)),
+    tellUser: tellUser(unsure, lists.every((c) => c.list.fold), lists.every((c) => c.list.waste !== null), 0, lists.reduce((s, c) => s + shapedIn(c.list), 0)) + (stocks.some(Boolean) ? SHEETS_TOO : ""),
     next: "read_cut_list with one color gives its sizes and doubts.",
   };
 }
@@ -156,11 +166,18 @@ const answer = (c: Counted, file: string) => (c.kind === "one" ? answerFor(c.lis
 const before = () => last ?? fail("No cut list was read yet. Use read_cut_list first.");
 
 /** For export_cut_list, which writes a file. */
-export async function cutListFile(kind: "xlsx" | "pdf"): Promise<{ bytes: Uint8Array; told: object }> {
+export async function cutListFile(kind: "xlsx" | "pdf", sheets = false): Promise<{ bytes: Uint8Array; told: object }> {
   const what = before();
   const c = await count(what);
-  const { status, color, panels, tellUser: tell } = answer(c, what.of.pdf.name);
+  const { status, color, panels, tellUser: tell } = await answer(c, what.of.pdf.name);
   const told = { status, color, panels, tellUser: tell };
+  if (sheets) {
+    if (kind !== "pdf") fail("The layouts of the sheets are a PDF: give a path ending in .pdf. The spreadsheet has them in a tab.");
+    if (c.kind === "all") return fail("Use read_cut_list with one color first: each color has its own sheets.");
+    const stock = (await stockSoon(c.list)) ?? fail("The size of a full sheet was not given. When the user says it, use set_cut_extras first.");
+    if (!stock.sheets) fail(stock.notes.join(" "));
+    return { bytes: stockPdf(c.list, c.name, stock), told: { ...told, fullSheets: boughtOf(c.list, stock) } };
+  }
   if (c.kind === "all") return kind === "xlsx" ? { bytes: allWorkbook(c.all), told } : fail("The marked PDF shows one color. Use read_cut_list with one color, then export_cut_list again, for each color.");
   return { bytes: kind === "xlsx" ? cutWorkbook(c.list, c.name) : cutMarkedPdf(what.of.bytes, c.list, c.name).pdf, told };
 }
@@ -248,7 +265,7 @@ export const CUT_HANDLERS: Record<string, Handler> = {
     } else return fail("'action' must be set_size, leave_out or add. A doubt can't be settled here: the user looks at the panel in Arrange > Cut List from PDF.");
     if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was done. Try again.");
     oneStep("correct cut list", (go) => go(run[0], { ...run[1], pdf }));
-    return { changed: did, ...answer(await count(what), pdf.name), note: "Panel numbers can be new after a correction. It is kept in the open drawing; undo takes it back." };
+    return { changed: did, ...(await answer(await count(what), pdf.name)), note: "Panel numbers can be new after a correction. It is kept in the open drawing; undo takes it back." };
   },
 
   async place_cut_list(a, host) {
@@ -273,12 +290,12 @@ export const CUT_HANDLERS: Record<string, Handler> = {
   },
 
   async set_cut_extras(a) {
-    onlyKeys(a, ["fold", "left", "right", "top", "bottom", "bend", "waste", "color", "said"], "set_cut_extras");
+    onlyKeys(a, ["fold", "left", "right", "top", "bottom", "bend", "waste", "sheet", "gap", "margin", "turn", "color", "said"], "set_cut_extras");
     const what = before();
-    if (typeof a.said !== "string" || a.said.trim().length < 3) fail("Give 'said': the user's own words that name these amounts. When the user named none, don't use this tool: say that they are not given.");
+    if (typeof a.said !== "string" || a.said.trim().length < 3) fail("Give 'said': the user's own words that name these amounts or the sheet size. When the user named none, don't use this tool: say that they are not given.");
     const { said, ...given } = a;
-    const r = oneStep("folded edges and waste", (go) => go("cutlist.extra", { ...given, pdf: what.of.pdf }));
-    return { given: { ...(r as object), corrections: undefined }, said, ...answer(await count(what), what.of.pdf.name) };
+    const r = oneStep("folded edges, waste and sheets", (go) => go("cutlist.extra", { ...given, pdf: what.of.pdf }));
+    return { given: { ...(r as object), corrections: undefined }, said, ...(await answer(await count(what), what.of.pdf.name)) };
   },
 
   async check_pdf(a) {

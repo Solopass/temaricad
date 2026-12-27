@@ -96,6 +96,16 @@ test("folded edges and waste need the user's words and a unit", async () => {
   expect(r).toMatchObject({ folds: '1" on every side', waste: "10%" });
   expect(r.sizes[0]).toMatchObject({ width: '48"', cutWidth: '50"', cutHeight: '26"' });
   expect(r.tellUser).not.toContain("not given");
+  await expect(call("export_cut_list", { path: "sheets.pdf", sheets: true })).rejects.toThrow(/size of a full sheet was not given/);
+  const s = await call("set_cut_extras", { said: "sheets are 4 by 8 feet", sheet: "48 x 96 in" });
+  expect(s).toMatchObject({ waste: "10%", fullSheets: { size: '48" x 96"' } });
+  expect(s.fullSheets.buy).toBeGreaterThan(4);
+  // Nobody said what the cutter needs, so the answer has to.
+  expect(s.fullSheets.notes.join()).toContain('so 1/4" is assumed');
+  expect(s.tellUser).toContain("notes");
+  const f = await call("export_cut_list", { path: "sheets.pdf", sheets: true });
+  expect(f.fullSheets.buy).toBe(s.fullSheets.buy);
+  expect(readFileSync(join(dir, "sheets.pdf")).subarray(0, 5).toString()).toBe("%PDF-");
 }, 60_000);
 
 test("both files are written, and each time the doubts are told again", async () => {

@@ -36,6 +36,8 @@ export interface Face {
   board?: true;
   /** Where the picture that colors it ends, when that isn't at its outline. */
   colorEnd?: Box;
+  /** On a painted wall: not painted, only hatched with lines that together look like the color. */
+  hatched?: true;
 }
 export interface Faces {
   faces: Face[];
@@ -87,6 +89,8 @@ export function cornersOf(pts: Vec2[], off = 0.05): Vec2[] {
 }
 
 const near = (d: PageLook["rgba"], i: number, [r, g, b]: Rgb, off: number) => Math.abs(d[i] - r) <= off && Math.abs(d[i + 1] - g) <= off && Math.abs(d[i + 2] - b) <= off;
+
+const hexNear = (c: string, rgb: Rgb, off: number) => /^#[0-9a-f]{6}$/i.test(c) && near([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as unknown as Uint8Array, 0, rgb, off);
 
 /** What a shape is colored with: the color that most of its pixels have, or lie around, and how far they lie from it. */
 export function colorIn(look: PageLook, pts: Vec2[], page: { height: number }): { rgb: Rgb; spread: number } | null {
@@ -400,6 +404,9 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     }
   }
 
+  // What is only hatched is no board, so no joint is between it and one.
+  const bare = new Set(paint ? own.filter((f) => onlyLines(f.ring, f.box)) : []);
+
   // ---- The gap between neighbors ----
   const gaps: number[] = [];
   for (const f of own)
@@ -436,9 +443,15 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     if (c) f.whole = c.pts;
   }
   const faces: Face[] = [...own.map((f) => ({ ring: f.ring, box: f.box, own: true, seen: f.seen, ...(boards.has(f) ? { board: true as const } : {}), ...(ends(f) ? { colorEnd: ends(f)! } : {}), ...(cutOff.has(f) ? { whole: cutOff.get(f)! } : {}) })), ...found];
+  if (paint) {
+    const only = faces.filter((f, i) => (i < own.length ? bare.has(own[i]) : onlyLines(f.ring, f.box)));
+    // Where most of a sheet is hatched, that is how it shows this color.
+    if (only.length < 0.3 * faces.length) for (const f of only) f.hatched = true;
+  }
 
   // What shows the color and is no panel.
   for (const f of found) for (let j = row(f.box.maxY + 0.6); j <= row(f.box.minY - 0.6); j++) for (let i = col(f.box.minX - 0.6); i <= col(f.box.maxX + 0.6); i++) if (f.ring.length === 4 || pointInRing({ x: (i + 0.5) / k, y: page.height - (j + 0.5) / k }, f.ring)) left[j * w + i] = INK;
+  for (let i = 0; i < left.length; i++) if (paint?.lines[i]) left[i] = INK;
   const loose = patches(left, w, h, k, page.height, o.within).flatMap((b) => {
     let n = 0;
     for (let j = row(b.maxY); j <= row(b.minY); j++) for (let i = col(b.minX); i <= col(b.maxX); i++) if (left[j * w + i] === YES) n++;
@@ -469,6 +482,18 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
         Object.assign(f, { box, ring: [{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY }, { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }] });
       }
     }
+  }
+
+  /** Whether most of a shape is hatched and nothing in it is painted. */
+  function onlyLines(pts: Vec2[], b: Box): boolean {
+    let [hatch, all] = [0, 0];
+    const s = Math.max(1 / k, Math.sqrt(boxArea(b) / 400));
+    for (let y = b.minY + s / 2; y < b.maxY; y += s) for (let x = b.minX + s / 2; x < b.maxX; x += s) {
+      if (!pointInRing({ x, y }, pts)) continue;
+      all++;
+      if (paint!.lines[row(y) * w + col(x)] && !paint!.at({ x, y })) hatch++;
+    }
+    return hatch > 0.5 * all;
   }
 
   /** The largest piece of a box that is of the color, ending at the sides of shapes and lines. */
@@ -693,8 +718,26 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
         // Counterclockwise: outside lies to the right.
         const out = up ? { x: q.y > p.y ? 1 : -1, y: 0 } : { x: 0, y: q.x > p.x ? -1 : 1 };
         const [lo, hi] = up ? [Math.min(p.y, q.y), Math.max(p.y, q.y)] : [Math.min(p.x, q.x), Math.max(p.x, q.x)];
+        const edge = up ? p.x : p.y;
+        // What was cut away around a neighbor that touches this one, without a joint between.
+        const cut = 0.6 + 1.5 / k;
+        const span = (from: number, to: number) => (up ? { minX: Math.min(from, to), maxX: Math.max(from, to), minY: lo, maxY: hi } : { minX: lo, maxX: hi, minY: Math.min(from, to), maxY: Math.max(from, to) });
+        const way = up ? out.x : out.y;
+        if (paint && !segs.search(span(edge - 0.1, edge + 0.1)).some((s) => s.up === up)) {
+          const beside = placed.search(span(edge, edge + way * cut)).flatMap(({ f }) => {
+            const mine = up ? (way > 0 ? f.box.minX : f.box.maxX) : way > 0 ? f.box.minY : f.box.maxY;
+            const on = up ? Math.min(hi, f.box.maxY) - Math.max(lo, f.box.minY) : Math.min(hi, f.box.maxX) - Math.max(lo, f.box.minX);
+            return (mine - edge) * way > 0.45 && (mine - edge) * way < cut && on > 0.5 * (hi - lo) ? [mine] : [];
+          });
+          // Its own paint has to end right there: walls painted as a whole run on beneath the joints.
+          if (beside.length && paint.ends(up ? { x: edge, y: (lo + hi) / 2 } : { x: (lo + hi) / 2, y: edge }, up, way, beside[0])) {
+            for (const v of [moved[i], moved[j]]) up ? (v.x = beside[0]) : (v.y = beside[0]);
+            return;
+          }
+        }
         let have = 0;
         for (const { f } of placed.search(up ? { minX: p.x - 0.1, maxX: p.x + 0.1, minY: lo, maxY: hi } : { minX: lo, maxX: hi, minY: p.y - 0.1, maxY: p.y + 0.1 })) {
+          if (bare.has(f)) continue;
           const mine = up ? (out.x > 0 ? f.box.minX : f.box.maxX) : out.y > 0 ? f.box.minY : f.box.maxY;
           if (Math.abs(mine - (up ? p.x : p.y)) < 0.1) have += up ? Math.min(hi, f.box.maxY) - Math.max(lo, f.box.minY) : Math.min(hi, f.box.maxX) - Math.max(lo, f.box.minX);
         }
@@ -726,25 +769,35 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
 /**
  * The color as the page paints it: walls are filled first, and lines, screws, labels and trims come over them. `is` holds for
  * each pixel 1 where the color was painted and nothing else after it, 2 where a label lies on something that can't be told, and
- * 0 elsewhere. Null when the color isn't painted that way, as with pictures.
+ * 0 elsewhere. `lines` is 1 where the color only seems to be, as a hatch looks like it; `is` is 1 there too. Null when the color isn't painted that way, as with pictures.
  */
-function painted(page: SheetPage, look: PageLook, rgb: Rgb, says: Uint8Array, reach: number, mark: (s: SheetShape) => boolean): { is: Uint8Array; over(s: Box & { no: number }): boolean; at(p: Vec2): boolean } | null {
+function painted(page: SheetPage, look: PageLook, rgb: Rgb, says: Uint8Array, reach: number, mark: (s: SheetShape) => boolean): { is: Uint8Array; lines: Uint8Array; over(s: Box & { no: number }): boolean; at(p: Vec2): boolean; ends(p: Vec2, up: boolean, way: number, edge: number): boolean } | null {
   const { k, w, h } = look;
-  const mine = (c: string) => /^#[0-9a-f]{6}$/i.test(c) && near([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as unknown as Uint8Array, 0, rgb, Math.min(reach, 14));
+  const mine = (c: string) => hexNear(c, rgb, Math.min(reach, 14));
   const fills = page.shapes.flatMap((s, no) => (s.fill !== null && s.fill !== "pattern" ? [{ s, no, color: mine(s.fill), light: s.fill === "#ffffff" || (!mine(s.fill) && mark(s)) }] : []));
   if (!fills.some((f) => f.color)) return null;
-  const is = new Uint8Array(w * h);
-  for (const { s, color, light } of fills) {
+  const [is, lines] = [new Uint8Array(w * h), new Uint8Array(w * h)];
+  const hatches = hatching(page, look, says, rgb);
+  const hatch = (before: number) => {
+    while (hatches.length && hatches[0].no < before) for (const [from, to] of hatches.shift()!.spans) for (let i = from; i < to; i++) if (is[i] !== 1) is[i] = lines[i] = 1;
+  };
+  for (const { s, no, color, light } of fills) {
+    hatch(no);
     if (light && s.pts.length > 80) continue;
     eachRow(s.pts, (x) => x * k, (y) => (page.height - y) * k, w, h, (from, to) => {
       // White on a label's place is the label, and arrowheads and section marks were found with the labels.
-      if (light) { for (let i = from; i < to; i++) if (says[i] !== 2) is[i] = 0; } else is.fill(color ? 1 : 0, from, to);
+      if (light) { for (let i = from; i < to; i++) if (says[i] !== 2) is[i] = lines[i] = 0; } else is.fill(color ? 1 : 0, from, to), lines.fill(0, from, to);
     });
   }
+  hatch(Infinity);
   // Pictures have no place in the order of the shapes: there only what shows is certain.
-  for (const p of page.pictures ?? []) eachRow(p, (x) => x * k, (y) => (page.height - y) * k, w, h, (from, to) => { for (let i = from; i < to; i++) is[i] = says[i]; });
+  for (const p of page.pictures ?? []) eachRow(p, (x) => x * k, (y) => (page.height - y) * k, w, h, (from, to) => { for (let i = from; i < to; i++) (is[i] = says[i]), (lines[i] = 0); });
   let [yes, both] = [0, 0];
-  for (let i = 0; i < is.length; i++) if (says[i] === 1) {
+  for (let i = 0; i < is.length; i++) {
+    // Close lines that look like the color say nothing about how the walls are painted.
+    if (says[i] !== 1 || lines[i]) continue;
+    // The soft edge of a dark line can look like a gray wall: only a patch counts.
+    if (is[i] !== 1 && ![i - 1, i + 1, i - w, i + w].every((j) => says[j] === 1)) continue;
     yes++;
     if (is[i] === 1) both++;
   }
@@ -752,7 +805,54 @@ function painted(page: SheetPage, look: PageLook, rgb: Rgb, says: Uint8Array, re
   if (both < 0.97 * yes) return null;
   const tree = new RBush<Box & { s: SheetShape; no: number }>().load(fills.filter((f) => f.color).map(({ s, no }) => ({ ...boxOf(s.pts), s, no })));
   const on = (p: Vec2) => tree.search({ minX: p.x, maxX: p.x, minY: p.y, maxY: p.y }).filter((q) => pointInRing(p, q.s.pts));
-  return { is, over: (s) => on({ x: (s.minX + s.maxX) / 2, y: (s.minY + s.maxY) / 2 }).every((q) => q.no < s.no), at: (p) => on(p).length > 0 };
+  return { is, lines, over: (s) => on({ x: (s.minX + s.maxX) / 2, y: (s.minY + s.maxY) / 2 }).every((q) => q.no < s.no), at: (p) => on(p).length > 0, ends: (p, up, way, edge) => tree.search({ minX: p.x - 1, maxX: p.x + 1, minY: p.y - 1, maxY: p.y + 1 }).some((q) => Math.abs((up ? (way > 0 ? q.maxX : q.minX) : way > 0 ? q.maxY : q.minY) - edge) < 0.1) };
+}
+
+/** How far the pixels of a hatch may lie from the color. */
+const HATCH = 31;
+/** Where slanted lines side by side, all in one direction, look like the color: runs of pixels, and which shape of the page comes first there. */
+function hatching(page: SheetPage, look: PageLook, says: Uint8Array, rgb: Rgb): { no: number; spans: [number, number][] }[] {
+  const { w, h, k } = look;
+  const out: { no: number; spans: [number, number][] }[] = [];
+  type Line = { no: number; a: Vec2; b: Vec2; angle: number; stroke: string };
+  let run: Line[] = [];
+  const end = () => {
+    const spans: [number, number][] = [];
+    if (run.length > 4) for (const [i, { a, b, angle }] of run.entries()) {
+      // As wide as it is far from the next one, so that the lines fill what they hatch.
+      const q = run[i + 1] ?? run[i - 1];
+      const half = Math.max(1 / k, 0.6 * apart(run[i], q));
+      const [x, y] = [-Math.sin(angle) * half, Math.cos(angle) * half];
+      eachRow([{ x: a.x + x, y: a.y + y }, { x: b.x + x, y: b.y + y }, { x: b.x - x, y: b.y - y }, { x: a.x - x, y: a.y - y }], (v) => v * k, (v) => (page.height - v) * k, w, h, (from, to) => void spans.push([from, to]));
+    }
+    // By what shows, or by the color of the lines when they lie far apart.
+    let [yes, all] = [0, 0];
+    for (const [from, to] of spans) for (let i = from; i < to; i++) if (says[i] !== 2) {
+      all++;
+      // Between thin lines the color is mixed with what lies behind, however exact it is elsewhere.
+      if (near(look.rgba, i * 4, rgb, HATCH)) yes++;
+    }
+    if (run.length && (yes > 0.4 * all || hexNear(run[0].stroke, rgb, 14))) out.push({ no: run[0].no, spans });
+    run = [];
+  };
+  const beyond = (p: Line, q: Line) => (q.a.x - p.a.x) * Math.sin(p.angle) - (q.a.y - p.a.y) * Math.cos(p.angle);
+  const apart = (p: Line, q: Line) => Math.abs(beyond(p, q));
+  /** Hatch lines go on to one side. Bits of a slanted rail lie behind one another. */
+  const goesOn = (q: Line) => run.length < 1 || (apart(run.at(-1)!, q) > 0.02 && (run.length < 2 || beyond(run[0], run[1]) * beyond(run.at(-1)!, q) > 0));
+  for (const [no, s] of page.shapes.entries()) {
+    if (s.pts.length !== 2 || s.closed || s.stroke === null || dist(s.pts[0], s.pts[1]) < 0.2) continue;
+    const [a, b] = s.pts;
+    let angle = Math.atan2(b.y - a.y, b.x - a.x);
+    if (angle < 0) angle += Math.PI;
+    if (Math.min(Math.abs(Math.sin(angle)), Math.abs(Math.cos(angle))) < 0.1) { end(); continue; }
+    const line = { no, a, b, angle, stroke: s.stroke };
+    const last = run.at(-1);
+    // Short lines are rounded, so their direction is told less well.
+    if (last && (last.stroke !== s.stroke || Math.abs(Math.sin(last.angle - angle)) > 0.06 + 0.06 / Math.min(dist(a, b), dist(last.a, last.b)) || apart(last, line) > 4 || !goesOn(line))) end();
+    run.push(line);
+  }
+  end();
+  return out;
 }
 
 /** The pixels whose middle lies in a shape, as runs from one index of the page to another. */
