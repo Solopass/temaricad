@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { intersectPrims } from "../src/kernel/intersections";
 import { LINE_HEIGHT, textBoxCorners, textLines, textWidth } from "../src/kernel/textMetrics";
-import { booleanPolygons, entityAreaAndPerimeter, findEnclosedRegion, ringArea } from "../src/kernel/regionOps";
+import { booleanPolygons, entityAreaAndPerimeter, enclosedRegions, findEnclosedRegion, ringArea } from "../src/kernel/regionOps";
 import { formatArea } from "../src/kernel/units";
 import { useDocumentStore } from "../src/state/useDocumentStore";
 import { booleanSelection } from "../src/state/arrange";
@@ -85,6 +85,24 @@ describe("regionOps: area, booleans, enclosed hatch", () => {
 
     const outside = findEnclosedRegion({ x: 200, y: 200 }, ents);
     expect(outside).toBeNull();
+  });
+
+  test("enclosedRegions answers like findEnclosedRegion for every point, with the lines cut once", () => {
+    // Lines at uneven distances that cross, some past each other and some only part of the way.
+    const ents: Entity[] = Array.from({ length: 24 }, (_, i): Entity => {
+      const at = i * 13 + ((i * 7) % 5);
+      const [from, to] = [(i % 4) * 20 - 5, 300 - (i % 3) * 60];
+      return { id: `l${i}`, layerId: "layer-1", kind: "line", ...(i % 2 ? { a: { x: at, y: from }, b: { x: at + (i % 5), y: to } } : { a: { x: from, y: at }, b: { x: to, y: at } }) };
+    });
+    const at = enclosedRegions(ents);
+    let found = 0;
+    for (let x = 3; x < 320; x += 29) for (let y = 4; y < 320; y += 31) {
+      const one = findEnclosedRegion({ x, y }, ents);
+      if (one) found++;
+      expect(at({ x, y })).toEqual(one);
+    }
+    expect(found).toBeGreaterThan(20);
+    expect(enclosedRegions([])({ x: 0, y: 0 })).toBeNull();
   });
 
   test("booleanSelection updates document and is one undo step", () => {

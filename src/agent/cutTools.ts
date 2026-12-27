@@ -17,6 +17,7 @@ import { flatPieces } from "../state/flatPiece";
 import { drawnParts } from "../state/panelParts";
 import { rememberPdf } from "../state/originalPdf";
 import { okToRemove, oneStep } from "./commands";
+import { sayLength } from "./lengths";
 import { type Args, type Handler, drawable, fail, findLayer, obj, onlyKeys, ownObjects, store } from "./common";
 
 /** More pages than this in one call would keep the model waiting too long. */
@@ -32,9 +33,14 @@ interface OpenSheets {
 let sheets: OpenSheets | null = null;
 /** What the last list was of. It is counted again for every answer, so that corrections and undo always show. */
 let last: { of: OpenSheets; pages: number[]; color: string } | null = null;
+/** How much the last sizes given by hand are larger than what was read, mm. */
+let grown: { width: number; height: number }[] = [];
+/** So many sizes in a row, all larger by the same, are folded edges put in by hand. */
+const SAME_GROWTH = 3;
 export function forgetCutSheets() {
   sheets = null;
   last = null;
+  grown = [];
 }
 
 function bytesOf(a: Args): Uint8Array {
@@ -137,6 +143,15 @@ async function answerForAll(all: CutLists, file: string) {
   };
 }
 
+/** After a correction: the totals and the sizes that are new. The whole list each time would fill the room of a local model. */
+function correctedOf(before: CutList, now: CutList) {
+  const say = (mm: number) => lengthText(mm, now.units);
+  const line = (s: CutList["sizes"][number]) => `${s.id}: ${s.count} x ${say(s.width)} x ${say(s.height)}`;
+  const had = new Set(before.sizes.map(line));
+  const fresh = now.sizes.map(line).filter((s) => !had.has(s));
+  return { status: statusOf(unsureIn(now), now.count), panels: now.count, faceArea: areaText(now.face, now.units), ...(fresh.length ? { newInTheList: short(fresh, 12) } : {}), changedByHand: now.pieces.filter((p) => p.hand).length };
+}
+
 type Counted = { kind: "one"; list: CutList; name: string; color: string } | { kind: "all"; all: CutLists };
 async function count(what: NonNullable<typeof last>): Promise<Counted> {
   const pages = what.pages.map((k) => what.of.pages.get(k)!);
@@ -156,7 +171,7 @@ async function count(what: NonNullable<typeof last>): Promise<Counted> {
   }
   const colors = sheetColors(pages);
   const fit = colorNamed(colors, what.color);
-  if (fit.length !== 1) fail(`${fit.length ? `"${what.color}" fits ${fit.length} colors` : `No color is called "${what.color}"`}. There ${colors.length === 1 ? "is" : "are"}: ${colors.slice(0, 20).map((c) => c.name ?? hexOf(c.rgb)).join("; ") || "none"}.`);
+  if (fit.length !== 1) fail(`${fit.length ? `"${what.color}" fits ${fit.length} colors` : `No color is called "${what.color}"`}. There ${colors.length === 1 ? "is" : "are"}: ${colors.slice(0, 20).map((c) => c.name ?? hexOf(c.rgb)).join("; ") || "none"}.${!fit.length && colors.length && colors.every((c) => !c.name) ? " The page has no color key with names, so give one of these colors as it is written here, and tell the user which one you took." : ""}`);
   try {
     return { kind: "one", list: makeCutList(pages, fit[0], known(fit[0])), name: nameOf(fit[0]), color: wordsOf(fit[0]) };
   } catch (e) {
@@ -210,6 +225,7 @@ export const CUT_HANDLERS: Record<string, Handler> = {
     const what = { of, pages, color: /^all$/i.test(color) ? "all" : color };
     const counted = await count(what);
     last = what;
+    grown = [];
     return answer(counted, of.pdf.name);
   },
 
@@ -239,6 +255,11 @@ export const CUT_HANDLERS: Record<string, Handler> = {
       const found = meant();
       const now = (k: "width" | "height") => size[k] === undefined || found.every((p) => Math.abs(p[k] - lengthArg(size[k], "mm", k)) < 0.5);
       if (now("width") && now("height")) fail("The list has that size already, so there is nothing to correct. A doubt can't be settled here: the user looks at the panel in Arrange > Cut List from PDF.");
+      const by = { width: size.width ? lengthArg(size.width, "mm", "width") - found[0].width : 0, height: size.height ? lengthArg(size.height, "mm", "height") - found[0].height : 0 };
+      const alike = (v: number, w: number) => Math.abs(v - w) < 1;
+      const row = by.width > 1 || by.height > 1 ? [...grown.filter((g) => alike(g.width, by.width) && alike(g.height, by.height)), by] : [];
+      if (row.length >= SAME_GROWTH) fail(`Nothing was changed. This is the third size in a row that is larger by the same amount (${sayLength(by.width)} wide, ${sayLength(by.height)} high). The list holds the visible faces, and folded edges don't belong in them. Take the ${n(SAME_GROWTH - 1, "earlier correction")} back with undo, and give the folds once with set_cut_extras: it works out the cut size of every panel.`);
+      grown = row;
       run = ["cutlist.set", { panel: found.map((p) => p.key), ...size, color: name }];
       did = `Size given by hand for ${n(found.length, "panel")} that ${found.length === 1 ? "was" : "were"} ${found[0].id}.`;
     } else if (a.action === "leave_out") {
@@ -267,7 +288,8 @@ export const CUT_HANDLERS: Record<string, Handler> = {
     } else return fail("'action' must be set_size, leave_out or add. A doubt can't be settled here: the user looks at the panel in Arrange > Cut List from PDF.");
     if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was done. Try again.");
     oneStep("correct cut list", (go) => go(run[0], { ...run[1], pdf }));
-    return { changed: did, ...(await answer(await count(what), pdf.name)), note: "Panel numbers can be new after a correction. It is kept in the open drawing; undo takes it back." };
+    const now = await count(what);
+    return { changed: did, ...(now.kind === "one" ? correctedOf(list, now.list) : {}), note: "This is only what changed: read_cut_list gives the whole list again. Panel numbers can be new after a correction. It is kept in the open drawing; undo takes it back." };
   },
 
   async place_cut_list(a, host) {

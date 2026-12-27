@@ -213,7 +213,7 @@ const cutChoice = {
   units: { type: "string", enum: ["in", "mm"], description: "Units of the file. Default: inches for imperial drawings, else mm." },
   gap: { ...len, minimum: 0, description: "Close gaps between line ends up to this wide (at most 5 mm)." },
   cutter: { ...len, minimum: 0, description: "Width of the cutter, only when the task gives one (0 for a laser). Then notes also name slots it doesn't fit in." },
-  meant: { type: "array", items: { type: "string", enum: ["slant", "round", "layer"] }, description: "Only after a check stopped at one of these and the task really asks for it that way." },
+  meant: { type: "array", items: { type: "string", enum: ["slant", "round", "layer", "blank"] }, description: "Only after a check stopped at one of these and the task really asks for it that way." },
 };
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -224,7 +224,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "list_entities",
-    description: `List entities with id, kind, layer and key geometry, or with panels only the panels with these numbers: size, place, holes and how they stand. In a drawing with many panels always ask by number. ${UNITS}`,
+    description: `List entities with id, kind, layer and key geometry, or with panels only the panels with these numbers: size, place, holes and how they stand. In a drawing with many panels always ask by number. It can't find panels by material or color: read_cut_list does. ${UNITS}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -295,7 +295,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "set_layer",
     description: "Make a layer active, creating it if no layer has that name. New shapes go on the active layer. Once is enough for a layer: add_shapes takes its name as layer. ids also moves shapes that are drawn already onto it. A new layer gets the drawing's scale. work and depth are only for parts cut on a CNC machine, for what is not cut through: grooves and recesses are pocket, lines or outlines to follow are engrave.",
-    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, work: { type: "string", enum: [...LAYER_WORK], description: "Leave out for a layer that is cut through." }, depth: { ...len, minimum: 0, description: "How deep, from the top. Leave out for holes drilled through." }, ids: { ...ids, description: "Ids or names of shapes to move onto the layer." } }, ["name"]),
+    inputSchema: obj({ name: { type: "string", minLength: 1, maxLength: 80 }, work: { type: "string", enum: [...LAYER_WORK], description: "Leave out for a layer that is cut through." }, depth: { ...len, minimum: 0, description: "How deep, from the top, only as the user gives it. Leave out for holes drilled through and when nobody gave it." }, ids: { ...ids, description: "Ids or names of shapes to move onto the layer." } }, ["name"]),
   },
   {
     name: "undo",
@@ -503,13 +503,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "read_panels",
     description:
-      "Read panels and their holes from a PDF sheet made by a drawing program: every panel becomes a closed outline at true size with its number, every hole a circle. Never trace panels of a PDF yourself. It works out scale and sizes from the page. Without path it reads the PDF behind the drawing; with path the page is put behind it, so use a new drawing for each page. Then copy_holes and check_holes work on these panels. " +
+      "Read NUMBERED panels and their holes from a PDF sheet made by a drawing program. When the user names a material or color, or the sheet shows them by color, use read_cut_list and place_cut_list instead: this tool can't tell colors apart. Every panel becomes a closed outline at true size with its number, every hole a circle. Never trace panels of a PDF yourself. It works out scale and sizes from the page. Without path it reads the PDF behind the drawing; with path the page is put behind it, so use a new drawing for each page. Then copy_holes and check_holes work on these panels. " +
       "Tell the user how many panels and holes were read and everything in doubts, with the panel numbers: real panels may be cut or drilled from them. A scan can't be read.",
     inputSchema: obj(
       {
         path: relPath(".pdf"),
         page: { type: "integer", minimum: 1, description: "Needed when the PDF has more than one page." },
-        numbers: { type: "string", description: "How panel numbers begin, such as M-. Only when other things were taken for panels." },
+        numbers: { type: "string", description: "How panel numbers begin, such as M-. Only when other things were taken for panels. Never a material or color such as M3." },
         only: { type: "array", items: { type: "string" }, minItems: 1, description: "Only these panel numbers. Leave it out for all." },
         printed: { type: "number", exclusiveMinimum: 0, description: "Only when the user gives the scale of the page: 48 for 1/4\" = 1'-0\"." },
         hole: { ...size, description: "Only when the user gives the width of the holes." },

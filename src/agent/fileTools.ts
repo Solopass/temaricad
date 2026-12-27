@@ -19,7 +19,7 @@ import { ownObjects, type AgentHost, type Args, type Handler, fail, layoutArg, n
 import { cutOff } from "./guards";
 import { execute } from "../api/commands";
 import { checkDrawing } from "../api/commands/check";
-import { storeSession } from "../state/storeSession";
+import { snapshotStore, storeSession } from "../state/storeSession";
 import { plotDefaults, untitled } from "./sheetFill";
 import { buildSpatialReport, pairKey } from "./spatialReport";
 import { okToRemove, oneStep, panelsId, toolWords } from "./commands";
@@ -32,6 +32,8 @@ import type { CadDocument, UnitSystem } from "../kernel/types";
 import { choseUnits } from "./lengths";
 import { UNIT_NAMES } from "./toolDefs";
 import { cutListFile } from "./cutTools";
+import { namedColors, readCutPage } from "../state/cutList";
+import { drawnParts } from "../state/panelParts";
 import { numbersOf, togetherPanels } from "./panelLists";
 
 const MAX_OPEN_BYTES = 20 * 1024 * 1024;
@@ -161,14 +163,27 @@ function uncutOutlines(a: Args, r: object): Note[] {
     const all = execute(storeSession, "cut.check", {});
     if (all.ok) from = all.data as object;
   }
-  return ((from as { notes?: Note[] }).notes ?? []).filter((n) => n.type === "outline").map((n) => ({ ...n, message: `${n.message} Only what is not cut through may be on such a layer. Move this outline: set_layer {"name": "CUT", "work": "through", "ids": ${JSON.stringify(n.ids.slice(0, 5))}}.` }));
+  const notes = (from as { notes?: Note[] }).notes ?? [];
+  const folds = notes.filter((n) => n.type === "fold").map((n) => ({ ...n, message: `${n.message} For one folded panel use draw_folded_panel, which makes the whole piece from the size of the face and the folds. Otherwise draw the outline again with the folded sides added.` }));
+  return [...folds, ...paperLayers(), ...notes.filter((n) => n.type === "outline").map((n) => ({ ...n, message: `${n.message} Only what is not cut through may be on such a layer. Move this outline: set_layer {"name": "CUT", "work": "through", "ids": ${JSON.stringify(n.ids.slice(0, 5))}}.` }))];
 }
+/** Shapes to cut on a layer that says it is for words: whoever runs the machine leaves such a layer out. */
+function paperLayers(): Note[] {
+  const { doc } = store();
+  return doc.layers.filter((l) => PAPER_LAYER.test(l.name) && l.visible && !l.frozen && l.cut?.kind !== "through").flatMap((l) => {
+    const ids = doc.entities.filter((e) => e.layerId === l.id && !e.bufferOf && CUT_SHAPES.includes(e.kind) && !e.groups?.length).map((e) => e.id);
+    return ids.length ? [{ type: "outline", ids, message: `${ids.length} shape${ids.length === 1 ? " is" : "s are"} on layer "${l.name}". Its name says it is for words, so a shop would leave it out. Move what is cut: set_layer {"name": "CUT", "work": "through", "ids": ${JSON.stringify(ids.slice(0, 5))}}.` }] : [];
+  });
+}
+const PAPER_LAYER = /^(texts?|notes?|dim(ension)?s?|labels?|title ?block)$/i;
+const CUT_SHAPES = ["rect", "polyline", "circle", "polygon", "ellipse", "arc", "line"];
 /** Shapes that may be meant but seldom are. A model talks itself past a note, so it has to say that it is meant. */
-const DOUBTS = ["slant", "round", "layer"] as const;
+const DOUBTS = ["slant", "round", "layer", "blank"] as const;
 const AS_ASKED: Record<(typeof DOUBTS)[number], string> = {
   slant: `Read the task again: a notch, a step or a rectangle has only square corners, and so has a corner that is cut away or cut out by a size across and a size down, so draw the shape again with the missing point. Only if the task asks for a slanted edge, a bevel or a chamfer there, call this again with meant: ["slant"].`,
   round: `Draw it again: shape slot has round ends, and its length is the size over all. Only if the task asks for this shape, call this again with meant: ["round"].`,
   layer: `Only if nothing has to go there, call this again with meant: ["layer"].`,
+  blank: `Move the outline of the part: set_layer {"name": "CUT", "work": "through", "ids": [its id or name]}. Only if the user says that the piece is cut already, call this again with meant: ["blank"].`,
 };
 
 function meantArg(a: Args): string[] {
@@ -192,7 +207,8 @@ function emptyWork(a: Args): Note[] {
 /** What is told apart from the check itself: what stops the file, and slants and round ends that the model says are meant. */
 function doubtsIn(a: Args, r: object): { stops: Note[]; meant: Note[] } {
   const said = meantArg(a);
-  const all = [...((r as { notes?: Note[] }).notes ?? []).filter((n) => n.type === "slant" || n.type === "round"), ...emptyWork(a)];
+  const uncut = ((r as { notes?: Note[] }).notes ?? []).filter((n) => n.type === "uncut").map((n) => ({ ...n, type: "blank" }));
+  const all = [...((r as { notes?: Note[] }).notes ?? []).filter((n) => n.type === "slant" || n.type === "round"), ...uncut, ...emptyWork(a)];
   const open = all.filter((n) => !said.includes(n.type));
   // The way out is told once for every kind.
   const stops = open.map((n, i) => (open.findIndex((o) => o.type === n.type) === i ? { ...n, message: `${n.message} ${AS_ASKED[n.type as (typeof DOUBTS)[number]]}` } : n));
@@ -212,10 +228,28 @@ function allWarnings(): { warnings: { warnings?: string[] }; told: Set<string> }
   return { warnings: all.length ? { warnings: all } : {}, told };
 }
 
+/** Fewer than one numbered panel in so many, and the numbers on a page are not those of its panels. */
+const FEW_NUMBERED = 4;
+/** What the color key of a page names. */
+async function keyNames(bytes: Uint8Array, page: number): Promise<string[]> {
+  const file = await openPdf(bytes.slice()).catch(() => null);
+  try {
+    return file ? namedColors([await readCutPage(file, page)]).flatMap((c) => c.name ?? []) : [];
+  } catch {
+    // Without colors the panels stay as they were read.
+    return [];
+  } finally {
+    file?.close();
+  }
+}
+
 /** Cutting files of panels that are drawn: read from a PDF, put there from a cut list, or drawn by hand. */
 async function drawnCuts(a: Args, host: AgentHost, path: string) {
   const { side, units, hole } = a;
   const options = { ...(side !== undefined ? { side } : {}), ...(units !== undefined ? { units } : {}), ...(hole !== undefined ? { hole } : {}) };
+  const { groups, unnumbered, flats } = drawnParts(store().doc, store().index.ctx);
+  const numbered = groups.reduce((s, g) => s + g.parts.length, 0);
+  if (!flats.length && numbered * FEW_NUMBERED < unnumbered.length) fail(`No file was made. Of ${numbered + unnumbered.length} outlines read from the PDF only ${numbered} ${numbered === 1 ? "has" : "have"} a number${numbered ? ` (${numbersOf(groups.map((g) => g.mark), 12)})` : ""}, so these are probably marks of windows or details and not panels. For the panels of one material or color use new_drawing, then read_cut_list with that color, then place_cut_list.`);
   // Refused before anything changes.
   const first = execute(storeSession, "panels.cut", options);
   if (!first.ok) fail(toolWords(first.error.message));
@@ -381,7 +415,26 @@ export const FILE_HANDLERS: Record<string, Handler> = {
       if (others) kept = await okToRemove(host, `replace ${others} object${others === 1 ? "" : "s"} that the user had read from a PDF`);
     }
     const { path: _p, page: _n, hole, _file, _full, _stamp, ...rest } = a;
-    const r = oneStep("panels from PDF", (run) => run("panels.read", { ...rest, ...read, ...(hole === undefined ? {} : { holes: hole }) })) as ReturnType<typeof readReport>;
+    const restore = snapshotStore();
+    let r: ReturnType<typeof readReport>;
+    try {
+      r = oneStep("panels from PDF", (run) => run("panels.read", { ...rest, ...read, ...(hole === undefined ? {} : { holes: hole }) })) as ReturnType<typeof readReport>;
+    } catch (e) {
+      const asked = [a.numbers, ...(Array.isArray(a.only) ? a.only : [])].filter((s) => typeof s === "string");
+      const colors = await keyNames(bytes, page);
+      if (colors.length > 1) return fail(`${(e as Error).message} This sheet tells its panels apart by color: use read_cut_list with "pages": [${page}] and one of these as color: ${colors.slice(0, 20).join("; ")}.`);
+      return fail(`${(e as Error).message}${asked.length ? ` This tool finds panels only by the number written on them. If ${JSON.stringify(asked[0])} stands for a material or color, use read_cut_list with that color.` : ""}`);
+    }
+    // On a sheet that tells its panels apart by color, the few numbers are those of windows and details, and the dots are not holes.
+    if (r.panels.filter((p) => p.panel).length * FEW_NUMBERED < r.panels.length) {
+      const { version: made } = store();
+      const colors = await keyNames(bytes, page);
+      // Whatever the user did meanwhile stays.
+      if (colors.length > 1 && store().version === made) {
+        restore();
+        fail(`Nothing was drawn. ${r.panels.length} outlines are on this page, but hardly any has a panel number: the sheet tells its panels apart by color. Use read_cut_list with "pages": [${page}] and one of these as color, then place_cut_list puts those panels on the drawing with numbers: ${colors.slice(0, 20).join("; ")}.`);
+      }
+    }
     rememberPdf(bytes);
     host.zoomFit();
     // A sheet can have hundreds of panels: a small model needs the counts, the doubts and enough names to go on with.
@@ -536,7 +589,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     const { stops } = doubtsIn(a, r);
     if (!wrong && !stops.length) return r;
     const { ready: _, notes, problems, ...rest } = r;
-    const kinds = new Set(["units", ...stops.map((n) => n.type)]);
+    const kinds = new Set(["units", "uncut", ...stops.map((n) => n.type)]);
     const others = ((notes ?? []) as Note[]).filter((n) => !kinds.has(n.type));
     return { ready: false, problems: [...(wrong ? [{ ...wrong, message: `${wrong.message} ${REDRAW}` }] : []), ...stops, ...(problems as object[])], ...rest, ...(others.length ? { notes: others } : {}) };
   },
@@ -553,9 +606,14 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (wrong) return fail(`No file was made. ${wrong.message} ${REDRAW}`);
     const { stops, meant } = doubtsIn(a, r);
     if (stops.length) return fail(`No file was made. ${stops.map((n) => n.message).join(" ")}`);
-    const shapes = meant.filter((n) => n.type !== "layer");
+    const shapes = meant.filter((n) => n.type === "slant" || n.type === "round");
+    const deep = ((r as { work?: { layer: string; work: string; depth?: number }[] }).work ?? []).filter((w) => w.depth);
+    const tell = [
+      ...(shapes.length ? [`Say in your answer where the outline ${shapes.some((n) => n.type === "slant") ? "is cut at a slant, with both ends of the slanted edge" : "goes from round to straight"}, so that the user can see whether that is right.`] : []),
+      ...(deep.length ? [`Say how deep each layer is cut: ${deep.map((w) => `${w.layer} ${w.depth} ${(r as { units?: string }).units}`).join(", ")}. If the user didn't give a depth, say that it is your guess and that the shop has to set it.`] : []),
+    ];
     await okToOverwrite(a, host, path);
-    return { exported: path, ...withoutCorners(r), ...(shapes.length ? { tellUser: `Say in your answer where the outline ${shapes.some((n) => n.type === "slant") ? "is cut at a slant, with both ends of the slanted edge" : "goes from round to straight"}, so that the user can see whether that is right.` } : {}), ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
+    return { exported: path, ...withoutCorners(r), ...(tell.length ? { tellUser: tell.join(" ") } : {}), ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
   },
 
   async view_drawing(a, host) {

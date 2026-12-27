@@ -7,7 +7,7 @@
 import RBush from "rbush";
 import { sizeText } from "./panels";
 import { MARK } from "./panelNumber";
-import { booleanPolygons, findEnclosedRegion, interiorPoint, pointInRing, ringArea } from "./regionOps";
+import { booleanPolygons, enclosedRegions, interiorPoint, pointInRing, ringArea } from "./regionOps";
 import { type SheetDim, type SheetUnits, type Stretch, joinTexts, lengthIn, readDims, slack, unitsOf } from "./sheetDims";
 import { POINT_MM, type SheetDot, type SheetPage, type SheetText } from "./sheetPage";
 import type { Entity } from "./types";
@@ -262,6 +262,8 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
   const lines = (): Entity[] => {
     if (joints) return joints;
     joints = [];
+    /** Shapes that meet are often drawn with the same line twice, and the time grows with every line that lies on another. */
+    const had = new Set<string>();
     page.shapes.forEach((s, order) => {
       if (s.dashed || labels.has(order) || (light(s.fill) && light(s.stroke))) return;
       const box = boxOf(s.pts);
@@ -271,12 +273,18 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
         const [p, q] = [s.pts[i], s.pts[(i + 1) % n]];
         const l = dist(p, q);
         if (l < 0.5) continue;
+        const [from, to] = [`${p.x},${p.y}`, `${q.x},${q.y}`];
+        const key = from < to ? `${from} ${to}` : `${to} ${from}`;
+        if (had.has(key)) continue;
+        had.add(key);
         const e = { x: ((q.x - p.x) / l) * REACH, y: ((q.y - p.y) / l) * REACH };
         joints!.push({ id: `l${joints!.length}`, kind: "line", layerId: "0", a: mm({ x: p.x - e.x, y: p.y - e.y }), b: mm({ x: q.x + e.x, y: q.y + e.y }) } as Entity);
       }
     });
     return joints;
   };
+  /** The spaces between those lines, worked out once: a sheet can have hundreds of numbers without an outline. */
+  let spaces: ReturnType<typeof enclosedRegions> | null = null;
   const place = (list: Mark[]): Map<Mark, Outline> => {
     const out = new Map<Mark, Outline>();
     const used = new Map<Outline, Mark[]>();
@@ -308,7 +316,7 @@ export function readPanels(page: SheetPage, o: ReadOptions = {}): PanelReading {
     // The rest: the smallest space between lines around the number.
     for (const m of loose) {
       if (out.has(m)) continue;
-      const ring = findEnclosedRegion(mm(m.t.c), lines());
+      const ring = (spaces ??= enclosedRegions(lines()))(mm(m.t.c));
       if (!ring) continue;
       const pts = corners(ring.map((p) => ({ x: p.x / K, y: p.y / K })));
       const box = boxOf(pts);
