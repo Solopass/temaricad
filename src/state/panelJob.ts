@@ -184,7 +184,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
 
   const items = itemsOf(first, made, elses, several, job);
   const { units } = made[0].list;
-  const message = messageOf(items, job.pdf);
+  const message = questionsOf(items, job.pdf);
   const result: JobResult = { colors: made.map(({ color, name, list, stock }) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), sizes: list.sizes.map((s) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count })) })) };
 
   const files: JobDone["files"] = [];
@@ -342,7 +342,7 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
 
 /** Numbered lines, with the type and color above those that are about one. */
 const linesOf = (items: JobItem[]) => items.flatMap((q, i) => [...(q.about !== items[i - 1]?.about ? [...(i ? [""] : []), ...(q.about ? [`${q.about}:`] : [])] : []), `${q.no}. ${q.text}`]);
-function messageOf(items: JobItem[], pdf: string): string {
+export function questionsOf(items: JobItem[], pdf: string): string {
   const asks = items.filter((q) => q.ask);
   if (!asks.length) return "";
   const marked = asks.some((q) => q.places.length);

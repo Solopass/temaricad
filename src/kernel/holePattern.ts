@@ -35,6 +35,8 @@ const ONE_LINE = 100;
 const NARROW = 300;
 /** A row may get this much longer steps than the source has before it gets one more hole. It is told. */
 const STRETCH = 1.06;
+/** Panels whose lengths differ by no more than this share have the same number of lines. */
+const ALIKE = 0.02;
 /** An inner line that stands off its even place by more than this follows something else, such as a rail. */
 const OFF_EVEN = 25;
 /** A corner of a notched panel with no hole this near to where one belongs gets one. */
@@ -131,6 +133,8 @@ const rolesOf = (i: number, n: number): Role[] => [...(i === 0 ? (["first"] as c
 
 export interface Apart {
   most: number;
+  /** A pair of lines alone may stand this far apart, where the sources have such pairs. Another panel gets a third one sooner. */
+  pair?: number;
   /** The sources don't show it this way, so it is from their holes the other way, or from a guide when null. */
   from?: "other" | null;
 }
@@ -146,7 +150,8 @@ export function farthestApart(sources: PatternSource[]): { across: Apart; up: Ap
     return { any: Math.max(0, ...rows.flatMap(steps)), inner: Math.max(0, ...rows.filter((v) => v.length > 2).flatMap(steps)) };
   };
   const way = (own: ReturnType<typeof seen>, other: ReturnType<typeof seen>): Apart => {
-    if (own.inner || (own.any && own.any >= other.inner)) return { most: own.any };
+    if (own.inner) return { most: own.inner, ...(own.any > own.inner ? { pair: own.any } : {}) };
+    if (own.any && own.any >= other.inner) return { most: own.any };
     const most = other.inner || other.any;
     return most ? { most, from: "other" } : { most: MOST_APART[0].two, from: null };
   };
@@ -204,10 +209,14 @@ export function planHoles(sources: PatternSource[], t: PatternPanel, units: Unit
     const word = up ? "rows" : "columns";
     // The same size and the same edges: the same lines, also where they are uneven.
     const same = ranked.find((r) => Math.abs(long(r) - size) < 0.5 && Math.abs(rows(r)[0] - a) < 0.5 && Math.abs(long(r) - rows(r).at(-1)! - b) < 0.5 && (!o.spacing || steps(rows(r)).every((s) => s <= o.spacing! + 0.5)));
-    if (same) return rows(same);
+    // Those of a PDF are a hair off, and nobody can measure that.
+    if (same) return rows(same).map((x, i, v) => (i === 0 ? a : i === v.length - 1 ? size - b : Math.round(x / step) * step));
     if (inner < ONE_LINE || oneLine(all, size, up)) return [size / 2];
-    const { most, from } = o.spacing ? { most: o.spacing } : up ? apart.up : apart.across;
-    const spans = Math.max(1, Math.ceil(inner / (most * (o.spacing ? 1 : STRETCH)) - 1e-6));
+    const { most: usual, from, pair } = o.spacing ? { most: o.spacing } as Apart : up ? apart.up : apart.across;
+    const most = pair && inner <= pair * STRETCH ? pair : usual;
+    // One nearly as long shows how many lines there are, also where others leave more between them.
+    const near = o.spacing ? undefined : [...all].sort((p, q) => Math.abs(long(p) - size) - Math.abs(long(q) - size)).find((r) => rows(r).length > 1 && Math.abs(long(r) - size) <= ALIKE * size);
+    const spans = near ? rows(near).length - 1 : Math.max(1, Math.ceil(inner / (most * (o.spacing ? 1 : STRETCH)) - 1e-6));
     if (inner / spans > most + 1) doubt(`Its ${word} stand ${say(inner / spans)} apart, a little more than the ${say(most)} of the source. One more ${up ? "row" : "column"} would make that ${say(inner / (spans + 1))}.`);
     if (from !== undefined && spans > 1) doubt(`The source doesn't show how far apart ${word} may stand, so ${from ? `the ${say(most)} between its ${up ? "columns" : "rows"} was used` : `${say(most)} was used, Trespa's most for the thinnest boards`}. Check that.`);
     const even = Array.from({ length: spans + 1 }, (_, i) => a + (i * inner) / spans);
