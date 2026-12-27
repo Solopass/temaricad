@@ -232,6 +232,35 @@ function besideOf(p: HolePanel, all: HolePanel[]): Record<Edge, boolean> {
   return { left: covered.left >= 0.5, right: covered.right >= 0.5, top: covered.top >= 0.5, bottom: covered.bottom >= 0.5 };
 }
 
+/** What lies along an edge: another panel, something with a panel beyond it, such as a window, or nothing: the end or the foot of a wall. */
+export type EdgeKind = "joint" | "gap" | "end";
+/** A window and what is around it are no higher than this, mm. Farther on it is another wall. Our own choice. */
+const ACROSS_GAP = 3500;
+export function edgeKinds(p: HolePanel, all: HolePanel[]): Record<Edge, EdgeKind> {
+  const { box: b } = p;
+  const kind = (e: Edge): EdgeKind => {
+    const flat = e === "left" || e === "right";
+    // Of a notched panel only the part that reaches the edge counts.
+    const at = { left: b.minX, right: b.maxX, top: b.maxY, bottom: b.minY }[e];
+    const on = p.rings[0].filter((v) => Math.abs((flat ? v.x : v.y) - at) < 1).map((v) => (flat ? v.y : v.x));
+    const [lo, hi] = on.length > 1 ? [Math.min(...on), Math.max(...on)] : flat ? [b.minY, b.maxY] : [b.minX, b.maxX];
+    const near = (most: number) => all.reduce((sum, q) => {
+      if (q === p || q.e.id === p.e.id) return sum;
+      const c = q.box;
+      const gap = { left: b.minX - c.maxX, right: c.minX - b.maxX, top: c.minY - b.maxY, bottom: b.minY - c.maxY }[e];
+      return gap > -1 && gap <= most ? sum + Math.max(0, Math.min(hi, flat ? c.maxY : c.maxX) - Math.max(lo, flat ? c.minY : c.minX)) : sum;
+    }, 0) >= 0.5 * (hi - lo);
+    return near(JOINT) ? "joint" : near(ACROSS_GAP) ? "gap" : "end";
+  };
+  return Object.fromEntries(EDGES.map((e) => [e, kind(e)])) as Record<Edge, EdgeKind>;
+}
+/** How far the outer holes of a panel stand from an edge. */
+export function edgeOf(p: HolePanel, e: Edge): number {
+  const [xs, ys] = [p.holes.map((h) => h.c.x), p.holes.map((h) => h.c.y)];
+  return e === "left" ? Math.min(...xs) - p.box.minX : e === "right" ? p.box.maxX - Math.max(...xs) : e === "top" ? p.box.maxY - Math.max(...ys) : Math.min(...ys) - p.box.minY;
+}
+export { numbered as panelsWithNumbers };
+
 const local = (p: HolePanel) => (v: Vec2): Vec2 => ({ x: v.x - p.box.minX, y: v.y - p.box.minY });
 const patternPanel = (p: HolePanel, all: HolePanel[]): PatternPanel => ({ rings: p.rings.map((r) => r.map(local(p))), width: widthOf(p.box), height: heightOf(p.box), beside: besideOf(p, all) });
 const sizeWords = (p: HolePanel, doc: CadDocument) => `${sizeText(widthOf(p.box), doc.units)} x ${sizeText(heightOf(p.box), doc.units)}${isImperial(doc.units) ? "" : " mm"}`;
