@@ -98,8 +98,9 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   if (old?.last && old.last.print !== print) throw new Error(`${folder} has the job of another PDF, or of an older version of ${basename(pdf)}. Give this one a folder of its own, so that its numbers and files don't mix. tcad compare says what changed between two versions.`);
 
   const { last, answered: had = [], ...was } = old ?? ({ pdf } as JobFile);
-  const near = relative(folder, pdf);
-  const job: JobFile = { ...was, ...ask.set, pdf: near && !isAbsolute(near) && !near.startsWith("..") ? near : pdf };
+  // In the folder or beside it, so that both can move together.
+  const near = relative(folder, pdf).replace(/\\/g, "/");
+  const job: JobFile = { ...was, ...ask.set, pdf: /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf };
   const wrong = ask.answered?.find((k) => !last?.questions[k - 1]);
   if (wrong !== undefined) throw new Error(`The last run had no question ${wrong}.${last ? ` It had ${last.questions.length}.` : ""}`);
   const answered = [...new Set([...had, ...(ask.answered ?? []).map((k) => last!.questions[k - 1])])];

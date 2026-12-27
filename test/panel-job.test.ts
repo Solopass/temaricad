@@ -109,7 +109,7 @@ test("tcad job keeps its folder: rules, corrections, numbers and answers", () =>
     expect(b.data.changes).toContain("Oak: P-1: 2, before 3.");
     expect(b.data.changes).toContain('Oak: P-4 is new: 1 of 31" x 24".');
     expect(b.data.questions).not.toContain("cutter");
-    expect(job()).toMatchObject({ pdf, fold: '1"', gap: '3/8"', sheet: "62x196in" });
+    expect(job()).toMatchObject({ pdf: "../wall.pdf", fold: '1"', gap: '3/8"', sheet: "62x196in" });
     // Taken back, its number stays unused for others.
     expect(tcad("cutlist.set", join(out, "corrections.tcad"), "--panel", small, "--width", '32"').code).toBe(0);
     expect(tcad("job", out).data.changes).toContain('Oak: P-5 is new: 1 of 32" x 24".');
