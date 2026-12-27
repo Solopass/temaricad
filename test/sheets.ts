@@ -50,6 +50,12 @@ export class Sheet {
   /** Filled, `rgb` from 0 to 1, with a black outline unless `bare`. */
   fill(pts: P[], rgb: string, bare = false) { this.ops.push(`${rgb} rg ${this.path(pts)} h f`); return bare ? this : this.poly(pts); }
   board(x: number, y: number, w: number, h: number, rgb: string, bare = false) { return this.fill([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], rgb, bare); }
+  /** A picture of a few pixels, its rows from the top, each pixel as "rrggbb". */
+  picture(x: number, y: number, w: number, h: number, rows: string[][]) {
+    const [[a, b], k] = [this.at([x, y]), 72 / this.scale];
+    this.ops.push(`q ${this.n(w * k)} 0 0 ${this.n(h * k)} ${a} ${b} cm BI /W ${rows[0].length} /H ${rows.length} /CS /RGB /BPC 8 /F /AHx ID ${rows.flat().join("")}> EI Q`);
+    return this;
+  }
   /** `r` in points of paper. */
   dot(p: P, r = 1.2, rgb = "0 0 0", open = false) {
     const [x, y] = this.at(p);
