@@ -126,5 +126,5 @@ test("a note about the fixed hole that the drilled panels don't follow is asked"
   writeFileSync(pdf, pdfOf(tall));
   const d = job([pdf, "--out", join(dir, "tall"), "--holes", "all"]);
   expect(d.questions).toMatch(/The sheet says about the fixed hole: ".*TOP CENTER".*it is in a lower row\. I followed the drilled panels on K-4\. Which one is right\?/);
-  expect(() => job([pdf, "--out", join(dir, "both"), "--holes", "all", "--fold", "1"])).toThrow("a job of their own");
+  expect(() => job([pdf, "--out", join(dir, "both"), "--holes", "all", "--fold", '1"'])).toThrow("a job of their own");
 });

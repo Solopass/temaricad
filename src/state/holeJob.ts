@@ -83,7 +83,7 @@ const wide = (b: BBox) => b.maxX - b.minX;
 const high = (b: BBox) => b.maxY - b.minY;
 const byMark = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
 
-/** M-79A as "M", 79 and "A". */
+/** K-20A as "K", 20 and "A". */
 function split(mark: string): { kind: string; no: number; tail: string } | null {
   const m = /^(.*?)(\d+)([A-Z]?)$/.exec(plain(mark));
   return m && { kind: m[1], no: Number(m[2]), tail: m[3] };
