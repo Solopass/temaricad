@@ -101,7 +101,8 @@ export function joinTexts(texts: SheetText[]): SheetText[] {
       if (last && last.text === t.text && dist(last.c, t.c) < 0.2 * t.h) continue;
       const gap: number = last ? along(t) - along(last) - last.w : Infinity;
       // What ends with an inch mark is a whole size: the next one beside it is another.
-      if (last && gap > -0.3 * t.h && gap < 0.6 * t.h && !/["”″]\s*$/.test(last.text)) {
+      // A space in type of one width is 0.6 of its height.
+      if (last && gap > -0.3 * t.h && gap < 0.65 * t.h && !/["”″]\s*$/.test(last.text)) {
         const w: number = along(t) + t.w - along(last);
         const p = left(last);
         last.text += (gap > 0.15 * t.h || (/\d$/.test(last.text) && /^\d+\/\d/.test(t.text))) && !/\s$/.test(last.text) ? ` ${t.text}` : t.text;
