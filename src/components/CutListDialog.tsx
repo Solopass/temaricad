@@ -17,6 +17,7 @@ import { type ColorList, type CutList, type CutLists, type CutPage, type CutPiec
 import { CUT_WARNING, UNSURE, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, numberAt, sizePaint } from "../state/cutListFiles";
 import { type StockCount, stockSoon } from "../state/cutStock";
 import { stockPdf } from "../state/cutStockFiles";
+import { panelJob } from "../state/panelJob";
 import { drawArgs, numbersOn } from "../state/cutPanels";
 import { saveNew } from "../state/fileCommands";
 import { postNotice } from "../state/notices";
@@ -24,6 +25,7 @@ import { viewportRef } from "../canvas/controller";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
 import { PRINT_SCALES } from "../state/scales";
 import { useEscape } from "./useEscape";
+import { strToU8, zipSync } from "fflate";
 
 const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
 const pathOf = (ring: Vec2[]) => `M${ring.map((p) => `${+p.x.toFixed(2)} ${+(-p.y).toFixed(2)}`).join("L")}Z`;
@@ -114,6 +116,10 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const [pointed, setPointed] = useState<SheetColor[]>([]);
   const [name, setName] = useState("");
   const [scale, setScale] = useState(0);
+  /** What whoever gave the job wrote, and the size that gets the first number: as typed, and in mm. */
+  const [asked, setAsked] = useState("");
+  const [firstText, setFirstText] = useState("");
+  const [first, setFirst] = useState<[number, number] | null>(null);
   /** The panel that was clicked, by its key, and what is typed for it. */
   const [one, setOne] = useState<string | null>(null);
   const [typed, setTyped] = useState<{ width: string; height: string; all: boolean }>({ width: "", height: "", all: false });
@@ -184,6 +190,9 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       setList(null);
       setEvery(false);
       setAll(null);
+      setAsked("");
+      setFirst(null);
+      setFirstText("");
       setName("");
       setScale(0);
       setShown(1);
@@ -224,6 +233,8 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     setAll(null);
     setColor(c);
     setName(c.name ?? "");
+    setFirst(null);
+    setFirstText("");
     setPicked(null);
     setOne(null);
     setAdding(false);
@@ -241,7 +252,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     void breathe().then(() => {
       if (old) return;
       try {
-        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}), numbers }));
+        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), ...(first ? { first: [first] } : {}), ...(fixes ? { fixes } : {}), numbers }));
       } catch (e) {
         setList(null);
         setProblem((e as Error).message);
@@ -252,7 +263,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       old = true;
       setBusy((b) => (b.startsWith("Counting") ? "" : b));
     };
-  }, [color, used, scale, fixes, reading, numbers]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [color, used, scale, first, fixes, reading, numbers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One color after the other, so that the window can say which.
   useEffect(() => {
@@ -471,6 +482,39 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     }
   };
 
+  const setFirstSize = () => {
+    if (!list) return;
+    if (!firstText.trim()) return setFirst(null);
+    try {
+      const size = firstText.split(/[x\u00d7]/i).map((v) => parseLength(v, list.units === "in" ? "architectural" : "mm"));
+      if (size.length !== 2 || !size.every((v) => v > 0)) throw new Error();
+      setProblem("");
+      if (!first || size.some((v, i) => Math.abs(v - first[i]) > 0.01)) setFirst(size as [number, number]);
+    } catch {
+      setProblem(`Type the size of P-1 like ${list.units === "in" ? '48 x 24' : "1200 x 600"}.`);
+    }
+  };
+  /** Lists, marked pages, sheet layouts and the questions to send, all of one run. */
+  const saveJob = async () => {
+    if (!file || !(list || all)) return;
+    const mine = run.current;
+    setProblem("");
+    setBusy("Putting the whole job together\u2026");
+    await breathe();
+    try {
+      const { doc, index } = useDocumentStore.getState();
+      const done = await panelJob(used, file.bytes, { pdf: file.name, ...(asked.trim() ? { asked } : {}), colors: all || !color ? [] : [{ color: wordsOf(color), name: title, ...(first ? { first: [first] } : {}) }], ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}), numbers: (c) => numbersOn(doc, file.pdf.print, c, index.ctx), total: file.pages }, () => run.current !== mine);
+      if (!done) return;
+      const asks = done.items.filter((q) => q.ask).length;
+      const zip = zipSync(Object.fromEntries(done.files.map((f) => [f.name, typeof f.data === "string" ? strToU8(f.data) : f.data])));
+      await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: zip }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "Read this first.txt" in it first.`);
+    } catch (e) {
+      if (run.current === mine) setProblem(`Not saved. ${(e as Error).message}`);
+    } finally {
+      if (run.current === mine) setBusy("");
+    }
+  };
+
   /** The counted panels as objects of the drawing, to put holes on and to cut from. */
   const put = async () => {
     if (!file || !color || !list) return;
@@ -577,6 +621,18 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                 <details className="shrink-0">
                   <summary className="cursor-pointer" aria-label="Sheets to buy"><b>{stock ? stock.notes[0] : "Working out the full sheets\u2026"}</b></summary>
                   <ul className="max-h-[110px] overflow-auto text-[11px]">{stock?.notes.slice(1).map((t, i) => <li key={i}>{t}</li>)}</ul>
+                </details>
+              )}
+              {(list || all) && (
+                <details className="shrink-0 border border-[#bbb] p-2">
+                  <summary className="cursor-pointer"><b>Whole job in one file</b></summary>
+                  <div className="flex flex-col gap-1 pt-1">
+                    <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste what the job giver wrote. Sizes and panel numbers in it are looked up on the sheets." onChange={(e) => setAsked(e.target.value)} />
+                    <span className="flex flex-wrap items-center gap-2">
+                      {list && !numbers.length && <label className="flex items-center gap-1" title="Only when the job giver said which size is P-1. Otherwise it is the most common one.">P-1 is <input className="mac-field w-[110px]" aria-label="Size of P-1" value={firstText} placeholder="the most common" onChange={(e) => setFirstText(e.target.value)} onBlur={setFirstSize} onKeyDown={(e) => { if (e.key === "Enter") setFirstSize(); }} /></label>}
+                      <button className="mac-btn px-2" disabled={!!busy || laying || !(list?.count || counted.length)} title="Cut list, marked PDF, sheet layouts and the questions to send, together in a ZIP" onClick={() => void saveJob()}>Save Whole Job{"\u2026"}</button>
+                    </span>
+                  </div>
                 </details>
               )}
               {all && (

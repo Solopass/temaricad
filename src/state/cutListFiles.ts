@@ -41,7 +41,7 @@ function rowsOf(list: CutList, name: string) {
   const hand: Cell[][] = list.pieces.filter((p) => p.hand).map((p) => [p.id || "not counted", p.page, p.area, say(p.width), say(p.height), p.hand === "size" ? `size given by hand, read as ${p.read!.map(say).join(" x ")}` : { added: "added by hand", out: "left out by hand", right: "confirmed by hand" }[p.hand!]]);
   // Every place where the sheet contradicts itself, to send back as questions.
   const differ: Cell[][] = list.differ.map((d) => [d.id, d.pieces.length, d.page, d.area, d.side, say(d.written), say(d.drawn), say(d.used), d.why]);
-  const areas: Cell[][] = list.areas.filter((a) => a.pieces).map((a) => [a.letter, a.page, a.out ? "no" : "yes", a.out ? 0 : a.pieces, a.out ? 0 : round(a.face), a.why ?? (a.out ? "left out by hand" : "")]);
+  const areas: Cell[][] = list.areas.filter((a) => a.pieces).map((a) => [a.letter, a.page, a.out ? "no" : "yes", a.out ? 0 : a.pieces, a.out ? 0 : round(a.face), a.title ?? null, a.why ?? (a.out ? "left out by hand" : "")]);
   const checks: Cell[][] = [...list.scales.map((s): Cell[] => [s.page, `Read at a scale of 1:${+s.scale.toFixed(1)}.`]), [null, list.joint ? `Joint between panels: ${say(list.joint)}, measured. Wall covered counts half of the joint on every side of a panel.` : "No joint between panels was found."], ...list.checks.map((c): Cell[] => [c.page ?? null, c.text])];
   const stock = stockOf(list);
   const sheets: Cell[][] = stock ? [...stock.layouts.map((l, i): Cell[] => [i + 1, l.times, l.places.length, +(100 * usedOf(stock, l)).toFixed(1), onSheet(stock, l)]), ...stock.notes.map((s): Cell[] => [null, null, null, null, s])] : [];
@@ -59,11 +59,13 @@ const DIFFER = ["Panel #", "Panels", "Page", "Area", "Side", "Written", "Drawn",
 const SHEETS = ["Layout", "Sheets cut like it", "Pieces on each", "Used, %", "What is on it"];
 const PIECE = ["Panel #", "Page", "Area", "Face width", "Face height"];
 
-export function cutWorkbook(list: CutList, name: string): Uint8Array {
+/** `more`: tabs of a whole job, right after the list. */
+export function cutWorkbook(list: CutList, name: string, more: Sheet[] = []): Uint8Array {
   const r = rowsOf(list, name);
   return writeXlsx([
     sizeTab("Cut list", list, r.sizes),
-    { name: "Areas", widths: [8, 8, 12, 10, 12, 60], total: 1, rows: [["Area", "Page", "Counted", "Panels", unitOf(list), "Note"], ...r.areas, ["Total", null, null, sum(3, r.areas, 0), sum(4, r.areas)]] },
+    ...more,
+    { name: "Areas", widths: [8, 8, 12, 10, 12, 34, 60], total: 1, rows: [["Area", "Page", "Counted", "Panels", unitOf(list), "Wall, by the title below it", "Note"], ...r.areas, ["Total", null, null, sum(3, r.areas, 0), sum(4, r.areas)]] },
     ...(r.stock ? [{ name: "Sheets to buy", widths: [10, 18, 16, 10, 120], rows: [SHEETS, ...r.sheets] }] : []),
     ...(r.unsure.length ? [{ name: "Not sure", widths: [12, 8, 8, 14, 14, 90], rows: [[...PIECE, "Why"], ...r.unsure] }] : []),
     ...(r.differ.length ? [{ name: "Written or drawn", widths: [12, 8, 8, 8, 10, 14, 14, 14, 80], rows: [DIFFER, ...r.differ] }] : []),
@@ -73,7 +75,7 @@ export function cutWorkbook(list: CutList, name: string): Uint8Array {
 }
 
 /** One workbook for all colors: totals first, then a tab for each, and what to check of all of them together. */
-export function allWorkbook(all: CutLists): Uint8Array {
+export function allWorkbook(all: CutLists, more: Sheet[] = []): Uint8Array {
   const lists = all.colors.flatMap((c) => (c.list?.count ? [{ name: c.name, list: c.list, r: rowsOf(c.list, c.name) }] : []));
   const area = all.units === "in" ? "sq ft" : "m²";
   const round = (mm2: number) => +inArea(mm2, all.units).toFixed(2);
@@ -84,7 +86,8 @@ export function allWorkbook(all: CutLists): Uint8Array {
   return writeXlsx([
     { name: "Summary", widths: [34, 10, 10, 12, 16, 26, 16, 12, 16, 10, 20, 18], total: 1, rows: [["Type and color", "Panels", "Sizes", `Face, ${area}`, `Wall covered with joints, ${area}`, "Folded edges", `Material before waste, ${area}`, "Waste", `Material with waste, ${area}`, "Not sure", ...(bought ? ["Full sheets to buy", "Size of a sheet"] : [])], ...rows, ["Total", sum(1, rows, 0), sum(2, rows, 0), sum(3, rows), sum(4, rows), null, sum(6, rows), null, sum(8, rows), sum(9, rows, 0)]] },
     ...lists.map(({ name, list, r }) => sizeTab(name.replace(/[":]/g, " ").replace(/\s+/g, " "), list, r.sizes)),
-    { name: "Areas", widths: [30, 8, 8, 12, 10, 12, 60], rows: [["Type and color", "Area", "Page", "Counted", "Panels", area, "Note"], ...areas] },
+    ...more,
+    { name: "Areas", widths: [30, 8, 8, 12, 10, 12, 34, 60], rows: [["Type and color", "Area", "Page", "Counted", "Panels", area, "Wall, by the title below it", "Note"], ...areas] },
     ...(bought ? [{ name: "Sheets to buy", widths: [30, 10, 18, 16, 10, 120], rows: [["Type and color", ...SHEETS], ...each("sheets")] }] : []),
     ...(unsure.length ? [{ name: "Not sure", widths: [30, 12, 8, 8, 14, 14, 90], rows: [["Type and color", ...PIECE, "Why"], ...unsure] }] : []),
     ...(differ.length ? [{ name: "Written or drawn", widths: [30, 12, 8, 8, 8, 10, 14, 14, 14, 80], rows: [["Type and color", ...DIFFER], ...differ] }] : []),

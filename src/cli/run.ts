@@ -9,11 +9,12 @@
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
 import { withCutList, withOriginal, withPicture, withSheet } from "./pictureFile";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { compareCommand } from "./compare";
 import { type CutAsk, cutListCommand } from "./cutList";
 import { firstCheckCommand } from "./firstCheck";
+import { type JobAsk, RULE_FLAGS, jobCommand, jobFolderOf, rulesOf } from "./job";
 import type { UnitSystem } from "../kernel/types";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
 import { Session, newDocument } from "../api/session";
@@ -225,7 +226,7 @@ function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult 
 /** The `help` result for `tcad --help` (no command) or `tcad <cmd> --help`. */
 function helpResult(cmd: string | undefined, format: unknown): CliResult {
   const env = (data: unknown): Envelope => ({ ok: true, command: "help", data, changed: emptyChange(), warnings: [], doc: { revision: 0 } });
-  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "cutlist" || cmd === "firstcheck" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "batch", "schema", "help"] }), format, 0);
+  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "cutlist" || cmd === "firstcheck" || cmd === "job" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "job", "batch", "schema", "help"] }), format, 0);
   const c = describeCommands().find((x) => x.name === resolveName(cmd));
   if (!c) return fail("help", "unknown_command", `No command named "${cmd}".`, 2);
   return render(env(c), format, 0);
@@ -248,7 +249,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     return render({ ok: true, command: "schema", data: { commands: one }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
   }
   if (name === "help") {
-    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "job", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     const c = describeCommands().find((x) => x.name === resolveName(rest[0]));
     if (!c) return fail("help", "unknown_command", `No command named "${rest[0]}".`, 2);
     return render({ ok: true, command: "help", data: c, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
@@ -291,6 +292,37 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       return render({ ok: true, command: "firstcheck", data: firstCheckCommand({ pdf: file, ...(asked === undefined ? {} : { asked: String(asked) }), ...(pages ? { pages } : {}), ...(usual ? { usual } : {}), ...(out ? { out } : {}) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     } catch (e) {
       return fail("firstcheck", "file_format", (e as Error).message, 3);
+    }
+  }
+
+  if (name === "job") {
+    const bad = (why: string) => fail("job", "bad_args", why, 2);
+    const usage = 'tcad job <sheets.pdf> [--out folder] [--asked "what the job giver wrote"] [--color "OAK;SLATE"] [--name "Oak"] [--pages 2,4] [--skip B] [--keep D] [--scale 64] [--fold 1"] [--left|--right|--top|--bottom 1"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--first "48x24"] [--prefix P-]. Then: tcad job <folder> [--answered 2,3] [any of these to change it]';
+    if (rest.length > 1) return bad(`Usage: ${usage}`);
+    const f = p.flags;
+    const known = ["asked", "color", "name", "pages", "skip", "keep", "scale", "answered", ...RULE_FLAGS];
+    const unknown = Object.keys(f).find((k) => !known.includes(k));
+    if (unknown) return bad(`Unknown flag --${unknown} for job. Usage: ${usage}`);
+    if (!existsSync(file)) return fail("job", "file_format", `There is no file or folder "${file}".`, 3);
+    const again = statSync(file).isDirectory();
+    if (again && p.reserved.out !== undefined) return bad("A job stays in its folder, so --out is only for a new one.");
+    const parts = (v: unknown) => (Array.isArray(v) ? v : String(v).split(/[\s,]+/)).map(String).filter(Boolean);
+    const whole = (v: unknown) => { const k = parts(v).map(Number); return k.length && k.every((q) => Number.isInteger(q) && q > 0) ? k : null; };
+    for (const k of ["pages", "answered"]) if (f[k] !== undefined && !whole(f[k])) return bad(`"${k}" must be numbers, like 2,4.`);
+    for (const k of ["asked", "color", "name", "first", "prefix"]) if (f[k] === true || f[k] === "") return bad(`"${k}" needs a value.`);
+    if (f.scale !== undefined && !(typeof f.scale === "number" && f.scale > 0)) return bad('"scale" must be a number above 0.');
+    const colors = f.color === undefined || /^\s*all\s*$/i.test(String(f.color)) ? [] : (Array.isArray(f.color) ? f.color.map(String) : String(f.color).split(";")).map((c) => c.trim()).filter(Boolean);
+    const single = ["name", "skip", "keep", "scale"].find((k) => f[k] !== undefined);
+    if (single && colors.length !== 1) return bad(`--${single} is for one color, so give that color with it. For several, write it at the color in job.json.`);
+    try {
+      const typed = Object.fromEntries(RULE_FLAGS.flatMap((k) => (f[k] === undefined ? [] : [[k, f[k]]])));
+      // A new gap alone is for the sheet the job has already.
+      rulesOf(again && typed.sheet === undefined ? { ...typed, gap: undefined, margin: undefined, turn: undefined } : typed);
+      const set: JobAsk["set"] = { ...typed, ...(f.asked === undefined ? {} : { asked: String(f.asked) }), ...(f.pages === undefined ? {} : { pages: whole(f.pages)! }), ...(f.color === undefined ? {} : { colors: colors.map((color) => ({ color, ...(f.name === undefined ? {} : { name: String(f.name) }), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }) })) }) };
+      const out = typeof p.reserved.out === "string" ? p.reserved.out : jobFolderOf(file);
+      return render({ ok: true, command: "job", data: jobCommand({ from: file, ...(again ? {} : { out }), set, ...(f.answered === undefined ? {} : { answered: whole(f.answered)! }) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    } catch (e) {
+      return e instanceof CommandError ? bad(e.message) : fail("job", "file_format", (e as Error).message, 3);
     }
   }
 
