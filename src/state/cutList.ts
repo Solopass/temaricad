@@ -46,6 +46,8 @@ export interface CutListOptions {
   stock?: CutStock;
   /** What panel numbers begin with. Default "P-". */
   prefix?: string;
+  /** Sizes that get the first numbers, in this order, mm: whoever gave the job said that this one is P-1. */
+  first?: [number, number][];
   /** Numbers that panels have already, on the drawing. They keep them as long as their size stays. */
   numbers?: CutNumber[];
 }
@@ -91,6 +93,8 @@ export interface CutPiece {
 export interface CutArea {
   letter: string;
   page: number;
+  /** What the sheet calls the wall it is on: the title below it, such as "WEST ELEVATION". Missing when no title is surely its own. */
+  title?: string;
   box: Box;
   pieces: number;
   face: number;
@@ -121,6 +125,8 @@ export interface CutSize {
 }
 export interface CutCheck {
   text: string;
+  /** What it is about, for those that a whole job says in its own way (state/panelJob). */
+  kind?: "given" | "unsure" | "hatched" | "thin" | "between" | "differ" | "two-kinds" | "match-line" | "first" | "scale" | "area-out" | "page-out" | "loose";
   page?: number;
   box?: Box;
   ids?: string[];
@@ -593,8 +599,8 @@ function readAnew(p: CutPage, color: SheetColor, given: number | undefined, unit
     scale = own;
     if (scale === undefined && !must && !facesAt(64 * POINT_MM).faces.some((f) => !isSample(f.box))) return null;
     if (scale === undefined) throw new CutListProblem(`Page ${p.page}: ${named.length ? "the page names several scales, and" : "no scale is written on the page, and"} too few dimensions could be read to tell which one is right. Give the scale.`);
-    if (!told) checks.push({ page: p.page, text: `Page ${p.page}: too few dimensions could be read to check the scale. ${ratio(scale)} is what the page says. Measure one known size before you use the list.` });
-    else if (named.length && !named.some((v) => near(v, scale!))) checks.push({ page: p.page, text: `Page ${p.page} says ${named.map(ratio).join(" and ")}, but its written sizes fit ${ratio(scale)} (${told.agree} of ${told.of} agree). It was probably printed smaller or larger than it was drawn. ${ratio(scale)} was used.` });
+    if (!told) checks.push({ kind: "scale", page: p.page, text: `Page ${p.page}: too few dimensions could be read to check the scale. ${ratio(scale)} is what the page says. Measure one known size before you use the list.` });
+    else if (named.length && !named.some((v) => near(v, scale!))) checks.push({ kind: "scale", page: p.page, text: `Page ${p.page} says ${named.map(ratio).join(" and ")}, but its written sizes fit ${ratio(scale)} (${told.agree} of ${told.of} agree). It was probably printed smaller or larger than it was drawn. ${ratio(scale)} was used.` });
   } else if (told && !near(told.value, scale)) checks.push({ page: p.page, text: `Page ${p.page} was read at the scale you gave, ${ratio(scale)}, but its written sizes fit ${ratio(told.value)}.` });
   const K = scale * POINT_MM;
   const found = facesAt(K);
@@ -689,6 +695,23 @@ function meant(c: SheetColor, words: string, names: SheetColor[]): { mine: boole
 const bothFit = (c: SheetColor, words: string, others: SheetColor[]) => `"${words}" fits ${[c, ...others].slice(0, 3).map((q) => `"${q.name}"`).join(" and ")}.`;
 
 /** What was given for this color goes before what was given for all. */
+/**
+ * Gives areas the title of the elevation they are part of. It stands below the drawing, mostly at its left or middle, so one
+ * that starts to the right of an area belongs to the next drawing.
+ */
+function nameWalls(areas: CutArea[], p: CutPage) {
+  const titles = joinTexts(p.sheet.texts).filter((t) => Math.abs(t.angle) < 0.05 && /\bELEVATIONS?\b/i.test(t.text) && /[a-z]{3,}.*\s.*[a-z]{3,}/i.test(t.text));
+  // The same words small are a remark that points to one.
+  const large = 0.8 * Math.max(0, ...titles.map((t) => t.h));
+  for (const a of areas) {
+    if (a.out) continue;
+    const off = (t: SheetText) => Math.max(0, a.box.minX - t.c.x) + a.box.minY - t.c.y;
+    const below = titles.filter((t) => t.h >= large && t.c.y < a.box.minY);
+    const best = below.filter((t) => t.c.x <= a.box.maxX).sort((q, t) => off(q) - off(t))[0] ?? (below.length === 1 ? below[0] : undefined);
+    if (best) a.title = best.text.replace(/\s+/g, " ").trim();
+  }
+}
+
 function extrasFor(o: CutListOptions, pages: CutPage[], color: SheetColor, checks: CutCheck[]): { fold: CutFold | null; waste: number | null; stock: CutStock | null } {
   const names = namedOn(pages);
   const mine = (o.fixes?.extras ?? []).filter((e) => {
@@ -793,6 +816,8 @@ function correct(p: Found, fix: CutFix) {
 
 /** Drawn, but not in the way the panels of its color are. Someone has to say whether it belongs to them. */
 const HATCHED = "Hatched with lines, not painted in the color as the other panels are. It may be flashing or something further back. Not counted.";
+/** Whether a piece was left out because it is hatched. */
+export const isHatched = (p: CutPiece) => p.out && p.doubt === HATCHED;
 const letterOf = (i: number): string => (i >= 26 ? letterOf(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
 
 /** A doubt without the sizes in it, so that many panels share one line. */
@@ -803,7 +828,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const usable = pages.filter((p) => {
     const no = unreadable(p.sheet);
     if (no && pages.length === 1) throw new CutListProblem(no);
-    if (no) checks.push({ page: p.page, text: `Page ${p.page} was left out: it is a picture without lines, or empty.` });
+    if (no) checks.push({ kind: "page-out", page: p.page, text: `Page ${p.page} was left out: it is a picture without lines, or empty.` });
     return !no;
   });
   const units = unitsOf(usable.flatMap((p) => joinTexts(p.sheet.texts)));
@@ -817,7 +842,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     } catch (e) {
       if (!(e instanceof CutListProblem)) throw e;
       untold.push(e);
-      checks.push({ page: p.page, text: `Page ${p.page} was left out, although it shows this color: its scale could not be told. Count it by itself and give the scale, if it has panels.` });
+      checks.push({ kind: "page-out", page: p.page, text: `Page ${p.page} was left out, although it shows this color: its scale could not be told. Count it by itself and give the scale, if it has panels.` });
       return [];
     }
   });
@@ -852,7 +877,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
       const told = [...switched].filter(([f]) => fs.includes(f)).at(-1)?.[1];
       const out = skip.has(letter) || (!keep.has(letter) && (told ?? !!why));
       areas.push({ letter, page: r.page.page, box, pieces: 0, face: 0, out, ...(why ? { why } : {}) });
-      if (why && out) checks.push({ page: r.page.page, box, text: `Area ${letter} was left out: ${why}.` });
+      if (why && out) checks.push({ kind: "area-out", page: r.page.page, box, text: `Area ${letter} was left out: ${why}.` });
       fs.sort((a, b) => Math.round((b.box.maxY - a.box.maxY) / 3) || a.box.minX - b.box.minX);
       const wholes: [Found, Vec2[]][] = [];
       for (const f of fs) {
@@ -983,6 +1008,14 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   // The most common whole size is number 1; then the rest from large to small, those with something cut out last.
   const common = kinds.filter((k) => isRect(k[0])).sort((a, b) => b.length - a.length || b[0].face - a[0].face)[0];
   kinds.sort((a, b) => Number(b === common) - Number(a === common) || Number(isRect(b[0])) - Number(isRect(a[0])) || b[0].height - a[0].height || b[0].width - a[0].width);
+  // Whoever gave the job may have said which size is number 1. Either way round, as people name them both ways.
+  const wanted = (o.first ?? []).map(([w, h]) => {
+    const fits = kinds.filter((k) => isRect(k[0]) && [[w, h], [h, w]].some(([a, b]) => Math.abs(k[0].width - a) < 1.6 && Math.abs(k[0].height - b) < 1.6));
+    return { w, h, of: fits.sort((a, b) => b.length - a.length)[0] as typeof pieces | undefined };
+  });
+  const named = wanted.flatMap((q) => (q.of ? [q.of] : []));
+  kinds.sort((a, b) => (named.includes(b) ? named.length - named.indexOf(b) : 0) - (named.includes(a) ? named.length - named.indexOf(a) : 0));
+  for (const { w, h, of } of wanted) if (!of) checks.push({ kind: "first", text: `${say(w)} x ${say(h)} was to get one of the first numbers, but no plain panel of this color has that size.` });
   const given = numbered(kinds, o.numbers ?? [], o.prefix ?? "P-");
   const joint = median(reads.filter((r) => r.joint).map((r) => r.joint * r.K)) ?? 0;
   const said: CutCheck[] = [];
@@ -1003,6 +1036,8 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     a.face = mine.reduce((s, p) => s + p.face, 0);
   }
 
+  for (const r of reads) nameWalls(areas.filter((a) => a.page === r.page.page), r.page);
+
   // ---- What to look at ----
   const used = pieces.filter((p) => !p.out);
   const ids = (ps: CutPiece[]) => [...new Set(ps.map((p) => p.id))];
@@ -1016,14 +1051,14 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   // Those far from any panel are not even drawn on the marked page.
   const bits = [...reasons.values()].find((ps) => ps[0].out && ps[0].doubt !== HATCHED)?.length ?? 0;
   if (tiny) checks.push({ text: `${n(tiny, bits ? "more small bit" : "small bit")} of this color, far from any panel, ${tiny === 1 ? "was" : "were"} not counted.` });
-  for (const [why, ps] of reasons) checks.push({ page: ps[0].page, box: ps[0].box, ids: ids(ps), text: ps[0].doubt === HATCHED ? `${n(ps.length, "piece")} of about this color ${ps.length === 1 ? "is" : "are"} hatched with lines, not painted as the other panels are: ${ps.slice(0, 6).map((p) => `${say(p.width)} x ${say(p.height)}`).join("; ")}${ps.length > 6 ? `; and ${ps.length - 6} more` : ""}. ${ps.length === 1 ? "It was" : "They were"} not counted. Ask whether they belong to this order, or are flashing or something further back.` : ps[0].out ? `${n(ps.length, "small bit")} of this color ${ps.length === 1 ? "was" : "were"} not counted: too small for a panel, and not in line with one.` : `Not sure about ${n(ps.length, "panel")} (${list(ps)}). ${why}` });
+  for (const [why, ps] of reasons) checks.push({ kind: ps[0].doubt === HATCHED ? "hatched" : "unsure", page: ps[0].page, box: ps[0].box, ids: ids(ps), text: ps[0].doubt === HATCHED ? `${n(ps.length, "piece")} of about this color ${ps.length === 1 ? "is" : "are"} hatched with lines, not painted as the other panels are: ${ps.slice(0, 6).map((p) => `${say(p.width)} x ${say(p.height)}`).join("; ")}${ps.length > 6 ? `; and ${ps.length - 6} more` : ""}. ${ps.length === 1 ? "It was" : "They were"} not counted. Ask whether they belong to this order, or are flashing or something further back.` : ps[0].out ? `${n(ps.length, "small bit")} of this color ${ps.length === 1 ? "was" : "were"} not counted: too small for a panel, and not in line with one.` : `Not sure about ${n(ps.length, "panel")} (${list(ps)}). ${why}` });
   const thin = used.filter((p) => Math.min(p.width, p.height) < 100);
-  if (thin.length) checks.push({ page: thin[0].page, box: thin[0].box, ids: ids(thin), text: `${n(thin.length, "piece")} (${list(thin)}) ${thin.length === 1 ? "is" : "are"} narrower than ${units === "in" ? '4"' : "100 mm"}. Ask whether joints should move.` });
+  if (thin.length) checks.push({ kind: "thin", page: thin[0].page, box: thin[0].box, ids: ids(thin), text: `${n(thin.length, "piece")} (${list(thin)}) ${thin.length === 1 ? "is" : "are"} narrower than ${units === "in" ? '4"' : "100 mm"}. Ask whether joints should move.` });
   const free = used.filter((p) => !p.written.every(Boolean));
   if (free.length) checks.push({ page: free[0].page, box: free[0].box, text: `${free.length === used.length ? "No panel has" : `${free.length} of ${used.length} panels don't have`} both sizes written on the sheet. ${free.length === used.length ? "All sizes" : "Theirs"} were measured from its lines, to the nearest ${units === "in" ? '1/8"' : "millimeter"}.` });
   for (const b of between) b.of = b.of.filter((p) => !p.hand);
   between.sort((a, b) => b.of.length - a.of.length);
-  if (between[0]?.of.length) checks.push({ page: between[0].of[0].page, box: between[0].of[0].box, text: `Some panels measure just between two eighths, and no size is written for them. The nearer one is in the list; ask for the true size before you order: ${between.filter((b) => b.of.length).slice(0, 4).map((b) => b.text).join("; ")}${between.filter((b) => b.of.length).length > 4 ? `; and ${between.filter((b) => b.of.length).length - 4} more sizes` : ""}.` });
+  if (between[0]?.of.length) checks.push({ kind: "between", page: between[0].of[0].page, box: between[0].of[0].box, text: `Some panels measure just between two eighths, and no size is written for them. The nearer one is in the list; ask for the true size before you order: ${between.filter((b) => b.of.length).slice(0, 4).map((b) => b.text).join("; ")}${between.filter((b) => b.of.length).length > 4 ? `; and ${between.filter((b) => b.of.length).length - 4} more sizes` : ""}.` });
   const differ: CutDiffer[] = [];
   for (const { p, i, v, why } of odds) {
     // Someone gave this size, so it is settled.
@@ -1036,7 +1071,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   differ.sort((a, b) => a.page - b.page || a.area.localeCompare(b.area) || a.id.localeCompare(b.id, "en", { numeric: true }));
   if (differ.length) {
     const words = differ.slice(0, 6).map((d) => `${d.id} is written ${say(d.written)} ${d.side === "height" ? "high" : "wide"} and drawn ${say(d.drawn)}${Math.abs(d.used - d.written) < 0.1 ? "" : " (drawn size in the list)"}`);
-    checks.push({ page: differ[0].page, box: differ[0].box, ids: [...new Set(differ.map((d) => d.id))], text: `Written and drawn sizes differ. Ask which are right: ${words.join("; ")}${differ.length > 6 ? `; and ${differ.length - 6} more` : ""}. The written ones are in the list unless it says otherwise.` });
+    checks.push({ kind: "differ", page: differ[0].page, box: differ[0].box, ids: [...new Set(differ.map((d) => d.id))], text: `Written and drawn sizes differ. Ask which are right: ${words.join("; ")}${differ.length > 6 ? `; and ${differ.length - 6} more` : ""}. The written ones are in the list unless it says otherwise.` });
   }
   const slips = used.filter((p) => p.hand && p.hand !== "right" && [0, 1].some((i) => { const v = i ? p.height : p.width; return Math.abs(v - p.drawn[i]) > Math.max(0.05 * p.drawn[i], 1.5 * p.r.K); }));
   if (slips.length) checks.push({ page: slips[0].page, box: slips[0].box, ids: ids(slips), text: `The size given by hand is far from what is drawn for ${n(slips.length, "panel")} (${[...new Map(slips.map((p) => [p.id, p])).values()].slice(0, 6).map((p) => `${p.id}: ${say(p.width)} x ${say(p.height)}, drawn ${p.drawn.map((v) => say(Math.round(v / step) * step)).join(" x ")}`).join("; ")}). Look whether it is a slip.` });
@@ -1052,19 +1087,19 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     const areaOut = areas.filter((a) => a.out && a.page === r.page.page).map((a) => a.box);
     const lost = r.loose.filter((l) => !areaOut.some((b) => mid(l.box).x > b.minX && mid(l.box).x < b.maxX && mid(l.box).y > b.minY && mid(l.box).y < b.maxY));
     const total = lost.reduce((s, l) => s + l.area, 0) * r.K * r.K;
-    if (total > 20_000) checks.push({ page: r.page.page, box: lost[0].box, text: `Page ${r.page.page} shows ${areaText(total, units)} of this color where no panel was made out, the largest piece at the marked place.` });
+    if (total > 20_000) checks.push({ kind: "loose", page: r.page.page, box: lost[0].box, text: `Page ${r.page.page} shows ${areaText(total, units)} of this color where no panel was made out, the largest piece at the marked place.` });
   }
   const two = twoKinds(areas, pieces);
   if (two) {
     const many = (as: CutArea[]) => n(as.reduce((s, a) => s + a.pieces, 0), "panel");
-    checks.push({ page: two.large[0].page, box: two.large[0].box, text: `Two kinds of panels have this color: ${many(two.boards)} about ${say(Math.round(two.size / step) * step)} across, laid like boards, and ${many(two.large)} much wider. If they are different types, make a list of each: leave out areas ${two.large.map((a) => a.letter).join(",")} for the boards, or ${two.boards.map((a) => a.letter).join(",")} for the others.` });
+    checks.push({ kind: "two-kinds", page: two.large[0].page, box: two.large[0].box, text: `Two kinds of panels have this color: ${many(two.boards)} about ${say(Math.round(two.size / step) * step)} across, laid like boards, and ${many(two.large)} much wider. If they are different types, make a list of each: leave out areas ${two.large.map((a) => a.letter).join(",")} for the boards, or ${two.boards.map((a) => a.letter).join(",")} for the others.` });
   }
-  if (usable.length > 1) checks.push({ text: "Sheets often show the end of a wall twice, on both sides of a match line. Leave one of the two areas out." });
+  if (usable.length > 1) checks.push({ kind: "match-line", text: "Sheets often show the end of a wall twice, on both sides of a match line. Leave one of the two areas out." });
   const total = (f: (s: CutSize) => number) => sizes.reduce((s, q) => s + f(q), 0);
   // Only whoever gave the job knows these, so they are never assumed.
   const odd = sizes.some((s) => !s.rect) ? " A notched or slanted panel's cut size is the rectangle it comes out of; folded edges inside notches are not worked out." : "";
-  said.push({ text: fold ? `Folded edges, as given: ${foldText(fold, units)}. The cut size is the visible face with them. Ask the shop whether the amount already allows for the bend.${odd}` : `Nobody has said whether edges fold back, so no folded edges are in the cut size: it is the same as the visible face. Ask before anyone cuts.${odd}` });
-  said.push({ text: `${waste === null ? "No waste was given, so none is added to the material." : `Waste, as given: ${waste}%, added to the material.`} The material is the area of all cut sizes together, not how many full sheets to buy.${stock ? "" : " Give the size of a full sheet to count those."}` });
+  said.push({ kind: "given", text: fold ? `Folded edges, as given: ${foldText(fold, units)}. The cut size is the visible face with them. Ask the shop whether the amount already allows for the bend.${odd}` : `Nobody has said whether edges fold back, so no folded edges are in the cut size: it is the same as the visible face. Ask before anyone cuts.${odd}` });
+  said.push({ kind: "given", text: `${waste === null ? "No waste was given, so none is added to the material." : `Waste, as given: ${waste}%, added to the material.`} The material is the area of all cut sizes together, not how many full sheets to buy.${stock ? "" : " Give the size of a full sheet to count those."}` });
   checks.unshift(...said);
   const sheet = total((s) => s.cutWidth * s.cutHeight * s.count);
   // Measured, so no closer than a sixteenth.
@@ -1224,8 +1259,8 @@ export function oneOfAll(pages: CutPage[], color: SheetColor, o: CutListOptions)
   }
 }
 
-/** Puts the lists of all colors together, with what only shows when they lie side by side. */
-export function togetherLists(pages: CutPage[], colors: ColorList[], fixes?: CutFixes): CutLists {
+/** Puts the lists of all colors together, with what only shows when they lie side by side. `chosen`: only these were asked for, so others are no gap. */
+export function togetherLists(pages: CutPage[], colors: ColorList[], fixes?: CutFixes, chosen = false): CutLists {
   const checks: CutCheck[] = [];
   const lists = colors.flatMap((c) => (c.list ? [{ ...c, list: c.list }] : []));
   for (const c of colors) if (c.color.also) checks.push({ text: `The color key shows ${[c.color.name, ...c.color.also].map((s) => `"${s}"`).join(" and ")} in the same color. They are counted as one; ask which panels are which.` });
@@ -1236,9 +1271,9 @@ export function togetherLists(pages: CutPage[], colors: ColorList[], fixes?: Cut
     if (twice.length) checks.push({ page: twice[0].page, box: twice[0].box, ids: [...new Set(twice.map((p) => p.id))], text: `${n(twice.length, "panel")} of ${a.name} ${twice.length === 1 ? "lies" : "lie"} at the same place as panels of ${b.name}, so ${twice.length === 1 ? "it is" : "they are"} counted twice. Leave ${twice.length === 1 ? "it" : "them"} out of one of the two.` });
   }
   const nowhere = (fixes?.extras ?? []).filter((e) => e.color !== undefined && !colors.some((c) => isColor(c.color, e.color!)));
-  for (const e of nowhere) checks.push({ text: `Folded edges, waste or a sheet size were given for "${e.color}", which is no color of the color key.` });
+  for (const e of nowhere) checks.push({ text: `Folded edges, waste or a sheet size were given for "${e.color}", which is ${chosen ? "none of the colors that were counted" : "no color of the color key"}.` });
   const none = sheetColors(pages).filter((c) => !c.name && !colors.some((q) => alike(q.color, c)));
-  if (none.length) checks.push({ text: `${n(none.length, "color")} on the sheets ${none.length === 1 ? "is" : "are"} not in the color key, so nothing of ${none.length === 1 ? "it" : "them"} was counted: ${none.slice(0, 8).map((c) => hexOf(c.rgb)).join(", ")}${none.length > 8 ? " and more" : ""}. Most often these are windows, doors or shading.` });
+  if (none.length && !chosen) checks.push({ text: `${n(none.length, "color")} on the sheets ${none.length === 1 ? "is" : "are"} not in the color key, so nothing of ${none.length === 1 ? "it" : "them"} was counted: ${none.slice(0, 8).map((c) => hexOf(c.rgb)).join(", ")}${none.length > 8 ? " and more" : ""}. Most often these are windows, doors or shading.` });
   if (lists.length > 1) checks.push({ text: "Panel numbers start again for each type and color, so give the color along with the number." });
   return { colors, units: lists[0]?.list.units ?? unitsOf(pages.flatMap((p) => joinTexts(p.sheet.texts))), checks };
 }

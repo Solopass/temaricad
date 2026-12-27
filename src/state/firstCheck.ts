@@ -19,7 +19,7 @@ export interface Place {
   /** In points of the page, y up. */
   box: Box;
 }
-export type FindingKind = "scan" | "no-text" | "asked" | "scale" | "same-number" | "color-key" | "size-differs" | "missing-sheets" | "same-area" | "old-layout" | "drawn-twice" | "match-line" | "holes";
+export type FindingKind = "scan" | "no-text" | "asked" | "scale" | "same-number" | "color-key" | "size-differs" | "missing-sheets" | "same-area" | "old-layout" | "drawn-twice" | "match-line" | "holes" | "verify";
 export interface Finding {
   /** From 1, as it is marked on the page. */
   no: number;
@@ -244,8 +244,20 @@ function apart(a: string, b: string): number {
   return row[b.length];
 }
 
-function whatWasAsked(asked: string, all: Known[], units: SheetUnits, part: boolean, say: Say) {
+/** What of the instructions is a rule of the job and not something to find on the sheets. */
+export interface JobSaid {
+  /** Folded edges, full sheets, the cutter, mm. */
+  sizes?: number[];
+  /** What our own panel numbers begin with. */
+  prefix?: string;
+}
+function whatWasAsked(asked: string, all: Known[], units: SheetUnits, part: boolean, say: Say, rules: JobSaid) {
   const want = readAsk(asked, units);
+  // Rules of the job are in the instructions too. Nobody would look for the size of a full sheet on an elevation.
+  const rule = (v: number) => !!rules.sizes?.some((r) => Math.abs(r - v) < 0.5);
+  want.pairs = want.pairs.filter((p) => !p.every(rule));
+  want.sizes = want.sizes.filter((v) => !rule(v));
+  if (rules.prefix) want.marks = want.marks.filter((m) => !(m.startsWith(rules.prefix!.toUpperCase()) && /^\d+[A-Z]?$/.test(m.slice(rules.prefix!.length))));
   const text = (mm: number) => lengthText(mm, units);
   const words = uniq(all.flatMap((k) => [...k.texts.flatMap((t) => t.text.toUpperCase().match(/[A-Z]{1,3}-\d+(?:\.\d+)*[A-Z]?/g) ?? []), ...(k.sheet ? [k.sheet.toUpperCase()] : [])]));
   // A page that can't be read may have it.
@@ -543,12 +555,20 @@ function matchLines(all: Known[], say: Say) {
   if (names.length) say({ kind: "match-line", places: found.flatMap(({ k, t }) => at(k, textBox(t))), text: `${listed(names)} ${names.length > 1 ? "have" : "has"} match lines, where a wall goes on on another sheet. The part beside such a line is often drawn on both sheets: count it once.` });
 }
 
+/** Notes that a size still has to be measured on site. Nobody should cut from it before that is done. */
+function toVerify(all: Known[], say: Say) {
+  const found = all.flatMap((k) => k.lines.filter((t) => /\b(?:FIELD[ -]?VERIFY|VERIFY|V\.?I\.?F\b|T\.?B\.?D\b)/.test(t.text.toUpperCase())).map((t) => ({ k, t })));
+  if (!found.length) return;
+  const on = listed(uniq(found.map(({ k }) => k.name)));
+  say({ kind: "verify", places: found.slice(0, 12).flatMap(({ k, t }) => at(k, textBox(t))), text: `${on}: ${n(found.length, "note")} ${found.length === 1 ? "says" : "say"} that something still has to be verified. Nothing there is final yet.${found.length > 12 ? " The first 12 are marked." : ""}`, ask: `${n(found.length, "note")} on ${on} ${found.length === 1 ? "says" : "say"} "verify". Has that been done, and are the sizes and colors final?` });
+}
+
 /** Checks the pages of a PDF. `asked` is what whoever gave the job wrote; `total` is how many pages the PDF has, when these are only some of them. */
-export function firstCheck(pages: CutPage[], asked = "", total = pages.length): FirstCheck {
+export function firstCheck(pages: CutPage[], asked = "", total = pages.length, rules: JobSaid = {}): FirstCheck {
   const { all, units } = know(pages);
   const found: Omit<Finding, "no">[] = [];
   const say: Say = (f) => void found.push(f);
-  if (asked.trim()) whatWasAsked(asked, all, units, pages.length < total, say);
+  if (asked.trim()) whatWasAsked(asked, all, units, pages.length < total, say, rules);
   pagesWithoutWords(all, say);
   scales(all, units, say);
   colorNames(all, say);
@@ -557,6 +577,7 @@ export function firstCheck(pages: CutPage[], asked = "", total = pages.length): 
   if (pages.length === total) missingSheets(all, say);
   sameArea(all, say);
   layers(all, say);
+  toVerify(all, say);
   matchLines(all, say);
   // Questions first.
   const sorted = [...found.filter((f) => f.ask), ...found.filter((f) => !f.ask)];
