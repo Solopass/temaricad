@@ -509,7 +509,7 @@ function sameArea(all: Known[], say: Say) {
     }
   }));
   // Every sheet of a set can have the same key plan.
-  for (const f of out) if (!out.some((q) => q !== f && (q.a === f.a || q.b === f.b) && (holds(q.box, mid(f.box)) || holds(q.other, mid(f.other))))) say({ kind: "same-area", places: [...at(f.a, f.box), ...at(f.b, f.other)], text: `${f.a.name} and ${f.b.name} both show the same part of the wall (${f.count} outlines are alike). Count it once.`, ask: `${f.a.name} and ${f.b.name} both show the same part of the wall. I will count it once. Is that right?` });
+  for (const f of out) if (!out.some((q) => q !== f && (q.a === f.a || q.b === f.b) && (holds(q.box, mid(f.box)) || holds(q.other, mid(f.other))))) say({ kind: "same-area", places: [...at(f.a, f.box), ...at(f.b, f.other)], text: `${f.a.name} and ${f.b.name} both show the same part of the wall (${f.count} outlines are alike). If it is one wall, count it once.`, ask: `${f.a.name} and ${f.b.name} both show the same part of the wall. Is it one wall, so that it counts once?` });
 }
 
 function layers(all: Known[], say: Say) {

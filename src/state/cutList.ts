@@ -10,7 +10,9 @@ import { type SheetDim, type SheetUnits, joinTexts, lengthIn, readDims, slack, u
 import { POINT_MM, type SheetPage, type SheetText } from "../kernel/sheetPage";
 import { type Vec2, dist } from "../kernel/vec";
 import { EVERY_LINE } from "../io/pdfSheet";
+import { type OutlinedPanel, outlinedPanels } from "./outlined";
 import type { OpenPdf } from "./pdfFile";
+import { type Repeat, repeatsOf } from "./repeats";
 
 export const openCutList = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "cutList.open" }));
 
@@ -126,10 +128,13 @@ export interface CutSize {
 export interface CutCheck {
   text: string;
   /** What it is about, for those that a whole job says in its own way (state/panelJob). */
-  kind?: "given" | "unsure" | "hatched" | "thin" | "between" | "differ" | "two-kinds" | "match-line" | "first" | "scale" | "area-out" | "page-out" | "loose";
+  kind?: "given" | "unsure" | "hatched" | "thin" | "between" | "differ" | "two-kinds" | "match-line" | "first" | "scale" | "area-out" | "page-out" | "loose" | "outlined" | "repeat";
   page?: number;
   box?: Box;
   ids?: string[];
+  /** What settles it with a yes: panels to leave out, or outlines to count. */
+  leave?: string[];
+  count?: OutlinedPanel[];
 }
 /** A place where the sheet says one size and shows another. */
 export interface CutDiffer {
@@ -157,6 +162,10 @@ export interface CutList {
   checks: CutCheck[];
   /** Every place where written and drawn sizes don't agree, for whoever gave the job to decide. */
   differ: CutDiffer[];
+  /** Panels that are only outlined, without the color. Not counted. */
+  outlined: OutlinedPanel[];
+  /** Parts of a wall that are probably drawn twice. Both are counted. */
+  repeats: Repeat[];
   /** Corrections of single panels that fit nothing here. They can be for another color or page. */
   unused: string[];
   /** Totals: panels, face and wall covered, mm². */
@@ -1094,6 +1103,13 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     const many = (as: CutArea[]) => n(as.reduce((s, a) => s + a.pieces, 0), "panel");
     checks.push({ kind: "two-kinds", page: two.large[0].page, box: two.large[0].box, text: `Two kinds of panels have this color: ${many(two.boards)} about ${say(Math.round(two.size / step) * step)} across, laid like boards, and ${many(two.large)} much wider. If they are different types, make a list of each: leave out areas ${two.large.map((a) => a.letter).join(",")} for the boards, or ${two.boards.map((a) => a.letter).join(",")} for the others.` });
   }
+  const outlined = reads.flatMap((r) => outlinedPanels(r.page, r.K, joint / r.K, pieces.filter((p) => p.page === r.page.page))).map((p) => ({ ...p, width: Math.round(p.width / step) * step, height: Math.round(p.height / step) * step }));
+  if (outlined.length) checks.push({ kind: "outlined", page: outlined[0].page, box: outlined[0].box, count: outlined, text: `${n(outlined.length, "panel")} beside the others ${outlined.length === 1 ? "is" : "are"} only outlined, without the color: ${outlined.slice(0, 6).map((p) => `${say(p.width)} x ${say(p.height)}`).join("; ")}${outlined.length > 6 ? `; and ${outlined.length - 6} more` : ""}. ${outlined.length === 1 ? "It was" : "They were"} not counted. Ask whether ${outlined.length === 1 ? "it belongs" : "they belong"} to this type.` });
+  const repeats = repeatsOf(reads.map((r) => ({ p: r.page, K: r.K })), used);
+  for (const q of repeats) {
+    const those = used.filter((p) => q.b.keys.includes(p.key));
+    checks.push({ kind: "repeat", page: q.b.page, box: q.b.box, ids: ids(those), leave: q.b.keys, text: `${q.a.page === q.b.page ? `Page ${q.a.page} probably shows the same part of a wall twice` : `Pages ${q.a.page} and ${q.b.page} probably both show the same part of a wall`}, at grid line${q.grids.length > 1 ? "s" : ""} ${q.grids.join(", ")}. Both are counted. If it is the same wall, leave out the ${n(those.length, "panel")} marked on page ${q.b.page} (${list(those)}), ${areaText(those.reduce((s, p) => s + p.face, 0), units)}.` });
+  }
   if (usable.length > 1) checks.push({ kind: "match-line", text: "Sheets often show the end of a wall twice, on both sides of a match line. Leave one of the two areas out." });
   const total = (f: (s: CutSize) => number) => sizes.reduce((s, q) => s + f(q), 0);
   // Only whoever gave the job knows these, so they are never assumed.
@@ -1104,7 +1120,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const sheet = total((s) => s.cutWidth * s.cutHeight * s.count);
   // Measured, so no closer than a sixteenth.
   const told = units === "in" ? Math.round(joint / 1.5875) * 1.5875 : Math.round(joint * 2) / 2;
-  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own, r: _r, row: _w, fix: _f, board: _b, ...p }) => (own.frame.angle ? { ...p, angle: own.frame.angle } : p)), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, differ, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, stock, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
+  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own, r: _r, row: _w, fix: _f, board: _b, ...p }) => (own.frame.angle ? { ...p, angle: own.frame.angle } : p)), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, differ, outlined, repeats, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, stock, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
 }
 
 /**

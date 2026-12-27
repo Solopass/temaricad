@@ -718,7 +718,13 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                     <b>To check</b>
                     <ul className="flex flex-col gap-1">
                       <li>{CUT_WARNING}</li>
-                      {list.checks.map((c, i) => <li key={i}>{c.box && c.page ? <button className="text-left underline" onClick={() => lookAt(c.page!, c.box!)}>{c.text}</button> : c.text}</li>)}
+                      {list.checks.map((c, i) => (
+                        <li key={i}>
+                          {c.box && c.page ? <button className="text-left underline" onClick={() => lookAt(c.page!, c.box!)}>{c.text}</button> : c.text}
+                          {c.leave && <button className="mac-btn ml-1 px-2" disabled={!!busy} onClick={() => apply("cutlist.omit", { panel: c.leave, color: words })}>Leave Out</button>}
+                          {c.count && <button className="mac-btn ml-1 px-2" disabled={!!busy} onClick={() => c.count!.every((p) => apply("cutlist.add", { page: p.page, color: words, box: [p.box.minX, p.box.minY, p.box.maxX, p.box.maxY].map((v) => +v.toFixed(2)) }))}>Count {c.count.length === 1 ? "It" : "Them"}</button>}
+                        </li>
+                      ))}
                     </ul>
                   </div>
                 </div>

@@ -127,6 +127,8 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
     areas: list.areas.filter((a) => a.pieces).map((a) => ({ area: a.letter, page: a.page, panels: a.pieces, [unit]: area(a.face), ...(a.out ? { counted: false } : {}), ...(a.why ? { why: a.why } : {}) })),
     ...(list.pieces.some((p) => p.hand) ? { byHand: Object.fromEntries((["size", "added", "right", "out"] as const).map((h) => [h, list.pieces.filter((p) => p.hand === h).length] as const).filter(([, k]) => k)) } : {}),
     ...(list.differ.length ? { differ: list.differ.map((d) => ({ panel: d.id, pieces: d.pieces, page: d.page, side: d.side, written: say(d.written), drawn: say(d.drawn), inList: say(d.used), why: d.why })) } : {}),
+    ...(list.outlined.length ? { outlined: list.outlined.map((p) => ({ page: p.page, box: [p.box.minX, p.box.minY, p.box.maxX, p.box.maxY].map((v) => +v.toFixed(1)), width: say(p.width), height: say(p.height) })) } : {}),
+    ...(list.repeats.length ? { perhapsTwice: list.repeats.map((r) => ({ grids: r.grids, page: r.a.page, again: r.b.page, leaveOut: r.b.keys })) } : {}),
     ...(list.unused.length ? { unusedCorrections: list.unused } : {}),
     ...(ask.pieces
       ? {
