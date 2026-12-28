@@ -26,6 +26,8 @@ import { openHoles } from "../state/panelHoles";
 import { openCompare } from "../state/compareVersions";
 import { openFirstCheck } from "../state/firstCheck";
 import { openCutList } from "../state/cutList";
+import { openFoldedPanel } from "../state/foldedPanel";
+import { openHoleJob, openSavedJob } from "../state/savedJob";
 import { openPdfPanels } from "../state/panelsFromPdf";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
@@ -407,7 +409,10 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
           { label: "First Check of a PDF…", run: openFirstCheck },
           { label: "Panels from PDF…", run: openPdfPanels },
           { label: "Cut List from PDF…", run: openCutList },
+          { label: "Add Holes to PDF Sheet…", run: openHoleJob },
+          { label: "Open Saved Job…", run: () => void openSavedJob() },
           { label: "Panel Holes…", run: openHoles },
+          { label: "Folded Panel Drawing…", run: openFoldedPanel },
           { label: "Room in Inside Corners…", run: () => openCorners() },
           { label: "Table…", run: openTable },
           {

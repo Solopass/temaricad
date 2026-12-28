@@ -1,0 +1,134 @@
+// Arrange ▸ Add Holes to PDF Sheet: from the PDF to the ZIP, and on from the ZIP after an answer. Invented sheets only.
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { strFromU8, unzipSync } from "fflate";
+import { installDom, uninstallDom } from "./dom/setup";
+
+installDom();
+afterAll(uninstallDom);
+
+const { createRoot } = await import("react-dom/client");
+const { act, createElement } = await import("react");
+const { newDocument, useDocumentStore } = await import("../src/state/useDocumentStore");
+const { HoleJobDialog } = await import("../src/components/HoleJobDialog");
+const { pdfOpener } = await import("../src/state/pdfFile");
+const { jobZip, readJobZip, runJob } = await import("../src/state/jobFile");
+const { openPdfHere } = await import("./sheets");
+const { wall } = await import("./holeSheets");
+const { open } = pdfOpener;
+pdfOpener.open = openPdfHere;
+afterAll(() => void (pdfOpener.open = open));
+
+let saved: { name: string; data: Uint8Array } | null = null;
+beforeEach(() => {
+  saved = null;
+  localStorage.setItem("temaricad.askWhere", "1");
+  (window as unknown as Record<string, unknown>).showSaveFilePicker = async (o: { suggestedName: string }) => ({
+    name: o.suggestedName,
+    createWritable: async () => ({ write: async (b: Blob) => void (saved = { name: o.suggestedName, data: new Uint8Array(await b.arrayBuffer()) }), close: async () => {} }),
+  });
+  useDocumentStore.getState().load(newDocument());
+});
+async function show(opened: Parameters<typeof HoleJobDialog>[0]["opened"]) {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  let closed = false;
+  await act(async () => root.render(createElement(HoleJobDialog, { onClose: () => void (closed = true), opened })));
+  const until = async (what: () => unknown) => {
+    for (let i = 0; i < 600 && !what(); i++) await act(async () => Bun.sleep(30));
+    if (!what()) throw new Error(`Waited in vain. ${el.querySelector('[role="alert"]')?.textContent ?? ""}`);
+  };
+  const button = (text: string) => [...el.querySelectorAll("button")].find((b) => b.textContent!.startsWith(text))!;
+  const press = (text: string) => act(async () => button(text).click());
+  const field = (label: string) => el.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  const type = async (label: string, text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field(label)), "value")!.set!.call(field(label), text);
+      field(label).dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => void field(label).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  };
+  const make = async () => {
+    await press("Make Holes");
+    await until(() => el.querySelector('[aria-label="Result"]') || el.querySelector('[role="alert"]'));
+  };
+  const save = async () => {
+    saved = null;
+    await press("Save Whole Job");
+    await until(() => saved && button("Saved"));
+    return unzipSync(saved!.data);
+  };
+  return { el, until, button, press, field, type, make, save, closed: () => closed, close: () => act(async () => { root.unmount(); el.remove(); }) };
+}
+
+test("the panels without holes are chosen, and every file of the job comes in one ZIP that goes on", async () => {
+  const w = await show(null);
+  const input = w.field("PDF");
+  Object.defineProperty(input, "files", { configurable: true, value: [{ name: "wall.pdf", arrayBuffer: async () => wall().slice().buffer }] });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  await w.until(() => w.el.textContent!.includes("Panels that get holes"));
+  expect(w.el.textContent).toContain("Panels that get holes: 5 of 5");
+  // The sheet says that K-14 gets none, and K-1 has its holes.
+  await w.type("Panel numbers", "K-9 to K-14");
+  await w.press("Only These");
+  expect(w.el.querySelector('[role="alert"]')!.textContent).toContain("K-14");
+  await w.type("Panel numbers", "K-9 to K-99");
+  await w.press("Only These");
+  expect(w.el.querySelector('[role="alert"]')!.textContent).toContain("There is no panel K-99");
+  // One is taken out by clicking it on the page.
+  await act(async () => void w.el.querySelector('[aria-label="K-13 gets holes"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  expect(w.el.textContent).toContain("Panels that get holes: 4 of 5");
+  await w.type("All panels, bottom edge", "wide");
+  expect(w.field("All panels, bottom edge").getAttribute("aria-invalid")).toBe("true");
+  await w.type("All panels, bottom edge", "");
+  await w.make();
+  const result = () => w.el.querySelector('[aria-label="Result"]')!.textContent!;
+  expect(result()).toContain("24 holes on 4 panels");
+  expect(result()).toContain('2 1/2" + 19 1/2" + 3"');
+  expect(result()).toContain("How thick are the panels?");
+  const files = await w.save();
+  expect(Object.keys(files).sort()).toEqual(["Cutting files.zip", "Drawing.tcad", "Hole list.xlsx", "Questions to send.txt", "Read this first.txt", "job.json", "wall with holes.pdf", "wall.pdf"]);
+
+  // The answers: 4" at the foot of K-9, and the thickness.
+  const thick = [...w.el.querySelectorAll<HTMLLabelElement>('[aria-label="Questions of this job"] label')].find((l) => l.textContent!.includes("How thick"))!;
+  await act(async () => thick.querySelector("input")!.click());
+  await w.press("Other Distances");
+  await w.type("Panels of row 2", "K-9");
+  await w.type("Row 2, bottom edge", "4");
+  await w.make();
+  const again = await w.save();
+  expect(w.el.textContent).toContain("K-9: 3 holes moved.");
+  expect(strFromU8(again["Questions to send.txt"])).not.toContain("How thick");
+  expect(strFromU8(again["Read this first.txt"])).toContain("CHANGED SINCE THE LAST RUN");
+  await w.close();
+
+  // Opened again, everything stands in its field.
+  const back = await show({ name: saved!.name, ...readJobZip(saved!.data, saved!.name) });
+  await back.until(() => back.el.textContent!.includes("Panels that get holes: 4 of 5"));
+  expect(back.field("Row 2, bottom edge").value).toBe('4"');
+  expect(back.field("Panels of row 2").value).toBe("K-9");
+  await back.make();
+  await back.press("Open as Drawing");
+  await back.until(back.closed);
+  expect(useDocumentStore.getState().doc.entities.filter((e) => e.kind === "circle").length).toBeGreaterThan(24);
+  await back.close();
+}, 120_000);
+
+test("a job of tcad opens with its words, and a hole width that nobody knows is asked for", async () => {
+  const pdf = { name: "wall.pdf", bytes: wall("") };
+  const run = (await runJob({ open: await openPdfHere(pdf.bytes.slice()), bytes: pdf.bytes, name: pdf.name, set: { holes: "all", leave: "K-13, K-12", edges: "sides=3; K-9: bottom=80mm", spacing: 20 } }))!;
+  const w = await show({ name: "job.zip", ...readJobZip(jobZip(run, pdf), "job.zip") });
+  await w.until(() => w.el.textContent!.includes("Panels that get holes: 3 of 5"));
+  expect(w.field("All panels, left edge").value).toBe('3"');
+  expect(w.field("Row 2, bottom edge").value).toBe('3.15"');
+  expect(w.field("Most between two holes").value).toBe('20"');
+  expect(w.field("Width of black holes").value).toBe("");
+  await w.make();
+  expect(w.el.textContent).toContain("No cutting files yet");
+  await w.type("Width of black holes", "5/16");
+  await w.type("Width of blue holes", "7/32");
+  expect(w.el.querySelector('[aria-label="Result"]')).toBeNull();
+  await w.make();
+  expect(w.el.textContent).not.toContain("No cutting files yet");
+  await w.close();
+}, 120_000);

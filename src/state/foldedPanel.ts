@@ -21,6 +21,8 @@ import { readable } from "./panelDims";
 import { FIXED_TAG, HOLE_TAG } from "./panelHoles";
 import { SCALE_PRESETS } from "./scales";
 
+export const openFoldedPanel = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "foldedPanel.open" }));
+
 export interface FoldedPanel {
   mark: string | null;
   count: number | null;

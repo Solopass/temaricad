@@ -13,11 +13,15 @@ import { parseLength } from "../kernel/units";
 import { pdfPrint } from "../io/pdfStamp";
 import { storeSession } from "../state/storeSession";
 import { useDocumentStore } from "../state/useDocumentStore";
-import { type ColorList, type CutList, type CutLists, type CutPage, type CutPiece, NO_KEY, type SheetColor, areaText, colorAt, foldText, hexOf, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists, wordsOf } from "../state/cutList";
+import { type ColorList, type CutList, type CutLists, type CutListOptions, type CutPage, type CutPiece, NO_KEY, type SheetColor, areaText, colorAt, colorNamed, foldText, hexOf, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists, wordsOf } from "../state/cutList";
 import { CUT_WARNING, UNSURE, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, numberAt, sizePaint } from "../state/cutListFiles";
 import { type StockCount, stockSoon } from "../state/cutStock";
 import { stockPdf } from "../state/cutStockFiles";
-import { panelJob } from "../state/panelJob";
+import { SUMMARY_FILE } from "../state/panelJob";
+import { type JobFile, type ListRun, jobZip, rulesOf, runJob } from "../state/jobFile";
+import { type JobInHand, type OpenedJob, goingOn, inHand, numbersOf, openSavedJob, rulesToFixes } from "../state/savedJob";
+import { host } from "../api/host";
+import { JobAnswers } from "./JobAnswers";
 import { drawArgs, numbersOn } from "../state/cutPanels";
 import { saveNew } from "../state/fileCommands";
 import { postNotice } from "../state/notices";
@@ -25,7 +29,6 @@ import { viewportRef } from "../canvas/controller";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
 import { PRINT_SCALES } from "../state/scales";
 import { useEscape } from "./useEscape";
-import { strToU8, zipSync } from "fflate";
 
 const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
 const pathOf = (ring: Vec2[]) => `M${ring.map((p) => `${+p.x.toFixed(2)} ${+(-p.y).toFixed(2)}`).join("L")}Z`;
@@ -105,7 +108,7 @@ function Extras({ fold, waste, stock, units, all, busy, onSet, onProblem }: { fo
   );
 }
 
-export function CutListDialog({ onClose }: { onClose(): void }) {
+export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job that was saved before, to go on with. */ opened?: OpenedJob | null }) {
   useEscape(onClose);
   const [file, setFile] = useState<{ name: string; bytes: Uint8Array; pages: number; pdf: CutFixes["pdf"] } | null>(null);
   const [pages, setPages] = useState<CutPage[]>([]);
@@ -142,6 +145,13 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const run = useRef(0);
   const drag = useRef<{ x: number; y: number; from: typeof cam; moved: boolean } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
+  /** The job as it was saved the last time, here or before. */
+  const [job, setJob] = useState<JobInHand | null>(null);
+  /** The job also gets the drawing and the cutting files. */
+  const [cuts, setCuts] = useState(false);
+  /** Its colors are chosen once its pages are read. */
+  const start = useRef<JobFile | null>(null);
+  const [wholeOpen, setWholeOpen] = useState(!!opened);
   const [W, H] = useMemo(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))], []);
 
   useEffect(() => () => {
@@ -168,7 +178,22 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     }
     if (run.current === mine) setBusy("");
   };
-  const take = async (bytes: Uint8Array, title: string, path?: string | null) => {
+  /** The corrections of a saved job go into the open drawing, where this window keeps them. Gives back what job.json says without them. */
+  const bring = async (saved: OpenedJob, pdf: CutFixes["pdf"]): Promise<JobFile> => {
+    const { file: f, fixes: its } = rulesToFixes(saved.job, saved.fixes, pdf);
+    const old = useDocumentStore.getState().doc.cutFixes;
+    const here = fixesOf(old, pdf);
+    const plain = (x: CutFixes) => JSON.stringify({ ...x, pdf: 0 });
+    if (!its && !here) return f;
+    if (its && here && plain(its) === plain(here)) return f;
+    if (here && !(await host().confirm(`The open drawing has corrections for "${pdf.name}" already, and they are not those of the saved job. OK takes those of the saved job. Cancel keeps those of the drawing.`))) return f;
+    const now = useDocumentStore.getState();
+    const others = (now.doc.cutFixes ?? []).filter((x) => x !== fixesOf(now.doc.cutFixes, pdf));
+    const all = its ? [...others, its] : others;
+    now.commit({ label: "Open Saved Job", ops: [{ op: "docProps", before: { cutFixes: now.doc.cutFixes }, after: { cutFixes: all.length ? all : undefined } }] });
+    return f;
+  };
+  const take = async (bytes: Uint8Array, title: string, path?: string | null, saved?: OpenedJob) => {
     const mine = ++run.current;
     setProblem("");
     setBusy("Opening\u2026");
@@ -178,9 +203,21 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       const kept = bytes.slice();
       const pdf = await openPdf(bytes);
       if (run.current !== mine) return pdf.close();
+      const source = { name: title, ...(path ? { path } : {}), bytes: kept.length, print: pdfPrint(kept) };
+      let going: JobFile | null = null;
+      if (saved) {
+        if (saved.job.last && saved.job.last.print !== source.print) {
+          pdf.close();
+          throw new Error(`"${title}" is not the PDF that this job was made from, or another version of it. Choose "${saved.job.pdf.split(/[\\/]/).pop()}".`);
+        }
+        going = await bring(saved, source);
+        if (run.current !== mine) return pdf.close();
+      }
       open.current?.close();
       open.current = pdf;
-      setFile({ name: title, bytes: kept, pages: pdf.pages, pdf: { name: title, ...(path ? { path } : {}), bytes: kept.length, print: pdfPrint(kept) } });
+      start.current = going;
+      setJob(going && inHand(going));
+      setFile({ name: title, bytes: kept, pages: pdf.pages, pdf: source });
       setOne(null);
       setAdding(false);
       setPages([]);
@@ -190,14 +227,16 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       setList(null);
       setEvery(false);
       setAll(null);
-      setAsked("");
+      setAsked(going?.asked ?? "");
+      setCuts(!!going?.cuts);
       setFirst(null);
       setFirstText("");
       setName("");
-      setScale(0);
-      setShown(1);
+      setScale(going?.scale ?? 0);
       // A long set takes a while, so it starts with the first page.
-      const first = pdf.pages <= 6 ? Array.from({ length: pdf.pages }, (_, i) => i + 1) : [1];
+      const every = Array.from({ length: pdf.pages }, (_, i) => i + 1);
+      const first = going ? (going.pages?.filter((k) => k <= pdf.pages) ?? every) : pdf.pages <= 6 ? every : [1];
+      setShown(first[0] ?? 1);
       setWanted(first);
       await read(pdf, first, [], mine);
     } catch (e) {
@@ -210,11 +249,16 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   const pick = async () => {
     try {
       const f = await openFile([{ name: "PDF", extensions: ["pdf"] }]);
-      if (f) await take(new Uint8Array(f.bytes), f.name, f.path);
+      if (f) await take(new Uint8Array(f.bytes), f.name, f.path, file ? undefined : (opened ?? undefined));
     } catch (e) {
       setProblem((e as Error).message);
     }
   };
+  useEffect(() => {
+    if (!opened) return;
+    if (opened.pdf) void take(opened.pdf.bytes.slice(), opened.pdf.name, null, opened);
+    else setProblem(`The PDF of this job is not in "${opened.name}". Choose "${opened.job.pdf.split(/[\\/]/).pop()}" to go on.`);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const use = (k: number, on: boolean) => {
     const next = on ? [...wanted, k].sort((a, b) => a - b) : wanted.filter((q) => q !== k);
     setWanted(next);
@@ -224,15 +268,29 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
   };
 
   const used = useMemo(() => pages.filter((p) => wanted.includes(p.page)), [pages, wanted]);
-  const reading = !!busy && !busy.startsWith("Counting");
+  const reading = /^(?:Opening|Reading)/.test(busy);
   const colors = useMemo(() => (reading ? [] : sheetColors(used)), [used, reading]);
   const same = (a: SheetColor | null, b: SheetColor) => !!a && a.name === b.name && hexOf(a.rgb) === hexOf(b.rgb);
   const choices = [...colors, ...pointed.filter((p) => !colors.some((c) => same(p, c)))];
+  /** The colors of the job when it has some but not all, or some with rules of their own. */
+  const jobColors = job?.file.colors?.length ? job.file.colors : null;
+  const inJob = (c: SheetColor) => jobColors?.find((q) => colorNamed(colors, q.color).some((k) => wordsOf(k) === wordsOf(c)));
+  const several = !!jobColors && jobColors.length > 1;
+  /** What only a job file can say about a color: which areas, what numbers begin with, and which size is the first. */
+  const special = (c: SheetColor): CutListOptions => {
+    const own = inJob(c);
+    const { first: size, prefix } = rulesOf({ ...(job?.file.first === undefined ? {} : { first: job.file.first }), ...(job?.file.prefix === undefined ? {} : { prefix: job.file.prefix }), ...(own?.first === undefined ? {} : { first: own.first }), ...(own?.prefix === undefined ? {} : { prefix: own.prefix }) });
+    return { ...(own?.skip ? { skip: own.skip } : {}), ...(own?.keep ? { keep: own.keep } : {}), ...(size ? { first: size } : {}), ...(prefix ? { prefix } : {}), ...((own?.scale ?? scale) ? { scale: own?.scale ?? scale } : {}) };
+  };
+  const numbersFor = (c: SheetColor) => {
+    const { doc, index } = useDocumentStore.getState();
+    return numbersOf(numbersOn(doc, file!.pdf.print, wordsOf(c), index.ctx), job?.file.last?.numbers[wordsOf(c)]);
+  };
   const choose = (c: SheetColor) => {
     setEvery(false);
     setAll(null);
     setColor(c);
-    setName(c.name ?? "");
+    setName(inJob(c)?.name ?? c.name ?? "");
     setFirst(null);
     setFirstText("");
     setPicked(null);
@@ -240,10 +298,22 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     setAdding(false);
   };
   const fixes = useMemo(() => (file ? fixesOf(kept, file.pdf) : undefined), [kept, file]);
-  const numbers = useMemo(() => {
+  // A saved job begins with the colors it had.
+  useEffect(() => {
+    const from = start.current;
+    if (!from || reading || busy || !used.length) return;
+    start.current = null;
+    if (from.colors?.length !== 1) return setEvery(true);
+    const [c] = colorNamed(colors, from.colors[0].color);
+    if (!c) return setProblem(`No color of these pages is called "${from.colors[0].color}".`);
+    if (!colors.some((q) => wordsOf(q) === wordsOf(c))) setPointed([c]);
+    choose(c);
+  }, [colors, reading, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const drawnNumbers = useMemo(() => {
     const { doc, index } = useDocumentStore.getState();
     return file && color ? numbersOn(doc, file.pdf.print, wordsOf(color), index.ctx) : [];
   }, [entities, file, color]);
+  const numbers = useMemo(() => numbersOf(drawnNumbers, color ? job?.file.last?.numbers[wordsOf(color)] : undefined), [drawnNumbers, color, job?.file.last]);
   useEffect(() => {
     if (!color || !used.length || reading) return;
     let old = false;
@@ -252,7 +322,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     void breathe().then(() => {
       if (old) return;
       try {
-        setList(makeCutList(used, color, { ...(scale ? { scale } : {}), ...(first ? { first: [first] } : {}), ...(fixes ? { fixes } : {}), numbers }));
+        setList(makeCutList(used, color, { ...special(color), ...(first ? { first: [first] } : {}), ...(fixes ? { fixes } : {}), numbers }));
       } catch (e) {
         setList(null);
         setProblem((e as Error).message);
@@ -272,7 +342,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     setProblem("");
     setAll(null);
     void (async () => {
-      const named = namedColors(used);
+      const named = several ? jobColors!.flatMap((q) => colorNamed(colors, q.color).slice(0, 1)) : namedColors(used);
       const done: ColorList[] = [];
       try {
         if (!named.length) throw new Error(NO_KEY);
@@ -280,10 +350,9 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
           setBusy(`Counting color ${i + 1} of ${named.length}\u2026`);
           await breathe();
           if (old) return;
-          const { doc, index } = useDocumentStore.getState();
-          done.push(oneOfAll(used, c, { ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}), numbers: numbersOn(doc, file!.pdf.print, wordsOf(c), index.ctx) }));
+          done.push({ ...oneOfAll(used, c, { ...special(c), ...(fixes ? { fixes } : {}), numbers: numbersFor(c) }), ...(inJob(c)?.name ? { name: inJob(c)!.name! } : {}) });
         }
-        setAll(togetherLists(used, done, fixes));
+        setAll(togetherLists(used, done, fixes, several));
       } catch (e) {
         if (!old) setProblem((e as Error).message);
       }
@@ -293,7 +362,8 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       old = true;
       setBusy((b) => (b.startsWith("Counting") ? "" : b));
     };
-  }, [every, used, scale, fixes, reading]);
+    // Saving the job changes nothing here: its numbers are those of these lists.
+  }, [every, used, scale, fixes, reading, several]); // eslint-disable-line react-hooks/exhaustive-deps
   const counted = all?.colors.flatMap((c) => (c.list?.count ? [{ color: c.color, name: c.name, list: c.list }] : [])) ?? [];
   // How the pieces lie on full sheets takes seconds for a long list, so it comes after the list and the window stays usable.
   const [stocks, setStocks] = useState(new Map<CutList, StockCount>());
@@ -494,7 +564,9 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
       setProblem(`Type the size of P-1 like ${list.units === "in" ? '48 x 24' : "1200 x 600"}.`);
     }
   };
-  /** Lists, marked pages, sheet layouts and the questions to send, all of one run. */
+  /** The job goes on as long as it is about the same colors. */
+  const going = job && (every ? !job.file.colors?.length || several : !!color && jobColors?.length === 1 && !!inJob(color)) ? job : null;
+  /** Lists, marked pages, sheet layouts and the questions to send, all of one run, with what the next run needs. */
   const saveJob = async () => {
     if (!file || !(list || all)) return;
     const mine = run.current;
@@ -503,11 +575,21 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     await breathe();
     try {
       const { doc, index } = useDocumentStore.getState();
-      const done = await panelJob(used, file.bytes, { pdf: file.name, ...(asked.trim() ? { asked } : {}), colors: all || !color ? [] : [{ color: wordsOf(color), name: title, ...(first ? { first: [first] } : {}) }], ...(scale ? { scale } : {}), ...(fixes ? { fixes } : {}), numbers: (c) => numbersOn(doc, file.pdf.print, c, index.ctx), total: file.pages }, () => run.current !== mine);
+      const own = color && going ? inJob(color) : undefined;
+      const colors = every || !color ? (going?.file.colors ?? []) : [{ ...own, color: wordsOf(color), name: title, ...(first ? { first: first.map((v) => `${+v.toFixed(4)}mm`).join(" x ") } : {}) }];
+      const done = (await runJob({
+        open: open.current!, bytes: file.bytes, name: file.name,
+        ...(going ? goingOn(going) : {}),
+        set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file.pages ? undefined : wanted },
+        ...(fixes ? { fixes } : {}),
+        numbers: (c) => numbersOf(numbersOn(doc, file.pdf.print, c, index.ctx), going?.file.last?.numbers[c]),
+        page: async (k) => pages.find((p) => p.page === k) ?? readCutPage(open.current!, k),
+        stop: () => run.current !== mine,
+      })) as ListRun | undefined;
       if (!done) return;
-      const asks = done.items.filter((q) => q.ask).length;
-      const zip = zipSync(Object.fromEntries(done.files.map((f) => [f.name, typeof f.data === "string" ? strToU8(f.data) : f.data])));
-      await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: zip }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "Read this first.txt" in it first.`);
+      const asks = done.done.items.filter((q) => q.ask).length;
+      const saved = await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file, fixes) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send.${done.cuts && !done.cuts.zip ? " No cutting files could be made." : ""} Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
+      if (saved && run.current === mine) setJob(inHand(done.job, done.changes, done.done.message));
     } catch (e) {
       if (run.current === mine) setProblem(`Not saved. ${(e as Error).message}`);
     } finally {
@@ -524,7 +606,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
     try {
       const args = await drawArgs(list, wordsOf(color), used, file.pdf, async () => open.current!);
       if (run.current !== mine) return;
-      const r = execute(storeSession, "cutlist.draw", { ...args, ...(numbers.length ? { replace: true } : {}) });
+      const r = execute(storeSession, "cutlist.draw", { ...args, ...(drawnNumbers.length ? { replace: true } : {}) });
       if (!r.ok) throw new Error(r.error.message);
       const d = r.data as { panels: number; check?: string[] };
       viewportRef.current?.zoomFit();
@@ -548,8 +630,9 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
             <label className="mac-btn shrink-0 cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); void pick(); } }}>
               Choose PDF{"\u2026"}
-              <input type="file" accept=".pdf" aria-label="PDF" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(new Uint8Array(b), f.name)); e.target.value = ""; }} />
+              <input type="file" accept=".pdf" aria-label="PDF" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(new Uint8Array(b), f.name, null, file ? undefined : (opened ?? undefined))); e.target.value = ""; }} />
             </label>
+            <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void openSavedJob()}>Open Saved Job{"\u2026"}</button>
             <span className="max-w-[320px] truncate" title={file?.name}>{file?.name ?? "not chosen"}</span>
             {file && file.pages > 1 && (
               <>
@@ -595,7 +678,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                     {colors.some((c) => c.name) && (
                       <label className="flex items-center gap-2">
                         <input type="radio" name="cut-color" aria-label="All colors" disabled={!!busy} checked={every} onChange={() => { setColor(null); setList(null); setPointed([]); setPicked(null); setOne(null); setAdding(false); setEvery(true); }} />
-                        <b>All colors of the color key</b>
+                        <b>{several ? `The ${jobColors!.length} colors of this job` : "All colors of the color key"}</b>
                       </label>
                     )}
                     {choices.map((c, i) => (
@@ -624,10 +707,12 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
                 </details>
               )}
               {(list || all) && (
-                <details className="shrink-0 border border-[#bbb] p-2">
+                <details className="shrink-0 border border-[#bbb] p-2" open={wholeOpen} onToggle={(e) => setWholeOpen(e.currentTarget.open)}>
                   <summary className="cursor-pointer"><b>Whole job in one file</b></summary>
                   <div className="flex flex-col gap-1 pt-1">
+                    {going && <JobAnswers job={going} busy={!!busy} hint="First change here what the answer changes: a panel's size, folded edges, waste or the full sheet. Then tick the question and save the job again. Panels keep their numbers." onTicked={(ticked) => setJob({ ...going, ticked })} />}
                     <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste what the job giver wrote. Sizes and panel numbers in it are looked up on the sheets." onChange={(e) => setAsked(e.target.value)} />
+                    {list && !every && <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
                     <span className="flex flex-wrap items-center gap-2">
                       {list && !numbers.length && <label className="flex items-center gap-1" title="Only when the job giver said which size is P-1. Otherwise it is the most common one.">P-1 is <input className="mac-field w-[110px]" aria-label="Size of P-1" value={firstText} placeholder="the most common" onChange={(e) => setFirstText(e.target.value)} onBlur={setFirstSize} onKeyDown={(e) => { if (e.key === "Enter") setFirstSize(); }} /></label>}
                       <button className="mac-btn px-2" disabled={!!busy || laying || !(list?.count || counted.length)} title="Cut list, marked PDF, sheet layouts and the questions to send, together in a ZIP" onClick={() => void saveJob()}>Save Whole Job{"\u2026"}</button>
@@ -736,7 +821,7 @@ export function CutListDialog({ onClose }: { onClose(): void }) {
             <button className="mac-btn" disabled={!!busy || laying || !(list?.count || counted.length)} onClick={() => void save("list")}>Save Spreadsheet{"\u2026"}</button>
             <button className="mac-btn" disabled={!!busy || !(list?.count || counted.length)} onClick={() => void save("pdf")}>{every ? "Save Marked PDFs" : "Save Marked PDF"}{"\u2026"}</button>
             {(laying || cuttable.length > 0) && <button className="mac-btn" disabled={!!busy || laying} title="A drawing of every full sheet with its pieces" onClick={() => void save("sheets")}>Save Sheet Layouts{"\u2026"}</button>}
-            {!every && <button className="mac-btn" disabled={!!busy || !list?.count} title="Draws the counted panels at true size with these numbers, for holes and cutting files" onClick={() => void put()}>{numbers.length ? "Update Panels on Drawing" : "Put Panels on Drawing"}</button>}
+            {!every && <button className="mac-btn" disabled={!!busy || !list?.count} title="Draws the counted panels at true size with these numbers, for holes and cutting files" onClick={() => void put()}>{drawnNumbers.length ? "Update Panels on Drawing" : "Put Panels on Drawing"}</button>}
             <button className="mac-btn" onClick={onClose}>Close</button>
           </div>
         </div>
