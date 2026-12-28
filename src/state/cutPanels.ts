@@ -192,7 +192,9 @@ export function foldsOf(doc: CadDocument, e: Entity): { fold: CutFold; bend?: nu
 /** The same for a color of a PDF. */
 export function foldsFor(doc: CadDocument, print: string | undefined, color: string | undefined): { fold: CutFold; bend?: number } | "none" | null {
   const extras = (print ? doc.cutFixes?.find((f) => f.pdf.print === print)?.extras : undefined) ?? [];
-  const own = color ? extras.filter((x) => x.color && colorNamed([{ name: color, rgb: [0, 0, 0], spread: 0 }], x.color).some((c) => c.name)) : [];
+  // A color without a name is known by its value, which colorNamed can't find among names.
+  const same = (x: string) => sameColor(x.replace(/^#/, ""), color!.replace(/^#/, ""));
+  const own = color ? extras.filter((x) => x.color && (same(x.color) || colorNamed([{ name: color, rgb: [0, 0, 0], spread: 0 }], x.color).some((c) => c.name))) : [];
   const given = [...own.reverse(), ...extras.filter((x) => !x.color)];
   const fold = given.find((x) => x.fold)?.fold;
   const bend = given.find((x) => x.bend !== undefined)?.bend;

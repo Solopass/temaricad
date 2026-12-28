@@ -14,7 +14,8 @@ import { dirname, join, resolve } from "node:path";
 import { compareCommand } from "./compare";
 import { type CutAsk, cutListCommand } from "./cutList";
 import { firstCheckCommand } from "./firstCheck";
-import { type JobAsk, HOLE_FLAGS, RULE_FLAGS, jobCommand, jobFolderOf, holeRules, holeSizes, rulesOf } from "./job";
+import { HOLE_FLAGS, RULE_FLAGS, holeRules, holeSizes, rulesOf } from "../state/jobFile";
+import { type JobAsk, jobCommand, jobFolderOf } from "./job";
 import type { UnitSystem } from "../kernel/types";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
 import { Session, newDocument } from "../api/session";
@@ -297,10 +298,10 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
 
   if (name === "job") {
     const bad = (why: string) => fail("job", "bad_args", why, 2);
-    const usage = 'tcad job <sheets.pdf> [--out folder] [--asked "what the job giver wrote"] [--color "OAK;SLATE"] [--name "Oak"] [--pages 2,4] [--skip B] [--keep D] [--scale 64] [--fold 1"] [--left|--right|--top|--bottom 1"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--first "48x24"] [--prefix P-]. For holes: --holes "M-12 to M-20A" (or all) [--from "M-7,M-8"] [--leave M-14] [--edges "sides=2, top=2 1/2; M-12: bottom=3"] [--spacing 30] [--thickness 3/8] [--hole-size "black=5/16, blue=7/32"]. Then: tcad job <folder> [--answered 2,3] [any of these to change it]';
+    const usage = 'tcad job <sheets.pdf> [--out folder] [--asked "what the job giver wrote"] [--color "OAK;SLATE"] [--name "Oak"] [--pages 2,4] [--skip B] [--keep D] [--scale 64] [--fold 1"] [--left|--right|--top|--bottom 1"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--first "48x24"] [--prefix P-] [--cuts]. For holes: --holes "M-12 to M-20A" (or all) [--from "M-7,M-8"] [--leave M-14] [--edges "sides=2, top=2 1/2; M-12: bottom=3"] [--spacing 30] [--thickness 3/8] [--hole-size "black=5/16, blue=7/32"]. Then: tcad job <folder> [--answered 2,3] [any of these to change it]';
     if (rest.length > 1) return bad(`Usage: ${usage}`);
     const f = p.flags;
-    const known = ["asked", "color", "name", "pages", "skip", "keep", "scale", "answered", ...RULE_FLAGS, ...HOLE_FLAGS];
+    const known = ["asked", "color", "name", "pages", "skip", "keep", "scale", "answered", "cuts", ...RULE_FLAGS, ...HOLE_FLAGS];
     const unknown = Object.keys(f).find((k) => !known.includes(k));
     if (unknown) return bad(`Unknown flag --${unknown} for job. Usage: ${usage}`);
     if (!existsSync(file)) return fail("job", "file_format", `There is no file or folder "${file}".`, 3);
@@ -312,6 +313,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     for (const k of ["asked", "color", "name", "first", "prefix", "from", "leave", "edges", "spacing", "thickness", "holeSize"]) if (f[k] === true || f[k] === "") return bad(`"${k}" needs a value.`);
     if (f.scale !== undefined && !(typeof f.scale === "number" && f.scale > 0)) return bad('"scale" must be a number above 0.');
     const colors = f.color === undefined || /^\s*all\s*$/i.test(String(f.color)) ? [] : (Array.isArray(f.color) ? f.color.map(String) : String(f.color).split(";")).map((c) => c.trim()).filter(Boolean);
+    if (f.cuts !== undefined && typeof f.cuts !== "boolean") return bad('"cuts" takes no value.');
+    if (f.cuts && !again && colors.length !== 1) return bad("--cuts makes the drawing and the cutting files of one color, so give that color with it.");
     const single = ["name", "skip", "keep", "scale"].find((k) => f[k] !== undefined);
     if (single && colors.length !== 1) return bad(`--${single} is for one color, so give that color with it. For several, write it at the color in job.json.`);
     try {
@@ -321,11 +324,11 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       const forHoles = Object.fromEntries(HOLE_FLAGS.flatMap((k) => (f[k] === undefined ? [] : [[k, f[k]]])));
       if (Object.keys(forHoles).length) {
         if (!again && f.holes === undefined) return bad('Say which panels get holes with --holes: "M-12 to M-20A", or all.');
-        if (Object.keys(typed).length || f.color !== undefined) return bad("Folds, sheets, waste and colors are for cut lists. Holes are a job of their own.");
+        if (Object.keys(typed).length || f.color !== undefined || f.cuts) return bad("Folds, sheets, waste and colors are for cut lists. Holes are a job of their own.");
         holeRules(forHoles);
         if (f.holeSize !== undefined) holeSizes(f.holeSize);
       }
-      const set: JobAsk["set"] = { ...typed, ...forHoles, ...(f.asked === undefined ? {} : { asked: String(f.asked) }), ...(f.pages === undefined ? {} : { pages: whole(f.pages)! }), ...(f.color === undefined ? {} : { colors: colors.map((color) => ({ color, ...(f.name === undefined ? {} : { name: String(f.name) }), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }) })) }) };
+      const set: JobAsk["set"] = { ...typed, ...forHoles, ...(f.cuts === undefined ? {} : { cuts: f.cuts as boolean }), ...(f.asked === undefined ? {} : { asked: String(f.asked) }), ...(f.pages === undefined ? {} : { pages: whole(f.pages)! }), ...(f.color === undefined ? {} : { colors: colors.map((color) => ({ color, ...(f.name === undefined ? {} : { name: String(f.name) }), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }) })) }) };
       const out = typeof p.reserved.out === "string" ? p.reserved.out : jobFolderOf(file);
       return render({ ok: true, command: "job", data: jobCommand({ from: file, ...(again ? {} : { out }), set, ...(f.answered === undefined ? {} : { answered: whole(f.answered)! }) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     } catch (e) {
