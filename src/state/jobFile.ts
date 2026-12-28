@@ -7,7 +7,7 @@ import { execute, lengthArg } from "../api/registry";
 import { type JobCuts, jobCuts } from "../api/jobCuts";
 import { Session, newDocument, newId } from "../api/session";
 import "../api/commands";
-import { foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
+import { bendArg, foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
 import { type CutFixes, FOLD_KEYS, fixesOf } from "../kernel/cutFixes";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
@@ -16,11 +16,12 @@ import { type CutNumber, type CutPage, readCutPage } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import type { Place } from "./firstCheck";
 import { pdfSource } from "./ontoPdf";
-import { type JobColor, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, panelJob, wordingOf } from "./panelJob";
+import { type Holding, type Released } from "./openQuestions";
+import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
 
 /** Rules as they are typed, for one color or for the whole job. */
-export const RULE_FLAGS = [...FOLD_KEYS, "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
+export const RULE_FLAGS = [...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
 /** The same for a job that adds holes to panels. */
 export const HOLE_FLAGS = ["holes", "holeSize", "from", "leave", "edges", "spacing", "thickness"] as const;
 type TypedHoles = Partial<Record<(typeof HOLE_FLAGS)[number], unknown>>;
@@ -46,7 +47,9 @@ export interface JobFile extends Typed, TypedHoles {
   answered?: string[];
   /** Of a job with holes that went on with a new version of its PDF: panels that keep the holes they had, mm from their lower left corner. */
   kept?: HoleJobResult["panels"];
-  last?: { print: string; questions: string[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
+  /** Panels that a person released for cutting, by color. Only `release` changes it. */
+  released?: Record<string, Released[]>;
+  last?: { print: string; questions: string[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
 }
 
 /** `93 1/2x23 1/2` or a list of them, in inches unless they say another unit. */
@@ -62,7 +65,7 @@ function firstArg(v: unknown): [number, number][] {
 export function rulesOf(t: Typed): JobRules {
   const a = t as Record<string, unknown>;
   const [fold, stock] = [foldsArg(a), stockArg(a)];
-  return { ...(fold ? { fold } : {}), ...(t.waste === undefined ? {} : { waste: wasteArg(t.waste) }), ...(stock ? { stock } : {}), ...(t.first === undefined ? {} : { first: firstArg(t.first) }), ...(t.prefix === undefined ? {} : { prefix: String(t.prefix) }) };
+  return { ...(fold ? { fold } : {}), ...(t.bend === undefined ? {} : { bend: bendArg(t.bend) }), ...(t.waste === undefined ? {} : { waste: wasteArg(t.waste) }), ...(stock ? { stock } : {}), ...(t.first === undefined ? {} : { first: firstArg(t.first) }), ...(t.prefix === undefined ? {} : { prefix: String(t.prefix) }) };
 }
 
 const EDGE = /^(left|right|top|bottom|sides)\s*=\s*(.+)$/i;
@@ -133,9 +136,11 @@ export interface JobInput {
   /** job.json of the last run. */
   old?: JobFile | null;
   /** What is new or different now. */
-  set?: Partial<Omit<JobFile, "pdf" | "last" | "answered" | "kept">>;
-  /** Numbers of questions of the last run that have their answer. */
+  set?: Partial<Omit<JobFile, "pdf" | "last" | "answered" | "kept" | "released">>;
+  /** Numbers of questions of the last run that have their answer, and of what was to look at and is settled. */
   answered?: number[];
+  /** Panels to release for cutting, as typed: "P-1, P-7", "all" or "none". Only a person decides that. */
+  release?: string;
   /** Corrections of the panels, from the drawing that keeps them. */
   fixes?: CutFixes;
   /** Numbers that panels have by now, such as those on the drawing. Default: those of the last run. */
@@ -171,20 +176,41 @@ export interface HolesRun extends JobRun {
   drawing: string;
 }
 
+export interface OpenItem {
+  no: number;
+  text: string;
+  ask: boolean;
+  /** How many panels wait for it. Missing in jobs of older versions. */
+  holds?: number;
+}
+/** What the last run left to settle: its questions, and what somebody has to look at before some panels are free. */
+export const openOf = (last: JobFile["last"]): OpenItem[] => [...(last?.questions ?? []).map((text, i) => ({ no: i + 1, text, ask: true, ...(last?.holds ? { holds: last.holds[i] } : {}) })), ...(last?.looks ?? []).map((q) => ({ ...q, ask: false }))];
+/** The same, for job.json. */
+function leftOpen(items: JobItem[]) {
+  const many = (q: Holding) => new Set(q.holds).size;
+  const looks = items.filter((q) => !q.ask && q.holds.length).map((q) => ({ no: q.no, text: wordingOf(q), holds: many(q) }));
+  const asks = items.filter((q) => q.ask);
+  return { questions: asks.map(wordingOf), holds: asks.map(many), ...(looks.length ? { looks } : {}) };
+}
+
 /** Everything around a second run: the same PDF, rules that changed, and questions that have their answer. */
 function begin(i: JobInput) {
   const print = pdfPrint(i.bytes);
   const { last, answered: had = [], ...was } = i.old ?? ({} as Partial<JobFile>);
   if (last && last.print !== print) throw new Error(`This job is for another PDF, or for an older version of ${i.name}. Make a new job for this one, so that its numbers and files don't mix. To go on with this job and a newer version of its PDF: New Version of the PDF in the window of the saved job, or tcad job with its folder and --pdf new.pdf.`);
   const job: JobFile = { ...was, ...i.set, pdf: i.pdf ?? i.name };
-  const wrong = i.answered?.find((k) => !last?.questions[k - 1]);
-  if (wrong !== undefined) throw new Error(`The last run had no question ${wrong}.${last ? ` It had ${last.questions.length}.` : ""}`);
-  const answered = [...new Set([...had, ...(i.answered ?? []).map((k) => last!.questions[k - 1])])];
+  const open = openOf(last);
+  const textOf = (k: number) => open.find((q) => q.no === k)?.text;
+  const wrong = i.answered?.find((k) => !textOf(k));
+  if (wrong !== undefined) throw new Error(`The last run had no question ${wrong}.${last ? ` It had ${last.questions.length}${last.looks?.length ? `, and no. ${last.looks.map((q) => q.no).join(", ")} to look at` : ""}.` : ""}`);
+  const answered = [...new Set([...had, ...(i.answered ?? []).map((k) => textOf(k)!)])].filter((q) => !needsAmount(q));
   /** Files made by a run, by their names: nothing else in a folder is taken for stale. */
   const stale = (names: string[], kind: RegExp) => (last?.files ?? []).filter((f) => !names.includes(f) && !/[\\/]/.test(f) && ([QUESTIONS_FILE, MARKED_FILE].includes(f) || kind.test(f)));
   return { print, last, job, answered, stale, read: i.page ?? ((n: number) => readCutPage(i.open, n)) };
 }
 export const isHoleJob = (job: Pick<JobFile, "holes"> | null | undefined) => job?.holes !== undefined;
+
+const without = <T extends object, K extends keyof T>(t: T, k: K): Omit<T, K> => { const { [k]: _gone, ...rest } = t; return rest; };
 
 /** The next run of a job, whichever kind it is. */
 export const runJob = (i: JobInput): Promise<ListRun | HolesRun | undefined> => (isHoleJob({ ...i.old, ...i.set }) ? runHoleJob(i) : runListJob(i));
@@ -204,14 +230,14 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     if (i.stop?.()) return undefined;
     pages.push(await read(k));
   }
-  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(last ? { before: last.result } : {}) }, i.stop);
+  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
   if (!done) return undefined;
   let made: JobCuts | undefined;
   if (job.cuts) {
     const [l] = done.lists;
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
     const used = { ...rules, ...rulesOf(job.colors![0]) };
-    made = await jobCuts(l.list, { color: l.color, pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}) });
+    made = await jobCuts(l.list, { color: l.color, states: done.states, pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}) });
     if (i.stop?.()) return undefined;
     if (made.zip) done.files.push({ name: CUTS_FILE, data: made.zip });
     done.summary += cutsText(made);
@@ -226,9 +252,9 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     done,
     ...(made ? { cuts: made, drawing } : {}),
     files: done.files,
-    job: { ...job, ...(answered.length ? { answered } : {}), last: { print, questions: done.items.filter((q) => q.ask).map(wordingOf), numbers, result: done.result, files: names, ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}) } },
-    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|sheet layouts)(?: \d+)?\.(?:xlsx|pdf)$/),
-    changes: last ? changesOf(last.result, done.result, done.lists[0].list.units) : null,
+    job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}) } },
+    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts)(?: \d+)?\.(?:xlsx|pdf)$/),
+    changes: last ? [...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
   };
 }
 
@@ -238,7 +264,7 @@ function cutsText(c: JobCuts): string {
   return `\n${[
     "DRAWING AND CUTTING FILES",
     `  ${DRAWING_FILE}: ${c.panels} panels at true size, with the numbers of the list.`,
-    c.zip ? `  ${CUTS_FILE}: ${c.files} files for ${c.inFiles} of ${c.panels} panels.` : "  There are no cutting files.",
+    c.zip ? `  ${CUTS_FILE}: ${c.files} files for ${c.inFiles} of ${c.panels} panels, in a folder for each state: what waits for an answer is apart from the rest.` : "  There are no cutting files.",
     ...c.left.map((l) => `  No file for ${few(l.panels)}: ${l.why}`),
     ...(c.renamed.length ? [`  Panels with one number that are not cut alike have numbers of their own there: ${few(c.renamed.map((r) => `${r.from} is ${r.to}`))}.`] : []),
     ...c.check.map((q) => `  ${q}`),
@@ -259,6 +285,7 @@ export async function holesOnPage(i: Pick<JobInput, "open" | "bytes" | "name" | 
 /** Panels of one page get their holes. */
 export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   const { print, last, job, answered, stale, read } = begin(i);
+  if (i.release) throw new Error("A job with holes can't release panels yet: an engineer has to agree before anyone drills.");
   if (job.colors?.length) throw new Error("Holes and a cut list by color are two jobs. Make each a job of its own.");
   const total = i.open.pages;
   if (total > 1 && job.pages?.length !== 1) throw new Error(`The PDF has ${total} pages. Say on which one the panels get holes, with pages.`);
@@ -286,7 +313,7 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
     done,
     drawing,
     files: done.files,
-    job: { ...job, ...(answered.length ? { answered } : {}), last: { print, questions: done.items.filter((q) => q.ask).map(wordingOf), numbers: {}, result: { colors: [] }, files: names, holes: done.result, drawing: pdfPrint(strToU8(drawing)) } },
+    job: { ...job, ...(answered.length ? { answered } : {}), last: { print, ...leftOpen(done.items), numbers: {}, result: { colors: [] }, files: names, holes: done.result, drawing: pdfPrint(strToU8(drawing)) } },
     stale: stale(names, /^Cutting files\.zip$| with holes\.pdf$/),
     changes: done.changes,
   };

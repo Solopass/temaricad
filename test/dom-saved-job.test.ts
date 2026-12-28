@@ -85,6 +85,33 @@ test("a saved job opens with its color, its rules and its questions, and a secon
   await w.close();
 }, 90_000);
 
+test("the window says which panels wait, and a person releases the others", async () => {
+  const run = await cliJob({ colors: [{ color: "oak", name: "Oak" }], fold: '1"', waste: 0, sheet: "62x196in", gap: '1/4"', margin: '1/2"', turn: false });
+  const w = await show({ name: "wall job.zip", ...readJobZip(jobZip(run, pdf), "wall job.zip") });
+  await w.until(() => rows(w.el).length);
+  const counts = () => w.el.querySelector('[aria-label="Panels of this job"]')!.textContent;
+  // Only the notched panel is held: nobody said whether its notch folds.
+  expect(counts()).toContain("No open question: 14");
+  expect(counts()).toContain("Waiting for an answer: 1");
+  expect(w.el.querySelector('[aria-label="Questions of this job"]')!.textContent).toContain("Holds 1 panel.");
+  const typed = async (text: string) => {
+    const input = w.el.querySelector<HTMLInputElement>('input[aria-label="Panels to release"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await typed("P-99");
+  await act(async () => w.button("Save Whole Job").click());
+  await w.until(() => w.el.querySelector('[role="alert"]')?.textContent!.includes("no panel P-99"));
+  await typed("all");
+  const two = await w.save();
+  expect(Object.values(two.job.released!)[0].reduce((s, r) => s + r.count, 0)).toBe(14);
+  expect(counts()).toContain("Released by you: 14");
+  expect(w.el.querySelector<HTMLInputElement>('input[aria-label="Panels to release"]')!.value).toBe("");
+  await w.close();
+}, 90_000);
+
 test("a job of all colors opens with all of them, and one without its PDF asks for it", async () => {
   const run = await cliJob({ waste: 5 });
   const back = readJobZip(jobZip(run, pdf), "all job.zip");

@@ -135,6 +135,10 @@ export interface CutCheck {
   /** What settles it with a yes: panels to leave out, or outlines to count. */
   leave?: string[];
   count?: OutlinedPanel[];
+  /** The panels that may be wrong because of it, where no doubt stands at the panel itself. */
+  keys?: string[];
+  /** Nothing on its page, or in the whole list, is sure because of it. */
+  unsure?: "page" | "all";
 }
 /** A place where the sheet says one size and shows another. */
 export interface CutDiffer {
@@ -624,14 +628,14 @@ function readAnew(p: CutPage, color: SheetColor, given: number | undefined, unit
     scale = own;
     if (scale === undefined && !must && !facesAt(64 * POINT_MM).faces.some((f) => !isSample(f.box))) return null;
     if (scale === undefined) throw new CutListProblem(`Page ${p.page}: ${named.length ? "the page names several scales, and" : "no scale is written on the page, and"} too few dimensions could be read to tell which one is right. Give the scale.`);
-    if (!told) checks.push({ kind: "scale", page: p.page, text: `Page ${p.page}: too few dimensions could be read to check the scale. ${ratio(scale)} is what the page says. Measure one known size before you use the list.` });
+    if (!told) checks.push({ kind: "scale", unsure: "page", page: p.page, text: `Page ${p.page}: too few dimensions could be read to check the scale. ${ratio(scale)} is what the page says. Measure one known size before you use the list.` });
     else if (named.length && !named.some((v) => near(v, scale!))) checks.push({ kind: "scale", page: p.page, text: `Page ${p.page} says ${named.map(ratio).join(" and ")}, but its written sizes fit ${ratio(scale)} (${told.agree} of ${told.of} agree). It was probably printed smaller or larger than it was drawn. ${ratio(scale)} was used.` });
   } else if (told && !near(told.value, scale)) checks.push({ page: p.page, text: `Page ${p.page} was read at the scale you gave, ${ratio(scale)}, but its written sizes fit ${ratio(told.value)}.` });
   const K = scale * POINT_MM;
   const found = facesAt(K);
   const [faces, loose] = [found.faces.filter((f) => !isSample(f.box)), found.loose.filter((l) => !isSample(l.box))];
   if (!faces.length && !loose.length && !must) return null;
-  if (p.sheet.more) checks.push({ page: p.page, text: `Page ${p.page} has more lines than could be read. Panels can be missing.` });
+  if (p.sheet.more) checks.push({ unsure: "page", page: p.page, text: `Page ${p.page} has more lines than could be read. Panels can be missing.` });
   const dims = readDims(p.sheet, texts, scale, units).dims;
   return { units, page: p, texts, dims, off: lineError(p.sheet), fits: fitting(dims, K), said, blurred: units === "in" ? texts.filter((t) => /^[\d\s/"”″+-]+$/.test(t.text) && /\d\/\d/.test(t.text) && lengthIn(t.text, units) === null).map((t) => ({ at: t.c, v: 0, h: t.h })) : [], K, scale, faces, loose, joint: found.joint };
 }
@@ -757,13 +761,13 @@ function extrasFor(o: CutListOptions, pages: CutPage[], color: SheetColor, check
   const mine = (o.fixes?.extras ?? []).filter((e) => {
     if (e.color === undefined) return false;
     const { mine: yes, others } = meant(color, e.color, names);
-    if (yes && others.length) checks.push({ text: `The folded edges, waste and sheet size given for "${e.color}" were not used: ${bothFit(color, e.color, others)}` });
+    if (yes && others.length) checks.push({ unsure: "all", text: `The folded edges, waste and sheet size given for "${e.color}" were not used: ${bothFit(color, e.color, others)}` });
     return yes && !others.length;
   });
   const all = o.fixes?.extras?.find((e) => e.color === undefined);
   const pick = <K extends "fold" | "waste" | "stock">(k: K, what: string) => {
     const given = mine.filter((e) => e[k] !== undefined);
-    if (o[k] === undefined && given.some((e) => JSON.stringify(e[k]) !== JSON.stringify(given[0][k]))) checks.push({ text: `${what} given more than once for this color, and not the same. The last ones are in the list: those for "${given.at(-1)!.color}".` });
+    if (o[k] === undefined && given.some((e) => JSON.stringify(e[k]) !== JSON.stringify(given[0][k]))) checks.push({ unsure: "all", text: `${what} given more than once for this color, and not the same. The last ones are in the list: those for "${given.at(-1)!.color}".` });
     return o[k] ?? given.at(-1)?.[k] ?? all?.[k] ?? null;
   };
   return { fold: pick("fold", "Folded edges were") as CutFold | null, waste: pick("waste", "Waste was") as number | null, stock: pick("stock", "A sheet size was") as CutStock | null };
@@ -1116,7 +1120,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   if (free.length) checks.push({ page: free[0].page, box: free[0].box, text: `${free.length === used.length ? "No panel has" : `${free.length} of ${used.length} panels don't have`} both sizes written on the sheet. ${free.length === used.length ? "All sizes" : "Theirs"} were measured from its lines, to the nearest ${units === "in" ? '1/8"' : "millimeter"}.` });
   for (const b of between) b.of = b.of.filter((p) => !p.hand);
   between.sort((a, b) => b.of.length - a.of.length);
-  if (between[0]?.of.length) checks.push({ kind: "between", page: between[0].of[0].page, box: between[0].of[0].box, text: `Some panels measure just between two eighths, and no size is written for them. The nearer one is in the list; ask for the true size before you order: ${between.filter((b) => b.of.length).slice(0, 4).map((b) => b.text).join("; ")}${between.filter((b) => b.of.length).length > 4 ? `; and ${between.filter((b) => b.of.length).length - 4} more sizes` : ""}.` });
+  if (between[0]?.of.length) checks.push({ kind: "between", keys: between.flatMap((b) => b.of.map((p) => p.key)), page: between[0].of[0].page, box: between[0].of[0].box, text: `Some panels measure just between two eighths, and no size is written for them. The nearer one is in the list; ask for the true size before you order: ${between.filter((b) => b.of.length).slice(0, 4).map((b) => b.text).join("; ")}${between.filter((b) => b.of.length).length > 4 ? `; and ${between.filter((b) => b.of.length).length - 4} more sizes` : ""}.` });
   const differ: CutDiffer[] = [];
   for (const { p, i, v, why } of odds) {
     // Someone gave this size, so it is settled.
@@ -1132,15 +1136,15 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     checks.push({ kind: "differ", page: differ[0].page, box: differ[0].box, ids: [...new Set(differ.map((d) => d.id))], text: `Written and drawn sizes differ. Ask which are right: ${words.join("; ")}${differ.length > 6 ? `; and ${differ.length - 6} more` : ""}. The written ones are in the list unless it says otherwise.` });
   }
   const slips = used.filter((p) => p.hand && p.hand !== "right" && [0, 1].some((i) => { const v = i ? p.height : p.width; return Math.abs(v - p.drawn[i]) > Math.max(0.05 * p.drawn[i], 1.5 * p.r.K); }));
-  if (slips.length) checks.push({ page: slips[0].page, box: slips[0].box, ids: ids(slips), text: `The size given by hand is far from what is drawn for ${n(slips.length, "panel")} (${[...new Map(slips.map((p) => [p.id, p])).values()].slice(0, 6).map((p) => `${p.id}: ${say(p.width)} x ${say(p.height)}, drawn ${p.drawn.map((v) => say(Math.round(v / step) * step)).join(" x ")}`).join("; ")}). Look whether it is a slip.` });
+  if (slips.length) checks.push({ keys: slips.map((p) => p.key), page: slips[0].page, box: slips[0].box, ids: ids(slips), text: `The size given by hand is far from what is drawn for ${n(slips.length, "panel")} (${[...new Map(slips.map((p) => [p.id, p])).values()].slice(0, 6).map((p) => `${p.id}: ${say(p.width)} x ${say(p.height)}, drawn ${p.drawn.map((v) => say(Math.round(v / step) * step)).join(" x ")}`).join("; ")}). Look whether it is a slip.` });
   const above = handmade.filter((p) => !p.out && used.some((q) => q !== p && q.page === p.page && Math.min(q.box.maxX, p.box.maxX) - Math.max(q.box.minX, p.box.minX) > 0.3 * Math.min(wide(q.box), wide(p.box)) && Math.min(q.box.maxY, p.box.maxY) - Math.max(q.box.minY, p.box.minY) > 0.3 * Math.min(high(q.box), high(p.box))));
   const homeless = added.filter((a) => !reads.some((r) => r.page.page === a.page));
   if (homeless.length) checks.push({ page: homeless[0].page, text: `${n(homeless.length, "panel")} added by hand on page ${homeless[0].page} ${homeless.length === 1 ? "was" : "were"} not counted, as that page was left out.` });
-  if (above.length) checks.push({ page: above[0].page, box: above[0].box, ids: ids(above), text: `${n(above.length, "panel")} added by hand (${list(above)}) ${above.length === 1 ? "lies" : "lie"} over another one that counts too.` });
+  if (above.length) checks.push({ keys: above.map((p) => p.key), page: above[0].page, box: above[0].box, ids: ids(above), text: `${n(above.length, "panel")} added by hand (${list(above)}) ${above.length === 1 ? "lies" : "lie"} over another one that counts too.` });
   const counted = new Set(usable.map((p) => p.page));
   const unused = [...(fixes?.panels ?? []), ...(fixes?.areas ?? [])].filter((f) => !hit.has(f.panel) && counted.has(placeOf(f.panel)!.page));
   const lost = unused.filter((f) => "color" in f && f.color && isColor(color, f.color));
-  if (lost.length) checks.push({ page: placeOf(lost[0].panel)!.page, text: `${n(lost.length, "correction")} for this color ${lost.length === 1 ? "fits" : "fit"} no panel here any more: ${lost.slice(0, 6).map((f) => f.panel).join("; ")}.` });
+  if (lost.length) checks.push({ unsure: "all", page: placeOf(lost[0].panel)!.page, text: `${n(lost.length, "correction")} for this color ${lost.length === 1 ? "fits" : "fit"} no panel here any more: ${lost.slice(0, 6).map((f) => f.panel).join("; ")}.` });
   for (const r of reads) {
     const areaOut = areas.filter((a) => a.out && a.page === r.page.page).map((a) => a.box);
     const lost = r.loose.filter((l) => !areaOut.some((b) => mid(l.box).x > b.minX && mid(l.box).x < b.maxX && mid(l.box).y > b.minY && mid(l.box).y < b.maxY));
@@ -1150,7 +1154,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const two = twoKinds(areas, pieces);
   if (two) {
     const many = (as: CutArea[]) => n(as.reduce((s, a) => s + a.pieces, 0), "panel");
-    checks.push({ kind: "two-kinds", page: two.large[0].page, box: two.large[0].box, text: `Two kinds of panels have this color: ${many(two.boards)} about ${say(Math.round(two.size / step) * step)} across, laid like boards, and ${many(two.large)} much wider. If they are different types, make a list of each: leave out areas ${two.large.map((a) => a.letter).join(",")} for the boards, or ${two.boards.map((a) => a.letter).join(",")} for the others.` });
+    checks.push({ kind: "two-kinds", unsure: "all", page: two.large[0].page, box: two.large[0].box, text: `Two kinds of panels have this color: ${many(two.boards)} about ${say(Math.round(two.size / step) * step)} across, laid like boards, and ${many(two.large)} much wider. If they are different types, make a list of each: leave out areas ${two.large.map((a) => a.letter).join(",")} for the boards, or ${two.boards.map((a) => a.letter).join(",")} for the others.` });
   }
   const outlined = reads.flatMap((r) => outlinedPanels(r.page, r.K, joint / r.K, pieces.filter((p) => p.page === r.page.page))).map((p) => ({ ...p, width: Math.round(p.width / step) * step, height: Math.round(p.height / step) * step }));
   if (outlined.length) checks.push({ kind: "outlined", page: outlined[0].page, box: outlined[0].box, count: outlined, text: `${n(outlined.length, "panel")} beside the others ${outlined.length === 1 ? "is" : "are"} only outlined, without the color: ${outlined.slice(0, 6).map((p) => `${say(p.width)} x ${say(p.height)}`).join("; ")}${outlined.length > 6 ? `; and ${outlined.length - 6} more` : ""}. ${outlined.length === 1 ? "It was" : "They were"} not counted. Ask whether ${outlined.length === 1 ? "it belongs" : "they belong"} to this type.` });

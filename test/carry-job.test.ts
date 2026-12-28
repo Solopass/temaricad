@@ -97,6 +97,20 @@ test("only the changed panels are told, and their old numbers are over", async (
   expect(d.told).toEqual(["changed P-2 P-7", "changed P-6 P-8"]);
 });
 
+test("a released panel that changed stops everybody, the others stay released", async () => {
+  const s = await start();
+  const one = await s.again({ old: s.one.job, answered: s.one.job.last!.questions.map((_, k) => k + 1), set: { sheet: "62x196in", turn: false, gap: '1/4"' } });
+  const free = await s.again({ old: one.job, release: "all" });
+  const gave = free.job.released!["PANEL COLOR A: OAK"].map((r) => r.panel).sort();
+  expect(gave).toEqual(["P-1", "P-2", "P-3"]);
+  const c = await carry({ ...s, one: free }, [sheet({ notch: 12, oak: "PANEL TYPE A: OAK" })]);
+  expect(c.told).toEqual(["changed P-3 P-4"]);
+  expect(c.report.text).toMatch(/STOP: PANELS THAT WERE RELEASED FOR CUTTING\n {2}P-3 was released/);
+  expect(c.run.done.summary).toContain("STOP, a released panel has changed. P-3");
+  const now = (c.run as ListRun).done.lists[0].open.sizes;
+  expect(now.map((q) => [q.id, q.released])).toEqual(expect.arrayContaining([["P-1", 8], ["P-2", 3], ["P-4", 0]]));
+});
+
 test("a wall that moved on the page, or a sheet at another place in the set, is still the same", async () => {
   const s = await start();
   const c = await carry(s, [sheet({ by: [37, 21], joints: [48, 48, 48, 28] })]);

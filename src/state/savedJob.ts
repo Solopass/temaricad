@@ -4,7 +4,7 @@ import { openFile } from "../io/platform";
 import { type CutExtra, type CutFixes, FOLD_KEYS, isEmpty, noFixes } from "../kernel/cutFixes";
 import { type ReportFiles, carryJob } from "./carryJob";
 import type { CutNumber } from "./cutList";
-import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, readJobZip, rulesOf } from "./jobFile";
+import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, openOf, readJobZip, rulesOf } from "./jobFile";
 import { postNotice } from "./notices";
 import { type OpenPdf, openPdf } from "./pdfFile";
 
@@ -41,16 +41,18 @@ export async function openSavedJob(): Promise<void> {
 export interface JobInHand {
   file: JobFile;
   ticked: string[];
+  /** Panels to release with the next run, as typed. */
+  release: string;
   /** Of the last run in this window. */
   changes: string[] | null;
   message: string;
 }
-export const inHand = (file: JobFile, changes: string[] | null = null, message = ""): JobInHand => ({ file, ticked: file.answered ?? [], changes, message });
+export const inHand = (file: JobFile, changes: string[] | null = null, message = ""): JobInHand => ({ file, ticked: file.answered ?? [], release: "", changes, message });
 /** What the next run is told about the last one. */
-export function goingOn(j: JobInHand): { old: JobFile; answered: number[] } {
+export function goingOn(j: JobInHand): { old: JobFile; answered: number[]; release?: string } {
   const { answered = [], ...file } = j.file;
   const still = answered.filter((q) => j.ticked.includes(q));
-  return { old: { ...file, ...(still.length ? { answered: still } : {}) }, answered: (file.last?.questions ?? []).flatMap((q, i) => (j.ticked.includes(q) ? [i + 1] : [])) };
+  return { old: { ...file, ...(still.length ? { answered: still } : {}) }, answered: openOf(file.last).flatMap((q) => (j.ticked.includes(q.text) ? [q.no] : [])), ...(j.release.trim() ? { release: j.release } : {}) };
 }
 
 /** A new version of the PDF for a job that a window has open. What comes back opens in the window like a saved job. */
@@ -79,12 +81,12 @@ export function numbersOf(drawn: CutNumber[], last: CutNumber[] = []): CutNumber
  * job.json: they move over, so that there is one place to change them.
  */
 export function rulesToFixes(job: JobFile, had: CutFixes | undefined, pdf: CutFixes["pdf"]): { file: JobFile; fixes: CutFixes | null } {
-  type Rules = Partial<Pick<CutExtra, "fold" | "waste" | "stock">>;
+  type Rules = Partial<Pick<CutExtra, "fold" | "bend" | "waste" | "stock">>;
   const given = (t: Parameters<typeof rulesOf>[0]): Rules => {
-    const { fold, waste, stock } = rulesOf(t);
-    return { ...(fold ? { fold } : {}), ...(waste === undefined ? {} : { waste }), ...(stock ? { stock } : {}) };
+    const { fold, bend, waste, stock } = rulesOf(t);
+    return { ...(fold ? { fold } : {}), ...(bend === undefined ? {} : { bend }), ...(waste === undefined ? {} : { waste }), ...(stock ? { stock } : {}) };
   };
-  const rest = <T extends object>(t: T): T => Object.fromEntries(Object.entries(t).filter(([k]) => !([...FOLD_KEYS, "waste", "sheet", "gap", "margin", "turn"] as string[]).includes(k))) as T;
+  const rest = <T extends object>(t: T): T => Object.fromEntries(Object.entries(t).filter(([k]) => !([...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn"] as string[]).includes(k))) as T;
   const extras = (had?.extras ?? []).map((e) => ({ ...e }));
   const put = (color: string | undefined, r: Rules) => {
     if (!Object.keys(r).length) return;

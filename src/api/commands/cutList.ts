@@ -72,6 +72,12 @@ export function foldArg(v: unknown, name: string): number {
   if (!(n >= 0 && n <= MAX_FOLD)) throw new CommandError("bad_args", `"${name}" must be from 0 to 1 m.`, { argument: name });
   return n;
 }
+/** What one fold takes off. */
+export function bendArg(v: unknown): number {
+  const bend = foldArg(v, "bend");
+  if (bend > MAX_BEND) throw new CommandError("bad_args", '"bend" is what one fold takes off, so at most 20 mm.', { argument: "bend" });
+  return bend;
+}
 export function wasteArg(v: unknown): number {
   const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+(\.\d+)?\s*%?\s*$/.test(v) ? parseFloat(v) : NaN;
   if (!(n >= 0 && n <= MAX_WASTE)) throw new CommandError("bad_args", `"waste" must be a percentage from 0 to ${MAX_WASTE}, like 10.`, { argument: "waste" });
@@ -315,8 +321,7 @@ register({
   run(s, a) {
     const color = colorArg(a.color);
     const waste = a.waste === undefined ? undefined : wasteArg(a.waste);
-    const bend = a.bend === undefined ? undefined : foldArg(a.bend, "bend");
-    if (bend !== undefined && bend > MAX_BEND) throw new CommandError("bad_args", '"bend" is what one fold takes off, so at most 20 mm.', { argument: "bend" });
+    const bend = a.bend === undefined ? undefined : bendArg(a.bend);
     const given = foldsGiven(a) || ["sheet", "gap", "margin", "turn"].some((k) => a[k] !== undefined) || waste !== undefined || bend !== undefined;
     if (!given && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom, second, bend, waste or sheet, or clear: true.", { argument: "fold" });
     const mine = (e: CutExtra) => e.color?.toLowerCase() === color?.toLowerCase();

@@ -17,7 +17,7 @@ import { type ColorList, type CutList, type CutLists, type CutListOptions, type 
 import { CUT_WARNING, UNSURE, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, numberAt, sizePaint } from "../state/cutListFiles";
 import { type StockCount, stockSoon } from "../state/cutStock";
 import { stockPdf } from "../state/cutStockFiles";
-import { SUMMARY_FILE } from "../state/panelJob";
+import { SUMMARY_FILE, bendIn } from "../state/panelJob";
 import { type JobFile, type ListRun, jobZip, rulesOf, runJob } from "../state/jobFile";
 import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, openSavedJob, rulesToFixes } from "../state/savedJob";
 import { host } from "../api/host";
@@ -56,21 +56,21 @@ const Panels = memo(function Panels({ list, page, picked, chosen: one, onPanel }
 });
 
 /** Folded edges, waste and the full sheets, as whoever gave the job said. Left empty they are not known, and the list says so. */
-function Extras({ fold, waste, stock, units, all, busy, onSet, onProblem }: { fold: CutFold | null; waste: number | null; stock: CutStock | null; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): void; onProblem(text: string): void }) {
+function Extras({ fold, bend, waste, stock, units, all, busy, onSet, onProblem }: { fold: CutFold | null; bend?: number; waste: number | null; stock: CutStock | null; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): void; onProblem(text: string): void }) {
   const small = (v?: number) => (v === undefined ? "" : v ? lengthText(v, units) : "0");
-  const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? small(firstOf(fold, k)) : ""])), ...Object.fromEntries(SIDES.map((k) => [SECOND[k], small(secondOf(fold, k) || undefined)])), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: small(stock?.margin) }) as Record<(typeof SIDES)[number] | (typeof SECOND)[(typeof SIDES)[number]] | "waste" | "wide" | "long" | "gap" | "margin", string>;
+  const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? small(firstOf(fold, k)) : ""])), ...Object.fromEntries(SIDES.map((k) => [SECOND[k], small(secondOf(fold, k) || undefined)])), bend: small(bend), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: small(stock?.margin) }) as Record<(typeof SIDES)[number] | (typeof SECOND)[(typeof SIDES)[number]] | "bend" | "waste" | "wide" | "long" | "gap" | "margin", string>;
   const [typed, setTyped] = useState(show);
   const [turn, setTurn] = useState(stock?.turn);
   useEffect(() => {
     setTyped(show());
     setTurn(stock?.turn);
-  }, [fold && JSON.stringify(fold), waste, stock && JSON.stringify(stock), units]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fold && JSON.stringify(fold), bend, waste, stock && JSON.stringify(stock), units]); // eslint-disable-line react-hooks/exhaustive-deps
   /** A second fold is only asked about where something folds. */
   const again = SIDES.some((k) => /[1-9]/.test(typed[k]));
   const set = () => {
     const args: Record<string, unknown> = { clear: true };
     try {
-      for (const k of [...SIDES, ...(again ? SIDES.map((q) => SECOND[q]) : [])]) if (typed[k].trim()) {
+      for (const k of [...SIDES, ...(again ? [...SIDES.map((q) => SECOND[q]), "bend" as const] : [])]) if (typed[k].trim()) {
         const v = parseLength(typed[k], units === "in" ? "architectural" : "mm");
         args[k] = v ? `${+v.toFixed(4)}mm` : 0;
       }
@@ -103,6 +103,7 @@ function Extras({ fold, waste, stock, units, all, busy, onSet, onProblem }: { fo
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1" title="Only when the edges fold twice: what the part adds that lies behind the face">
           <span>Second fold, inward:</span>
           {SIDES.map((k) => <label key={k} className="flex items-center gap-1 capitalize">{k} <input className="mac-field w-[46px]" aria-label={`Second fold ${k}`} value={typed[SECOND[k]]} placeholder="none" onChange={(e) => setTyped({ ...typed, [SECOND[k]]: e.target.value })} /></label>)}
+          <label className="flex items-center gap-1" title="Only for the cutting files: a test bend at the shop shows it. 0 when the grooves lie on the edges of the face.">One fold takes off <input className="mac-field w-[46px]" aria-label="One fold takes off" value={typed.bend} placeholder="ask" onChange={(e) => setTyped({ ...typed, bend: e.target.value })} /></label>
         </span>
       )}
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -747,7 +748,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                 </div>
               )}
               <b role="status">{busy || (list ? `${n(list.count, "panel")}, ${n(list.sizes.length, "size")}, ${areaText(list.face, list.units)}${list.joint ? ` (${areaText(list.cover, list.units)} of wall with joints)` : ""}` : all ? `${n(counted.reduce((s, c) => s + c.list.count, 0), "panel")}, ${n(counted.length, "color")}, ${areaText(counted.reduce((s, c) => s + c.list.face, 0), all.units)}` : "")}</b>
-              {(list || all) && <Extras key={all ? "all" : words} all={!!all} fold={all ? (general?.fold ?? null) : list!.fold} waste={all ? (general?.waste ?? null) : list!.waste} stock={all ? (general?.stock ?? null) : list!.stock} units={(all ?? list!).units} busy={!!busy} onProblem={setProblem} onSet={(args) => void apply("cutlist.extra", { ...args, ...(all ? {} : { color: words }) })} />}
+              {(list || all) && <Extras key={all ? "all" : words} all={!!all} fold={all ? (general?.fold ?? null) : list!.fold} bend={bendIn(fixes, all ? null : color)} waste={all ? (general?.waste ?? null) : list!.waste} stock={all ? (general?.stock ?? null) : list!.stock} units={(all ?? list!).units} busy={!!busy} onProblem={setProblem} onSet={(args) => void apply("cutlist.extra", { ...args, ...(all ? {} : { color: words }) })} />}
               {list?.stock && (
                 <details className="shrink-0">
                   <summary className="cursor-pointer" aria-label="Sheets to buy"><b>{stock ? stock.notes[0] : "Working out the full sheets\u2026"}</b></summary>
@@ -758,7 +759,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                 <details className="shrink-0 border border-[#bbb] p-2" open={wholeOpen} onToggle={(e) => setWholeOpen(e.currentTarget.open)}>
                   <summary className="cursor-pointer"><b>Whole job in one file</b></summary>
                   <div className="flex flex-col gap-1 pt-1">
-                    {going && <JobAnswers job={going} busy={!!busy} hint="First change here what the answer changes: a panel's size, folded edges, waste or the full sheet. Then tick the question and save the job again. Panels keep their numbers." onTicked={(ticked) => setJob({ ...going, ticked })} />}
+                    {going && <JobAnswers job={going} busy={!!busy} hint="First change here what the answer changes: a panel's size, folded edges, waste or the full sheet. Then tick the question and save the job again. Panels keep their numbers." onTicked={(ticked) => setJob({ ...going, ticked })} onRelease={(release) => setJob({ ...going, release })} />}
                     <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste what the job giver wrote. Sizes and panel numbers in it are looked up on the sheets." onChange={(e) => setAsked(e.target.value)} />
                     {list && !every && <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
                     <span className="flex flex-wrap items-center gap-2">

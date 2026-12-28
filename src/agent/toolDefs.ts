@@ -228,7 +228,7 @@ const SECOND_FOLDS = {
 };
 const ASKED = { type: "string", description: "What the user wrote about this job, word for word, with every size. Amounts that are not in it are refused." };
 const FOLDER = { type: "string", description: "Folder of the job in the agent folder. Leave it out for a new job; to go on with one, the folder that the last answer named." };
-const ANSWERED = { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Numbers of the questions of the last run that the user has answered now." };
+const ANSWERED = { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Numbers of the questions, or of what was to look at, of the last run that the user has settled now. The panels they held are free then." };
 const HOLE_EDGES = {
   sides: { type: "string", description: 'From the holes to the left and right edge, with the unit: "2 in".' },
   left: { type: "string" },
@@ -559,6 +559,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         top: { type: "string" },
         bottom: { type: "string" },
         ...SECOND_FOLDS,
+        bend: { type: "string", description: "What one fold takes off, from the shop's test bend, with its unit. Only for cutting files, and only as the user gives it." },
         waste: { type: "number", minimum: 0, maximum: 100, description: "Percent, only as the user gives it." },
         sheet: { type: "string", description: 'The size of a full sheet of material: "62 x 196 in". Only as the user gives it.' },
         gap: { type: "string", description: "Room for the cutter between two pieces, only as the user gives it." },

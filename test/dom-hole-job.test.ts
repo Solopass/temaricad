@@ -92,7 +92,9 @@ test("the panels without holes are chosen, and every file of the job comes in on
 
   // The answers: 4" at the foot of K-9, and the thickness.
   const thick = [...w.el.querySelectorAll<HTMLLabelElement>('[aria-label="Questions of this job"] label')].find((l) => l.textContent!.includes("How thick"))!;
-  await act(async () => thick.querySelector("input")!.click());
+  expect(thick.querySelector("input")!.disabled).toBe(true);
+  expect(thick.textContent).toContain('Type it at "Panel thickness"');
+  await w.type("Panel thickness", "3/8");
   await w.press("Other Distances");
   await w.type("Panels of row 2", "K-9");
   await w.type("Row 2, bottom edge", "4");

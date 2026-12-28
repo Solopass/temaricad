@@ -19,10 +19,11 @@ import type { CutPage } from "./cutList";
 import { CHECK_WARNING, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
 import { holeDims } from "./holeDims";
-import { type JobItem, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, questionsOf, stillOpen } from "./panelJob";
+import { type JobItem, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, THICK_ASK, questionsOf, stillOpen } from "./panelJob";
 import { type EdgeKind, type HolePanel, checkHoles, copyHoles, edgeKinds, edgeOf, findHoles, holeCircles, panelSize, panelsWithNumbers } from "./panelHoles";
 import { drawnParts, partFiles } from "./panelParts";
 import { drawingOntoPdf } from "./ontoPdf";
+import { type ColorState, NOT_RIGHT, type PanelState, countText, holdLines, reachOf, statesOf, totalOf } from "./openQuestions";
 import type { Patch } from "./ops";
 
 /** Distances from the holes to the edges that somebody gave, for all panels or only for some, mm. */
@@ -61,6 +62,9 @@ export interface HoleJobDone {
   items: JobItem[];
   /** Answered questions that would have come again. */
   settled: string[];
+  /** By the ids of the outlines on the drawing: what the panels with new holes wait for. */
+  states: Map<Id, PanelState>;
+  open: ColorState["sizes"];
   message: string;
   summary: string;
   result: HoleJobResult;
@@ -293,7 +297,10 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   const first = firstCheck([page], job.asked, 1);
   const asks: Omit<JobItem, "no">[] = [];
   const know: Omit<JobItem, "no">[] = [];
-  const ask = (text: string, ps: HolePanel[]) => void asks.push({ ask: true, text, places: ps.map(spot) });
+  const idsOf = (ps: HolePanel[]) => ps.flatMap((p) => (ids.has(p.e.id) ? [p.e.id] : []));
+  /** What isn't about certain panels holds them all: see openQuestions. */
+  const everyOne = made.map(({ p }) => p.e.id);
+  const ask = (text: string, ps: HolePanel[]) => void asks.push({ ask: true, text, places: ps.map(spot), holds: idsOf(ps) });
   const names = (ps: HolePanel[]) => listed(uniq(ps.map((p) => p.name)).sort(byMark));
   const strips = bare.filter((b) => b.why === "strip").map((b) => b.panel);
   if (strips.length) {
@@ -324,29 +331,36 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   const begun = made.filter(({ d }) => d.kept).map((m) => m.p);
   if (begun.length) ask(`${names(begun)} ${begun.length === 1 ? "has" : "have"} only one hole on the sheet. I kept it and added the rest. Is that right?`, begun);
   const older = made.filter(({ d }) => d.before).map((m) => m.p);
-  if (older.length) know.push({ ask: false, text: `${names(older)}: ${older.length === 1 ? "this panel is" : "these panels are"} as before, so ${older.length === 1 ? "it keeps its" : "they keep their"} holes from the older version of the PDF. The other panels of the new one would give ${older.length === 1 ? "it" : "them"} holes at other places. Look whether the old ones still fit.`, places: older.map(spot) });
+  if (older.length) know.push({ ask: false, text: `${names(older)}: ${older.length === 1 ? "this panel is" : "these panels are"} as before, so ${older.length === 1 ? "it keeps its" : "they keep their"} holes from the older version of the PDF. The other panels of the new one would give ${older.length === 1 ? "it" : "them"} holes at other places. Look whether the old ones still fit.`, places: older.map(spot), holds: idsOf(older) });
   const shared = made.some(({ p }) => marked.some((q) => q.e.id !== p.e.id && plain(q.mark!) === plain(p.mark!) && sizeOf(q) !== sizeOf(p)));
   // Words such as "NO TOP HOLES" that stand beside the panels.
   const notes = joinTexts(page.sheet.texts).filter((t) => /\bno\s+(?:\w+\s+){0,2}holes?\b/i.test(t.text));
   const loose = notes.filter((t) => !marked.some((p) => { const { box: b } = spot(p); return t.c.x > b.minX && t.c.x < b.maxX && t.c.y > b.minY && t.c.y < b.maxY; }));
-  if (loose.length) asks.push({ ask: true, text: `The sheet says ${uniq(loose.map((t) => `"${t.text.trim()}"`)).join(" and ")} beside the panels. Which ones does that mean?`, places: loose.map((t) => ({ page: page.page, box: textBox(t) })) });
+  if (loose.length) asks.push({ ask: true, text: `The sheet says ${uniq(loose.map((t) => `"${t.text.trim()}"`)).join(" and ")} beside the panels. Which ones does that mean?`, holds: everyOne, places: loose.map((t) => ({ page: page.page, box: textBox(t) })) });
   for (const [text, ps] of doubts) {
     if (/ask /i.test(text)) ask(`${names(ps)}: ${text}`, ps);
-    else know.push({ ask: false, text: `${names(ps)}: ${text}`, places: ps.map(spot) });
+    else know.push({ ask: false, text: `${names(ps)}: ${text}`, places: ps.map(spot), holds: idsOf(ps) });
   }
-  for (const { panel, why, text } of bare) if (why === "other") know.push({ ask: false, text: `${panel.name} got no holes: ${text}.`, places: [spot(panel)] });
+  for (const { panel, why, text } of bare) if (why === "other") know.push({ ask: false, text: `${panel.name} got no holes: ${text}.`, places: [spot(panel)], holds: [] });
   for (const p of checked.problems) {
     // The first check asks about numbers that two panels share.
     if (p.type === "double-number" && shared) continue;
-    know.push({ ask: false, text: p.message, places: made.filter((m) => m.p.name === p.panel).map((m) => spot(m.p)) });
+    const those = made.flatMap((m) => (m.p.name === p.panel ? [m.p] : []));
+    know.push({ ask: false, text: p.message, places: those.map(spot), holds: idsOf(those) });
   }
   const sizeless = read.kinds.filter((q) => q.size === null && q.dots);
-  if (sizeless.length) asks.push({ ask: true, text: `The sheet doesn't say how wide the holes are that its ${sizeless.map((q) => q.dots).join(" and ")} dots stand for. How wide are they? Until then there are no cutting files.`, places: [] });
-  if (!job.thickness) asks.push({ ask: true, text: "How thick are the panels? With that I can check that holes don't stand too far apart or too far from the edges.", places: [] });
-  for (const q of first.findings) (q.ask ? asks : know).push({ ask: !!q.ask, text: q.ask ?? q.text, places: q.places });
-  for (const q of read.doubts) if ((q.type === "scale" || (q.type === "hole-size" && !/Give the size/.test(q.text)))) know.push({ ask: false, text: q.text, places: [] });
-  const { open: still, settled } = stillOpen(asks, job);
-  const items: JobItem[] = [...still, ...know].map((q, i) => ({ no: i + 1, ...q }));
+  if (sizeless.length) asks.push({ ask: true, text: `The sheet doesn't say how wide the holes are that its ${sizeless.map((q) => q.dots).join(" and ")} dots stand for. How wide are they? Until then there are no cutting files.`, places: [], holds: everyOne });
+  if (!job.thickness) asks.push({ ask: true, text: `${THICK_ASK} With that I can check that holes don't stand too far apart or too far from the edges.`, places: [], holds: everyOne });
+  const placed = made.map(({ p }) => ({ key: p.e.id, ...spot(p) }));
+  for (const q of first.findings) (q.ask ? asks : know).push({ ask: !!q.ask, text: q.ask ?? q.text, places: q.places, holds: reachOf(q, placed).map((p) => p.key) });
+  for (const q of read.doubts) if ((q.type === "scale" || (q.type === "hole-size" && !/Give the size/.test(q.text)))) know.push({ ask: false, text: q.text, places: [], holds: everyOne });
+  const { open: still, settled } = stillOpen([...asks, ...know], job);
+  const items: JobItem[] = still.map((q, i) => ({ no: i + 1, ...q }));
+  const states = statesOf(items, everyOne);
+  const byName = new Map<string, HolePanel[]>();
+  for (const { p } of made) (byName.get(p.name) ?? byName.set(p.name, []).get(p.name)!).push(p);
+  const waitsOf = (ps: HolePanel[]) => uniq(ps.flatMap((p) => states.get(p.e.id)!.waits)).sort((a, b) => a - b);
+  const opened = [...byName].map(([id, ps]) => { const waiting = ps.filter((p) => states.get(p.e.id)!.waits.length).length; return { id, count: ps.length, released: 0, open: ps.length - waiting, waiting, waits: waitsOf(ps) }; });
   const message = questionsOf(items, job.pdf);
 
   // ---- Files ----
@@ -357,13 +371,13 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   const parts = drawnParts(s.doc, s.index.ctx ?? {});
   // Only the new ones: the others are not part of this job.
   const mine = { ...parts, unnumbered: [], groups: parts.groups.map((g) => ({ ...g, parts: g.parts.filter((q) => ids.has(q.panel.e.id)) })).filter((g) => g.parts.length) };
-  const cut = partFiles(s.doc, mine);
+  const cut = partFiles(s.doc, mine, { state: (p) => states.get(p.e.id) });
   const fixedAt = (p: HolePanel) => { const h = local(p).find((q) => q.fixed); return h ? `${say(h.x)} from the left, ${say(high(p.box) - h.y)} from the top` : "none"; };
-  const rows: Cell[][] = made.map(({ p, d }) => [p.name, say(wide(p.box)), say(high(p.box)), p.holes.length, d.columns, d.rows, d.across, d.down, fixedAt(p), d.kept ? "1 hole was on the sheet already" : null]);
+  const rows: Cell[][] = made.map(({ p, d }) => [p.name, say(wide(p.box)), say(high(p.box)), p.holes.length, d.columns, d.rows, d.across, d.down, fixedAt(p), waitsOf([p]).join(", ") || null, d.kept ? "1 hole was on the sheet already" : null]);
   const spots: Cell[][] = made.flatMap(({ p }) => local(p).map((h, i): Cell[] => [p.name, i + 1, say(h.x), say(high(p.box) - h.y), +(h.x / (imperial ? MM_PER.in : 1)).toFixed(3), +((high(p.box) - h.y) / (imperial ? MM_PER.in : 1)).toFixed(3), say(h.d), h.fixed ? "fixed" : "sliding"]));
   const unit = imperial ? "in" : "mm";
   const tabs: Sheet[] = [
-    { name: "Panels", widths: [12, 14, 14, 8, 9, 7, 34, 34, 36, 30], rows: [["Panel", "Width", "Height", "Holes", "Columns", "Rows", "Across, from the left edge", "Down, from the top edge", "Fixed hole", "Note"], ...rows] },
+    { name: "Panels", widths: [12, 14, 14, 8, 9, 7, 34, 34, 36, 22, 30], rows: [["Panel", "Width", "Height", "Holes", "Columns", "Rows", "Across, from the left edge", "Down, from the top edge", "Fixed hole", "Waits for no.", "Note"], ...rows] },
     { name: "Holes", widths: [12, 8, 16, 16, 16, 16, 10, 10], rows: [["Panel", "Hole", "From the left", "From the top", `From the left, ${unit}`, `From the top, ${unit}`, "Width", "Kind"], ...spots] },
     ...(bare.length ? [{ name: "Without holes", widths: [12, 14, 14, 70], rows: [["Panel", "Width", "Height", "Why"], ...bare.map(({ panel, why, text }): Cell[] => [panel.name, say(wide(panel.box)), say(high(panel.box)), text ?? WHY[why]])] }] : []),
     { name: "Distances", widths: [40, 14, 60], rows: [["Edge at", "Distance", "From"], ...distances()] },
@@ -393,6 +407,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     `  Rows and columns follow ${given ? names(from) : "the drilled panels that are most alike in size"}${job.spacing ? `, with at most ${say(job.spacing)} between holes, as given` : ""}.`, "",
     ...(cut.left.length || cut.check.length ? ["CUTTING FILES", ...cut.left.map((l) => `  No file for ${listed(l.panels)}: ${l.why}`), ...cut.check.map((c) => `  ${c}`), ""] : []),
     ...(changes ? ["CHANGED SINCE THE LAST RUN", ...(changes.length ? changes.map((c) => `  ${c}`) : ["  Nothing in the holes."]), ""] : []),
+    "WHAT WAITS FOR AN ANSWER", `  ${countText(totalOf(opened))}`, ...holdLines(items, made.map(({ p }) => ({ key: p.e.id, name: p.name }))).map((l) => `    ${l}`), `  ${NOT_RIGHT.replace(", then release it yourself", "")} An engineer has to agree too.`, "",
     asks.length ? `TO ASK: ${n(items.filter((q) => q.ask).length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.", "",
     "LOOK AT THIS YOURSELF", ...items.filter((q) => !q.ask).map((q) => `  ${q.no}. ${q.text}`),
     ...(dims.crowded.length ? [`  Some dimensions of ${listed(uniq(dims.crowded.map((c) => c.panel.name)))} had no free place and lie over something.`] : []),
@@ -401,7 +416,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   ];
   const summary = `${lines.join("\n")}\n`;
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, doc: s.doc, items, settled, message, summary, result, changes, panels: made.map(({ p, d }) => ({ panel: p.name, size: sizeOf(p), holes: p.holes.length, columns: d.columns, rows: d.rows, across: d.across, down: d.down })) };
+  return { files, doc: s.doc, items, settled, states, open: opened, message, summary, result, changes, panels: made.map(({ p, d }) => ({ panel: p.name, size: sizeOf(p), holes: p.holes.length, columns: d.columns, rows: d.rows, across: d.across, down: d.down })) };
 }
 const WHY = { strip: "too narrow for two lines of holes, asked", none: "the sheet says no holes", left: "left out, as given", has: "has its holes on the sheet already", other: "no hole fits" };
 

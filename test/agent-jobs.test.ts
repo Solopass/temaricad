@@ -59,7 +59,9 @@ test("a cut list job in one call: every file, the drawing and its cutting files"
   expect(Object.keys(r)[0]).toBe("status");
   expect(r).toMatchObject({ folder: "wall oak job", colors: [{ color: "PANEL COLOR A: OAK", panels: 15 }], notInThisJob: ["PANEL COLOR B: SLATE GRAY"], rules: { fold: "1 in" } });
   expect(r.questions.join()).toContain("full sheets");
-  expect(r.questions.join()).not.toContain("fold back");
+  expect(r.questions.join()).not.toContain("Do the panel edges fold back");
+  expect(r.waiting[0]).toBe("All 15 panels wait for an answer.");
+  expect(r.tellUser).toContain("only the user releases panels");
   expect(r.tellUser).toContain("nobody has checked");
   expect(r.openNow).toContain("Drawing.tcad");
   for (const f of [...r.files, "job.json"]) expect(existsSync(join(dir, "wall oak job", f))).toBe(true);

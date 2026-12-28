@@ -21,10 +21,10 @@ import { type ComparedPages, compareFiles } from "./compareFiles";
 import type { Fit } from "../kernel/compareSheets";
 import { type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, colorNamed, hexOf, isRect, makeCutList, namedColors, readCutPage, sheetColors, wordsOf, type SheetColor } from "./cutList";
 import { mm, numberAt, plate, words } from "./cutListFiles";
-import { type JobFile, type JobInput, type HolesRun, type ListRun, type SavedJob, edgesArg, holeRules, holeSizes, holesOnPage, isHoleJob, rulesOf, runHoleJob, runListJob } from "./jobFile";
+import { type JobFile, type JobInput, type HolesRun, type ListRun, type SavedJob, edgesArg, holeRules, holeSizes, holesOnPage, isHoleJob, openOf, rulesOf, runHoleJob, runListJob } from "./jobFile";
 import { type HoleJobResult, marksIn } from "./holeJob";
 import { findHoles, panelSize, panelsWithNumbers } from "./panelHoles";
-import { type PanelJob, SUMMARY_FILE, listOptions } from "./panelJob";
+import { type PanelJob, SUMMARY_FILE, listOptions, recalledIn } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
 import { type Placed, partnersOf, sameOutline } from "./samePlace";
 
@@ -277,6 +277,7 @@ async function carryList(i: CarryInput): Promise<CarriedJob | undefined> {
     ...(job.pages ? { pages: newPages } : {}),
     ...(job.scale ? { scale: scaleTo(job.scale)! } : {}),
     ...(job.colors ? { colors: job.colors.length ? kept : [] } : {}),
+    ...(job.released ? { released: Object.fromEntries(Object.entries(job.released).map(([c, all]) => [renamed.get(c.toLowerCase()) ?? c, all])) } : {}),
     last: { ...last, print, numbers, result: { colors: last.result.colors.map((c) => ({ ...c, color: renamed.get(c.color.toLowerCase()) ?? c.color })) } },
   };
   await i.on?.("Counting with what was carried over\u2026");
@@ -341,13 +342,16 @@ async function carryList(i: CarryInput): Promise<CarriedJob | undefined> {
   }
   if (odd.length) notes.push(`Some panels that did not change have another number now: ${listed(uniq(odd))}. Go by the new list.`);
 
+  // What a person released can be at the shop already.
+  const given = Object.values(run.job.released ?? {}).flat().map((r) => r.panel);
+  const recalled = [...recalledIn(run.done), ...uniq(panels.filter((p) => p.was && p.was === p.now && given.includes(p.was)).map((p) => `${p.was} is released, and one of them is drawn differently now, with the size as before.`))];
   const { settled } = run.done;
-  const had = uniq([...(job.answered ?? []), ...(i.answered ?? []).map((k) => last.questions[k - 1])]);
-  const asked = run.done.items.filter((q) => q.ask).map((q) => (q.about ? `${q.about}: ${q.text}` : q.text));
+  const had = uniq([...(job.answered ?? []), ...(i.answered ?? []).flatMap((k) => openOf(last).find((q) => q.no === k)?.text ?? [])]);
+  const asked = run.done.items.filter((q) => q.ask || q.holds.length).map((q) => (q.about ? `${q.about}: ${q.text}` : q.text));
   run.job.answered = settled;
   if (!settled.length) delete run.job.answered;
   const report = reportOf({
-    i, pages, panels, same, elsewhere, retired, counts, notes,
+    i, pages, panels, same, elsewhere, retired, counts, notes, recalled,
     corrections: moved?.lines ?? [],
     answers: { kept: settled.length, again: had.filter((q) => asked.includes(q)), ended: had.filter((q) => !asked.includes(q) && !settled.includes(q)) },
     rule: run.changes?.filter((c) => /folded edges|: waste /.test(c)) ?? [],
@@ -651,8 +655,8 @@ async function carryHoles(i: CarryInput): Promise<CarriedJob | undefined> {
   }
   for (const q of b.panels) if (!seen.has(q)) { const h = holesOf(result, q); panels.push({ what: "new", now: q.mark, page: q.page, ring: q.ring, text: `${q.mark}, ${q.size}${h ? `, which got ${n(h.holes.length, "hole")}` : result.bare.some((m) => plainMark(m) === plainMark(q.mark)) ? ", without holes" : ""}` }); }
   const { settled } = run.done;
-  const had = uniq([...(job.answered ?? []), ...(i.answered ?? []).map((k) => last.questions[k - 1])]);
-  const asked = run.done.items.filter((q) => q.ask).map((q) => q.text);
+  const had = uniq([...(job.answered ?? []), ...(i.answered ?? []).flatMap((k) => openOf(last).find((q) => q.no === k)?.text ?? [])]);
+  const asked = run.done.items.filter((q) => q.ask || q.holds.length).map((q) => q.text);
   run.job.answered = settled;
   if (!settled.length) delete run.job.answered;
   const report = reportOf({
@@ -672,6 +676,8 @@ interface Told {
   elsewhere: number;
   retired: string[];
   counts: string[];
+  /** Released panels that are not what they were. */
+  recalled?: string[];
   corrections: string[];
   answers: { kept: number; again: string[]; ended: string[] };
   notes: string[];
@@ -709,6 +715,8 @@ function reportOf(t: Told): CarryReport & { others: ReturnType<typeof otherChang
   if (elsewhere) out.push(`${n(elsewhere, "panel")} of these ${elsewhere === 1 ? "stands" : "stand"} at another place now, with the same size.`);
   out.push("");
   const part = (title: string, lines: string[]) => { if (lines.length) out.push(title, ...lines.map((l) => `  ${l}`), ""); };
+  const recalled = t.recalled ?? [];
+  part("STOP: PANELS THAT WERE RELEASED FOR CUTTING", [...recalled, ...(recalled.length ? ["Ask the shop today whether they are cut already."] : [])]);
   part("CHANGED", of("changed"));
   part("NEW", of("new"));
   part("GONE", of("gone"));
@@ -733,6 +741,7 @@ function reportOf(t: Told): CarryReport & { others: ReturnType<typeof otherChang
   out.push("Two versions are compared by their lines and words. Look through the new sheets yourself as well.");
   const lines = [
     first,
+    ...recalled.map((r) => `STOP, a released panel has changed. ${r}`),
     ...stop,
     ...(["changed", "new", "gone"] as const).flatMap((w) => of(w).map((l) => `${{ changed: "Changed", new: "New", gone: "Gone" }[w]}: ${l}.`)),
     ...corrections, ...answers.again.map((q) => `Asked again: ${q}`), ...notes,
@@ -772,7 +781,7 @@ function markedChanges(bytes: Uint8Array, panels: PanelChange[], others: ReturnT
 }
 
 function finish(i: CarryInput, run: ListRun | HolesRun, { others, ...report }: ReturnType<typeof reportOf>, _pages: Pages, fixes: CutFixes | undefined): CarriedJob {
-  const head = `THE PDF IS A NEW VERSION\n  ${report.lines.slice(0, report.retired.length ? 2 : 1).join("\n  ")}\n  Read "${CHANGES_FILE}" before anything is cut.\n`;
+  const head = `THE PDF IS A NEW VERSION\n  ${report.lines.filter((l, k) => !k || /^(?:STOP|Do not cut)/.test(l)).join("\n  ")}\n  Read "${CHANGES_FILE}" before anything is cut.\n`;
   const own: ReportFiles["files"] = [{ name: CHANGES_FILE, data: report.text }];
   if (report.panels.some((p) => p.ring) || others.length) own.push({ name: CHANGES_PDF, data: markedChanges(i.now.bytes, report.panels, others) });
   const added = { head, files: own };
