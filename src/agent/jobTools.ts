@@ -118,7 +118,8 @@ const pdfsOpen = async <T,>(bytes: Uint8Array, work: (file: Awaited<ReturnType<t
   }
 };
 /** Words of the command line. */
-const forModel = (s: string) => s.replace(/, with pages\./, ", with page.").replace(/ Compare Versions in the app and tcad compare say.*$/, "").replace("Make a new job for this one", "Give folder a new name");
+const forModel = (s: string) => s.replace(/, with pages\./, ", with page.").replace(/ Compare Versions in the app and tcad compare say.*$/, "").replace("Make a new job for this one", "Give folder a new name")
+  .replace(/ Say (?:which scale the panels are drawn at|at which scale it was printed)\./, " Ask the user for the scale of the page. Then read_panels takes it as printed, and copy_holes gives the panels their holes.");
 
 /** Questions and things to look at: all of them where they fit, else the first and where the rest stands. */
 const lines = (items: JobItem[], most: number) => short(items.map((q) => `${q.no}. ${wordingOf(q)}`), most);
@@ -152,7 +153,7 @@ async function handOver(run: ListRun | HolesRun, a: Args, was: Before, host: Age
       rules: rulesIn(run.job),
       questions: lines(asks, 25),
       lookAt: lines(look, 15),
-      ...(run.changes ? { changes: run.changes.length ? short(run.changes, 25) : "Nothing in the counts, sizes and holes." } : {}),
+      ...(run.changes ? { changes: run.changes.length ? short(run.changes, 25) : run.kind === "holes" ? "Nothing in the holes." : "Nothing in the counts, sizes and folds." } : {}),
       ...(kept ? { kept: `Somebody had changed the drawing since the last run. That one is now "${kept}".` } : {}),
     },
     asks: asks.length,

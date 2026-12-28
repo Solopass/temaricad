@@ -54,7 +54,7 @@ export interface PanelJob extends JobRules {
 }
 /** What one run came to, to say at the next one what is different. */
 export interface JobResult {
-  colors: { color: string; name: string; panels: number; face: number; sheets?: number; sizes: { id: string; width: number; height: number; count: number }[] }[];
+  colors: { color: string; name: string; panels: number; face: number; sheets?: number; /** Folded edges in words. */ fold?: string; sizes: { id: string; width: number; height: number; count: number }[] }[];
 }
 export interface JobItem {
   /** As on the marked PDF. Questions come first. */
@@ -185,7 +185,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const items = itemsOf(first, made, elses, several, job);
   const { units } = made[0].list;
   const message = questionsOf(items, job.pdf);
-  const result: JobResult = { colors: made.map(({ color, name, list, stock }) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), sizes: list.sizes.map((s) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count })) })) };
+  const result: JobResult = { colors: made.map(({ color, name, list, stock }) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), fold: list.fold ? foldText(list.fold, list.units) : "not given", sizes: list.sizes.map((s) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count })) })) };
 
   const files: JobDone["files"] = [];
   const names = new Set<string>();
@@ -361,6 +361,8 @@ export function changesOf(before: JobResult, now: JobResult, units: SheetUnits):
     if (was.panels !== c.panels) out.push(`${c.name}: ${n(c.panels, "panel")}, before ${was.panels}.`);
     if (Math.abs(was.face - c.face) > 600) out.push(`${c.name}: ${areaText(c.face, units)} of face, before ${areaText(was.face, units)}.`);
     if (was.sheets !== c.sheets) out.push(`${c.name}: ${c.sheets === undefined ? "no full sheets counted" : n(c.sheets, "full sheet")}, before ${was.sheets ?? "not counted"}.`);
+    // The sizes below are those of the visible face, so a fold changes none of them.
+    if (was.fold !== undefined && was.fold !== c.fold) out.push(`${c.name}: folded edges ${c.fold}, before ${was.fold}, so the cut sizes are others.`);
     const size = (s: { width: number; height: number }) => `${lengthText(s.width, units)} x ${lengthText(s.height, units)}`;
     const lines: string[] = [];
     for (const s of c.sizes) {
@@ -414,7 +416,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, notes, file
   if (others.length) out.push(`Also in the color key, but not in this job: ${others.join("; ")}.`, "");
   if (job.before) {
     const lines = changesOf(job.before, result, units);
-    out.push("CHANGED SINCE THE LAST RUN", ...(lines.length ? lines.map((l) => `  ${l}`) : ["  Nothing in the counts, sizes and numbers."]), "");
+    out.push("CHANGED SINCE THE LAST RUN", ...(lines.length ? lines.map((l) => `  ${l}`) : ["  Nothing in the counts, sizes, folds and numbers."]), "");
   }
   out.push(asks.length ? `TO ASK: ${n(asks.length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.");
   if (job.answered?.length) out.push(`  ${n(job.answered.length, "question")} marked as answered ${job.answered.length === 1 ? "is" : "are"} left out.`);
