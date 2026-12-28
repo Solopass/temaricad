@@ -282,6 +282,8 @@ interface Frame {
   angle: number;
   w: number;
   h: number;
+  /** How high its ends are when they are plumb on a slope: more than `h`, which is square to the slope. */
+  plumb?: number;
 }
 const upright = (b: Box): Frame => ({ c: mid(b), angle: 0, w: wide(b), h: high(b) });
 /** Whether a length stands over the middle of a panel and close to it, as the text of a dimension from edge to edge does. How far away, or null. */
@@ -357,14 +359,15 @@ export function framed(ring: Vec2[]): Framed {
   if (!skew.length) return plain;
   const plumb = side.filter((s) => Math.abs(Math.cos(s.a)) < 0.012);
   if (ring.length === 4 && plumb.length === 2 && skew.length === 2 && Math.abs(plumb[0].l - plumb[1].l) < 0.3) {
-    // Its length along the slope and the height of its ends.
+    // Its length along the slope. Its height is square to that, as a shop cuts it and as the panels beside it with square ends have it.
     const [w, h] = [(skew[0].l + skew[1].l) / 2, (plumb[0].l + plumb[1].l) / 2];
     const low = skew.find((s) => s.q.x > s.p.x) ?? skew[0];
     const angle = Math.atan2(low.q.y - low.p.y, low.q.x - low.p.x);
     // Across the slope it is as wide as the ends are apart.
     const lean = h * Math.sin(angle);
     const [hx, hy] = [lean, h * Math.cos(angle)];
-    return { frame: { c: mid(b), angle, w, h }, ring: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w + hx, y: hy }, { x: hx, y: hy }], slope: angle };
+    const left = Math.min(0, hx);
+    return { frame: { c: mid(b), angle, w, h: hy, plumb: h }, ring: [{ x: -left, y: 0 }, { x: w - left, y: 0 }, { x: w + hx - left, y: hy }, { x: hx - left, y: hy }], slope: angle };
   }
   const long = side.reduce((p, q) => (q.l > p.l ? q : p));
   if (square(long.a) || plumb.length === 2) return plain;
@@ -427,7 +430,8 @@ const unlike = (p: Found, i: 0 | 1) => p.written[i] && Math.abs((i ? p.height : 
 /** A size written over the middle of a panel, or of its row, that is close to what is drawn and not it. */
 function misfit(p: Found, i: 0 | 1): number | null {
   const drawn = p.drawn[i];
-  const near = (f: Frame, far: number) => p.r.said.filter((q) => { const off = Math.abs(q.v - drawn); return off < 0.1 * drawn && off > 0.2 * p.r.K && (over(q, f, i === 1) ?? 99) < far && !p.r.fits(q); }).map((q) => q.v);
+  const ends = i && p.own.frame.plumb ? p.own.frame.plumb * p.r.K : null;
+  const near = (f: Frame, far: number) => p.r.said.filter((q) => { if (ends !== null && Math.abs(q.v - ends) <= slack(ends, p.r.scale)) return false; const off = Math.abs(q.v - drawn); return off < 0.1 * drawn && off > 0.2 * p.r.K && (over(q, f, i === 1) ?? 99) < far && !p.r.fits(q); }).map((q) => q.v);
   const all = [...near(p.own.frame, 30), ...(p.row?.[i] ? near(upright(p.row[i]!), 40) : [])];
   return all.sort((a, b) => Math.abs(a - drawn) - Math.abs(b - drawn))[0] ?? null;
 }
@@ -483,6 +487,16 @@ function alongRows(ps: Found[]) {
       const told = row.map((p) => p.dims[i]).filter((v) => v !== null);
       const v = told.length ? told.sort((x, y) => told.filter((q) => q === y).length - told.filter((q) => q === x).length)[0] : written(first.r, box, upright(box), i === 1);
       for (const p of row) p.dims[i] ??= v;
+    }
+    // Further along, between the same two lines, it is the same size as well.
+    const told = plain.filter((p) => p.dims[i] !== null);
+    const fair = (p: Found, v: number) => Math.abs(v - p.drawn[i]) < 0.03 * p.drawn[i];
+    for (const p of plain) if (p.dims[i] === null) p.dims[i] = told.find((q) => Math.abs(q.box[lo] - p.box[lo]) < 0.12 && Math.abs(q.box[hi] - p.box[hi]) < 0.12 && fair(p, q.dims[i]!))?.dims[i] ?? null;
+    // The same size is written at every panel of a row, and the lines of some are further off than those of the others.
+    const [from, to] = i ? (["minX", "maxX"] as const) : (["minY", "maxY"] as const);
+    for (const p of plain) if (p.dims[i] === null) {
+      const v = p.r.said.filter((q) => fair(p, q.v) && !p.r.fits(q) && (over(q, p.own.frame, i === 1) ?? 99) < 40).sort((q, s) => Math.abs(q.v - p.drawn[i]) - Math.abs(s.v - p.drawn[i]))[0]?.v;
+      if (v !== undefined && told.filter((q) => Math.abs(q.dims[i]! - v) < 0.1 && Math.abs(q.box[from] - p.box[from]) < 0.12 && Math.abs(q.box[to] - p.box[to]) < 0.12).length > 1) p.dims[i] = v;
     }
   }
 }
@@ -983,7 +997,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
         const beside = near.length && near.every((q) => Math.abs(q - near[0]) < 0.3) ? near[0] : null;
         // Among dozens drawn alike, what is written at one or two belongs to something else beside them.
         const rare = own !== null && set.length >= 20 && votes.get(Math.round(own * 100) / 100)! < 0.05 * set.length && Math.abs(own - drawn) > step / 2;
-        const v = own !== null && !rare && (votes.get(Math.round(own * 100) / 100)! > 1 || set.length < 5 || Math.abs(own - drawn) < near1) ? own : all && Math.abs(best - drawn) < near1 ? best : near.length >= 0.2 * set.filter((q) => q.area === p.area).length ? beside : null;
+        const v = own !== null && !rare && ((!p.own.frame.angle && atEdges(p.r, p.box, i === 1) === own) || votes.get(Math.round(own * 100) / 100)! > 1 || set.length < 5 || Math.abs(own - drawn) < near1) ? own : all && Math.abs(best - drawn) < near1 ? best : near.length >= 0.2 * set.filter((q) => q.area === p.area).length ? beside : null;
         p[i ? "height" : "width"] = v ?? Math.round(drawn / step) * step;
         p.written[i] = v !== null;
       }
@@ -1038,14 +1052,16 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   for (const p of pieces) {
     const [sx, sy] = [p.width / p.own.frame.w, p.height / p.own.frame.h];
     p.shape = p.own.ring.map((q) => ({ x: q.x * sx, y: q.y * sy }));
-    if (p.ring.length === 4 && Math.abs(ringArea(p.shape)) > 0.99 * p.width * p.height) p.shape = [{ x: 0, y: 0 }, { x: p.width, y: 0 }, { x: p.width, y: p.height }, { x: 0, y: p.height }];
+    // Lines a hair out of square are rounded ones. A long panel with a slanted end fills nearly all of its box too, so its corners tell.
+    const hair = Math.max(step, 1.5 * p.r.off * p.r.K);
+    if (p.ring.length === 4 && !p.own.slope && p.shape.every((q) => Math.min(q.x, p.width - q.x) < hair && Math.min(q.y, p.height - q.y) < hair)) p.shape = [{ x: 0, y: 0 }, { x: p.width, y: 0 }, { x: p.width, y: p.height }, { x: 0, y: p.height }];
     p.face = Math.abs(ringArea(p.shape));
     if (p.fix) correct(p, p.fix);
     if (p.hand === "size" || p.hand === "added") p.written = [true, true];
   }
 
   // ---- One number for each size ----
-  const isRect = (p: CutPiece) => p.shape.length === 4 && p.face > 0.9999 * p.width * p.height;
+  const isRect = (p: CutPiece) => p.shape.length === 4 && p.face > 0.9999 * wide(boxOf(p.shape)) * high(boxOf(p.shape));
   const same = (a: CutPiece, b: CutPiece) => Math.abs(a.width - b.width) < 0.05 && Math.abs(a.height - b.height) < 0.05 && isRect(a) === isRect(b) && (isRect(a) || (a.shape.length === b.shape.length && a.shape.some((_, s) => a.shape.every((q, i) => dist(q, b.shape[(i + s) % b.shape.length]) < 9.6))));
   const kinds: (typeof pieces)[] = [];
   for (const p of pieces) {
@@ -1086,7 +1102,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     for (const p of k) in_.set(p.area, (in_.get(p.area) ?? 0) + 1);
     const q = k[0];
     const [dw, dh] = reach(q.shape, fold);
-    return { id, width: q.width, height: q.height, cutWidth: q.width + dw, cutHeight: q.height + dh, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, with plumb ends, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: k.every((p) => p.hand === "size" || p.hand === "added") ? "by hand" : w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
+    return { id, width: q.width, height: q.height, cutWidth: wide(boxOf(q.shape)) + dw, cutHeight: q.height + dh, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, its ends plumb and ${say(Math.round((q.height / Math.cos(q.own.slope)) / step) * step)} high, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: k.every((p) => p.hand === "size" || p.hand === "added") ? "by hand" : w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
   });
   for (const a of areas) {
     const mine = pieces.filter((p) => p.area === a.letter && (a.out || !p.out));
@@ -1218,6 +1234,14 @@ const inBox = (d: SheetDim, b: Box, by: number) => {
   return x > b.minX - by && x < b.maxX + by && y > b.minY - by && y < b.maxY + by;
 };
 
+/** What a dimension says whose line ends right at both edges of a panel: that is its size, although something else is drawn. */
+function atEdges(r: Read, b: Box, up: boolean): number | null {
+  const [lo, hi, c0, c1] = up ? [b.minY, b.maxY, b.minX, b.maxX] : [b.minX, b.maxX, b.minY, b.maxY];
+  // Closer than the joint, as one from joint to joint is no size of a panel.
+  const tight = r.joint ? Math.min(0.2, 0.4 * r.joint) : 0.2;
+  const far = (d: SheetDim) => Math.max(0, c0 - d.at, d.at - c1);
+  return r.dims.filter((d) => d.inside && d.up === up && Math.abs(d.a - lo) < tight && Math.abs(d.b - hi) < tight && far(d) < 90 && Math.abs(d.value - (hi - lo) * r.K) < 0.1 * (hi - lo) * r.K).sort((p, q) => far(p) - far(q))[0]?.value ?? null;
+}
 /** The size a dimension gives for a panel: from edge to edge, and near to it. */
 function written(r: Read, b: Box, f: Frame, up: boolean): number | null {
   const [lo, hi] = up ? [b.minY, b.maxY] : [b.minX, b.maxX];
@@ -1230,17 +1254,22 @@ function written(r: Read, b: Box, f: Frame, up: boolean): number | null {
     if (far < 90 && (!best || far < best.off)) best = { off: far, v: d.value };
   }
   if (best) return best.v;
+  const own = f.angle ? null : atEdges(r, b, up);
+  if (own !== null) return own;
+  // The height of plumb ends on a slope, as it is square to the slope.
+  const ends = up && f.plumb ? f.plumb * r.K : null;
+  const square = (v: number) => (ends !== null && Math.abs(v - ends) < Math.abs(v - f.h * r.K) ? (v * f.h) / f.plumb! : v);
   // Dimension lines that can't be followed: the text alone, when it stands over the middle and says what is drawn.
   for (const s of r.said) {
     const far = over(s, f, up);
-    if (far !== null && Math.abs(s.v - (up ? f.h : f.w) * r.K) <= slack(s.v, r.scale) && (!best || far < (best as { off: number }).off)) best = { off: far, v: s.v };
+    if (far !== null && Math.abs(square(s.v) - (up ? f.h : f.w) * r.K) <= slack(s.v, r.scale) && (!best || far < (best as { off: number }).off)) best = { off: far, v: square(s.v) };
   }
   if (best) return (best as { v: number }).v;
   // Written sizes go before drawn ones. A little further off than lines are rounded it still counts when it stands right at
   // the panel, but not when it is longer by just the joint: then it goes from joint to joint.
   const drawn = (up ? f.h : f.w) * r.K;
-  const near = r.said.filter((s) => (over(s, f, up) ?? 99) <= 30 && Math.abs(s.v - drawn) <= Math.min(1.1 * r.K, 0.03 * drawn)).sort((p, q) => Math.abs(p.v - drawn) - Math.abs(q.v - drawn))[0];
-  return near && !(r.joint && Math.abs(near.v - drawn - r.joint * r.K) < 0.12 * r.K) ? near.v : null;
+  const near = r.said.filter((s) => (over(s, f, up) ?? 99) <= 30 && Math.abs(square(s.v) - drawn) <= Math.min(1.1 * r.K, 0.03 * drawn)).map((s) => square(s.v)).sort((p, q) => Math.abs(p - drawn) - Math.abs(q - drawn))[0];
+  return near !== undefined && !(r.joint && Math.abs(near - drawn - r.joint * r.K) < 0.12 * r.K) ? near : null;
 }
 
 /** Square feet, or square meters. */
@@ -1251,6 +1280,12 @@ export const areaText = (mm2: number, units: SheetUnits) => `${inArea(mm2, units
 function shapeWords(shape: Vec2[], w: number, h: number, say: (mm: number) => string): string {
   const round = (v: number) => say(Math.round(v / 3.175) * 3.175);
   const level = shape.every((p, i) => { const q = shape[(i + 1) % shape.length]; return Math.abs(p.x - q.x) < 3 || Math.abs(p.y - q.y) < 3; });
+  // A long panel cut off along a slope: one end leans, and top and bottom are not the same length.
+  const [low, top] = [0, h].map((y) => shape.filter((p) => Math.abs(p.y - y) < 3).map((p) => p.x).sort((p, q) => p - q));
+  if (!level && shape.length === 4 && low.length === 2 && top.length === 2) {
+    const [left, right] = [0, 1].map((i) => Math.abs(low[i] - top[i]) > 3);
+    if (left !== right) return `${left ? "left" : "right"} end slanted: ${round(low[1] - low[0])} along the bottom, ${round(top[1] - top[0])} along the top`;
+  }
   if (!level) return `corners from the lower left: ${shape.map((p) => `${round(p.x)} right ${round(p.y)} up`).join("; ")}`;
   // Going around counterclockwise, what lies between two corners of the rectangle's edge is cut out.
   const xs = [...new Set(shape.map((p) => Math.round(p.x)))].sort((a, b) => a - b);
