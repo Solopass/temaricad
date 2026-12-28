@@ -64,31 +64,33 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   // Someone may have moved holes in the drawing by hand. That work is not lost with a new run.
   const made = join(folder, DRAWING);
   let kept: string | undefined;
-  if (run.kind === "holes" && existsSync(made) && old?.last?.drawing !== pdfPrint(new Uint8Array(readFileSync(made)))) {
+  if (run.drawing && existsSync(made) && old?.last?.drawing !== pdfPrint(new Uint8Array(readFileSync(made)))) {
     for (let k = 1; !kept || existsSync(join(folder, kept)); k++) kept = `Drawing changed by hand${k > 1 ? ` ${k}` : ""}.tcad`;
     write(kept, readFileSync(made));
   }
   for (const f of run.files) write(f.name, f.data);
-  if (run.kind === "holes") write(DRAWING, run.drawing);
-  else if (!existsSync(drawing)) write(FIXES, serializeDocument(newDocument()));
+  if (run.drawing) write(DRAWING, run.drawing);
+  if (run.kind === "list" && !existsSync(drawing)) write(FIXES, serializeDocument(newDocument()));
   for (const f of run.stale) rmSync(join(folder, f), { force: true });
   write(JOB, jobFileText(run.job));
   const common = {
     look: run.done.items.filter((q) => !q.ask).map((q) => `${q.no}. ${wordingOf(q)}`),
     ...(run.changes ? { changes: run.changes } : {}),
-    files: [...run.files.map((f) => f.name), run.kind === "holes" ? DRAWING : FIXES, JOB],
+    files: [...run.files.map((f) => f.name), ...(run.drawing ? [DRAWING] : []), ...(run.kind === "list" ? [FIXES] : []), JOB],
     ...(run.stale.length ? { removed: run.stale } : {}),
+    ...(kept ? { kept: `The drawing was changed by hand since the last run. That one is now "${kept}".` } : {}),
   };
   const same = `"tcad job ${relative(process.cwd(), folder) || "."}"`;
-  return run.kind === "list" ? listAnswer(run, folder, pdf, common, same) : holesAnswer(run, folder, common, same, kept);
+  return run.kind === "list" ? listAnswer(run, folder, pdf, common, same) : holesAnswer(run, folder, common, same);
 }
-function listAnswer({ done }: ListRun, folder: string, pdf: string, { look, ...common }: Record<string, unknown>, again: string): Record<string, unknown> {
+function listAnswer({ done, cuts }: ListRun, folder: string, pdf: string, { look, ...common }: Record<string, unknown>, again: string): Record<string, unknown> {
   const { units } = done.lists[0].list;
   const say = (mm: number) => lengthText(mm, units);
   return {
     folder,
     first: SUMMARY_FILE,
     colors: done.lists.map(({ name, list, stock }) => ({ color: name, panels: list.count, sizes: list.sizes.length, face: areaText(list.face, units), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), number1: list.sizes.filter((s) => s.id.endsWith("-1")).map((s) => `${s.id}: ${say(s.width)} x ${say(s.height)}`)[0] ?? null, ...(stock ? { fullSheets: stock.sheets } : {}) })),
+    ...(cuts ? { cutting: { files: cuts.files, panels: cuts.inFiles, ...(cuts.left.length ? { left: cuts.left } : {}), check: cuts.check } } : {}),
     questions: done.message,
     look,
     ...(done.others.length ? { notInJob: done.others } : {}),
@@ -96,7 +98,7 @@ function listAnswer({ done }: ListRun, folder: string, pdf: string, { look, ...c
     next: `After an answer: correct panels with cutlist.set, cutlist.omit, cutlist.keep or cutlist.add on "${join(folder, FIXES)}" --pdf "${pdf}", or give a rule here, and run ${again} again. --answered 2,3 takes those questions off the list. Panels keep their numbers.`,
   };
 }
-function holesAnswer({ done }: HolesRun, folder: string, common: Record<string, unknown>, again: string, kept?: string): Record<string, unknown> {
+function holesAnswer({ done }: HolesRun, folder: string, common: Record<string, unknown>, again: string): Record<string, unknown> {
   return {
     folder,
     first: SUMMARY_FILE,
@@ -105,7 +107,6 @@ function holesAnswer({ done }: HolesRun, folder: string, common: Record<string, 
     ...(done.result.bare.length ? { withoutHoles: done.result.bare } : {}),
     questions: done.message,
     ...common,
-    ...(kept ? { kept: `The drawing was changed by hand since the last run. That one is now "${kept}".` } : {}),
     next: `After an answer give the rule here and run ${again} again: --edges "bottom=3; M-12: top=2" (inches), --leave "M-14", --from "M-7,M-8", --spacing, --thickness, --hole-size "black=5/16, blue=7/32". --answered 2,3 takes those questions off the list.`,
   };
 }

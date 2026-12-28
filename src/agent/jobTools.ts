@@ -1,0 +1,292 @@
+// Agent tools that run a whole job in one step: the cut list of a PDF, or holes for its panels. Small models lose their way
+// between ten tools and a thousand panels, so here the program does all the steps of `tcad job` (state/jobFile), and the
+// model only passes on what the user said and tells what came out. The bridge (bridge/job.ts) keeps the folder of the job.
+import { strToU8 } from "fflate";
+import { newDocument } from "../api/session";
+import { type CutFixes, fixesOf, samePanel } from "../kernel/cutFixes";
+import { lengthText } from "../kernel/readPanels";
+import { parseDocument, serializeDocument } from "../io/nativeJson";
+import { pdfPrint } from "../io/pdfStamp";
+import { areaText } from "../state/cutList";
+import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type JobInput, type ListRun, isHoleJob, jobFileText, readJobFile, runHoleJob, runListJob } from "../state/jobFile";
+import { type JobItem, SUMMARY_FILE, wordingOf } from "../state/panelJob";
+import { openPdf } from "../state/pdfFile";
+import { percentSaid, sizeSaid, typedSize } from "./askedAmounts";
+import { SHEETS_TOO, boughtOf, bytesOf, jobSheets, n, short, statusOf, tellUser, tooManyPages } from "./cutTools";
+import { type AgentHost, type Args, type Handler, fail, obj, onlyKeys, store } from "./common";
+import { fromBase64, openMade, toBase64 } from "./fileTools";
+
+const OWN = ["_file", "_full", "_stamp", "_job"];
+const CUT_SIDES = ["left", "right", "top", "bottom"] as const;
+
+/** What the bridge found in the folder of the job. */
+interface Before {
+  /** How job.json calls the PDF. */
+  pdf: string;
+  /** Names of the files there. */
+  there: string[];
+  job: JobFile | null;
+  /** corrections.tcad as it is, and what it says about this PDF. */
+  corrections: Uint8Array | null;
+  fixes?: CutFixes;
+  drawing: Uint8Array | null;
+}
+function beforeOf(a: Args, bytes: Uint8Array): Before {
+  const j = obj(a._job, "folder of the job (the bridge didn't send it)");
+  const file = (k: string) => (typeof j[k] === "string" ? fromBase64(j[k] as string) : null);
+  const text = (b: Uint8Array) => new TextDecoder("utf-8").decode(b);
+  const [job, corrections] = [file("job"), file("corrections")];
+  try {
+    return {
+      pdf: String(j.pdf),
+      there: Array.isArray(j.there) ? j.there.map(String) : [],
+      job: job && readJobFile(text(job)),
+      corrections,
+      ...(corrections ? { fixes: fixesOf(parseDocument(text(corrections)).doc.cutFixes, { bytes: bytes.length, print: pdfPrint(bytes) }) } : {}),
+      drawing: file("drawing"),
+    };
+  } catch (e) {
+    return fail(`The folder "${String(a.folder)}" has a job that can't be read: ${(e as Error).message} Give folder a new name to start again.`);
+  }
+}
+
+function strings(a: Args, key: string): string[] | undefined {
+  const v = a[key];
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || !v.length || !v.every((s) => typeof s === "string" && s.trim() && s.length <= 200)) return fail(`'${key}' must be a list of panel numbers, such as ["M-12 to M-20A", "M-31"]`);
+  return (v as string[]).map((s) => s.trim());
+}
+function wholes(a: Args, key: string): number[] | undefined {
+  const v = a[key];
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || !v.length || !v.every((k) => Number.isInteger(k) && (k as number) >= 1)) return fail(`'${key}' must be a list of whole numbers from 1`);
+  return v as number[];
+}
+
+/** The user's words, and a check that each amount stands in them. */
+function wordsOf(a: Args, old: JobFile | null) {
+  if (typeof a.asked !== "string" || a.asked.trim().length < 3 || a.asked.length > 20_000) fail("'asked' must be what the user wrote about this job, word for word");
+  const now = (a.asked as string).trim();
+  const asked = !old?.asked || now.includes(old.asked) ? now : old.asked.includes(now) ? old.asked : `${old.asked}\n${now}`;
+  const refuse = (key: string, v: unknown) => fail(`Nothing was done. '${key}' ${JSON.stringify(v)} does not stand in asked, the words of the user. If the user didn't say it, leave '${key}' out: the job then asks for it. If the user did, give their words in asked, with every amount.`);
+  /** Sizes with their unit, of which every one was said. */
+  const size = (key: string, v: unknown, whole = v): string => {
+    const mm = typedSize(v);
+    if (mm === null) return fail(`Give '${key}' as text with its unit, like "2 in" or "50 mm".`);
+    if (!sizeSaid(mm, asked)) refuse(key, whole);
+    return (v as string).trim();
+  };
+  /** Two sizes, `62 x 196 in`: one unit at the end is for both. */
+  const pair = (key: string, v: unknown): string => {
+    const parts = typeof v === "string" ? v.split(/[x×]/i).map((s) => s.trim()) : [];
+    const unit = /[a-z"'″”′’]+$/i.exec(parts[1] ?? "")?.[0];
+    if (parts.length !== 2 || !unit) return fail(`Give '${key}' as width x height with the unit, like "62 x 196 in".`);
+    return parts.map((p) => size(key, /[a-z"'″”′’]$/i.test(p) ? p : `${p} ${unit}`, v)).join(" x ");
+  };
+  return { asked, refuse, size, pair };
+}
+
+/** What was corrected in the open drawing and in the folder. For one panel the drawing goes before, as it is newer. */
+function bothFixes(folder: CutFixes | undefined, open: CutFixes | undefined): CutFixes | undefined {
+  if (!folder || !open) return open ?? folder;
+  const more = <T,>(a: T[], b: T[]) => [...a, ...b.filter((x) => !a.some((y) => JSON.stringify(x) === JSON.stringify(y)))];
+  const extras = [...(folder.extras ?? []).filter((e) => !open.extras?.some((x) => x.color?.toLowerCase() === e.color?.toLowerCase())), ...(open.extras ?? [])];
+  return {
+    pdf: open.pdf,
+    panels: [...folder.panels.filter((p) => !open.panels.some((q) => samePanel(p.panel, q.panel))), ...open.panels],
+    areas: [...folder.areas.filter((p) => !open.areas.some((q) => samePanel(p.panel, q.panel))), ...open.areas],
+    sizes: more(folder.sizes, open.sizes),
+    added: more(folder.added, open.added),
+    ...(extras.length ? { extras } : {}),
+  };
+}
+
+/** Rules of job.json, as the answer repeats them: what an earlier run was given still counts. */
+const RULES = ["pages", "fold", "left", "right", "top", "bottom", "waste", "sheet", "gap", "margin", "turn", "first", "holes", "edges", "from", "leave", "spacing", "thickness", "holeSize"] as const;
+const rulesIn = (job: JobFile) => Object.fromEntries(RULES.flatMap((k) => (job[k] === undefined ? [] : [[k, job[k]]])));
+
+const pdfsOpen = async <T,>(bytes: Uint8Array, work: (file: Awaited<ReturnType<typeof openPdf>>) => Promise<T>): Promise<T> => {
+  // Opening a PDF takes its bytes away.
+  const file = await openPdf(bytes.slice()).catch((e: Error) => fail(e.message));
+  try {
+    return await work(file);
+  } catch (e) {
+    // Everything that can go wrong in a job is said in words for whoever runs it.
+    return fail(forModel((e as Error).message));
+  } finally {
+    file.close();
+  }
+};
+/** Words of the command line. */
+const forModel = (s: string) => s.replace(/, with pages\./, ", with page.").replace(/ Compare Versions in the app and tcad compare say.*$/, "").replace("Make a new job for this one", "Give folder a new name");
+
+/** Questions and things to look at: all of them where they fit, else the first and where the rest stands. */
+const lines = (items: JobItem[], most: number) => short(items.map((q) => `${q.no}. ${wordingOf(q)}`), most);
+
+/** Everything both answers have, and the files for the bridge. */
+async function handOver(run: ListRun | HolesRun, a: Args, was: Before, host: AgentHost, corrections: Uint8Array | null) {
+  const folder = String(a.folder);
+  const files = run.files.map((f) => ({ name: f.name, base64: toBase64(typeof f.data === "string" ? strToU8(f.data) : f.data) }));
+  let kept: string | undefined;
+  if (run.drawing !== undefined) {
+    // Holes that somebody moved by hand are not lost with a new run.
+    if (was.drawing && was.job?.last?.drawing !== pdfPrint(was.drawing)) {
+      for (let k = 1; !kept || was.there.includes(kept); k++) kept = `Drawing changed by hand${k > 1 ? ` ${k}` : ""}.tcad`;
+      files.push({ name: kept, base64: toBase64(was.drawing) });
+    }
+    files.push({ name: DRAWING_FILE, base64: toBase64(strToU8(run.drawing)) });
+  }
+  if (corrections) files.push({ name: FIXES_FILE, base64: toBase64(corrections) });
+  files.push({ name: JOB_FILE, base64: toBase64(strToU8(jobFileText({ ...run.job, pdf: was.pdf }))) });
+  const path = `${folder}/${DRAWING_FILE}`;
+  const doc = run.kind === "holes" ? run.done.doc : run.cuts?.doc;
+  const opened = doc ? await openMade(doc, path, host) : null;
+  if (opened && "token" in opened) host.zoomFit();
+  const [asks, look] = [run.done.items.filter((q) => q.ask), run.done.items.filter((q) => !q.ask)];
+  return {
+    told: {
+      folder,
+      readFirst: SUMMARY_FILE,
+      files: files.map((f) => f.name).filter((f) => f !== JOB_FILE && f !== FIXES_FILE),
+      ...(opened ? ("token" in opened ? { openNow: `${DRAWING_FILE} is the open drawing now.` } : { notOpened: `${opened.why} The drawing of the job is written, as "${path}": open_drawing opens it.` }) : {}),
+      rules: rulesIn(run.job),
+      questions: lines(asks, 25),
+      lookAt: lines(look, 15),
+      ...(run.changes ? { changes: run.changes.length ? short(run.changes, 25) : "Nothing in the counts, sizes and holes." } : {}),
+      ...(kept ? { kept: `Somebody had changed the drawing since the last run. That one is now "${kept}".` } : {}),
+    },
+    asks: asks.length,
+    sent: { __files: files, ...(run.stale.length ? { __gone: run.stale } : {}), ...(opened && "token" in opened ? { __open: { name: DRAWING_FILE, token: opened.token } } : {}) },
+  };
+}
+const ASK = (k: number) => (k ? `the ${n(k, "question")} for whoever gave the job, which are in "Questions to send.txt"; ` : "");
+const again = (folder: string, tool: string) => `After an answer from the user call ${tool} again with folder ${JSON.stringify(folder)}, the user's new words in asked, and the numbers of the answered questions in answered. What was given before stays.`;
+
+export const JOB_HANDLERS: Record<string, Handler> = {
+  async run_cut_list_job(a, host) {
+    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", "fold", ...CUT_SIDES, "waste", "sheet", "gap", "margin", "turn", "first", "folder", "answered", ...OWN], "run_cut_list_job");
+    const bytes = bytesOf(a);
+    const was = beforeOf(a, bytes);
+    if (isHoleJob(was.job)) fail(`The folder "${String(a.folder)}" has a job that adds holes. Leave folder out, or give a new name.`);
+    if (typeof a.color !== "string" || !a.color.trim() || a.color.length > 200) fail("'color' must be words of the color's name in the color key, or all");
+    if (a.cuts !== undefined && typeof a.cuts !== "boolean") fail("'cuts' must be true or false");
+    if (a.turn !== undefined && typeof a.turn !== "boolean") fail("'turn' must be true or false");
+    if (a.waste !== undefined && !(typeof a.waste === "number" && a.waste >= 0 && a.waste <= 100)) fail("'waste' must be a number from 0 to 100");
+    const { asked, refuse, size, pair } = wordsOf(a, was.job);
+    if (a.waste !== undefined && !percentSaid(a.waste as number, asked)) refuse("waste", a.waste);
+    if (a.turn !== undefined && !/\b(?:turn|rotat|flip|direction|grain|either way|any way|same way|sideways)/i.test(asked)) refuse("turn", a.turn);
+    if ((a.gap !== undefined || a.margin !== undefined) && a.sheet === undefined && was.job?.sheet === undefined) fail("'gap' and 'margin' are for the full sheets, so give sheet with them.");
+    const named = a.color as string;
+    const all = /^\s*all\s*$/i.test(named);
+    // A user names a color without a name by its value, with some words around it.
+    const color = /#[0-9a-f]{6}\b/i.exec(named)?.[0] ?? named.trim();
+    const pages = wholes(a, "pages");
+    const cuts = (a.cuts as boolean | undefined) ?? was.job?.cuts;
+    if (all && cuts) fail("cuts is for one color, as panel numbers start again for each. Run the job for each color.");
+    const answered = wholes(a, "answered");
+    const set: JobInput["set"] = {
+      asked,
+      colors: all ? [] : [{ ...was.job?.colors?.find((c) => c.color.toLowerCase() === color.toLowerCase()), color }],
+      ...(pages ? { pages } : {}),
+      ...(cuts === undefined ? {} : { cuts }),
+      ...Object.fromEntries((["fold", ...CUT_SIDES, "gap", "margin"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
+      ...(a.sheet === undefined ? {} : { sheet: pair("sheet", a.sheet) }),
+      ...(a.first === undefined ? {} : { first: pair("first", a.first) }),
+      ...(a.waste === undefined ? {} : { waste: a.waste }),
+      ...(a.turn === undefined ? {} : { turn: a.turn }),
+    };
+    return pdfsOpen(bytes, async (file) => {
+      tooManyPages(file.pages, pages ?? was.job?.pages);
+      const sheets = jobSheets(a, bytes, file);
+      const mine = fixesOf(store().doc.cutFixes, sheets.pdf);
+      const fixes = bothFixes(was.fixes, mine);
+      const { version, loadSeq } = store();
+      const run = (await runListJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, page: sheets.page, ...(answered ? { answered } : {}), ...(fixes ? { fixes } : {}) }))!;
+      if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was written. Try again.");
+      const read = run.job.pages ?? Array.from({ length: file.pages }, (_, i) => i + 1);
+      sheets.counted([...new Set(read)].sort((p, q) => p - q), all ? "all" : color);
+      // The corrections of the open drawing belong to the job as well: with them the next run counts the same.
+      const corrections = mine || !was.corrections ? strToU8(serializeDocument({ ...newDocument(), ...(fixes ? { cutFixes: [fixes] } : {}) })) : null;
+      const { told, sent, asks } = await handOver(run, a, was, host, corrections);
+      const { lists, others } = run.done;
+      const count = lists.reduce((s, l) => s + l.list.count, 0);
+      const unsureIn = (l: (typeof lists)[number]) => l.list.sizes.reduce((s, q) => s + q.unsure, 0);
+      const unsure = lists.reduce((s, l) => s + unsureIn(l), 0);
+      const shaped = lists.flatMap((l) => l.list.sizes.filter((s) => !s.rect).map((s) => ({ ...s, units: l.list.units })));
+      const c = run.cuts;
+      return {
+        status: statusOf(unsure, count),
+        colors: lists.map((l) => ({ color: l.name, panels: l.list.count, sizes: l.list.sizes.length, faceArea: areaText(l.list.face, l.list.units), ...(l.list.fold ? { cutArea: areaText(l.list.order, l.list.units) } : {}), ...(l.stock ? { fullSheets: boughtOf(l.list, l.stock) } : {}), doubtful: unsureIn(l) })),
+        ...(shaped.length ? { notRectangles: short(shaped.map((s) => `${s.id}: ${s.count} x ${lengthText(s.width, s.units)} x ${lengthText(s.height, s.units)}${s.words ? `, ${s.words}` : ""}`), 12) } : {}),
+        ...(others.length ? { notInThisJob: short(others, 12) } : {}),
+        ...(c ? { cuttingFiles: { files: c.files, forPanels: c.inFiles, of: c.panels, ...(c.left.length ? { withoutFile: c.left.map((l) => ({ panels: l.panels.slice(0, 20).join(", "), why: l.why })) } : {}), ...(c.renamed.length ? { newNumbers: short(c.renamed.map((r) => `${r.from} is ${r.to}`), 20) } : {}), check: short(c.check, 8) } } : {}),
+        ...told,
+        tellUser: `${tellUser(unsure, lists.every((l) => l.list.fold), lists.every((l) => l.list.waste !== null), lists.reduce((s, l) => s + l.list.pieces.filter((p) => p.hand === "size" && !p.out).length, 0), shaped.reduce((s, q) => s + q.count, 0))} Also say: ${ASK(asks)}${c ? "that nobody has checked the cutting files, and every point of their check; " : ""}the folder.${lists.some((l) => l.stock) ? SHEETS_TOO : ""}`,
+        next: `The job is done, so don't count, read or draw these panels again. ${c ? 'If the user gave the drawing or the cutting files a name of their own: save_drawing with it, and export_panel_cuts without panels. ' : ""}correct_cut_list and export_cut_list go on from this list. ${again(told.folder, "run_cut_list_job")}`,
+        ...sent,
+      };
+    });
+  },
+
+  async run_hole_job(a, host) {
+    const EDGES = ["sides", ...CUT_SIDES] as const;
+    onlyKeys(a, ["path", "asked", "panels", "page", "from", "leave", ...EDGES, "except", "spacing", "thickness", "holeSize", "folder", "answered", ...OWN], "run_hole_job");
+    const bytes = bytesOf(a);
+    const was = beforeOf(a, bytes);
+    if (was.job && !isHoleJob(was.job)) fail(`The folder "${String(a.folder)}" has a cut list job. Leave folder out, or give a new name.`);
+    const panels = strings(a, "panels") ?? fail("Give panels: the numbers of the panels that get holes, or [\"all\"].");
+    if (a.page !== undefined && !(Number.isInteger(a.page) && (a.page as number) >= 1)) fail("'page' must be a whole number from 1");
+    const { asked, size } = wordsOf(a, was.job);
+    const edgesOf = (o: Args, at: string) => EDGES.flatMap((k) => (o[k] === undefined ? [] : [`${k}=${size(`${at}${k}`, o[k])}`])).join(", ");
+    const except = a.except === undefined ? [] : Array.isArray(a.except) ? a.except.map((x, i) => obj(x, `except[${i}]`)) : fail("'except' must be a list");
+    const rules = [
+      edgesOf(a, ""),
+      ...except.map((x, i) => {
+        onlyKeys(x, ["panels", ...EDGES], `except[${i}]`);
+        const those = strings(x, "panels") ?? fail(`except[${i}] needs panels`);
+        const edges = edgesOf(x, `except[${i}].`) || fail(`except[${i}] needs a distance: sides, left, right, top or bottom. Panels without holes go in leave.`);
+        if (those.some((s) => /[:;=]/.test(s))) fail(`except[${i}].panels must be panel numbers`);
+        return `${those.join(", ")}: ${edges}`;
+      }),
+    ].filter(Boolean);
+    // What was given before stays, and what comes later goes before it.
+    const had = typeof was.job?.edges === "string" ? was.job.edges.split(";").map((s) => s.trim()).filter(Boolean) : [];
+    const edges = [...had.filter((s) => !rules.includes(s)), ...rules].join("; ");
+    const holeSize = a.holeSize === undefined ? undefined : typeof a.holeSize !== "string" ? fail("'holeSize' must be text like \"5/16 in\"") : a.holeSize.split(",").map((s) => {
+      const [first, second] = s.split("=").map((q) => q.trim());
+      return second === undefined ? size("holeSize", first) : `${first}=${size("holeSize", second)}`;
+    }).join(", ");
+    const [from, leave, answered] = [strings(a, "from"), strings(a, "leave"), wholes(a, "answered")];
+    const stay = [...new Set([...(Array.isArray(was.job?.leave) ? (was.job.leave as string[]) : []), ...(leave ?? [])])];
+    const set: JobInput["set"] = {
+      asked,
+      holes: panels.some((p) => /^all$/i.test(p)) ? "all" : panels,
+      ...(a.page === undefined ? {} : { pages: [a.page as number] }),
+      ...(edges ? { edges } : {}),
+      ...(from ? { from } : {}),
+      ...(stay.length ? { leave: stay } : {}),
+      ...(a.spacing === undefined ? {} : { spacing: size("spacing", a.spacing) }),
+      ...(a.thickness === undefined ? {} : { thickness: size("thickness", a.thickness) }),
+      ...(holeSize === undefined ? {} : { holeSize }),
+    };
+    return pdfsOpen(bytes, async (file) => {
+      const sheets = jobSheets(a, bytes, file);
+      const { version, loadSeq } = store();
+      const run = (await runHoleJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, page: sheets.page, ...(answered ? { answered } : {}) }))!;
+      if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was written. Try again.");
+      const { told, sent, asks } = await handOver(run, a, was, host, null);
+      const { panels: made, result } = run.done;
+      const holes = made.reduce((s, p) => s + p.holes, 0);
+      const cut = told.files.includes("Cutting files.zip");
+      return {
+        status: `NOT CHECKED: ${n(holes, "hole")} on ${n(made.length, "panel")}.`,
+        panels: short(made.map((p) => `${p.panel}, ${p.size}: ${n(p.holes, "hole")}, ${p.across} across, ${p.down} down`), 40),
+        ...(result.bare.length ? { stayWithoutHoles: result.bare } : {}),
+        ...told,
+        tellUser: `Say in your answer: which panels got holes${result.bare.length ? ` and that ${result.bare.slice(0, 20).join(", ")} stay without` : ""}; ${ASK(asks)}${cut ? "that the cutting files are only for the panels that got holes; " : "that there are no cutting files yet and why; "}that nobody has checked the holes, and an engineer has to agree before anyone drills; the folder. Never call it ready to cut or drill.`,
+        next: `The job is done, with the dimensions from the edges, so don't read these panels or copy holes again. If the user gave the drawing a name of its own: save_drawing with it. For cutting files of all panels of the sheet, or under a name of its own: export_panel_cuts without panels. ${again(told.folder, "run_hole_job")}`,
+        ...sent,
+      };
+    });
+  },
+};

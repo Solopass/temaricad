@@ -100,6 +100,21 @@ async function okToDiscard(host: Parameters<Handler>[1], action: string) {
   if (store().version !== s.version || store().loadSeq !== s.loadSeq) fail("The drawing changed while the user was being asked, so nothing was done. Look at it again first.");
 }
 
+/**
+ * Opens a drawing that a job made and wrote to `path`. When the open one has unsaved work that has to stay, it says why it
+ * didn't. The token is for the bridge, which reports the file as written.
+ */
+export async function openMade(doc: CadDocument, path: string, host: AgentHost): Promise<{ token: string } | { why: string }> {
+  try {
+    await okToDiscard(host, `open the drawing of the job, "${path}"`);
+  } catch (e) {
+    return { why: (e as Error).message };
+  }
+  store().load(doc, { name: baseName(path), path: null, dirty: true });
+  forgetFileHandle();
+  return { token: handOver("save", path, {}) };
+}
+
 async function okToOverwrite(a: Args, host: Parameters<Handler>[1], path: string) {
   if (a._overwrite !== true) return;
   if (host.unattended) {
