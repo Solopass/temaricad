@@ -302,6 +302,11 @@ export interface CopyPlan {
   removed: number;
 }
 
+/** One hole of a panel, drawn as the circles of another one are. Holes move along with a panel that is in a group. */
+export function holeCircles(like: CircleEntity[], panel: HolePanel, at: Vec2, fixed: boolean, newId: () => Id): CircleEntity[] {
+  return like.map(({ id: _i, groups: _g, locked: _l, tags: _t, center: _c, ...look }) => ({ ...look, id: newId(), center: at, tags: [HOLE_TAG, ...(fixed ? [FIXED_TAG] : [])], ...(panel.e.groups?.length ? { groups: panel.e.groups } : {}) }));
+}
+
 /** What to draw to give the panels `to` the holes of the panels `from`. */
 export function copyHoles(doc: CadDocument, f: FoundHoles, from: HolePanel[], to: HolePanel[], o: CopyOptions, newId: () => Id): CopyPlan {
   const say = (mm: number) => sizeText(mm, doc.units) + (isImperial(doc.units) ? "" : " mm");

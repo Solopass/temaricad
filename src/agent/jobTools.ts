@@ -118,7 +118,7 @@ const pdfsOpen = async <T,>(bytes: Uint8Array, work: (file: Awaited<ReturnType<t
   }
 };
 /** Words of the command line. */
-const forModel = (s: string) => s.replace(/, with pages\./, ", with page.").replace(/ Compare Versions in the app and tcad compare say.*$/, "").replace("Make a new job for this one", "Give folder a new name")
+const forModel = (s: string) => s.replace(/, with pages\./, ", with page.").replace(/ To go on with this job and a newer version.*$/, "").replace("Make a new job for this one", "Give folder a new name")
   .replace(/ Say (?:which scale the panels are drawn at|at which scale it was printed)\./, " Ask the user for the scale of the page. Then read_panels takes it as printed, and copy_holes gives the panels their holes.");
 
 /** Questions and things to look at: all of them where they fit, else the first and where the rest stands. */

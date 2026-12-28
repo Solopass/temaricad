@@ -14,6 +14,7 @@ import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
 import { type CutNumber, type CutPage, readCutPage } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
+import type { Place } from "./firstCheck";
 import { pdfSource } from "./ontoPdf";
 import { type JobColor, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, panelJob, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
@@ -43,6 +44,8 @@ export interface JobFile extends Typed, TypedHoles {
   /** Also the drawing of the panels and a cutting file for every number. For one color. */
   cuts?: boolean;
   answered?: string[];
+  /** Of a job with holes that went on with a new version of its PDF: panels that keep the holes they had, mm from their lower left corner. */
+  kept?: HoleJobResult["panels"];
   last?: { print: string; questions: string[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
 }
 
@@ -130,13 +133,15 @@ export interface JobInput {
   /** job.json of the last run. */
   old?: JobFile | null;
   /** What is new or different now. */
-  set?: Partial<Omit<JobFile, "pdf" | "last" | "answered">>;
+  set?: Partial<Omit<JobFile, "pdf" | "last" | "answered" | "kept">>;
   /** Numbers of questions of the last run that have their answer. */
   answered?: number[];
   /** Corrections of the panels, from the drawing that keeps them. */
   fixes?: CutFixes;
   /** Numbers that panels have by now, such as those on the drawing. Default: those of the last run. */
   numbers?: (color: string) => CutNumber[];
+  /** Panels that changed since the last run: answers about them count no more. */
+  reopen?: Place[];
   /** Pages that were read already. */
   page?: (n: number) => Promise<CutPage>;
   /** Asked now and then. True: the run stops, and the answer is undefined. */
@@ -170,7 +175,7 @@ export interface HolesRun extends JobRun {
 function begin(i: JobInput) {
   const print = pdfPrint(i.bytes);
   const { last, answered: had = [], ...was } = i.old ?? ({} as Partial<JobFile>);
-  if (last && last.print !== print) throw new Error(`This job is for another PDF, or for an older version of ${i.name}. Make a new job for this one, so that its numbers and files don't mix. Compare Versions in the app and tcad compare say what is different between two versions.`);
+  if (last && last.print !== print) throw new Error(`This job is for another PDF, or for an older version of ${i.name}. Make a new job for this one, so that its numbers and files don't mix. To go on with this job and a newer version of its PDF: New Version of the PDF in the window of the saved job, or tcad job with its folder and --pdf new.pdf.`);
   const job: JobFile = { ...was, ...i.set, pdf: i.pdf ?? i.name };
   const wrong = i.answered?.find((k) => !last?.questions[k - 1]);
   if (wrong !== undefined) throw new Error(`The last run had no question ${wrong}.${last ? ` It had ${last.questions.length}.` : ""}`);
@@ -199,7 +204,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     if (i.stop?.()) return undefined;
     pages.push(await read(k));
   }
-  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(last ? { before: last.result } : {}) }, i.stop);
+  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(last ? { before: last.result } : {}) }, i.stop);
   if (!done) return undefined;
   let made: JobCuts | undefined;
   if (job.cuts) {
@@ -264,7 +269,11 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   if (i.stop?.()) return undefined;
   const cut = await read(page);
   if (i.stop?.()) return undefined;
-  const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(job.asked ? { asked: job.asked } : {}), ...(answered.length ? { answered } : {}), ...(last?.holes ? { before: last.holes } : {}) }, newId);
+  // A new rule about the pattern is for the kept ones as well.
+  const pattern = (r: ReturnType<typeof holeRules>) => JSON.stringify([r.from, r.rules, r.spacing]);
+  const kept = job.kept && pattern(rules) === pattern(holeRules(i.old ?? {})) ? job.kept : undefined;
+  if (!kept) delete job.kept;
+  const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(job.asked ? { asked: job.asked } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { kept } : {}), ...(last?.holes ? { before: last.holes } : {}) }, newId);
   const drawing = serializeDocument(done.doc);
   const names = done.files.map((f) => f.name);
   return {

@@ -44,6 +44,8 @@ export interface PanelJob extends JobRules {
   scale?: number;
   /** Questions that have their answer, in the words they were asked in. */
   answered?: string[];
+  /** Panels that changed since the answers were given: a question about one of them is asked again. */
+  reopen?: Place[];
   /** Corrections, and the numbers that panels have already. */
   fixes?: CutFixes;
   numbers?: (color: string) => CutNumber[];
@@ -70,6 +72,8 @@ export interface JobDone {
   files: { name: string; data: Uint8Array | string }[];
   lists: { color: string; name: string; list: CutList; stock: StockCount | null; numbers: CutNumber[] }[];
   items: JobItem[];
+  /** Answered questions that would have come again. */
+  settled: string[];
   message: string;
   summary: string;
   result: JobResult;
@@ -108,7 +112,7 @@ interface Made {
 }
 
 /** Which colors of the sheets the job is about. Throws with the choices when it isn't clear. */
-function colorsOf(job: PanelJob, pages: CutPage[]): { of: JobColor; color: SheetColor; name: string }[] {
+export function colorsOf(job: Pick<PanelJob, "colors">, pages: CutPage[]): { of: JobColor; color: SheetColor; name: string }[] {
   if (!job.colors.length) {
     const all = namedColors(pages);
     if (!all.length) throw new CutListProblem(NO_KEY);
@@ -123,6 +127,11 @@ function colorsOf(job: PanelJob, pages: CutPage[]): { of: JobColor; color: Sheet
   const twice = out.find((c, i) => out.some((q, k) => k < i && wordsOf(q.color) === wordsOf(c.color)));
   if (twice) throw new CutListProblem(`"${twice.of.color}" is in the job twice.`);
   return out;
+}
+
+/** How the panels of one color are counted: its own rules go before those of the job. */
+export function listOptions(job: PanelJob, of: JobColor, color: SheetColor): CutListOptions {
+  return { ...pick(job), ...pick(of), ...((of.scale ?? job.scale) ? { scale: of.scale ?? job.scale } : {}), ...(of.skip ? { skip: of.skip } : {}), ...(of.keep ? { keep: of.keep } : {}), ...(job.fixes ? { fixes: job.fixes } : {}), numbers: job.numbers?.(wordsOf(color)) ?? [] };
 }
 
 /** The sheets needed when some answers are yes. Null for what there is nothing of, or without a sheet size. */
@@ -161,9 +170,8 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const empty: { name: string; problem: string }[] = [];
   for (const { of, color, name } of picked) {
     const rules: JobRules = { ...pick(job), ...pick(of) };
-    const o: CutListOptions = { ...rules, ...((of.scale ?? job.scale) ? { scale: of.scale ?? job.scale } : {}), ...(of.skip ? { skip: of.skip } : {}), ...(of.keep ? { keep: of.keep } : {}), ...(job.fixes ? { fixes: job.fixes } : {}), numbers: job.numbers?.(wordsOf(color)) ?? [] };
     try {
-      const list = makeCutList(pages, color, o);
+      const list = makeCutList(pages, color, listOptions(job, of, color));
       if (!list.count) throw new CutListProblem("No panels were counted.");
       const stock = await stockSoon(list, stop);
       if (stock === undefined) return undefined;
@@ -182,7 +190,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   for (const m of made) elses.push(await otherwise(m.list, stop));
   if (stop()) return undefined;
 
-  const items = itemsOf(first, made, elses, several, job);
+  const { items, settled } = itemsOf(first, made, elses, several, job);
   const { units } = made[0].list;
   const message = questionsOf(items, job.pdf);
   const result: JobResult = { colors: made.map(({ color, name, list, stock }) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), fold: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste === null ? "not given" : `${list.waste}%`, sizes: list.sizes.map((s) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count })) })) };
@@ -213,12 +221,12 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const others = job.colors.length ? namedColors(pages).filter((c) => !used.has(wordsOf(c))).map((c) => plainName(nameOf(c))) : [];
   const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, notes: uniq(notes), files: files.map((f) => f.name), result });
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, lists: made.map(({ rules: _r, ...m }) => m), items, message, summary, result, others };
+  return { files, lists: made.map(({ rules: _r, ...m }) => m), items, settled, message, summary, result, others };
 }
 const pick = (r: JobRules): JobRules => Object.fromEntries((["fold", "waste", "stock", "first", "prefix"] as const).flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
 
 /** Everything to ask and to look at, once. */
-function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boolean, job: PanelJob): JobItem[] {
+function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boolean, job: PanelJob): { items: JobItem[]; settled: string[] } {
   const { units } = first;
   const say = (mm: number) => lengthText(mm, units);
   const asks: Omit<JobItem, "no">[] = [];
@@ -334,10 +342,25 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
   lacking((l) => !!l.stock && l.stock.turn === undefined, "May pieces be turned on the full sheet, or does the finish have a direction? For now all lie the same way.");
   lacking((l) => !!l.stock && l.stock.gap === undefined, `How much space does the cutter need between two pieces? For now I left ${units === "in" ? '1/4"' : "6 mm"}.`);
   lacking((l) => l.waste === null, "Should I add anything for waste or spare panels? For now there is none.");
-  const done = new Set(job.answered);
   // General ones first, then color by color.
   const general = asks.filter((q) => !q.about);
-  return [...[...general, ...asks.filter((q) => q.about)].filter((q) => !done.has(wordingOf(q))), ...know].map((q, i) => ({ no: i + 1, ...q }));
+  const { open, settled } = stillOpen([...general, ...asks.filter((q) => q.about)], job);
+  return { items: [...open, ...know].map((q, i) => ({ no: i + 1, ...q })), settled };
+}
+
+/** How much of the larger one two places share, 0 to 1. */
+export function shareOf(a: Box, b: Box): number {
+  const [w, h] = [Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX), Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY)];
+  const both = Math.max(0, w) * Math.max(0, h);
+  const area = (q: Box) => (q.maxX - q.minX) * (q.maxY - q.minY);
+  return both ? both / (area(a) + area(b) - both) : 0;
+}
+/** Without the questions that have their answer. An answer about a panel that has changed since then counts no more. */
+export function stillOpen<Q extends Omit<JobItem, "no">>(asks: Q[], job: Pick<PanelJob, "answered" | "reopen">): { open: Q[]; settled: string[] } {
+  const done = new Set(job.answered);
+  const changed = (q: Q) => q.places.some((p) => job.reopen?.some((r) => r.page === p.page && shareOf(r.box, p.box) > 0.8));
+  const open = asks.filter((q) => !done.has(wordingOf(q)) || changed(q));
+  return { open, settled: asks.filter((q) => !open.includes(q)).map(wordingOf) };
 }
 
 /** Numbered lines, with the type and color above those that are about one. */

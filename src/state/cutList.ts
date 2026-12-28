@@ -863,6 +863,9 @@ const letterOf = (i: number): string => (i >= 26 ? letterOf(Math.floor(i / 26) -
 /** A doubt without the sizes in it, so that many panels share one line. */
 export const reasonOf = (doubt: string) => doubt.replace(/ Its outline goes on .*?\. /, " ").replace(/^The sheet says both.*$/, "Two different sizes are written there. One of them is in the list.").replace(/^(The sheet says).*$/, "$1 another size than its lines do. The lines are in the list.").replace(/ end at the same place: .*? The outline/, " end at the same place. The outline").replace(/^It is written .*$/, "The written size is not the one drawn. The written one is in the list.").replace(/ Its lines say .*$/, " Its lines are in the list.");
 
+/** A plain rectangle, without notches or slanted sides. */
+export const isRect = (p: CutPiece) => p.shape.length === 4 && p.face > 0.9999 * p.width * p.height;
+
 export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptions = {}): CutList {
   const checks: CutCheck[] = [];
   const usable = pages.filter((p) => {
@@ -1033,7 +1036,6 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   }
 
   // ---- One number for each size ----
-  const isRect = (p: CutPiece) => p.shape.length === 4 && p.face > 0.9999 * p.width * p.height;
   const same = (a: CutPiece, b: CutPiece) => Math.abs(a.width - b.width) < 0.05 && Math.abs(a.height - b.height) < 0.05 && isRect(a) === isRect(b) && (isRect(a) || (a.shape.length === b.shape.length && a.shape.some((_, s) => a.shape.every((q, i) => dist(q, b.shape[(i + s) % b.shape.length]) < 9.6))));
   const kinds: (typeof pieces)[] = [];
   for (const p of pieces) {
@@ -1170,7 +1172,9 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
 function numbered<P extends CutPiece>(kinds: P[][], known: CutNumber[], prefix: string): { id: string; of: P[] }[] {
   if (!known.length) return kinds.map((of, i) => ({ id: `${prefix}${i + 1}`, of }));
   const at = new Map(known.map((q) => [q.key, q]));
-  const had = (p: P) => at.get(p.key) ?? known.find((q) => samePanel(q.key, p.key));
+  // The middle of a panel moves a little when its outline is read better, so a place inside it with its size will do.
+  const inside = (q: CutNumber, p: P) => { const v = placeOf(q.key); return !!v && v.page === p.page && Math.abs(q.width - p.width) < 0.5 && Math.abs(q.height - p.height) < 0.5 && pointInRing(v, p.ring); };
+  const had = (p: P) => at.get(p.key) ?? known.find((q) => samePanel(q.key, p.key)) ?? known.find((q) => inside(q, p));
   const kept = new Map<string, P[][]>();
   const split = kinds.map((of) => {
     const by = new Map<string, P[]>();
