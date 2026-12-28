@@ -54,7 +54,7 @@ export interface PanelJob extends JobRules {
 }
 /** What one run came to, to say at the next one what is different. */
 export interface JobResult {
-  colors: { color: string; name: string; panels: number; face: number; sheets?: number; sizes: { id: string; width: number; height: number; count: number }[] }[];
+  colors: { color: string; name: string; panels: number; face: number; sheets?: number; /** In words. Missing in jobs of older versions. */ fold?: string; waste?: string; sizes: { id: string; width: number; height: number; count: number }[] }[];
 }
 export interface JobItem {
   /** As on the marked PDF. Questions come first. */
@@ -185,7 +185,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const items = itemsOf(first, made, elses, several, job);
   const { units } = made[0].list;
   const message = questionsOf(items, job.pdf);
-  const result: JobResult = { colors: made.map(({ color, name, list, stock }) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), sizes: list.sizes.map((s) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count })) })) };
+  const result: JobResult = { colors: made.map(({ color, name, list, stock }) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), fold: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste === null ? "not given" : `${list.waste}%`, sizes: list.sizes.map((s) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count })) })) };
 
   const files: JobDone["files"] = [];
   const names = new Set<string>();
@@ -361,6 +361,7 @@ export function changesOf(before: JobResult, now: JobResult, units: SheetUnits):
     if (was.panels !== c.panels) out.push(`${c.name}: ${n(c.panels, "panel")}, before ${was.panels}.`);
     if (Math.abs(was.face - c.face) > 600) out.push(`${c.name}: ${areaText(c.face, units)} of face, before ${areaText(was.face, units)}.`);
     if (was.sheets !== c.sheets) out.push(`${c.name}: ${c.sheets === undefined ? "no full sheets counted" : n(c.sheets, "full sheet")}, before ${was.sheets ?? "not counted"}.`);
+    for (const [k, what] of [["fold", "folded edges"], ["waste", "waste"]] as const) if (was[k] !== undefined && was[k] !== c[k]) out.push(`${c.name}: ${what} ${c[k]}, before ${was[k]}.`);
     const size = (s: { width: number; height: number }) => `${lengthText(s.width, units)} x ${lengthText(s.height, units)}`;
     const lines: string[] = [];
     for (const s of c.sizes) {

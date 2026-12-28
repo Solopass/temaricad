@@ -132,6 +132,8 @@ export interface JobInput {
   answered?: number[];
   /** Corrections of the panels, from the drawing that keeps them. */
   fixes?: CutFixes;
+  /** Numbers that panels have by now, such as those on the drawing. Default: those of the last run. */
+  numbers?: (color: string) => CutNumber[];
   /** Pages that were read already. */
   page?: (n: number) => Promise<CutPage>;
   /** Asked now and then. True: the run stops, and the answer is undefined. */
@@ -190,7 +192,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     if (i.stop?.()) return undefined;
     pages.push(await read(k));
   }
-  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: (c) => last?.numbers[c] ?? [], total, ...(last ? { before: last.result } : {}) }, i.stop);
+  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(last ? { before: last.result } : {}) }, i.stop);
   if (!done) return undefined;
   const names = done.files.map((f) => f.name);
   // A number that no panel has any more stays in there, so that no other size gets it. Lists with it may be out.

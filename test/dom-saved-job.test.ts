@@ -1,0 +1,115 @@
+// Arrange ▸ Open Saved Job: the ZIP that Save Whole Job made goes on in the cut list window. Invented sheets only.
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { strFromU8, unzipSync } from "fflate";
+import { installDom, uninstallDom } from "./dom/setup";
+
+installDom();
+afterAll(uninstallDom);
+
+const { createRoot } = await import("react-dom/client");
+const { act, createElement } = await import("react");
+const { newDocument, useDocumentStore } = await import("../src/state/useDocumentStore");
+const { CutListDialog } = await import("../src/components/CutListDialog");
+const { pdfOpener } = await import("../src/state/pdfFile");
+const { jobZip, readJobZip, runJob } = await import("../src/state/jobFile");
+const { rulesToFixes } = await import("../src/state/savedJob");
+const { openPdfHere, pdfOf } = await import("./sheets");
+const { cutSheet } = await import("./cutSheets");
+const { open } = pdfOpener;
+pdfOpener.open = openPdfHere;
+afterAll(() => void (pdfOpener.open = open));
+
+let saved: { name: string; data: Uint8Array } | null = null;
+beforeEach(() => {
+  saved = null;
+  localStorage.setItem("temaricad.askWhere", "1");
+  (window as unknown as Record<string, unknown>).showSaveFilePicker = async (o: { suggestedName: string }) => ({
+    name: o.suggestedName,
+    createWritable: async () => ({ write: async (b: Blob) => void (saved = { name: o.suggestedName, data: new Uint8Array(await b.arrayBuffer()) }), close: async () => {} }),
+  });
+  useDocumentStore.getState().load(newDocument());
+});
+type Opened = NonNullable<Parameters<typeof CutListDialog>[0]["opened"]>;
+async function show(opened: Opened | null) {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  await act(async () => root.render(createElement(CutListDialog, { onClose() {}, opened })));
+  const until = async (what: () => unknown) => {
+    for (let i = 0; i < 600 && !what(); i++) await act(async () => Bun.sleep(30));
+    if (!what()) throw new Error(`Waited in vain. ${el.querySelector('[role="alert"]')?.textContent ?? ""}`);
+  };
+  const button = (text: string) => [...el.querySelectorAll("button")].find((b) => b.textContent!.startsWith(text))!;
+  const save = async () => {
+    await act(async () => Bun.sleep(50));
+    saved = null;
+    await until(() => button("Save Whole Job") && !button("Save Whole Job").disabled);
+    await act(async () => button("Save Whole Job").click());
+    await until(() => saved && !button("Save Whole Job").disabled);
+    return readJobZip(saved!.data, saved!.name);
+  };
+  return { el, until, button, save, close: () => act(async () => { root.unmount(); el.remove(); }) };
+}
+const pdf = { name: "wall.pdf", bytes: pdfOf(cutSheet()) };
+const cliJob = async (set: Parameters<typeof runJob>[0]["set"]) => (await runJob({ open: await openPdfHere(pdf.bytes.slice()), bytes: pdf.bytes, name: pdf.name, set }))!;
+const rows = (el: HTMLElement) => [...el.querySelectorAll("tbody tr")].map((r) => r.textContent!);
+
+test("a saved job opens with its color, its rules and its questions, and a second run says what changed", async () => {
+  const run = await cliJob({ colors: [{ color: "oak", name: "Oak", first: "30x24" }], fold: '1"', asked: "Oak please" });
+  const w = await show({ name: "wall job.zip", ...readJobZip(jobZip(run, pdf), "wall job.zip") });
+  await w.until(() => rows(w.el).length);
+  expect(rows(w.el)[0]).toStartWith('P-130"24"32"26"3');
+  expect(w.el.querySelector<HTMLInputElement>('input[aria-label="Name"]')!.value).toBe("Oak");
+  expect(w.el.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Oak please");
+  // The rule of the job is a correction of the drawing now, where the window changes it.
+  expect(useDocumentStore.getState().doc.cutFixes![0].extras).toEqual([{ fold: { left: 25.4, right: 25.4, top: 25.4, bottom: 25.4 } }]);
+
+  // One panel is larger than it was read, and the question about waste is answered.
+  const key = run.job.last!.numbers["PANEL COLOR A: OAK"].find((q) => q.id === "P-1")!.key;
+  await act(async () => void (await import("../src/api/commands")).execute((await import("../src/state/storeSession")).storeSession, "cutlist.set", { pdf: useDocumentStore.getState().doc.cutFixes![0].pdf, panel: key, width: '31"' }));
+  await w.until(() => rows(w.el)[0]?.endsWith("10 sq ft") || rows(w.el)[0]?.includes('26"2'));
+  const box = [...w.el.querySelectorAll<HTMLLabelElement>('[aria-label="Questions of this job"] label')].find((l) => l.textContent!.includes("waste"))!.querySelector("input")!;
+  await act(async () => box.click());
+  const two = await w.save();
+  expect(two.job).toMatchObject({ pdf: "wall.pdf", asked: "Oak please", answered: [expect.stringContaining("waste")] });
+  expect(two.job.fold).toBeUndefined();
+  expect(two.fixes!.extras).toHaveLength(1);
+  expect(w.el.textContent).toContain("Changed since the last run");
+  expect(w.el.textContent).toContain("Oak: P-1: 2, before 3.");
+  const files = unzipSync(saved!.data);
+  expect(strFromU8(files["Questions to send.txt"])).not.toContain("waste");
+  expect(strFromU8(files["Read this first.txt"])).toContain("CHANGED SINCE THE LAST RUN");
+  // Nothing more: the same numbers again.
+  await w.save();
+  expect(w.el.textContent).toContain("Nothing changed");
+  await w.close();
+}, 90_000);
+
+test("a job of all colors opens with all of them, and one without its PDF asks for it", async () => {
+  const run = await cliJob({ waste: 5 });
+  const back = readJobZip(jobZip(run, pdf), "all job.zip");
+  const w = await show({ name: "all job.zip", ...back, pdf: null });
+  expect(w.el.querySelector('[role="alert"]')!.textContent).toContain('Choose "wall.pdf" to go on');
+  const input = w.el.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const give = async (name: string, bytes: Uint8Array) => {
+    Object.defineProperty(input, "files", { configurable: true, value: [{ name, arrayBuffer: async () => bytes.slice().buffer }] });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  };
+  await give("other.pdf", pdfOf(cutSheet().text([10, 200], "REV 2")));
+  await w.until(() => w.el.querySelector('[role="alert"]')?.textContent!.includes("not the PDF"));
+  await give("wall.pdf", pdf.bytes);
+  await w.until(() => w.el.querySelector('table[aria-label="All colors"]'));
+  expect(rows(w.el)).toHaveLength(2);
+  const two = await w.save();
+  expect(two.job.colors ?? []).toEqual([]);
+  expect(w.el.textContent).toContain("Nothing changed");
+  await w.close();
+}, 90_000);
+
+test("rules of a job file move to the corrections, those of one color to that color", () => {
+  const src = { name: "a.pdf", bytes: 1, print: "0".repeat(16) };
+  const { file, fixes } = rulesToFixes({ pdf: "a.pdf", waste: 5, prefix: "Q-", colors: [{ color: "oak", fold: '1"', skip: ["B"] }] }, { pdf: src, panels: [], areas: [], sizes: [], added: [], extras: [{ color: "OAK", waste: 10 }] }, src);
+  expect(file).toEqual({ pdf: "a.pdf", prefix: "Q-", colors: [{ color: "oak", skip: ["B"] }] });
+  expect(fixes!.extras).toEqual([{ color: "OAK", waste: 5, fold: { left: 25.4, right: 25.4, top: 25.4, bottom: 25.4 } }, { waste: 5 }]);
+  expect(rulesToFixes({ pdf: "a.pdf" }, undefined, src).fixes).toBeNull();
+});

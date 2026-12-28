@@ -105,6 +105,15 @@ export async function newDrawing() {
   void clearRecovery();
 }
 
+/** Opens a drawing that the app made, new and not saved yet. False when the user keeps the current one. */
+export async function openMadeDrawing(doc: Parameters<ReturnType<typeof store>["load"]>[0], name: string): Promise<boolean> {
+  if (!(await confirmDiscardCurrent("open the new one"))) return false;
+  store().load(doc, { name: `${name}.${FILE_EXT}`, path: null, dirty: true });
+  docHandle = null;
+  void clearRecovery();
+  return true;
+}
+
 /** Replace the drawing with a template. False when the user keeps the current one. */
 export async function startFromTemplate(id: string): Promise<boolean> {
   const t = templateById(id);
