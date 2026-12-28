@@ -53,6 +53,8 @@ export interface FaceOptions {
   most: number;
   /** Only what lies in here. */
   within?: Box;
+  /** Also outlines whose last corner isn't drawn, closed in both ways. Only for who looks at the color to tell which way is right. */
+  corners?: boolean;
 }
 
 /** Pixels per point that a page is looked at with: joints are often a third of a point wide. */
@@ -134,6 +136,8 @@ interface Outline {
   picture?: true;
   /** Which shape of the page it is. */
   no: number;
+  /** The sides that the page doesn't draw, for one that is closed by eye. */
+  open?: [Vec2, Vec2][];
 }
 const lineOf = (s: SheetShape) => (s.stroke === null ? null : `${s.stroke} ${(s.width ?? 0).toFixed(2)}`);
 
@@ -142,16 +146,23 @@ const convex = (pts: Vec2[]) => {
   return turns.every((t) => t === turns[0] && t);
 };
 
+const level = (pts: Vec2[]) => pts.every((p, i) => !i || Math.min(Math.abs(p.x - pts[i - 1].x), Math.abs(p.y - pts[i - 1].y)) < 0.06);
+/** Whether no two sides of an outline with level and upright sides touch each other, but for those that follow one another. */
+const simple = (pts: Vec2[]) => {
+  const side = pts.map((p, i) => boxOf([p, pts[(i + 1) % pts.length]]));
+  return side.every((a, i) => side.every((b, j) => j <= i + 1 || (i === 0 && j === side.length - 1) || a.maxX < b.minX - 0.01 || b.maxX < a.minX - 0.01 || a.maxY < b.minY - 0.01 || b.maxY < a.minY - 0.01));
+};
+
 /** Closed shapes and pictures that can be a panel, by their corners. */
 export function outlinesOn(page: SheetPage, o: FaceOptions): Outline[] {
   const out: Outline[] = [];
-  const add = (raw: Vec2[], line: string | null, no: number, picture?: true) => {
+  const add = (raw: Vec2[], line: string | null, no: number, picture?: true, open?: [Vec2, Vec2][]) => {
     const box = boxOf(raw);
     if (Math.min(wide(box), high(box)) < o.least || Math.max(wide(box), high(box)) > o.most) return;
     if (o.within && overlap(box, o.within) < 0.5 * boxArea(box)) return;
     const pts = cornersOf(raw);
     if (pts.length < 3 || Math.abs(ringArea(pts)) < 0.15 * boxArea(box)) return;
-    out.push({ pts, box, line, no, ...(picture ? { picture } : {}) });
+    out.push({ pts, box, line, no, ...(picture ? { picture } : {}), ...(open ? { open } : {}) });
   };
   for (const [no, s] of page.shapes.entries()) {
     if (s.dashed || s.cut || s.pts.length > 60) continue;
@@ -164,8 +175,12 @@ export function outlinesOn(page: SheetPage, o: FaceOptions): Outline[] {
     const three = !s.closed && s.pts.length === 4 && dist(a, b) > 1 && dist(c, d) > 1 && Math.abs(dist(a, b) - dist(c, d)) < 0.1 && Math.abs(dist(b, c) - dist(a, d)) < 0.1;
     // One end can be plumb and the other square to the slope. Whether the fourth side shows is looked at later.
     const four = !s.closed && s.pts.length === 4 && convex(s.pts) && [[dist(a, b), dist(c, d)], [dist(b, c), dist(a, d)]].every(([p, q]) => Math.min(p, q) > 1 && Math.max(p, q) < 1.3 * Math.min(p, q));
-    if (three || four) add(s.pts, lineOf(s), no);
-    else if (s.closed || back) add(back ? s.pts.slice(0, -1) : s.pts, lineOf(s), no);
+    if (three || four) add(s.pts, lineOf(s), no, undefined, [[d, a]]);
+    else if (o.corners && !s.closed && !back && s.pts.length > 3 && s.pts.length < 9 && level(s.pts)) {
+      // Cut out at a corner by a window, and the two sides along the window are not drawn.
+      const [from, to] = [s.pts[s.pts.length - 1], s.pts[0]];
+      if (Math.min(Math.abs(from.x - to.x), Math.abs(from.y - to.y)) > 0.2) for (const c of [{ x: from.x, y: to.y }, { x: to.x, y: from.y }]) if (simple([...s.pts, c])) add([...s.pts, c], lineOf(s), no, undefined, [[from, c], [c, to]]);
+    } else if (s.closed || back) add(back ? s.pts.slice(0, -1) : s.pts, lineOf(s), no);
   }
   for (const p of page.pictures ?? []) add(p, null, Infinity, true);
   return out;
@@ -276,11 +291,41 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
   };
   type Own = Face & { area: number; edge: number; line: string | null; no: number; picture?: true };
   let own: Own[] = [];
+  /** Whether the outline of another board begins right beyond a side. Then there is a joint, however faint it shows. */
+  const next = (c: Outline, side: Box) => outlines.some((q) => q !== c && q.line === c.line && (high(side) > wide(side)
+    ? Math.min(Math.abs(q.box.minX - side.minX), Math.abs(q.box.maxX - side.minX)) < 0.7 && Math.min(q.box.maxY, side.maxY) - Math.max(q.box.minY, side.minY) > 0.8 * high(side) && overlap(q.box, c.box) < 0.1 * boxArea(c.box)
+    : Math.min(Math.abs(q.box.minY - side.minY), Math.abs(q.box.maxY - side.minY)) < 0.7 && Math.min(q.box.maxX, side.maxX) - Math.max(q.box.minX, side.minX) > 0.8 * wide(side) && overlap(q.box, c.box) < 0.1 * boxArea(c.box)));
+  /**
+   * Whether the color goes on beyond a side that isn't drawn, or was painted over: between two windows a board is wider than
+   * the lines around it, and a larger one can lie over the line of a smaller one.
+   */
+  const goesOn = (c: Outline) => (c.picture ? [] : c.pts.map((p, i): [Vec2, Vec2] => [p, c.pts[(i + 1) % c.pts.length]])).some(([a, b]) => {
+    const l = dist(a, b);
+    if (!c.open?.some((s) => s.every((p) => [a, b].some((q) => dist(p, q) < 0.1))) && (shows(a, b) > 0.3 || paint?.over({ ...boxOf([a, b]), no: c.no }) !== false || next(c, boxOf([a, b])))) return false;
+    const [x, y] = [(b.y - a.y) / l, (a.x - b.x) / l];
+    const way = pointInRing({ x: (a.x + b.x) / 2 + x * 0.2, y: (a.y + b.y) / 2 + y * 0.2 }, c.pts) ? -1 : 1;
+    const n = Math.max(8, Math.min(80, Math.round(l)));
+    let yes = 0;
+    for (let i = 0; i < n; i++) {
+      const p = { x: a.x + ((b.x - a.x) * (i + 0.5)) / n, y: a.y + ((b.y - a.y) * (i + 0.5)) / n };
+      // A joint that another board draws is an end as well.
+      if ([0, 0.2, 0.4, 0.6, 1, 1.4].every((d) => at(p.x + way * x * d, p.y + way * y * d) !== INK && (d < 0.2 || made(p.x + way * x * d, p.y + way * y * d) === YES))) yes++;
+    }
+    return yes > 0.1 * n && (yes / n) * l > 2;
+  });
+  /** Of the two ways to close a corner that isn't drawn, whether this one is right: the board has the corner when its color is there. */
+  const cornered = (c: Outline) => {
+    if (c.open?.length !== 2) return true;
+    const b = boxOf(c.open.flat());
+    let yes = 0;
+    for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) if (made(b.minX + ((i + 0.5) / 9) * wide(b), b.minY + ((j + 0.5) / 9) * high(b)) === YES) yes++;
+    return pointInRing({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, c.pts) === (yes > 40);
+  };
   const same = new Set<string>();
   const under: Outline[] = [];
   /** Those that something drawn over one side covers partly. */
   const wholes: Outline[] = [];
-  const outlines = outlinesOn(page, o);
+  const outlines = outlinesOn(page, { ...o, corners: true });
   for (const c of outlines) {
     const key = [c.box.minX, c.box.minY, c.box.maxX, c.box.maxY].map((v) => Math.round(v * 4)).join(" ") + ` ${c.pts.length}`;
     if (same.has(key)) continue;
@@ -288,7 +333,7 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     if (seen === null) under.push(c);
     if (seen === null || seen < 0.5) continue;
     // Painted over: an older layout beneath the one that shows.
-    if (isUnder(c)) continue;
+    if (isUnder(c) || !cornered(c) || goesOn(c)) continue;
     const l = c.pts.map((p, i) => dist(p, c.pts[(i + 1) % c.pts.length]));
     const shown = c.pts.map((p, i) => shows(p, c.pts[(i + 1) % c.pts.length]));
     // Each side has to be seen, not just most of the way round: triangles that color a wall share an edge with it.
@@ -311,6 +356,13 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     return !!paint && c.line !== null && page.shapes[c.no]?.fill === null && c.pts.filter((p, i) => !paint.over({ ...boxOf([p, c.pts[(i + 1) % c.pts.length]]), no: c.no })).length > 0.5 * c.pts.length;
   }
   const gone = new Set<Own>();
+  /** Drawn twice, once as long as many others and once cut short: the one like the others counts. */
+  const alike = (f: Own) => own.filter((q) => q.line === f.line && Math.abs(wide(q.box) - wide(f.box)) < 0.15 && Math.abs(high(q.box) - high(f.box)) < 0.15).length;
+  const likeOthers = (f: Own, q: Own) => {
+    if (f.line !== q.line || (["minX", "maxX", "minY", "maxY"] as const).filter((e) => Math.abs(f.box[e] - q.box[e]) < 0.1).length !== 3 || common(f, q) < 0.9 * Math.max(f.area, q.area)) return false;
+    const n = alike(f);
+    return n > 9 && n > 5 * alike(q);
+  };
   // The same panel is often drawn twice a hair apart: itself, and the frame or trim behind it. The one drawn as most panels
   // of this color are counts, and one that a picture or a filling ends at before that.
   const often = new Map<string | null, number>();
@@ -334,6 +386,7 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     for (const f of pictures) if (!lined(f)) for (const { f: q } of ownTree.search(f.box)) if (!q.picture && twin(f, q)) gone.add(q);
   for (const f of own) {
     if (gone.has(f)) continue;
+    for (const { f: q } of ownTree.search(f.box)) if (q !== f && !gone.has(q) && likeOthers(f, q)) gone.add(q);
     // One around several others is the wall, and the picture behind panels that have outlines.
     const inside = ownTree.search(f.box).map((x) => x.f).filter((q) => q !== f && !gone.has(q) && (q.area < f.area || (f.picture && !q.picture)) && common(q, f) > 0.9 * q.area);
     const full = inside.reduce((sum, q) => (inside.some((r) => r !== q && r.area > q.area && common(q, r) > 0.8 * q.area) ? sum : sum + q.area), 0);
@@ -389,11 +442,13 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     }
     const parts = outlines.filter((c) => c.line && joints.has(c.line) && Math.abs(ringArea(c.pts)) > 0.985 * boxArea(c.box)).map((c) => ({ c, area: boxArea(c.box) })).sort((a, b) => b.c.no - a.c.no);
     for (const { c } of parts) {
-      if (placed.search(c.box).some(({ f }) => overlap(f.box, c.box) > 0.5 * Math.min(boxArea(c.box), boxArea(f.box))) || isUnder(c)) continue;
+      if (placed.search(c.box).some(({ f }) => overlap(f.box, c.box) > 0.5 * Math.min(boxArea(c.box), boxArea(f.box))) || isUnder(c) || !cornered(c) || goesOn(c)) continue;
       const pts = within(c.box, (x, y) => made(x, y) === YES);
       if (!pts) continue;
       const box = boxOf(pts);
       if (Math.min(wide(box), high(box)) < o.least || Math.abs(ringArea(pts)) < 0.25 * boxArea(box)) continue;
+      // The end of a board beneath a panel of this color.
+      if (placed.search(box).some(({ f }) => overlap(f.box, box) > 0.5 * boxArea(box))) continue;
       const f: Own = { ring: pts, box, own: true, seen: 1, area: Math.abs(ringArea(pts)), edge: 1, line: c.line, no: c.no };
       own.push(f);
       boards.add(f);
@@ -710,6 +765,9 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     function fitted(ring: Vec2[]): Vec2[] {
       const pts = cornersOf(ring);
       if (!joint) return pts;
+      const all = boxOf(pts);
+      // A trim along its end leaves small steps there.
+      const almost = Math.abs(ringArea(pts)) > 0.93 * boxArea(all);
       const moved = pts.map((p) => ({ ...p }));
       pts.forEach((p, i) => {
         const j = (i + 1) % pts.length;
@@ -719,6 +777,16 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
         const out = up ? { x: q.y > p.y ? 1 : -1, y: 0 } : { x: 0, y: q.x > p.x ? -1 : 1 };
         const [lo, hi] = up ? [Math.min(p.y, q.y), Math.max(p.y, q.y)] : [Math.min(p.x, q.x), Math.max(p.x, q.x)];
         const edge = up ? p.x : p.y;
+        const to = (v: number) => { for (const m of [moved[i], moved[j]]) up ? (m.x = v) : (m.y = v); };
+        // Its own two lines, above and below or left and right, both stop here.
+        const stops = (almost ? (up ? [all.minY, all.maxY] : [all.minX, all.maxX]) : [lo, hi]).map((v) => segs.search(up ? grow({ minX: edge, maxX: edge, minY: v, maxY: v }, 0.7) : grow({ minX: v, maxX: v, minY: edge, maxY: edge }, 0.7)).flatMap((s) => {
+          if (!s.joint || s.up === up) return [];
+          const [a, b] = up ? [s.minX, s.maxX] : [s.minY, s.maxY];
+          const end = (up ? out.x : out.y) > 0 ? b : a;
+          return Math.abs(end - edge) < 0.7 && b - a > 1 ? [end] : [];
+        }));
+        const stop = stops[0].find((v) => stops[1].some((u) => Math.abs(u - v) < 0.04));
+        if (stop !== undefined) return to(stop);
         // What was cut away around a neighbor that touches this one, without a joint between.
         const cut = 0.6 + 1.5 / k;
         const span = (from: number, to: number) => (up ? { minX: Math.min(from, to), maxX: Math.max(from, to), minY: lo, maxY: hi } : { minX: lo, maxX: hi, minY: Math.min(from, to), maxY: Math.max(from, to) });
@@ -759,7 +827,8 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
           if (beside.length) for (const v of [moved[i], moved[j]]) up ? (v.x = p.x + out.x * Math.max(...beside)) : (v.y = p.y + out.y * Math.max(...beside));
           return;
         }
-        for (const v of [moved[i], moved[j]]) up ? (v.x = p.x - out.x * joint) : (v.y = p.y - out.y * joint);
+        // Boards that are painted one by one end where their paint does, whatever the usual joint is.
+        to(paint?.stop({ x: up ? edge : (lo + hi) / 2, y: up ? (lo + hi) / 2 : edge }, up, up ? out.x : out.y) ?? edge - (up ? out.x : out.y) * joint);
       });
       return cornersOf(moved);
     }
@@ -771,7 +840,7 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
  * each pixel 1 where the color was painted and nothing else after it, 2 where a label lies on something that can't be told, and
  * 0 elsewhere. `lines` is 1 where the color only seems to be, as a hatch looks like it; `is` is 1 there too. Null when the color isn't painted that way, as with pictures.
  */
-function painted(page: SheetPage, look: PageLook, rgb: Rgb, says: Uint8Array, reach: number, mark: (s: SheetShape) => boolean): { is: Uint8Array; lines: Uint8Array; over(s: Box & { no: number }): boolean; at(p: Vec2): boolean; ends(p: Vec2, up: boolean, way: number, edge: number): boolean } | null {
+function painted(page: SheetPage, look: PageLook, rgb: Rgb, says: Uint8Array, reach: number, mark: (s: SheetShape) => boolean): { is: Uint8Array; lines: Uint8Array; over(s: Box & { no: number }): boolean; at(p: Vec2): boolean; ends(p: Vec2, up: boolean, way: number, edge: number): boolean; stop(p: Vec2, up: boolean, way: number): number | null } | null {
   const { k, w, h } = look;
   const mine = (c: string) => hexNear(c, rgb, Math.min(reach, 14));
   const fills = page.shapes.flatMap((s, no) => (s.fill !== null && s.fill !== "pattern" ? [{ s, no, color: mine(s.fill), light: s.fill === "#ffffff" || (!mine(s.fill) && mark(s)) }] : []));
@@ -805,7 +874,14 @@ function painted(page: SheetPage, look: PageLook, rgb: Rgb, says: Uint8Array, re
   if (both < 0.97 * yes) return null;
   const tree = new RBush<Box & { s: SheetShape; no: number }>().load(fills.filter((f) => f.color).map(({ s, no }) => ({ ...boxOf(s.pts), s, no })));
   const on = (p: Vec2) => tree.search({ minX: p.x, maxX: p.x, minY: p.y, maxY: p.y }).filter((q) => pointInRing(p, q.s.pts));
-  return { is, lines, over: (s) => on({ x: (s.minX + s.maxX) / 2, y: (s.minY + s.maxY) / 2 }).every((q) => q.no < s.no), at: (p) => on(p).length > 0, ends: (p, up, way, edge) => tree.search({ minX: p.x - 1, maxX: p.x + 1, minY: p.y - 1, maxY: p.y + 1 }).some((q) => Math.abs((up ? (way > 0 ? q.maxX : q.minX) : way > 0 ? q.maxY : q.minY) - edge) < 0.1) };
+  /** Where the paint in front of a place on the side of a neighbor ends, a joint away at most. */
+  const stop = (p: Vec2, up: boolean, way: number) => {
+    const back = (q: Box) => ((up ? p.x : p.y) - (up ? (way > 0 ? q.maxX : q.minX) : way > 0 ? q.maxY : q.minY)) * way;
+    const all = tree.search(grow({ minX: p.x, maxX: p.x, minY: p.y, maxY: p.y }, 0.7)).filter((q) => Math.min(wide(q), high(q)) > 1);
+    const d = all.map(back).filter((v) => v > 0.08 && v < 0.7);
+    return d.length && all.every((q) => back(q) > 0.08 || back(q) < -1 || !pointInRing({ x: p.x - (up ? way * 0.02 : 0), y: p.y - (up ? 0 : way * 0.02) }, q.s.pts)) ? (up ? p.x : p.y) - way * Math.min(...d) : null;
+  };
+  return { is, lines, stop, over: (s) => on({ x: (s.minX + s.maxX) / 2, y: (s.minY + s.maxY) / 2 }).every((q) => q.no < s.no), at: (p) => on(p).length > 0, ends: (p, up, way, edge) => tree.search({ minX: p.x - 1, maxX: p.x + 1, minY: p.y - 1, maxY: p.y + 1 }).some((q) => Math.abs((up ? (way > 0 ? q.maxX : q.minX) : way > 0 ? q.maxY : q.minY) - edge) < 0.1) };
 }
 
 /** How far the pixels of a hatch may lie from the color. */
