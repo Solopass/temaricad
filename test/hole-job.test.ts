@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { edgesArg } from "../src/cli/job";
+import { edgesArg } from "../src/state/jobFile";
 import { run } from "../src/cli/run";
 import { marksIn } from "../src/state/holeJob";
 import { Sheet, pdfOf } from "./sheets";
