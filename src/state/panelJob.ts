@@ -10,7 +10,7 @@ import type { SheetUnits } from "../kernel/sheetDims";
 import type { Cell, Sheet } from "../io/xlsx";
 import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, NO_KEY, type SheetColor, areaText, colorNamed, foldText, hexOf, isHatched, makeCutList, nameOf, namedColors, reasonOf, sheetColors, togetherLists, wordsOf } from "./cutList";
 import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from "./cutListFiles";
-import { type StockCount, sheetText, stockSoon } from "./cutStock";
+import { type Shift, type StockCount, gapShift, sheetText, stockSoon, trimShift } from "./cutStock";
 import { stockPdf } from "./cutStockFiles";
 import { CHECK_WARNING, type FirstCheck, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
@@ -84,6 +84,10 @@ export const MARKED_FILE = "Questions marked.pdf";
 const SMALL_OFF = 12.7;
 const MOST_DIFFER = 6;
 
+/** This one changes what is ordered, so it only goes when the amount is given, also when that is 0. A tick is not enough. */
+const TRIM_ASK = "How much is trimmed off each edge of a full sheet before panels are cut?";
+export const needsAmount = (question: string) => question.includes(TRIM_ASK);
+
 /** A question by itself, as `answered` names it. */
 export const wordingOf = (q: Pick<JobItem, "text" | "about">) => (q.about ? `${q.about}: ${q.text}` : q.text);
 const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
@@ -132,13 +136,18 @@ interface Else {
   outlined: number | null;
   /** Parts of a wall that are drawn twice count once. */
   once: number | null;
+  /** What more or less trimmed off the sheets, or room for the cutter, does to the number, where nobody gave them. */
+  trim: Shift | null;
+  gap: Shift | null;
 }
-async function otherwise(list: CutList, stop?: () => boolean): Promise<Else> {
+async function otherwise({ list, stock }: Pick<Made, "list" | "stock">, stop?: () => boolean): Promise<Else> {
   const twice = new Set(list.repeats.flatMap((q) => q.b.keys));
   return {
     hatched: await sheetsWith(list, list.pieces.filter(isHatched), new Set(), stop),
     outlined: await sheetsWith(list, list.outlined.map((p) => ({ width: p.width, height: p.height, face: p.width * p.height })), new Set(), stop),
     once: await sheetsWith(list, [], twice, stop),
+    trim: (stock?.sheets && stock.asked.margin === undefined && (await trimShift(list, stock, stop))) || null,
+    gap: (stock?.sheets && stock.asked.gap === undefined && (await gapShift(list, stock, stop))) || null,
   };
 }
 async function sheetsWith(list: CutList, more: { width: number; height: number; face: number }[], less: Set<string>, stop?: () => boolean): Promise<number | null> {
@@ -179,7 +188,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : [])]).filter((v) => v > 0);
   const first = firstCheck(pages, job.asked, job.total ?? pages.length, { sizes: said, prefix: made[0].rules.prefix ?? "P-" });
   const elses: Else[] = [];
-  for (const m of made) elses.push(await otherwise(m.list, stop));
+  for (const m of made) elses.push(await otherwise(m, stop));
   if (stop()) return undefined;
 
   const items = itemsOf(first, made, elses, several, job);
@@ -332,12 +341,15 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
   lacking((l) => !l.fold, "Do the panel edges fold back? If so, how much do I add on each side? For now the cut size is only the visible face.");
   lacking((l) => !l.stock, "What size are the full sheets? Then I can count how many to buy.");
   lacking((l) => !!l.stock && l.stock.turn === undefined, "May pieces be turned on the full sheet, or does the finish have a direction? For now all lie the same way.");
-  lacking((l) => !!l.stock && l.stock.gap === undefined, `How much space does the cutter need between two pieces? For now I left ${units === "in" ? '1/4"' : "6 mm"}.`);
+  /** What an answer changes, for every color it changes something for. */
+  const shifts = (of: "trim" | "gap") => made.flatMap(({ name }, i) => (sheets[i][of]?.ask ? [` ${several ? `${name}: ` : ""}${sheets[i][of]!.ask}`] : [])).join("");
+  lacking((l) => !!l.stock && l.stock.gap === undefined, `How much space does the cutter need between two pieces? For now I left ${units === "in" ? '1/4"' : "6 mm"}.${shifts("gap")}`);
+  lacking((l) => !!l.stock && l.stock.margin === undefined, `${TRIM_ASK} For now I took nothing off.${shifts("trim")}`);
   lacking((l) => l.waste === null, "Should I add anything for waste or spare panels? For now there is none.");
   const done = new Set(job.answered);
   // General ones first, then color by color.
   const general = asks.filter((q) => !q.about);
-  return [...[...general, ...asks.filter((q) => q.about)].filter((q) => !done.has(wordingOf(q))), ...know].map((q, i) => ({ no: i + 1, ...q }));
+  return [...[...general, ...asks.filter((q) => q.about)].filter((q) => needsAmount(q.text) || !done.has(wordingOf(q))), ...know].map((q, i) => ({ no: i + 1, ...q }));
 }
 
 /** Numbered lines, with the type and color above those that are about one. */
@@ -406,7 +418,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, notes, file
       w.face += a.face;
     }
     if (walls.size > 1) for (const [title, w] of walls) out.push(`    ${title}: ${n(w.panels, "panel")}, ${areaText(w.face, units)}`);
-    if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if walls that seem to be drawn twice count once.` : ""}`);
+    if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if walls that seem to be drawn twice count once.` : ""}${stock.sheets && stock.asked.margin === undefined ? ` NOT FINAL: nobody said how much is trimmed off the edges of a sheet. ${sheets[i].trim?.short ?? ""}`.trimEnd() : ""}`);
     out.push(`  Folded edges: ${list.fold ? `${foldText(list.fold, units)}, as given` : "NOT GIVEN, so the cut size is only the visible face"}.`, `  Waste: ${list.waste === null ? "NOT GIVEN, none added" : `${list.waste}%, as given`}.`);
     // The first note is the number itself.
     if (stock) out.push(...stock.notes.slice(1).filter((s) => !/^Folded edges were not given/.test(s)).map((s) => `  ${s}`));

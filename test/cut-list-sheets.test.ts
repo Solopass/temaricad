@@ -9,7 +9,7 @@ import { run } from "../src/cli/run";
 import { type CutStock, readCutFixes } from "../src/kernel/cutFixes";
 import { type CutListOptions, colorNamed, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists } from "../src/state/cutList";
 import { allWorkbook, cutWorkbook } from "../src/state/cutListFiles";
-import { stockOf, stockSoon } from "../src/state/cutStock";
+import { gapShift, stockOf, stockSoon, trimShift } from "../src/state/cutStock";
 import { stockPdf } from "../src/state/cutStockFiles";
 import { GRAY, OAK, cutSheet, inch } from "./cutSheets";
 import { Sheet, openPdfHere, pdfOf } from "./sheets";
@@ -33,11 +33,35 @@ test("the sheets to buy come with everything that number assumes", async () => {
   const s = stockOf(await listOf(cutSheet(), "oak", { stock: stock(), waste: 10 }))!;
   expect(s.sheets).toBe(5);
   const said = s.notes.join("\n");
-  for (const t of ['5 full sheets of 48" x 96" for 15 panels', 'so 1/4" is assumed', "No margin", "all lie the same way, with their", "Folded edges were not given", "10% waste is not added"]) expect(said).toContain(t);
+  for (const t of ['5 full sheets of 48" x 96" for 15 panels', 'so 1/4" is assumed', "Still open: how much is trimmed", "Nobody said how much is trimmed", "all lie the same way, with their", "Folded edges were not given", "10% waste is not added"]) expect(said).toContain(t);
   const all = stockOf(await listOf(cutSheet(), "oak", { stock: stock({ gap: 0, margin: 0, turn: true }), fold: { left: 0, right: 0, top: 0, bottom: 0 } }))!;
   expect(all.sheets).toBe(4);
-  expect(all.notes.join()).not.toMatch(/assumed|Nobody|not given/);
+  expect(all.notes.join()).not.toMatch(/assumed|Nobody|not given|Still open/);
   expect(all.notes.join()).toContain("A cutter always takes some");
+});
+
+test("how much may be trimmed before more sheets are needed", async () => {
+  // Pieces of 48 x 24 and 30 x 24 on 97 x 49: two in a row and two rows with 1/4" between them leave 3/8" on each edge.
+  const size = { width: 97 * 25.4, height: 49 * 25.4 };
+  const l = await listOf(cutSheet(), "oak", { stock: size });
+  const now = stockOf(l)!;
+  expect(now.sheets).toBe(4);
+  expect(now.notes.join()).toContain('room for 3/8" on each edge');
+  const s = (await trimShift(l, now))!;
+  expect(s.ask).toContain('with up to 3/8" off each edge it stays at 4 full sheets, with 1/2" it takes ');
+  // The same as when that is given.
+  const more = stockOf(await listOf(cutSheet(), "oak", { stock: { ...size, margin: 12.7 } }))!;
+  expect(more.sheets).toBeGreaterThan(4);
+  expect(s.short).toBe(`With 1/2" off each edge it is ${more.sheets} full sheets.`);
+  expect(more.notes.join()).toContain('1/2" trimmed off or kept free along each edge of a sheet, as given');
+  expect((await gapShift(l, now))!.ask).toBe("");
+  // Panels as wide as the sheet don't fit any more, and that is said instead of a smaller number.
+  const tight = await listOf(cutSheet(), "oak", { stock: { width: 48 * 25.4, height: 29 * 25.4 } });
+  const t = (await trimShift(tight, stockOf(tight)!))!;
+  expect(t.ask).toMatch(/with 1\/8" it takes \d+ full sheets? without \d+ panels that no longer fit \(P-1/);
+  // Plenty of room.
+  const wide = await listOf(cutSheet(), "oak", { stock: { width: 60 * 25.4, height: 110 * 25.4 } });
+  expect(await trimShift(wide, stockOf(wide)!)).toMatchObject({ ask: expect.stringContaining('up to 1" off each edge the number stays'), short: "" });
 });
 
 test("panels larger than a sheet are named and not in the number", async () => {

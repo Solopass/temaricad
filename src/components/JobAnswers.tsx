@@ -1,5 +1,6 @@
 // The questions of a job that was saved before, to tick when they have their answer, and what the last run changed.
 import { useState } from "react";
+import { needsAmount } from "../state/panelJob";
 import type { JobInHand } from "../state/savedJob";
 
 export function JobAnswers({ job, busy, hint, onTicked }: { job: JobInHand; busy: boolean; /** What to change in this window before ticking. */ hint: string; onTicked(ticked: string[]): void }) {
@@ -32,8 +33,8 @@ export function JobAnswers({ job, busy, hint, onTicked }: { job: JobInHand; busy
             {questions.map((q) => (
               <li key={q}>
                 <label className="flex items-start gap-1">
-                  <input type="checkbox" className="mt-[2px]" disabled={busy} checked={job.ticked.includes(q)} onChange={(e) => onTicked(e.target.checked ? [...job.ticked, q] : job.ticked.filter((x) => x !== q))} />
-                  <span style={job.ticked.includes(q) ? { color: "#666" } : undefined}>{q}</span>
+                  <input type="checkbox" className="mt-[2px]" disabled={busy || needsAmount(q)} checked={job.ticked.includes(q)} onChange={(e) => onTicked(e.target.checked ? [...job.ticked, q] : job.ticked.filter((x) => x !== q))} />
+                  <span style={job.ticked.includes(q) ? { color: "#666" } : undefined}>{q}{needsAmount(q) && <i> Type the amount at "Trim each edge" above, press Set and save the job again. 0 means nothing is trimmed.</i>}</span>
                 </label>
               </li>
             ))}

@@ -15,7 +15,7 @@ import { pdfPrint } from "../io/pdfStamp";
 import { type CutNumber, type CutPage, readCutPage } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import { pdfSource } from "./ontoPdf";
-import { type JobColor, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, panelJob, wordingOf } from "./panelJob";
+import { type JobColor, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
 
 /** Rules as they are typed, for one color or for the whole job. */
@@ -174,7 +174,7 @@ function begin(i: JobInput) {
   const job: JobFile = { ...was, ...i.set, pdf: i.pdf ?? i.name };
   const wrong = i.answered?.find((k) => !last?.questions[k - 1]);
   if (wrong !== undefined) throw new Error(`The last run had no question ${wrong}.${last ? ` It had ${last.questions.length}.` : ""}`);
-  const answered = [...new Set([...had, ...(i.answered ?? []).map((k) => last!.questions[k - 1])])];
+  const answered = [...new Set([...had, ...(i.answered ?? []).map((k) => last!.questions[k - 1])])].filter((q) => !needsAmount(q));
   /** Files made by a run, by their names: nothing else in a folder is taken for stale. */
   const stale = (names: string[], kind: RegExp) => (last?.files ?? []).filter((f) => !names.includes(f) && !/[\\/]/.test(f) && ([QUESTIONS_FILE, MARKED_FILE].includes(f) || kind.test(f)));
   return { print, last, job, answered, stale, read: i.page ?? ((n: number) => readCutPage(i.open, n)) };
