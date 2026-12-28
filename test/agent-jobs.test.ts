@@ -70,6 +70,15 @@ test("a cut list job in one call: every file, the drawing and its cutting files"
   expect(store().isDirty()).toBe(false);
 });
 
+test("a second fold only as the user gives it", async () => {
+  const ask = (asked: string, more: object) => call("run_cut_list_job", { path: "wall.pdf", color: "oak", folder: "twice", asked, fold: "1 in", cuts: true, ...more });
+  await expect(ask("Oak panels, 1 inch folds on every side", { second: "1 in" })).rejects.toThrow(/second/);
+  const r = await ask("Oak panels, 1 inch returns with a second leg of 1/2 inch", { second: "1/2 in" });
+  expect(r.rules).toMatchObject({ fold: "1 in", second: "1/2 in" });
+  const dxf = zipped("twice", "Cutting files.zip").filter(([n]) => n.endsWith(".dxf"));
+  expect(dxf.every(([, text]) => text.split("VGROOVE").length > 8)).toBe(true);
+});
+
 test("a color without a name keeps its folds in the cutting files", async () => {
   const gray = "#99a3ad";
   const r = await call("run_cut_list_job", { path: "wall.pdf", color: gray, asked: `${gray} panels, two inches on every side for the folds, cutting files`, fold: "2 in", cuts: true });

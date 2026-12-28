@@ -1,6 +1,6 @@
 // Going on with a whole job in the app window: the ZIP that Save Whole Job made is opened, and the window of its kind takes it.
 import { openFile } from "../io/platform";
-import { type CutExtra, type CutFixes, isEmpty, noFixes } from "../kernel/cutFixes";
+import { type CutExtra, type CutFixes, FOLD_KEYS, isEmpty, noFixes } from "../kernel/cutFixes";
 import type { CutNumber } from "./cutList";
 import { type JobFile, type SavedJob, isHoleJob, readJobZip, rulesOf } from "./jobFile";
 import { postNotice } from "./notices";
@@ -64,7 +64,7 @@ export function rulesToFixes(job: JobFile, had: CutFixes | undefined, pdf: CutFi
     const { fold, waste, stock } = rulesOf(t);
     return { ...(fold ? { fold } : {}), ...(waste === undefined ? {} : { waste }), ...(stock ? { stock } : {}) };
   };
-  const rest = <T extends object>(t: T): T => Object.fromEntries(Object.entries(t).filter(([k]) => !["fold", "left", "right", "top", "bottom", "waste", "sheet", "gap", "margin", "turn"].includes(k))) as T;
+  const rest = <T extends object>(t: T): T => Object.fromEntries(Object.entries(t).filter(([k]) => !([...FOLD_KEYS, "waste", "sheet", "gap", "margin", "turn"] as string[]).includes(k))) as T;
   const extras = (had?.extras ?? []).map((e) => ({ ...e }));
   const put = (color: string | undefined, r: Rules) => {
     if (!Object.keys(r).length) return;
