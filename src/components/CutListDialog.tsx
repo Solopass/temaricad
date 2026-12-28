@@ -19,9 +19,11 @@ import { type StockCount, stockSoon } from "../state/cutStock";
 import { stockPdf } from "../state/cutStockFiles";
 import { SUMMARY_FILE, bendIn } from "../state/panelJob";
 import { type JobFile, type ListRun, jobZip, rulesOf, runJob } from "../state/jobFile";
-import { type JobInHand, type OpenedJob, goingOn, inHand, numbersOf, openSavedJob, rulesToFixes } from "../state/savedJob";
+import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, openSavedJob, rulesToFixes } from "../state/savedJob";
 import { host } from "../api/host";
 import { JobAnswers } from "./JobAnswers";
+import { PdfButton } from "./PdfButton";
+import { addReport } from "../state/carryJob";
 import { drawArgs, numbersOn } from "../state/cutPanels";
 import { saveNew } from "../state/fileCommands";
 import { postNotice } from "../state/notices";
@@ -158,6 +160,8 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
   const [job, setJob] = useState<JobInHand | null>(null);
   /** The job also gets the drawing and the cutting files. */
   const [cuts, setCuts] = useState(false);
+  /** What a new version of the PDF changed goes into the ZIP as well. */
+  const [version, setVersion] = useState<OpenedJob["version"] | null>(null);
   /** Its colors are chosen once its pages are read. */
   const start = useRef<JobFile | null>(null);
   const [wholeOpen, setWholeOpen] = useState(!!opened);
@@ -217,7 +221,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       if (saved) {
         if (saved.job.last && saved.job.last.print !== source.print) {
           pdf.close();
-          throw new Error(`"${title}" is not the PDF that this job was made from, or another version of it. Choose "${saved.job.pdf.split(/[\\/]/).pop()}".`);
+          throw new Error(`"${title}" is not the PDF that this job was made from, or it is another version of it. Choose "${saved.job.pdf.split(/[\\/]/).pop()}". With that one open, New Version of the PDF goes on with changed sheets.`);
         }
         going = await bring(saved, source);
         if (run.current !== mine) return pdf.close();
@@ -225,7 +229,8 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       open.current?.close();
       open.current = pdf;
       start.current = going;
-      setJob(going && inHand(going));
+      setJob(going && inHand(going, saved?.version?.lines ?? null, saved?.version?.run.done.message));
+      setVersion(saved?.version ?? null);
       setFile({ name: title, bytes: kept, pages: pdf.pages, pdf: source });
       setOne(null);
       setAdding(false);
@@ -596,13 +601,47 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
         stop: () => run.current !== mine,
       })) as ListRun | undefined;
       if (!done) return;
+      if (going && version) addReport(done, version.added);
       const asks = done.done.items.filter((q) => q.ask).length;
       const saved = await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file, fixes) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send.${done.cuts && !done.cuts.zip ? " No cutting files could be made." : ""} Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
-      if (saved && run.current === mine) setJob(inHand(done.job, done.changes, done.done.message));
+      if (saved && run.current === mine) setJob(inHand(done.job, going && version && !done.changes?.length ? version.lines : done.changes, done.done.message));
     } catch (e) {
       if (run.current === mine) setProblem(`Not saved. ${(e as Error).message}`);
     } finally {
       if (run.current === mine) setBusy("");
+    }
+  };
+
+  /** Changed sheets for this job: what is known about the panels goes on to them, and the window shows the new ones. */
+  const renew = async (f: { name: string; bytes: Uint8Array }) => {
+    if (!file || !going || !open.current) return;
+    const mine = run.current;
+    setProblem("");
+    // Not "Opening" or "Reading", which stand for the PDF that is shown.
+    setBusy("New version: opening it\u2026");
+    await breathe();
+    try {
+      const { doc, index } = useDocumentStore.getState();
+      const on = (c: string) => numbersOn(doc, file.pdf.print, c, index.ctx);
+      const drawn = Object.keys(going.file.last?.numbers ?? {}).some((c) => on(c).length);
+      const next = await newVersion({
+        job: going,
+        set: { asked: asked.trim() ? asked : undefined, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file.pages ? undefined : wanted },
+        ...(fixes ? { fixes } : {}),
+        old: { open: open.current, bytes: file.bytes, name: file.name },
+        now: f,
+        numbers: (c) => numbersOf(on(c), going.file.last?.numbers[c]),
+        on: async (step) => { if (run.current === mine) setBusy(`New version: ${step[0].toLowerCase()}${step.slice(1)}`); await breathe(); },
+        stop: () => run.current !== mine,
+      });
+      if (!next || run.current !== mine) return;
+      if (drawn) next.version!.lines.push("The panels on the open drawing are still those of the older version. Take them out before you put the new ones on it, or use a new drawing.");
+      await take(f.bytes.slice(), f.name, null, next);
+    } catch (e) {
+      if (run.current === mine) {
+        setProblem((e as Error).message);
+        setBusy("");
+      }
     }
   };
 
@@ -642,6 +681,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
               <input type="file" accept=".pdf" aria-label="PDF" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(new Uint8Array(b), f.name, null, file ? undefined : (opened ?? undefined))); e.target.value = ""; }} />
             </label>
             <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void openSavedJob()}>Open Saved Job{"\u2026"}</button>
+            {going?.file.last && file && <PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} />}
             <span className="max-w-[320px] truncate" title={file?.name}>{file?.name ?? "not chosen"}</span>
             {file && file.pages > 1 && (
               <>

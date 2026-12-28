@@ -14,6 +14,7 @@ import { lengthText } from "../kernel/readPanels";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
 import { areaText } from "../state/cutList";
+import { carryJob } from "../state/carryJob";
 import { totalOf } from "../state/openQuestions";
 import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
 import { SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
@@ -26,6 +27,10 @@ export interface JobAsk {
   set: Partial<Omit<JobFile, "last" | "answered" | "released">>;
   /** Numbers of questions of the last run that have their answer. */
   answered?: number[];
+  /** A new version of the PDF: the job goes on with it. */
+  pdf?: string;
+  /** Where the PDF of the job is now, when it isn't at its place any more. */
+  oldPdf?: string;
   /** Panels to release for cutting: "P-1, P-7", "all" or "none". */
   release?: string;
 }
@@ -46,23 +51,38 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   const at = join(folder, JOB);
   const old = existsSync(at) ? readJobFile(readFileSync(at, "utf8"), at) : null;
   if (again && !old) throw new Error(`${ask.from} has no ${JOB}, so no job ran there. Start one with tcad job sheets.pdf --out folder.`);
-  const pdf = again ? (isAbsolute(old!.pdf) ? old!.pdf : resolve(folder, old!.pdf)) : resolve(ask.from);
-  if (!existsSync(pdf)) throw new Error(`The PDF of this job is not at ${pdf} any more. Put its place in ${at}.`);
+  const was = again ? (ask.oldPdf ? resolve(ask.oldPdf) : isAbsolute(old!.pdf) ? old!.pdf : resolve(folder, old!.pdf)) : resolve(ask.from);
+  if (!existsSync(was)) throw new Error(ask.pdf ? `The older PDF of this job is not at ${was} any more, and it takes both versions to see what changed. Say where it is with --old-pdf.` : `The PDF of this job is not at ${was} any more. Put its place in ${at}.`);
+  if (ask.pdf && !existsSync(ask.pdf)) throw new Error(`There is no file "${ask.pdf}".`);
+  const pdf = ask.pdf ? resolve(ask.pdf) : was;
   const bytes = new Uint8Array(readFileSync(pdf));
   // In the folder or beside it, so that both can move together.
   const near = relative(folder, pdf).replace(/\\/g, "/");
   const write = (name: string, data: Uint8Array | string) => {
     try {
-      mkdirSync(folder, { recursive: true });
+      mkdirSync(dirname(join(folder, name)), { recursive: true });
       writeFileSync(join(folder, name), data);
     } catch (e) {
       throw new Error(`"${name}" could not be written, so this folder is only partly new: ${(e as Error).message}. Close the file if it is open in another program, and run the job again.`);
     }
   };
   const drawing = join(folder, FIXES);
-  const print = pdfPrint(bytes);
-  const fixes = existsSync(drawing) ? fixesOf(parseDocument(readFileSync(drawing, "utf8")).doc.cutFixes, { bytes: bytes.length, print }) : undefined;
-  const run = (await runJob({ open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf, old, set: ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.release === undefined ? {} : { release: ask.release }), ...(fixes ? { fixes } : {}) }))!;
+  const oldBytes = ask.pdf ? new Uint8Array(readFileSync(was)) : bytes;
+  if (ask.pdf && old?.last && pdfPrint(oldBytes) !== old.last.print) throw new Error(`${was} is not the PDF that this job was made from. If the new version was saved over it, find the older one, for example in the e-mail it came with, and say where it is with --old-pdf.`);
+  const drawn = existsSync(drawing) ? parseDocument(readFileSync(drawing, "utf8")).doc : undefined;
+  const fixes = drawn && fixesOf(drawn.cutFixes, { bytes: oldBytes.length, print: pdfPrint(oldBytes) });
+  const given = { set: ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(fixes ? { fixes } : {}) };
+  const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;
+  const carried = ask.pdf ? (await carryJob({ ...given, job: old!, old: { open: await openHere(was), bytes: oldBytes, name: basename(was) }, now: { open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called } }))! : null;
+  const run = carried?.run ?? (await runJob({ ...given, ...(ask.release === undefined ? {} : { release: ask.release }), open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called, old }))!;
+
+  // Lists and cutting files of the older version may be out already, so they stay to compare with.
+  let older: string | undefined;
+  if (carried) {
+    for (let k = 1; !older || existsSync(join(folder, older)); k++) older = `Older version${k > 1 ? ` ${k}` : ""}`;
+    for (const f of [...(old!.last?.files ?? []), DRAWING, FIXES]) if (basename(f) === f && existsSync(join(folder, f))) write(join(older, f), readFileSync(join(folder, f)));
+    write(join(older, JOB), jobFileText({ ...old!, pdf: was }));
+  }
 
   // Someone may have moved holes in the drawing by hand. That work is not lost with a new run.
   const made = join(folder, DRAWING);
@@ -74,6 +94,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   for (const f of run.files) write(f.name, f.data);
   if (run.drawing) write(DRAWING, run.drawing);
   if (run.kind === "list" && !existsSync(drawing)) write(FIXES, serializeDocument(newDocument()));
+  else if (carried && drawn) write(FIXES, serializeDocument({ ...drawn, cutFixes: [...(drawn.cutFixes ?? []).filter((f) => f !== fixes), ...(carried.fixes ? [carried.fixes] : [])] }));
   for (const f of run.stale) rmSync(join(folder, f), { force: true });
   write(JOB, jobFileText(run.job));
   const common = {
@@ -81,6 +102,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     ...(run.changes ? { changes: run.changes } : {}),
     files: [...run.files.map((f) => f.name), ...(run.drawing ? [DRAWING] : []), ...(run.kind === "list" ? [FIXES] : []), JOB],
     ...(run.stale.length ? { removed: run.stale } : {}),
+    ...(older ? { older: `The files of the older version are in "${older}".` } : {}),
     ...(kept ? { kept: `The drawing was changed by hand since the last run. That one is now "${kept}".` } : {}),
   };
   const same = `"tcad job ${relative(process.cwd(), folder) || "."}"`;

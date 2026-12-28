@@ -1,14 +1,19 @@
 // Going on with a whole job in the app window: the ZIP that Save Whole Job made is opened, and the window of its kind takes it.
+import { isPdf } from "../io/pdfPage";
 import { openFile } from "../io/platform";
 import { type CutExtra, type CutFixes, FOLD_KEYS, isEmpty, noFixes } from "../kernel/cutFixes";
+import { type ReportFiles, carryJob } from "./carryJob";
 import type { CutNumber } from "./cutList";
-import { type JobFile, type SavedJob, isHoleJob, openOf, readJobZip, rulesOf } from "./jobFile";
+import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, openOf, readJobZip, rulesOf } from "./jobFile";
 import { postNotice } from "./notices";
+import { type OpenPdf, openPdf } from "./pdfFile";
 
 const command = (detail: string) => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail }));
 export interface OpenedJob extends SavedJob {
   /** Of the ZIP. */
   name: string;
+  /** It was carried over to this version of the PDF just now, and is not saved yet. */
+  version?: { run: ListRun | HolesRun; added: ReportFiles; lines: string[] };
 }
 let waiting: OpenedJob | null = null;
 /** The job that a window was opened for. It is given once. */
@@ -48,6 +53,21 @@ export function goingOn(j: JobInHand): { old: JobFile; answered: number[]; relea
   const { answered = [], ...file } = j.file;
   const still = answered.filter((q) => j.ticked.includes(q));
   return { old: { ...file, ...(still.length ? { answered: still } : {}) }, answered: openOf(file.last).flatMap((q) => (j.ticked.includes(q.text) ? [q.no] : [])), ...(j.release.trim() ? { release: j.release } : {}) };
+}
+
+/** A new version of the PDF for a job that a window has open. What comes back opens in the window like a saved job. */
+export async function newVersion(i: { job: JobInHand; /** What the window shows by now. */ set: Partial<JobFile>; fixes?: CutFixes; old: { open: OpenPdf; bytes: Uint8Array; name: string }; now: { bytes: Uint8Array; name: string }; numbers?: (color: string) => CutNumber[]; on(step: string): Promise<void>; stop(): boolean }): Promise<OpenedJob | undefined> {
+  if (!isPdf(i.now.bytes)) throw new Error(`"${i.now.name}" is not a PDF.`);
+  const { old, answered } = goingOn(i.job);
+  const { bytes, name } = i.now;
+  // Reading a PDF takes its bytes away.
+  const open = await openPdf(bytes.slice());
+  try {
+    const made = await carryJob({ job: { ...old, ...i.set }, answered, old: i.old, now: { open, bytes, name }, on: i.on, stop: i.stop, ...(i.fixes ? { fixes: i.fixes } : {}), ...(i.numbers ? { numbers: i.numbers } : {}) });
+    return made && { name, job: made.run.job, pdf: { name, bytes }, ...(made.fixes ? { fixes: made.fixes } : {}), version: { run: made.run, added: made.added, lines: made.report.lines } };
+  } finally {
+    open.close();
+  }
 }
 
 /** The numbers that panels have already: those on the drawing go before those of the last run. */

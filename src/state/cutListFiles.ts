@@ -121,10 +121,10 @@ export function numberAt(p: Pick<CutPiece, "ring" | "id">): { at: Vec2; h: numbe
   return { at: full > 0.98 || (pointInRing(middle, ring) && depthIn([ring], middle) > 0.2 * Math.min(u1 - u0, v1 - v0)) ? middle : spotIn(ring), h: Math.max(1.2, across ? fit(v1 - v0, u1 - u0) : fit(u1 - u0, v1 - v0)), angle: across ? 0 : Math.abs(angle) < 0.01 ? 0 : angle };
 }
 
-const mm = (p: Vec2): Vec2 => ({ x: p.x * POINT_MM, y: p.y * POINT_MM });
+export const mm = (p: Vec2): Vec2 => ({ x: p.x * POINT_MM, y: p.y * POINT_MM });
 /** Words with their middle at a place, in points. */
-const words = (str: string, at: Vec2, h: number, angle = 0, color = TEXT): Mark => ({ t: "text", pos: mm({ x: at.x + 0.36 * h * Math.sin(angle), y: at.y - 0.36 * h * Math.cos(angle) }), angle, str, height: h * POINT_MM, align: "center", look: { bold: true }, color });
-const plate = (at: Vec2, w: number, h: number): Mark => ({ t: "fill", rings: [[{ x: at.x - w / 2, y: at.y - h / 2 }, { x: at.x + w / 2, y: at.y - h / 2 }, { x: at.x + w / 2, y: at.y + h / 2 }, { x: at.x - w / 2, y: at.y + h / 2 }].map(mm)], color: "#ffffff", blank: true });
+export const words = (str: string, at: Vec2, h: number, angle = 0, color = TEXT): Mark => ({ t: "text", pos: mm({ x: at.x + 0.36 * h * Math.sin(angle), y: at.y - 0.36 * h * Math.cos(angle) }), angle, str, height: h * POINT_MM, align: "center", look: { bold: true }, color });
+export const plate = (at: Vec2, w: number, h: number): Mark => ({ t: "fill", rings: [[{ x: at.x - w / 2, y: at.y - h / 2 }, { x: at.x + w / 2, y: at.y - h / 2 }, { x: at.x + w / 2, y: at.y + h / 2 }, { x: at.x - w / 2, y: at.y + h / 2 }].map(mm)], color: "#ffffff", blank: true });
 
 /**
  * A copy of the PDF with the counted panels colored, their numbers, and the letters of the areas. With `states` the colors say

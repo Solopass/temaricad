@@ -4,7 +4,7 @@
 //
 // How far holes stand from an edge depends on what is there: another panel, a window, or the end of the wall. So each kind
 // of edge takes the distance that most drilled panels have at that kind of edge, and where they don't agree it is asked.
-import { EDGES, type Edge } from "../kernel/holePattern";
+import { EDGES, type Edge, rowText } from "../kernel/holePattern";
 import { isImperial, sizeText } from "../kernel/panels";
 import type { PrimContext } from "../kernel/prims";
 import { ringArea } from "../kernel/regionOps";
@@ -19,8 +19,8 @@ import type { CutPage } from "./cutList";
 import { CHECK_WARNING, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
 import { holeDims } from "./holeDims";
-import { type JobItem, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, THICK_ASK, questionsOf, wordingOf } from "./panelJob";
-import { type EdgeKind, type HolePanel, checkHoles, copyHoles, edgeKinds, edgeOf, findHoles, panelSize, panelsWithNumbers } from "./panelHoles";
+import { type JobItem, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, THICK_ASK, questionsOf, stillOpen } from "./panelJob";
+import { type EdgeKind, type HolePanel, checkHoles, copyHoles, edgeKinds, edgeOf, findHoles, holeCircles, panelSize, panelsWithNumbers } from "./panelHoles";
 import { drawnParts, partFiles } from "./panelParts";
 import { drawingOntoPdf } from "./ontoPdf";
 import { type ColorState, NOT_RIGHT, type PanelState, countText, holdLines, reachOf, statesOf, totalOf } from "./openQuestions";
@@ -47,6 +47,9 @@ export interface HoleJob {
   /** Of the panels, mm. */
   thickness?: number;
   answered?: string[];
+  reopen?: Place[];
+  /** Panels that keep the holes they had with an older version of the PDF, where the pattern would give them others now. */
+  kept?: HoleJobResult["panels"];
   before?: HoleJobResult;
 }
 export interface HoleJobResult {
@@ -57,6 +60,8 @@ export interface HoleJobDone {
   files: { name: string; data: Uint8Array | string }[];
   doc: CadDocument;
   items: JobItem[];
+  /** Answered questions that would have come again. */
+  settled: string[];
   /** By the ids of the outlines on the drawing: what the panels with new holes wait for. */
   states: Map<Id, PanelState>;
   open: ColorState["sizes"];
@@ -207,7 +212,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   const plainOnes = from.filter((p) => { const kinds = edgeKinds(p, wall); return EDGES.every((e) => { const u = usual.get(`${e} ${kinds[e]}`)!; return [u.value, u.other?.value ?? u.value].some((v) => Math.abs(edgeOf(p, e) - v) < SAME + step / 2); }); });
   const typical = plainOnes.length ? plainOnes : from;
 
-  const done: { panel: HolePanel; columns: number; rows: number; across: string; down: string; kinds: Record<Edge, EdgeKind>; edges: Partial<Record<Edge, number>>; kept: number }[] = [];
+  const done: { panel: HolePanel; columns: number; rows: number; across: string; down: string; kinds: Record<Edge, EdgeKind>; edges: Partial<Record<Edge, number>>; kept: number; before?: true }[] = [];
   const bare: { panel: HolePanel; why: "strip" | "none" | "left" | "has" | "other"; text?: string }[] = [];
   const doubts = new Map<string, HolePanel[]>();
   const wantedPanels = marked.filter((p) => wanted.includes(p.mark!));
@@ -247,11 +252,29 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     // Places in the drawing move up by what was left out.
     s.commit({ label: "Holes", ops: ops.map((o, i) => (o.op === "add" && "entity" in o ? { ...o, index: s.doc.entities.length + i } : o)) });
     done.push({ panel, columns: d.columns, rows: d.rows, across: d.across, down: d.down, kinds, edges, kept: own.length });
+    const before = job.kept?.find((q) => plain(q.mark) === plain(panel.mark!) && q.size === sizeOf(panel));
+    if (before) keepHoles(panel, before.holes);
     for (const q of plan.doubts) {
       // Said once for all below, or settled by the distances of each kind of edge.
       if (/^(?:These edges have|The sources don't agree|It is only)/.test(q.text)) continue;
       doubts.set(q.text, [...(doubts.get(q.text) ?? []), panel]);
     }
+  }
+  /** Moves the new holes of a panel to where they were before. Its number of holes can be another one. */
+  function keepHoles(panel: HolePanel, was: [number, number, 0 | 1][]) {
+    const at = findHoles(s.doc, s.index.ctx).panels.find((q) => q.e.id === panel.e.id)!;
+    const fresh = at.holes.filter((h) => !panel.holes.some((o) => Math.hypot(o.c.x - h.c.x, o.c.y - h.c.y) < 1));
+    const like = (h: { c: { x: number; y: number }; fixed: boolean }, [x, y, fixed]: [number, number, 0 | 1]) => Math.hypot(h.c.x - panel.box.minX - x, h.c.y - panel.box.minY - y) < SAME && h.fixed === !!fixed;
+    if (was.length === at.holes.length && at.holes.every((h) => was.some((w) => like(h, w)))) return;
+    // What a hole of each kind looks like: from this panel, or else from one that has such a hole.
+    const look = (fixed: boolean) => (at.holes.find((h) => h.fixed === fixed) ?? typical.flatMap((p) => p.holes).find((h) => h.fixed === fixed) ?? at.holes[0]).circles;
+    const added = was.filter((w) => !panel.holes.some((h) => like(h, w))).flatMap(([x, y, fixed]) => { const c = look(!!fixed); return holeCircles(c, panel, { x: panel.box.minX + x, y: panel.box.minY + y }, !!fixed, () => newId("hole")); });
+    const gone = new Set(fresh.flatMap((h) => h.circles.map((c) => c.id)));
+    const removed = s.doc.entities.map((entity, index) => ({ op: "remove" as const, entity, index })).filter((o) => gone.has(o.entity.id)).reverse();
+    s.commit({ label: "Holes", ops: [...removed, ...added.map((entity, i) => ({ op: "add" as const, entity, index: s.doc.entities.length - removed.length + i }))] });
+    const lines = (v: number[]) => v.sort((a, b) => a - b).filter((x, i) => !i || x - v[i - 1] > 3);
+    const [xs, ys] = [lines(was.map((w) => w[0])), lines(was.map((w) => w[1]))];
+    Object.assign(done.at(-1)!, { columns: xs.length, rows: ys.length, across: rowText(xs, wide(panel.box), units), down: rowText(ys.map((y) => high(panel.box) - y).reverse(), high(panel.box), units), before: true });
   }
   if (!done.length) throw new HoleJobProblem(`No panel got holes. ${bare.length ? bare.slice(0, 12).map(({ panel, why, text }) => `${panel.name}: ${text ?? WHY[why]}`).join(". ") : "Every panel has its holes already"}.`);
 
@@ -307,6 +330,8 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   }
   const begun = made.filter(({ d }) => d.kept).map((m) => m.p);
   if (begun.length) ask(`${names(begun)} ${begun.length === 1 ? "has" : "have"} only one hole on the sheet. I kept it and added the rest. Is that right?`, begun);
+  const older = made.filter(({ d }) => d.before).map((m) => m.p);
+  if (older.length) know.push({ ask: false, text: `${names(older)}: ${older.length === 1 ? "this panel is" : "these panels are"} as before, so ${older.length === 1 ? "it keeps its" : "they keep their"} holes from the older version of the PDF. The other panels of the new one would give ${older.length === 1 ? "it" : "them"} holes at other places. Look whether the old ones still fit.`, places: older.map(spot), holds: idsOf(older) });
   const shared = made.some(({ p }) => marked.some((q) => q.e.id !== p.e.id && plain(q.mark!) === plain(p.mark!) && sizeOf(q) !== sizeOf(p)));
   // Words such as "NO TOP HOLES" that stand beside the panels.
   const notes = joinTexts(page.sheet.texts).filter((t) => /\bno\s+(?:\w+\s+){0,2}holes?\b/i.test(t.text));
@@ -329,8 +354,8 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   const placed = made.map(({ p }) => ({ key: p.e.id, ...spot(p) }));
   for (const q of first.findings) (q.ask ? asks : know).push({ ask: !!q.ask, text: q.ask ?? q.text, places: q.places, holds: reachOf(q, placed).map((p) => p.key) });
   for (const q of read.doubts) if ((q.type === "scale" || (q.type === "hole-size" && !/Give the size/.test(q.text)))) know.push({ ask: false, text: q.text, places: [], holds: everyOne });
-  const settled = new Set(job.answered);
-  const items: JobItem[] = [...asks.filter((q) => !settled.has(wordingOf(q))), ...know.filter((q) => !q.holds.length || !settled.has(wordingOf(q)))].map((q, i) => ({ no: i + 1, ...q }));
+  const { open: still, settled } = stillOpen([...asks, ...know], job);
+  const items: JobItem[] = still.map((q, i) => ({ no: i + 1, ...q }));
   const states = statesOf(items, everyOne);
   const byName = new Map<string, HolePanel[]>();
   for (const { p } of made) (byName.get(p.name) ?? byName.set(p.name, []).get(p.name)!).push(p);
@@ -391,7 +416,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   ];
   const summary = `${lines.join("\n")}\n`;
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, doc: s.doc, items, states, open: opened, message, summary, result, changes, panels: made.map(({ p, d }) => ({ panel: p.name, size: sizeOf(p), holes: p.holes.length, columns: d.columns, rows: d.rows, across: d.across, down: d.down })) };
+  return { files, doc: s.doc, items, settled, states, open: opened, message, summary, result, changes, panels: made.map(({ p, d }) => ({ panel: p.name, size: sizeOf(p), holes: p.holes.length, columns: d.columns, rows: d.rows, across: d.across, down: d.down })) };
 }
 const WHY = { strip: "too narrow for two lines of holes, asked", none: "the sheet says no holes", left: "left out, as given", has: "has its holes on the sheet already", other: "no hole fits" };
 

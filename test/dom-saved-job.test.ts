@@ -163,6 +163,39 @@ test("the drawing and the cutting files come along when they are ticked, with th
   await again.close();
 }, 90_000);
 
+test("a new version of the PDF takes the place of the old one, with its numbers, corrections and what changed", async () => {
+  const run = await cliJob({ colors: [{ color: "oak", name: "Oak" }], fold: '1"' });
+  const before = Object.fromEntries(run.job.last!.numbers["PANEL COLOR A: OAK"].map((q) => [q.key, q.id]));
+  const w = await show({ name: "wall job.zip", ...readJobZip(jobZip(run, pdf), "wall job.zip") });
+  await w.until(() => rows(w.el).length);
+  const [key, id] = Object.entries(before)[0];
+  await act(async () => void (await import("../src/api/commands")).execute((await import("../src/state/storeSession")).storeSession, "cutlist.set", { pdf: useDocumentStore.getState().doc.cutFixes![0].pdf, panel: key, width: '31"' }));
+  await act(async () => Bun.sleep(100));
+  const give = async (bytes: Uint8Array) => {
+    await w.until(() => !w.el.querySelector<HTMLInputElement>('input[aria-label="New version of the PDF"]')!.disabled);
+    const input = w.el.querySelector<HTMLInputElement>('input[aria-label="New version of the PDF"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [{ name: "wall rev 2.pdf", arrayBuffer: async () => bytes.slice().buffer }] });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  };
+  await give(pdf.bytes);
+  await w.until(() => w.el.querySelector('[role="alert"]')?.textContent!.includes("the same PDF"));
+  await give(pdfOf(cutSheet().text([10, 200], "REV 2")));
+  await w.until(() => w.el.textContent!.includes("No panel changed.") && rows(w.el).length);
+  expect(w.el.textContent).toContain("wall rev 2.pdf");
+  const two = await w.save();
+  expect(two.pdf!.name).toBe("wall rev 2.pdf");
+  expect(two.fixes!.panels).toEqual([expect.objectContaining({ panel: key, width: 787.4 })]);
+  expect(two.fixes!.extras).toHaveLength(1);
+  const now = Object.fromEntries(two.job.last!.numbers["PANEL COLOR A: OAK"].map((q) => [q.key, q.id]));
+  for (const [k, v] of Object.entries(before)) if (k !== key) expect(now[k]).toBe(v);
+  expect(now[key]).not.toBe(id);
+  const files = unzipSync(saved!.data);
+  expect(strFromU8(files["What changed.txt"])).toContain("No panel changed.");
+  expect(Object.keys(files)).toContain("What changed marked.pdf");
+  expect(strFromU8(files["Read this first.txt"])).toContain("THE PDF IS A NEW VERSION");
+  await w.close();
+}, 90_000);
+
 test("rules of a job file move to the corrections, those of one color to that color", () => {
   const src = { name: "a.pdf", bytes: 1, print: "0".repeat(16) };
   const { file, fixes } = rulesToFixes({ pdf: "a.pdf", waste: 5, prefix: "Q-", colors: [{ color: "oak", fold: '1"', skip: ["B"] }] }, { pdf: src, panels: [], areas: [], sizes: [], added: [], extras: [{ color: "OAK", waste: 10 }] }, src);

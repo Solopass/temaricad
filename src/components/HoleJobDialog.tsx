@@ -17,14 +17,16 @@ import type { Vec2 } from "../kernel/vec";
 import { type CutPage, readCutPage } from "../state/cutList";
 import { fileStem } from "../state/cutListFiles";
 import { openMadeDrawing, saveNew } from "../state/fileCommands";
+import { addReport } from "../state/carryJob";
 import type { Place } from "../state/firstCheck";
 import { marksIn } from "../state/holeJob";
 import { type HolesRun, type JobFile, edgesArg, holeRules, holeSizes, holesOnPage, jobZip, runJob } from "../state/jobFile";
 import { type HolePanel, MAX_HOLE, findHoles, panelSize, panelsWithNumbers } from "../state/panelHoles";
 import { SUMMARY_FILE } from "../state/panelJob";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
-import { type JobInHand, type OpenedJob, goingOn, inHand, openSavedJob } from "../state/savedJob";
+import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, openSavedJob } from "../state/savedJob";
 import { JobAnswers } from "./JobAnswers";
+import { PdfButton } from "./PdfButton";
 import { SizeField, badSize } from "./SizeField";
 import { useEscape } from "./useEscape";
 
@@ -79,6 +81,8 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
   const [from, setFrom] = useState("");
   const [done, setDone] = useState<HolesRun | null>(null);
   const [saved, setSaved] = useState(false);
+  /** What a new version of the PDF changed goes into the ZIP as well. */
+  const [version, setVersion] = useState<OpenedJob["version"] | null>(null);
   const [cam, setCam] = useState({ k: 1, x: 0, y: 0 });
   /** Counts up with every new page, so that reading an older one stops. */
   const run = useRef(0);
@@ -146,7 +150,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
     work(async (mine) => {
       setBusy("Opening\u2026");
       if (!isPdf(bytes)) throw new Error(`"${name}" is not a PDF.`);
-      if (going?.job.last && going.job.last.print !== pdfPrint(bytes)) throw new Error(`"${name}" is not the PDF that this job was made from, or another version of it. Choose "${nameOf(going.job.pdf)}".`);
+      if (going?.job.last && going.job.last.print !== pdfPrint(bytes)) throw new Error(`"${name}" is not the PDF that this job was made from, or it is another version of it. Choose "${nameOf(going.job.pdf)}". With that one open, New Version of the PDF goes on with changed sheets.`);
       // Reading a PDF takes its bytes away.
       const kept = bytes.slice();
       const pdf = await openPdf(bytes);
@@ -156,7 +160,8 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       cut.current = null;
       const f = { name, path, bytes: kept, open: onePage(pdf) };
       setFile(f);
-      setJob(going ? inHand(going.job) : null);
+      setJob(going ? inHand(going.job, going.version?.lines ?? null, going.version?.run.done.message) : null);
+      setVersion(going?.version ?? null);
       setRows([{ marks: "", edges: {} }]);
       setSpacing(null);
       setThickness(null);
@@ -166,7 +171,10 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       setSaved(false);
       const s = await see(f, Math.min(going?.job.pages?.[0] ?? 1, pdf.pages), mine);
       if (!s) return;
-      if (going) fill(going.job, s);
+      if (going) {
+        fill(going.job, s);
+        if (going.version?.run.kind === "holes") setDone(going.version.run);
+      }
       else setChosen(marksOf(s, (q) => canGet(q) && !q.p.holes.length));
     });
   const waitsFor = file ? undefined : (opened ?? undefined);
@@ -217,33 +225,50 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
     }
   };
 
+  /** What the fields say, as the job keeps it. */
+  const rulesNow = (seen: Seen): Partial<JobFile> => {
+    const wrong = badSize();
+    if (wrong) throw new Error(wrong);
+    const lost = rows.findIndex((r, i) => i > 0 && !r.marks.trim() && Object.keys(r.edges).length);
+    if (lost > 0) throw new Error("Say which panels the other distances are for, like M-12, M-14.");
+    const on = marksOf(seen, (q) => !!q.p.mark);
+    const edges = rows.flatMap((r, i) => {
+      const parts = EDGES.flatMap((e) => (r.edges[e] === undefined ? [] : [`${e}=${mm(r.edges[e]!)}`])).join(", ");
+      return parts ? [i ? `${marksIn([r.marks], on).join(", ")}: ${parts}` : parts] : [];
+    });
+    if (edges.length) edgesArg(edges);
+    return {
+      holes: chosen, leave: undefined, pages: file!.open.pages > 1 ? [seen.page] : undefined, asked: asked.trim() ? asked : undefined,
+      edges: edges.length ? edges : undefined, spacing: spacing === null ? undefined : mm(spacing), thickness: thickness === null ? undefined : mm(thickness), from: from.trim() || undefined,
+      holeSize: Object.keys(sizes).length ? Object.entries(sizes).map(([c, v]) => `${c}=${mm(v)}`).join(", ") : undefined,
+    };
+  };
   const make = () =>
     work(async (mine) => {
       if (!file || !seen) return;
-      const wrong = badSize();
-      if (wrong) throw new Error(wrong);
-      const lost = rows.findIndex((r, i) => i > 0 && !r.marks.trim() && Object.keys(r.edges).length);
-      if (lost > 0) throw new Error("Say which panels the other distances are for, like M-12, M-14.");
-      const on = marksOf(seen, (q) => !!q.p.mark);
-      const edges = rows.flatMap((r, i) => {
-        const parts = EDGES.flatMap((e) => (r.edges[e] === undefined ? [] : [`${e}=${mm(r.edges[e]!)}`])).join(", ");
-        return parts ? [i ? `${marksIn([r.marks], on).join(", ")}: ${parts}` : parts] : [];
-      });
-      if (edges.length) edgesArg(edges);
+      const set = rulesNow(seen);
       setBusy("Placing the holes\u2026");
       await breathe();
       const made = await runJob({
         open: file.open, bytes: file.bytes, name: file.name, path: file.path,
         ...(job ? goingOn(job) : {}),
-        set: {
-          holes: chosen, leave: undefined, pages: file.open.pages > 1 ? [seen.page] : undefined, asked: asked.trim() ? asked : undefined,
-          edges: edges.length ? edges : undefined, spacing: spacing === null ? undefined : mm(spacing), thickness: thickness === null ? undefined : mm(thickness), from: from.trim() || undefined,
-          holeSize: Object.keys(sizes).length ? Object.entries(sizes).map(([c, v]) => `${c}=${mm(v)}`).join(", ") : undefined,
-        },
+        set,
         page: (k) => (cut.current?.page === k ? cut.current : (cut.current = { page: k, read: readCutPage(file.open, k) })).read,
         stop: () => run.current !== mine,
       });
-      if (made?.kind === "holes" && run.current === mine) setDone(made);
+      if (made?.kind !== "holes" || run.current !== mine) return;
+      if (job && version) addReport(made, version.added);
+      setDone(made);
+    });
+  /** Changed sheets for this job: the panels that are as before keep their holes, and the window shows the new page. */
+  const renew = (f: { name: string; bytes: Uint8Array }) =>
+    work(async (mine) => {
+      if (!file || !seen || !job) return;
+      const set = rulesNow(seen);
+      setBusy("Opening the new version\u2026");
+      await breathe();
+      const next = await newVersion({ job, set, old: file, now: f, on: async (step) => { if (run.current === mine) setBusy(step); await breathe(); }, stop: () => run.current !== mine });
+      if (next && run.current === mine) await take(f.bytes.slice(), f.name, null, next);
     });
   const save = () =>
     work(async (mine) => {
@@ -254,7 +279,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       const r = await saveNew({ suggestedName: `${fileStem(file.name.replace(/\.pdf$/i, ""))} holes job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
       if (!r || run.current !== mine) return;
       setSaved(true);
-      setJob(inHand(done.job, done.changes, done.done.message));
+      setJob(inHand(done.job, version && !done.changes?.length ? version.lines : done.changes, done.done.message));
     });
   const toDrawing = async () => {
     if (file && done && (await openMadeDrawing(done.done.doc, `${fileStem(file.name.replace(/\.pdf$/i, ""))} with holes`))) {
@@ -326,6 +351,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
               <input type="file" accept=".pdf" aria-label="PDF" disabled={!!busy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(new Uint8Array(b), f.name, null, waitsFor)); e.target.value = ""; }} />
             </label>
             <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void openSavedJob()}>Open Saved Job{"\u2026"}</button>
+            {job?.file.last && file && seen && <PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} />}
             <span className="max-w-[320px] truncate" title={file?.name}>{file?.name ?? "not chosen"}</span>
             {file && file.open.pages > 1 && (
               <label className="flex items-center gap-1">
