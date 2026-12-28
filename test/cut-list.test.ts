@@ -119,7 +119,29 @@ test("slanted panels are measured along the slope", async () => {
   for (const x of [0, run_ + 0.5]) s.fill([[500 + x, 200 + x * rise], [500 + x + run_, 200 + (x + run_) * rise], [500 + x + run_, 220 + (x + run_) * rise], [500 + x, 220 + x * rise]], OAK);
   const l = await listOf(s);
   const slanted = l.sizes.find((q) => q.words.startsWith("slanted"))!;
-  expect([inch(slanted.width), inch(slanted.height), slanted.count]).toEqual([60, 20, 2]);
+  // Its height is square to the slope, and the ends lean, so the piece it is cut from is longer.
+  expect([inch(slanted.width), inch(slanted.height), slanted.count]).toEqual([60, 19.63, 2]);
+  expect(slanted.words).toBe('slanted, its ends plumb and 20" high, down to the left');
+  expect(slanted.cutWidth / 25.4).toBeCloseTo(60 + 19.625 * rise, 0);
+  expect(slanted.rect).toBe(false);
+});
+
+test("on a slight slope panels are no rectangles either, and mirrored ones get their own number", async () => {
+  const s = cutSheet();
+  const rise = 0.1;
+  const para = (x: number, y: number, up: number) => s.fill([[x, y], [x + 60, y + 60 * up], [x + 60, y + 60 * up + 12], [x, y + 12]], OAK);
+  para(400, 200, rise);
+  para(400, 260, -rise);
+  const l = await listOf(s);
+  const slanted = l.sizes.filter((q) => q.words.startsWith("slanted"));
+  expect(slanted.map((q) => [q.count, q.words.split(" ").at(-1), q.rect]).sort()).toEqual([[1, "left", false], [1, "right", false]]);
+});
+
+test("a long panel with one slanted end is not listed as a rectangle", async () => {
+  const s = cutSheet();
+  s.fill([[400, 200], [490, 200], [489, 210], [400, 210]], OAK);
+  const it = (await listOf(s)).sizes.find((q) => inch(q.width) === 90)!;
+  expect(it.words).toBe('right end slanted: 90" along the bottom, 89" along the top');
 });
 
 test("tcad cutlist names the colors, then writes both files, and never over the PDF", () => {
@@ -171,6 +193,26 @@ test("a height at the end of a row is for the whole row, also where it is not wh
   expect(sizes(l)).toEqual([["P-1", 60, 23.63, 5]]);
 });
 
+test("a dimension that ends at both edges of a panel is its size, although something else is drawn", async () => {
+  const l = await oakAt(row().dim(242, 302, -14, '57"'));
+  expect(l.sizes.map((q) => [inch(q.width), q.count]).sort()).toEqual([[57, 1], [60, 4]]);
+  expect(l.pieces.find((p) => inch(p.width) === 57)!.doubt).toContain('written 57" wide, but drawn 60"');
+});
+
+test("a panel between the same lines as one with a written height has that height, with a gap between them too", async () => {
+  const l = await oakAt(row().board(330, 0, 40, 24, OAK).dim(0, 24, -14, '23 5/8"', true));
+  expect(l.sizes.find((q) => inch(q.width) === 40)!.height / 25.4).toBeCloseTo(23.625, 2);
+});
+
+test("loose lines that meet at the corners are the outline of a picture that ends before them", async () => {
+  const s = row();
+  // 90" x 6" between the lines, and the picture ends 1/2" before them.
+  s.picture(0, 40, 89.5, 6, [["8c5933"]]).line([0, 40], [90, 40]).line([0, 46], [89.5, 46]).line([0, 40], [0, 46]).line([90, 40], [90, 46]);
+  const it = (await oakAt(s)).pieces.find((p) => inch(p.height) === 6)!;
+  expect(inch(it.width)).toBe(90);
+  expect(it.doubt).toContain("Its outline and its color don't end at the same place");
+});
+
 test("a dashed line across a panel is no joint, a joint in every other row is one", async () => {
   const s = new Sheet().text([200, -60], `SCALE: 1/4" = 1'-0"`);
   for (let r = 0; r < 6; r++) for (let i = 0; i < 4; i++) s.board(i * 48.25 + (r % 2 ? 24 : 0), r * 6.25, 48, 6, OAK);
@@ -212,7 +254,7 @@ test("of two outlines a hair apart the one drawn like the other panels counts", 
 });
 
 test("a size at a panel that its lines don't fit is told", async () => {
-  const l = await oakAt(row().board(0, 60, 80, 30, OAK).dim(0, 80, 98, '77"'));
+  const l = await oakAt(row().board(0, 60, 80, 30, OAK).dim(1, 79, 98, '77"'));
   const odd = l.pieces.find((p) => p.doubt)!;
   expect(odd.doubt).toBe('The sheet says 77" wide, its lines 80". The lines are in the list.');
 });
