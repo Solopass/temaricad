@@ -19,9 +19,10 @@ export interface AgentToolDef {
   destructive?: boolean;
   /**
    * File tools: the bridge reads ("read") or writes ("write") `args.path` inside the agent
-   * folder; the app only parses or produces the bytes. "list" runs in the bridge alone.
+   * folder; the app only parses or produces the bytes. "list" runs in the bridge alone. "job" reads
+   * the PDF and what an earlier run left in the job's folder, and writes all files of the run there.
    */
-  file?: "delete" | "read" | "write" | "list";
+  file?: "delete" | "read" | "write" | "list" | "job";
   /** Returns a picture (`__image`, base64 PNG) the bridge passes on as MCP image content. */
   image?: boolean;
 }
@@ -214,6 +215,18 @@ const cutChoice = {
   gap: { ...len, minimum: 0, description: "Close gaps between line ends up to this wide (at most 5 mm)." },
   cutter: { ...len, minimum: 0, description: "Width of the cutter, only when the task gives one (0 for a laser). Then notes also name slots it doesn't fit in." },
   meant: { type: "array", items: { type: "string", enum: ["slant", "round", "layer", "blank"] }, description: "Only after a check stopped at one of these and the task really asks for it that way." },
+};
+
+/** Of the tools that run a whole job. */
+const ASKED = { type: "string", description: "What the user wrote about this job, word for word, with every size. Amounts that are not in it are refused." };
+const FOLDER = { type: "string", description: "Folder of the job in the agent folder. Leave it out for a new job; to go on with one, the folder that the last answer named." };
+const ANSWERED = { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Numbers of the questions of the last run that the user has answered now." };
+const HOLE_EDGES = {
+  sides: { type: "string", description: 'From the holes to the left and right edge, with the unit: "2 in".' },
+  left: { type: "string" },
+  right: { type: "string" },
+  top: { type: "string", description: "From the top edge to the highest holes." },
+  bottom: { type: "string", description: "From the bottom edge to the lowest holes." },
 };
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -503,7 +516,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "read_panels",
     description:
-      "Read NUMBERED panels and their holes from a PDF sheet made by a drawing program. When the user names a material or color, or the sheet shows them by color, use read_cut_list and place_cut_list instead: this tool can't tell colors apart. Every panel becomes a closed outline at true size with its number, every hole a circle. Never trace panels of a PDF yourself. It works out scale and sizes from the page. Without path it reads the PDF behind the drawing; with path the page is put behind it, so use a new drawing for each page. Then copy_holes and check_holes work on these panels. " +
+      "Read NUMBERED panels and their holes from a PDF sheet made by a drawing program. When the user names a material or color, or the sheet shows them by color, use run_cut_list_job instead: this tool can't tell colors apart. When panels need holes, run_hole_job does it all. Every panel becomes a closed outline at true size with its number, every hole a circle. Never trace panels of a PDF yourself. It works out scale and sizes from the page. Without path it reads the PDF behind the drawing; with path the page is put behind it, so use a new drawing for each page. Then copy_holes and check_holes work on these panels. " +
       "Tell the user how many panels and holes were read and everything in doubts, with the panel numbers: real panels may be cut or drilled from them. A scan can't be read.",
     inputSchema: obj(
       {
@@ -520,9 +533,64 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     file: "read",
   },
   {
+    name: "run_cut_list_job",
+    description:
+      "Do a whole cut list job on a PDF of panels in ONE step: counts the panels of a type and color, and writes a folder with the cut list (Excel), the marked sheets, the sheets to buy, the questions for whoever gave the job, a page to read first, and with cuts: true the drawing of all panels and a cutting file for every panel number. Use it first whenever the user wants the panels of a material or color of a PDF listed, drawn, ordered or cut; never read_panels for that. " +
+      "Give only what the user said: folds, waste and sheet sizes that nobody named become questions. After an answer from the user call it again with the same folder: panels keep their numbers. Then tell the user what tellUser says. It can take a minute.",
+    inputSchema: obj(
+      {
+        path: relPath(".pdf"),
+        asked: ASKED,
+        color: { type: "string", description: "Words of the type or color as the user names it, such as Taurus Oak. all: every color of the color key." },
+        pages: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Only these pages, when the user names pages or sheets. Leave it out for all." },
+        cuts: { type: "boolean", description: "true when the user wants the panels on a drawing, or cutting files. One color only." },
+        fold: { type: "string", description: 'What a folded edge adds on every side: "2 in". left, right, top and bottom go before it. Only as the user gives it.' },
+        left: { type: "string" },
+        right: { type: "string" },
+        top: { type: "string" },
+        bottom: { type: "string" },
+        waste: { type: "number", minimum: 0, maximum: 100, description: "Percent, only as the user gives it." },
+        sheet: { type: "string", description: 'The size of a full sheet of material: "62 x 196 in". Only as the user gives it.' },
+        gap: { type: "string", description: "Room for the cutter between two pieces, only as the user gives it." },
+        margin: { type: "string", description: "What stays free along the edges of a full sheet, only as the user gives it." },
+        turn: { type: "boolean", description: "Whether pieces may lie turned by a quarter, only as the user says." },
+        first: { type: "string", description: 'The size of the panel that the user wants as number 1: "93 1/2 x 23 1/2 in".' },
+        folder: FOLDER,
+        answered: ANSWERED,
+      },
+      ["path", "asked", "color"],
+    ),
+    file: "job",
+  },
+  {
+    name: "run_hole_job",
+    description:
+      "Put holes on the panels of a PDF sheet that have none yet, in ONE step, by the pattern of the panels that have theirs. Writes a folder with the sheet with the new holes and their dimensions, a hole list, a cutting file for every panel that got holes, the drawing, the questions for whoever gave the job, and a page to read first. Use it first whenever panels of a PDF need holes; never read_panels and copy_holes for that. " +
+      "Give only the distances that the user said: the others come from the sheet. All panels with different distances go in the same call, in except. After an answer from the user call it again with the same folder. Then tell the user what tellUser says.",
+    inputSchema: obj(
+      {
+        path: relPath(".pdf"),
+        asked: ASKED,
+        panels: { type: "array", items: { type: "string" }, minItems: 1, description: 'Panels that get holes: numbers or ranges, such as ["M-12 to M-20A", "M-31"], or ["all"] for every numbered panel without holes.' },
+        page: { type: "integer", minimum: 1, description: "Needed when the PDF has several pages." },
+        from: { type: "array", items: { type: "string" }, minItems: 1, description: "Panels to take the pattern from, only when the user names them. Leave it out for those that are most alike." },
+        leave: { type: "array", items: { type: "string" }, minItems: 1, description: "Panels that get no holes, only when the user names them. Strips too narrow for two lines of holes stay without by themselves." },
+        ...HOLE_EDGES,
+        except: { type: "array", minItems: 1, maxItems: 40, items: obj({ panels: { type: "array", items: { type: "string" }, minItems: 1 }, ...HOLE_EDGES }, ["panels"]), description: 'Other distances for some panels: [{"panels": ["M-71", "M-72"], "top": "2 in"}].' },
+        spacing: { type: "string", description: "The most from one hole to the next, only as the user gives it." },
+        thickness: { type: "string", description: "Of the panels, only as the user gives it." },
+        holeSize: { type: "string", description: 'Width of the holes, only when the user gives it: "5/16 in", or by the color of the dots: "black=5/16 in, blue=7/32 in".' },
+        folder: FOLDER,
+        answered: ANSWERED,
+      },
+      ["path", "asked", "panels"],
+    ),
+    file: "job",
+  },
+  {
     name: "read_cut_list",
     description:
-      "Count the panels of one type and color on the pages of a PDF sheet set, by size, for a cut list: one number for each size, how many, and their area. Never count panels or work out sizes yourself. Without color it only names the colors. It draws nothing and writes no file; export_cut_list writes the files. " +
+      "Count the panels of one type and color on the pages of a PDF sheet set, by size, to answer a question about them: one number for each size, how many, and their area. For files, a drawing or a whole job use run_cut_list_job. Never count panels or work out sizes yourself. Without color it only names the colors. It draws nothing and writes no file; export_cut_list writes the files. " +
       "Tell the user the totals and everything in doubts, and never that the list is certain: real material is ordered and cut from it. A scan can't be read. It can take a minute.",
     inputSchema: obj(
       {
@@ -1421,6 +1489,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   draw_panel_sections: "panels",
   draw_panel_fixings: "panels",
   read_panels: "panels",
+  run_cut_list_job: "panels",
+  run_hole_job: "panels",
   read_cut_list: "panels",
   correct_cut_list: "panels",
   place_cut_list: "panels",

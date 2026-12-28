@@ -6,7 +6,7 @@ import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { missingPictures } from "../io/pictureFiles";
 import { DxfFormatError, decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
 import { layoutTitle } from "../state/titleBlock";
-import { toBase64 } from "../io/base64";
+import { fromBase64, toBase64 } from "../io/base64";
 import { exportSvg } from "../io/svgExporter";
 import { PAPER_SIZES } from "../io/plot";
 import { clearRecovery } from "../io/recovery";
@@ -44,13 +44,7 @@ function exportLayout(format: "pdf" | "svg", layout: string) {
   return r.ok ? (r.data as { base64?: string; content?: string; pages?: number }) : fail(r.error.message);
 }
 
-export { toBase64 };
-export function fromBase64(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
+export { fromBase64, toBase64 };
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const stem = (n: string) => n.replace(/\.[^.]+$/, "");
