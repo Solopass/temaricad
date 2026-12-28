@@ -269,13 +269,13 @@ function* greedy(t: Task, need: number[]): Steps<Made[]> {
 }
 
 /** Sheets by the linear program: what it uses whole times is made, and the program is solved again for the rest. */
-function* whole(t: Task, need: number[], until: number, first: Made[], beat: number): Steps<{ made: Made[]; least: number }> {
+function* whole(t: Task, need: number[], until: number, first: Made[], beat: number, enough: number): Steps<{ made: Made[]; least: number }> {
   let left = [...need];
   const pool: Column[] = first.flatMap((m) => [comboOf(t, m.combo), ...m.rows.map((row) => columnOf(t, row, t.highs.findIndex((h) => h >= Math.max(...row.map(([i]) => t.items[i].high)) - EPS)))]);
   const made: Made[] = [];
   let least = 0;
   let best = first;
-  while (left.some((v) => v > 0) && Date.now() < until) {
+  while (first.length > enough && left.some((v) => v > 0) && Date.now() < until) {
     const lp = yield* relaxed(t, left, pool, until, made.length ? 8 : 60);
     if (!made.length) {
       least = lp.done ? Math.ceil(lp.value - 1e-6) : 0;
@@ -304,11 +304,15 @@ function* whole(t: Task, need: number[], until: number, first: Made[], beat: num
     if (!any) break;
     const rest = left.some((v) => v > 0) ? yield* greedy(t, left) : [];
     if (made.length + rest.length < best.length) best = [...made, ...rest];
-    if (best.length <= least) break;
+    if (best.length <= Math.max(least, enough)) break;
   }
   return { made: best, least };
 }
 
+export interface StockGoal {
+  enough?: number;
+  below?: number;
+}
 /** Sheets for all pieces, or as many of them as fit. */
 export function stockSheets(pieces: StockPiece[], o: StockChoice, time?: number): Stock {
   const steps = stockSteps(pieces, o, time);
@@ -317,8 +321,9 @@ export function stockSheets(pieces: StockPiece[], o: StockChoice, time?: number)
     if (s.done) return s.value;
   }
 }
-/** The same in short steps, so that a window can do other things in between. After `time`, ms, it keeps the best it has. */
-export function* stockSteps(pieces: StockPiece[], o: StockChoice, time = 5000): Steps<Stock> {
+/** The same in short steps, so that a window can do other things in between. After `time`, ms, it keeps the best it has. With `enough`
+ * sheets it looks no further, and neither when it can't come `below` a number: then `least` or the best layout can be missing. */
+export function* stockSteps(pieces: StockPiece[], o: StockChoice, time = 5000, { enough = 0, below = Infinity }: StockGoal = {}): Steps<Stock> {
   const [W, H] = [Math.max(o.width, o.height), Math.min(o.width, o.height)];
   const room = { long: W - 2 * o.margin, high: H - 2 * o.margin };
   // Pieces of one size are one, whatever they are called.
@@ -337,6 +342,8 @@ export function* stockSteps(pieces: StockPiece[], o: StockChoice, time = 5000): 
   for (const standing of [false, true]) for (const turns of o.lay === "any" ? [[false, true]] : [[false], [true]]) ways.push({ turns, standing });
   const fitting = (w: Way) => kinds.filter((k) => w.turns.some((t) => fits(t ? k.height : k.width, t ? k.width : k.height)));
   const most = Math.max(0, ...ways.map((w) => fitting(w).reduce((s, k) => s + count(k), 0)));
+  // Fewer sheets because pieces were lost are no goal.
+  if (most < kinds.reduce((k, q) => k + count(q), 0)) enough = 0;
   const until = Date.now() + time;
   let best: { made: Made[]; items: Item[]; use: typeof kinds; way: Way } | null = null;
   const leasts: number[] = [];
@@ -355,7 +362,8 @@ export function* stockSteps(pieces: StockPiece[], o: StockChoice, time = 5000): 
   }
   tasks.sort((a, b) => a.made.length - b.made.length);
   for (const q of tasks) {
-    const got: { made: Made[]; least: number } = yield* whole(q.task, q.need, until, q.made, best?.made.length ?? Infinity);
+    if (best && best.made.length <= enough) break;
+    const got: { made: Made[]; least: number } = yield* whole(q.task, q.need, until, q.made, Math.min(below, best?.made.length ?? Infinity), enough);
     leasts.push(got.least);
     if (!best || got.made.length < best.made.length) best = { ...q, made: got.made };
   }
