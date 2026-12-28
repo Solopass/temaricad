@@ -10,6 +10,7 @@ import { pointInRing, ringArea } from "../kernel/regionOps";
 import { POINT_MM } from "../kernel/sheetPage";
 import { textWidth } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
+import { type PanelState, STATES, stateName } from "./openQuestions";
 import { type CutList, type CutLists, type CutPiece, areaText, foldText, inArea } from "./cutList";
 import { onSheet, sheetText, stockOf, usedOf } from "./cutStock";
 
@@ -125,8 +126,11 @@ const mm = (p: Vec2): Vec2 => ({ x: p.x * POINT_MM, y: p.y * POINT_MM });
 const words = (str: string, at: Vec2, h: number, angle = 0, color = TEXT): Mark => ({ t: "text", pos: mm({ x: at.x + 0.36 * h * Math.sin(angle), y: at.y - 0.36 * h * Math.cos(angle) }), angle, str, height: h * POINT_MM, align: "center", look: { bold: true }, color });
 const plate = (at: Vec2, w: number, h: number): Mark => ({ t: "fill", rings: [[{ x: at.x - w / 2, y: at.y - h / 2 }, { x: at.x + w / 2, y: at.y - h / 2 }, { x: at.x + w / 2, y: at.y + h / 2 }, { x: at.x - w / 2, y: at.y + h / 2 }].map(mm)], color: "#ffffff", blank: true });
 
-/** A copy of the PDF with the counted panels colored, their numbers, and the letters of the areas. */
-export function cutMarkedPdf(bytes: Uint8Array, list: CutList, name: string): { pdf: Uint8Array; notes: string[] } {
+/**
+ * A copy of the PDF with the counted panels colored, their numbers, and the letters of the areas. With `states` the colors say
+ * which panels wait for an answer, and those have the numbers of the questions behind their own.
+ */
+export function cutMarkedPdf(bytes: Uint8Array, list: CutList, name: string, states?: Map<string, PanelState>): { pdf: Uint8Array; notes: string[] } {
   let pdf = bytes;
   let signed = false;
   for (const { page: number } of list.scales) {
@@ -135,15 +139,17 @@ export function cutMarkedPdf(bytes: Uint8Array, list: CutList, name: string): { 
     const page = openPage(pdf, number);
     signed ||= page.signed;
     const fills = mine.filter((p) => !p.out).map((p) => {
-      const c = sizePaint(list, p.id);
+      const c = states ? STATES.find((s) => s.name === stateName(states.get(p.key)))!.color : sizePaint(list, p.id);
       const rgb = [1, 3, 5].map((i) => n(parseInt(c.slice(i, i + 2), 16) / 255)).join(" ");
       return `${rgb} rg ${p.ring.map((q, i) => `${n(q.x)} ${n(q.y)} ${i ? "l" : "m"}`).join(" ")} h f`;
     });
     const marks: Mark[] = mine.map((p) => ({ t: "stroke", pts: p.ring.map(mm), closed: true, pen: p.doubt && !p.out ? 0.6 : p.out ? 0.1 : 0.15, color: p.out ? "#8a8a8a" : p.doubt ? UNSURE : TEXT }));
     for (const p of mine) {
       if (p.out) continue;
-      const { at, h, angle } = numberAt(p);
-      marks.push(words(p.id, at, h, angle));
+      const nos = states?.get(p.key)?.waits ?? [];
+      const id = nos.length ? `${p.id} (${nos.length > 3 ? `${nos.slice(0, 3).join(",")}+` : nos.join(",")})` : p.id;
+      const { at, h, angle } = numberAt({ id, ring: p.ring });
+      marks.push(words(id, at, h, angle));
     }
     for (const a of list.areas) {
       if (a.page !== number || !a.pieces) continue;
@@ -153,7 +159,8 @@ export function cutMarkedPdf(bytes: Uint8Array, list: CutList, name: string): { 
       marks.push(plate(at, w, 12), words(text, at, 9, 0, "#b00018"));
     }
     const here = mine.filter((p) => !p.out);
-    const title = `${name}: ${here.length} panel${here.length === 1 ? "" : "s"} on this page, ${areaText(here.reduce((s, p) => s + p.face, 0), list.units)}. Numbers as in the cut list.${here.some((p) => p.doubt) ? " Red outline: not sure, see the list." : ""} Not checked by a professional.`;
+    const count = states && STATES.map((s) => ({ ...s, k: here.filter((p) => stateName(states.get(p.key)) === s.name).length })).filter((s) => s.k);
+    const title = count ? `${name}: ${count.map((s) => `${s.k} ${{ released: "released by you (blue)", open: "without an open question (green)", waiting: "waiting (orange), with the numbers of the questions behind their own" }[s.name]}`).join(", ")}. Not checked by a professional.` : `${name}: ${here.length} panel${here.length === 1 ? "" : "s"} on this page, ${areaText(here.reduce((s, p) => s + p.face, 0), list.units)}. Numbers as in the cut list.${here.some((p) => p.doubt) ? " Red outline: not sure, see the list." : ""} Not checked by a professional.`;
     const w = textWidth(title, 9, { bold: true }) + 10;
     const at = { x: 6 + w / 2, y: page.height - 12 };
     marks.push(plate(at, w, 14), words(title, at, 9));

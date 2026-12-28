@@ -56,8 +56,10 @@ test("each kind of edge gets the distance it has on the drilled panels, and all 
 
   // ---- After an answer ----
   const no = Number(/^(\d+)\. How thick/m.exec(d.questions)![1]);
+  // How thick they are decides how far holes may stand apart, so a tick without the amount settles nothing.
+  expect(job([out, "--answered", String(no)]).questions).toContain("How thick");
   appendFileSync(join(out, "Drawing.tcad"), "\n");
-  const again = job([out, "--edges", "K-9: bottom=4", "--leave", "K-11", "--answered", String(no)]);
+  const again = job([out, "--edges", "K-9: bottom=4", "--leave", "K-11", "--thickness", "3/8"]);
   expect(again.changes).toEqual(["K-9: 3 holes moved.", "K-11: no holes any more."]);
   expect(again.questions).not.toContain("How thick");
   expect(again.kept).toContain("Drawing changed by hand.tcad");

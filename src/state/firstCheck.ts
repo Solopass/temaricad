@@ -29,6 +29,11 @@ export interface Finding {
   /** What to ask whoever gave the job. Missing where there is only something to know or to look at. */
   ask?: string;
   places: Place[];
+  /**
+   * The panels that the answer could change: all, those on some pages, those that lie in its places, those between the ends of
+   * a size across or up the page, or those of a color whose samples are its places. Missing: all of them for a question, none for the rest.
+   */
+  holds?: "all" | "none" | "places" | "wide" | "high" | "color" | { pages: number[] };
 }
 export interface CheckedPage {
   page: number;
@@ -213,8 +218,8 @@ function scales(all: Known[], units: SheetUnits, say: Say) {
   for (const k of all) {
     if (!k.scale || k.K) continue;
     const count = k.texts.filter((t) => lengthIn(t.text, units) !== null).length;
-    if (count >= 3 && k.scale.scale === undefined) say({ kind: "scale", places: [whole(k)], text: `The true scale of ${k.name} could not be told: too few of its written sizes could be read.`, ask: `What is the scale of sheet ${k.name}? One size that is certainly right on it is enough.` });
-    else if (count >= 3) say({ kind: "scale", places: [whole(k)], text: `${k.name} says ${ratio(k.scale.scale!)}, but too few written sizes could be read to check it. Measure one known size first.` });
+    if (count >= 3 && k.scale.scale === undefined) say({ kind: "scale", holds: { pages: [k.p.page] }, places: [whole(k)], text: `The true scale of ${k.name} could not be told: too few of its written sizes could be read.`, ask: `What is the scale of sheet ${k.name}? One size that is certainly right on it is enough.` });
+    else if (count >= 3) say({ kind: "scale", holds: { pages: [k.p.page] }, places: [whole(k)], text: `${k.name} says ${ratio(k.scale.scale!)}, but too few written sizes could be read to check it. Measure one known size first.` });
   }
 }
 
@@ -314,7 +319,7 @@ function colorNames(all: Known[], say: Say) {
     if (same.length < 2 || seen.has(same[0].name)) continue;
     seen.add(same[0].name);
     const names = same.map((q) => `"${q.name}"`);
-    say({ kind: "color-key", places: same.flatMap((q) => at(q.k, q.box)), text: `The color key shows ${listed(names)} in the same color. On the walls only the notes tell them apart.`, ask: `The color key shows ${listed(names)} in the same color. Which walls get which?` });
+    say({ kind: "color-key", holds: "color", places: same.flatMap((q) => at(q.k, q.box)), text: `The color key shows ${listed(names)} in the same color. On the walls only the notes tell them apart.`, ask: `The color key shows ${listed(names)} in the same color. Which walls get which?` });
   }
   const keyed = new Set(once.flatMap((c) => codesIn(c.name)));
   const coded = once.filter((c) => codesIn(c.name).length).length;
@@ -329,7 +334,7 @@ function colorNames(all: Known[], say: Say) {
     // Alone in a circle or as a grid line it is something else: the color's own word stands with it, or it comes again.
     if (!where.some(({ t }) => t.text.replace(/[^A-Za-z]/g, "").length > 2)) continue;
     const on = listed(uniq(where.map(({ k }) => k.name)));
-    say({ kind: "color-key", places: where.slice(0, 12).flatMap(({ k, t }) => at(k, textBox(t))), text: `${c} is used on ${on}, but the color key does not name it.`, ask: `${c} is used on ${on}, but it isn't in the color key. What type and color is it?` });
+    say({ kind: "color-key", holds: { pages: uniq(where.map(({ k }) => k.p.page)) }, places: where.slice(0, 12).flatMap(({ k, t }) => at(k, textBox(t))), text: `${c} is used on ${on}, but the color key does not name it.`, ask: `${c} is used on ${on}, but it isn't in the color key. What type and color is it?` });
   }
 }
 
@@ -370,7 +375,7 @@ function writtenAgainstDrawn(all: Known[], units: SheetUnits, say: Say) {
       const pad = 8;
       const box = d.up ? { minX: d.at - pad, maxX: d.at + pad, minY: d.a, maxY: d.b } : { minX: d.a, maxX: d.b, minY: d.at - pad, maxY: d.at + pad };
       const way = d.up ? "high" : "wide";
-      say({ kind: "size-differs", places: at(k, box), text: `${k.name}: ${lengthText(d.value, units)} is written, but it is drawn about ${drawn} ${way}.`, ask: `On ${k.name} a size says ${lengthText(d.value, units)}, but it is drawn about ${drawn} ${way}. Which one is right?` });
+      say({ kind: "size-differs", holds: d.up ? "high" : "wide", places: at(k, box), text: `${k.name}: ${lengthText(d.value, units)} is written, but it is drawn about ${drawn} ${way}.`, ask: `On ${k.name} a size says ${lengthText(d.value, units)}, but it is drawn about ${drawn} ${way}. Which one is right?` });
     }
   }
 }
@@ -419,7 +424,7 @@ function onPanels(all: Known[], units: SheetUnits, say: Say, had: Omit<Finding, 
         for (const p of ps) if (!sizes.some((q) => Math.abs(q.width - p.width) < 20 && Math.abs(q.height - p.height) < 20)) sizes.push(p);
         if (sizes.length < 2) continue;
         const words = listed(sizes.map((p) => `${lengthText(p.width, units)} x ${lengthText(p.height, units)}`));
-        say({ kind: "same-number", places: boxes(ps), text: `${k.name}: ${mark} is on ${n(ps.length, "panel")} of different sizes: ${words}.`, ask: `On ${k.name} the number ${mark} is on panels of different sizes: ${words}. Which one is ${mark}, and what is the other one's number?` });
+        say({ kind: "same-number", holds: "places", places: boxes(ps), text: `${k.name}: ${mark} is on ${n(ps.length, "panel")} of different sizes: ${words}.`, ask: `On ${k.name} the number ${mark} is on panels of different sizes: ${words}. Which one is ${mark}, and what is the other one's number?` });
       }
 
       // A written width or height between the very edges of a panel that is another one. Here the ends are sure, so far off counts too.
@@ -431,16 +436,16 @@ function onPanels(all: Known[], units: SheetUnits, say: Say, had: Omit<Finding, 
         const [place] = boxes([p]);
         const [way, size, drawn] = [d.up ? "high" : "wide", lengthText(d.written, units), lengthText(d.drawn, units)];
         if (had.some((f) => f.kind === "size-differs" && f.places.some((q) => q.page === place.page && (d.up ? Math.abs(q.box.minY - place.box.minY) < 2 && Math.abs(q.box.maxY - place.box.maxY) < 2 : Math.abs(q.box.minX - place.box.minX) < 2 && Math.abs(q.box.maxX - place.box.maxX) < 2)))) continue;
-        say({ kind: "size-differs", places: [place], text: `${k.name}: ${p.mark} is written ${size} ${way}, but drawn ${drawn} ${way}.`, ask: `On ${k.name} panel ${p.mark} is written ${size} ${way}, but drawn ${drawn} ${way}. Which one is right?` });
+        say({ kind: "size-differs", holds: d.up ? "high" : "wide", places: [place], text: `${k.name}: ${p.mark} is written ${size} ${way}, but drawn ${drawn} ${way}.`, ask: `On ${k.name} panel ${p.mark} is written ${size} ${way}, but drawn ${drawn} ${way}. Which one is right?` });
       }
 
       // Holes, where the sheet tells the fixed ones from the others and most panels have one.
       const drilled = panels.filter((p) => p.mark && p.holes.length);
       const fixed = (p: Panels["panels"][number]) => p.holes.filter((h) => kinds[h.kind].fixed).length;
       const without = drilled.filter((p) => p.holes.length > 1 && !fixed(p));
-      if (without.length && without.length < 0.35 * drilled.length) say({ kind: "holes", places: boxes(without), text: `${k.name}: ${names(without)} ${without.length === 1 ? "has holes but no fixed one" : `(${n(without.length, "panel")}) have holes but no fixed one`}. Every panel needs one that holds it in place.`, ask: `On ${k.name} ${names(without)} ${without.length === 1 ? "has" : "have"} no fixed hole, and the other panels do. Which hole is the fixed one?` });
+      if (without.length && without.length < 0.35 * drilled.length) say({ kind: "holes", holds: "places", places: boxes(without), text: `${k.name}: ${names(without)} ${without.length === 1 ? "has holes but no fixed one" : `(${n(without.length, "panel")}) have holes but no fixed one`}. Every panel needs one that holds it in place.`, ask: `On ${k.name} ${names(without)} ${without.length === 1 ? "has" : "have"} no fixed hole, and the other panels do. Which hole is the fixed one?` });
       const near = drilled.map((p) => ({ p, d: Math.min(...p.holes.map((h) => depthIn([p.ring], h.at))) })).filter(({ d }) => d < LEAST_EDGE);
-      if (near.length) say({ kind: "holes", places: boxes(near.map(({ p }) => p)), text: `${k.name}: ${near.length === 1 ? `a hole on ${near[0].p.mark} is` : `holes on ${names(near.map(({ p }) => p))} are`} too near the edge, ${lengthText(Math.max(0, Math.round((Math.min(...near.map(({ d }) => d)) / 25.4) * 16) / 16) * 25.4, units)} to the middle of the hole${near.length === 1 ? "" : " at the nearest"}. Trespa asks for ${units === "in" ? '13/16"' : "20 mm"} at least.`, ask: `On ${k.name} ${near.length === 1 ? `a hole on ${near[0].p.mark} is` : `holes on ${names(near.map(({ p }) => p))} are`} almost at the edge. Where should ${near.length === 1 ? "it" : "they"} be?` });
+      if (near.length) say({ kind: "holes", holds: "places", places: boxes(near.map(({ p }) => p)), text: `${k.name}: ${near.length === 1 ? `a hole on ${near[0].p.mark} is` : `holes on ${names(near.map(({ p }) => p))} are`} too near the edge, ${lengthText(Math.max(0, Math.round((Math.min(...near.map(({ d }) => d)) / 25.4) * 16) / 16) * 25.4, units)} to the middle of the hole${near.length === 1 ? "" : " at the nearest"}. Trespa asks for ${units === "in" ? '13/16"' : "20 mm"} at least.`, ask: `On ${k.name} ${near.length === 1 ? `a hole on ${near[0].p.mark} is` : `holes on ${names(near.map(({ p }) => p))} are`} almost at the edge. Where should ${near.length === 1 ? "it" : "they"} be?` });
     }
   }
 }
@@ -509,7 +514,7 @@ function sameArea(all: Known[], say: Say) {
     }
   }));
   // Every sheet of a set can have the same key plan.
-  for (const f of out) if (!out.some((q) => q !== f && (q.a === f.a || q.b === f.b) && (holds(q.box, mid(f.box)) || holds(q.other, mid(f.other))))) say({ kind: "same-area", places: [...at(f.a, f.box), ...at(f.b, f.other)], text: `${f.a.name} and ${f.b.name} both show the same part of the wall (${f.count} outlines are alike). If it is one wall, count it once.`, ask: `${f.a.name} and ${f.b.name} both show the same part of the wall. Is it one wall, so that it counts once?` });
+  for (const f of out) if (!out.some((q) => q !== f && (q.a === f.a || q.b === f.b) && (holds(q.box, mid(f.box)) || holds(q.other, mid(f.other))))) say({ kind: "same-area", holds: "places", places: [...at(f.a, f.box), ...at(f.b, f.other)], text: `${f.a.name} and ${f.b.name} both show the same part of the wall (${f.count} outlines are alike). If it is one wall, count it once.`, ask: `${f.a.name} and ${f.b.name} both show the same part of the wall. Is it one wall, so that it counts once?` });
 }
 
 function layers(all: Known[], say: Say) {
@@ -543,7 +548,7 @@ function layers(all: Known[], say: Say) {
       return sets;
     };
     const old = near(uniq(crossing.flat())).filter((s) => s.length >= 8);
-    if (old.length) say({ kind: "old-layout", places: old.flatMap((s) => at(k, around(s.map((o) => o.box)))), text: `${k.name}: panels are drawn over other panels${old.length > 1 ? ` in ${old.length} places` : ""}. An older layout may be hidden under the new one, or boards run on behind others. Count only those that show.` });
+    if (old.length) say({ kind: "old-layout", holds: "places", places: old.flatMap((s) => at(k, around(s.map((o) => o.box)))), text: `${k.name}: panels are drawn over other panels${old.length > 1 ? ` in ${old.length} places` : ""}. An older layout may be hidden under the new one, or boards run on behind others. Count only those that show.` });
     const more = near(twice).filter((s) => s.length >= 5);
     if (more.length) say({ kind: "drawn-twice", places: more.flatMap((s) => at(k, around(s.map((o) => o.box)))), text: `${k.name}: ${n(more.flat().length, "outline")} ${more.flat().length === 1 ? "is" : "are"} drawn twice in the same place. Count them once.` });
   }
@@ -560,7 +565,7 @@ function toVerify(all: Known[], say: Say) {
   const found = all.flatMap((k) => k.lines.filter((t) => /\b(?:FIELD[ -]?VERIFY|VERIFY|V\.?I\.?F\b|T\.?B\.?D\b)/.test(t.text.toUpperCase())).map((t) => ({ k, t })));
   if (!found.length) return;
   const on = listed(uniq(found.map(({ k }) => k.name)));
-  say({ kind: "verify", places: found.slice(0, 12).flatMap(({ k, t }) => at(k, textBox(t))), text: `${on}: ${n(found.length, "note")} ${found.length === 1 ? "says" : "say"} that something still has to be verified. Nothing there is final yet.${found.length > 12 ? " The first 12 are marked." : ""}`, ask: `${n(found.length, "note")} on ${on} ${found.length === 1 ? "says" : "say"} "verify". Has that been done, and are the sizes and colors final?` });
+  say({ kind: "verify", holds: { pages: uniq(found.map(({ k }) => k.p.page)) }, places: found.slice(0, 12).flatMap(({ k, t }) => at(k, textBox(t))), text: `${on}: ${n(found.length, "note")} ${found.length === 1 ? "says" : "say"} that something still has to be verified. Nothing there is final yet.${found.length > 12 ? " The first 12 are marked." : ""}`, ask: `${n(found.length, "note")} on ${on} ${found.length === 1 ? "says" : "say"} "verify". Has that been done, and are the sizes and colors final?` });
 }
 
 /** Checks the pages of a PDF. `asked` is what whoever gave the job wrote; `total` is how many pages the PDF has, when these are only some of them. */
