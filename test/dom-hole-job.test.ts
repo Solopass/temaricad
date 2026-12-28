@@ -13,6 +13,7 @@ const { HoleJobDialog } = await import("../src/components/HoleJobDialog");
 const { pdfOpener } = await import("../src/state/pdfFile");
 const { jobZip, readJobZip, runJob } = await import("../src/state/jobFile");
 const { openPdfHere } = await import("./sheets");
+import type { HolesRun } from "../src/state/jobFile";
 const { wall } = await import("./holeSheets");
 const { open } = pdfOpener;
 pdfOpener.open = openPdfHere;
@@ -130,5 +131,32 @@ test("a job of tcad opens with its words, and a hole width that nobody knows is 
   expect(w.el.querySelector('[aria-label="Result"]')).toBeNull();
   await w.make();
   expect(w.el.textContent).not.toContain("No cutting files yet");
+  await w.close();
+}, 120_000);
+
+test("a new version of the PDF keeps the holes of the panels that are as before, and shows them at once", async () => {
+  const pdf = { name: "wall.pdf", bytes: wall() };
+  const run = (await runJob({ open: await openPdfHere(pdf.bytes.slice()), bytes: pdf.bytes, name: pdf.name, set: { holes: ["K-9 to K-12"], edges: "sides=3, top=3" } }))! as HolesRun;
+  const w = await show({ name: "job.zip", ...readJobZip(jobZip(run, pdf), "job.zip") });
+  await w.until(() => w.el.textContent!.includes("Panels that get holes: 4 of 5"));
+  const text = Array.from(pdf.bytes, (c) => String.fromCharCode(c)).join("").replace("(K-12) Tj", "(K-21) Tj");
+  const input = w.field("New version of the PDF");
+  Object.defineProperty(input, "files", { configurable: true, value: [{ name: "wall rev 2.pdf", arrayBuffer: async () => Uint8Array.from(text, (c) => c.charCodeAt(0)).buffer }] });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  await w.until(() => w.el.querySelector('[aria-label="Result"]') || w.el.querySelector('[role="alert"]'));
+  expect(w.el.querySelector('[role="alert"]')).toBeNull();
+  expect(w.el.textContent).toContain("K-12 is K-21 now");
+  const files = await w.save();
+  expect(strFromU8(files["What changed.txt"])).toContain("wall.pdf is replaced by wall rev 2.pdf");
+  const job = readJobZip(saved!.data, saved!.name).job;
+  const holes = (m: string, j = job) => j.last!.holes!.panels.find((p) => p.mark === m)!.holes;
+  for (const m of ["K-9", "K-10", "K-11"]) expect(holes(m)).toEqual(holes(m, run.job));
+  expect(holes("K-21")).toEqual(holes("K-12", run.job));
+  // The fields say the same as the job, so making them again moves nothing.
+  await w.type("Panel thickness", "3/8");
+  await w.make();
+  const again = await w.save();
+  expect(Object.keys(again)).toContain("What changed.txt");
+  expect(readJobZip(saved!.data, saved!.name).job.kept).toHaveLength(4);
   await w.close();
 }, 120_000);

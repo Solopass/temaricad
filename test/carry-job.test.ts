@@ -1,5 +1,9 @@
 // A saved job goes on with a new version of its PDF: what is drawn as before stays, and only the rest is told. Invented sheets only.
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { run } from "../src/cli/run";
 import { pdfPrint } from "../src/io/pdfStamp";
 import { type CutFixes, noFixes } from "../src/kernel/cutFixes";
 import { type CarryInput, carryJob } from "../src/state/carryJob";
@@ -176,4 +180,28 @@ test("panels keep their holes, and a new number at the same place is followed", 
   const other = (await runJob({ ...now, old: d.job, set: { edges: "bottom=4" } })) as HolesRun;
   expect(other.done.result.panels[0].holes).not.toEqual(shifted.last!.holes!.panels[0].holes);
   expect(other.job.kept).toBeUndefined();
+});
+
+test("tcad job goes on with a new PDF, and keeps the files of the older version", () => {
+  const dir = mkdtempSync(join(tmpdir(), "carry-"));
+  try {
+    const at = (...p: string[]) => join(dir, ...p);
+    const tcad = (...a: string[]) => { const r = run(a); return { code: r.code, ...JSON.parse(r.stdout || r.stderr) }; };
+    writeFileSync(at("wall.pdf"), pdfOf(sheet()));
+    writeFileSync(at("rev2.pdf"), pdfOf(sheet({ joints: [48, 46, 50, 30] })));
+    expect(tcad("job", at("wall.pdf"), "--out", at("job"), "--color", "oak").code).toBe(0);
+    expect(tcad("job", at("job"), "--pdf", at("none.pdf")).error.message).toContain("no file");
+    expect(tcad("job", at("job"), "--pdf", at("rev2.pdf"), "--old-pdf", at("rev2.pdf")).error.message).toContain("is not the PDF that this job was made from");
+    const r = tcad("job", at("job"), "--pdf", at("rev2.pdf"));
+    expect(r.data.older).toContain("Older version");
+    expect(r.data.changes[0]).toBe("10 panels are as before and keep their numbers. 2 changed, 0 new, 0 gone.");
+    expect(readFileSync(at("job", "What changed.txt"), "utf8")).toContain("wall.pdf is replaced by rev2.pdf");
+    expect(JSON.parse(readFileSync(at("job", "job.json"), "utf8")).pdf).toBe("../rev2.pdf");
+    expect(existsSync(at("job", "Older version", "Questions to send.txt"))).toBe(true);
+    // The older version is a job of its own that still runs.
+    expect(tcad("job", at("job", "Older version")).data.changes).toEqual([]);
+    expect(tcad("job", at("job")).data.changes).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -279,7 +279,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       const r = await saveNew({ suggestedName: `${fileStem(file.name.replace(/\.pdf$/i, ""))} holes job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
       if (!r || run.current !== mine) return;
       setSaved(true);
-      setJob(inHand(done.job, done.changes, done.done.message));
+      setJob(inHand(done.job, version && !done.changes?.length ? version.lines : done.changes, done.done.message));
     });
   const toDrawing = async () => {
     if (file && done && (await openMadeDrawing(done.done.doc, `${fileStem(file.name.replace(/\.pdf$/i, ""))} with holes`))) {

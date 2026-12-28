@@ -603,7 +603,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       if (going && version) addReport(done, version.added);
       const asks = done.done.items.filter((q) => q.ask).length;
       const saved = await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file, fixes) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send.${done.cuts && !done.cuts.zip ? " No cutting files could be made." : ""} Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
-      if (saved && run.current === mine) setJob(inHand(done.job, done.changes, done.done.message));
+      if (saved && run.current === mine) setJob(inHand(done.job, going && version && !done.changes?.length ? version.lines : done.changes, done.done.message));
     } catch (e) {
       if (run.current === mine) setProblem(`Not saved. ${(e as Error).message}`);
     } finally {
@@ -616,7 +616,8 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
     if (!file || !going || !open.current) return;
     const mine = run.current;
     setProblem("");
-    setBusy("Opening the new version\u2026");
+    // Not "Opening" or "Reading", which stand for the PDF that is shown.
+    setBusy("New version: opening it\u2026");
     await breathe();
     try {
       const { doc, index } = useDocumentStore.getState();
@@ -629,7 +630,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
         old: { open: open.current, bytes: file.bytes, name: file.name },
         now: f,
         numbers: (c) => numbersOf(on(c), going.file.last?.numbers[c]),
-        on: async (step) => { if (run.current === mine) setBusy(step); await breathe(); },
+        on: async (step) => { if (run.current === mine) setBusy(`New version: ${step[0].toLowerCase()}${step.slice(1)}`); await breathe(); },
         stop: () => run.current !== mine,
       });
       if (!next || run.current !== mine) return;
