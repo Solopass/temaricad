@@ -5,7 +5,7 @@
 import { type Box, type Face, type PageLook, type Rgb, boxOf, colorFaces, colorIn, lookAt, outlinesOn, textBox } from "../kernel/colorFaces";
 import { type CutAdd, type CutFix, type CutFixes, type CutFold, type CutStock, SIDES, middleOf, panelAt, placeOf, samePanel } from "../kernel/cutFixes";
 import { lengthText, unreadable } from "../kernel/readPanels";
-import { pointInRing, ringArea } from "../kernel/regionOps";
+import { booleanPolygons, pointInRing, ringArea } from "../kernel/regionOps";
 import { type SheetDim, type SheetUnits, joinTexts, lengthIn, readDims, slack, unitsOf } from "../kernel/sheetDims";
 import { POINT_MM, type SheetPage, type SheetText } from "../kernel/sheetPage";
 import { type Vec2, dist } from "../kernel/vec";
@@ -502,6 +502,22 @@ function twoKinds(areas: CutArea[], pieces: CutPiece[]): { boards: CutArea[]; la
   return large.length ? { boards: of.filter((q) => !large.includes(q)).map((q) => q.a), large: large.map((q) => q.a), size: main.mid } : null;
 }
 
+/** Panels whose outlines share more than an inch both ways, so that both can't be right. */
+function overOneAnother(ps: Found[]): Set<Found> {
+  const out = new Set<Found>();
+  const least = (p: Found) => 25.4 / p.r.K;
+  const order = ps.filter((p) => !p.out).sort((a, b) => a.box.minX - b.box.minX);
+  order.forEach((p, i) => {
+    for (let j = i + 1; j < order.length && order[j].box.minX < p.box.maxX - least(p); j++) {
+      const q = order[j];
+      if (Math.min(p.box.maxY, q.box.maxY) - Math.max(p.box.minY, q.box.minY) < least(p) || Math.min(p.box.maxX, q.box.maxX) - q.box.minX < least(p)) continue;
+      const both = booleanPolygons([p.ring], [q.ring], "intersect").map(boxOf);
+      if (both.some((b) => wide(b) > least(p) && high(b) > least(p))) out.add(p).add(q);
+    }
+  });
+  return out;
+}
+
 /** Bits of the color too small for a panel: the edge of a gray letter, a hinge. One that is in line with a panel beside it is a cut piece. */
 function specks(ps: Found[], all: Found[]) {
   for (const p of ps) {
@@ -688,6 +704,21 @@ function drawnAlike(ps: Found[], i: 0 | 1): Found[][] {
     } else out.push(g);
   }
   return out.map((g) => g.of);
+}
+
+/**
+ * Boards come in one length, and whole ones lie all over a wall. A few of them come out a hair shorter or longer where the
+ * program that drew the sheet rounded its joints. Nobody cuts that off a board, so they are whole ones too. Gives how many.
+ */
+function wholeBoards(sets: Found[][], i: 0 | 1): { sets: Found[][]; off: Found[] } {
+  const all = sets.reduce((s, q) => s + q.length, 0);
+  const at = (q: Found[]) => q.reduce((s, p) => s + p.drawn[i], 0) / q.length;
+  const main = sets.reduce((a, q) => (q.length > a.length ? q : a), sets[0]);
+  const across = main?.map((p) => p.drawn[1 - i]).sort((a, b) => a - b) ?? [];
+  const usual = across[across.length >> 1];
+  if (!main || main.length < 20 || main.length < 0.2 * all || at(main) < 5 * usual || across.filter((v) => Math.abs(v - usual) < 3).length < 0.7 * main.length) return { sets, off: [] };
+  const close = sets.filter((q) => q !== main && !q[0].own.frame.angle === !main[0].own.frame.angle && Math.abs(at(q) - at(main)) < 25.4 / 8);
+  return { sets: [[...main, ...close.flat()], ...sets.filter((q) => q !== main && !close.includes(q))], off: close.flat() };
 }
 
 /** Whether a color is the one that words or #rrggbb mean. */
@@ -905,6 +936,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
       // One that a written size settles does so for the others of its row.
       const sure = wholes.filter(([p, ring]) => settled(p, ring)).map(([, ring]) => boxOf(ring));
       for (const [p, ring] of wholes) covered(p, ring, sure);
+      for (const p of overOneAnother(mine)) p.doubt ??= "Its outline and the one beside it lie partly over each other on the sheet. Ask where the joint is.";
       alongRows(mine);
       specks(mine.filter((p) => !p.out && !p.fix), mine);
       if (mine.length < 3 && !r.dims.some((d) => inBox(d, box, 60)) && !r.said.some((s) => s.at.x > box.minX - 60 && s.at.x < box.maxX + 60 && s.at.y > box.minY - 60 && s.at.y < box.maxY + 60)) for (const p of mine) p.doubt ??= "It stands alone, without any size near it. It may be a logo or a symbol.";
@@ -915,12 +947,17 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
 
   // ---- True sizes ----
   const between: { of: Found[]; text: string }[] = [];
+  /** Counted as whole boards, although drawn a hair shorter or longer. */
+  const nearly: Found[] = [];
   const step = units === "in" ? 25.4 / 8 : 1;
   for (const i of [0, 1] as const) {
     // Written sizes are rounded as well.
     const near1 = Math.max(...reads.map(rounded));
-    for (const set of drawnAlike(pieces, i)) {
-      const drawn = set.map((p) => p.drawn[i]).sort((a, b) => a - b)[set.length >> 1];
+    const { sets, off } = wholeBoards(drawnAlike(pieces, i), i);
+    nearly.push(...off.filter((p) => !p.out));
+    for (const set of sets) {
+      // Lines are rounded up as often as down, so the average of many tells a size closer than any one of them.
+      const drawn = set.reduce((s, p) => s + p.drawn[i], 0) / set.length;
       const votes = new Map<number, number>();
       for (const p of set) if (p.dims[i] !== null) votes.set(Math.round(p.dims[i]! * 100) / 100, (votes.get(Math.round(p.dims[i]! * 100) / 100) ?? 0) + 1);
       const [best, count] = [...votes].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
@@ -1063,6 +1100,8 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   for (const [why, ps] of reasons) checks.push({ kind: ps[0].doubt === HATCHED ? "hatched" : "unsure", page: ps[0].page, box: ps[0].box, ids: ids(ps), text: ps[0].doubt === HATCHED ? `${n(ps.length, "piece")} of about this color ${ps.length === 1 ? "is" : "are"} hatched with lines, not painted as the other panels are: ${ps.slice(0, 6).map((p) => `${say(p.width)} x ${say(p.height)}`).join("; ")}${ps.length > 6 ? `; and ${ps.length - 6} more` : ""}. ${ps.length === 1 ? "It was" : "They were"} not counted. Ask whether they belong to this order, or are flashing or something further back.` : ps[0].out ? `${n(ps.length, "small bit")} of this color ${ps.length === 1 ? "was" : "were"} not counted: too small for a panel, and not in line with one.` : `Not sure about ${n(ps.length, "panel")} (${list(ps)}). ${why}` });
   const thin = used.filter((p) => Math.min(p.width, p.height) < 100);
   if (thin.length) checks.push({ kind: "thin", page: thin[0].page, box: thin[0].box, ids: ids(thin), text: `${n(thin.length, "piece")} (${list(thin)}) ${thin.length === 1 ? "is" : "are"} narrower than ${units === "in" ? '4"' : "100 mm"}. Ask whether joints should move.` });
+  const hair = nearly.filter((p) => !p.out && !p.hand);
+  if (hair.length) checks.push({ page: hair[0].page, box: hair[0].box, ids: ids(hair), text: `${n(hair.length, "board")} (${list(hair)}) ${hair.length === 1 ? "is" : "are"} drawn up to ${units === "in" ? '1/8"' : "3 mm"} shorter or longer than the whole boards. Nobody cuts that little off, so ${hair.length === 1 ? "it was" : "they were"} counted as ${hair.length === 1 ? "a whole one" : "whole ones"}.` });
   const free = used.filter((p) => !p.written.every(Boolean));
   if (free.length) checks.push({ page: free[0].page, box: free[0].box, text: `${free.length === used.length ? "No panel has" : `${free.length} of ${used.length} panels don't have`} both sizes written on the sheet. ${free.length === used.length ? "All sizes" : "Theirs"} were measured from its lines, to the nearest ${units === "in" ? '1/8"' : "millimeter"}.` });
   for (const b of between) b.of = b.of.filter((p) => !p.hand);
