@@ -6,7 +6,7 @@ import { execute } from "../api/commands";
 import { Session } from "../api/session";
 import { viewportRef } from "../canvas/controller";
 import { CLASSIC, drawEntities } from "../canvas/render";
-import { MAX_FOLD, SIDES } from "../kernel/cutFixes";
+import { MAX_FOLD, SECOND, SIDES } from "../kernel/cutFixes";
 import { dimStyleOf } from "../kernel/dimensions";
 import { isImperial } from "../kernel/panels";
 import { entityBBox } from "../kernel/prims";
@@ -33,7 +33,7 @@ const [W, H] = [520, 440];
 
 /** What a command says about its arguments, in the words of this window. */
 const inWords = (s: string) =>
-  s.replace(/"(notches|openings|holes)\[(\d+)\](?:\.(\w+))?"/g, (_, k: string, i: string, f?: string) => `${{ notches: "Notch", openings: "Window", holes: "Hole" }[k]} ${Number(i) + 1}${f ? ` (${{ from: "how far", d: "width", at: "where" }[f] ?? f})` : ""}`).replace(/"(\w+)" must/g, (_, k: string) => `${k[0].toUpperCase()}${k.slice(1)} must`);
+  s.replace(/^"second(?:Left|Right|Top|Bottom)?" needs .*/, "An edge that folds a second time folds a first time too: type what each of them adds up to the second fold.").replace(/"(notches|openings|holes)\[(\d+)\](?:\.(\w+))?"/g, (_, k: string, i: string, f?: string) => `${{ notches: "Notch", openings: "Window", holes: "Hole" }[k]} ${Number(i) + 1}${f ? ` (${{ from: "how far", d: "width", at: "where" }[f] ?? f})` : ""}`).replace(/"(\w+)" must/g, (_, k: string) => `${k[0].toUpperCase()}${k.slice(1)} must`);
 
 interface Drawn { doc: CadDocument; ids: Id[]; session: Session; missing: string[]; flat: string; warnings: string[] }
 
@@ -52,6 +52,8 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
   const [height, setHeight] = useState<Size>(null);
   const [fold, setFold] = useState<Size>(null);
   const [sides, setSides] = useState<Sides>({});
+  const [second, setSecond] = useState<Size>(null);
+  const [seconds, setSeconds] = useState<Sides>({});
   const [notches, setNotches] = useState<Notch[]>([]);
   const [openings, setOpenings] = useState<Opening[]>([]);
   const [holes, setHoles] = useState<Hole[]>([]);
@@ -86,11 +88,13 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
     }
     if (fold !== null) args.fold = mm(fold);
     for (const k of SIDES) if (sides[k] !== undefined) args[k] = mm(sides[k]!);
+    if (second !== null) args.second = mm(second);
+    for (const k of SIDES) if (seconds[k] !== undefined) args[SECOND[k]] = mm(seconds[k]!);
     if (notchFold !== null) args.notchFold = mm(notchFold);
     if (bend !== null) args.bend = mm(bend);
     if (clearance !== null) args.clearance = mm(clearance);
     return { args };
-  }, [typed, mark, count, width, height, fold, sides, notches, openings, holes, notchFold, bend, clearance]);
+  }, [typed, mark, count, width, height, fold, sides, second, seconds, notches, openings, holes, notchFold, bend, clearance]);
 
   // On a large drawing the picture takes a moment, and typing must not wait for it.
   const shown = useDeferredValue(asked);
@@ -183,6 +187,11 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
                   {SIDES.map((k) => <span key={k}>{size(k[0].toUpperCase() + k.slice(1), sides[k] ?? null, (v) => { const { [k]: _old, ...rest } = sides; setSides(v === null ? rest : { ...rest, [k]: v }); }, { max: MAX_FOLD, width: 38 })}</span>)}
                 </span>
                 <span className="text-[11px] text-[#444]">A single side goes before "every side". Type 0 where nothing folds.</span>
+                <span>If they fold a second time, inward behind the face, what that adds:</span>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {size("Second fold", second, setSecond, { max: MAX_FOLD, width: 44, empty: typed ? "none" : "as known", hint: "On every side that folds" })}
+                  {SIDES.map((k) => <span key={k}>{size(k[0].toUpperCase() + k.slice(1), seconds[k] ?? null, (v) => { const { [k]: _old, ...rest } = seconds; setSeconds(v === null ? rest : { ...rest, [k]: v }); }, { max: MAX_FOLD, width: 38, name: `Second fold ${k}` })}</span>)}
+                </span>
               </div>
               {typed && rows<Notch>(notches, setNotches, "Notch", (q, put, i) => (
                 <>

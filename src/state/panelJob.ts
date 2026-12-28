@@ -3,7 +3,7 @@
 //
 // Counting, checking and laying out are done elsewhere (cutList, firstCheck, cutStock). Here they are put together: every
 // question once, with the number it has on the marked page, and in words what was given, what is assumed, and what is not known.
-import type { CutFixes, CutFold, CutStock } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutStock, SIDES, firstOf, secondOf } from "../kernel/cutFixes";
 import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
@@ -185,7 +185,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   }
   if (!made.length) throw new CutListProblem(`No panels were found in any color of this job. ${empty[0]?.problem ?? ""}`.trim());
 
-  const said = made.flatMap(({ list: l }) => [...(l.fold ? Object.values(l.fold) as number[] : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : [])]).filter((v) => v > 0);
+  const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : [])]).filter((v) => v > 0);
   const first = firstCheck(pages, job.asked, job.total ?? pages.length, { sizes: said, prefix: made[0].rules.prefix ?? "P-" });
   const elses: Else[] = [];
   for (const m of made) elses.push(await otherwise(m, stop));

@@ -8,7 +8,7 @@ import { type JobCuts, jobCuts } from "../api/jobCuts";
 import { Session, newDocument, newId } from "../api/session";
 import "../api/commands";
 import { foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
-import { type CutFixes, fixesOf } from "../kernel/cutFixes";
+import { type CutFixes, FOLD_KEYS, fixesOf } from "../kernel/cutFixes";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
@@ -19,7 +19,7 @@ import { type JobColor, type JobDone, type JobResult, type JobRules, MARKED_FILE
 import type { OpenPdf } from "./pdfFile";
 
 /** Rules as they are typed, for one color or for the whole job. */
-export const RULE_FLAGS = ["fold", "left", "right", "top", "bottom", "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
+export const RULE_FLAGS = [...FOLD_KEYS, "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
 /** The same for a job that adds holes to panels. */
 export const HOLE_FLAGS = ["holes", "holeSize", "from", "leave", "edges", "spacing", "thickness"] as const;
 type TypedHoles = Partial<Record<(typeof HOLE_FLAGS)[number], unknown>>;
