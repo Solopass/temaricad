@@ -3,7 +3,7 @@
 //
 // People order and cut material from this. What was not certain is in `checks`, with the place to look at.
 import { type Box, type Face, type PageLook, type Rgb, boxOf, colorFaces, colorIn, lookAt, outlinesOn, textBox } from "../kernel/colorFaces";
-import { type CutAdd, type CutFix, type CutFixes, type CutFold, type CutStock, SIDES, middleOf, panelAt, placeOf, samePanel } from "../kernel/cutFixes";
+import { type CutAdd, type CutFix, type CutFixes, type CutFold, type CutStock, SIDES, firstOf, middleOf, panelAt, placeOf, samePanel, secondOf } from "../kernel/cutFixes";
 import { lengthText, unreadable } from "../kernel/readPanels";
 import { booleanPolygons, pointInRing, ringArea } from "../kernel/regionOps";
 import { type SheetDim, type SheetUnits, joinTexts, lengthIn, readDims, slack, unitsOf } from "../kernel/sheetDims";
@@ -787,9 +787,17 @@ function reach(shape: Vec2[], fold: CutFold | null): [number, number] {
 }
 /** Folded edges in words. */
 export function foldText(f: CutFold, units: SheetUnits): string {
-  if (SIDES.every((k) => f[k] === f.left)) return f.left ? `${lengthText(f.left, units)} on every side` : "none";
-  return SIDES.map((k) => `${k} ${f[k] ? lengthText(f[k], units) : "none"}`).join(", ");
+  if (SIDES.every((k) => f[k] === f.left && secondOf(f, k) === secondOf(f, "left"))) return f.left ? `${edgeText(f, "left", units)} on every side` : "none";
+  return SIDES.map((k) => `${k} ${edgeText(f, k, units)}`).join(", ");
 }
+const THEN = ", then again ";
+/** One side of it: 1", or 1", then again 1/2". */
+export function edgeText(f: Partial<CutFold>, k: (typeof SIDES)[number], units: SheetUnits): string {
+  const second = secondOf(f, k);
+  return f[k] ? `${lengthText(firstOf(f, k), units)}${second ? `${THEN}${lengthText(second, units)}` : ""}` : "none";
+}
+/** Do these words speak of a second fold? */
+export const foldsTwice = (text: string) => text.includes(THEN);
 
 /** Panels added by hand to the pages, in this color. Words that fit two colors of the color key count for neither. */
 function addedOf(fixes: CutFixes | undefined, pages: CutPage[], color: SheetColor, checks: CutCheck[]): CutAdd[] {

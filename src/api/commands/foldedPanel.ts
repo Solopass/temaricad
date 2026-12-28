@@ -1,6 +1,6 @@
 // draw.foldedPanel: the shop drawing of one panel as it is cut, from its size, folds, notches and holes, or from a panel that
 // is on the drawing or in a counted cut list.
-import { MAX_FOLD, MAX_SIDE, SIDES, type CutFold } from "../../kernel/cutFixes";
+import { MAX_FOLD, MAX_SIDE, SECOND, SIDES, type CutFold, type PerSide, firstOf, joinFolds } from "../../kernel/cutFixes";
 import { isImperial } from "../../kernel/panels";
 import { depthIn } from "../../kernel/panelShape";
 import { lengthText } from "../../kernel/readPanels";
@@ -14,6 +14,7 @@ import { DOUBT_TAG, MAX_HOLE } from "../../state/panelHoles";
 import { type PartGroup, drawnParts, kindsOf } from "../../state/panelParts";
 import { CommandError, assertLayerWritable, layerByRef, lengthArg, register } from "../registry";
 import { type SessionLike, newId } from "../session";
+import { secondArgs } from "./cutList";
 import { tagsArg } from "./tags";
 
 const L = (description: string) => ({ type: ["number", "string"], description });
@@ -143,7 +144,9 @@ register({
       height: L("Height of the visible face."),
       fold: L("What the folded edge adds on every side, as whoever ordered it said. 0: none. left, right, top and bottom go before it."),
       ...Object.fromEntries(SIDES.map((k) => [k, L(`What the folded edge at the ${k} adds.`)])),
-      notchFold: L("The same for the edges of notches and openings. Left out: drawn without, and said so."),
+      second: L('What a second fold adds to that, inward behind the face, on every side that folds: fold 1" and second 1/2" make the sheet 1 1/2" larger there. Left out: edges fold once.'),
+      ...Object.fromEntries(SIDES.map((k) => [SECOND[k], L(`The second fold at the ${k} only. 0: that side folds once.`)])),
+      notchFold: L("What the folded edges of notches and openings add. They fold once. Left out: drawn without, and said so."),
       bend: L("What one fold takes off, when the shop has said it. It moves the fold lines inside by half of it."),
       clearance: L("How far the folded edges at the top and bottom stop short of the corners. Default 4 mm. 0: plain square corners."),
       quantity: { type: "integer", minimum: 1, maximum: 100000, description: "How many to cut." },
@@ -183,12 +186,13 @@ register({
     const { rings } = base;
 
     // ---- Folds: only what was said ----
-    const fold: Partial<CutFold> = { ...base.fold };
+    const first: Partial<PerSide> = Object.fromEntries(SIDES.flatMap((k) => (base.fold?.[k] === undefined ? [] : [[k, firstOf(base.fold, k)]])));
     const all = a.fold === undefined ? undefined : sizeOf(s, a.fold, "fold", MAX_FOLD);
     for (const k of SIDES) {
-      if (a[k] !== undefined) fold[k] = sizeOf(s, a[k], k, MAX_FOLD);
-      else if (all !== undefined) fold[k] = all;
+      if (a[k] !== undefined) first[k] = sizeOf(s, a[k], k, MAX_FOLD);
+      else if (all !== undefined) first[k] = all;
     }
+    const fold: Partial<CutFold> = joinFolds(first, secondArgs(a, first, (v, name) => sizeOf(s, v, name, MAX_FOLD), base.fold));
     const bend = a.bend === undefined ? base.bend : sizeOf(s, a.bend, "bend", 50);
     const holes = [...base.holes, ...listOf(a.holes, "holes").map((h, i) => {
       const name = `holes[${i}]`;

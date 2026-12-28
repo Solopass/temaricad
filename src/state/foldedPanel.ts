@@ -1,8 +1,7 @@
 // The shop drawing of one panel as it is cut: its outline unfolded, the lines to fold along, holes, sizes, number, quantity and
 // notes. The shapes are real and at full size, on layers of their own, so cutting files come straight from them
 // (state/flatPiece reads them). Nothing is assumed about folds: what nobody gave is not drawn, and the drawing says so.
-import type { CutFold } from "../kernel/cutFixes";
-import { SIDES } from "../kernel/cutFixes";
+import { type CutFold, SIDES } from "../kernel/cutFixes";
 import { type FlatPattern, FOLD_LINE_TAG, RELIEF_TAG, SKIN, SLIT_TAG, foldedPattern, isInner } from "../kernel/flatPattern";
 import { pointInRings, ringArea } from "../kernel/regionOps";
 import { isImperial } from "../kernel/panels";
@@ -13,7 +12,7 @@ import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
 import type { CadDocument, DimensionEntity, Entity, Id, Layer, StyleRef } from "../kernel/types";
 import { MM_PER } from "../kernel/units";
 import type { Vec2 } from "../kernel/vec";
-import { foldText } from "./cutList";
+import { edgeText, foldText, foldsTwice } from "./cutList";
 import { type FlatFacts, MISSING_COUNT, factTags } from "./flatPiece";
 import type { Op, Patch } from "./ops";
 import { placeSet } from "./panelDetails";
@@ -29,9 +28,9 @@ export interface FoldedPanel {
   /** The visible face from its lower left corner, as someone sees it who looks at the finished side: the outside counter-clockwise, windows clockwise. mm. */
   rings: Vec2[][];
   holes: { c: Vec2; d: number; fixed?: boolean }[];
-  /** What each side adds to the sheet. Null: nobody has said anything. A side that is missing was not given. */
+  /** What each side adds to the sheet, with its second fold. Null: nobody has said anything. A side that is missing was not given. */
   fold: Partial<CutFold> | null;
-  /** The same for the edges of notches and windows. */
+  /** The same for the edges of notches and windows, which fold once. */
   inner?: number;
   /** What one fold takes off, when that is known. */
   bend?: number;
@@ -64,7 +63,7 @@ export function unfoldPanel(p: FoldedPanel, units: CadDocument["units"]): Unfold
   const said = isImperial(units) ? "in" : "mm";
   const all = p.rings.flatMap((r, n) => r.map((_, i) => isInner(p.rings, n, i)));
   const hasInner = all.includes(true);
-  const fold = Object.fromEntries(SIDES.map((k) => [k, p.fold?.[k] ?? 0])) as unknown as CutFold;
+  const fold: CutFold = { left: 0, right: 0, top: 0, bottom: 0, ...p.fold };
   const none = !p.fold && p.inner === undefined;
   const open = none ? [] : SIDES.filter((k) => p.fold?.[k] === undefined);
   const folded = SIDES.some((k) => fold[k] > 0) || !!p.inner;
@@ -80,7 +79,7 @@ export function unfoldPanel(p: FoldedPanel, units: CadDocument["units"]): Unfold
   if (flat.clash) throw new FoldedPanelProblem("The folded edges run into each other, in a notch or because the panel is too small for them. Ask how those edges are made.");
   const [xs, ys] = [p.rings[0].map((v) => v.x), p.rings[0].map((v) => v.y)];
   const face = { width: Math.max(...xs), height: Math.max(...ys), area: p.rings.reduce((s, r) => s + ringArea(r), 0) };
-  const text = none ? null : [!open.length ? foldText(fold, said) : SIDES.filter((k) => !open.includes(k)).map((k) => `${k} ${fold[k] ? lengthText(fold[k], said) : "none"}`).join(", "), ...(p.inner ? [`notches ${lengthText(p.inner, said)}`] : [])].filter(Boolean).join(", ") || null;
+  const text = none ? null : [!open.length ? foldText(fold, said) : SIDES.filter((k) => !open.includes(k)).map((k) => `${k} ${edgeText(fold, k, said)}`).join(", "), ...(p.inner ? [`notches ${lengthText(p.inner, said)}`] : [])].filter(Boolean).join(", ") || null;
   // Only where a side meets another one that folds.
   const cleared = (fold.top > 0 || fold.bottom > 0) && (fold.left > 0 || fold.right > 0);
   return { flat: folded ? flat : { ...flat, reliefs: [] }, facts: { mark: p.mark, count: p.count, face, folds: text, missing, doubts: p.doubts }, cleared, folded, relief: said === "in" ? 0.25 * MM_PER.in : 6 };
@@ -99,11 +98,13 @@ function notesOf(p: FoldedPanel, u: Unfolded, units: CadDocument["units"]): { te
   const said = isImperial(units) ? "in" : "mm";
   const f = (mm: number) => lengthText(mm, said).toUpperCase();
   const { facts } = u;
+  const twice = !!facts.folds && foldsTwice(facts.folds);
   return [
     { text: `SEEN FROM THE FINISHED FACE. CUT ON THE SOLID LINES.${u.folded ? " BLUE DASHED LINES: FOLD LINES, WITH THE GROOVES IN THE BACK. DO NOT CUT THROUGH." : ""}` },
-    ...(u.folded ? [{ text: `FOLDED EDGES AS GIVEN: ${facts.folds!.toUpperCase()}. EACH FOLDS BACK ONCE, BY 90 DEGREES.` }] : facts.folds ? [{ text: "NO FOLDED EDGES, AS GIVEN." }] : []),
+    ...(u.folded ? [{ text: `FOLDED EDGES AS GIVEN: ${facts.folds!.toUpperCase()}. ${twice ? `EACH FOLDS BACK BY 90 DEGREES. WHERE IT SAYS "THEN AGAIN", IT FOLDS BY 90 DEGREES A SECOND TIME, INWARD, SO THAT ITS LAST PART LIES BEHIND THE FACE.` : "EACH FOLDS BACK ONCE, BY 90 DEGREES."}` }] : facts.folds ? [{ text: "NO FOLDED EDGES, AS GIVEN." }] : []),
     ...(u.folded && p.bend !== undefined ? [{ text: `EACH FOLD TAKES ${f(p.bend)} OFF, AS GIVEN, SO THE FOLD LINES LIE ${f(p.bend / 2)} INSIDE THE EDGES OF THE FACE.` }] : []),
     ...(u.cleared && (p.clear ?? SKIN) > 0 ? [{ text: `THE FOLDED EDGES AT THE TOP AND BOTTOM STOP ${f(p.clear ?? SKIN)} SHORT OF THE CORNERS, SO THAT THOSE AT THE SIDES FIT BEHIND THEM${p.clear === undefined ? ". THIS IS THE PROGRAM'S CHOICE, FOR THE SHOP TO CHECK" : ""}.` }] : []),
+    ...(twice ? [{ text: "THE ENDS OF THE PARTS BEHIND THE FACE ARE CUT AT A SLANT, SO THAT THEY DON'T MEET IN THE CORNERS. THIS IS THE PROGRAM'S CHOICE, FOR THE SHOP TO CHECK." }] : []),
     ...(u.flat.reliefs.length ? [{ text: `GREEN CIRCLES: HOLES IN THE INSIDE CORNERS, DRAWN ${f(u.relief)} WIDE. DRILL THEM FIRST. THE SHOP DECIDES THEIR SIZE.` }] : []),
     ...facts.doubts.map((d) => ({ text: `NOT CERTAIN: ${d.toUpperCase()}`, warn: true as const })),
     ...(facts.missing.length ? [{ text: `NOT GIVEN: ${facts.missing.join("; ").toUpperCase()}.${facts.folds ? "" : " ONLY THE VISIBLE FACE IS DRAWN."}`, warn: true as const }] : []),
