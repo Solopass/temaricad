@@ -32,6 +32,8 @@ const PHRASES: Record<string, (a: A) => string> = {
   draw_panel_sections: () => "drawing panel wall sections",
   draw_panel_fixings: () => "drawing fastening layout",
   read_panels: (a) => `reading panels from${named(a.path) || " the PDF"}`,
+  run_cut_list_job: (a) => `doing the whole cut list job of${named(a.path) || " the PDF"}`,
+  run_hole_job: (a) => `putting holes on the panels of${named(a.path) || " the PDF"}`,
   read_cut_list: (a) => `counting panels in${named(a.path) || " the PDF"}`,
   place_cut_list: () => "putting the counted panels on the drawing",
   correct_cut_list: () => "correcting the cut list",

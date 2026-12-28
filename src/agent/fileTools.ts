@@ -6,7 +6,7 @@ import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { missingPictures } from "../io/pictureFiles";
 import { DxfFormatError, decodeDxf, exportDxf, importDxf } from "../io/dxfCodec";
 import { layoutTitle } from "../state/titleBlock";
-import { toBase64 } from "../io/base64";
+import { fromBase64, toBase64 } from "../io/base64";
 import { exportSvg } from "../io/svgExporter";
 import { PAPER_SIZES } from "../io/plot";
 import { clearRecovery } from "../io/recovery";
@@ -44,13 +44,7 @@ function exportLayout(format: "pdf" | "svg", layout: string) {
   return r.ok ? (r.data as { base64?: string; content?: string; pages?: number }) : fail(r.error.message);
 }
 
-export { toBase64 };
-export function fromBase64(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
+export { fromBase64, toBase64 };
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const stem = (n: string) => n.replace(/\.[^.]+$/, "");
@@ -104,6 +98,21 @@ async function okToDiscard(host: Parameters<Handler>[1], action: string) {
   const ok = await host.confirm(`The agent wants to ${action}. "${s.fileName}" has unsaved changes that will be lost (it can't be undone).`);
   if (!ok) fail("The user kept the current drawing.");
   if (store().version !== s.version || store().loadSeq !== s.loadSeq) fail("The drawing changed while the user was being asked, so nothing was done. Look at it again first.");
+}
+
+/**
+ * Opens a drawing that a job made and wrote to `path`. When the open one has unsaved work that has to stay, it says why it
+ * didn't. The token is for the bridge, which reports the file as written.
+ */
+export async function openMade(doc: CadDocument, path: string, host: AgentHost): Promise<{ token: string } | { why: string }> {
+  try {
+    await okToDiscard(host, `open the drawing of the job, "${path}"`);
+  } catch (e) {
+    return { why: (e as Error).message };
+  }
+  store().load(doc, { name: baseName(path), path: null, dirty: true });
+  forgetFileHandle();
+  return { token: handOver("save", path, {}) };
 }
 
 async function okToOverwrite(a: Args, host: Parameters<Handler>[1], path: string) {

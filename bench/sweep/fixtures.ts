@@ -7,6 +7,7 @@ import { addNote } from "../../src/state/aiNotes";
 import { pdfOpener } from "../../src/state/pdfFile";
 import { Sheet, openPdfHere, pdfOf } from "../../test/sheets";
 import { cutSheet } from "../../test/cutSheets";
+import { wall } from "../../test/holeSheets";
 import { call, dir, report, start, store } from "./world";
 
 pdfOpener.open = openPdfHere;
@@ -44,6 +45,9 @@ const builders: Record<string, () => Promise<void>> = {
     const sheet = new Sheet(48).rect(0, 0, 60, 80).text([30, 50], "M-1").rect(61, 0, 40, 80).text([81, 50], "M-2").line([0, -10], [90, -10]).line([0, -20], [90, -20]).line([0, -30], [90, -30]);
     for (const x of [2, 30, 58, 63, 81, 99]) for (const y of [2.5, 77.5]) sheet.dot([x, y]);
     writeFileSync(join(dir, "panels.pdf"), pdfOf(sheet));
+  },
+  "PDF of panels with and without holes in the folder": async () => {
+    writeFileSync(join(dir, "wall.pdf"), wall());
   },
   "PDF of colored panels in the folder": async () => {
     writeFileSync(join(dir, "colors.pdf"), pdfOf(cutSheet()));
