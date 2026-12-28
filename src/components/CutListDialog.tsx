@@ -147,6 +147,8 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
   const svg = useRef<SVGSVGElement>(null);
   /** The job as it was saved the last time, here or before. */
   const [job, setJob] = useState<JobInHand | null>(null);
+  /** The job also gets the drawing and the cutting files. */
+  const [cuts, setCuts] = useState(false);
   /** Its colors are chosen once its pages are read. */
   const start = useRef<JobFile | null>(null);
   const [wholeOpen, setWholeOpen] = useState(!!opened);
@@ -226,6 +228,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       setEvery(false);
       setAll(null);
       setAsked(going?.asked ?? "");
+      setCuts(!!going?.cuts);
       setFirst(null);
       setFirstText("");
       setName("");
@@ -577,7 +580,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       const done = (await runJob({
         open: open.current!, bytes: file.bytes, name: file.name,
         ...(going ? goingOn(going) : {}),
-        set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, pages: wanted.length === file.pages ? undefined : wanted },
+        set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file.pages ? undefined : wanted },
         ...(fixes ? { fixes } : {}),
         numbers: (c) => numbersOf(numbersOn(doc, file.pdf.print, c, index.ctx), going?.file.last?.numbers[c]),
         page: async (k) => pages.find((p) => p.page === k) ?? readCutPage(open.current!, k),
@@ -585,7 +588,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       })) as ListRun | undefined;
       if (!done) return;
       const asks = done.done.items.filter((q) => q.ask).length;
-      const saved = await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file, fixes) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
+      const saved = await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file, fixes) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send.${done.cuts && !done.cuts.zip ? " No cutting files could be made." : ""} Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
       if (saved && run.current === mine) setJob(inHand(done.job, done.changes, done.done.message));
     } catch (e) {
       if (run.current === mine) setProblem(`Not saved. ${(e as Error).message}`);
@@ -709,6 +712,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                   <div className="flex flex-col gap-1 pt-1">
                     {going && <JobAnswers job={going} busy={!!busy} hint="First change here what the answer changes: a panel's size, folded edges, waste or the full sheet. Then tick the question and save the job again. Panels keep their numbers." onTicked={(ticked) => setJob({ ...going, ticked })} />}
                     <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste what the job giver wrote. Sizes and panel numbers in it are looked up on the sheets." onChange={(e) => setAsked(e.target.value)} />
+                    {list && !every && <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
                     <span className="flex flex-wrap items-center gap-2">
                       {list && !numbers.length && <label className="flex items-center gap-1" title="Only when the job giver said which size is P-1. Otherwise it is the most common one.">P-1 is <input className="mac-field w-[110px]" aria-label="Size of P-1" value={firstText} placeholder="the most common" onChange={(e) => setFirstText(e.target.value)} onBlur={setFirstSize} onKeyDown={(e) => { if (e.key === "Enter") setFirstSize(); }} /></label>}
                       <button className="mac-btn px-2" disabled={!!busy || laying || !(list?.count || counted.length)} title="Cut list, marked PDF, sheet layouts and the questions to send, together in a ZIP" onClick={() => void saveJob()}>Save Whole Job{"\u2026"}</button>

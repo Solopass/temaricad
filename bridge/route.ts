@@ -2,6 +2,7 @@
 // rest go to the app. Arguments starting with "_" are ours, never the model's.
 import { AGENT_TOOLS } from "../src/agent/toolDefs";
 import { type Hub, ToolCallError } from "./hub";
+import { runJobTool } from "./job";
 import { agentFileExists, fileStamp, keepCopy, dirOf, listAllAgentFiles, type AgentDirs, readAgentFile, resolveInAgentDir, retireAgentFile, writeAgentFile } from "./files";
 
 const DEFS = new Map(AGENT_TOOLS.map((t) => [t.name, t]));
@@ -29,6 +30,7 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
 
   const dirs = typeof where === "string" ? { dir: where } : where;
   if (def.file === "list") return { text: JSON.stringify(listAllAgentFiles(dirs)) };
+  if (def.file === "job") return { text: JSON.stringify(await runJobTool(hub, dirs, name, args)) };
   const root = def.file && args.path !== undefined ? dirOf(dirs, args.path) : dirs.dir;
   // Without a path read_panels takes the PDF behind the drawing, which the app finds itself.
   if (def.file === "read" && !(name === "read_panels" && args.path === undefined)) {

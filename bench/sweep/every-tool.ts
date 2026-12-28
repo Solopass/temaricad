@@ -46,6 +46,8 @@ const GOOD: Record<string, Good> = {
   draw_panel_fixings: { on: "composite wall", args: { panels: "north", name: "fix", spacing: 600 } },
   edit_panel_fixings: { on: "wall with fastening layout and sections", args: { name: "fix", spacing: 500 } },
   read_panels: { on: "PDF of panels in the folder", args: { path: "panels.pdf", page: 1, numbers: "M-", only: ["M-1"], printed: 48, hole: "5/16 in", replace: true } },
+  run_cut_list_job: { on: "PDF of colored panels in the folder", args: { path: "colors.pdf", color: "oak", asked: "Oak cut list with cutting files, 1 inch folds, 10 percent waste, sheets of 48 by 96 that may be turned, 1/4 cutter, 1/2 edge, first panels 48 by 24", pages: [1], cuts: true, fold: "1 in", waste: 10, sheet: "48 x 96 in", gap: "1/4 in", margin: "1/2 in", turn: true, first: "48 x 24 in", folder: "oak job" } },
+  run_hole_job: { on: "PDF of panels with and without holes in the folder", args: { path: "wall.pdf", panels: ["all"], asked: "Holes for all panels, 2 inches from the sides", page: 1, sides: "2 in", folder: "holes job" } },
   read_cut_list: { on: "PDF of colored panels in the folder", args: { path: "colors.pdf", color: "oak", pages: [1] } },
   correct_cut_list: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { action: "set_size", panel: "P-2", width: "31 1/2 in" } },
   place_cut_list: { on: "PDF of colored panels in the folder", first: [["read_cut_list", { path: "colors.pdf", color: "oak" }]], args: { replace: true } },

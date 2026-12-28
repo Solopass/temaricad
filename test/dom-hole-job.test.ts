@@ -13,7 +13,7 @@ const { HoleJobDialog } = await import("../src/components/HoleJobDialog");
 const { pdfOpener } = await import("../src/state/pdfFile");
 const { jobZip, readJobZip, runJob } = await import("../src/state/jobFile");
 const { openPdfHere } = await import("./sheets");
-const { wall } = await import("./holeWall");
+const { wall } = await import("./holeSheets");
 const { open } = pdfOpener;
 pdfOpener.open = openPdfHere;
 afterAll(() => void (pdfOpener.open = open));

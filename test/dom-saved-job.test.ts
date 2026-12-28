@@ -106,6 +106,36 @@ test("a job of all colors opens with all of them, and one without its PDF asks f
   await w.close();
 }, 90_000);
 
+test("the drawing and the cutting files come along when they are ticked, with the folds of the window", async () => {
+  const run = await cliJob({ colors: [{ color: "oak" }], fold: '1"' });
+  const w = await show({ name: "cuts job.zip", ...readJobZip(jobZip(run, pdf), "cuts job.zip") });
+  await w.until(() => rows(w.el).length);
+  const box = () => [...w.el.querySelectorAll("label")].find((l) => l.textContent!.includes("the cutting files"))!.querySelector("input")!;
+  expect(box().checked).toBe(false);
+  await act(async () => box().click());
+  const two = await w.save();
+  expect(two.job.cuts).toBe(true);
+  const files = unzipSync(saved!.data);
+  expect(Object.keys(files)).toContain("Drawing.tcad");
+  // The same as from the command line, where the folds are a rule of the job.
+  const cli = await cliJob({ colors: [{ color: "oak" }], fold: '1"', cuts: true });
+  if (cli.kind !== "list") throw new Error("A cut list was asked for.");
+  const dxfs = (zip: Uint8Array) => Object.fromEntries(Object.entries(unzipSync(zip)).filter(([k]) => k.endsWith(".dxf")).map(([k, v]) => [k, strFromU8(v)]));
+  const mine = dxfs(files["Cutting files.zip"]);
+  expect(Object.keys(mine).length).toBeGreaterThan(0);
+  expect(mine).toEqual(dxfs(cli.cuts!.zip!));
+  await w.close();
+  // The job opens with it ticked. Without the tick, the files are left out again.
+  const again = await show({ name: "cuts job.zip", ...two });
+  await again.until(() => rows(again.el).length);
+  const ticked = [...again.el.querySelectorAll("label")].find((l) => l.textContent!.includes("the cutting files"))!.querySelector("input")!;
+  expect(ticked.checked).toBe(true);
+  await act(async () => ticked.click());
+  expect((await again.save()).job.cuts).toBeUndefined();
+  expect(Object.keys(unzipSync(saved!.data))).not.toContain("Cutting files.zip");
+  await again.close();
+}, 90_000);
+
 test("rules of a job file move to the corrections, those of one color to that color", () => {
   const src = { name: "a.pdf", bytes: 1, print: "0".repeat(16) };
   const { file, fixes } = rulesToFixes({ pdf: "a.pdf", waste: 5, prefix: "Q-", colors: [{ color: "oak", fold: '1"', skip: ["B"] }] }, { pdf: src, panels: [], areas: [], sizes: [], added: [], extras: [{ color: "OAK", waste: 10 }] }, src);

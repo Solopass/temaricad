@@ -361,7 +361,8 @@ export function changesOf(before: JobResult, now: JobResult, units: SheetUnits):
     if (was.panels !== c.panels) out.push(`${c.name}: ${n(c.panels, "panel")}, before ${was.panels}.`);
     if (Math.abs(was.face - c.face) > 600) out.push(`${c.name}: ${areaText(c.face, units)} of face, before ${areaText(was.face, units)}.`);
     if (was.sheets !== c.sheets) out.push(`${c.name}: ${c.sheets === undefined ? "no full sheets counted" : n(c.sheets, "full sheet")}, before ${was.sheets ?? "not counted"}.`);
-    for (const [k, what] of [["fold", "folded edges"], ["waste", "waste"]] as const) if (was[k] !== undefined && was[k] !== c[k]) out.push(`${c.name}: ${what} ${c[k]}, before ${was[k]}.`);
+    // The sizes below are those of the visible face, so a fold changes none of them.
+    for (const [k, what] of [["fold", "folded edges"], ["waste", "waste"]] as const) if (was[k] !== undefined && was[k] !== c[k]) out.push(`${c.name}: ${what} ${c[k]}, before ${was[k]}${k === "fold" ? ", so the cut sizes are others" : ""}.`);
     const size = (s: { width: number; height: number }) => `${lengthText(s.width, units)} x ${lengthText(s.height, units)}`;
     const lines: string[] = [];
     for (const s of c.sizes) {
@@ -415,7 +416,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, notes, file
   if (others.length) out.push(`Also in the color key, but not in this job: ${others.join("; ")}.`, "");
   if (job.before) {
     const lines = changesOf(job.before, result, units);
-    out.push("CHANGED SINCE THE LAST RUN", ...(lines.length ? lines.map((l) => `  ${l}`) : ["  Nothing in the counts, sizes and numbers."]), "");
+    out.push("CHANGED SINCE THE LAST RUN", ...(lines.length ? lines.map((l) => `  ${l}`) : ["  Nothing in the counts, sizes, folds and numbers."]), "");
   }
   out.push(asks.length ? `TO ASK: ${n(asks.length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.");
   if (job.answered?.length) out.push(`  ${n(job.answered.length, "question")} marked as answered ${job.answered.length === 1 ? "is" : "are"} left out.`);

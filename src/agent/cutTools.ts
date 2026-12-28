@@ -11,7 +11,7 @@ import { stockPdf } from "../state/cutStockFiles";
 import { allWorkbook, cutMarkedPdf, cutWorkbook } from "../state/cutListFiles";
 import { CHECK_WARNING, USUAL_QUESTIONS, firstCheck, questionsText } from "../state/firstCheck";
 import { pdfSource } from "../state/ontoPdf";
-import { openPdf } from "../state/pdfFile";
+import { type OpenPdf, openPdf } from "../state/pdfFile";
 import { drawArgs, numbersOn, originOf } from "../state/cutPanels";
 import { flatPieces } from "../state/flatPiece";
 import { drawnParts } from "../state/panelParts";
@@ -43,7 +43,7 @@ export function forgetCutSheets() {
   grown = [];
 }
 
-function bytesOf(a: Args): Uint8Array {
+export function bytesOf(a: Args): Uint8Array {
   if (typeof a.path !== "string" || !/\.pdf$/i.test(a.path)) fail("'path' must be the name of a PDF in the agent folder (see list_files)");
   const f = obj(a._file, "file (the bridge didn't send it)");
   if (typeof f.base64 !== "string") return fail("The bridge sent no file data");
@@ -52,11 +52,33 @@ function bytesOf(a: Args): Uint8Array {
   return bytes;
 }
 
+/** The PDF of a call, with the pages that were read already. */
+function sheetsOf(a: Args, bytes: Uint8Array): OpenSheets {
+  const { page: _p, ...pdf } = pdfSource(bytes, (a.path as string).split(/[\\/]/).pop()!, typeof a._full === "string" ? a._full : null, 1);
+  return sheets?.pdf.print === pdf.print && sheets.pdf.bytes === pdf.bytes ? sheets : { pdf, bytes, total: 0, pages: new Map<number, CutPage>() };
+}
+/** For a whole job (jobTools): the pages it needs, and what the other tools go on from when it is done. */
+export function jobSheets(a: Args, bytes: Uint8Array, file: OpenPdf) {
+  const of = sheetsOf(a, bytes);
+  of.total = file.pages;
+  sheets = of;
+  return {
+    pdf: of.pdf,
+    page: async (k: number) => of.pages.get(k) ?? of.pages.set(k, await readCutPage(file, k)).get(k)!,
+    counted: (pages: number[], color: string) => {
+      last = { of, pages, color };
+      grown = [];
+    },
+  };
+}
+export function tooManyPages(total: number, pages: number[] | undefined) {
+  if ((pages?.length ?? total) > MOST_PAGES) fail(`The PDF has ${total} pages. Give pages: the ones with the panels, at most ${MOST_PAGES}.`);
+}
+
 async function read(a: Args): Promise<{ of: OpenSheets; pages: number[] }> {
   const bytes = bytesOf(a);
   if (a.pages !== undefined && !(Array.isArray(a.pages) && a.pages.length && a.pages.every((k) => Number.isInteger(k) && (k as number) >= 1))) fail("'pages' must be a list of page numbers from 1");
-  const { page: _p, ...pdf } = pdfSource(bytes, (a.path as string).split(/[\\/]/).pop()!, typeof a._full === "string" ? a._full : null, 1);
-  const of = sheets?.pdf.print === pdf.print && sheets.pdf.bytes === pdf.bytes ? sheets : { pdf, bytes, total: 0, pages: new Map<number, CutPage>() };
+  const of = sheetsOf(a, bytes);
   // Opening a PDF takes its bytes away.
   const file = await openPdf(bytes.slice()).catch((e: Error) => fail(e.message));
   try {
@@ -64,7 +86,7 @@ async function read(a: Args): Promise<{ of: OpenSheets; pages: number[] }> {
     const pages = a.pages === undefined ? Array.from({ length: file.pages }, (_, i) => i + 1) : [...new Set(a.pages as number[])].sort((p, q) => p - q);
     const none = pages.find((k) => k > file.pages);
     if (none) fail(`There is no page ${none}: the PDF has ${file.pages}.`);
-    if (pages.length > MOST_PAGES) fail(`The PDF has ${file.pages} pages. Give pages: the ones with the panels, at most ${MOST_PAGES}.`);
+    tooManyPages(file.pages, pages);
     sheets = of;
     for (const k of pages) if (!of.pages.has(k)) of.pages.set(k, await readCutPage(file, k).catch((e: Error) => fail(e.message)));
     return { of, pages };
@@ -73,23 +95,23 @@ async function read(a: Args): Promise<{ of: OpenSheets; pages: number[] }> {
   }
 }
 
-const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
-const short = <T,>(list: T[], most: number) => (list.length > most ? { first: list.slice(0, most), more: list.length - most } : list);
+export const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+export const short = <T,>(list: T[], most: number) => (list.length > most ? { first: list.slice(0, most), more: list.length - most } : list);
 const checksIn = (checks: CutCheck[], most: number) => short(checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), most);
 const unsureIn = (l: CutList) => l.sizes.reduce((s, q) => s + q.unsure, 0);
 /** Panels that aren't plain rectangles: notched ones, and ones cut at an angle. */
 const shapedIn = (l: CutList) => l.sizes.reduce((s, q) => s + (q.rect ? 0 : q.count), 0);
 /** The first thing in every answer about a list. */
-const statusOf = (unsure: number, all: number) => (unsure ? `NOT CERTAIN: ${unsure} of ${n(all, "panel")} ${unsure === 1 ? "is" : "are"} doubtful.` : `The program has no doubt about single panels, but nobody has checked the list of ${n(all, "panel")}.`);
-function tellUser(unsure: number, fold: boolean, waste: boolean, sized = 0, shaped = 0): string {
+export const statusOf = (unsure: number, all: number) => (unsure ? `NOT CERTAIN: ${unsure} of ${n(all, "panel")} ${unsure === 1 ? "is" : "are"} doubtful.` : `The program has no doubt about single panels, but nobody has checked the list of ${n(all, "panel")}.`);
+export function tellUser(unsure: number, fold: boolean, waste: boolean, sized = 0, shaped = 0): string {
   const open = [...(fold ? [] : ["folded edges were not given, so the cut size is only the visible face"]), ...(waste ? [] : ["no waste was given"])];
   return `Say in your answer: ${[...(unsure ? [`${n(unsure, "panel")} ${unsure === 1 ? "is" : "are"} doubtful, which ones and why`] : []), ...(sized ? [`${n(sized, "panel")} ${sized === 1 ? "has" : "have"} a size that was given by hand, not read`] : []), ...(shaped ? [`${n(shaped, "panel")} ${shaped === 1 ? "is" : "are"} not a plain rectangle but notched or sloped, so the width and height are only the piece to cut ${shaped === 1 ? "it" : "them"} from`] : []), ...open, "nobody has checked the list, so compare it with the sheets before ordering or cutting"].join("; ")}. Don't call the list certain, checked or ready to cut.`;
 }
 const extrasOf = (l: CutList) => ({ folds: l.fold ? foldText(l.fold, l.units) : "not given", waste: l.waste === null ? "not given" : `${l.waste}%` });
 
 /** The full sheets to buy. The notes say what the number depends on, so they always come along. */
-const boughtOf = (l: CutList, s: StockCount) => ({ buy: s.sheets, size: sheetText(s.asked, l.units), notes: s.notes });
-const SHEETS_TOO = " Give the number of full sheets only together with what its notes say was assumed or left out.";
+export const boughtOf = (l: CutList, s: StockCount) => ({ buy: s.sheets, size: sheetText(s.asked, l.units), notes: s.notes });
+export const SHEETS_TOO = " Give the number of full sheets only together with what its notes say was assumed or left out.";
 
 async function answerFor(list: CutList, name: string, file: string) {
   const stock = await stockSoon(list);

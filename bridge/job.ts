@@ -1,0 +1,77 @@
+// The tools that run a whole job write a folder: job.json with the rules, and every file of the last run. It is the same
+// folder that `tcad job` makes, so either can go on with a job of the other. The app does the work; the disk is only touched here.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, relative } from "node:path";
+import { type AgentDirs, dirOf, fileStamp, readAgentFile, resolveInAgentDir, retireAgentFile, writeAgentFile } from "./files";
+import { type Hub, ToolCallError } from "./hub";
+
+const JOB = "job.json";
+/** What a job writes. Only here: the model itself can't name a .json or .txt. */
+const KINDS = ["json", "txt", "tcad", "xlsx", "pdf", "zip"];
+
+interface JobAnswer {
+  __files: { name: string; base64: string }[];
+  /** Files of the last run that this one doesn't have. */
+  __gone?: string[];
+  /** The drawing that is open in the app now, one of the files. */
+  __open?: { name: string; token: string };
+  [key: string]: unknown;
+}
+
+const tidy = (s: string) => s.replace(/[<>:"|?*\\/\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim();
+/** One folder for each PDF, color and kind of job, so that no two jobs mix. */
+function folderFor(name: string, args: Record<string, unknown>): string {
+  const pdf = tidy(basename(String(args.path)).replace(/\.pdf$/i, "")).replace(/^\.+/, "") || "PDF";
+  return name === "run_hole_job" ? `${pdf} holes${args.page === undefined ? "" : ` page ${tidy(String(args.page))}`}` : `${pdf} ${tidy(typeof args.color === "string" ? args.color : "")} job`.replace(/\s+/g, " ");
+}
+
+export async function runJobTool(hub: Pick<Hub, "call">, dirs: AgentDirs, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const from = args.path === undefined ? dirs.dir : dirOf(dirs, args.path);
+  const pdf = readAgentFile(from, args.path, ["pdf"]);
+  const full = resolveInAgentDir(from, args.path);
+  if (args.folder !== undefined && (typeof args.folder !== "string" || !args.folder.trim())) throw new ToolCallError("'folder' must be the name of a folder in the agent folder");
+  const folder = (typeof args.folder === "string" ? args.folder.trim().replace(/[\\/]+$/, "") : folderFor(name, args)).replace(/\\/g, "/");
+  const job = resolveInAgentDir(dirs.dir, `${folder}/${JOB}`, KINDS);
+  const place = dirname(job);
+  const there = existsSync(place) ? readdirSync(place) : [];
+  if (there.length && !there.includes(JOB)) throw new ToolCallError(`The folder "${folder}" has other files in it. Give folder a name that is not used yet.`);
+  // How `tcad job` names the PDF: in the folder or beside it, so that both can move together.
+  const near = relative(place, full).replace(/\\/g, "/");
+  const old = (file: string) => (there.includes(file) ? readFileSync(resolveInAgentDir(dirs.dir, `${folder}/${file}`, KINDS)).toString("base64") : undefined);
+  const r = (await hub.call(name, {
+    ...args,
+    folder,
+    path: pdf.name,
+    _full: full,
+    _file: { base64: Buffer.from(pdf.bytes).toString("base64") },
+    _job: { pdf: /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : full, there, job: old(JOB), corrections: old("corrections.tcad"), drawing: old("Drawing.tcad") },
+  })) as unknown as JobAnswer;
+  if (!r?.__files?.length) throw new ToolCallError("The app sent no files");
+  const { __files: files, __gone: gone, __open: open, ...told } = r;
+  const at = (file: string) => {
+    if (file !== basename(file)) throw new ToolCallError("The app sent a file with a wrong name");
+    return `${folder}/${file}`;
+  };
+  try {
+    // job.json comes last: until then the folder is that of the run before.
+    for (const f of [...files].sort((a, b) => +(a.name === JOB) - +(b.name === JOB))) {
+      const bytes = Buffer.from(f.base64, "base64");
+      const now = resolveInAgentDir(dirs.dir, at(f.name), KINDS);
+      if (existsSync(now)) {
+        if (readFileSync(now).equals(bytes)) continue;
+        // Somebody may have worked in it, so the version before is kept.
+        if (f.name !== JOB) retireAgentFile(dirs.dir, at(f.name), "copy", KINDS);
+      }
+      writeAgentFile(dirs.dir, at(f.name), new Uint8Array(bytes), KINDS);
+    }
+    for (const g of gone ?? []) if (existsSync(resolveInAgentDir(dirs.dir, at(g), KINDS))) retireAgentFile(dirs.dir, at(g), "move", KINDS);
+  } catch (e) {
+    throw new ToolCallError(`Not all files of the job could be written, so the folder "${folder}" is only partly new: ${(e as Error).message}. Tell the user to close its files in other programs, then run the job again.`);
+  }
+  if (open) {
+    const file = resolveInAgentDir(dirs.dir, at(open.name), KINDS);
+    // The files are there either way; without this the drawing only shows unsaved changes.
+    await hub.call("_mark_done", { token: open.token, stamp: fileStamp(file), name: at(open.name), full: file }).catch(() => {});
+  }
+  return { ...told, folderOnDisk: place };
+}

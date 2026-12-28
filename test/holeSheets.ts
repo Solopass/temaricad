@@ -1,4 +1,4 @@
-// An invented sheet on which some panels have their holes and others don't.
+// An invented wall of panels on a PDF sheet: most have their holes, some have none.
 import { Sheet, pdfOf } from "./sheets";
 
 /** Holes 2" from the sides, `low` and `high` from the bottom and the top; the fixed one is in the middle column of the top row. */

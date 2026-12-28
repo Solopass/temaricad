@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { edgesArg } from "../src/state/jobFile";
 import { run } from "../src/cli/run";
 import { marksIn } from "../src/state/holeJob";
-import { wall } from "./holeWall";
+import { wall } from "./holeSheets";
 import { Sheet, pdfOf } from "./sheets";
 
 setDefaultTimeout(60_000);
