@@ -119,6 +119,16 @@ test("a color is chosen, counted, and corrected by clicking, and the drawing kee
   expect(fixes()!.extras).toMatchObject([{ color: "PANEL COLOR A: OAK", waste: 10, fold: { top: 0, bottom: 0 } }]);
   expect(fixes()!.extras![0].fold!.left).toBeCloseTo(25.4, 3);
   expect(el.querySelector("tbody tr")!.textContent).toContain('47 1/4"24"49 1/4"24"');
+  // A second fold is asked about once something folds, and comes on top.
+  await type("Second fold left", "1/2");
+  await set();
+  await until(() => el.querySelector("tbody tr")!.textContent!.includes('49 3/4"'));
+  expect(fixes()!.extras![0].fold!.second!.left).toBeCloseTo(12.7, 3);
+  expect(el.textContent).toContain('left 1", then again 1/2", right 1"');
+  await type("Second fold left", "");
+  await set();
+  await until(() => el.querySelector("tbody tr")!.textContent!.includes('49 1/4"'));
+  expect(fixes()!.extras![0].fold!.second).toBeUndefined();
   // The full sheets come after the list.
   await type("Room for the cutter", "1/4");
   await set();

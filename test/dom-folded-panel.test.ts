@@ -47,6 +47,17 @@ test("a panel is drawn from what is typed, and what nobody gave is named and not
   expect(w.status()).toContain("how many to cut");
   await w.type("How many to cut", "4");
   expect(w.status()).not.toContain("how many to cut");
+  // A second fold, inward, adds to that. Without the first one it says so.
+  await w.type("Second fold", "1/2");
+  expect(w.status()).toContain('Flat piece: 98 1/2" x 28 1/2".');
+  await w.type("Second fold left", "0");
+  expect(w.status()).toContain('Flat piece: 98" x 28 1/2".');
+  await w.type("Every side", "");
+  expect(w.status()).toContain("folds a first time too");
+  await w.type("Every side", "2");
+  await w.type("Second fold", "");
+  await w.type("Second fold left", "");
+  expect(w.status()).toContain('Flat piece: 97 1/2" x 27 1/2".');
   await w.type("What one fold takes off", "0");
   expect(w.status()).not.toContain("Not given");
 

@@ -26,12 +26,15 @@ export interface CutAdd {
   width?: number;
   height?: number;
 }
-/** What the edges folded back add to the sheet a panel is cut from, on each side of its face as drawn, mm. */
-export interface CutFold {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
+/** One amount for each side of a face as drawn, mm. */
+export type PerSide = Record<"left" | "right" | "top" | "bottom", number>;
+/**
+ * What the edges folded back add to the sheet a panel is cut from, on each side of its face as drawn, mm. That is all of
+ * it, so the cut size is always the face and these. `second` is how much of it folds a second time, inward behind the
+ * face. Without it every edge folds once.
+ */
+export interface CutFold extends PerSide {
+  second?: PerSide;
 }
 /** The sheets that panels are cut from, mm. What nobody said about cutting them is missing. */
 export interface CutStock {
@@ -107,6 +110,26 @@ const list = <T>(v: unknown, read: (x: any) => T | null): T[] => (Array.isArray(
 const pair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every(side);
 
 export const SIDES = ["left", "right", "top", "bottom"] as const;
+/** The names under which commands take the second fold of a single side. */
+export const SECOND = { left: "secondLeft", right: "secondRight", top: "secondTop", bottom: "secondBottom" } as const;
+/** Everything that says how edges fold, as commands and jobs name it. */
+export const FOLD_KEYS = ["fold", ...SIDES, "second", ...SIDES.map((k) => SECOND[k])] as const;
+/** What the second fold of a side adds, and what the first adds without it. */
+export const secondOf = (f: Partial<CutFold> | null | undefined, k: keyof PerSide) => f?.second?.[k] ?? 0;
+export const firstOf = (f: Partial<CutFold>, k: keyof PerSide) => (f[k] ?? 0) - secondOf(f, k);
+/** The first folds and the second ones together. A side that nobody gave stays missing. */
+export function joinFolds<T extends Partial<PerSide>>(first: T, second: Partial<PerSide>): T & { second?: PerSide } {
+  const all = Object.fromEntries(SIDES.flatMap((k) => (first[k] === undefined ? [] : [[k, first[k]! + (second[k] ?? 0)]]))) as T;
+  return SIDES.some((k) => second[k]) ? { ...all, second: Object.fromEntries(SIDES.map((k) => [k, second[k] ?? 0])) as PerSide } : all;
+}
+function readFold(x: any): CutFold | null {
+  if (!x || typeof x !== "object" || !SIDES.every((k) => within(x[k], MAX_FOLD))) return null;
+  const fold = Object.fromEntries(SIDES.map((k) => [k, x[k]])) as PerSide;
+  if (x.second === undefined) return fold;
+  // A damaged second fold can't just be left out: the edges would fold in the wrong place.
+  if (!x.second || typeof x.second !== "object" || !SIDES.every((k) => within(x.second[k], MAX_FOLD) && (x.second[k] === 0 || x.second[k] < fold[k]))) return null;
+  return SIDES.some((k) => x.second[k]) ? { ...fold, second: Object.fromEntries(SIDES.map((k) => [k, x.second[k]])) as PerSide } : fold;
+}
 const within = (v: unknown, most: number): v is number => typeof v === "number" && v >= 0 && v <= most;
 function readStock(x: any): CutStock | null {
   if (!x || typeof x !== "object" || ![x.width, x.height].every((v) => side(v) && v >= LEAST_SHEET)) return null;
@@ -115,7 +138,7 @@ function readStock(x: any): CutStock | null {
 function readExtra(x: any): CutExtra | null {
   // One that lost its color would count for every other one too.
   if (x.color !== undefined && !text(x.color)) return null;
-  const fold = x.fold && typeof x.fold === "object" && SIDES.every((k) => within(x.fold[k], MAX_FOLD)) ? (Object.fromEntries(SIDES.map((k) => [k, x.fold[k]])) as unknown as CutFold) : null;
+  const fold = readFold(x.fold);
   const stock = readStock(x.stock);
   const out: CutExtra = { ...(x.color ? { color: x.color } : {}), ...(fold ? { fold } : {}), ...(within(x.bend, MAX_BEND) ? { bend: x.bend } : {}), ...(within(x.waste, MAX_WASTE) ? { waste: x.waste } : {}), ...(stock ? { stock } : {}) };
   return out.fold || out.stock || out.waste !== undefined || out.bend !== undefined ? out : null;
