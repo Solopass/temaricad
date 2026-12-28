@@ -33,6 +33,23 @@ test("rules that nobody gave are questions, and given ones are not", async () =>
   expect(all.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK marked up.pdf", "PANEL COLOR A OAK sheet layouts.pdf"]);
 });
 
+test("the trimmed edge of a sheet stays a question until its amount is given", async () => {
+  const stock = { width: 97 * IN, height: 49 * IN, gap: 6.35, turn: false };
+  const open = await jobOf(cutSheet(), { fold: fold(0), waste: 0, stock });
+  const q = open.items.filter((i) => i.ask);
+  expect(q).toHaveLength(1);
+  expect(q[0].text).toMatch(/^How much is trimmed off each edge .* stays at 4 full sheets, with 1\/2" it takes \d+ full sheets/);
+  expect(open.summary).toMatch(/To buy: 4 full sheets .* NOT FINAL: nobody said how much is trimmed .* With 1\/2" off each edge it is \d+/);
+  const ticked = await jobOf(cutSheet(), { fold: fold(0), waste: 0, stock, answered: [wordingOf(q[0])] });
+  expect(ticked.message).toContain("How much is trimmed");
+  for (const margin of [0, 12.7]) {
+    const done = await jobOf(cutSheet(), { fold: fold(0), waste: 0, stock: { ...stock, margin } });
+    expect(done.message).toBe("");
+    expect(done.summary).not.toContain("NOT FINAL");
+    expect(done.lists[0].stock!.sheets > 4).toBe(margin > 0);
+  }
+});
+
 test("a rule in the instructions is not looked for on the sheet, and a size to be P-1 is", async () => {
   const words = 'Oak, 30" x 24" is P-1, add 1 3/4" on every side, full sheets 62" x 196"';
   const stock = { width: 62 * IN, height: 196 * IN };
@@ -116,7 +133,11 @@ test("tcad job keeps its folder: rules, corrections, numbers and answers", () =>
     // Everything is answered, so the old message must not stay behind.
     expect(existsSync(join(out, "Questions to send.txt"))).toBe(true);
     const left = job().last.questions.length;
-    const c = tcad("job", out, "--answered", Array.from({ length: left }, (_, i) => i + 1).join(","));
+    const every = Array.from({ length: left }, (_, i) => i + 1).join(",");
+    // A tick is no amount.
+    expect(tcad("job", out, "--answered", every).data.questions).toContain("How much is trimmed off each edge");
+    expect(job().answered.join()).not.toContain("trimmed");
+    const c = tcad("job", out, "--margin", "0");
     expect(c.data.questions).toBe("");
     expect(c.data.removed).toContain("Questions to send.txt");
     expect(existsSync(join(out, "Questions to send.txt"))).toBe(false);

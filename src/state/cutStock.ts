@@ -2,7 +2,7 @@
 // words what was given and what is only assumed, as people order material by this number.
 import type { CutStock } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
-import { type Stock, type StockChoice, type StockPiece, stockSteps } from "../kernel/stockSheets";
+import { type Stock, type StockChoice, type StockGoal, type StockPiece, stockSteps } from "../kernel/stockSheets";
 import type { CutList } from "./cutList";
 
 export interface StockCount extends Stock {
@@ -23,14 +23,19 @@ function notesOf(list: CutList, s: Omit<StockCount, "notes">): string[] {
   const say = (mm: number) => lengthText(mm, list.units);
   const { asked, choice } = s;
   const large = s.tooLarge.reduce((k, t) => k + s.pieces[t.piece].count, 0);
-  const out = [`${n(s.sheets, "full sheet")} of ${sheetText(asked, list.units)} for ${n(list.count - large, "panel")}.${!s.sheets ? "" : s.least === s.sheets ? " No layout in rows needs fewer." : s.least ? ` Any layout in rows needs at least ${s.least}.` : ""}`];
+  const open = s.sheets && asked.margin === undefined ? " Still open: how much is trimmed off the edges of a sheet." : "";
+  const out = [`${n(s.sheets, "full sheet")} of ${sheetText(asked, list.units)} for ${n(list.count - large, "panel")}.${!s.sheets ? "" : s.least === s.sheets ? " No layout in rows needs fewer." : s.least ? ` Any layout in rows needs at least ${s.least}.` : ""}${open}`];
   for (const turned of [true, false]) {
     const those = s.tooLarge.filter((t) => t.turned === turned).map((t) => s.pieces[t.piece]);
     if (those.length) out.push(`Not in that number, as ${turned ? "they only fit on a sheet when they are turned" : "they are larger than a sheet"}: ${those.map((p) => `${p.id} (${n(p.count, "panel")}, ${say(p.width)} x ${say(p.height)})`).join(", ")}.${turned ? " Ask whether they may be turned." : ""}`);
   }
   if (!list.fold) out.push("Folded edges were not given, so the pieces are only as large as the visible face. With folded edges more sheets are needed.");
   out.push(asked.gap === undefined ? `Nobody said how much the cutter needs between two pieces, so ${say(choice.gap)} is assumed.` : `${say(asked.gap)} between two pieces, as given.${asked.gap ? "" : " A cutter always takes some, so ask again."}`);
-  out.push(asked.margin === undefined ? "No margin along the edges of a sheet was given, so pieces go right up to them." : `${asked.margin ? say(asked.margin) : "No margin"} along the edges of a sheet, as given.`);
+  if (asked.margin === undefined) {
+    const step = trimStep(list.units);
+    const room = step * Math.floor(spareOf(s) / step + 1e-6);
+    out.push(`Nobody said how much is trimmed off each edge of a sheet, so nothing is.${!s.sheets ? "" : room ? ` These layouts leave room for ${say(room)} on each edge. If more is trimmed, count again.` : " These layouts leave no room for it: with trimming the pieces have to be laid out again, and that can take more sheets."}`);
+  } else out.push(asked.margin ? `${say(asked.margin)} trimmed off or kept free along each edge of a sheet, as given.` : "Nothing is trimmed off the edges of a sheet, as given.");
   // Which way a finish with a direction runs on the wall follows from this.
   const along = s.sheets && !asked.turn ? `, with their ${s.layouts[0].places[0].turned ? "height" : "width"} along the ${say(s.width)} side of the sheet` : "";
   out.push(asked.turn === undefined ? `Nobody said whether pieces may be turned, so all lie the same way${along}, and a finish with a direction runs alike.` : asked.turn ? "Pieces may be turned, as given, so a finish with a direction would not run alike on all of them." : `All pieces lie the same way, as given${along}.`);
@@ -42,13 +47,13 @@ function notesOf(list: CutList, s: Omit<StockCount, "notes">): string[] {
 
 /** The last ones, as every answer of the agent and every file asks again. */
 const known = new Map<string, Stock>();
-function* steps(list: CutList): Generator<undefined, StockCount | null, undefined> {
+function* steps(list: CutList, goal: StockGoal = {}): Generator<undefined, StockCount | null, undefined> {
   const asked = list.stock;
   if (!asked) return null;
   const choice: StockChoice = { width: asked.width, height: asked.height, gap: asked.gap ?? usualGap(list.units), margin: asked.margin ?? 0, lay: asked.turn ? "any" : "same" };
   const pieces = list.sizes.map((s) => ({ id: s.id, width: s.cutWidth, height: s.cutHeight, count: s.count }));
-  const key = JSON.stringify([choice, pieces.map((p) => [p.width, p.height, p.count])]);
-  const stock = known.get(key) ?? (yield* stockSteps(pieces, choice));
+  const key = JSON.stringify([goal, choice, pieces.map((p) => [p.width, p.height, p.count])]);
+  const stock = known.get(key) ?? (yield* stockSteps(pieces, choice, undefined, goal));
   known.delete(key);
   known.set(key, stock);
   if (known.size > 30) known.delete(known.keys().next().value!);
@@ -64,9 +69,9 @@ export function stockOf(list: CutList): StockCount | null {
     if (s.done) return s.value;
   }
 }
-/** The same for a window, which stays usable meanwhile. Undefined when `stop` said so. */
-export async function stockSoon(list: CutList, stop: () => boolean = () => false): Promise<StockCount | null | undefined> {
-  const work = steps(list);
+/** The same for a window, which stays usable meanwhile. Undefined when `stop` said so. `goal`: when a rougher answer will do. */
+export async function stockSoon(list: CutList, stop: () => boolean = () => false, goal: StockGoal = {}): Promise<StockCount | null | undefined> {
+  const work = steps(list, goal);
   for (;;) {
     for (const from = Date.now(); Date.now() - from < 25; ) {
       const s = work.next();
@@ -75,6 +80,66 @@ export async function stockSoon(list: CutList, stop: () => boolean = () => false
     await new Promise((go) => setTimeout(go, 0));
     if (stop()) return undefined;
   }
+}
+
+/** Trimming is tried in these steps, mm, up to `MOST_TRIM` of them. */
+const trimStep = (units: "in" | "mm") => (units === "in" ? 3.175 : 5);
+const MOST_TRIM = { in: 8, mm: 5 };
+/** What could still come off every edge of the sheets with all pieces left where they are, mm. */
+function spareOf(s: Stock & { choice: StockChoice }): number {
+  const { margin } = s.choice;
+  const places = s.layouts.flatMap((l) => l.places);
+  return places.length ? Math.max(0, Math.min(s.width - margin - Math.max(...places.map((p) => p.x + p.w)), s.height - margin - Math.max(...places.map((p) => p.y + p.h))) / 2) : 0;
+}
+const sameWith = (now: StockCount, then: StockCount) => then.sheets <= now.sheets && then.tooLarge.length <= now.tooLarge.length;
+/** "76 full sheets", and what no longer fits on one. */
+function takes(now: StockCount, then: StockCount): string {
+  const lost = then.tooLarge.filter((t) => !now.tooLarge.some((q) => q.piece === t.piece)).map((t) => then.pieces[t.piece]);
+  if (!lost.length) return n(then.sheets, "full sheet");
+  const panels = lost.reduce((k, p) => k + p.count, 0);
+  return `${n(then.sheets, "full sheet")} without ${n(panels, "panel")} that no longer ${panels === 1 ? "fits" : "fit"} (${lost.slice(0, 6).map((p) => p.id).join(", ")}${lost.length > 6 ? ` and ${lost.length - 6} more` : ""})`;
+}
+/** What an answer that is still missing does to the number: `ask` for the question, `short` for beside the number, empty when it stays. */
+export interface Shift {
+  ask: string;
+  short: string;
+}
+/** How much may be trimmed off each edge before the number changes, and to what. Undefined when `stop` said so. */
+export async function trimShift(list: CutList, now: StockCount, stop?: () => boolean): Promise<Shift | undefined> {
+  const say = (k: number) => lengthText(k * step, list.units);
+  const [step, most] = [trimStep(list.units), MOST_TRIM[list.units]];
+  const at = (k: number) => stockSoon({ ...list, stock: { ...now.asked, margin: k * step } }, stop, { enough: now.sheets });
+  const stays = `stays at ${n(now.sheets, "full sheet")}`;
+  // What has room as it lies needs no count. A layout for much trimming also does for less, so the change is found by halves.
+  let low = Math.min(most, Math.floor(spareOf(now) / step + 1e-6));
+  let high = most;
+  const end = low < most ? await at(most) : now;
+  if (!end) return undefined;
+  if (sameWith(now, end)) return { ask: `With up to ${say(most)} off each edge the number ${stays}.`, short: "" };
+  let then = end;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    const s = await at(mid);
+    if (!s) return undefined;
+    if (sameWith(now, s)) low = mid;
+    else [high, then] = [mid, s];
+  }
+  const more = takes(now, end) === takes(now, then) ? "" : `, and with ${say(most)} ${takes(now, end)}`;
+  return {
+    ask: `This changes how many to buy: ${low ? `with up to ${say(low)} off each edge it ${stays}, ` : ""}with ${say(high)} it takes ${takes(now, then)}${low ? "" : ` instead of ${now.sheets}`}${more}.`,
+    short: `With ${say(high)} off each edge it is ${takes(now, then)}.`,
+  };
+}
+/** The same for the room between two pieces: half of what is assumed, and twice as much. */
+export async function gapShift(list: CutList, now: StockCount, stop?: () => boolean): Promise<Shift | undefined> {
+  const said: string[] = [];
+  for (const gap of [now.choice.gap / 2, now.choice.gap * 2]) {
+    const s = await stockSoon({ ...list, stock: { ...now.asked, gap } }, stop, gap > now.choice.gap ? { enough: now.sheets } : { below: now.sheets });
+    if (!s) return undefined;
+    // More room can't need fewer sheets, nor less room more: that would only be a layout that was not found.
+    if (gap < now.choice.gap ? s.sheets < now.sheets || s.tooLarge.length < now.tooLarge.length : !sameWith(now, s)) said.push(`with ${lengthText(gap, list.units)} it takes ${takes(now, s)}`);
+  }
+  return { ask: said.length ? `This changes how many to buy: now it is ${n(now.sheets, "full sheet")}, ${said.join(", and ")}.` : "", short: "" };
 }
 /** "P-1 x 4, P-7 x 2" */
 export function onSheet(s: StockCount, layout: StockCount["layouts"][number]): string {
