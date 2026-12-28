@@ -8,7 +8,7 @@ import { type JobCuts, jobCuts } from "../api/jobCuts";
 import { Session, newDocument, newId } from "../api/session";
 import "../api/commands";
 import { foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
-import { type CutFixes, fixesOf } from "../kernel/cutFixes";
+import { type CutFixes, FOLD_KEYS, fixesOf } from "../kernel/cutFixes";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
@@ -20,7 +20,7 @@ import { type JobColor, type JobDone, type JobResult, type JobRules, MARKED_FILE
 import type { OpenPdf } from "./pdfFile";
 
 /** Rules as they are typed, for one color or for the whole job. */
-export const RULE_FLAGS = ["fold", "left", "right", "top", "bottom", "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
+export const RULE_FLAGS = [...FOLD_KEYS, "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
 /** The same for a job that adds holes to panels. */
 export const HOLE_FLAGS = ["holes", "holeSize", "from", "leave", "edges", "spacing", "thickness"] as const;
 type TypedHoles = Partial<Record<(typeof HOLE_FLAGS)[number], unknown>>;
@@ -270,7 +270,12 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   const cut = await read(page);
   if (i.stop?.()) return undefined;
   // A new rule about the pattern is for the kept ones as well.
-  const pattern = (r: ReturnType<typeof holeRules>) => JSON.stringify([r.from, r.rules, r.spacing]);
+  const pattern = (r: ReturnType<typeof holeRules>) => {
+    // The same rule can be typed in other units or another order.
+    const row = (e: EdgeRule["edges"]) => (["left", "right", "top", "bottom"] as const).map((k) => e[k]?.toFixed(1) ?? "").join();
+    const all = r.rules?.filter((q) => !q.for).map((q) => q.edges) ?? [];
+    return JSON.stringify([r.from?.join().replace(/\s/g, ""), row(Object.assign({}, ...all)), ...(r.rules ?? []).flatMap((q) => (q.for ? [[q.for.join().replace(/\s/g, ""), row(q.edges)]] : [])), r.spacing?.toFixed(1)]);
+  };
   const kept = job.kept && pattern(rules) === pattern(holeRules(i.old ?? {})) ? job.kept : undefined;
   if (!kept) delete job.kept;
   const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(job.asked ? { asked: job.asked } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { kept } : {}), ...(last?.holes ? { before: last.holes } : {}) }, newId);
@@ -282,7 +287,7 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
     drawing,
     files: done.files,
     job: { ...job, ...(answered.length ? { answered } : {}), last: { print, questions: done.items.filter((q) => q.ask).map(wordingOf), numbers: {}, result: { colors: [] }, files: names, holes: done.result, drawing: pdfPrint(strToU8(drawing)) } },
-    stale: stale(names, /^Cutting files\.zip$/),
+    stale: stale(names, /^Cutting files\.zip$| with holes\.pdf$/),
     changes: done.changes,
   };
 }

@@ -25,7 +25,7 @@ import { checkRasterizer, pngWidth, rasterize } from "../api/rasterize";
 import { readJournal, removeJournal, writeJournal } from "./journal";
 import { foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
 import { CommandError } from "../api/registry";
-import { SIDES } from "../kernel/cutFixes";
+import { FOLD_KEYS, SECOND, SIDES } from "../kernel/cutFixes";
 import type { PdfSource } from "../kernel/underlay";
 import { KEEP_ORIGINAL, isOriginalOf } from "../state/ontoPdf";
 
@@ -298,7 +298,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
 
   if (name === "job") {
     const bad = (why: string) => fail("job", "bad_args", why, 2);
-    const usage = 'tcad job <sheets.pdf> [--out folder] [--asked "what the job giver wrote"] [--color "OAK;SLATE"] [--name "Oak"] [--pages 2,4] [--skip B] [--keep D] [--scale 64] [--fold 1"] [--left|--right|--top|--bottom 1"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--first "48x24"] [--prefix P-] [--cuts]. For holes: --holes "M-12 to M-20A" (or all) [--from "M-7,M-8"] [--leave M-14] [--edges "sides=2, top=2 1/2; M-12: bottom=3"] [--spacing 30] [--thickness 3/8] [--hole-size "black=5/16, blue=7/32"]. Then: tcad job <folder> [--answered 2,3] [any of these to change it]. With a new version of the PDF: tcad job <folder> --pdf new.pdf [--old-pdf where the older one is]';
+    const usage = 'tcad job <sheets.pdf> [--out folder] [--asked "what the job giver wrote"] [--color "OAK;SLATE"] [--name "Oak"] [--pages 2,4] [--skip B] [--keep D] [--scale 64] [--fold 1"] [--left|--right|--top|--bottom 1"] [--second 1/2"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--first "48x24"] [--prefix P-] [--cuts]. For holes: --holes "M-12 to M-20A" (or all) [--from "M-7,M-8"] [--leave M-14] [--edges "sides=2, top=2 1/2; M-12: bottom=3"] [--spacing 30] [--thickness 3/8] [--hole-size "black=5/16, blue=7/32"]. Then: tcad job <folder> [--answered 2,3] [any of these to change it]. With a new version of the PDF: tcad job <folder> --pdf new.pdf [--old-pdf where the older one is]';
     if (rest.length > 1) return bad(`Usage: ${usage}`);
     const f = p.flags;
     const known = ["asked", "color", "name", "pages", "skip", "keep", "scale", "answered", "cuts", "pdf", "oldPdf", ...RULE_FLAGS, ...HOLE_FLAGS];
@@ -322,7 +322,9 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     try {
       const typed = Object.fromEntries(RULE_FLAGS.flatMap((k) => (f[k] === undefined ? [] : [[k, f[k]]])));
       // A new gap alone is for the sheet the job has already.
-      rulesOf(again && typed.sheet === undefined ? { ...typed, gap: undefined, margin: undefined, turn: undefined } : typed);
+      // So is a second fold alone for edges that the job folds already.
+      const later = again ? [...(typed.sheet === undefined ? ["gap", "margin", "turn"] : []), ...(["fold", ...SIDES].every((k) => typed[k] === undefined) ? ["second", ...SIDES.map((k) => SECOND[k])] : [])] : [];
+      rulesOf({ ...typed, ...Object.fromEntries(later.map((k) => [k, undefined])) });
       const forHoles = Object.fromEntries(HOLE_FLAGS.flatMap((k) => (f[k] === undefined ? [] : [[k, f[k]]])));
       if (Object.keys(forHoles).length) {
         if (!again && f.holes === undefined) return bad('Say which panels get holes with --holes: "M-12 to M-20A", or all.');
@@ -340,8 +342,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
 
   if (name === "cutlist") {
     const bad = (why: string) => fail("cutlist", "bad_args", why, 2);
-    if (rest.length > 1) return bad('Usage: tcad cutlist <sheet.pdf> [--color "OAK"|all] [--pages 2,4] [--name "Oak planks"] [--scale 64] [--skip B,C] [--keep D] [--prefix P-] [--fold 1"] [--left|--right|--top|--bottom 1"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--drawing corrections.tcad] [--pieces] [--out list.xlsx]');
-    const known = ["pages", "color", "name", "scale", "skip", "keep", "prefix", "drawing", "pieces", "fold", ...SIDES, "waste", "sheet", "gap", "margin", "turn"];
+    if (rest.length > 1) return bad('Usage: tcad cutlist <sheet.pdf> [--color "OAK"|all] [--pages 2,4] [--name "Oak planks"] [--scale 64] [--skip B,C] [--keep D] [--prefix P-] [--fold 1"] [--left|--right|--top|--bottom 1"] [--second 1/2"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--drawing corrections.tcad] [--pieces] [--out list.xlsx]');
+    const known = ["pages", "color", "name", "scale", "skip", "keep", "prefix", "drawing", "pieces", ...FOLD_KEYS, "waste", "sheet", "gap", "margin", "turn"];
     const unknown = Object.keys(p.flags).find((k) => !known.includes(k));
     if (unknown) return bad(`Unknown flag --${unknown} for cutlist. Accepted: ${known.map((k) => `--${k}`).join(", ")}, --out.`);
     const f = p.flags;

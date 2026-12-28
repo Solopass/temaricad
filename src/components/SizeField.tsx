@@ -27,8 +27,10 @@ interface Props {
   hint?: string;
   /** Only the field, for a table that names it elsewhere. */
   bare?: boolean;
+  /** For who can't see the field, where the label alone stands beside several. */
+  name?: string;
 }
-export function SizeField({ label, value, units, onChange, empty = "", needed, min = 0, max = 30_000, width = 64, hint, bare }: Props) {
+export function SizeField({ label, value, units, onChange, empty = "", needed, min = 0, max = 30_000, width = 64, hint, bare, name }: Props) {
   const [text, setText] = useState<string | null>(null);
   const [bad, setBad] = useState(false);
   /** Counts while it is typed, so that a button need not be pressed twice. */
@@ -60,7 +62,7 @@ export function SizeField({ label, value, units, onChange, empty = "", needed, m
   return (
     <label className="inline-flex items-center gap-1" title={bad ? `Type a length like ${like}${max < 30_000 ? `, at most ${lengthText(max, units)}` : ""}.` : hint}>
       {!bare && label}
-      <input className="mac-field" style={{ width, borderColor: bad || (needed && value === null) ? "#d6001c" : undefined }} aria-label={label} aria-invalid={bad} data-like={like} value={text ?? (value === null ? "" : lengthText(value, units))} placeholder={empty} onChange={(e) => type(e.target.value)} onBlur={leave} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); leave(); } }} />
+      <input className="mac-field" style={{ width, borderColor: bad || (needed && value === null) ? "#d6001c" : undefined }} aria-label={name ?? label} aria-invalid={bad} data-like={like} value={text ?? (value === null ? "" : lengthText(value, units))} placeholder={empty} onChange={(e) => type(e.target.value)} onBlur={leave} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); leave(); } }} />
     </label>
   );
 }

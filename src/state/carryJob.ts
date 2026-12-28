@@ -76,6 +76,22 @@ export interface CarriedJob {
   run: ListRun | HolesRun;
   fixes?: CutFixes;
   report: CarryReport;
+  /** What a later run with the new PDF has to say too, until it is saved: for addReport. */
+  added: ReportFiles;
+}
+/** What a new version of the PDF adds to the files of a run. */
+export interface ReportFiles {
+  /** For the page to read first. */
+  head: string;
+  files: { name: string; data: Uint8Array | string }[];
+}
+/** Puts the report into the files of a run, and in front of the page to read first. */
+export function addReport(run: ListRun | HolesRun, { head, files }: ReportFiles): void {
+  const at = run.done.summary.indexOf("\n\n");
+  run.done.summary = `${run.done.summary.slice(0, at)}\n\n${head}${run.done.summary.slice(at + 1)}`;
+  run.files.find((f) => f.name === SUMMARY_FILE)!.data = run.done.summary;
+  run.files.splice(1, 0, ...files);
+  if (run.job.last) run.job.last.files = run.files.map((f) => f.name);
 }
 
 const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
@@ -755,16 +771,12 @@ function markedChanges(bytes: Uint8Array, panels: PanelChange[], others: ReturnT
   return pdf;
 }
 
-/** Puts the report into the files of the run, and in front of the page to read first. */
 function finish(i: CarryInput, run: ListRun | HolesRun, { others, ...report }: ReturnType<typeof reportOf>, _pages: Pages, fixes: CutFixes | undefined): CarriedJob {
   const head = `THE PDF IS A NEW VERSION\n  ${report.lines.slice(0, report.retired.length ? 2 : 1).join("\n  ")}\n  Read "${CHANGES_FILE}" before anything is cut.\n`;
-  const at = run.done.summary.indexOf("\n\n");
-  run.done.summary = `${run.done.summary.slice(0, at)}\n\n${head}${run.done.summary.slice(at + 1)}`;
-  const own: { name: string; data: Uint8Array | string }[] = [{ name: CHANGES_FILE, data: report.text }];
+  const own: ReportFiles["files"] = [{ name: CHANGES_FILE, data: report.text }];
   if (report.panels.some((p) => p.ring) || others.length) own.push({ name: CHANGES_PDF, data: markedChanges(i.now.bytes, report.panels, others) });
-  run.files.find((f) => f.name === SUMMARY_FILE)!.data = run.done.summary;
-  run.files.splice(1, 0, ...own);
-  if (run.job.last) run.job.last.files = run.files.map((f) => f.name);
+  const added = { head, files: own };
+  addReport(run, added);
   run.changes = report.lines;
-  return { run, ...(fixes ? { fixes } : {}), report };
+  return { run, ...(fixes ? { fixes } : {}), report, added };
 }

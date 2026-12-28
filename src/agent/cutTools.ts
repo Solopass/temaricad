@@ -1,7 +1,7 @@
 // Agent tools for cut lists from a PDF and for the first check of one. People order and cut from what the agent says, so
 // every answer says first whether something is doubtful, and no tool can settle a doubt: that takes a person who looks.
 import { lengthArg } from "../api/registry";
-import { fixesOf } from "../kernel/cutFixes";
+import { FOLD_KEYS, fixesOf } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import type { PdfSource } from "../kernel/underlay";
 import { isPdf } from "../io/pdfPage";
@@ -336,7 +336,7 @@ export const CUT_HANDLERS: Record<string, Handler> = {
   },
 
   async draw_folded_panel(a, host) {
-    onlyKeys(a, ["panel", "width", "height", "fold", "left", "right", "top", "bottom", "notchFold", "bend", "clearance", "quantity", "notches", "openings", "holes", "replace"], "draw_folded_panel");
+    onlyKeys(a, ["panel", "width", "height", ...FOLD_KEYS, "notchFold", "bend", "clearance", "quantity", "notches", "openings", "holes", "replace"], "draw_folded_panel");
     const { version, loadSeq, doc, index } = store();
     const layer = findLayer(doc, doc.activeLayerId) ?? fail("There is no layer to draw on.");
     drawable(layer);
@@ -367,7 +367,7 @@ export const CUT_HANDLERS: Record<string, Handler> = {
   },
 
   async set_cut_extras(a) {
-    onlyKeys(a, ["fold", "left", "right", "top", "bottom", "bend", "waste", "sheet", "gap", "margin", "turn", "color", "said"], "set_cut_extras");
+    onlyKeys(a, [...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "color", "said"], "set_cut_extras");
     const what = before();
     if (typeof a.said !== "string" || a.said.trim().length < 3) fail("Give 'said': the user's own words that name these amounts or the sheet size. When the user named none, don't use this tool: say that they are not given.");
     const { said, ...given } = a;
