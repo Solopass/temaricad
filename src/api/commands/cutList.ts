@@ -311,7 +311,7 @@ register({
       waste: { description: "Waste in percent, added to the material." },
       sheet: { description: 'The size of a full sheet of material, with its unit, like 48" x 96". The list then says how many are needed.' },
       gap: { description: 'Room for the cutter between two pieces on a sheet, with its unit. Without it 1/4" (6 mm) is assumed, and the list says so.' },
-      margin: { description: "What stays free along every edge of a sheet, with its unit. Without it none, and the list says so." },
+      margin: { description: "What is trimmed off each edge of a full sheet, or stays free there, with its unit. Without it nothing is, and the list says that this is still open. 0 only when whoever gave the job says so." },
       turn: { type: "boolean", description: "true: pieces may lie turned by a quarter on the sheet. Only when the finish has no direction. Without it they all lie the same way." },
       clear: { type: "boolean", description: "true: first forget what was given before for this color, or without color for every one." },
       pdf: PDF,

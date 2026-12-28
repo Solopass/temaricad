@@ -85,7 +85,7 @@ function Extras({ fold, bend, waste, stock, units, all, busy, onSet, onProblem }
         args.sheet = size.map((v) => `${+v.toFixed(4)}mm`);
         for (const k of ["gap", "margin"] as const) if (typed[k].trim()) args[k] = `${+parseLength(typed[k], units === "in" ? "architectural" : "mm").toFixed(4)}mm`;
       } catch {
-        return onProblem(`Type both sides of a full sheet like ${units === "in" ? '48" and 96"' : "1220 and 2440"}, and the cutter and the margin like ${units === "in" ? '1/4"' : "6"}.`);
+        return onProblem(`Type both sides of a full sheet like ${units === "in" ? '48" and 96"' : "1220 and 2440"}, and the cutter and the trimmed edge like ${units === "in" ? '1/4"' : "6"}.`);
       }
       if (turn !== undefined) args.turn = turn;
     } else if (typed.gap.trim() || typed.margin.trim()) return onProblem("Type the size of a full sheet too.");
@@ -110,7 +110,7 @@ function Extras({ fold, bend, waste, stock, units, all, busy, onSet, onProblem }
         <label className="flex items-center gap-1">Full sheet <input className="mac-field w-[50px]" aria-label="Full sheet width" value={typed.wide} onChange={(e) => setTyped({ ...typed, wide: e.target.value })} /></label>
         <label className="flex items-center gap-1">x <input className="mac-field w-[50px]" aria-label="Full sheet height" value={typed.long} onChange={(e) => setTyped({ ...typed, long: e.target.value })} /></label>
         <label className="flex items-center gap-1" title="Room for the cutter between two pieces">Cutter <input className="mac-field w-[42px]" aria-label="Room for the cutter" value={typed.gap} placeholder={units === "in" ? '1/4"' : "6"} onChange={(e) => setTyped({ ...typed, gap: e.target.value })} /></label>
-        <label className="flex items-center gap-1" title="What stays free along the edges of a sheet">Margin <input className="mac-field w-[42px]" aria-label="Margin of the sheet" value={typed.margin} placeholder="0" onChange={(e) => setTyped({ ...typed, margin: e.target.value })} /></label>
+        <label className="flex items-center gap-1" title="What is trimmed off each edge of a full sheet, or kept free there. Type 0 only when the job giver says nothing is trimmed.">Trim each edge <input className="mac-field w-[42px]" aria-label="Trimmed off each edge of the sheet" value={typed.margin} placeholder="ask" onChange={(e) => setTyped({ ...typed, margin: e.target.value })} /></label>
         <label className="flex items-center gap-1" title="Only when the finish has no direction"><input type="checkbox" checked={!!turn} onChange={(e) => setTurn(e.target.checked)} />Pieces may be turned</label>
         <button type="submit" className="mac-btn px-2" disabled={busy}>Set</button>
       </span>

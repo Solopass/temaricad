@@ -140,3 +140,19 @@ test("the spreadsheet says for every number how many wait and for what", async (
   expect(book).toContain('<sheet name="What waits"');
   expect(book).toContain("Waiting for an answer");
 });
+
+test("the trimmed edge of a sheet holds the panels that may not fit any more, until its amount is given", async () => {
+  const bytes = wall();
+  const { margin: _m, ...rules } = RULES;
+  const open = { ...rules, sheet: "64x64in" };
+  const a = await runOf(bytes, open);
+  const trim = about(a, /trimmed off each edge/);
+  // With its folds the 60" panel is nearly as wide as the sheet; the 48" one has room.
+  expect(trim.holds).toHaveLength(4);
+  const ticked = await runOf(bytes, undefined, { old: a.job, answered: [trim.no] });
+  expect(about(ticked, /trimmed off each edge/).holds).toHaveLength(4);
+  const none = await runOf(bytes, { margin: 0 }, { old: a.job });
+  expect(none.done.items.some((q) => /trimmed off each edge/.test(q.text))).toBe(false);
+  const some = await runOf(bytes, { margin: '1 1/2"' }, { old: a.job });
+  expect(about(some, /not fit on a full sheet/).holds).toHaveLength(4);
+});
