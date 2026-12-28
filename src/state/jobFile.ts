@@ -7,8 +7,8 @@ import { execute, lengthArg } from "../api/registry";
 import { type JobCuts, jobCuts } from "../api/jobCuts";
 import { Session, newDocument, newId } from "../api/session";
 import "../api/commands";
-import { foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
-import { type CutFixes, fixesOf } from "../kernel/cutFixes";
+import { bendArg, foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
+import { type CutFixes, FOLD_KEYS, fixesOf } from "../kernel/cutFixes";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
@@ -16,11 +16,11 @@ import { type CutNumber, type CutPage, readCutPage } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import { pdfSource } from "./ontoPdf";
 import { type Holding, type Released } from "./openQuestions";
-import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, panelJob, recalledIn, wordingOf } from "./panelJob";
+import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
 
 /** Rules as they are typed, for one color or for the whole job. */
-export const RULE_FLAGS = ["fold", "left", "right", "top", "bottom", "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
+export const RULE_FLAGS = [...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
 /** The same for a job that adds holes to panels. */
 export const HOLE_FLAGS = ["holes", "holeSize", "from", "leave", "edges", "spacing", "thickness"] as const;
 type TypedHoles = Partial<Record<(typeof HOLE_FLAGS)[number], unknown>>;
@@ -62,7 +62,7 @@ function firstArg(v: unknown): [number, number][] {
 export function rulesOf(t: Typed): JobRules {
   const a = t as Record<string, unknown>;
   const [fold, stock] = [foldsArg(a), stockArg(a)];
-  return { ...(fold ? { fold } : {}), ...(t.waste === undefined ? {} : { waste: wasteArg(t.waste) }), ...(stock ? { stock } : {}), ...(t.first === undefined ? {} : { first: firstArg(t.first) }), ...(t.prefix === undefined ? {} : { prefix: String(t.prefix) }) };
+  return { ...(fold ? { fold } : {}), ...(t.bend === undefined ? {} : { bend: bendArg(t.bend) }), ...(t.waste === undefined ? {} : { waste: wasteArg(t.waste) }), ...(stock ? { stock } : {}), ...(t.first === undefined ? {} : { first: firstArg(t.first) }), ...(t.prefix === undefined ? {} : { prefix: String(t.prefix) }) };
 }
 
 const EDGE = /^(left|right|top|bottom|sides)\s*=\s*(.+)$/i;
@@ -183,7 +183,7 @@ export const openOf = (last: JobFile["last"]): OpenItem[] => [...(last?.question
 /** The same, for job.json. */
 function leftOpen(items: JobItem[]) {
   const many = (q: Holding) => new Set(q.holds).size;
-  const looks = items.filter((q) => !q.ask && !q.stays && q.holds.length).map((q) => ({ no: q.no, text: wordingOf(q), holds: many(q) }));
+  const looks = items.filter((q) => !q.ask && q.holds.length).map((q) => ({ no: q.no, text: wordingOf(q), holds: many(q) }));
   const asks = items.filter((q) => q.ask);
   return { questions: asks.map(wordingOf), holds: asks.map(many), ...(looks.length ? { looks } : {}) };
 }
@@ -198,7 +198,7 @@ function begin(i: JobInput) {
   const textOf = (k: number) => open.find((q) => q.no === k)?.text;
   const wrong = i.answered?.find((k) => !textOf(k));
   if (wrong !== undefined) throw new Error(`The last run had no question ${wrong}.${last ? ` It had ${last.questions.length}${last.looks?.length ? `, and no. ${last.looks.map((q) => q.no).join(", ")} to look at` : ""}.` : ""}`);
-  const answered = [...new Set([...had, ...(i.answered ?? []).map((k) => textOf(k)!)])];
+  const answered = [...new Set([...had, ...(i.answered ?? []).map((k) => textOf(k)!)])].filter((q) => !needsAmount(q));
   /** Files made by a run, by their names: nothing else in a folder is taken for stale. */
   const stale = (names: string[], kind: RegExp) => (last?.files ?? []).filter((f) => !names.includes(f) && !/[\\/]/.test(f) && ([QUESTIONS_FILE, MARKED_FILE].includes(f) || kind.test(f)));
   return { print, last, job, answered, stale, read: i.page ?? ((n: number) => readCutPage(i.open, n)) };
@@ -232,7 +232,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     const [l] = done.lists;
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
     const used = { ...rules, ...rulesOf(job.colors![0]) };
-    made = await jobCuts(l.list, { color: l.color, states: done.states, pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}) });
+    made = await jobCuts(l.list, { color: l.color, states: done.states, pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}) });
     if (i.stop?.()) return undefined;
     if (made.zip) done.files.push({ name: CUTS_FILE, data: made.zip });
     done.summary += cutsText(made);

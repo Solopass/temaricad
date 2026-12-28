@@ -45,14 +45,17 @@ test("one answer frees exactly the panels it was about", async () => {
   const size = about(a, /46"/);
   expect(size.holds.length).toBeLessThan(4);
   expect(a.done.summary).toContain("All 8 panels wait for an answer.");
-  // Ticked without the amount, it still holds all.
+  // Ticked without the amount, it is still asked and holds all, also when an older version kept the tick.
   const ticked = await runOf(bytes, undefined, { old: a.job, answered: [about(a, /fold back/).no] });
   expect(waiting(ticked)).toHaveLength(8);
-  expect(about(ticked, /doesn't say what the answer is/)).toMatchObject({ ask: false, stays: true });
-  // With the amount, only what a fold takes off is new to ask, and it holds all as well.
-  const b = await runOf(bytes, { fold: '1"' }, { old: ticked.job });
-  expect(waiting(b)).toHaveLength(8);
-  const c = await runOf(bytes, undefined, { old: b.job, answered: [about(b, /one fold take off/).no] });
+  const older = await runOf(bytes, undefined, { old: { ...a.job, answered: [about(a, /fold back/).text] } });
+  expect(about(older, /fold back/).holds).toHaveLength(8);
+  // With the amount, only what a fold takes off is new to ask, and it holds all as well until it is given.
+  const b = await runOf(bytes, { fold: '1"' }, { old: ticked.job, answered: [] });
+  const still = await runOf(bytes, undefined, { old: b.job, answered: [about(b, /one fold take off/).no] });
+  expect(waiting(still)).toHaveLength(8);
+  await expect(runOf(bytes, { bend: '2"' }, { old: b.job })).rejects.toThrow("at most 20 mm");
+  const c = await runOf(bytes, { bend: '1/16"' }, { old: still.job });
   expect(waiting(c)).toEqual([...size.holds].sort());
   expect(c.changes!.join("\n")).toMatch(/\d panels? waits? for an answer, before 8\. Without an open question now: P-/);
   const names = Object.keys(unzipSync(c.files.find((f) => f.name === "Cutting files.zip")!.data as Uint8Array));

@@ -33,6 +33,8 @@ export interface JobCutsOptions {
   /** Corrections. They go into the drawing, so that a list counted with it is the same. */
   fixes?: CutFixes;
   fold?: CutFold;
+  /** What one fold takes off, mm. */
+  bend?: number;
   waste?: number;
   stock?: CutStock;
   /** What each panel waits for, by its key on the list. */
@@ -42,11 +44,11 @@ export interface JobCutsOptions {
 /** Throws with what is wrong. */
 export async function jobCuts(list: CutList, o: JobCutsOptions): Promise<JobCuts> {
   const blank = newDocument();
-  const given: CutExtra = { color: o.color, ...(o.fold ? { fold: o.fold } : {}), ...(o.waste === undefined ? {} : { waste: o.waste }), ...(o.stock ? { stock: o.stock } : {}) };
+  const given: CutExtra = { color: o.color, ...(o.fold ? { fold: o.fold } : {}), ...(o.bend === undefined ? {} : { bend: o.bend }), ...(o.waste === undefined ? {} : { waste: o.waste }), ...(o.stock ? { stock: o.stock } : {}) };
   const was = o.fixes ?? { pdf: o.pdf, panels: [], areas: [], sizes: [], added: [] };
-  // What the job says goes before what an older drawing says about this color. What only the drawing knows, such as a bend, stays.
+  // What the job says goes before what an older drawing says about this color. What only the drawing knows stays.
   const old = was.extras?.find((e) => e.color?.toLowerCase() === o.color.toLowerCase());
-  const extras = o.fold || o.waste !== undefined || o.stock ? [...(was.extras ?? []).filter((e) => e !== old), { ...old, ...given }] : was.extras;
+  const extras = o.fold || o.bend !== undefined || o.waste !== undefined || o.stock ? [...(was.extras ?? []).filter((e) => e !== old), { ...old, ...given }] : was.extras;
   const fixes: CutFixes = { ...was, pdf: o.pdf, ...(extras?.length ? { extras } : {}) };
   const any = fixes.panels.length || fixes.areas.length || fixes.sizes.length || fixes.added.length || extras?.length;
   const s = new Session({ ...blank, ...(list.units === "mm" ? { units: "mm" as const, standard: "ISO" as const } : {}), ...(any ? { cutFixes: [fixes] } : {}) });

@@ -8,7 +8,7 @@ import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { Vec2 } from "../kernel/vec";
 import { execute } from "../api/commands";
-import { type CutFixes, type CutFold, type CutStock, SIDES, fixesOf, middleOf, panelAt, samePanel } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutStock, SECOND, SIDES, firstOf, fixesOf, middleOf, panelAt, samePanel, secondOf } from "../kernel/cutFixes";
 import { parseLength } from "../kernel/units";
 import { pdfPrint } from "../io/pdfStamp";
 import { storeSession } from "../state/storeSession";
@@ -17,7 +17,7 @@ import { type ColorList, type CutList, type CutLists, type CutListOptions, type 
 import { CUT_WARNING, UNSURE, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, numberAt, sizePaint } from "../state/cutListFiles";
 import { type StockCount, stockSoon } from "../state/cutStock";
 import { stockPdf } from "../state/cutStockFiles";
-import { SUMMARY_FILE } from "../state/panelJob";
+import { SUMMARY_FILE, bendIn } from "../state/panelJob";
 import { type JobFile, type ListRun, jobZip, rulesOf, runJob } from "../state/jobFile";
 import { type JobInHand, type OpenedJob, goingOn, inHand, numbersOf, openSavedJob, rulesToFixes } from "../state/savedJob";
 import { host } from "../api/host";
@@ -54,19 +54,21 @@ const Panels = memo(function Panels({ list, page, picked, chosen: one, onPanel }
 });
 
 /** Folded edges, waste and the full sheets, as whoever gave the job said. Left empty they are not known, and the list says so. */
-function Extras({ fold, waste, stock, units, all, busy, onSet, onProblem }: { fold: CutFold | null; waste: number | null; stock: CutStock | null; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): void; onProblem(text: string): void }) {
+function Extras({ fold, bend, waste, stock, units, all, busy, onSet, onProblem }: { fold: CutFold | null; bend?: number; waste: number | null; stock: CutStock | null; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): void; onProblem(text: string): void }) {
   const small = (v?: number) => (v === undefined ? "" : v ? lengthText(v, units) : "0");
-  const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? (fold[k] ? lengthText(fold[k], units) : "0") : ""])), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: small(stock?.margin) }) as Record<(typeof SIDES)[number] | "waste" | "wide" | "long" | "gap" | "margin", string>;
+  const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? small(firstOf(fold, k)) : ""])), ...Object.fromEntries(SIDES.map((k) => [SECOND[k], small(secondOf(fold, k) || undefined)])), bend: small(bend), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: small(stock?.margin) }) as Record<(typeof SIDES)[number] | (typeof SECOND)[(typeof SIDES)[number]] | "bend" | "waste" | "wide" | "long" | "gap" | "margin", string>;
   const [typed, setTyped] = useState(show);
   const [turn, setTurn] = useState(stock?.turn);
   useEffect(() => {
     setTyped(show());
     setTurn(stock?.turn);
-  }, [fold && SIDES.map((k) => fold[k]).join(), waste, stock && JSON.stringify(stock), units]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fold && JSON.stringify(fold), bend, waste, stock && JSON.stringify(stock), units]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** A second fold is only asked about where something folds. */
+  const again = SIDES.some((k) => /[1-9]/.test(typed[k]));
   const set = () => {
     const args: Record<string, unknown> = { clear: true };
     try {
-      for (const k of SIDES) if (typed[k].trim()) {
+      for (const k of [...SIDES, ...(again ? [...SIDES.map((q) => SECOND[q]), "bend" as const] : [])]) if (typed[k].trim()) {
         const v = parseLength(typed[k], units === "in" ? "architectural" : "mm");
         args[k] = v ? `${+v.toFixed(4)}mm` : 0;
       }
@@ -95,6 +97,13 @@ function Extras({ fold, waste, stock, units, all, busy, onSet, onProblem }: { fo
         {SIDES.map((k) => <label key={k} className="flex items-center gap-1 capitalize">{k} <input className="mac-field w-[46px]" aria-label={`Folded edge ${k}`} value={typed[k]} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })} /></label>)}
         <label className="flex items-center gap-1">Waste <input className="mac-field w-[36px]" aria-label="Waste" value={typed.waste} onChange={(e) => setTyped({ ...typed, waste: e.target.value })} /> %</label>
       </span>
+      {again && (
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1" title="Only when the edges fold twice: what the part adds that lies behind the face">
+          <span>Second fold, inward:</span>
+          {SIDES.map((k) => <label key={k} className="flex items-center gap-1 capitalize">{k} <input className="mac-field w-[46px]" aria-label={`Second fold ${k}`} value={typed[SECOND[k]]} placeholder="none" onChange={(e) => setTyped({ ...typed, [SECOND[k]]: e.target.value })} /></label>)}
+          <label className="flex items-center gap-1" title="Only for the cutting files: a test bend at the shop shows it. 0 when the grooves lie on the edges of the face.">One fold takes off <input className="mac-field w-[46px]" aria-label="One fold takes off" value={typed.bend} placeholder="ask" onChange={(e) => setTyped({ ...typed, bend: e.target.value })} /></label>
+        </span>
+      )}
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <label className="flex items-center gap-1">Full sheet <input className="mac-field w-[50px]" aria-label="Full sheet width" value={typed.wide} onChange={(e) => setTyped({ ...typed, wide: e.target.value })} /></label>
         <label className="flex items-center gap-1">x <input className="mac-field w-[50px]" aria-label="Full sheet height" value={typed.long} onChange={(e) => setTyped({ ...typed, long: e.target.value })} /></label>
@@ -699,7 +708,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                 </div>
               )}
               <b role="status">{busy || (list ? `${n(list.count, "panel")}, ${n(list.sizes.length, "size")}, ${areaText(list.face, list.units)}${list.joint ? ` (${areaText(list.cover, list.units)} of wall with joints)` : ""}` : all ? `${n(counted.reduce((s, c) => s + c.list.count, 0), "panel")}, ${n(counted.length, "color")}, ${areaText(counted.reduce((s, c) => s + c.list.face, 0), all.units)}` : "")}</b>
-              {(list || all) && <Extras key={all ? "all" : words} all={!!all} fold={all ? (general?.fold ?? null) : list!.fold} waste={all ? (general?.waste ?? null) : list!.waste} stock={all ? (general?.stock ?? null) : list!.stock} units={(all ?? list!).units} busy={!!busy} onProblem={setProblem} onSet={(args) => void apply("cutlist.extra", { ...args, ...(all ? {} : { color: words }) })} />}
+              {(list || all) && <Extras key={all ? "all" : words} all={!!all} fold={all ? (general?.fold ?? null) : list!.fold} bend={bendIn(fixes, all ? null : color)} waste={all ? (general?.waste ?? null) : list!.waste} stock={all ? (general?.stock ?? null) : list!.stock} units={(all ?? list!).units} busy={!!busy} onProblem={setProblem} onSet={(args) => void apply("cutlist.extra", { ...args, ...(all ? {} : { color: words }) })} />}
               {list?.stock && (
                 <details className="shrink-0">
                   <summary className="cursor-pointer" aria-label="Sheets to buy"><b>{stock ? stock.notes[0] : "Working out the full sheets\u2026"}</b></summary>

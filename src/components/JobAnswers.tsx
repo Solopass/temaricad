@@ -2,13 +2,14 @@
 import { useState } from "react";
 import { openOf } from "../state/jobFile";
 import { STATES } from "../state/openQuestions";
+import { amountAt } from "../state/panelJob";
 import type { JobInHand } from "../state/savedJob";
 
 export function JobAnswers({ job, busy, hint, onTicked, onRelease }: { job: JobInHand; busy: boolean; /** What to change in this window before ticking. */ hint: string; onTicked(ticked: string[]): void; /** Only where panels can be released. */ onRelease?(typed: string): void }) {
   const [copied, setCopied] = useState(false);
   const open = openOf(job.file.last);
   const answered = (job.file.answered ?? []).filter((text) => !open.some((q) => q.text === text));
-  const questions: { text: string; no?: number; ask?: boolean; holds?: number }[] = [...answered.map((text) => ({ text })), ...open];
+  const questions: { text: string; no?: number; ask?: boolean; holds?: number }[] = [...open, ...answered.map((text) => ({ text }))];
   const colors = job.file.last?.result.colors ?? [];
   // Jobs of older versions don't say which panels wait.
   const known = colors.length > 0 && colors.every((c) => c.waiting !== undefined);
@@ -45,9 +46,10 @@ export function JobAnswers({ job, busy, hint, onTicked, onRelease }: { job: JobI
             {questions.map((q) => (
               <li key={q.text}>
                 <label className="flex items-start gap-1">
-                  <input type="checkbox" className="mt-[2px]" disabled={busy} checked={job.ticked.includes(q.text)} onChange={(e) => onTicked(e.target.checked ? [...job.ticked, q.text] : job.ticked.filter((x) => x !== q.text))} />
+                  <input type="checkbox" className="mt-[2px]" disabled={busy || !!amountAt(q.text)} checked={job.ticked.includes(q.text)} onChange={(e) => onTicked(e.target.checked ? [...job.ticked, q.text] : job.ticked.filter((x) => x !== q.text))} />
                   <span style={job.ticked.includes(q.text) ? { color: "#666" } : undefined}>
                     {q.no !== undefined && `${q.no}. `}{q.ask === false && "To look at yourself: "}{q.text}
+                    {amountAt(q.text) && <i> {amountAt(q.text)}</i>}
                     {q.holds !== undefined && <i> {q.holds ? `Holds ${q.holds} panel${q.holds === 1 ? "" : "s"}.` : "Holds no panel."}</i>}
                   </span>
                 </label>

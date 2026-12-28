@@ -1,6 +1,6 @@
 // cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
 // with the drawing, and Arrange ▸ Cut List from PDF, count with them.
-import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutStock, LEAST_SHEET, MAX_BEND, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_WASTE, SIDES, fixesOf, isEmpty, middleOf, noFixes, panelAt, placeOf, samePanel } from "../../kernel/cutFixes";
+import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutStock, type PerSide, FOLD_KEYS, LEAST_SHEET, MAX_BEND, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_WASTE, SECOND, SIDES, firstOf, fixesOf, isEmpty, joinFolds, middleOf, noFixes, panelAt, placeOf, samePanel, secondOf } from "../../kernel/cutFixes";
 import { MAX_IMAGE, imageSize, readSource } from "../../kernel/underlay";
 import { readPacked } from "../../kernel/underlayLines";
 import { lengthText } from "../../kernel/readPanels";
@@ -72,6 +72,12 @@ export function foldArg(v: unknown, name: string): number {
   if (!(n >= 0 && n <= MAX_FOLD)) throw new CommandError("bad_args", `"${name}" must be from 0 to 1 m.`, { argument: name });
   return n;
 }
+/** What one fold takes off. */
+export function bendArg(v: unknown): number {
+  const bend = foldArg(v, "bend");
+  if (bend > MAX_BEND) throw new CommandError("bad_args", '"bend" is what one fold takes off, so at most 20 mm.', { argument: "bend" });
+  return bend;
+}
 export function wasteArg(v: unknown): number {
   const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+(\.\d+)?\s*%?\s*$/.test(v) ? parseFloat(v) : NaN;
   if (!(n >= 0 && n <= MAX_WASTE)) throw new CommandError("bad_args", `"waste" must be a percentage from 0 to ${MAX_WASTE}, like 10.`, { argument: "waste" });
@@ -104,11 +110,27 @@ export function stockArg(a: Record<string, unknown>, old?: CutStock): CutStock |
   if (2 * (out.margin ?? 0) >= Math.min(out.width, out.height)) throw new CommandError("bad_args", '"margin" leaves nothing of the sheet.', { argument: "margin" });
   return out;
 }
-/** `fold` for all sides, then each side by itself. A side nobody names has none. */
+/** `fold` for all sides, then each side by itself. A side nobody names has none. `second` and its sides are what a second fold adds to that. */
 export function foldsArg(a: Record<string, unknown>, old?: CutFold): CutFold | undefined {
-  if (a.fold === undefined && SIDES.every((k) => a[k] === undefined)) return undefined;
+  if (!foldsGiven(a)) return undefined;
   const all = a.fold === undefined ? undefined : foldArg(a.fold, "fold");
-  return Object.fromEntries(SIDES.map((k) => [k, a[k] === undefined ? (all ?? old?.[k] ?? 0) : foldArg(a[k], k)])) as unknown as CutFold;
+  const first = Object.fromEntries(SIDES.map((k) => [k, a[k] === undefined ? (all ?? (old ? firstOf(old, k) : 0)) : foldArg(a[k], k)])) as PerSide;
+  const fold = joinFolds(first, secondArgs(a, first, foldArg, old));
+  if (SIDES.some((k) => fold[k] > MAX_FOLD)) throw new CommandError("bad_args", "The folded edge of a side must add no more than 1 m in all.", { argument: "second" });
+  return fold;
+}
+export const foldsGiven = (a: Record<string, unknown>) => FOLD_KEYS.some((k) => a[k] !== undefined);
+/** What a second fold adds on each side: `second` where the edge folds at all, a side by itself, or what was known before. */
+export function secondArgs(a: Record<string, unknown>, first: Partial<PerSide>, read: (v: unknown, name: string) => number, old?: Partial<CutFold> | null): Partial<PerSide> {
+  const all = a.second === undefined ? undefined : read(a.second, "second");
+  const out = Object.fromEntries(SIDES.map((k): [string, number] => {
+    if (a[SECOND[k]] === undefined) return [k, first[k] ? (all ?? secondOf(old, k)) : 0];
+    const v = read(a[SECOND[k]], SECOND[k]);
+    if (v && !first[k]) throw new CommandError("bad_args", `"${SECOND[k]}" needs the first fold of that side too: give ${k} or fold, what the edge adds up to the second fold.`, { argument: SECOND[k] });
+    return [k, v];
+  })) as PerSide;
+  if (all && !SIDES.some((k) => first[k])) throw new CommandError("bad_args", '"second" needs the first fold too: give fold, or left, right, top and bottom, what the edge adds up to the second fold.', { argument: "second" });
+  return out;
 }
 const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 0.5);
 /** The one added by hand at a place. */
@@ -283,6 +305,8 @@ register({
       right: { description: EDGE },
       top: { description: EDGE },
       bottom: { description: EDGE },
+      second: { description: 'What a second fold adds to that, inward behind the face, on every side that folds: with fold 1" and second 1/2" the sheet is 1 1/2" larger on each side. Only when whoever gave the job says that edges fold twice. secondLeft and so on go before it.' },
+      ...Object.fromEntries(SIDES.map((k) => [SECOND[k], { description: `The second fold at the ${k} only. 0: that side folds once.` }])),
       bend: { description: "What one fold takes off the length, from the shop's test bend, with its unit. The folded edges are given with it taken off already; it only moves the grooves in the cutting files, half of it into the face." },
       waste: { description: "Waste in percent, added to the material." },
       sheet: { description: 'The size of a full sheet of material, with its unit, like 48" x 96". The list then says how many are needed.' },
@@ -297,10 +321,9 @@ register({
   run(s, a) {
     const color = colorArg(a.color);
     const waste = a.waste === undefined ? undefined : wasteArg(a.waste);
-    const bend = a.bend === undefined ? undefined : foldArg(a.bend, "bend");
-    if (bend !== undefined && bend > MAX_BEND) throw new CommandError("bad_args", '"bend" is what one fold takes off, so at most 20 mm.', { argument: "bend" });
-    const given = !!foldsArg(a) || ["sheet", "gap", "margin", "turn"].some((k) => a[k] !== undefined) || waste !== undefined || bend !== undefined;
-    if (!given && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom, bend, waste or sheet, or clear: true.", { argument: "fold" });
+    const bend = a.bend === undefined ? undefined : bendArg(a.bend);
+    const given = foldsGiven(a) || ["sheet", "gap", "margin", "turn"].some((k) => a[k] !== undefined) || waste !== undefined || bend !== undefined;
+    if (!given && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom, second, bend, waste or sheet, or clear: true.", { argument: "fold" });
     const mine = (e: CutExtra) => e.color?.toLowerCase() === color?.toLowerCase();
     return change(s, a, "Folded Edges, Waste and Sheets", (f) => {
       const old = f.extras?.find(mine);

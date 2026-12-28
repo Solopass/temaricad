@@ -3,7 +3,7 @@
 // model only passes on what the user said and tells what came out. The bridge (bridge/job.ts) keeps the folder of the job.
 import { strToU8 } from "fflate";
 import { newDocument } from "../api/session";
-import { type CutFixes, fixesOf, samePanel } from "../kernel/cutFixes";
+import { type CutFixes, FOLD_KEYS, fixesOf, samePanel } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
@@ -103,7 +103,7 @@ function bothFixes(folder: CutFixes | undefined, open: CutFixes | undefined): Cu
 }
 
 /** Rules of job.json, as the answer repeats them: what an earlier run was given still counts. */
-const RULES = ["pages", "fold", "left", "right", "top", "bottom", "waste", "sheet", "gap", "margin", "turn", "first", "holes", "edges", "from", "leave", "spacing", "thickness", "holeSize"] as const;
+const RULES = ["pages", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", "holes", "edges", "from", "leave", "spacing", "thickness", "holeSize"] as const;
 const rulesIn = (job: JobFile) => Object.fromEntries(RULES.flatMap((k) => (job[k] === undefined ? [] : [[k, job[k]]])));
 
 const pdfsOpen = async <T,>(bytes: Uint8Array, work: (file: Awaited<ReturnType<typeof openPdf>>) => Promise<T>): Promise<T> => {
@@ -166,7 +166,7 @@ const again = (folder: string, tool: string) => `After an answer from the user c
 
 export const JOB_HANDLERS: Record<string, Handler> = {
   async run_cut_list_job(a, host) {
-    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", "fold", ...CUT_SIDES, "waste", "sheet", "gap", "margin", "turn", "first", "folder", "answered", ...OWN], "run_cut_list_job");
+    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", "folder", "answered", ...OWN], "run_cut_list_job");
     const bytes = bytesOf(a);
     const was = beforeOf(a, bytes);
     if (isHoleJob(was.job)) fail(`The folder "${String(a.folder)}" has a job that adds holes. Leave folder out, or give a new name.`);
@@ -177,6 +177,9 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     const { asked, refuse, size, pair } = wordsOf(a, was.job);
     if (a.waste !== undefined && !percentSaid(a.waste as number, asked)) refuse("waste", a.waste);
     if (a.turn !== undefined && !/\b(?:turn|rotat|flip|direction|grain|either way|any way|same way|sideways)/i.test(asked)) refuse("turn", a.turn);
+    // One amount is easily taken for both folds.
+    const twice = FOLD_KEYS.slice(FOLD_KEYS.indexOf("second")).find((k) => a[k] !== undefined && typedSize(a[k]) !== 0);
+    if (twice && !/\b(?:second|2nd|twice|two folds|2 folds|doubl\w*|again|then|legs?|lips?|hem\w*|inward\w*)\b/i.test(asked)) refuse(twice, a[twice]);
     if ((a.gap !== undefined || a.margin !== undefined) && a.sheet === undefined && was.job?.sheet === undefined) fail("'gap' and 'margin' are for the full sheets, so give sheet with them.");
     const named = a.color as string;
     const all = /^\s*all\s*$/i.test(named);
@@ -191,7 +194,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       colors: all ? [] : [{ ...was.job?.colors?.find((c) => c.color.toLowerCase() === color.toLowerCase()), color }],
       ...(pages ? { pages } : {}),
       ...(cuts === undefined ? {} : { cuts }),
-      ...Object.fromEntries((["fold", ...CUT_SIDES, "gap", "margin"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
+      ...Object.fromEntries(([...FOLD_KEYS, "bend", "gap", "margin"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
       ...(a.sheet === undefined ? {} : { sheet: pair("sheet", a.sheet) }),
       ...(a.first === undefined ? {} : { first: pair("first", a.first) }),
       ...(a.waste === undefined ? {} : { waste: a.waste }),

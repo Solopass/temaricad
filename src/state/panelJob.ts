@@ -3,7 +3,7 @@
 //
 // Counting, checking and laying out are done elsewhere (cutList, firstCheck, cutStock). Here they are put together: every
 // question once, with the number it has on the marked page, and in words what was given, what is assumed, and what is not known.
-import type { CutFixes, CutFold, CutStock } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutStock, SIDES, firstOf, secondOf } from "../kernel/cutFixes";
 import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
@@ -18,6 +18,8 @@ import { type ColorState, type Holding, NOT_RIGHT, type PanelState, type Release
 
 /** What was said about cutting. What is missing was not said, and is a question. */
 export interface JobRules {
+  /** What one fold takes off, mm: a test bend at the shop shows it. */
+  bend?: number;
   fold?: CutFold;
   waste?: number;
   stock?: CutStock;
@@ -71,8 +73,6 @@ export interface JobItem extends Holding {
   /** The type and color it is about, where the job has several. */
   about?: string;
   places: Place[];
-  /** Saying that it is settled doesn't help: the job has to change first. */
-  stays?: true;
 }
 export interface JobDone {
   files: { name: string; data: Uint8Array | string }[];
@@ -95,6 +95,20 @@ export const MARKED_FILE = "Questions marked.pdf";
 /** Where a written size is off by less than this, mm, or more places than that are, they are one question together. */
 const SMALL_OFF = 12.7;
 const MOST_DIFFER = 6;
+
+/** The answer to these is an amount that changes sizes, so they only go when it is given, also when it is 0. A tick is not enough. */
+const FOLD_ASK = "Do the panel edges fold back? If so, how much do I add on each side?";
+const BEND_ASK = "How much length does one fold take off?";
+/** Of a job that adds holes: how far they may stand from each other and from the edges hangs on it. */
+export const THICK_ASK = "How thick are the panels?";
+const AMOUNTS = [
+  { ask: FOLD_ASK, at: "Type what each edge adds above, or 0 when none folds, press Set and save the job again." },
+  { ask: BEND_ASK, at: 'Type it at "One fold takes off" above, or 0 for nothing, press Set and save the job again.' },
+  { ask: THICK_ASK, at: 'Type it at "Panel thickness", press Make Holes and save the job again.' },
+];
+/** What to do in the window about a question that needs an amount. */
+export const amountAt = (question: string): string | undefined => AMOUNTS.find((a) => question.includes(a.ask))?.at;
+export const needsAmount = (question: string) => amountAt(question) !== undefined;
 
 /** A question by itself, as `answered` names it. */
 export const wordingOf = (q: Pick<JobItem, "text" | "about">) => (q.about ? `${q.about}: ${q.text}` : q.text);
@@ -189,7 +203,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   }
   if (!made.length) throw new CutListProblem(`No panels were found in any color of this job. ${empty[0]?.problem ?? ""}`.trim());
 
-  const said = made.flatMap(({ list: l }) => [...(l.fold ? Object.values(l.fold) as number[] : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : [])]).filter((v) => v > 0);
+  const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : [])]).filter((v) => v > 0);
   const first = firstCheck(pages, job.asked, job.total ?? pages.length, { sizes: said, prefix: made[0].rules.prefix ?? "P-" });
   const elses: Else[] = [];
   for (const m of made) elses.push(await otherwise(m.list, stop));
@@ -238,14 +252,15 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   files.unshift({ name: SUMMARY_FILE, data: summary });
   return { files, lists: made.map(({ rules: _r, shown: _s, ...m }, i) => ({ ...m, open: opens[i] })), states, released, items, message, summary, result, others };
 }
-const pick = (r: JobRules): JobRules => Object.fromEntries((["fold", "waste", "stock", "first", "prefix"] as const).flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
+const pick = (r: JobRules): JobRules => Object.fromEntries((["fold", "bend", "waste", "stock", "first", "prefix"] as const).flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
 
 const folds = (l: CutList) => !!l.fold && Object.values(l.fold).some((v) => typeof v === "number" && v > 0);
-/** What one fold takes off, when somebody said: only the corrections of a drawing have it. */
-const bendOf = ({ shown }: Pick<Made, "shown">, job: PanelJob) => {
-  const said = (job.fixes?.extras ?? []).filter((e) => e.bend !== undefined);
-  return (said.filter((e) => e.color !== undefined && colorNamed([shown], e.color).length).at(-1) ?? said.find((e) => e.color === undefined))?.bend;
+/** What one fold takes off, when somebody said, by the corrections of a drawing. Without a color: for all of them. */
+export const bendIn = (fixes: CutFixes | null | undefined, shown: SheetColor | null) => {
+  const said = (fixes?.extras ?? []).filter((e) => e.bend !== undefined);
+  return ((shown && said.filter((e) => e.color !== undefined && colorNamed([shown], e.color).length).at(-1)) ?? said.find((e) => e.color === undefined))?.bend;
 };
+const bendOf = ({ shown, rules }: Pick<Made, "shown" | "rules">, job: PanelJob) => rules.bend ?? bendIn(job.fixes, shown);
 
 /** What is wrong with panels that were released before. */
 export const recalledIn = ({ lists }: { lists: Pick<JobDone["lists"][number], "name" | "open">[] }): string[] => lists.flatMap(({ name, open }) => open.recalled.map((l) => (lists.length > 1 ? `${name}: ${l}` : l)));
@@ -389,25 +404,21 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
   }
 
   // ---- Rules that nobody gave. What all colors lack is one question ----
-  const lacking = (no: (l: CutList, m: Made) => boolean, text: string, holds = true): string | null => {
+  const lacking = (no: (l: CutList, m: Made) => boolean, text: string, holds = true) => {
     const those = made.filter((m) => no(m.list, m));
-    if (!those.length) return null;
-    asks.push({ ask: true, places: [], holds: holds ? those.flatMap((m) => keys(usedOn(m.list))) : [], text: those.length < made.length ? `${listed(those.map((m) => m.name))}: ${text}` : text });
-    return asks.at(-1)!.text;
+    if (those.length) asks.push({ ask: true, places: [], holds: holds ? those.flatMap((m) => keys(usedOn(m.list))) : [], text: those.length < made.length ? `${listed(those.map((m) => m.name))}: ${text}` : text });
   };
-  const unfolded = lacking((l) => !l.fold, "Do the panel edges fold back? If so, how much do I add on each side? For now the cut size is only the visible face.");
+  lacking((l) => !l.fold, `${FOLD_ASK} For now the cut size is only the visible face.`);
   // Whether the grooves move is only for the cutting files.
-  if (job.cuts) lacking((l, m) => folds(l) && bendOf(m, job) === undefined, "How much length does one fold take off? A test bend at the shop shows it. For now nothing is taken off, and the grooves lie on the edges of the face.");
+  if (job.cuts) lacking((l, m) => folds(l) && bendOf(m, job) === undefined, `${BEND_ASK} A test bend at the shop shows it. For now nothing is taken off, and the grooves lie on the edges of the face.`);
   lacking((l) => !l.stock, "What size are the full sheets? Then I can count how many to buy.");
   lacking((l) => !!l.stock && l.stock.turn === undefined, "May pieces be turned on the full sheet, or does the finish have a direction? For now all lie the same way.");
   lacking((l) => !!l.stock && l.stock.gap === undefined, `How much space does the cutter need between two pieces? For now I left ${units === "in" ? '1/4"' : "6 mm"}.`, false);
   lacking((l) => l.waste === null, "Should I add anything for waste or spare panels? For now there is none.", false);
   const done = new Set(job.answered);
-  // An answer about folds changes every cut size, so a tick alone doesn't settle it.
-  if (unfolded && done.has(unfolded)) know.unshift({ ask: false, places: [], stays: true, holds: asks.find((q) => q.text === unfolded)!.holds, text: "The question about folded edges is marked as answered, but the job doesn't say what the answer is. Give what each edge adds, or 0 when none fold." });
   // General ones first, then color by color.
   const general = asks.filter((q) => !q.about);
-  return [...[...general, ...asks.filter((q) => q.about)].filter((q) => !done.has(wordingOf(q))), ...know.filter((q) => q.stays || !q.holds.length || !done.has(wordingOf(q)))].map((q, i) => ({ no: i + 1, ...q }));
+  return [...[...general, ...asks.filter((q) => q.about)].filter((q) => needsAmount(q.text) || !done.has(wordingOf(q))), ...know.filter((q) => !q.holds.length || !done.has(wordingOf(q)))].map((q, i) => ({ no: i + 1, ...q }));
 }
 
 /** What a line of a changed state looks like, for the numbers that an answer set free. */

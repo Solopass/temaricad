@@ -218,6 +218,14 @@ const cutChoice = {
 };
 
 /** Of the tools that run a whole job. */
+/** A return with a second leg, for the tools that take folds. */
+const SECOND_FOLDS = {
+  second: { type: "string", description: 'Only when the user says that edges fold a second time (a second leg, a double return): what that part adds on every side that folds, on top of fold: "1/2 in". It lies inward behind the face. secondLeft and so on go before it.' },
+  secondLeft: { type: "string" },
+  secondRight: { type: "string" },
+  secondTop: { type: "string" },
+  secondBottom: { type: "string" },
+};
 const ASKED = { type: "string", description: "What the user wrote about this job, word for word, with every size. Amounts that are not in it are refused." };
 const FOLDER = { type: "string", description: "Folder of the job in the agent folder. Leave it out for a new job; to go on with one, the folder that the last answer named." };
 const ANSWERED = { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Numbers of the questions, or of what was to look at, of the last run that the user has settled now. The panels they held are free then." };
@@ -442,6 +450,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         right: { type: "string" },
         top: { type: "string" },
         bottom: { type: "string" },
+        ...SECOND_FOLDS,
         notchFold: { type: "string", description: "The same for the edges of notches and openings." },
         bend: { type: "string", description: "What one fold takes off, only when the user says it." },
         clearance: { type: "string", description: 'How far the folded edges at the top and bottom stop short of the corners. Without it 4 mm. "0 in" when the user asks for square cut-outs in the corners as large as the folds.' },
@@ -549,6 +558,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         right: { type: "string" },
         top: { type: "string" },
         bottom: { type: "string" },
+        ...SECOND_FOLDS,
+        bend: { type: "string", description: "What one fold takes off, from the shop's test bend, with its unit. Only for cutting files, and only as the user gives it." },
         waste: { type: "number", minimum: 0, maximum: 100, description: "Percent, only as the user gives it." },
         sheet: { type: "string", description: 'The size of a full sheet of material: "62 x 196 in". Only as the user gives it.' },
         gap: { type: "string", description: "Room for the cutter between two pieces, only as the user gives it." },
@@ -637,6 +648,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         right: { type: "string" },
         top: { type: "string" },
         bottom: { type: "string" },
+        ...SECOND_FOLDS,
         bend: { type: "string", description: "What one fold takes off, from the shop's test bend, with its unit. Only when the user names it." },
         waste: { type: "number", minimum: 0, maximum: 100, description: "Percent." },
         sheet: { type: "string", description: 'The size of a full sheet of material: "48 x 96 in".' },
