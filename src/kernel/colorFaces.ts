@@ -492,12 +492,20 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     foundTree.insert({ ...f.box, f });
   }
   evened();
+  for (const f of found) closedByLines(f);
   for (const f of found) {
     // Three sides in common, and the fourth goes on beneath what covers it.
     const c = wholes.filter((q) => overlap(q.box, f.box) > 0.95 * boxArea(f.box) && (["minX", "maxX", "minY", "maxY"] as const).filter((e) => Math.abs(q.box[e] - f.box[e]) < 0.5 + joint).length === 3).sort((p, q) => boxArea(p.box) - boxArea(q.box))[0];
     if (c) f.whole = c.pts;
   }
-  const faces: Face[] = [...own.map((f) => ({ ring: f.ring, box: f.box, own: true, seen: f.seen, ...(boards.has(f) ? { board: true as const } : {}), ...(ends(f) ? { colorEnd: ends(f)! } : {}), ...(cutOff.has(f) ? { whole: cutOff.get(f)! } : {}) })), ...found];
+  // A picture has no outline of its own.
+  const inLines = new Map<Own, Box>();
+  for (const f of own) if (f.picture && !lined(f)) {
+    const was = f.box;
+    closedByLines(f);
+    if ((["minX", "maxX", "minY", "maxY"] as const).some((e) => Math.abs(f.box[e] - was[e]) > 0.4)) inLines.set(f, was);
+  }
+  const faces: Face[] = [...own.map((f) => ({ ring: f.ring, box: f.box, own: true, seen: f.seen, ...(boards.has(f) ? { board: true as const } : {}), ...((inLines.get(f) ?? ends(f)) ? { colorEnd: (inLines.get(f) ?? ends(f))! } : {}), ...(cutOff.has(f) ? { whole: cutOff.get(f)! } : {}) })), ...found];
   if (paint) {
     const only = faces.filter((f, i) => (i < own.length ? bare.has(own[i]) : onlyLines(f.ring, f.box)));
     // Where most of a sheet is hatched, that is how it shows this color.
@@ -536,6 +544,42 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
         const box = { ...f.box, [lo]: f.box[lo] + (low ? joint : 0), [hi]: f.box[hi] - (high1 ? joint : 0) };
         Object.assign(f, { box, ring: [{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY }, { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }] });
       }
+    }
+  }
+
+  /**
+   * Four loose lines of one kind that meet at the corners are an outline too. The color can end a hair before them, and a mark
+   * drawn over one side leaves a nick, but the panel is what the lines close in.
+   */
+  function closedByLines(f: Face) {
+    if (Math.abs(ringArea(f.ring)) < 0.93 * boxArea(f.box)) return;
+    const near1 = segs.search(grow(f.box, 1)).filter((s) => page.shapes[s.no].stroke !== null && !page.shapes[s.no].dashed);
+    for (const line of new Set(near1.map((s) => lineOf(page.shapes[s.no])))) {
+      const mine = near1.filter((s) => lineOf(page.shapes[s.no]) === line);
+      /** Where a line of this kind runs along all of a side, the place nearest to it first. */
+      const along = (up: boolean, edge: number, lo: number, hi: number): number | undefined =>
+        distinct(mine.filter((s) => s.up === up && Math.abs((up ? s.minX : s.minY) - edge) < 1).map((s) => (up ? s.minX : s.minY)))
+          .sort((p, q) => Math.abs(p - edge) - Math.abs(q - edge))
+          .find((v) => {
+            const on = mine.filter((s) => s.up === up && Math.abs((up ? s.minX : s.minY) - v) < 0.06).map((s) => (up ? [s.minY, s.maxY] : [s.minX, s.maxX])).sort((p, q) => p[0] - q[0]);
+            let [have, end] = [0, lo];
+            for (const [a, b] of on) if (Math.min(b, hi) > end) {
+              have += Math.min(b, hi) - Math.max(a, end);
+              end = Math.min(b, hi);
+            }
+            return have > 0.95 * (hi - lo);
+          });
+      const b = f.box;
+      const [minX, maxX, minY, maxY] = [along(true, b.minX, b.minY, b.maxY), along(true, b.maxX, b.minY, b.maxY), along(false, b.minY, b.minX, b.maxX), along(false, b.maxY, b.minX, b.maxX)];
+      if (minX === undefined || maxX === undefined || minY === undefined || maxY === undefined) continue;
+      const to = { minX, minY, maxX, maxY };
+      // The line of a neighbor beyond the joint runs along a side as well, but no line of this panel ends at it.
+      const moved = (["minX", "maxX", "minY", "maxY"] as const).filter((e) => Math.abs(to[e] - b[e]) > 0.1);
+      const met = moved.every((e) => mine.some((s) => s.up !== e.endsWith("X") && (e.endsWith("X") ? [minY, maxY].some((v) => Math.abs(s.minY - v) < 0.06) : [minX, maxX].some((v) => Math.abs(s.minX - v) < 0.06)) && Math.abs(s[e] - to[e]) < 0.06));
+      if (moved.length > 1 || !met) continue;
+      f.box = to;
+      f.ring = [{ x: minX, y: minY }, { x: maxX, y: minY }, { x: maxX, y: maxY }, { x: minX, y: maxY }];
+      return;
     }
   }
 

@@ -299,7 +299,9 @@ export function readDims(page: SheetPage, texts: SheetText[], scale?: number, un
           // On a short stretch the line can stay outside: it comes to each end from beyond.
           const beyond = () => linesAt(up, at).some((l) => Math.abs(l.b - a) < 1 && l.b - l.a > 1.5) && linesAt(up, at).some((l) => Math.abs(l.a - b) < 1 && l.b - l.a > 1.5);
           if (need > 0.5 && have < 0.8 * need && (inside || !beyond())) continue;
-          out.push({ d: { up, at, a, b, value, text: t.text, inside }, off: Math.abs(at - c), line: need > 0.5 ? 1 : 0 });
+          // On one hardly longer than its text the line shows only as a bit at each end.
+          const bits = () => linesAt(up, at).some((l) => Math.abs(l.a - a) < 0.5 && l.b - l.a > 1.5 && l.b < s) && linesAt(up, at).some((l) => Math.abs(l.b - b) < 0.5 && l.b - l.a > 1.5 && l.a > s);
+          out.push({ d: { up, at, a, b, value, text: t.text, inside }, off: Math.abs(at - c), line: need > 0.5 || (inside && Math.abs(at - c) < deep && bits()) ? 1 : 0 });
         }
       }
     }
@@ -328,7 +330,9 @@ export function readDims(page: SheetPage, texts: SheetText[], scale?: number, un
     const fits = ({ d }: Pick) => k !== undefined && Math.abs((d.b - d.a) * POINT_MM * k - d.value) <= slack(d.value, k);
     // One that says what is drawn is surely the right one. Beside its line a text is only believed when it fits.
     const p = ps.find(fits) ?? (ps[0]?.d.inside && ps[0].line && ps[0].off < 1 ? ps[0] : undefined);
-    if (p) dims.push(p.d);
+    // Beside a stretch that has a text of its own, a text between two ends of its own belongs there, whatever is drawn.
+    const taken = !!p && !p.d.inside && ps[0].d.inside && !!ps[0].line && ps[0].off < 1 && sized.some((q) => q.t !== t && q.picks.some(({ d }) => d.inside && Math.abs(d.at - p.d.at) < 0.1 && Math.abs(d.a - p.d.a) < 0.1 && Math.abs(d.b - p.d.b) < 0.1));
+    if (p) dims.push(taken ? ps[0].d : p.d);
     else if (ps[0]?.d.inside && ps[0].line) left.push({ t, p: ps[0] });
     for (const q of p ? [p, ...ps.filter((x) => x.d.inside && x.off < 1)] : ps.filter((x) => x.d.inside)) lines.push({ up: q.d.up, at: q.d.at, a: q.d.a, b: q.d.b });
   }
