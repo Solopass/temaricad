@@ -54,6 +54,17 @@ test("the trimmed edge of a sheet stays a question until its amount is given", a
   }
 });
 
+test("a size that doesn't fit is asked about in the job of the panel it is for, not in one of another color", async () => {
+  // The gray panel is written 64" wide and drawn 66".
+  const wall = () => cutSheet().board(300, 100, 66, 36, GRAY).dim(300, 366, 148, '64"');
+  const oak = await jobOf(wall());
+  expect(asks(oak)).not.toContain('64"');
+  const told = oak.items.filter((q) => q.text.includes('64"'));
+  expect(told.map((q) => [q.ask, q.holds.length])).toEqual([[false, 0]]);
+  expect(told[0].text).toContain("it seems to be about something else");
+  expect(asks(await jobOf(wall(), { colors: [{ color: "gray" }] }))).toContain('64"');
+});
+
 test("a rule in the instructions is not looked for on the sheet, and a size to be P-1 is", async () => {
   const words = 'Oak, 30" x 24" is P-1, add 1 3/4" on every side, full sheets 62" x 196"';
   const stock = { width: 62 * IN, height: 196 * IN };

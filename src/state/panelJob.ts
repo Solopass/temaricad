@@ -315,12 +315,22 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
   const fewer = (then: number | null, now?: number) => (then === null || now === undefined ? "" : then === now ? ` The number of full sheets stays at ${now}.` : ` Then it takes ${then} full sheets instead of ${now}.`);
   /** Whether a place has panels of this job that count. */
   const counted = (p: Place) => made.some(({ list }) => list.pieces.some((q) => !q.out && q.page === p.page && touch(q.box, p.box, 0)));
+  /** Whether the two ends of a dimension are edges of panels of this job. The sheet has the sizes of the other colors too. */
+  const spans = ({ page, box }: Place, up: boolean) => {
+    const [a, b]: ["minY" | "minX", "maxY" | "maxX"] = up ? ["minY", "maxY"] : ["minX", "maxX"];
+    const on = everyOne.filter((p) => p.page === page);
+    return on.some((p) => Math.abs(p.box[a] - box[a]) < 3) && on.some((p) => Math.abs(p.box[b] - box[b]) < 3);
+  };
 
   for (const f of first.findings) {
     // A wall on two sheets is asked with the panels that would go, or is settled when only one of the two still counts.
     if (f.kind === "same-area" && (!f.places.every(counted) || made.some(({ list }) => list.repeats.some((r) => [r.a, r.b].every((s) => f.places.some((p) => p.page === s.page && touch(p.box, s.box, 0))))))) continue;
     // The cut list finds the same places with the number of the panel.
     if (f.kind === "size-differs" && f.places.length && f.places.every((p) => differs.some((d) => d.page === p.page && f.text.includes(say(d.written)) && (touch(d.box, p.box) || alongside(d, p.box))))) continue;
+    if (f.ask && f.kind === "size-differs" && !f.places.some((p) => spans(p, f.holds === "high"))) {
+      know.push({ ask: false, text: `${f.text} No panel of this list starts and ends there, so it seems to be about something else.`, places: f.places, holds: [] });
+      continue;
+    }
     const holds = keys(f.holds === "color" ? ofSample(f.places) : reachOf(f, everyOne));
     if (f.ask) asks.push({ ask: true, text: f.ask, places: f.places, holds });
     else know.push({ ask: false, text: f.text, places: f.places, holds });
