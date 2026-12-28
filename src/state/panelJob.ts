@@ -8,12 +8,13 @@ import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
 import type { Cell, Sheet } from "../io/xlsx";
-import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, NO_KEY, type SheetColor, areaText, colorNamed, foldText, hexOf, isHatched, makeCutList, nameOf, namedColors, reasonOf, sheetColors, togetherLists, wordsOf } from "./cutList";
+import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, NO_KEY, type SheetColor, areaText, colorKey, colorNamed, foldText, hexOf, isHatched, makeCutList, nameOf, namedColors, reasonOf, sheetColors, togetherLists, wordsOf } from "./cutList";
 import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from "./cutListFiles";
 import { type StockCount, sheetText, stockSoon } from "./cutStock";
 import { stockPdf } from "./cutStockFiles";
 import { CHECK_WARNING, type FirstCheck, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
+import { type ColorState, type Holding, NOT_RIGHT, type PanelState, type Released, STATES, countText, holdLines, reachOf, release, statesOf, totalOf, withReleased } from "./openQuestions";
 
 /** What was said about cutting. What is missing was not said, and is a question. */
 export interface JobRules {
@@ -51,12 +52,17 @@ export interface PanelJob extends JobRules {
   total?: number;
   /** What the last run came to. */
   before?: JobResult;
+  /** The job makes cutting files too, so what only they need to know is asked as well. */
+  cuts?: boolean;
+  /** Panels that a person released before, by color, and what is typed to release now: "P-1, P-7", "all" or "none". */
+  released?: Record<string, Released[]>;
+  release?: string;
 }
 /** What one run came to, to say at the next one what is different. */
 export interface JobResult {
-  colors: { color: string; name: string; panels: number; face: number; sheets?: number; /** In words. Missing in jobs of older versions. */ fold?: string; waste?: string; sizes: { id: string; width: number; height: number; count: number }[] }[];
+  colors: { color: string; name: string; panels: number; face: number; sheets?: number; /** In words. Missing in jobs of older versions. */ fold?: string; waste?: string; sizes: { id: string; width: number; height: number; count: number; /** How many wait for an answer. Missing for none, and in jobs of older versions. */ waiting?: number }[]; /** How many panels are in each state. Missing in jobs of older versions. */ open?: number; waiting?: number; released?: number }[];
 }
-export interface JobItem {
+export interface JobItem extends Holding {
   /** As on the marked PDF. Questions come first. */
   no: number;
   text: string;
@@ -65,10 +71,16 @@ export interface JobItem {
   /** The type and color it is about, where the job has several. */
   about?: string;
   places: Place[];
+  /** Saying that it is settled doesn't help: the job has to change first. */
+  stays?: true;
 }
 export interface JobDone {
   files: { name: string; data: Uint8Array | string }[];
-  lists: { color: string; name: string; list: CutList; stock: StockCount | null; numbers: CutNumber[] }[];
+  lists: { color: string; name: string; list: CutList; stock: StockCount | null; numbers: CutNumber[]; open: ColorState }[];
+  /** By the keys of the panels. */
+  states: Map<string, PanelState>;
+  /** Everything that is released now, for job.json. */
+  released: Record<string, Released[]>;
   items: JobItem[];
   message: string;
   summary: string;
@@ -101,6 +113,7 @@ const wallWords = (t: string) => t.toLowerCase().replace(/(^|[\s-])[a-z]/g, (c) 
 interface Made {
   color: string;
   name: string;
+  shown: SheetColor;
   list: CutList;
   stock: StockCount | null;
   rules: JobRules;
@@ -167,7 +180,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
       if (!list.count) throw new CutListProblem("No panels were counted.");
       const stock = await stockSoon(list, stop);
       if (stock === undefined) return undefined;
-      made.push({ color: wordsOf(color), name, list, stock, rules, numbers: list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, id: p.id, width: p.width, height: p.height }])) });
+      made.push({ color: wordsOf(color), name, shown: color, list, stock, rules, numbers: list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, id: p.id, width: p.width, height: p.height }])) });
     } catch (e) {
       // One of several colors without panels is something to know, not the end of the job.
       if (!(e instanceof CutListProblem) || !several) throw e;
@@ -182,10 +195,15 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   for (const m of made) elses.push(await otherwise(m.list, stop));
   if (stop()) return undefined;
 
-  const items = itemsOf(first, made, elses, several, job);
+  const items = itemsOf(first, made, elses, several, job, pages);
   const { units } = made[0].list;
+  const states = statesOf(items, made.flatMap(({ list }) => list.pieces.flatMap((p) => (p.out ? [] : [p.key]))));
+  const folded = made.map((m) => { const { fold, units } = m.list; const bend = bendOf(m, job); return `${fold ? foldText(fold, units) : "not given"}${fold && bend !== undefined ? `, ${lengthText(bend, units)} taken off for each fold` : ""}`; });
+  let released = job.released ?? {};
+  if (job.release?.trim()) released = release(job.release, made.map(({ color, name, list }, i) => ({ color, name, list, fold: folded[i], states })), released);
+  const opens = made.map(({ color, list }, i) => withReleased(list, folded[i], states, released[color] ?? []));
   const message = questionsOf(items, job.pdf);
-  const result: JobResult = { colors: made.map(({ color, name, list, stock }) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), fold: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste === null ? "not given" : `${list.waste}%`, sizes: list.sizes.map((s) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count })) })) };
+  const result: JobResult = { colors: made.map(({ color, name, list, stock }, i) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), fold: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste === null ? "not given" : `${list.waste}%`, sizes: list.sizes.map((s, k) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count, ...(opens[i].sizes[k].waiting ? { waiting: opens[i].sizes[k].waiting } : {}) })), ...(({ open, waiting, released }) => ({ open, waiting, released }))(totalOf(opens[i].sizes)) })) };
 
   const files: JobDone["files"] = [];
   const names = new Set<string>();
@@ -197,11 +215,16 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   };
   const notes: string[] = [];
   const asks: Cell[][] = items.filter((q) => q.ask).map((q) => [q.no, uniq(q.places.map((p) => p.page)).join(", ") || null, wordingOf(q)]);
-  const tab: Sheet[] = asks.length ? [{ name: "Questions", widths: [8, 10, 120], rows: [["No.", "Page", "Question, with its number on the marked PDF"], ...asks] }] : [];
+  const waits: Cell[][] = made.flatMap(({ name }, i) => opens[i].sizes.map((s): Cell[] => [s.id, ...(several ? [name] : []), s.count, s.released || null, s.open || null, s.waiting || null, s.waits.join(", ") || null]));
+  const tab: Sheet[] = [
+    ...(asks.length ? [{ name: "Questions", widths: [8, 10, 120], rows: [["No.", "Page", "Question, with its number on the marked PDF"], ...asks] }] : []),
+    { name: "What waits", widths: [12, ...(several ? [30] : []), 10, 18, 18, 22, 60], rows: [["Panel #", ...(several ? ["Type and color"] : []), "Quantity", ...STATES.map((s) => s.words), `Waits for no. (see "${SUMMARY_FILE}")`], ...waits] },
+  ];
   // One color of several without panels is on the list of all as well.
   if (several) put("All colors cut list.xlsx", allWorkbook(togetherLists(pages, picked.map((c) => ({ color: c.color, name: c.name, list: made.find((m) => m.color === wordsOf(c.color))?.list ?? null, ...(empty.find((e) => e.name === c.name) ?? {}) })), job.fixes, job.colors.length > 0), tab));
   else put(`${fileStem(made[0].name)} cut list.xlsx`, cutWorkbook(made[0].list, made[0].name, tab));
   for (const m of made) {
+    put(`${fileStem(m.name)} open questions.pdf`, cutMarkedPdf(bytes, m.list, m.name, states).pdf);
     const marked = cutMarkedPdf(bytes, m.list, m.name);
     put(`${fileStem(m.name)} marked up.pdf`, marked.pdf);
     notes.push(...marked.notes);
@@ -211,20 +234,46 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   if (message) put(QUESTIONS_FILE, message);
   const used = new Set(picked.map((p) => wordsOf(p.color)));
   const others = job.colors.length ? namedColors(pages).filter((c) => !used.has(wordsOf(c))).map((c) => plainName(nameOf(c))) : [];
-  const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, notes: uniq(notes), files: files.map((f) => f.name), result });
+  const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, opens, notes: uniq(notes), files: files.map((f) => f.name), result });
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, lists: made.map(({ rules: _r, ...m }) => m), items, message, summary, result, others };
+  return { files, lists: made.map(({ rules: _r, shown: _s, ...m }, i) => ({ ...m, open: opens[i] })), states, released, items, message, summary, result, others };
 }
 const pick = (r: JobRules): JobRules => Object.fromEntries((["fold", "waste", "stock", "first", "prefix"] as const).flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
 
+const folds = (l: CutList) => !!l.fold && Object.values(l.fold).some((v) => typeof v === "number" && v > 0);
+/** What one fold takes off, when somebody said: only the corrections of a drawing have it. */
+const bendOf = ({ shown }: Pick<Made, "shown">, job: PanelJob) => {
+  const said = (job.fixes?.extras ?? []).filter((e) => e.bend !== undefined);
+  return (said.filter((e) => e.color !== undefined && colorNamed([shown], e.color).length).at(-1) ?? said.find((e) => e.color === undefined))?.bend;
+};
+
+/** What is wrong with panels that were released before. */
+export const recalledIn = ({ lists }: { lists: Pick<JobDone["lists"][number], "name" | "open">[] }): string[] => lists.flatMap(({ name, open }) => open.recalled.map((l) => (lists.length > 1 ? `${name}: ${l}` : l)));
+/** How many panels wait, in one line for each color, and what holds them. */
+export const waitingIn = ({ lists, items }: Pick<JobDone, "lists" | "items">): string[] =>
+  lists.flatMap(({ name, list, open }) => [`${lists.length > 1 ? `${name}. ` : ""}${countText(totalOf(open.sizes))}`, ...holdLines(items, list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, name: p.id }])))]);
+
 /** Everything to ask and to look at, once. */
-function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boolean, job: PanelJob): JobItem[] {
+function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boolean, job: PanelJob, pages: CutPage[]): JobItem[] {
   const { units } = first;
   const say = (mm: number) => lengthText(mm, units);
   const asks: Omit<JobItem, "no">[] = [];
   const know: Omit<JobItem, "no">[] = [];
   const sheet = (page: number) => first.pages.find((p) => p.page === page)?.sheet ?? `page ${page}`;
   const differs = made.flatMap(({ list }) => list.differ);
+  // ---- What an answer could change. More rather than less: see openQuestions ----
+  const usedOn = (list: CutList) => list.pieces.filter((p) => !p.out);
+  const keys = (ps: CutPiece[]) => ps.map((p) => p.key);
+  const everyOne = made.flatMap(({ list }) => usedOn(list));
+  /** Panels beside some others. */
+  const beside = (list: CutList, ps: CutPiece[]) => usedOn(list).filter((q) => ps.some((p) => p.page === q.page && touch(p.box, q.box, 3)));
+  /** Those in line whose size is only drawn: where the drawing is wrong for one, it may be so for the next. */
+  const inLine = (list: CutList, ps: CutPiece[], side: "width" | "height") => beside(list, ps).filter((q) => !q.written[side === "width" ? 0 : 1] && !q.hand && ps.some((p) => p.page === q.page && touch(p.box, q.box, 3) && (side === "width" ? Math.min(p.box.maxY, q.box.maxY) - Math.max(p.box.minY, q.box.minY) > 1 : Math.min(p.box.maxX, q.box.maxX) - Math.max(p.box.minX, q.box.minX) > 1)));
+  /** Panels of a color whose sample in the color key is one of these places. */
+  const ofSample = (places: Place[]) => {
+    const those = places.map((q) => colorKey(pages.find((p) => p.page === q.page)!).find((c) => c.sample && touch(c.sample.box, q.box, 0)));
+    return made.filter(({ shown }) => those.some((c) => !c || c.rgb.every((v, i) => Math.abs(v - shown.rgb[i]) <= 14))).flatMap(({ list }) => usedOn(list));
+  };
 
   const sizesText = (ps: { width: number; height: number }[]) => {
     const sizes = new Map<string, number>();
@@ -241,8 +290,9 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
     if (f.kind === "same-area" && (!f.places.every(counted) || made.some(({ list }) => list.repeats.some((r) => [r.a, r.b].every((s) => f.places.some((p) => p.page === s.page && touch(p.box, s.box, 0))))))) continue;
     // The cut list finds the same places with the number of the panel.
     if (f.kind === "size-differs" && f.places.length && f.places.every((p) => differs.some((d) => d.page === p.page && f.text.includes(say(d.written)) && (touch(d.box, p.box) || alongside(d, p.box))))) continue;
-    if (f.ask) asks.push({ ask: true, text: f.ask, places: f.places });
-    else know.push({ ask: false, text: f.text, places: f.places });
+    const holds = keys(f.holds === "color" ? ofSample(f.places) : reachOf(f, everyOne));
+    if (f.ask) asks.push({ ask: true, text: f.ask, places: f.places, holds });
+    else know.push({ ask: false, text: f.text, places: f.places, holds });
   }
 
   for (const [i, { name, list }] of made.entries()) {
@@ -263,36 +313,38 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
     const clear = groups.filter(([d]) => Math.abs(d.written - d.drawn) >= SMALL_OFF).slice(0, MOST_DIFFER);
     // One left over is as short by itself.
     const single = groups.length - clear.length < 2 ? groups : clear;
-    const boxes = (g: CutDiffer[]) => g.flatMap((d) => placesOf(list.pieces.filter((p) => d.pieces.includes(p.key))));
+    const those = (g: CutDiffer[]) => g.flatMap((d) => list.pieces.filter((p) => d.pieces.includes(p.key)));
+    const boxes = (g: CutDiffer[]) => placesOf(those(g));
+    const holdsOf = (g: CutDiffer[]) => uniq(g.flatMap((d) => { const ps = those([d]); return keys([...ps, ...inLine(list, ps, d.side)]); }));
     const usedOf = (d: CutDiffer) => (Math.abs(d.used - d.written) < 0.1 ? "written" : "drawn");
     for (const g of single) {
       const [d] = g;
       const ids = uniq(g.map((q) => q.id));
       const count = g.reduce((s, q) => s + q.pieces.length, 0);
-      asks.push({ ...about, ask: true, places: boxes(g), text: `${wall(g)}: ${count === 1 ? `panel ${ids[0]} is` : `${n(count, "panel")} (${listed(ids)}) are`} drawn ${say(d.drawn)} ${d.side === "height" ? "high" : "wide"}, but the size written there is ${say(d.written)}. Which one is right? I used the ${usedOf(d)} size.` });
+      asks.push({ ...about, ask: true, places: boxes(g), holds: holdsOf(g), text: `${wall(g)}: ${count === 1 ? `panel ${ids[0]} is` : `${n(count, "panel")} (${listed(ids)}) are`} drawn ${say(d.drawn)} ${d.side === "height" ? "high" : "wide"}, but the size written there is ${say(d.written)}. Which one is right? I used the ${usedOf(d)} size.` });
     }
     const rest = groups.slice(single.length);
-    if (rest.length) asks.push({ ...about, ask: true, places: rest.flatMap(boxes), text: `${single.length ? `On ${rest.length} more places` : `On ${rest.length} places`} a size is written that is not what is drawn: ${rest.slice(0, 6).map(([d]) => `${d.id} ${say(d.written)} written, ${say(d.drawn)} drawn`).join("; ")}${rest.length > 6 ? `; and ${rest.length - 6} more` : ""}. Which ones are right? I used the size in the column "In the list". The spreadsheet has all of them on the tab "Written or drawn".` });
+    if (rest.length) asks.push({ ...about, ask: true, places: rest.flatMap(boxes), holds: uniq(rest.flatMap(holdsOf)), text: `${single.length ? `On ${rest.length} more places` : `On ${rest.length} places`} a size is written that is not what is drawn: ${rest.slice(0, 6).map(([d]) => `${d.id} ${say(d.written)} written, ${say(d.drawn)} drawn`).join("; ")}${rest.length > 6 ? `; and ${rest.length - 6} more` : ""}. Which ones are right? I used the size in the column "In the list". The spreadsheet has all of them on the tab "Written or drawn".` });
 
     // ---- What the list left out or could not tell ----
     const lined = list.pieces.filter((p) => isHatched(p) && !list.areas.find((a) => a.letter === p.area)?.out);
     if (lined.length) {
       const now = made[i].stock?.sheets;
-      asks.push({ ...about, ask: true, places: placesOf(lined), text: `${n(lined.length, "piece")} ${lined.length === 1 ? "is" : "are"} drawn with lines across instead of filled in: ${sizesText(lined)}. ${lined.length === 1 ? "Does it" : "Do they"} belong to this order? I left ${lined.length === 1 ? "it" : "them"} out.${withThem(lined.length, sheets[i].hatched, now)}` });
+      asks.push({ ...about, ask: true, places: placesOf(lined), holds: [], text: `${n(lined.length, "piece")} ${lined.length === 1 ? "is" : "are"} drawn with lines across instead of filled in: ${sizesText(lined)}. ${lined.length === 1 ? "Does it" : "Do they"} belong to this order? I left ${lined.length === 1 ? "it" : "them"} out.${withThem(lined.length, sheets[i].hatched, now)}` });
     }
     // Several colors can meet at an outline: it is one question, with the first of them.
     const bare = list.outlined.filter((p) => !made.slice(0, i).some((m) => m.list.outlined.some((q) => q.page === p.page && touch(q.box, p.box, -1))) && !made.some((m) => m.list.pieces.some((q) => !q.out && q.page === p.page && touch(q.box, p.box, -1))));
-    if (bare.length) asks.push({ ...about, ask: true, places: bare.map((p) => ({ page: p.page, box: p.box })), text: `${n(bare.length, "panel")} beside the others ${bare.length === 1 ? "is" : "are"} only outlined, without the color: ${sizesText(bare)}. ${bare.length === 1 ? "Does it" : "Do they"} belong to this order? I left ${bare.length === 1 ? "it" : "them"} out.${bare.length < list.outlined.length ? "" : withThem(bare.length, sheets[i].outlined, made[i].stock?.sheets)}` });
+    if (bare.length) asks.push({ ...about, ask: true, places: bare.map((p) => ({ page: p.page, box: p.box })), holds: [], text: `${n(bare.length, "panel")} beside the others ${bare.length === 1 ? "is" : "are"} only outlined, without the color: ${sizesText(bare)}. ${bare.length === 1 ? "Does it" : "Do they"} belong to this order? I left ${bare.length === 1 ? "it" : "them"} out.${bare.length < list.outlined.length ? "" : withThem(bare.length, sheets[i].outlined, made[i].stock?.sheets)}` });
     for (const q of list.repeats) {
       const those = list.pieces.filter((p) => !p.out && q.b.keys.includes(p.key));
       const [a, b] = [sheet(q.a.page), sheet(q.b.page)];
-      asks.push({ ...about, ask: true, places: [q.a, q.b].map(({ page, box }) => ({ page, box })), text: `${a === b ? `Two places on ${a}` : `${a} and ${b} both`} seem to show the same part of a wall, at grid line${q.grids.length > 1 ? "s" : ""} ${listed(q.grids)}. Is it one wall, so that its panels are needed once? For now I counted both. If it is one, the ${n(those.length, "panel")} on ${a === b ? "the second place" : b} ${those.length === 1 ? "goes" : "go"} out (${listed(uniq(those.map((p) => p.id)))}, ${areaText(those.reduce((s, p) => s + p.face, 0), units)}).${list.repeats.length > 1 ? "" : fewer(sheets[i].once, made[i].stock?.sheets)}` });
+      asks.push({ ...about, ask: true, places: [q.a, q.b].map(({ page, box }) => ({ page, box })), holds: uniq([...q.a.keys, ...q.b.keys, ...keys(usedOn(list).filter((p) => [q.a, q.b].some((s) => s.page === p.page && touch(s.box, p.box, 0))))]), text: `${a === b ? `Two places on ${a}` : `${a} and ${b} both`} seem to show the same part of a wall, at grid line${q.grids.length > 1 ? "s" : ""} ${listed(q.grids)}. Is it one wall, so that its panels are needed once? For now I counted both. If it is one, the ${n(those.length, "panel")} on ${a === b ? "the second place" : b} ${those.length === 1 ? "goes" : "go"} out (${listed(uniq(those.map((p) => p.id)))}, ${areaText(those.reduce((s, p) => s + p.face, 0), units)}).${list.repeats.length > 1 ? "" : fewer(sheets[i].once, made[i].stock?.sheets)}` });
     }
     const used = list.pieces.filter((p) => !p.out);
     const thin = list.checks.find((c) => c.kind === "thin");
     if (thin) {
       const those = used.filter((p) => Math.min(p.width, p.height) < 100);
-      asks.push({ ...about, ask: true, places: placesOf(those), text: `${n(those.length, "piece")} (${listed(uniq(those.map((p) => p.id)))}) ${those.length === 1 ? "is" : "are"} narrower than ${units === "in" ? '4"' : "100 mm"}. Cut ${those.length === 1 ? "it" : "them"} like that, or move a joint?` });
+      asks.push({ ...about, ask: true, places: placesOf(those), holds: keys(beside(list, those)), text: `${n(those.length, "piece")} (${listed(uniq(those.map((p) => p.id)))}) ${those.length === 1 ? "is" : "are"} narrower than ${units === "in" ? '4"' : "100 mm"}. Cut ${those.length === 1 ? "it" : "them"} like that, or move a joint?` });
     }
     const between = list.checks.find((c) => c.kind === "between");
     const doubts = new Map<string, CutPiece[]>();
@@ -301,8 +353,8 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
       // Asked above already, with both sizes.
       if (ps.every((p) => list.differ.some((d) => d.pieces.includes(p.key)))) continue;
       const long = /^(Longer than a full panel, which is .*?)\. /.exec(why);
-      if (long) asks.push({ ...about, ask: true, places: placesOf(ps), text: `${n(ps.length, "panel")} (${listed(uniq(ps.map((p) => p.id)))}) ${ps.length === 1 ? "is" : "are"} drawn longer than a full panel, which is ${long[1].slice(long[1].indexOf("which is ") + 9)}. Where does the joint go?` });
-      else know.push({ ...about, ask: false, places: placesOf(ps), text: `Not sure about ${n(ps.length, "panel")} (${listed(uniq(ps.map((p) => p.id)))}). ${why}` });
+      if (long) asks.push({ ...about, ask: true, places: placesOf(ps), holds: keys(ps), text: `${n(ps.length, "panel")} (${listed(uniq(ps.map((p) => p.id)))}) ${ps.length === 1 ? "is" : "are"} drawn longer than a full panel, which is ${long[1].slice(long[1].indexOf("which is ") + 9)}. Where does the joint go?` });
+      else know.push({ ...about, ask: false, places: placesOf(ps), holds: keys(ps), text: `Not sure about ${n(ps.length, "panel")} (${listed(uniq(ps.map((p) => p.id)))}). ${why}` });
     }
     const own = new Set(["two-kinds", "between", "first", "scale", "page-out"]);
     for (const c of list.checks) {
@@ -311,38 +363,59 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
       if (c.kind === "scale" && first.findings.some((f) => f.kind === "scale" && f.places.some((p) => p.page === c.page))) continue;
       if (c.kind === "page-out" && first.findings.some((f) => ["scan", "no-text", "scale"].includes(f.kind) && f.places.some((p) => p.page === c.page))) continue;
       const places = c.page && c.box ? [{ page: c.page, box: c.box }] : [];
-      if (c === between) asks.push({ ...about, ask: true, places, text: c.text.replace("The nearer one is in the list; ask for the true size before you order: ", "I used the nearer one. What are the true sizes? ") });
-      else if (c.kind === "first") asks.push({ ...about, ask: true, places, text: c.text.replace(/ was to get.*$/, " should be one of the first panel numbers, but I find no plain panel of that size. Which size do you mean?") });
-      else know.push({ ...about, ask: false, places, text: c.text });
+      const holds = c.kind === "first" || c.unsure === "all" ? keys(usedOn(list)) : (c.keys ?? (c.unsure ? keys(usedOn(list).filter((p) => p.page === c.page)) : []));
+      if (c === between) asks.push({ ...about, ask: true, places, holds, text: c.text.replace("The nearer one is in the list; ask for the true size before you order: ", "I used the nearer one. What are the true sizes? ") });
+      else if (c.kind === "first") asks.push({ ...about, ask: true, places, holds, text: c.text.replace(/ was to get.*$/, " should be one of the first panel numbers, but I find no plain panel of that size. Which size do you mean?") });
+      else know.push({ ...about, ask: false, places, holds, text: c.text });
     }
     // The same on every page is one line.
     for (const kind of ["area-out", "loose"] as const) {
       const those = list.checks.filter((c) => c.kind === kind);
       if (!those.length) continue;
       const places = those.flatMap((c) => (c.page && c.box ? [{ page: c.page, box: c.box }] : []));
-      know.push({ ...about, ask: false, places, text: those.length === 1 ? those[0].text : kind === "loose" ? `${those.length} pages show some of this color where no panel was made out: ${those.map((c) => /^Page \d+ shows .*? of this color/.exec(c.text)![0].replace(" of this color", "").replace("shows ", "")).join(", ")}. The largest piece of each is marked.` : those.map((c) => c.text).join(" ") });
+      know.push({ ...about, ask: false, places, holds: [], text: those.length === 1 ? those[0].text : kind === "loose" ? `${those.length} pages show some of this color where no panel was made out: ${those.map((c) => /^Page \d+ shows .*? of this color/.exec(c.text)![0].replace(" of this color", "").replace("shows ", "")).join(", ")}. The largest piece of each is marked.` : those.map((c) => c.text).join(" ") });
     }
   }
 
+  // ---- Panels that no full sheet is large enough for, and folds in places that a rule for four sides says nothing about ----
+  for (const { name, list, stock } of made) {
+    const about = several ? { about: name } : {};
+    const wide = new Set(stock?.tooLarge.filter((t) => !t.turned || list.stock!.turn !== undefined).map((t) => stock.pieces[t.piece].id));
+    const large = usedOn(list).filter((p) => wide.has(p.id));
+    if (large.length) asks.push({ ...about, ask: true, places: placesOf(large), holds: keys(large), text: `${n(large.length, "panel")} (${listed(uniq(large.map((p) => p.id)))}) ${large.length === 1 ? "does" : "do"} not fit on a full sheet of ${sheetText(list.stock!, units)}, as pieces may lie. Is there a larger sheet, or where does a joint go?` });
+    const odd = new Set(folds(list) ? list.sizes.filter((s) => !s.rect).map((s) => s.id) : []);
+    const cut = usedOn(list).filter((p) => odd.has(p.id));
+    if (cut.length) asks.push({ ...about, ask: true, places: placesOf(cut), holds: keys(cut), text: `${n(cut.length, "panel")} (${listed(uniq(cut.map((p) => p.id)))}) ${cut.length === 1 ? "has" : "have"} a notch or a slanted edge. Do the edges there fold back too, and by how much? The cut size is the rectangle around the face, with the folds of its four sides.` });
+  }
+
   // ---- Rules that nobody gave. What all colors lack is one question ----
-  const lacking = (no: (l: CutList) => boolean, text: string) => {
-    const those = made.filter((m) => no(m.list));
-    if (those.length) asks.push({ ask: true, places: [], text: those.length < made.length ? `${listed(those.map((m) => m.name))}: ${text}` : text });
+  const lacking = (no: (l: CutList, m: Made) => boolean, text: string, holds = true): string | null => {
+    const those = made.filter((m) => no(m.list, m));
+    if (!those.length) return null;
+    asks.push({ ask: true, places: [], holds: holds ? those.flatMap((m) => keys(usedOn(m.list))) : [], text: those.length < made.length ? `${listed(those.map((m) => m.name))}: ${text}` : text });
+    return asks.at(-1)!.text;
   };
-  lacking((l) => !l.fold, "Do the panel edges fold back? If so, how much do I add on each side? For now the cut size is only the visible face.");
+  const unfolded = lacking((l) => !l.fold, "Do the panel edges fold back? If so, how much do I add on each side? For now the cut size is only the visible face.");
+  // Whether the grooves move is only for the cutting files.
+  if (job.cuts) lacking((l, m) => folds(l) && bendOf(m, job) === undefined, "How much length does one fold take off? A test bend at the shop shows it. For now nothing is taken off, and the grooves lie on the edges of the face.");
   lacking((l) => !l.stock, "What size are the full sheets? Then I can count how many to buy.");
   lacking((l) => !!l.stock && l.stock.turn === undefined, "May pieces be turned on the full sheet, or does the finish have a direction? For now all lie the same way.");
-  lacking((l) => !!l.stock && l.stock.gap === undefined, `How much space does the cutter need between two pieces? For now I left ${units === "in" ? '1/4"' : "6 mm"}.`);
-  lacking((l) => l.waste === null, "Should I add anything for waste or spare panels? For now there is none.");
+  lacking((l) => !!l.stock && l.stock.gap === undefined, `How much space does the cutter need between two pieces? For now I left ${units === "in" ? '1/4"' : "6 mm"}.`, false);
+  lacking((l) => l.waste === null, "Should I add anything for waste or spare panels? For now there is none.", false);
   const done = new Set(job.answered);
+  // An answer about folds changes every cut size, so a tick alone doesn't settle it.
+  if (unfolded && done.has(unfolded)) know.unshift({ ask: false, places: [], stays: true, holds: asks.find((q) => q.text === unfolded)!.holds, text: "The question about folded edges is marked as answered, but the job doesn't say what the answer is. Give what each edge adds, or 0 when none fold." });
   // General ones first, then color by color.
   const general = asks.filter((q) => !q.about);
-  return [...[...general, ...asks.filter((q) => q.about)].filter((q) => !done.has(wordingOf(q))), ...know].map((q, i) => ({ no: i + 1, ...q }));
+  return [...[...general, ...asks.filter((q) => q.about)].filter((q) => !done.has(wordingOf(q))), ...know.filter((q) => q.stays || !q.holds.length || !done.has(wordingOf(q)))].map((q, i) => ({ no: i + 1, ...q }));
 }
 
+/** What a line of a changed state looks like, for the numbers that an answer set free. */
+const freed = (was: JobResult["colors"][number], now: JobResult["colors"][number]) => now.sizes.filter((s) => { const old = was.sizes.find((q) => q.id === s.id); return !!old?.waiting && !s.waiting; }).map((s) => s.id);
+
 /** Numbered lines, with the type and color above those that are about one. */
-const linesOf = (items: JobItem[]) => items.flatMap((q, i) => [...(q.about !== items[i - 1]?.about ? [...(i ? [""] : []), ...(q.about ? [`${q.about}:`] : [])] : []), `${q.no}. ${q.text}`]);
-export function questionsOf(items: JobItem[], pdf: string): string {
+const linesOf = (items: Omit<JobItem, "holds">[]) => items.flatMap((q, i) => [...(q.about !== items[i - 1]?.about ? [...(i ? [""] : []), ...(q.about ? [`${q.about}:`] : [])] : []), `${q.no}. ${q.text}`]);
+export function questionsOf(items: Omit<JobItem, "holds">[], pdf: string): string {
   const asks = items.filter((q) => q.ask);
   if (!asks.length) return "";
   const marked = asks.some((q) => q.places.length);
@@ -363,6 +436,11 @@ export function changesOf(before: JobResult, now: JobResult, units: SheetUnits):
     if (was.sheets !== c.sheets) out.push(`${c.name}: ${c.sheets === undefined ? "no full sheets counted" : n(c.sheets, "full sheet")}, before ${was.sheets ?? "not counted"}.`);
     // The sizes below are those of the visible face, so a fold changes none of them.
     for (const [k, what] of [["fold", "folded edges"], ["waste", "waste"]] as const) if (was[k] !== undefined && was[k] !== c[k]) out.push(`${c.name}: ${what} ${c[k]}, before ${was[k]}${k === "fold" ? ", so the cut sizes are others" : ""}.`);
+    if (was.waiting !== undefined && c.waiting !== undefined && was.waiting !== c.waiting) {
+      const no = freed(was, c);
+      out.push(`${c.name}: ${n(c.waiting, "panel")} ${c.waiting === 1 ? "waits" : "wait"} for an answer, before ${was.waiting}.${no.length ? ` Without an open question now: ${listed(no, 20)}.` : ""}`);
+    }
+    if (was.released !== undefined && was.released !== c.released) out.push(`${c.name}: ${n(c.released ?? 0, "panel")} released by you, before ${was.released}.`);
     const size = (s: { width: number; height: number }) => `${lengthText(s.width, units)} x ${lengthText(s.height, units)}`;
     const lines: string[] = [];
     for (const s of c.sizes) {
@@ -387,12 +465,13 @@ interface Told {
   items: JobItem[];
   units: SheetUnits;
   others: string[];
+  opens: ColorState[];
   notes: string[];
   files: string[];
   result: JobResult;
 }
 /** The page to read first: what came out, what it stands on, and what is open. */
-function summaryOf({ job, made, empty, sheets, items, units, others, notes, files, result }: Told): string {
+function summaryOf({ job, made, empty, sheets, items, units, others, opens, notes, files, result }: Told): string {
   const out: string[] = [`Panel job: ${job.pdf}`, "", CUT_WARNING, ""];
   const [asks, know] = [items.filter((q) => q.ask), items.filter((q) => !q.ask)];
   for (const [i, { name, list, stock }] of made.entries()) {
@@ -418,6 +497,14 @@ function summaryOf({ job, made, empty, sheets, items, units, others, notes, file
     const lines = changesOf(job.before, result, units);
     out.push("CHANGED SINCE THE LAST RUN", ...(lines.length ? lines.map((l) => `  ${l}`) : ["  Nothing in the counts, sizes, folds and numbers."]), "");
   }
+  const recalled = recalledIn({ lists: made.map(({ name }, i) => ({ name, open: opens[i] })) });
+  if (recalled.length) out.push("STOP: RELEASED PANELS HAVE CHANGED", ...recalled.map((l) => `  ${l}`), "");
+  out.push("WHAT WAITS FOR AN ANSWER");
+  for (const [i, { name, list }] of made.entries()) {
+    out.push(`  ${made.length > 1 ? `${name}. ` : ""}${countText(totalOf(opens[i].sizes))}`);
+    out.push(...holdLines(items, list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, name: p.id }]))).map((l) => `    ${l}`));
+  }
+  out.push(`  ${NOT_RIGHT}`, "");
   out.push(asks.length ? `TO ASK: ${n(asks.length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.");
   if (job.answered?.length) out.push(`  ${n(job.answered.length, "question")} marked as answered ${job.answered.length === 1 ? "is" : "are"} left out.`);
   out.push("", "LOOK AT THIS YOURSELF", ...(know.length ? linesOf(know).map((l) => (l ? `  ${l}` : l)) : ["  Nothing was found."]), `  ${CHECK_WARNING}`, "", "FILES", ...files.map((f) => `  ${f}`), ...(notes.length ? ["", ...notes] : []));

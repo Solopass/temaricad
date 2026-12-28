@@ -14,17 +14,20 @@ import { lengthText } from "../kernel/readPanels";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
 import { areaText } from "../state/cutList";
+import { totalOf } from "../state/openQuestions";
 import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
-import { SUMMARY_FILE, wordingOf } from "../state/panelJob";
+import { SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
 import { openHere } from "./openPdf";
 
 export interface JobAsk {
   /** The PDF, or the folder of a job that ran before. */
   from: string;
   out?: string;
-  set: Partial<Omit<JobFile, "last" | "answered">>;
+  set: Partial<Omit<JobFile, "last" | "answered" | "released">>;
   /** Numbers of questions of the last run that have their answer. */
   answered?: number[];
+  /** Panels to release for cutting: "P-1, P-7", "all" or "none". */
+  release?: string;
 }
 const [JOB, FIXES, DRAWING] = [JOB_FILE, FIXES_FILE, DRAWING_FILE];
 
@@ -59,7 +62,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   const drawing = join(folder, FIXES);
   const print = pdfPrint(bytes);
   const fixes = existsSync(drawing) ? fixesOf(parseDocument(readFileSync(drawing, "utf8")).doc.cutFixes, { bytes: bytes.length, print }) : undefined;
-  const run = (await runJob({ open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf, old, set: ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(fixes ? { fixes } : {}) }))!;
+  const run = (await runJob({ open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf, old, set: ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.release === undefined ? {} : { release: ask.release }), ...(fixes ? { fixes } : {}) }))!;
 
   // Someone may have moved holes in the drawing by hand. That work is not lost with a new run.
   const made = join(folder, DRAWING);
@@ -89,19 +92,21 @@ function listAnswer({ done, cuts }: ListRun, folder: string, pdf: string, { look
   return {
     folder,
     first: SUMMARY_FILE,
-    colors: done.lists.map(({ name, list, stock }) => ({ color: name, panels: list.count, sizes: list.sizes.length, face: areaText(list.face, units), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), number1: list.sizes.filter((s) => s.id.endsWith("-1")).map((s) => `${s.id}: ${say(s.width)} x ${say(s.height)}`)[0] ?? null, ...(stock ? { fullSheets: stock.sheets } : {}) })),
+    colors: done.lists.map(({ name, list, stock, open }) => ({ color: name, panels: list.count, sizes: list.sizes.length, face: areaText(list.face, units), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), number1: list.sizes.filter((s) => s.id.endsWith("-1")).map((s) => `${s.id}: ${say(s.width)} x ${say(s.height)}`)[0] ?? null, ...(stock ? { fullSheets: stock.sheets } : {}), ...(({ open, waiting, released }) => ({ noOpenQuestion: open, waiting, released }))(totalOf(open.sizes)) })),
+    holds: waitingIn(done),
     ...(cuts ? { cutting: { files: cuts.files, panels: cuts.inFiles, ...(cuts.left.length ? { left: cuts.left } : {}), check: cuts.check } } : {}),
     questions: done.message,
     look,
     ...(done.others.length ? { notInJob: done.others } : {}),
     ...common,
-    next: `After an answer: correct panels with cutlist.set, cutlist.omit, cutlist.keep or cutlist.add on "${join(folder, FIXES)}" --pdf "${pdf}", or give a rule here, and run ${again} again. --answered 2,3 takes those questions off the list. Panels keep their numbers.`,
+    next: `After an answer: correct panels with cutlist.set, cutlist.omit, cutlist.keep or cutlist.add on "${join(folder, FIXES)}" --pdf "${pdf}", or give a rule here, and run ${again} again. --answered 2,3 takes those numbers off the list and frees the panels they held. Panels keep their numbers. --release "P-1, P-7" notes that you release them for cutting: only you decide that.`,
   };
 }
 function holesAnswer({ done }: HolesRun, folder: string, common: Record<string, unknown>, again: string): Record<string, unknown> {
   return {
     folder,
     first: SUMMARY_FILE,
+    ...(({ open, waiting }) => ({ noOpenQuestion: open, waiting }))(totalOf(done.open)),
     holes: done.panels.reduce((k, p) => k + p.holes, 0),
     panels: done.panels,
     ...(done.result.bare.length ? { withoutHoles: done.result.bare } : {}),

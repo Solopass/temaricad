@@ -710,7 +710,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                 <details className="shrink-0 border border-[#bbb] p-2" open={wholeOpen} onToggle={(e) => setWholeOpen(e.currentTarget.open)}>
                   <summary className="cursor-pointer"><b>Whole job in one file</b></summary>
                   <div className="flex flex-col gap-1 pt-1">
-                    {going && <JobAnswers job={going} busy={!!busy} hint="First change here what the answer changes: a panel's size, folded edges, waste or the full sheet. Then tick the question and save the job again. Panels keep their numbers." onTicked={(ticked) => setJob({ ...going, ticked })} />}
+                    {going && <JobAnswers job={going} busy={!!busy} hint="First change here what the answer changes: a panel's size, folded edges, waste or the full sheet. Then tick the question and save the job again. Panels keep their numbers." onTicked={(ticked) => setJob({ ...going, ticked })} onRelease={(release) => setJob({ ...going, release })} />}
                     <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste what the job giver wrote. Sizes and panel numbers in it are looked up on the sheets." onChange={(e) => setAsked(e.target.value)} />
                     {list && !every && <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
                     <span className="flex flex-wrap items-center gap-2">

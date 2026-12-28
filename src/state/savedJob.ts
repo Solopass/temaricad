@@ -2,7 +2,7 @@
 import { openFile } from "../io/platform";
 import { type CutExtra, type CutFixes, isEmpty, noFixes } from "../kernel/cutFixes";
 import type { CutNumber } from "./cutList";
-import { type JobFile, type SavedJob, isHoleJob, readJobZip, rulesOf } from "./jobFile";
+import { type JobFile, type SavedJob, isHoleJob, openOf, readJobZip, rulesOf } from "./jobFile";
 import { postNotice } from "./notices";
 
 const command = (detail: string) => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail }));
@@ -36,16 +36,18 @@ export async function openSavedJob(): Promise<void> {
 export interface JobInHand {
   file: JobFile;
   ticked: string[];
+  /** Panels to release with the next run, as typed. */
+  release: string;
   /** Of the last run in this window. */
   changes: string[] | null;
   message: string;
 }
-export const inHand = (file: JobFile, changes: string[] | null = null, message = ""): JobInHand => ({ file, ticked: file.answered ?? [], changes, message });
+export const inHand = (file: JobFile, changes: string[] | null = null, message = ""): JobInHand => ({ file, ticked: file.answered ?? [], release: "", changes, message });
 /** What the next run is told about the last one. */
-export function goingOn(j: JobInHand): { old: JobFile; answered: number[] } {
+export function goingOn(j: JobInHand): { old: JobFile; answered: number[]; release?: string } {
   const { answered = [], ...file } = j.file;
   const still = answered.filter((q) => j.ticked.includes(q));
-  return { old: { ...file, ...(still.length ? { answered: still } : {}) }, answered: (file.last?.questions ?? []).flatMap((q, i) => (j.ticked.includes(q) ? [i + 1] : [])) };
+  return { old: { ...file, ...(still.length ? { answered: still } : {}) }, answered: openOf(file.last).flatMap((q) => (j.ticked.includes(q.text) ? [q.no] : [])), ...(j.release.trim() ? { release: j.release } : {}) };
 }
 
 /** The numbers that panels have already: those on the drawing go before those of the last run. */

@@ -2,9 +2,10 @@
 // open one, with the same commands that a person would run one after the other: cutlist.draw, panels.number, panels.cut.
 import type { CutExtra, CutFixes, CutFold, CutStock } from "../kernel/cutFixes";
 import type { CadDocument } from "../kernel/types";
-import { fromBase64 } from "../io/base64";
 import type { CutList, CutPage } from "../state/cutList";
-import { drawArgs } from "../state/cutPanels";
+import { drawArgs, originOf } from "../state/cutPanels";
+import type { PanelState } from "../state/openQuestions";
+import { drawnParts, partFiles } from "../state/panelParts";
 import type { OpenPdf } from "../state/pdfFile";
 import { execute } from "./commands";
 import { Session, newDocument } from "./session";
@@ -34,6 +35,8 @@ export interface JobCutsOptions {
   fold?: CutFold;
   waste?: number;
   stock?: CutStock;
+  /** What each panel waits for, by its key on the list. */
+  states: Map<string, PanelState>;
 }
 
 /** Throws with what is wrong. */
@@ -54,9 +57,11 @@ export async function jobCuts(list: CutList, o: JobCutsOptions): Promise<JobCuts
   };
   const drawn = run<{ panels: number; check?: string[] }>("cutlist.draw", await drawArgs(list, o.color, o.pages, o.pdf, o.open));
   const { changed } = run<{ changed: { from: string; to: string }[] }>("panels.number", {});
-  const cut = execute(s, "panels.cut", {});
+  // As panels.cut does, sorted by what waits for an answer.
+  const cut = partFiles(s.doc, drawnParts(s.doc, s.index.ctx), { state: (p) => o.states.get(originOf(p.e)?.key ?? "") });
   const base = { doc: s.doc, panels: drawn.panels, renamed: changed.map(({ from, to }) => ({ from, to })) };
-  if (!cut.ok) return { ...base, zip: null, inFiles: 0, files: 0, left: [], check: [...(drawn.check ?? []), cut.error.message] };
-  const r = cut.data as { inFiles: number; files: unknown[]; left?: { panels: string[]; why: string }[]; check: string[]; base64: string };
-  return { ...base, zip: fromBase64(r.base64), inFiles: r.inFiles, files: r.files.length, left: r.left ?? [], check: [...new Set([...(drawn.check ?? []), ...r.check])] };
+  const left = cut.left.map(({ panels, why }) => ({ panels, why }));
+  const check = [...new Set([...(drawn.check ?? []), ...cut.check])];
+  if (!cut.files.length) return { ...base, zip: null, inFiles: 0, files: 0, left, check: [...check, "There is nothing to cut."] };
+  return { ...base, zip: cut.zip, inFiles: cut.files.reduce((n, f) => n + f.count, 0), files: cut.files.length, left, check };
 }

@@ -25,12 +25,16 @@ test("rules that nobody gave are questions, and given ones are not", async () =>
   const none = await jobOf(cutSheet());
   expect(asks(none)).toMatch(/edges fold back[\s\S]*size are the full sheets[\s\S]*waste/);
   expect(none.summary).toContain("Folded edges: NOT GIVEN");
-  expect(none.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK marked up.pdf", "Questions to send.txt"]);
-  const all = await jobOf(cutSheet(), { fold: fold(1), waste: 0, stock: { width: 60 * IN, height: 120 * IN, gap: 6, margin: 0, turn: false } });
+  expect(none.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK open questions.pdf", "PANEL COLOR A OAK marked up.pdf", "Questions to send.txt"]);
+  const rules = { fold: fold(1), waste: 0, stock: { width: 60 * IN, height: 120 * IN, gap: 6, margin: 0, turn: false } };
+  // The sheet has one notched panel, and a rule for four sides says nothing about its notch.
+  const notch = asks(await jobOf(cutSheet(), rules));
+  expect(notch).toMatch(/^1 panel \(P-\d+\) has a notch or a slanted edge\. .*$/);
+  const all = await jobOf(cutSheet(), { ...rules, answered: [notch] });
   expect(asks(all)).toBe("");
   expect(all.message).toBe("");
   expect(all.summary).toContain('1" on every side, as given');
-  expect(all.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK marked up.pdf", "PANEL COLOR A OAK sheet layouts.pdf"]);
+  expect(all.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK open questions.pdf", "PANEL COLOR A OAK marked up.pdf", "PANEL COLOR A OAK sheet layouts.pdf"]);
 });
 
 test("a rule in the instructions is not looked for on the sheet, and a size to be P-1 is", async () => {
@@ -121,7 +125,14 @@ test("tcad job keeps its folder: rules, corrections, numbers and answers", () =>
     expect(c.data.removed).toContain("Questions to send.txt");
     expect(existsSync(join(out, "Questions to send.txt"))).toBe(false);
     // Mistakes.
-    expect(tcad("job", out, "--answered", "1").error.message).toContain("no question 1");
+    expect(tcad("job", out, "--answered", "99").error.message).toContain("no question 99");
+    // What is to look at has numbers too, and holds panels until it is settled.
+    if (c.data.colors[0].waiting) expect(tcad("job", out, "--answered", "1").data.colors[0].waiting).toBeLessThan(c.data.colors[0].waiting);
+    expect(tcad("job", pdf, "--release", "all").error.message).toContain("ran before");
+    const d = tcad("job", out, "--release", "all").data.colors[0];
+    expect(d.released + d.waiting).toBe(15);
+    expect(d.released).toBeGreaterThan(0);
+    expect(tcad("job", out, "--release", "P-99").error.message).toContain("no panel P-99");
     expect(tcad("job", out, "--out", dir).code).toBe(2);
     expect(tcad("job", dir).error.message).toContain("no job ran there");
     expect(tcad("job", pdf, "--fold", "wide").code).toBe(2);
