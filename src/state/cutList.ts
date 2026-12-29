@@ -253,7 +253,7 @@ export function sheetColors(pages: CutPage[]): SheetColor[] {
       } else more.push({ name: null, ...c, area: wide(box) * high(box), count: 1 });
     }
   }
-  for (const { area: _a, count, ...c } of more.sort((a, b) => b.area - a.area)) if (count > 1 && out.length < 24 && !out.some((q) => alike(q, c))) out.push(c);
+  for (const { area: _a, count, ...c } of more.sort((a, b) => b.area - a.area)) if (count > 1 && out.length < 24 && !out.some((q) => alike(q, c))) out.push(byCode(c));
   return out;
 }
 
@@ -266,8 +266,17 @@ export function colorAt(p: CutPage, at: Vec2): SheetColor | null {
   const c = whole && (!here || alike(whole, here, 40)) ? whole : here;
   if (!c) return null;
   const named = colorKey(p).filter((k) => alike(k, c)).sort((a, b) => off(a, c) - off(b, c))[0];
-  return { name: named?.name ?? null, ...c };
+  return named ?? byCode({ name: null, ...c });
 }
+/**
+ * A color without a name goes by its code, and a job knows it by nothing else. So the window counts with exactly what the code
+ * says too: browsers paint a page a little differently, and the shade read from the pixels could give another list than the job.
+ */
+const byCode = (c: SheetColor): SheetColor => ({ ...c, ...ofCode(hexOf(c.rgb))! });
+const ofCode = (ask: string): Pick<SheetColor, "rgb" | "spread"> | null => {
+  const hex = /^#?([0-9a-f]{6})$/i.exec(ask.trim());
+  return hex && { rgb: [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)) as Rgb, spread: 12 };
+};
 const off = (a: { rgb: Rgb }, b: { rgb: Rgb }) => a.rgb.reduce((s, v, i) => s + Math.abs(v - b.rgb[i]), 0);
 
 // ---- The list ----
@@ -1339,8 +1348,8 @@ export async function readCutPage(pdf: OpenPdf, page: number): Promise<CutPage> 
 
 /** The colors whose name has these words, or the one written as #rrggbb. */
 export function colorNamed(colors: SheetColor[], ask: string): SheetColor[] {
-  const hex = /^#?([0-9a-f]{6})$/i.exec(ask.trim());
-  if (hex) return [{ name: null, rgb: [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)) as Rgb, spread: 12 }];
+  const code = ofCode(ask);
+  if (code) return [{ name: null, ...code }];
   const plain = (s: string) => ` ${s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
   const exact = colors.filter((c) => c.name && plain(c.name) === plain(ask));
   return exact.length ? exact : colors.filter((c) => c.name && plain(ask).trim().split(" ").every((w) => plain(c.name!).includes(` ${w}`)));

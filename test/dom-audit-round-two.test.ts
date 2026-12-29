@@ -68,6 +68,17 @@ describe("layout PNG export", () => {
 });
 
 describe("saveFile download", () => {
+  test("a file that took longer than a click counts goes to the downloads", async () => {
+    delete W.__TAURI_INTERNALS__;
+    W.showSaveFilePicker = async () => { throw Object.assign(new Error("Must be handling a user gesture"), { name: "SecurityError" }); };
+    URL.createObjectURL = () => "blob:x";
+    URL.revokeObjectURL = () => {};
+    try {
+      expect(await saveFile({ suggestedName: "job.zip", filters: [], data: new Uint8Array([1]) })).toEqual({ name: "job.zip", path: null });
+    } finally {
+      delete W.showSaveFilePicker;
+    }
+  });
   test("the object URL is kept for 30 seconds", async () => {
     // Other test files may leave a fake Tauri runtime or file picker behind; this is the plain browser download.
     delete W.__TAURI_INTERNALS__;
