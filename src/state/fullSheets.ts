@@ -19,6 +19,7 @@ import { sheetText, usualGap } from "./cutStock";
 import { type DrawnSheet, layoutPdf } from "./cutStockFiles";
 import { NOT_RIGHT, STATES, type StateName } from "./openQuestions";
 import type { PartSet } from "./panelParts";
+import { shownName } from "./cutList";
 
 /** A panel number that has a cutting file. */
 export interface SheetPiece {
@@ -63,6 +64,8 @@ export interface FullSheetOptions {
   stock?: CutStock;
   /** How many the list counts when all panels are laid out together. */
   together?: number;
+  /** What a type and color is called, where the drawing only knows its value. */
+  call?: (color: string) => string;
 }
 
 /** Smaller pieces are not worth keeping, mm: 12" x 24" or 300 x 600 mm. Our own choice. */
@@ -102,6 +105,7 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
     (colors.get(key) ?? colors.set(key, { color: p.color, stock, pieces: [] }).get(key)!).pieces.push(p);
   }
   if (!colors.size) return { zip: set.zip, sheets: null };
+  for (const c of colors.values()) if (c.color !== null) c.color = (o.call ?? shownName)(c.color);
   if (bare.length) left.push({ panels: bare, why: "Nobody has said how large their full sheets are." });
 
   const notes: string[] = [];
