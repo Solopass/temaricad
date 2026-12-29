@@ -6,21 +6,21 @@ permissions:
   contents: read
 jobs:
   safari:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - run: sw_vers; bun install --production
       - run: bun install --frozen-lockfile && bunx vite build | tail -1
-      - name: Whole job in Safari
+      - name: Read a file from the disk in Safari
         run: |
           sudo safaridriver --enable
-          bunx vite preview & safaridriver -p 4455 &
+          bunx vite preview --port 5184 --host 127.0.0.1 &
+          safaridriver -p 4455 &
           sleep 6
-          cp tools/try/invented.pdf /tmp/a.pdf; cp tools/try/invented.pdf ~/Downloads/a.pdf
-          PAGE=http://127.0.0.1:5184/ node tools/try/read.mjs http://127.0.0.1:4455 "$PWD/tools/try/invented.pdf" /tmp/a.pdf "$HOME/Downloads/a.pdf" || true
-          for page in http://127.0.0.1:5184/ https://solopass.github.io/temaricad/; do
-            PAGE=$page node tools/try/wd.mjs http://127.0.0.1:4455 "$PWD/tools/try/invented.pdf" 2 "$PWD/job.zip" || true
-            unzip -l job.zip | tail -20
-          done
+          cp tools/try/invented.pdf /tmp/a.pdf; mkdir -p ~/Downloads; cp tools/try/invented.pdf ~/Downloads/a.pdf
+          PAGE=http://127.0.0.1:5184/ node tools/try/read.mjs http://127.0.0.1:4455 "$PWD/tools/try/invented.pdf" /tmp/a.pdf "$HOME/Downloads/a.pdf"

@@ -13,4 +13,15 @@ try {
     let r; for (let k = 0; k < 20 && !(r = await js(() => window.__r)); k++) await new Promise(q => setTimeout(q, 200));
     console.log(file, "|", how, "|", r);
   }
+  // the real windows
+  for (const file of files) {
+    await rq("POST", S + "/url", { url: process.env.PAGE + "?" + Math.random() });
+    await new Promise(q => setTimeout(q, 2500));
+    await js(() => { window.__errs = []; addEventListener("unhandledrejection", e => __errs.push(String(e.reason))); [...document.querySelectorAll("button")].find(b => b.textContent.startsWith("Start a panel job")).click(); });
+    await new Promise(q => setTimeout(q, 700));
+    const el = await rq("POST", S + "/element", { using: "css selector", value: "input[type=file][aria-label=PDF]" });
+    await rq("POST", S + "/element/" + Object.values(el)[0] + "/value", { text: file, value: [...file] });
+    let r; for (let k = 0; k < 60; k++) { r = await js(() => [window.__errs.join(), document.querySelector("[role=dialog] [role=alert]")?.textContent, [...document.querySelectorAll("[role=dialog] [role=status]")].map(x => x.textContent).join("/"), document.querySelectorAll("input[name=cut-color]").length + " colors", [...document.querySelectorAll("nav button")].map(b => b.textContent).slice(0, 2).join()]); if (r[0] || r[1] || /done/.test(r[4])) break; await new Promise(q => setTimeout(q, 300)); }
+    console.log(file, "| Panel Job window |", JSON.stringify(r));
+  }
 } finally { await rq("DELETE", S).catch(() => {}); }
