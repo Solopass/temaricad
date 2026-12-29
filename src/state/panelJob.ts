@@ -3,7 +3,7 @@
 //
 // Counting, checking and laying out are done elsewhere (cutList, firstCheck, cutStock). Here they are put together: every
 // question once, with the number it has on the marked page, and in words what was given, what is assumed, and what is not known.
-import { type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, secondOf } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, noFixes, secondOf } from "../kernel/cutFixes";
 import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
@@ -15,7 +15,10 @@ import { stockPdf } from "./cutStockFiles";
 import { edgeCount, inRun, runText, runUnit } from "./edgeParts";
 import { CHECK_WARNING, type FirstCheck, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
+import { pdfPrint } from "../io/pdfStamp";
 import { type ColorState, type Holding, NOT_RIGHT, type PanelState, type Released, STATES, countText, holdLines, reachOf, release, statesOf, totalOf, withReleased } from "./openQuestions";
+import { MEASURE_MARKED, SITE_TAB, measureMarked, measurePdf, siteTab, spanPlace } from "./siteFiles";
+import { AGAIN_ASK, MEASURE_FILE, type SiteSettled, type SiteTyped, type SpanNumber, TAKE_ASK, resultWords, siteItems, siteName, sitesOf, spanNumbers } from "./siteSizes";
 import { type NumberOf, WALLS_FILE, labelPdf, labelSheet, wallPdf, wallTab, wallWords, wallsOf } from "./wallLists";
 
 /** What was said about cutting. What is missing was not said, and is a question. */
@@ -64,6 +67,9 @@ export interface PanelJob extends JobRules {
   /** Panels that a person released before, by color, and what is typed to release now: "P-1, P-7", "all" or "none". */
   released?: Record<string, Released[]>;
   release?: string;
+  /** The numbers that lengths to measure on site have on paper already, and what is typed about them now. */
+  spans?: SpanNumber[];
+  site?: SiteTyped;
 }
 /** What one run came to, to say at the next one what is different. */
 export interface JobResult {
@@ -94,6 +100,11 @@ export interface JobDone {
   result: JobResult;
   /** Names of colors in the color key that were not part of the job. */
   others: string[];
+  /** The corrections, with what the measurements on site changed now. Missing when they are as they were given. */
+  fixes?: CutFixes;
+  /** For job.json: the numbers of the lengths to measure. */
+  spans: SpanNumber[];
+  site: SiteSettled;
 }
 
 export const QUESTIONS_FILE = "Questions to send.txt";
@@ -125,6 +136,8 @@ const AMOUNTS = [
   { ask: PROFILE_ASK, at: 'Choose it at "Profile" above, also when there is none, press Set and save the job again.' },
   { ask: STICK_ASK, at: 'Type it at "Bought in lengths of" above, press Set and save the job again.' },
   { ask: FASTENER_ASK, at: 'Fill in "Fasteners" above, or choose none, press Set and save the job again.' },
+  { ask: TAKE_ASK, at: 'Choose it at "Measured on site" and save the job again.' },
+  { ask: AGAIN_ASK, at: 'Correct it at "Measured on site" and save the job again.' },
   { ask: THICK_ASK, at: 'Type it at "Panel thickness", press Make Holes and save the job again.' },
 ];
 /** What to do in the window about a question that needs an amount. */
@@ -215,23 +228,44 @@ async function sheetsWith(list: CutList, more: { width: number; height: number; 
 export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJob, stop: () => boolean = () => false): Promise<JobDone | undefined> {
   const picked = colorsOf(job, pages);
   const several = picked.length > 1;
-  const made: Made[] = [];
-  const empty: { name: string; problem: string }[] = [];
-  for (const { of, color, name } of picked) {
-    const rules = rulesFor(job, of);
-    try {
-      const list = makeCutList(pages, color, listOptions(job, of, color));
-      if (!list.count) throw new CutListProblem("No panels were counted.");
-      const stock = await stockSoon(list, stop);
-      if (stock === undefined) return undefined;
-      made.push({ color: wordsOf(color), unnamed: color.name === null && (!of.name || isCode(of.name)), name, shown: color, list, stock, rules, numbers: list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, id: p.id, width: p.width, height: p.height }])) });
-    } catch (e) {
-      // One of several colors without panels is something to know, not the end of the job.
-      if (!(e instanceof CutListProblem) || !several) throw e;
-      empty.push({ name, problem: e.message });
+  /** Every color, with these corrections. */
+  const countWith = (fixes: CutFixes | undefined) => {
+    const lists: Omit<Made, "stock">[] = [];
+    const empty: { name: string; problem: string }[] = [];
+    const { fixes: _f, ...rest } = job;
+    for (const { of, color, name } of picked) {
+      try {
+        const list = makeCutList(pages, color, listOptions({ ...rest, ...(fixes ? { fixes } : {}) }, of, color));
+        if (!list.count) throw new CutListProblem("No panels were counted.");
+        lists.push({ color: wordsOf(color), unnamed: color.name === null && (!of.name || isCode(of.name)), name, shown: color, list, rules: rulesFor(job, of), numbers: list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, id: p.id, width: p.width, height: p.height }])) });
+      } catch (e) {
+        // One of several colors without panels is something to know, not the end of the job.
+        if (!(e instanceof CutListProblem) || !several) throw e;
+        empty.push({ name, problem: e.message });
+      }
     }
+    return { lists, empty };
+  };
+  let counted = countWith(job.fixes);
+  if (!counted.lists.length) throw new CutListProblem(`No panels were found in any color of this job. ${counted.empty[0]?.problem ?? ""}`.trim());
+  // What was measured on site is worked out again each time, as sizes on the drawing can have been corrected since.
+  const had = job.fixes?.site ?? [];
+  const site = sitesOf(counted.lists.map((l) => l.list), job.spans ?? [], had, job.site, counted.lists.flatMap((l) => l.numbers));
+  let changedFixes: CutFixes | undefined;
+  if (JSON.stringify(site.sites) !== JSON.stringify(had)) {
+    const { site: _s, ...others } = job.fixes ?? noFixes({ name: job.pdf, bytes: bytes.length, print: pdfPrint(bytes) });
+    changedFixes = { ...others, ...(site.sites.length ? { site: site.sites } : {}) };
+    counted = countWith(changedFixes);
   }
-  if (!made.length) throw new CutListProblem(`No panels were found in any color of this job. ${empty[0]?.problem ?? ""}`.trim());
+  const made: Made[] = [];
+  const { empty } = counted;
+  for (const l of counted.lists) {
+    const stock = await stockSoon(l.list, stop);
+    if (stock === undefined) return undefined;
+    made.push({ ...l, stock });
+  }
+  const ids = new Map(made.flatMap((m) => m.numbers.map((q) => [q.key, q.id] as const)));
+  const call = (key: string) => ids.get(key) ?? "a panel";
 
   const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : []), l.hardware.stick ?? 0, l.hardware.spacing ?? 0, l.hardware.end ?? 0]).filter((v) => v > 0);
   const first = firstCheck(pages, job.asked, job.total ?? pages.length, { sizes: said, prefix: made[0].rules.prefix ?? "P-" });
@@ -239,7 +273,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   for (const m of made) elses.push(await otherwise(m, stop));
   if (stop()) return undefined;
 
-  const { items, settled } = itemsOf(first, made, elses, several, job, pages);
+  const { items, settled } = itemsOf(first, made, elses, several, job, pages, siteItems(site, made.map((m) => m.list), call).map(({ span, ...q }) => ({ ...q, places: span ? [spanPlace(span)] : [] })));
   const { units } = made[0].list;
   const states = statesOf(items, made.flatMap(({ list }) => list.pieces.flatMap((p) => (p.out ? [] : [p.key]))));
   const folded = made.map((m) => { const { fold, units } = m.list; const bend = bendOf(m, job); return `${fold ? foldText(fold, units) : "not given"}${fold && bend !== undefined ? `, ${lengthText(bend, units)} taken off for each fold` : ""}`; });
@@ -264,6 +298,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
     ...(asks.length ? [{ name: "Questions", widths: [8, 10, 120], rows: [["No.", "Page", "Question, with its number on the marked PDF"], ...asks] }] : []),
     { name: "What waits", widths: [12, ...(several ? [30] : []), 10, 18, 18, 22, 60], rows: [["Panel #", ...(several ? ["Type and color"] : []), "Quantity", ...STATES.map((s) => s.words), `Waits for no. (see "${SUMMARY_FILE}")`], ...waits] },
     wallTab(made, states),
+    ...(site.results.length ? [siteTab(site, made.map((m) => ({ name: m.name, list: m.list, before: job.numbers?.(m.color) ?? [] })), call)] : []),
   ];
   // One color of several without panels is on the list of all as well.
   if (several) put("All colors cut list.xlsx", allWorkbook(togetherLists(pages, picked.map((c) => ({ color: c.color, name: c.name, list: made.find((m) => m.color === wordsOf(c.color))?.list ?? null, ...(empty.find((e) => e.name === c.name) ?? {}) })), job.fixes, job.colors.length > 0), tab));
@@ -277,13 +312,25 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   }
   const paper = wallFiles(made, states, job.pdf);
   for (const f of paper.files) put(f.name, f.data);
+  if (site.spans.length) {
+    put(MEASURE_FILE, measurePdf(site.spans, units, job.pdf, call));
+    put(MEASURE_MARKED, measureMarked(bytes, site.spans));
+  }
   if (items.some((q) => q.places.length)) put(MARKED_FILE, firstCheckPdf(bytes, items.map(({ no, text, ask, places }) => ({ no, kind: "asked" as const, text, places, ...(ask ? { ask: text } : {}) }))).pdf);
   if (message) put(QUESTIONS_FILE, message);
   const used = new Set(picked.map((p) => wordsOf(p.color)));
   const others = job.colors.length ? namedColors(pages).filter((c) => !used.has(wordsOf(c))).map((c) => plainName(nameOf(c))) : [];
-  const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, opens, labels: paper.labels, notes: uniq(notes), files: files.map((f) => f.name), result });
+  const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, opens, labels: paper.labels, notes: uniq(notes), site: site.spans.length ? siteLines(site, made, call) : [], files: files.map((f) => f.name), result });
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, lists: made.map(({ rules: _r, shown: _s, unnamed: _u, ...m }, i) => ({ ...m, open: opens[i] })), states, released, items, settled, message, summary, result, others };
+  return { files, lists: made.map(({ rules: _r, shown: _s, unnamed: _u, ...m }, i) => ({ ...m, open: opens[i] })), states, released, items, settled, message, summary, result, others, ...(changedFixes ? { fixes: changedFixes } : {}), spans: spanNumbers(site.spans, job.spans), site };
+}
+/** What the page to read first says about measuring. */
+function siteLines(site: SiteSettled, made: Made[], call: (key: string) => string): string[] {
+  const lists = made.map((m) => m.list);
+  const say = (mm: number) => lengthText(mm, lists[0].units);
+  if (!site.results.length) return [`Nothing measured on site is in this job yet. Real walls differ from drawings, so panels for walls that stand already are measured before they are cut. "${MEASURE_FILE}" is the list to write on, and "${MEASURE_MARKED}" shows each length on the elevations.`];
+  const changed = lists.flatMap((l) => l.pieces).filter((p) => !p.out && p.drawnSize).length;
+  return [...site.results.map((r) => `${siteName(r.site.no)}: ${say(r.site.measured)} on site${r.span ? `, ${say(r.site.instead ?? r.span.drawn)} on the drawing` : ""}: ${resultWords(r, lists, call)}.`), `${changed ? `${n(changed, "panel")} ${changed === 1 ? "has" : "have"} another size because of that` : "No panel has another size because of that"}. The spreadsheet has all of them on the tab "${SITE_TAB}", with the drawn, written and new size.`];
 }
 export interface PaperLists {
   files: { name: string; data: Uint8Array }[];
@@ -318,7 +365,7 @@ export const waitingIn = ({ lists, items }: Pick<JobDone, "lists" | "items">): s
   lists.flatMap(({ name, list, open }) => [`${lists.length > 1 ? `${name}. ` : ""}${countText(totalOf(open.sizes))}`, ...holdLines(items, list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, name: p.id }])))]);
 
 /** Everything to ask and to look at, once. */
-function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boolean, job: PanelJob, pages: CutPage[]): { items: JobItem[]; settled: string[] } {
+function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boolean, job: PanelJob, pages: CutPage[], site: Omit<JobItem, "no">[]): { items: JobItem[]; settled: string[] } {
   const { units } = first;
   const say = (mm: number) => lengthText(mm, units);
   const asks: Omit<JobItem, "no">[] = [];
@@ -471,6 +518,8 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
     asks.push({ ...(several ? { about: name } : {}), ask: true, places: placesOf(those), holds: [], text: `${n(those.length, "panel")} (${listed(uniq(those.map((p) => p.id)))}) ${those.length === 1 ? "has" : "have"} a notch or a slanted edge. Does ${what.join(" and do ")} ${NOTCH_ASK} I counted them there. Without them it is ${[...(odd.profile ? [`${runText(profile! - odd.profile, units)} of profile instead of ${runText(profile!, units)}`] : []), ...(odd.fasteners ? [`${fasteners! - odd.fasteners} fasteners instead of ${fasteners}`] : [])].join(" and ")}.` });
   }
 
+  for (const q of site) (q.ask ? asks : know).push(q);
+
   // ---- Rules that nobody gave. What all colors lack is one question ----
   const lacking = (no: (l: CutList, m: Made) => boolean, say: string | ((those: Made[]) => string), holds: boolean | ((m: Made) => CutPiece[]) = true) => {
     const those = made.filter((m) => no(m.list, m));
@@ -583,12 +632,13 @@ interface Told {
   others: string[];
   opens: ColorState[];
   labels: PaperLists["labels"];
+  site: string[];
   notes: string[];
   files: string[];
   result: JobResult;
 }
 /** The page to read first: what came out, what it stands on, and what is open. */
-function summaryOf({ job, made, empty, sheets, items, units, others, opens, labels, notes, files, result }: Told): string {
+function summaryOf({ job, made, empty, sheets, items, units, others, opens, labels, site, notes, files, result }: Told): string {
   const out: string[] = [`Panel job: ${job.pdf}`, "", CUT_WARNING, ""];
   const [asks, know] = [items.filter((q) => q.ask), items.filter((q) => !q.ask)];
   for (const [i, { name, list, stock }] of made.entries()) {
@@ -622,6 +672,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, opens, labe
   out.push(`  ${NOT_RIGHT}`, "");
   out.push(asks.length ? `TO ASK: ${n(asks.length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.");
   if (job.answered?.length) out.push(`  ${n(job.answered.length, "question")} marked as answered ${job.answered.length === 1 ? "is" : "are"} left out.`);
+  if (site.length) out.push("", "MEASURED ON SITE", ...site.map((l) => `  ${l}`));
   out.push("", "LABELS AND LISTS PER WALL", ...labels.map((l) => `  "${labelsFile(l.name)}": ${n(l.labels, "label")}, one for every panel, on ${n(l.sheets, "sheet")}. Print at actual size (100%) on ${labelSheet(units)}. Every state starts on a sheet of its own, so you can print only the released ones.`), "  Stick a label on with its arrow to the top of the panel as it hangs. Its small picture shows the panel from the front.", `  "${WALLS_FILE}": every wall with its panels, to write in how many are cut, packed and hung.`);
   out.push("", "LOOK AT THIS YOURSELF", ...(know.length ? linesOf(know).map((l) => (l ? `  ${l}` : l)) : ["  Nothing was found."]), `  ${CHECK_WARNING}`, "", "FILES", ...files.map((f) => `  ${f}`), ...(notes.length ? ["", ...notes] : []));
   return `${out.join("\n")}\n`;

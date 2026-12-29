@@ -36,7 +36,7 @@ function rowsOf(list: CutList, name: string) {
   const inch = list.units === "in";
   const size = (mm: number) => +(inch ? mm / 25.4 : mm).toFixed(3);
   const round = (mm2: number) => +inArea(mm2, list.units).toFixed(2);
-  const sizes: Cell[][] = list.sizes.map((s) => [s.id, name, s.count, say(s.width), say(s.height), say(s.cutWidth), say(s.cutHeight), size(s.width), size(s.height), size(s.cutWidth), size(s.cutHeight), round(s.face), round(s.face * s.count), round(s.cover), round(s.cutWidth * s.cutHeight * s.count), s.words || "rectangle", s.written === "by hand" ? "given by hand" : s.written === "written" ? "written on the sheet" : s.written === "drawn" ? "measured from the lines" : `${s.written}, the other measured`, s.areas.map(([a, k]) => `${a}: ${k}`).join(", "), s.unsure || null]);
+  const sizes: Cell[][] = list.sizes.map((s) => [s.id, name, s.count, say(s.width), say(s.height), say(s.cutWidth), say(s.cutHeight), size(s.width), size(s.height), size(s.cutWidth), size(s.cutHeight), round(s.face), round(s.face * s.count), round(s.cover), round(s.cutWidth * s.cutHeight * s.count), s.words || "rectangle", s.written === "on site" ? "measured on site" : s.written === "by hand" ? "given by hand" : s.written === "written" ? "written on the sheet" : s.written === "drawn" ? "measured from the lines" : `${s.written}, the other measured`, s.areas.map(([a, k]) => `${a}: ${k}`).join(", "), s.unsure || null]);
   // Every piece that is not certain, on its own line.
   const unsure: Cell[][] = list.pieces.filter((p) => p.doubt && !list.areas.find((a) => a.letter === p.area)?.out).map((p) => [p.id || "not counted", p.page, p.area, say(p.width), say(p.height), p.doubt!]);
   // And every one that someone changed.

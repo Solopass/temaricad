@@ -8,7 +8,7 @@ import { type JobCuts, jobCuts } from "../api/jobCuts";
 import { Session, newDocument, newId } from "../api/session";
 import "../api/commands";
 import { bendArg, foldsArg, hardwareArg, stockArg, wasteArg } from "../api/commands/cutList";
-import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf } from "../kernel/cutFixes";
+import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf, isEmpty } from "../kernel/cutFixes";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
@@ -17,6 +17,7 @@ import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, ho
 import type { Place } from "./firstCheck";
 import { sheetsText } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
+import type { SiteTyped, SpanNumber } from "./siteSizes";
 import { type Holding, type Released } from "./openQuestions";
 import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, rulesFor, wallFiles, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
@@ -50,7 +51,7 @@ export interface JobFile extends Typed, TypedHoles {
   kept?: HoleJobResult["panels"];
   /** Panels that a person released for cutting, by color. Only `release` changes it. */
   released?: Record<string, Released[]>;
-  last?: { print: string; questions: string[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
+  last?: { print: string; questions: string[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
 }
 
 /** `93 1/2x23 1/2` or a list of them, in inches unless they say another unit. */
@@ -123,7 +124,7 @@ export function readJobFile(text: string, where = JOB_FILE): JobFile {
 }
 /** The numbers of hundreds of panels are for the program: each on one line. */
 export const jobFileText = (job: JobFile) =>
-  `${JSON.stringify(job, null, 1).replace(/\{\s+"key": ([^}]*?)\s+\}/g, (s) => s.replace(/\n\s*/g, " ")).replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+),\s+([01])\s+\]/g, "[$1, $2, $3]")}\n`;
+  `${JSON.stringify(job, null, 1).replace(/\{\s+"key": ([^}]*?)\s+\}/g, (s) => s.replace(/\n\s*/g, " ")).replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+),\s+([01])\s+\]/g, "[$1, $2, $3]").replace(/\{\s+"no": \d+,\s+"page": [^}]*\}/g, (s) => s.replace(/\n\s*/g, " "))}\n`;
 
 export interface JobInput {
   /** The PDF, open, and its bytes. They are not changed. */
@@ -142,6 +143,8 @@ export interface JobInput {
   answered?: number[];
   /** Panels to release for cutting, as typed: "P-1, P-7", "all" or "none". Only a person decides that. */
   release?: string;
+  /** What was measured on site, and who takes up the difference, as typed. The corrections keep it. */
+  site?: SiteTyped;
   /** Corrections of the panels, from the drawing that keeps them. */
   fixes?: CutFixes;
   /** Numbers that panels have by now, such as those on the drawing. Default: those of the last run. */
@@ -166,6 +169,8 @@ interface JobRun {
 export interface ListRun extends JobRun {
   kind: "list";
   done: JobDone;
+  /** The corrections from now on, where this run changed them by what was measured on site. */
+  fixes?: CutFixes;
   /** Of a job with `cuts`: Drawing.tcad, and what is in it. */
   drawing?: string;
   cuts?: JobCuts;
@@ -231,14 +236,15 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     if (i.stop?.()) return undefined;
     pages.push(await read(k));
   }
-  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
+  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last?.spans ? { spans: last.spans } : {}), ...(i.site ? { site: i.site } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
   if (!done) return undefined;
+  const fixes = done.fixes ?? i.fixes;
   let made: JobCuts | undefined;
   if (job.cuts) {
     const [l] = done.lists;
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
     const used = rulesFor(rules, rulesOf(job.colors![0]));
-    made = await jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
+    made = await jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(fixes ? { fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
     if (i.stop?.()) return undefined;
     if (made.zip) done.files.push({ name: CUTS_FILE, data: made.zip });
     // The label on a panel has the number of the file it was cut from.
@@ -253,10 +259,11 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
   return {
     kind: "list",
     done,
+    ...(done.fixes ? { fixes: done.fixes } : {}),
     ...(made ? { cuts: made, drawing } : {}),
     files: done.files,
-    job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}) } },
-    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$/),
+    job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}) } },
+    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$|^What to measure (?:on site|marked)\.pdf$/),
     changes: last ? [...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
   };
 }
@@ -290,6 +297,7 @@ export async function holesOnPage(i: Pick<JobInput, "open" | "bytes" | "name" | 
 /** Panels of one page get their holes. */
 export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   const { print, last, job, answered, stale, read } = begin(i);
+  if (i.site) throw new Error("Sizes measured on site are for a cut list. The panels of a job with holes have their sizes on the sheet: ask for a changed one.");
   if (i.release) throw new Error("A job with holes can't release panels yet: an engineer has to agree before anyone drills.");
   if (job.colors?.length) throw new Error("Holes and a cut list by color are two jobs. Make each a job of its own.");
   const total = i.open.pages;
@@ -329,7 +337,8 @@ export function jobZip(run: ListRun | HolesRun, pdf: { name: string; bytes: Uint
   const text = (v: Uint8Array | string) => (typeof v === "string" ? strToU8(v) : v);
   const own: [string, Uint8Array][] = run.files.map((f) => [f.name, text(f.data)]);
   if (run.drawing) own.push([DRAWING_FILE, strToU8(run.drawing)]);
-  if (run.kind === "list") own.push([FIXES_FILE, strToU8(serializeDocument({ ...newDocument(), ...(fixes ? { cutFixes: [fixes] } : {}) }))]);
+  const kept = run.kind === "list" ? (run.fixes ?? fixes) : undefined;
+  if (run.kind === "list") own.push([FIXES_FILE, strToU8(serializeDocument({ ...newDocument(), ...(kept && !isEmpty(kept) ? { cutFixes: [kept] } : {}) }))]);
   // A PDF is packed already.
   return zipSync({ ...Object.fromEntries(own), [JOB_FILE]: strToU8(jobFileText({ ...run.job, pdf: pdf.name })), [pdf.name]: [pdf.bytes, { level: 0 }] });
 }

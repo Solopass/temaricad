@@ -72,6 +72,28 @@ export interface CutExtra {
   stock?: CutStock;
   hardware?: CutHardware;
 }
+/** Who takes up the difference between a measured length and the drawn one: the panel at its left or lower end, the one at its right or upper end, both, all alike, the joints, or some by their places. */
+export type SiteTaker = "first" | "last" | "both" | "all" | "joints" | string[];
+/** A length measured on site, across a row of panels or an opening in it (state/siteSpans). */
+export interface SiteSize {
+  /** As on the page that says what to measure: 3 is S-3. */
+  no: number;
+  /** Its place, in points of the page: two ends along it, and a line across that it lies on. */
+  page: number;
+  side: "width" | "height";
+  from: number;
+  to: number;
+  at: number;
+  opening?: true;
+  /** mm. */
+  measured: number;
+  /** What the drawing says between the two points that were measured, when those are not the ends of the panels. */
+  instead?: number;
+  /** Missing as long as nobody has decided it. */
+  who?: SiteTaker;
+  /** What comes of it: panels, by their places, and how much larger each gets, mm. */
+  moves?: [string, number][];
+}
 export interface CutFixes {
   pdf: Omit<PdfSource, "page">;
   panels: CutFix[];
@@ -81,6 +103,7 @@ export interface CutFixes {
   sizes: { color: string; from: [number, number]; to: [number, number] }[];
   added: CutAdd[];
   extras?: CutExtra[];
+  site?: SiteSize[];
 }
 
 export interface CutPlace extends Vec2 {
@@ -100,7 +123,7 @@ export function samePanel(a: string, b: string): boolean {
 }
 
 export const noFixes = (pdf: CutFixes["pdf"]): CutFixes => ({ pdf, panels: [], areas: [], sizes: [], added: [] });
-export const isEmpty = (f: CutFixes) => !f.panels.length && !f.areas.length && !f.sizes.length && !f.added.length && !f.extras?.length;
+export const isEmpty = (f: CutFixes) => !f.panels.length && !f.areas.length && !f.sizes.length && !f.added.length && !f.extras?.length && !f.site?.length;
 /** The corrections of a PDF, known by its contents. */
 export const fixesOf = (all: CutFixes[] | undefined, pdf: { bytes: number; print: string }) => all?.find((f) => f.pdf.bytes === pdf.bytes && f.pdf.print === pdf.print);
 
@@ -170,12 +193,26 @@ function readExtra(x: any): CutExtra | null {
   return out.fold || out.stock || out.hardware || out.waste !== undefined || out.bend !== undefined ? out : null;
 }
 
+/** A difference between a wall and its drawing is no larger than this, mm. More is a slip of the pen, or another wall. */
+export const MAX_SITE = 1000;
+const TAKERS = ["first", "last", "both", "all", "joints"];
+export function readSite(x: any): SiteSize | null {
+  if (!x || typeof x !== "object" || !Number.isInteger(x.no) || x.no < 1 || !Number.isInteger(x.page) || x.page < 1 || (x.side !== "width" && x.side !== "height") || ![x.from, x.to, x.at].every(place) || x.to <= x.from) return null;
+  const long = (v: unknown): v is number => typeof v === "number" && v > 0 && v < 1e6;
+  if (!long(x.measured) || (x.instead !== undefined && !long(x.instead))) return null;
+  const keys = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= MOST && v.every((k) => text(k) && !!placeOf(k));
+  const who: SiteTaker | undefined = TAKERS.includes(x.who) ? x.who : keys(x.who) ? [...x.who] : undefined;
+  const moves = Array.isArray(x.moves) ? x.moves.slice(0, MOST).filter((m: any) => Array.isArray(m) && text(m[0]) && placeOf(m[0]) && typeof m[1] === "number" && Math.abs(m[1]) <= MAX_SITE).map((m: any): [string, number] => [m[0], m[1]]) : [];
+  return { no: x.no, page: x.page, side: x.side, from: x.from, to: x.to, at: x.at, ...(x.opening === true ? { opening: true } : {}), measured: x.measured, ...(x.instead === undefined ? {} : { instead: x.instead }), ...(who ? { who } : {}), ...(who && moves.length ? { moves } : {}) };
+}
+
 /** Saved corrections, checked again. What is damaged is left out. */
 export function readCutFixes(raw: unknown): CutFixes[] {
   return list(raw, (f): CutFixes | null => {
     const p = f.pdf;
     if (!p || !text(p.name) || !Number.isInteger(p.bytes) || p.bytes <= 0 || typeof p.print !== "string" || !/^[0-9a-f]{16}$/.test(p.print)) return null;
     const extras = list(f.extras, readExtra);
+    const site = list(f.site, readSite);
     const out: CutFixes = {
       pdf: { name: p.name, ...(typeof p.path === "string" && p.path && p.path.length <= 4000 ? { path: p.path } : {}), bytes: p.bytes, print: p.print },
       panels: list(f.panels, (x): CutFix | null => {
@@ -192,6 +229,7 @@ export function readCutFixes(raw: unknown): CutFixes[] {
         return Array.isArray(x.at) && x.at.length === 2 && x.at.every(place) && size.width && size.height ? { page: x.page, color: x.color, at: [...x.at] as [number, number], ...size } : null;
       }),
       ...(extras.length ? { extras } : {}),
+      ...(site.length ? { site } : {}),
     };
     return isEmpty(out) ? null : out;
   });
