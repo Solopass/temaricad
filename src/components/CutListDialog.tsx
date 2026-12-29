@@ -19,10 +19,12 @@ import { edgeLines, sidesText } from "../state/edgeParts";
 import { type StockCount, stockSoon } from "../state/cutStock";
 import { stockPdf } from "../state/cutStockFiles";
 import { SUMMARY_FILE, bendIn } from "../state/panelJob";
-import { type JobFile, type ListRun, jobZip, rulesOf, runJob } from "../state/jobFile";
-import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, openSavedJob, rulesToFixes } from "../state/savedJob";
+import { type JobFile, type ListRun, type SavedJob, jobZip, readJobZip, rulesOf, runJob } from "../state/jobFile";
+import { type Recut, recutJob, recutZip } from "../state/recut";
+import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, openSavedJob, rulesToFixes, today } from "../state/savedJob";
 import { host } from "../api/host";
 import { JobAnswers } from "./JobAnswers";
+import { RecutPanels } from "./RecutPanels";
 import { PdfButton } from "./PdfButton";
 import { addReport } from "../state/carryJob";
 import { drawArgs, numbersOn } from "../state/cutPanels";
@@ -186,6 +188,8 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
   const svg = useRef<SVGSVGElement>(null);
   /** The job as it was saved the last time, here or before. */
   const [job, setJob] = useState<JobInHand | null>(null);
+  /** The same as it is in its ZIP, whatever was changed in this window since. Damaged panels are cut again from it. */
+  const [savedAs, setSavedAs] = useState<SavedJob | null>(null);
   /** The job also gets the drawing and the cutting files. */
   const [cuts, setCuts] = useState(false);
   /** What a new version of the PDF changed goes into the ZIP as well. */
@@ -264,6 +268,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       start.current = going;
       setJob(going && inHand(going, saved?.version?.lines ?? null, saved?.version?.run.done.message));
       setVersion(saved?.version ?? null);
+      setSavedAs(saved && !saved.version ? saved : null);
       setFile({ name: title, bytes: kept, pages: pdf.pages, pdf: source });
       setOne(null);
       setAdding(false);
@@ -636,10 +641,38 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       if (!done) return;
       if (going && version) addReport(done, version.added);
       const asks = done.done.items.filter((q) => q.ask).length;
-      const saved = await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file, fixes) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send.${done.cuts && !done.cuts.zip ? " No cutting files could be made." : ""} Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
-      if (saved && run.current === mine) setJob(inHand(done.job, going && version && !done.changes?.length ? version.lines : done.changes, done.done.message));
+      const zip = jobZip(done, file, fixes);
+      const saved = await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: zip }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send.${done.cuts && !done.cuts.zip ? " No cutting files could be made." : ""} Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
+      if (saved && run.current === mine) {
+        setJob(inHand(done.job, going && version && !done.changes?.length ? version.lines : done.changes, done.done.message));
+        setSavedAs(readJobZip(zip, "job"));
+      }
     } catch (e) {
       if (run.current === mine) setProblem(`Not saved. ${(e as Error).message}`);
+    } finally {
+      if (run.current === mine) setBusy("");
+    }
+  };
+
+  /** Files for damaged panels, from the job as it was saved. */
+  const recut = async (ask: { panels: string; wall: string; pieces: string }): Promise<Recut | null> => {
+    if (!file || !savedAs || !open.current) return null;
+    const mine = run.current;
+    setProblem("");
+    setBusy("Finding the damaged panels in the saved job\u2026");
+    await breathe();
+    try {
+      const made = await recutJob({ open: open.current, bytes: file.bytes, name: file.name, job: savedAs.job, ...(savedAs.fixes ? { fixes: savedAs.fixes } : {}), ...(savedAs.cutting ? { cutting: savedAs.cutting } : {}), ...(savedAs.drawing ? { drawing: savedAs.drawing } : {}), ...ask, date: today(), page: async (k) => pages.find((p) => p.page === k) ?? readCutPage(open.current!, k), stop: () => run.current !== mine });
+      if (!made) return null;
+      const saved = await saveNew({ suggestedName: `${made.name}.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: recutZip(made) }, `Recut ${made.no} is saved. Open "${SUMMARY_FILE}" in it first.`);
+      if (!saved || run.current !== mine) return null;
+      // Noted for the next one, and for the job when it is saved again.
+      setSavedAs({ ...savedAs, job: made.job });
+      setJob((j) => j && { ...j, file: { ...j.file, recuts: made.job.recuts } });
+      return made;
+    } catch (e) {
+      if (run.current === mine) setProblem(`No recut was made. ${(e as Error).message}`);
+      return null;
     } finally {
       if (run.current === mine) setBusy("");
     }
@@ -794,6 +827,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                   <summary className="cursor-pointer"><b>Whole job in one file</b></summary>
                   <div className="flex flex-col gap-1 pt-1">
                     {going && <JobAnswers job={going} busy={!!busy} hint="First change here what the answer changes: a panel's size, folded edges, waste or the full sheet. Then tick the question and save the job again. Panels keep their numbers." onTicked={(ticked) => setJob({ ...going, ticked })} onRelease={(release) => setJob({ ...going, release })} />}
+                    {going && savedAs?.job.last && <RecutPanels busy={!!busy} several={savedAs.job.last.result.colors.length > 1} onRecut={recut} />}
                     <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste what the job giver wrote. Sizes and panel numbers in it are looked up on the sheets." onChange={(e) => setAsked(e.target.value)} />
                     {list && !every && <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
                     <span className="flex flex-wrap items-center gap-2">

@@ -60,6 +60,9 @@ Wall panels:
 - Words under new holes on the copy of a PDF: only panel numbers move, and only when a spot on their panel is free of lines, holes and words; sizes and notes stay and are named. Drawings whose panels were read before this need them read again.
 - Copying holes: panels standing at an angle, holes inside symbols, and rails or studs behind the panels, which the program doesn't know. Holes copied to the panels of a layout don't go into its cutting files.
 
+Damaged panels cut again:
+- Not for jobs that add holes. No DXF of the leftover piece with the panel on it, and pieces smaller than 12" x 24" are not listed. The app knows what its layouts leave over, not what lies in the shop. No shop has used it yet.
+
 Labels and lists per wall:
 - No barcodes, no labels for a roll printer or other label sheets, none for jobs that add holes to a sheet, and nothing about weight or crates. The labels have not been tried on a real label sheet.
 

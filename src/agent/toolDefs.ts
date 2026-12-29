@@ -614,6 +614,23 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     file: "job",
   },
   {
+    name: "recut_panels",
+    description:
+      "Make the files to cut damaged, lost or wrongly cut panels of a saved cut list job again, in ONE step: a cutting file and labels for just those panels, and which leftover piece they fit on. It writes a new folder inside the folder of the job; panel numbers, counts and sheets to buy stay as they are. Never run the whole job again for a damaged panel. Then tell the user what tellUser says.",
+    inputSchema: obj(
+      {
+        folder: { type: "string", description: "Name of the saved job folder that the panels are from." },
+        asked: { type: "string", description: "What the user wrote about the damaged panels, word for word." },
+        panels: { type: "array", minItems: 1, maxItems: 40, items: obj({ panel: { type: "string" }, count: { type: "integer", minimum: 1 }, color: { type: "string" } }, ["panel"]), description: 'The damaged panels and how many of each, only as the user says: [{"panel": "P-7", "count": 2}]. color only when the job has several.' },
+        wall: { type: "string", description: "The wall they are for, only when the user names it." },
+        pieces: { type: "array", minItems: 1, maxItems: 40, items: { type: "string" }, description: 'Leftover pieces that the user has, width x height: ["30 x 60 in"]. Only as the user gives them.' },
+        path: relPath(".pdf"),
+      },
+      ["folder", "asked", "panels"],
+    ),
+    file: "job",
+  },
+  {
     name: "read_cut_list",
     description:
       "Count the panels of one type and color on the pages of a PDF sheet set, by size, to answer a question about them: one number for each size, how many, and their area. For files, a drawing or a whole job use run_cut_list_job. Never count panels or work out sizes yourself. Without color it only names the colors. It draws nothing and writes no file; export_cut_list writes the files. " +
@@ -1561,6 +1578,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   run_cut_list_job: "panels",
   run_hole_job: "panels",
   carry_job: "panels",
+  recut_panels: "panels",
   read_cut_list: "panels",
   correct_cut_list: "panels",
   place_cut_list: "panels",
