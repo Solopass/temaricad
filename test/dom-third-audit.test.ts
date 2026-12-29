@@ -98,7 +98,7 @@ describe("openFile <input> fallback", () => {
       return el;
     }) as typeof document.createElement;
     try {
-      await expect(openFile([{ name: "All", extensions: ["*"] }])).rejects.toThrow("read failed");
+      await expect(openFile([{ name: "All", extensions: ["*"] }])).rejects.toThrow("\"x.tcad\" could not be read");
     } finally {
       document.createElement = create;
     }
