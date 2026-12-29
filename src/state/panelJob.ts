@@ -8,7 +8,7 @@ import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
 import type { Cell, Sheet } from "../io/xlsx";
-import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, NO_KEY, type SheetColor, areaText, colorKey, colorNamed, foldText, hexOf, isHatched, makeCutList, nameOf, namedColors, reasonOf, sheetColors, togetherLists, wordsOf } from "./cutList";
+import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, NO_KEY, type SheetColor, areaText, colorKey, colorNamed, foldText, hexOf, isCode, isHatched, makeCutList, nameOf, namedColors, reasonOf, sheetColors, shownName, togetherLists, wordsOf } from "./cutList";
 import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from "./cutListFiles";
 import { type Shift, type StockCount, gapShift, sheetText, stockSoon, trimShift } from "./cutStock";
 import { stockPdf } from "./cutStockFiles";
@@ -108,7 +108,10 @@ const BEND_ASK = "How much length does one fold take off?";
 export const THICK_ASK = "How thick are the panels?";
 /** This one can change how many sheets to buy, and what fits on one. */
 const TRIM_ASK = "How much is trimmed off each edge of a full sheet before panels are cut?";
+/** A name instead of an amount, but a tick gives none either. */
+const NAME_ASK = "What are this material and color called?";
 const AMOUNTS = [
+  { ask: NAME_ASK, at: 'Type it at "Name" above and save the job again.' },
   { ask: FOLD_ASK, at: "Type what each edge adds above, or 0 when none folds, press Set and save the job again." },
   { ask: BEND_ASK, at: 'Type it at "One fold takes off" above, or 0 for nothing, press Set and save the job again.' },
   { ask: TRIM_ASK, at: 'Type the amount at "Trim each edge" above, press Set and save the job again. 0 means nothing is trimmed.' },
@@ -132,6 +135,8 @@ const plainName = (s: string) => s.replace(/["“”]/g, " ").replace(/\s+([:,;]
 
 interface Made {
   color: string;
+  /** Neither the job nor the sheets say what it is called. */
+  unnamed: boolean;
   name: string;
   shown: SheetColor;
   list: CutList;
@@ -151,7 +156,7 @@ export function colorsOf(job: Pick<PanelJob, "colors">, pages: CutPage[]): { of:
   const out = job.colors.map((of) => {
     const fit = colorNamed(colors, of.color);
     if (fit.length !== 1) throw new CutListProblem(`${fit.length ? `"${of.color}" fits ${fit.length} colors` : `No color is called "${of.color}"`}. There are: ${colors.map((c) => c.name ?? hexOf(c.rgb)).join("; ") || "none"}.`);
-    return { of, color: fit[0], name: plainName(of.name ?? fit[0].name ?? hexOf(fit[0].rgb)) };
+    return { of, color: fit[0], name: shownName(plainName(of.name ?? fit[0].name ?? hexOf(fit[0].rgb))) };
   });
   const twice = out.find((c, i) => out.some((q, k) => k < i && wordsOf(q.color) === wordsOf(c.color)));
   if (twice) throw new CutListProblem(`"${twice.of.color}" is in the job twice.`);
@@ -209,7 +214,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
       if (!list.count) throw new CutListProblem("No panels were counted.");
       const stock = await stockSoon(list, stop);
       if (stock === undefined) return undefined;
-      made.push({ color: wordsOf(color), name, shown: color, list, stock, rules, numbers: list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, id: p.id, width: p.width, height: p.height }])) });
+      made.push({ color: wordsOf(color), unnamed: color.name === null && (!of.name || isCode(of.name)), name, shown: color, list, stock, rules, numbers: list.pieces.flatMap((p) => (p.out ? [] : [{ key: p.key, id: p.id, width: p.width, height: p.height }])) });
     } catch (e) {
       // One of several colors without panels is something to know, not the end of the job.
       if (!(e instanceof CutListProblem) || !several) throw e;
@@ -268,7 +273,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const others = job.colors.length ? namedColors(pages).filter((c) => !used.has(wordsOf(c))).map((c) => plainName(nameOf(c))) : [];
   const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, opens, labels: paper.labels, notes: uniq(notes), files: files.map((f) => f.name), result });
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, lists: made.map(({ rules: _r, shown: _s, ...m }, i) => ({ ...m, open: opens[i] })), states, released, items, settled, message, summary, result, others };
+  return { files, lists: made.map(({ rules: _r, shown: _s, unnamed: _u, ...m }, i) => ({ ...m, open: opens[i] })), states, released, items, settled, message, summary, result, others };
 }
 export interface PaperLists {
   files: { name: string; data: Uint8Array }[];
@@ -452,6 +457,7 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
   lacking((l) => !l.fold, `${FOLD_ASK} For now the cut size is only the visible face.`);
   // Whether the grooves move is only for the cutting files.
   if (job.cuts) lacking((l, m) => folds(l) && bendOf(m, job) === undefined, `${BEND_ASK} A test bend at the shop shows it. For now nothing is taken off, and the grooves lie on the edges of the face.`);
+  for (const { name, list, color, unnamed } of made) if (unnamed) asks.push({ ...(several ? { about: name } : {}), ask: true, places: placesOf(usedOn(list).slice(0, 1)), holds: [], text: `The sheets don't name the color ${color}. ${NAME_ASK} It goes on the labels and lists.` });
   lacking((l) => !l.stock, "What size are the full sheets? Then I can count how many to buy.");
   lacking((l) => !!l.stock && l.stock.turn === undefined, "May pieces be turned on the full sheet, or does the finish have a direction? For now all lie the same way.");
   /** What an answer changes, for every color it changes something for. */

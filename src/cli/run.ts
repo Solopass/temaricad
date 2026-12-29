@@ -306,7 +306,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     if (f.cuts !== undefined && typeof f.cuts !== "boolean") return bad('"cuts" takes no value.');
     if (f.cuts && !again && colors.length !== 1) return bad("--cuts makes the drawing and the cutting files of one color, so give that color with it.");
     const single = ["name", "skip", "keep", "scale"].find((k) => f[k] !== undefined);
-    if (single && colors.length !== 1) return bad(`--${single} is for one color, so give that color with it. For several, write it at the color in job.json.`);
+    if (single && colors.length !== 1 && !(single === "name" && again && f.color === undefined && ["skip", "keep", "scale"].every((k) => f[k] === undefined))) return bad(`--${single} is for one color, so give that color with it. For several, write it at the color in job.json.`);
     try {
       const typed = Object.fromEntries(RULE_FLAGS.flatMap((k) => (f[k] === undefined ? [] : [[k, f[k]]])));
       // A new gap alone is for the sheet the job has already.
@@ -322,7 +322,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       }
       const set: JobAsk["set"] = { ...typed, ...forHoles, ...(f.cuts === undefined ? {} : { cuts: f.cuts as boolean }), ...(f.asked === undefined ? {} : { asked: String(f.asked) }), ...(f.pages === undefined ? {} : { pages: whole(f.pages)! }), ...(f.color === undefined ? {} : { colors: colors.map((color) => ({ color, ...(f.name === undefined ? {} : { name: String(f.name) }), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }) })) }) };
       const out = typeof p.reserved.out === "string" ? p.reserved.out : jobFolderOf(file);
-      return render({ ok: true, command: "job", data: jobCommand({ from: file, ...(again ? {} : { out }), ...(f.pdf === undefined ? {} : { pdf: String(f.pdf) }), ...(f.oldPdf === undefined ? {} : { oldPdf: String(f.oldPdf) }), set, ...(f.answered === undefined ? {} : { answered: whole(f.answered)! }), ...(f.release === undefined ? {} : { release: Array.isArray(f.release) ? f.release.join(", ") : String(f.release) }) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+      return render({ ok: true, command: "job", data: jobCommand({ from: file, ...(again ? {} : { out }), ...(f.pdf === undefined ? {} : { pdf: String(f.pdf) }), ...(f.oldPdf === undefined ? {} : { oldPdf: String(f.oldPdf) }), set, ...(f.answered === undefined ? {} : { answered: whole(f.answered)! }), ...(f.name !== undefined && f.color === undefined ? { name: String(f.name) } : {}), ...(f.release === undefined ? {} : { release: Array.isArray(f.release) ? f.release.join(", ") : String(f.release) }) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     } catch (e) {
       return e instanceof CommandError ? bad(e.message) : fail("job", "file_format", (e as Error).message, 3);
     }

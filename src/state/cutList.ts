@@ -1323,6 +1323,11 @@ export function colorNamed(colors: SheetColor[], ask: string): SheetColor[] {
   return exact.length ? exact : colors.filter((c) => c.name && plain(ask).trim().split(" ").every((w) => plain(c.name!).includes(` ${w}`)));
 }
 export const hexOf = (rgb: Rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+const CODE = /^#[0-9a-f]{6}$/i;
+/** Whether a type and color has no name, only its value on the sheets. */
+export const isCode = (name: string) => CODE.test(name.trim());
+/** What goes on paper for a shop: a color value by itself tells nobody which material to take. */
+export const shownName = (name: string) => (isCode(name) ? `No name given, color ${name.trim()}` : name);
 
 /** What a color is called on the drawing and in corrections. */
 export const wordsOf = (c: SheetColor) => c.name ?? hexOf(c.rgb);
