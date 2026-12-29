@@ -301,6 +301,11 @@ register({
     const site = (a.site as unknown[]).map((x) => {
       const q = readSite(x);
       if (!q) throw new CommandError("bad_args", "Every entry of site needs no, page, side, from, to, at and measured.", { argument: "site" });
+      // A saved file drops what it can't read. Here that would lose a decision without a word.
+      const given = x as { who?: unknown; moves?: unknown; opening?: unknown };
+      if (given.who !== undefined && q.who === undefined) throw new CommandError("bad_args", "who must be first, last, both, all, joints, or places of panels.", { argument: "site" });
+      if (given.opening !== undefined && typeof given.opening !== "boolean") throw new CommandError("bad_args", "opening must be true or false.", { argument: "site" });
+      if (given.moves !== undefined && (!Array.isArray(given.moves) || (q.moves?.length ?? 0) !== given.moves.length)) throw new CommandError("bad_args", "moves must be pairs of a panel and mm, and needs who.", { argument: "site" });
       return q;
     });
     if (new Set(site.map((q) => q.no)).size < site.length) throw new CommandError("bad_args", "Two entries of site have the same number.", { argument: "site" });
