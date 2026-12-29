@@ -376,12 +376,18 @@ export function readJobZip(zip: Uint8Array, name: string): SavedJob {
   } catch {
     throw new Error(`"${name}" can't be read. A saved job is a ZIP that Save Whole Job made.`);
   }
+  return readJobFiles(files, name);
+}
+/** The same for its files by their paths: Safari on a Mac unpacks a ZIP by itself, and then the job is a folder. */
+export function readJobFiles(packed: Record<string, Uint8Array>, name: string): SavedJob {
+  // A Mac can write the accents of a file name in another way than the job does.
+  const files = Object.fromEntries(Object.entries(packed).map(([k, v]) => [k.normalize("NFC"), v]));
   const at = Object.keys(files).filter((f) => f === JOB_FILE || f.endsWith(`/${JOB_FILE}`)).sort((a, b) => a.length - b.length)[0];
   if (!at) throw new Error(`"${name}" has no ${JOB_FILE} in it, so it can't go on from there. Jobs saved by older versions of TemariCad don't have it: start with the PDF again.`);
   const folder = at.slice(0, -JOB_FILE.length);
   const job = readJobFile(strFromU8(files[at]), `${JOB_FILE} in "${name}"`);
   const called = job.pdf.split(/[\\/]/).pop()!;
-  const bytes = files[folder + called];
+  const bytes = files[(folder + called).normalize("NFC")];
   if (bytes && !isPdf(bytes)) throw new Error(`"${called}" in "${name}" is not a PDF.`);
   if (bytes && job.last && pdfPrint(bytes) !== job.last.print) throw new Error(`"${called}" in "${name}" is not the PDF that this job was made from.`);
   const kept = files[folder + FIXES_FILE];

@@ -1,7 +1,10 @@
 // Arrange ▸ Cut List from PDF: every panel of one type and color on the pages of a PDF, counted by size and numbered on the
 // sheet. What comes out is a spreadsheet and a marked copy of the PDF. Sizes and panels that were read wrong are corrected
 // here by clicking them; the corrections are the commands cutlist.*, and the open drawing keeps them.
-import { type PointerEvent as ReactPointerEvent, memo, useEffect, useMemo, useRef, useState } from "react";
+//
+// File ▸ Panel Job is the same window with `guided`: the parts come step by step (state/jobSteps), from the PDF through the
+// questions to the cutting files, and its questions are shown before anything is saved.
+import { type MutableRefObject, type PointerEvent as ReactPointerEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { type PdfPicture, isPdf } from "../io/pdfPage";
 import { isTauri, openFile } from "../io/platform";
 import type { Box } from "../kernel/colorFaces";
@@ -18,12 +21,15 @@ import { CUT_WARNING, UNSURE, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, 
 import { edgeLines, sidesText } from "../state/edgeParts";
 import { type StockCount, stockSoon } from "../state/cutStock";
 import { stockPdf } from "../state/cutStockFiles";
-import { SUMMARY_FILE, bendIn } from "../state/panelJob";
-import { type JobFile, type ListRun, type SavedJob, jobZip, readJobZip, rulesOf, runJob } from "../state/jobFile";
+import { type JobDone, SUMMARY_FILE, bendIn } from "../state/panelJob";
+import { type PanelState, STATES } from "../state/openQuestions";
+import { STEPS, type StepId, releaseText, rowKey, rowsNow, stepsNow, unsettled } from "../state/jobSteps";
+import { type JobFile, CUTS_FILE, type JobInput, type ListRun, type SavedJob, countJob, jobZip, readJobZip, rulesOf, runJob } from "../state/jobFile";
 import { type Recut, recutJob, recutZip } from "../state/recut";
-import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, openSavedJob, rulesToFixes, today } from "../state/savedJob";
+import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, openHoleJob, openJobFolder, openSavedJob, rulesToFixes, today } from "../state/savedJob";
 import { host } from "../api/host";
 import { JobAnswers } from "./JobAnswers";
+import { JobQuestions, JobSteps, ReleasePanels, StateLegend, statePaint, stepTodo } from "./JobGuide";
 import { RecutPanels } from "./RecutPanels";
 import { PdfButton } from "./PdfButton";
 import { SiteSizes } from "./SiteSizes";
@@ -46,8 +52,9 @@ const breathe = () => new Promise((done) => setTimeout(done, 30));
 
 const NO_SPANS: SpanNumber[] = [];
 const NO_SITES: SiteSize[] = [];
+const NO_ROWS: ReadonlySet<string> = new Set();
 /** The panels of a page, y down. */
-const Panels = memo(function Panels({ list, page, picked, chosen: one, onPanel }: { list: CutList; page: number; picked: string | null; chosen: string | null; onPanel(p: CutPiece): void }) {
+const Panels = memo(function Panels({ list, page, picked, chosen: one, states, onPanel }: { list: CutList; page: number; picked: string | null; chosen: string | null; /** Then the colors say what waits, not which size it is. */ states: Map<string, PanelState> | null; onPanel(p: CutPiece): void }) {
   return (
     <>
       {list.pieces.filter((p) => p.page === page).map((p) => {
@@ -55,7 +62,7 @@ const Panels = memo(function Panels({ list, page, picked, chosen: one, onPanel }
         const chosen = one ? p.key === one : !p.out && p.id === picked;
         return (
           <g key={p.key} role="button" aria-label={`${p.out ? "Not counted" : p.id} on page ${page}`} style={{ cursor: "pointer" }} onClick={() => onPanel(p)}>
-            <path d={pathOf(p.ring)} fill={p.out ? "#888" : sizePaint(list, p.id)} fillOpacity={p.out ? 0.35 : chosen ? 0.85 : 0.5} stroke={p.doubt && !p.out ? UNSURE : p.hand && !p.out ? "#007a33" : "#0b2e83"} strokeWidth={chosen ? 4 : (p.doubt || p.hand) && !p.out ? 2.5 : 1} vectorEffect="non-scaling-stroke">{p.doubt && <title>{p.doubt}</title>}</path>
+            <path d={pathOf(p.ring)} fill={p.out ? "#888" : states ? statePaint(states.get(p.key)) : sizePaint(list, p.id)} fillOpacity={p.out ? 0.35 : chosen ? 0.85 : 0.5} stroke={p.doubt && !p.out ? UNSURE : p.hand && !p.out ? "#007a33" : "#0b2e83"} strokeWidth={chosen ? 4 : (p.doubt || p.hand) && !p.out ? 2.5 : 1} vectorEffect="non-scaling-stroke">{p.doubt && <title>{p.doubt}</title>}</path>
             {!p.out && <text transform={`translate(${at.x} ${-at.y}) rotate(${(-angle * 180) / Math.PI})`} dy={0.36 * h} fontSize={h} fontWeight={700} fontFamily="Helvetica, Arial, sans-serif" textAnchor="middle" fill="#0b2e83">{p.id}</text>}
           </g>
         );
@@ -67,7 +74,7 @@ const Panels = memo(function Panels({ list, page, picked, chosen: one, onPanel }
 /** Edges in the words of the command. Empty: nobody said. */
 const edgesWord = (v?: Side[] | "shared") => (v === undefined ? "" : v === "shared" ? v : !v.length ? "none" : v.length === SIDES.length ? "all" : v.join(","));
 /** Folded edges, waste, the full sheets, profile and fasteners, as whoever gave the job said. Left empty they are not known, and the list says so. */
-function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, onProblem }: { fold: CutFold | null; bend?: number; waste: number | null; stock: CutStock | null; hardware: CutHardware; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): void; onProblem(text: string): void }) {
+function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, onProblem, flush }: { /** In the Panel Job window: sets what is typed before another step is shown. False: it can't be read. */ flush?: MutableRefObject<(() => boolean) | null>; fold: CutFold | null; bend?: number; waste: number | null; stock: CutStock | null; hardware: CutHardware; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): boolean; onProblem(text: string): void }) {
   const small = (v?: number) => (v === undefined ? "" : v ? lengthText(v, units) : "0");
   const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? small(firstOf(fold, k)) : ""])), ...Object.fromEntries(SIDES.map((k) => [SECOND[k], small(secondOf(fold, k) || undefined)])), bend: small(bend), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: small(stock?.margin), profile: edgesWord(hardware.profile), fasteners: edgesWord(hardware.fasteners), stick: small(hardware.stick), spacing: small(hardware.spacing), end: small(hardware.end) }) as Record<(typeof SIDES)[number] | (typeof SECOND)[(typeof SIDES)[number]] | "bend" | "waste" | "wide" | "long" | "gap" | "margin" | "profile" | "fasteners" | "stick" | "spacing" | "end", string>;
   const [typed, setTyped] = useState(show);
@@ -78,7 +85,11 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
   }, [fold && JSON.stringify(fold), bend, waste, stock && JSON.stringify(stock), JSON.stringify(hardware), units]); // eslint-disable-line react-hooks/exhaustive-deps
   /** A second fold is only asked about where something folds. */
   const again = SIDES.some((k) => /[1-9]/.test(typed[k]));
-  const set = () => {
+  const wrong = (text: string) => {
+    onProblem(text);
+    return false;
+  };
+  const set = (): boolean => {
     const args: Record<string, unknown> = { clear: true };
     try {
       for (const k of [...SIDES, ...(again ? [...SIDES.map((q) => SECOND[q]), "bend" as const] : [])]) if (typed[k].trim()) {
@@ -86,7 +97,7 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
         args[k] = v ? `${+v.toFixed(4)}mm` : 0;
       }
     } catch {
-      return onProblem(`Type what a folded edge adds like ${units === "in" ? '1" or 3/4' : "25"}, or 0 for none.`);
+      return wrong(`Type what a folded edge adds like ${units === "in" ? '1" or 3/4' : "25"}, or 0 for none.`);
     }
     if (typed.waste.trim()) args.waste = typed.waste;
     if (typed.wide.trim() || typed.long.trim()) {
@@ -96,20 +107,24 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
         args.sheet = size.map((v) => `${+v.toFixed(4)}mm`);
         for (const k of ["gap", "margin"] as const) if (typed[k].trim()) args[k] = `${+parseLength(typed[k], units === "in" ? "architectural" : "mm").toFixed(4)}mm`;
       } catch {
-        return onProblem(`Type both sides of a full sheet like ${units === "in" ? '48" and 96"' : "1220 and 2440"}, and the cutter and the trimmed edge like ${units === "in" ? '1/4"' : "6"}.`);
+        return wrong(`Type both sides of a full sheet like ${units === "in" ? '48" and 96"' : "1220 and 2440"}, and the cutter and the trimmed edge like ${units === "in" ? '1/4"' : "6"}.`);
       }
       if (turn !== undefined) args.turn = turn;
-    } else if (typed.gap.trim() || typed.margin.trim()) return onProblem("Type the size of a full sheet too.");
+    } else if (typed.gap.trim() || typed.margin.trim()) return wrong("Type the size of a full sheet too.");
     // Lengths stay with a choice that has no use for them now, so that nothing typed is lost.
     for (const k of ["profile", "fasteners"] as const) if (typed[k]) args[k] = typed[k];
     try {
       for (const [k, name] of [["stick", "profileLength"], ["spacing", "fastenerSpacing"], ["end", "fastenerEnd"]] as const) if (typed[k].trim()) args[name] = `${+parseLength(typed[k], units === "in" ? "architectural" : "mm").toFixed(4)}mm`;
     } catch {
-      return onProblem(`Type the lengths for the profile and the fasteners like ${units === "in" ? "24' and 16\"" : "6000 and 400"}.`);
+      return wrong(`Type the lengths for the profile and the fasteners like ${units === "in" ? "24' and 16\"" : "6000 and 400"}.`);
     }
-    if (Object.keys(args).length === 1 && !fold && waste === null && !stock && !Object.keys(hardware).length) return onProblem("Type what each folded edge adds, the waste, the size of a full sheet, or what goes on the edges. Only whoever gave the job knows them.");
-    onSet(args);
+    if (Object.keys(args).length === 1 && !fold && waste === null && !stock && !Object.keys(hardware).length) return wrong("Type what each folded edge adds, the waste, the size of a full sheet, or what goes on the edges. Only whoever gave the job knows them.");
+    return onSet(args);
   };
+  if (flush) flush.current = () => (JSON.stringify(typed) === JSON.stringify(show()) && turn === stock?.turn ? true : set());
+  useEffect(() => () => {
+    if (flush) flush.current = null;
+  }, [flush]);
   const along = (k: "profile" | "fasteners", label: string) => (
     <label className="flex items-center gap-1">{label} <select className="mac-field" aria-label={label} value={typed[k]} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })}>
       {[...new Set(["", "all", "left,right", "top,bottom", "none", ...(k === "profile" ? ["shared"] : []), typed[k]])].map((v) => <option key={v} value={v}>{v === "" ? "not given" : v === "none" ? "none" : v === "shared" ? "one for two panels" : v === "all" ? "all edges" : sidesText(v.split(",") as Side[])}</option>)}
@@ -150,13 +165,13 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
         )}
         <button type="submit" className="mac-btn px-2" disabled={busy}>Set</button>
       </span>
-      <span className="text-[11px] text-[#444]">{fold ? `Cut size is the face with folded edges: ${foldText(fold, units)}.` : "Folded edges are not given, so the cut size is the same as the face."} {waste === null ? "No waste is given." : ""}{stock ? "" : " With the size of a full sheet, the list says how many to buy."} Ask whoever gave the job.</span>
+      <span className="text-[11px] text-[#444]">{fold ? `Cut size is the face with folded edges: ${foldText(fold, units)}.` : "Folded edges are not given, so the cut size is the same as the face."} {waste === null ? "No waste is given." : ""}{stock ? "" : " With the size of a full sheet, the list says how many to buy."} {flush ? "Only type what somebody knows, never a guess." : "Ask whoever gave the job."}</span>
     </form>
   );
 }
 
-export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job that was saved before, to go on with. */ opened?: OpenedJob | null }) {
-  useEscape(onClose);
+export function CutListDialog({ onClose, opened, guided = false }: { onClose(): void; /** As the Panel Job window: one step after the other. */ guided?: boolean; /** A job that was saved before, to go on with. */ opened?: OpenedJob | null }) {
+  useEscape(() => void close());
   const [file, setFile] = useState<{ name: string; bytes: Uint8Array; pages: number; pdf: CutFixes["pdf"] } | null>(null);
   const [pages, setPages] = useState<CutPage[]>([]);
   const [wanted, setWanted] = useState<number[]>([]);
@@ -205,6 +220,21 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
   /** Its colors are chosen once its pages are read. */
   const start = useRef<JobFile | null>(null);
   const [wholeOpen, setWholeOpen] = useState(!!opened);
+  // ---- Only in the Panel Job window ----
+  const [step, setStep] = useState<StepId>("pdf");
+  const flush = useRef<(() => boolean) | null>(null);
+  /** The job worked out without saving it: its questions, and which panels they hold. `key` has what it was made from. */
+  const [look, setLook] = useState<{ key: string; done: Pick<JobDone, "items" | "settled" | "lists"> } | null>(null);
+  /** It could not be worked out from this, so it isn't tried again before something changes. */
+  const [failed, setFailed] = useState("");
+  /** Settled questions of a job that is not saved yet. */
+  const [loose, setLoose] = useState<string[]>([]);
+  /** Numbers that a person releases when the job is saved, for the list with this key. */
+  const [picks, setPicks] = useState<{ key: string; rows: Set<string> }>({ key: "", rows: new Set() });
+  /** What the job was made from when it was saved the last time. */
+  const [savedKey, setSavedKey] = useState<string | null>(null);
+  /** What the last ZIP has. */
+  const [zipped, setZipped] = useState<{ name: string; cuts: boolean; released: number; left: number } | null>(null);
   const [W, H] = useMemo(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))], []);
 
   useEffect(() => () => {
@@ -288,7 +318,14 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       setEvery(false);
       setAll(null);
       setAsked(going?.asked ?? "");
-      setCuts(!!going?.cuts);
+      setCuts(going ? !!going.cuts : guided);
+      setLook(null);
+      setFailed("");
+      setLoose([]);
+      setPicks({ key: "", rows: new Set() });
+      setSavedKey(null);
+      setZipped(null);
+      setStep(going ? "questions" : "pdf");
       setFirst(null);
       setFirstText("");
       setName("");
@@ -299,6 +336,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       setShown(first[0] ?? 1);
       setWanted(first);
       await read(pdf, first, [], mine);
+      if (run.current === mine && !going && pdf.pages === 1) setStep("color");
     } catch (e) {
       if (run.current === mine) {
         setProblem((e as Error).message);
@@ -347,6 +385,8 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
     return numbersOf(numbersOn(doc, file!.pdf.print, wordsOf(c), index.ctx), job?.file.last?.numbers[wordsOf(c)]);
   };
   const choose = (c: SheetColor) => {
+    // An answer about one color says nothing about another.
+    if (!same(color, c)) setLoose([]);
     setEvery(false);
     setAll(null);
     setColor(c);
@@ -628,6 +668,103 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
   };
   /** The job goes on as long as it is about the same colors. */
   const going = job && (every ? !job.file.colors?.length || several : !!color && jobColors?.length === 1 && !!inJob(color)) ? job : null;
+  const ticked = going?.ticked ?? loose;
+  const setTicked = (all: string[]) => (going ? setJob({ ...going, ticked: all }) : setLoose(all));
+  /** The job as the window has it now. */
+  const input = (mine: number): JobInput => {
+    const { doc, index } = useDocumentStore.getState();
+    const own = color && going ? inJob(color) : undefined;
+    const colors = every || !color ? (going?.file.colors ?? []) : [{ ...own, color: wordsOf(color), name: title, ...(first ? { first: first.map((v) => `${+v.toFixed(4)}mm`).join(" x ") } : {}) }];
+    return {
+      open: open.current!, bytes: file!.bytes, name: file!.name,
+      set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file!.pages ? undefined : wanted },
+      ...(fixes ? { fixes } : {}),
+      numbers: (c) => numbersOf(numbersOn(doc, file!.pdf.print, c, index.ctx), going?.file.last?.numbers[c]),
+      page: async (k) => pages.find((p) => p.page === k) ?? readCutPage(open.current!, k),
+      stop: () => run.current !== mine,
+    };
+  };
+  /** What was settled and released before. A look at the questions releases nothing. */
+  const goOn = (saving: boolean): Pick<JobInput, "old" | "release"> => {
+    if (!going) return { ...(ticked.length ? { old: { pdf: file!.name, answered: ticked } } : {}), ...(saving && releasing ? { release: releasing } : {}) };
+    return goingOn({ ...going, release: saving ? (guided ? releasing : going.release) : "" });
+  };
+
+  // ---- The Panel Job window: the questions come before anything is saved ----
+  const key = JSON.stringify([file?.pdf.print, every ? "*" : words, title, first, scale, asked.trim(), cuts, wanted, fixes, drawnNumbers.length]);
+  const fresh = !!look && look.key === key && look.done.settled.every((t) => ticked.includes(t));
+  const toCut = picks.key === key ? picks.rows : NO_ROWS;
+  const recalled = fresh ? look!.done.lists.flatMap((l) => l.open.recalled) : [];
+  const now = useMemo(() => (fresh ? rowsNow(look!.done, ticked, toCut, (c, id) => !!going?.file.released?.[c]?.some((q) => q.panel === id)) : null), [fresh, look, ticked, toCut, going?.file.released]);
+  const releasing = now ? releaseText(now.rows, toCut) : "";
+  const sorted = (all: string[]) => JSON.stringify([...all].sort());
+  const saved = !!savedKey && savedKey === key && !!going && !toCut.size && sorted(ticked) === sorted(going.file.answered ?? []) && JSON.stringify(going.file.released) === JSON.stringify(savedAs?.job.released);
+  const ready = !!(list?.count || counted.length);
+  /** An older job that nobody has touched yet has nothing to lose. */
+  const unsaved = guided && !!file && (color !== null || every) && !saved && !(savedAs && savedKey === null);
+  const close = async () => {
+    if (unsaved && !(await host().confirm("This job is not saved as it is now. Close it anyway? Files > Save Whole Job keeps it."))) return;
+    onClose();
+  };
+  // Reloading the page, or a swipe back in a browser, would lose the job as well.
+  useEffect(() => {
+    if (!unsaved) return;
+    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [unsaved]);
+  const leaveFor = async (what: () => unknown) => {
+    if (!unsaved || (await host().confirm("This job is not saved as it is now. Leave it anyway?"))) await what();
+  };
+  const lookUp = async () => {
+    const mine = run.current;
+    setProblem("");
+    setBusy("Looking for questions\u2026");
+    await breathe();
+    try {
+      const made = await countJob({ ...input(mine), ...goOn(false) });
+      if (!made || run.current !== mine) return;
+      const { items, settled, lists } = made.done;
+      setLook({ key, done: { items, settled, lists } });
+      if (savedAs && savedKey === null) setSavedKey(key);
+    } catch (e) {
+      if (run.current !== mine) return;
+      setFailed(key);
+      setProblem((e as Error).message);
+    } finally {
+      if (run.current === mine) setBusy("");
+    }
+  };
+  const wantsLook = guided && (step === "questions" || step === "files") && ready && !busy && !laying && !reading && !fresh && failed !== key;
+  useEffect(() => {
+    if (!wantsLook) return;
+    // A change just now is counted first.
+    const t = setTimeout(() => void lookUp(), 60);
+    return () => clearTimeout(t);
+  }, [wantsLook, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const extras = all ? general : list ? { fold: list.fold ?? undefined, stock: list.stock ?? undefined } : undefined;
+  const steps = stepsNow({
+    file: !!file && !reading, panels: list?.count ?? counted.reduce((k, c) => k + c.list.count, 0), unsure: list ? doubtful.length : counted.reduce((k, c) => k + c.list.sizes.reduce((q, z) => q + z.unsure, 0), 0),
+    fold: !!extras?.fold, sheet: !!extras?.stock, margin: extras?.stock?.margin !== undefined, needsBend: cuts && !every && !!extras?.fold && SIDES.some((k) => extras.fold![k] > 0), bend: bendIn(fixes, all ? null : color) !== undefined,
+    left: fresh ? unsettled(look!.done.items, ticked).filter((q) => q.ask || q.holds.length).length : null, saved,
+  });
+  const goTo = (to: StepId) => {
+    if (flush.current && !flush.current()) return;
+    setAdding(false);
+    setStep(to);
+  };
+  const at = STEPS.findIndex((q) => q.id === step);
+  const nextStep = STEPS[at + 1];
+  /** Whether a part of the window shows now. Without steps all of them do. */
+  const on = (...those: StepId[]) => !guided || those.includes(step);
+  const takeBack = (keys: string[]) => {
+    setPicks({ key, rows: new Set([...toCut].filter((k) => !keys.includes(k))) });
+    if (!going?.file.released) return;
+    const left = Object.fromEntries(Object.entries(going.file.released).map(([c, all]) => [c, all.filter((q) => !keys.includes(rowKey(c, q.panel)))] as const).filter(([, all]) => all.length));
+    const { released: _r, ...rest } = going.file;
+    setJob({ ...going, file: { ...rest, ...(Object.keys(left).length ? { released: left } : {}) } });
+  };
+
   /** Lists, marked pages, sheet layouts and the questions to send, all of one run, with what the next run needs. */
   const saveJob = async () => {
     if (!file || !(list || all)) return;
@@ -636,24 +773,19 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
     setBusy("Putting the whole job together\u2026");
     await breathe();
     try {
-      const { doc, index } = useDocumentStore.getState();
-      const own = color && going ? inJob(color) : undefined;
-      const colors = every || !color ? (going?.file.colors ?? []) : [{ ...own, color: wordsOf(color), name: title, ...(first ? { first: first.map((v) => `${+v.toFixed(4)}mm`).join(" x ") } : {}) }];
-      const done = (await runJob({
-        open: open.current!, bytes: file.bytes, name: file.name,
-        ...(going ? goingOn(going) : {}),
-        set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file.pages ? undefined : wanted },
-        ...(fixes ? { fixes } : {}),
-        numbers: (c) => numbersOf(numbersOn(doc, file.pdf.print, c, index.ctx), going?.file.last?.numbers[c]),
-        page: async (k) => pages.find((p) => p.page === k) ?? readCutPage(open.current!, k),
-        stop: () => run.current !== mine,
-      })) as ListRun | undefined;
+      const done = (await runJob({ ...input(mine), ...goOn(true) })) as ListRun | undefined;
       if (!done) return;
       if (going && version) addReport(done, version.added);
       const asks = done.done.items.filter((q) => q.ask).length;
       const zip = jobZip(done, file, fixes);
-      const saved = await saveNew({ suggestedName: `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: zip }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send.${done.cuts && !done.cuts.zip ? " No cutting files could be made." : ""} Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
+      const name = `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`;
+      const saved = await saveNew({ suggestedName: name, filters: [{ name: "ZIP", extensions: ["zip"] }], data: zip }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send.${done.cuts && !done.cuts.zip ? " No cutting files could be made." : ""} Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
       if (saved && run.current === mine) {
+        setLook({ key, done: done.done });
+        setSavedKey(key);
+        setPicks({ key: "", rows: new Set() });
+        const total = done.job.last!.result.colors.reduce((t, c) => ({ released: t.released + (c.released ?? 0), left: t.left + c.panels - (c.released ?? 0) }), { released: 0, left: 0 });
+        setZipped({ name, cuts: !!done.cuts?.zip, ...total });
         setJob(inHand(done.job, going && version && !done.changes?.length ? version.lines : done.changes, done.done.message));
         setSavedAs(readJobZip(zip, "job"));
       }
@@ -679,6 +811,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       // Noted for the next one, and for the job when it is saved again.
       setSavedAs({ ...savedAs, job: made.job });
       setJob((j) => j && { ...j, file: { ...j.file, recuts: made.job.recuts } });
+      setSavedKey("");
       return made;
     } catch (e) {
       if (run.current === mine) setProblem(`No recut was made. ${(e as Error).message}`);
@@ -748,16 +881,22 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
   const older = !fixes && !!file && !!kept?.some((f) => f.pdf.name === file.name);
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-6">
-      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Cut List from PDF" style={{ outline: "1px solid #000", outlineOffset: -4 }}>
+      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label={guided ? "Panel Job" : "Cut List from PDF"} style={{ outline: "1px solid #000", outlineOffset: -4 }}>
         <div className="flex flex-col gap-2 p-4 text-[12px]" style={{ width: W + 432 }}>
-          <b>Cut List from PDF</b>
+          <b>{guided ? "Panel Job" : "Cut List from PDF"}</b>
+          {guided && <JobSteps steps={steps} step={step} onStep={goTo} />}
+          {guided && <p className="text-[13px]">{stepTodo(step)}</p>}
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+            {on("pdf") && <>
             <label className="mac-btn shrink-0 cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); void pick(); } }}>
               Choose PDF{"\u2026"}
               <input type="file" accept=".pdf" aria-label="PDF" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(new Uint8Array(b), f.name, null, file ? undefined : (opened ?? undefined))); e.target.value = ""; }} />
             </label>
-            <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void openSavedJob()}>Open Saved Job{"\u2026"}</button>
-            {going?.file.last && file && <PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} />}
+            <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void leaveFor(() => openSavedJob(!guided))}>Open Saved Job{"\u2026"}</button>
+            </>}
+            {guided && step === "pdf" && !isTauri() && <button className="mac-btn shrink-0" disabled={!!busy} title="Safari unpacks a downloaded ZIP by itself. Then choose the folder it made." onClick={() => void leaveFor(openJobFolder)}>Open Job Folder{"\u2026"}</button>}
+            {guided && step === "pdf" && !file && <button className="mac-btn shrink-0" title="For a sheet where some panels show their holes and others have none yet" onClick={openHoleJob}>Only Add Holes to Panels{"\u2026"}</button>}
+            {on("changes") && going?.file.last && file && <PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} />}
             <span className="max-w-[320px] truncate" title={file?.name}>{file?.name ?? "not chosen"}</span>
             {file && file.pages > 1 && (
               <>
@@ -767,13 +906,13 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                     {Array.from({ length: file.pages }, (_, i) => <option key={i} value={i + 1}>{i + 1}{wanted.includes(i + 1) ? "" : " (not counted)"}</option>)}
                   </select>
                 </label>
-                <label className="flex items-center gap-1">
+                {on("pdf") && <label className="flex items-center gap-1">
                   <input type="checkbox" checked={wanted.includes(shown)} disabled={!!busy} onChange={(e) => use(shown, e.target.checked)} />
                   Count this page
-                </label>
+                </label>}
               </>
             )}
-            {file && (
+            {file && on("pdf") && (
               <label className="flex items-center gap-1">
                 Scale
                 <select className="mac-field" aria-label="Scale" disabled={!!busy} value={scale} onChange={(e) => setScale(Number(e.target.value))}>
@@ -790,14 +929,34 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
               <g transform={`translate(${cam.x} ${cam.y}) scale(${cam.k})`}>
                 {paper && <rect x={0} y={-paper.height} width={paper.width} height={paper.height} fill="#fff" />}
                 {paper && picture && <image href={picture.image} x={0} y={-paper.height} width={paper.width} height={paper.height} preserveAspectRatio="none" />}
-                {list && <Panels list={list} page={shown} picked={picked} chosen={one} onPanel={click} />}
+                {list && <Panels list={list} page={shown} picked={picked} chosen={one} states={guided && (step === "questions" || step === "files") ? (now?.states ?? null) : null} onPanel={click} />}
                 {looked?.page === shown && looked.rows.map((r, i) => { const v = (r.lo + r.hi) / 2; const [a, b] = [spanPoint(looked, looked.from, v), spanPoint(looked, looked.to, v)]; return <line key={i} aria-label="What is measured" x1={a.x} y1={-a.y} x2={b.x} y2={-b.y} stroke="#7a2bbf" strokeWidth={4} strokeOpacity={0.6} pointerEvents="none" vectorEffect="non-scaling-stroke" />; })}
                 {box && <rect aria-label="New panel" x={Math.min(box.a.x, box.b.x)} y={-Math.max(box.a.y, box.b.y)} width={Math.abs(box.a.x - box.b.x)} height={Math.abs(box.a.y - box.b.y)} fill="#007a33" fillOpacity={0.3} stroke="#007a33" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
                 {list?.areas.filter((a) => a.page === shown && a.pieces).map((a) => <text key={a.letter} x={(a.box.minX + a.box.maxX) / 2} y={-a.box.maxY - 6 / cam.k} fontSize={14 / cam.k} fontWeight={700} textAnchor="middle" fill="#b00018" stroke="#fff" strokeWidth={4 / cam.k} paintOrder="stroke">{a.letter}{a.out ? " (not counted)" : ""}</text>)}
               </g>
             </svg>
             <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden pr-1" style={{ height: H }}>
-              {file && (
+              {guided && step === "pdf" && (
+                <div className="flex shrink-0 flex-col gap-2">
+                  {!file && <ul className="flex list-disc flex-col gap-1 pl-4"><li><b>New job:</b> Choose PDF. It has to come from a drawing program. A scan has no lines to measure.</li><li><b>Go on with a job:</b> Open Saved Job, and choose the ZIP that Save Whole Job made.{isTauri() ? "" : " Safari on a Mac unpacks it by itself after the download: then press Open Job Folder and choose that folder."}</li><li><b>Panels that only need holes</b> have a window of their own.</li></ul>}
+                  {file && file.pages === 1 && !reading && <span>The PDF has one page, and it is read.</span>}
+                  {file && file.pages > 1 && (
+                    <fieldset className="flex flex-col gap-1" disabled={!!busy}>
+                      <b>Which pages have panels of this job?</b>
+                      <div className="flex max-h-[300px] flex-col overflow-auto border border-[#bbb] p-1">
+                        {Array.from({ length: file.pages }, (_, i) => i + 1).map((k) => <span key={k} className="flex items-center gap-2"><label className="flex items-center gap-1"><input type="checkbox" aria-label={`Count page ${k}`} checked={wanted.includes(k)} onChange={(e) => use(k, e.target.checked)} />Page {k}</label><button className="underline" onClick={() => setShown(k)}>Show</button></span>)}
+                      </div>
+                    </fieldset>
+                  )}
+                </div>
+              )}
+              {guided && step === "color" && (
+                <label className="flex shrink-0 flex-col gap-1">
+                  <b>Instructions</b>
+                  <textarea className="mac-field resize-none" style={{ height: 70 }} aria-label="Instructions" value={asked} placeholder="What was written about this job, such as an e-mail. Sizes and panel numbers in it are looked up on the sheets. Can stay empty." onChange={(e) => setAsked(e.target.value)} />
+                </label>
+              )}
+              {file && on("color") && (
                 <div className="flex shrink-0 flex-col gap-1">
                   <b>Type and color</b>
                   <div className="max-h-[132px] overflow-auto border border-[#bbb] p-1">
@@ -822,19 +981,56 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                       <button className="mac-btn px-2" disabled={!!busy} onClick={() => { setColor(null); setList(null); setPointed([]); setPicked(null); }}>Other Color</button>
                     </span>
                   )}
+                  {guided && list && !numbers.length && <label className="flex items-center gap-1" title="Only when somebody said which size is P-1. Otherwise it is the most common one.">P-1 is <input className="mac-field w-[110px]" aria-label="Size of P-1" value={firstText} placeholder="the most common" onChange={(e) => setFirstText(e.target.value)} onBlur={setFirstSize} onKeyDown={(e) => { if (e.key === "Enter") setFirstSize(); }} /></label>}
+                  {guided && every && <span className="text-[11px] text-[#444]">Good for counting. Cutting files are made for one color at a time, so choose a single color for them and save each as a job of its own.</span>}
                 </div>
               )}
               <b role="status">{busy || (list ? `${n(list.count, "panel")}, ${n(list.sizes.length, "size")}, ${areaText(list.face, list.units)}${list.joint ? ` (${areaText(list.cover, list.units)} of wall with joints)` : ""}` : all ? `${n(counted.reduce((s, c) => s + c.list.count, 0), "panel")}, ${n(counted.length, "color")}, ${areaText(counted.reduce((s, c) => s + c.list.face, 0), all.units)}` : "")}</b>
-              {(list || all) && <Extras key={all ? "all" : words} all={!!all} fold={all ? (general?.fold ?? null) : list!.fold} bend={bendIn(fixes, all ? null : color)} waste={all ? (general?.waste ?? null) : list!.waste} stock={all ? (general?.stock ?? null) : list!.stock} hardware={all ? (general?.hardware ?? {}) : list!.hardware} units={(all ?? list!).units} busy={!!busy} onProblem={setProblem} onSet={(args) => void apply("cutlist.extra", { ...args, ...(all ? {} : { color: words }) })} />}
-              {list?.stock && (
+              {(list || all) && on("folds") && <Extras flush={guided ? flush : undefined} key={all ? "all" : words} all={!!all} fold={all ? (general?.fold ?? null) : list!.fold} bend={bendIn(fixes, all ? null : color)} waste={all ? (general?.waste ?? null) : list!.waste} stock={all ? (general?.stock ?? null) : list!.stock} hardware={all ? (general?.hardware ?? {}) : list!.hardware} units={(all ?? list!).units} busy={!!busy} onProblem={setProblem} onSet={(args) => apply("cutlist.extra", { ...args, ...(all ? {} : { color: words }) })} />}
+              {list?.stock && on("folds") && (
                 <details className="shrink-0">
                   <summary className="cursor-pointer" aria-label="Sheets to buy"><b>{stock ? stock.notes[0] : "Working out the full sheets\u2026"}</b></summary>
                   <ul className="max-h-[110px] overflow-auto text-[11px]">{stock?.notes.slice(1).map((t, i) => <li key={i}>{t}</li>)}</ul>
                 </details>
               )}
-              {list && <ul className="shrink-0 text-[11px]" aria-label="Edges, profile and fasteners">{edgeLines(list).map((t) => <li key={t}>{t}</li>)}</ul>}
-              {siteLists.length > 0 && <SiteSizes key={all ? "site all" : `site ${words}`} lists={siteLists} known={job?.file.last?.spans ?? NO_SPANS} sites={fixes?.site ?? NO_SITES} panel={panel && !panel.out ? panel : null} pdf={file!.name} busy={!!busy} onProblem={setProblem} onSites={(site) => apply("cutlist.site", { site })} onLook={(s, go) => { setLooked(s); if (s && go) lookAt(s.page, spanPlace(s).box); }} onSave={(data) => void saveNew({ suggestedName: MEASURE_FILE, filters: [{ name: "PDF", extensions: ["pdf"] }], data }).catch((e: Error) => setProblem(`Not saved. ${e.message}`))} />}
-              {(list || all) && (
+              {list && on("folds") && <ul className="shrink-0 text-[11px]" aria-label="Edges, profile and fasteners">{edgeLines(list).map((t) => <li key={t}>{t}</li>)}</ul>}
+              {siteLists.length > 0 && on("changes") && <SiteSizes key={all ? "site all" : `site ${words}`} lists={siteLists} known={job?.file.last?.spans ?? NO_SPANS} sites={fixes?.site ?? NO_SITES} panel={panel && !panel.out ? panel : null} pdf={file!.name} busy={!!busy} onProblem={setProblem} onSites={(site) => apply("cutlist.site", { site })} onLook={(s, go) => { setLooked(s); if (s && go) lookAt(s.page, spanPlace(s).box); }} onSave={(data) => void saveNew({ suggestedName: MEASURE_FILE, filters: [{ name: "PDF", extensions: ["pdf"] }], data }).catch((e: Error) => setProblem(`Not saved. ${e.message}`))} />}
+              {guided && step === "changes" && (
+                <>
+                  <div className="shrink-0 border border-[#bbb] p-2"><b>A changed PDF</b><p>{going?.file.last ? "Press New Version of the PDF above. Panels that are as before keep their number and corrections, and you see what changed." : "Once the job is saved, it can go on with a new version of the PDF from here."}</p></div>
+                  <div className="shrink-0 border border-[#bbb] p-2">{going && savedAs?.job.last ? <RecutPanels busy={!!busy} several={savedAs.job.last.result.colors.length > 1} onRecut={recut} /> : <><b>A damaged panel</b><p>Once the job is saved, a damaged panel can be cut again from here.</p></>}</div>
+                </>
+              )}
+              {guided && going?.changes && on("questions", "files") && (
+                <div className="shrink-0 border border-black p-1" role="status" aria-label="What changed">
+                  <b>{going.changes.length ? "Changed since the last run" : "Nothing changed since the last run."}</b>
+                  <ul className="max-h-[110px] overflow-auto">{going.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
+                </div>
+              )}
+              {now && on("questions", "files") && guided && <StateLegend rows={now.rows} />}
+              {guided && step === "questions" && fresh && <JobQuestions items={look!.done.items} settled={look!.done.settled} ticked={ticked} pdf={file!.name} busy={!!busy} onTicked={setTicked} onShow={(p) => lookAt(p.page, p.box)} onStep={goTo} />}
+              {guided && (step === "questions" || step === "files") && failed === key && !busy && <span><button className="mac-btn px-2" onClick={() => setFailed("")}>Try Again</button></span>}
+              {guided && step === "files" && now && (
+                <div className="flex shrink-0 flex-col gap-2">
+                  {recalled.length > 0 && <div role="alert" className="border border-[#b00018] p-1 text-[#b00018]"><b>STOP, a released panel has changed.</b><ul>{recalled.map((t) => <li key={t}>{t}</li>)}</ul></div>}
+                  <ReleasePanels rows={now.rows} units={(all ?? list!).units} busy={!!busy} picked={toCut} onRelease={(keys) => setPicks({ key, rows: new Set([...toCut, ...keys]) })} onBack={takeBack} onShow={(q) => { if (list) return showSize(q.id); const c = counted.find((k) => wordsOf(k.color) === q.color); const p = c?.list.pieces.find((k) => !k.out && k.id === q.id); if (p) lookAt(p.page, p.box); }} />
+                  <p className="text-[11px] text-[#444]">{CUT_WARNING} Where the wall stands already, measure it first: <button className="underline" onClick={() => goTo("changes")}>Changes</button> has the list. Let the shop cut one panel from scrap before any real one.</p>
+                  {every ? <span className="text-[11px] text-[#444]">With all colors there are no cutting files. Choose a single color for those.</span> : <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" aria-label="Also the cutting files" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
+                  <span className="flex items-center gap-2"><button className="mac-btn px-2" disabled={!!busy || laying || !ready} title="Cut list, marked PDF, sheet layouts, labels, questions and cutting files, together in a ZIP" onClick={() => void saveJob()}><b>Save Whole Job{"\u2026"}</b></button>{saved && <span role="status">Saved as it is now.</span>}</span>
+                  {zipped && saved && (
+                    <div className="border border-black p-1" aria-label="What to do now">
+                      <b>What to do now</b>
+                      <ol className="list-decimal pl-5">
+                        <li>{isTauri() ? "" : "It is with your downloads. "}Unpack "{zipped.name}" and open "{SUMMARY_FILE}" in it.{isTauri() ? "" : " Safari may have unpacked it already."}</li>
+                        {zipped.cuts && <li>{zipped.released ? `For the shop: "${CUTS_FILE}". Only the folder "${STATES[0].words}" may be cut, with ${n(zipped.released, "panel")}.` : `Nothing may be cut yet: no panel is released, and "${CUTS_FILE}" says so.`}</li>}
+                        {zipped.left > 0 && <li>{n(zipped.left, "panel")} {zipped.left === 1 ? "is" : "are"} not released. Settle the questions, compare the panels, release them and save again.</li>}
+                        <li>Keep {isTauri() ? "the ZIP. Open Saved Job goes on with it" : "the ZIP or its folder. Open Saved Job or Open Job Folder goes on with it"}, also on another computer.</li>
+                      </ol>
+                    </div>
+                  )}
+                </div>
+              )}
+              {!guided && (list || all) && (
                 <details className="shrink-0 border border-[#bbb] p-2" open={wholeOpen} onToggle={(e) => setWholeOpen(e.currentTarget.open)}>
                   <summary className="cursor-pointer"><b>Whole job in one file</b></summary>
                   <div className="flex flex-col gap-1 pt-1">
@@ -849,7 +1045,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                   </div>
                 </details>
               )}
-              {all && (
+              {all && on("color", "panels") && (
                 <div className="min-h-[220px] flex-1 overflow-auto">
                   <table className="w-full text-left [&_td+td]:whitespace-nowrap [&_td+td]:pl-2 [&_th+th]:pl-2" aria-label="All colors">
                     <thead><tr><th>Type and color</th><th className="text-right">Panels</th><th className="text-right">Sizes</th><th className="text-right">Face</th><th className="text-right">Material</th>{counted.some((c) => c.list.stock) && <th className="text-right">Full sheets</th>}<th className="text-right">Not sure</th></tr></thead>
@@ -871,8 +1067,8 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                   </div>
                 </div>
               )}
-              {list && (
-                <div className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2">
+              {list && (on("panels") || (panel && on("questions", "files", "changes"))) && (
+                <div className={`flex shrink-0 flex-col gap-1 border border-[#bbb] p-2${guided && step !== "panels" ? " order-first" : ""}`}>
                   {panel && its ? (
                     <>
                       <span className="flex items-center justify-between gap-2"><b>{panel.out ? "Not counted" : panel.id}, page {panel.page}</b><button className="underline" onClick={() => { setOne(null); setPicked(null); }}>Done</button></span>
@@ -899,11 +1095,11 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                     {doubtful.length > 0 && <button className="mac-btn px-2" disabled={!!busy} onClick={next}>Next Not Sure ({doubtful.length})</button>}
                     <button className="mac-btn px-2" disabled={!!busy || !wanted.includes(shown)} aria-pressed={adding} onClick={() => { setAdding(!adding); setBox(null); setOne(null); }}>{adding ? "Stop Adding" : "Add a Panel"}</button>
                   </span>
-                  {corrections > 0 && <span className="text-[11px] text-[#444]">{n(corrections, "correction")} for this PDF in the open drawing. Save the drawing to keep {corrections === 1 ? "it" : "them"}.</span>}
+                  {corrections > 0 && <span className="text-[11px] text-[#444]">{n(corrections, "correction")} for this PDF{guided ? ". Save Whole Job keeps" : " in the open drawing. Save the drawing to keep"} {corrections === 1 ? "it" : "them"}.</span>}
                   {older && <span className="text-[11px]" style={{ color: UNSURE }}>The corrections in this drawing are for another version of this PDF, so they are not used.</span>}
                 </div>
               )}
-              {list && (
+              {list && on("panels") && (
                 <div className="min-h-[220px] flex-1 overflow-auto">
                   {list.areas.filter((a) => a.pieces).length > 1 && (
                     <div className="pb-2">
@@ -947,11 +1143,15 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
           </div>
           <div className="flex justify-end gap-2">
             <button className="mac-btn" disabled={!paper} onClick={() => void whole()}>Whole Page</button>
+            {!guided && <>
             <button className="mac-btn" disabled={!!busy || laying || !(list?.count || counted.length)} onClick={() => void save("list")}>Save Spreadsheet{"\u2026"}</button>
             <button className="mac-btn" disabled={!!busy || !(list?.count || counted.length)} onClick={() => void save("pdf")}>{every ? "Save Marked PDFs" : "Save Marked PDF"}{"\u2026"}</button>
             {(laying || cuttable.length > 0) && <button className="mac-btn" disabled={!!busy || laying} title="A drawing of every full sheet with its pieces" onClick={() => void save("sheets")}>Save Sheet Layouts{"\u2026"}</button>}
             {!every && <button className="mac-btn" disabled={!!busy || !list?.count} title="Draws the counted panels at true size with these numbers, for holes and cutting files" onClick={() => void put()}>{drawnNumbers.length ? "Update Panels on Drawing" : "Put Panels on Drawing"}</button>}
-            <button className="mac-btn" onClick={onClose}>Close</button>
+            </>}
+            {guided && at > 0 && <button className="mac-btn" onClick={() => goTo(STEPS[at - 1].id)}>Back</button>}
+            {guided && nextStep && <button className="mac-btn" disabled={!steps[at + 1].ready || reading} onClick={() => goTo(nextStep.id)}><b>Next: {nextStep.name}</b></button>}
+            <button className="mac-btn" onClick={() => void close()}>Close</button>
           </div>
         </div>
       </div>

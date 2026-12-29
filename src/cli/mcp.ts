@@ -169,7 +169,9 @@ export function createLineHandler(target: McpTarget, write: (text: string) => vo
 /** Read newline-delimited JSON-RPC from stdin until it closes. */
 export async function serveStdio(target: McpTarget) {
   let buf = "";
-  const handler = createLineHandler(target, (t) => process.stdout.write(t));
+  // The program ends when stdin closes, so the last answer has to be out by then: a long one takes more than one write.
+  let out: Promise<unknown> = Promise.resolve();
+  const handler = createLineHandler(target, (t) => void (out = new Promise<void>((done) => process.stdout.write(t, () => done()))));
   process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) {
     buf += chunk as string;
@@ -183,6 +185,7 @@ export async function serveStdio(target: McpTarget) {
   const rest = buf.trim();
   if (rest) void handler.push(rest);
   await handler.done();
+  await out;
 }
 
 export type { Envelope };
