@@ -17,6 +17,8 @@ import { type Repeat, repeatsOf } from "./repeats";
 
 export const openCutList = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "cutList.open" }));
 
+/** What it takes to tell the scale of a page. */
+export type Scaled = Pick<CutPage, "sheet" | "scales">;
 export interface CutPage {
   /** From 1. */
   page: number;
@@ -312,7 +314,7 @@ function over(s: Said, f: Frame, up: boolean): number | null {
 }
 
 /** The scale that most lengths over the middle of an outline agree on. Texts by chance over something else spread out, true ones pile up. */
-function scaleOfOutlines(p: CutPage, said: Said[]): { value: number; agree: number; of: number } | null {
+function scaleOfOutlines(p: Scaled, said: Said[]): { value: number; agree: number; of: number } | null {
   const seen = new Set<string>();
   const ratios: number[] = [];
   for (const { box } of outlinesOn(p.sheet, { least: 4, most: 1500 })) {
@@ -343,7 +345,7 @@ function scaleOfOutlines(p: CutPage, said: Said[]): { value: number; agree: numb
 }
 
 /** The scale as exactly as the page tells it: a tenth of a percent is an eighth of an inch on a long panel. `named` is the one written on it. */
-function closely(p: CutPage, texts: SheetText[], said: Said[], units: SheetUnits, about: number, named?: number): number {
+function closely(p: Scaled, texts: SheetText[], said: Said[], units: SheetUnits, about: number, named?: number): number {
   const pairs = readDims(p.sheet, texts, about, units).dims.map((d) => ({ v: d.value / (d.b - d.a) / POINT_MM, span: d.b - d.a }));
   for (const { box } of outlinesOn(p.sheet, { least: 4, most: 1500 })) for (const s of said) for (const up of [false, true]) {
     const span = up ? high(box) : wide(box);
@@ -636,7 +638,7 @@ const near = (a: number, b: number) => Math.abs(a / b - 1) < 0.012;
  * it. `scale` comes from the sizes, else it is the only one named, else it is missing. `texts` are those of `joinTexts`, and
  * `units` are those of all pages together.
  */
-export function pageScale(p: CutPage, texts: SheetText[], units: SheetUnits): { scale?: number; told: { value: number; agree: number; of: number } | null; named: number[] } {
+export function pageScale(p: Scaled, texts: SheetText[], units: SheetUnits): { scale?: number; told: { value: number; agree: number; of: number } | null; named: number[] } {
   const said = lengthsOf(texts, units);
   const told = readDims(p.sheet, texts, undefined, units).scale ?? scaleOfOutlines(p, said);
   const named = [...new Set(p.scales)];

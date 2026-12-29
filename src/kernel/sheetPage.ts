@@ -15,6 +15,8 @@ export interface SheetShape {
   cut?: true;
   /** Some of its sides stand for curves. */
   curved?: true;
+  /** The name of the PDF layer it is on, when the file has layers. */
+  layer?: string;
 }
 export interface SheetDot {
   c: Vec2;
@@ -23,6 +25,7 @@ export interface SheetDot {
   edge?: number;
   fill: string | null;
   stroke: string | null;
+  layer?: string;
 }
 export interface SheetText {
   text: string;
@@ -33,6 +36,7 @@ export interface SheetText {
   h: number;
   /** Which way it runs, in radians. */
   angle: number;
+  layer?: string;
 }
 export interface SheetPage {
   width: number;

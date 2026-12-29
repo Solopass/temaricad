@@ -11,15 +11,16 @@ import { newId } from "../session";
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
 /** The page, checked: it can come from outside. */
-function sheetArg(v: unknown): SheetPage {
+export function sheetArg(v: unknown): SheetPage {
   const s = v as SheetPage;
   const num = (...n: unknown[]) => n.every((x) => typeof x === "number" && Math.abs(x) < 1e6);
   const color = (c: unknown) => c === null || typeof c === "string";
+  const name = (l: unknown) => l === undefined || (typeof l === "string" && l.length <= 200);
   const ok =
     s && typeof s === "object" && num(s.width, s.height, s.pictured) && s.width > 0 && s.height > 0 && Array.isArray(s.shapes) && Array.isArray(s.dots) && Array.isArray(s.texts) &&
-    s.shapes.every((x) => x && Array.isArray(x.pts) && x.pts.length > 1 && x.pts.every((p) => p && num(p.x, p.y)) && typeof x.closed === "boolean" && color(x.fill) && color(x.stroke)) &&
-    s.dots.every((d) => d && d.c && num(d.c.x, d.c.y, d.r) && color(d.fill) && color(d.stroke)) &&
-    s.texts.every((t) => t && typeof t.text === "string" && t.c && num(t.c.x, t.c.y, t.w, t.h, t.angle));
+    s.shapes.every((x) => x && name(x.layer) && Array.isArray(x.pts) && x.pts.length > 1 && x.pts.every((p) => p && num(p.x, p.y)) && typeof x.closed === "boolean" && color(x.fill) && color(x.stroke)) &&
+    s.dots.every((d) => d && name(d.layer) && d.c && num(d.c.x, d.c.y, d.r) && color(d.fill) && color(d.stroke)) &&
+    s.texts.every((t) => t && name(t.layer) && typeof t.text === "string" && t.c && num(t.c.x, t.c.y, t.w, t.h, t.angle));
   if (!ok) throw new CommandError("bad_args", "Give pdf: the name of a PDF file. (sheet is filled in from it.)", { argument: "pdf" });
   return s;
 }

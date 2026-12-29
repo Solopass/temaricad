@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type PageCanvas, type PdfPicture, pageAsPicture, pdfProblem, scalesOn } from "../io/pdfPage";
-import { readSheet } from "../io/pdfSheet";
+import { EVERY_LINE, readSheet } from "../io/pdfSheet";
 import type { SheetPage } from "../kernel/sheetPage";
 
 export interface PdfSheet {
@@ -19,9 +19,9 @@ export interface PdfSheet {
 /** A page of a PDF file as a picture. Without a page number the file must have only one. Throws with what is wrong. */
 export const readPdfPage = (path: string, page?: number): PdfPicture => runFor<PdfPicture>(path, page);
 /** The same page as shapes and texts. */
-export const readPdfSheet = (path: string, page?: number): PdfSheet => runFor<PdfSheet>(path, page, "sheet");
+export const readPdfSheet = (path: string, page?: number, every = false): PdfSheet => runFor<PdfSheet>(path, page, every ? "every" : "sheet");
 
-function runFor<T extends object>(path: string, page?: number, as?: "sheet"): T {
+function runFor<T extends object>(path: string, page?: number, as?: "sheet" | "every"): T {
   const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), path, page === undefined ? "" : String(page), ...(as ? [as] : [])], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", maxBuffer: 256_000_000, timeout: 120_000 });
   let out: T | { problem: string };
   try {
@@ -54,7 +54,7 @@ async function draw(path: string, page?: number, as?: string): Promise<PdfPictur
   if (page === undefined && n > 1) return { problem: `"${basename(path)}" has ${n} pages. Say which with page.` };
   if (page !== undefined && page > n) return { problem: `"${basename(path)}" has only ${n} page${n === 1 ? "" : "s"}.` };
   try {
-    if (as === "sheet") return { sheet: await readSheet(pdf, page ?? 1, pdfjs.OPS), scales: await scalesOn(await pdf.getPage(page ?? 1)) };
+    if (as) return { sheet: await readSheet(pdf, page ?? 1, pdfjs.OPS, as === "every" ? EVERY_LINE : undefined), scales: await scalesOn(await pdf.getPage(page ?? 1)) };
     return await pageAsPicture(pdf, page ?? 1, pdfjs.OPS, (w, h) => createCanvas(w, h) as unknown as PageCanvas);
   } catch (e) {
     return { problem: (e as Error).message };

@@ -8,7 +8,7 @@
 //
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
-import { withCutList, withListedPanel, withOriginal, withPicture, withSheet } from "./pictureFile";
+import { withCutList, withImport, withListedPanel, withOriginal, withPicture, withSheet } from "./pictureFile";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { writeAtomic } from "./atomicWrite";
@@ -444,9 +444,9 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const results: Envelope[] = [];
     let changed = emptyChange();
     for (const [i, step] of steps.entries()) {
-      if (step.command === "underlay.export" || step.command === "panels.read" || step.command === "cutlist.draw" || step.command === "draw.foldedPanel") {
+      if (step.command === "underlay.export" || step.command === "panels.read" || step.command === "pdf.import" || step.command === "cutlist.draw" || step.command === "draw.foldedPanel") {
         try {
-          step.args = step.command === "cutlist.draw" ? withCutList(step.args, session, file) : step.command === "draw.foldedPanel" ? withListedPanel(step.args, session, file) : step.command === "panels.read" ? withSheet(step.args, session.doc.underlay, file) : withOriginal(step.args, session.doc.underlay?.pdf, file);
+          step.args = step.command === "cutlist.draw" ? withCutList(step.args, session, file) : step.command === "draw.foldedPanel" ? withListedPanel(step.args, session, file) : step.command === "panels.read" ? withSheet(step.args, session.doc.underlay, file) : step.command === "pdf.import" ? withImport(step.args, session.doc.underlay, file) : withOriginal(step.args, session.doc.underlay?.pdf, file);
         } catch (e) {
           return fail("batch", "bad_args", `Step ${i + 1}: ${(e as Error).message}`, 2);
         }
@@ -476,6 +476,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       Object.assign(args, withPicture(cmdName, args));
       if (cmdName === "underlay.export") Object.assign(args, withOriginal(args, session.doc.underlay?.pdf, file));
       if (cmdName === "panels.read") Object.assign(args, withSheet(args, session.doc.underlay, file));
+      if (cmdName === "pdf.import") Object.assign(args, withImport(args, session.doc.underlay, file));
       if (cmdName === "cutlist.draw" || cmdName === "draw.foldedPanel") {
         const made = { ...(cmdName === "cutlist.draw" ? withCutList : withListedPanel)(args, session, file) };
         for (const k of Object.keys(args)) delete args[k];
@@ -638,6 +639,11 @@ export async function runLive(argv: string[], io: CliIo & { cwd?: string } = {})
           const about = await bridgeExec(info, { command: "underlay.info", args: {} });
           Object.assign(args, withSheet(args, about.ok ? (about.data as { picture: { pdf?: PdfSource } | null }).picture : null, null, io.cwd));
           if (JSON.stringify(args).length > MAX_LIVE) throw new Error("That page is too large to send to the open window. Save the drawing and give its file name instead of --live, or use Arrange > Panels from PDF.");
+        }
+        if (cmd === "pdf.import") {
+          const about = await bridgeExec(info, { command: "underlay.info", args: {} });
+          Object.assign(args, withImport(args, about.ok ? (about.data as { picture: { pdf?: PdfSource } | null }).picture : null, null, io.cwd));
+          if (JSON.stringify(args).length > MAX_LIVE) throw new Error("That page is too large to send to the open window. Save the drawing and give its file name instead of --live, or use File > Import PDF as Drawing.");
         }
         if (cmd === "underlay.export") {
           const about = args.pdf === undefined ? await bridgeExec(info, { command: "underlay.info", args: {} }) : null;

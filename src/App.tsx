@@ -30,6 +30,7 @@ import { CutListDialog } from "./components/CutListDialog";
 import { FoldedPanelDialog } from "./components/FoldedPanelDialog";
 import { HoleJobDialog } from "./components/HoleJobDialog";
 import { type OpenedJob, takeJob } from "./state/savedJob";
+import { PdfImportDialog } from "./components/PdfImportDialog";
 import { PdfPanelsDialog } from "./components/PdfPanelsDialog";
 import { RevisionsDialog } from "./components/RevisionsDialog";
 import { ElevationsDialog } from "./components/ElevationsDialog";
@@ -123,6 +124,7 @@ export default function App() {
   const [holes, setHoles] = useState(false);
   const [corners, setCorners] = useState(false);
   const [pdfPanels, setPdfPanels] = useState(false);
+  const [pdfImport, setPdfImport] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [firstCheck, setFirstCheck] = useState(false);
   const [cutList, setCutList] = useState<{ no: number; job: OpenedJob | null; guided: boolean } | null>(null);
@@ -197,6 +199,7 @@ export default function App() {
       if (id === "foundation.open") setFoundation(true);
       if (id === "framing.open") setFraming(true);
       if (id === "roomSchedule.open") setRoomSchedule(true);
+      if (id === "pdfImport.open") setPdfImport(true);
       // All stand at the right side, so one makes room for the other.
       if (id === "cut.open" || id === "holes.open" || id === "corners.open" || id === "pdfPanels.open") {
         setPdfPanels(id === "pdfPanels.open");
@@ -297,6 +300,7 @@ export default function App() {
       {corners && <CornersDialog onClose={() => setCorners(false)} />}
       {holes && <HolesDialog onClose={() => setHoles(false)} />}
       {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}
+      {pdfImport && <PdfImportDialog onClose={() => setPdfImport(false)} />}
       {firstCheck && <FirstCheckDialog onClose={() => setFirstCheck(false)} />}
       {cutList && <CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} onClose={() => setCutList(null)} />}
       {holeJob && <HoleJobDialog key={holeJob.no} opened={holeJob.job} onClose={() => setHoleJob(null)} />}

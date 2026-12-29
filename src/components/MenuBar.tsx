@@ -29,6 +29,7 @@ import { openCutList } from "../state/cutList";
 import { openFoldedPanel } from "../state/foldedPanel";
 import { openHoleJob, openPanelJob, openSavedJob } from "../state/savedJob";
 import { openPdfPanels } from "../state/panelsFromPdf";
+import { openPdfImport } from "../state/drawingFromPdf";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
 import { alignSelection, booleanSelection, deleteSelection, duplicate, flipSelection, polarArray, MAX_ARRAY, reorder, rotateSelection, scaleSelection, selectionCenter, stepAndRepeat } from "../state/arrange";
@@ -216,6 +217,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
         { label: "Ask Where to Save Each Time", checked: asksWhere(), run: () => setAsksWhere(!asksWhere()) },
         "-",
         { label: "Import DXF into Drawing…", run: () => void importDxfIntoDrawing() },
+        { label: "Import PDF as Drawing…", run: openPdfImport },
         { label: FIND_PICTURES, run: () => void findPictures() },
         { label: "Export DXF", shortcut: sc("file.dxf"), run: () => void exportDxfFile() },
         { label: "Export for CNC Cutting…", run: openCutting },

@@ -75,6 +75,23 @@ export function withSheet(args: Record<string, unknown>, behind: { pdf?: Partial
   return { ...rest, sheet, scales, picture: { image, paper, ...(lines ? { lines } : {}), pdf: pdfSource(bytesOf(path), basename(path), path, page ?? 1) }, pdf: undefined, page: undefined };
 }
 
+/** pdf.import takes what a page shows too. Nothing is put behind the drawing; a page that lies there is drawn over. */
+export function withImport(args: Record<string, unknown>, behind: { pdf?: Partial<PdfSource> } | null | undefined, drawing: string | null, cwd = process.cwd()): Record<string, unknown> {
+  if (args.sheet !== undefined) return args;
+  let page = args.page as number | undefined;
+  if (page !== undefined && !(Number.isInteger(page) && page >= 1)) throw new Error('"page" must be a whole number from 1.');
+  if (args.pdf === undefined && !behind?.pdf?.name) throw new Error("Say which PDF to import with pdf.");
+  const path = args.pdf === undefined ? findOriginal(behind!.pdf!, drawing, cwd) : find(String(args.pdf), cwd);
+  if (!isPdf(startOf(path))) throw new Error(`"${basename(path)}" is not a PDF.`);
+  if (statSync(path).size > MAX_PDF) throw new Error(`"${basename(path)}" is larger than 200 MB.`);
+  if (args.pdf === undefined) page ??= behind!.pdf!.page;
+  const under = behind?.pdf;
+  const same = !!under && (under.print === undefined ? basename(path) === under.name : isSamePdf(new Uint8Array(readFileSync(path)), under as PdfSource)) && (page ?? 1) === under.page;
+  const { sheet, scales } = readPdfSheet(path, page, true);
+  const { pdf: _p, page: _n, ...rest } = args;
+  return { ...rest, sheet, scales, ...(same ? { under: true } : {}) };
+}
+
 /**
  * cutlist.draw takes a list that was counted, not a file. Here pdf is a file name, and color says what to count. The
  * drawing's own corrections and numbers count too. A single page is put behind an empty drawing as well.

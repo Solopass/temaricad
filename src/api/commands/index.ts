@@ -17,6 +17,7 @@ import "./interiors";
 import "./holes";
 import "./holeDims";
 import "./readPanels";
+import "./importPdf";
 import "./wallstyles";
 import "./solids";
 import "./walls3d";
