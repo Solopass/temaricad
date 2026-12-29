@@ -18,7 +18,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
 | Drawing sets | Full title block, sheet titles and numbers, sheet index, one PDF, revision clouds and triangles, view titles with section, elevation and detail marks that follow the set, gridlines, sheets that show only the layers they are told to, true scale in the title block | Dec 2026 |
 | Text | Tables, callouts, paragraphs that wrap, words on sheets, find and replace | Dec 2026 |
 | CNC parts | A DXF with only the shapes to cut, a check whether it is ready and what a cutter of a given width would get wrong, a depth for grooves, pockets, engravings and drilled holes, round holes that stay round after Subtract, parts laid out on sheets of material, room for the cutter in inside corners (dogbones and T-bones) | Dec 2026 |
-| Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines, saving the drawing onto a copy of the PDF, reading panels and holes from a PDF sheet | Dec 2026 |
+| Tracing | A picture or PDF page behind the drawing at true size, snapping to the PDF's lines, saving the drawing onto a copy of the PDF, reading panels and holes from a PDF sheet, importing a whole PDF page as objects on layers | Dec 2026 |
 | Panel job in one window | PDF, color, panels, folds and sheets, questions, files and later changes as seven steps, with what is still open in each. Questions show before anything is saved. Tried in Chrome and in WebKit, not yet in Safari itself | Dec 2026 |
 | First check of a PDF | What to know and what to ask before a job starts: true scale, sizes and numbers of the instructions that are not on the sheets, gaps in the color key, sizes written differently than drawn, missing detail sheets, parts drawn twice. With places on the page and a message to send | Dec 2026 |
 | Panel job in one run | A PDF and the rules of the job giver in; first check, cut lists, marked PDFs, sheet layouts and one numbered list of questions out. Run again after an answer: numbers stay, and it says what changed. Every panel waits for the questions that could change it or has no open question, on the lists, a marked PDF and the folders of the cutting files; a person releases panels, and hears when a released one changes. A label for every panel, and a list for every wall to check off when its panels are cut, packed and hung. In the window too, also for jobs that add holes to a sheet: the job is one ZIP, and Open Saved Job goes on with it. Also as one step for the local agent | Dec 2026 |
@@ -177,6 +177,7 @@ Sheets, text and revisions:
 - Revision clouds don't follow objects that move later, and can't be reshaped.
 - Changing the paper or the scale doesn't check again whether the full title block has room.
 - Turning or cropping the page behind the drawing.
+- A PDF page imported as a drawing has its dimensions as lines and texts, not live dimensions, and no hatch patterns, pictures or original fonts. Scans can't be imported.
 - Reading panels from a scan, panels that stand at an angle to the page, and several pages of a PDF into one drawing.
 - Moving or changing what is already in a PDF, and drawing on several pages of one PDF at once.
 

@@ -39,7 +39,7 @@ function cut(a: Vec2, b: Vec2, c: Box): [Vec2, Vec2] | null {
 }
 
 /** Where the arc ends that starts at point `i` of a row of short lines, or 0 when there is none: 6 pieces or more, all as long and turning as much. */
-function arcEnd(pts: Vec2[], i: number): number {
+export function arcEnd(pts: Vec2[], i: number): number {
   const turn = (k: number) => {
     const [a, b] = [sub(pts[k], pts[k - 1]), sub(pts[k + 1], pts[k])];
     return Math.atan2(cross(a, b), dot(a, b));
@@ -70,6 +70,8 @@ export interface Paint {
   /** Width of the line in PDF units, before `m`. */
   width: number;
   dashed: boolean;
+  /** The innermost layer it is in, as pdf.js tells it. */
+  group?: unknown;
 }
 
 /** Goes through everything a page paints. `page` turns PDF units into those of the result, which is `w` by `h`. `shows` says if a layer is on. */
@@ -80,14 +82,27 @@ export function walkPage(
   w: number,
   h: number,
   shows: (group: unknown) => boolean,
-  on: { path?: (data: ArrayLike<number>, paint: Paint) => void; picture?: (m: Matrix, clip: Box) => void; more?: () => boolean },
+  on: { path?: (data: ArrayLike<number>, paint: Paint) => void; picture?: (m: Matrix, clip: Box) => void; more?: () => boolean; text?: (start: Vec2, group: unknown) => void },
 ): void {
   let m = page as Matrix;
   let clip: Box = { x0: 0, y0: 0, x1: w, y1: h };
   let look = { fill: "#000000", stroke: "#000000", width: 1, dashed: false };
   const saved: { m: Matrix; clip: Box; look: typeof look }[] = [];
   const marks: boolean[] = [];
+  const groups: unknown[] = [];
+  const layer = () => {
+    for (let i = groups.length - 1; i >= 0; i--) if (groups[i] !== undefined) return groups[i];
+    return undefined;
+  };
   let clips = false;
+  // Where the next letters start, told only right after they were placed.
+  let line: Matrix = [1, 0, 0, 1, 0, 0];
+  let leading = 0;
+  let placed = false;
+  const move = (x: number, y: number) => {
+    line = by(line, [1, 0, 0, 1, x, y]);
+    placed = true;
+  };
   const named = (...names: string[]) => new Set(names.map((n) => OPS[n]).filter((n) => n !== undefined));
   const strokes = named("stroke", "closeStroke", "fillStroke", "eoFillStroke", "closeFillStroke", "closeEOFillStroke");
   const fills = named("fill", "eoFill", "fillStroke", "eoFillStroke", "closeFillStroke", "closeEOFillStroke");
@@ -104,10 +119,28 @@ export function walkPage(
 
   for (let i = 0; i < ops.fnArray.length && (!on.more || on.more()); i++) {
     const [fn, args] = [ops.fnArray[i], ops.argsArray[i]];
-    if (fn === OPS.beginMarkedContentProps) marks.push(args[0] !== "OC" || shows(args[1]));
-    else if (fn === OPS.beginMarkedContent) marks.push(true);
-    else if (fn === OPS.endMarkedContent) marks.pop();
-    else if (fn === OPS.save) save();
+    if (on.text) {
+      if (fn === OPS.beginText) [line, placed] = [[1, 0, 0, 1, 0, 0], true];
+      else if (fn === OPS.setTextMatrix) [line, placed] = [Array.from(args[0] as ArrayLike<number>) as Matrix, true];
+      else if (fn === OPS.moveText) move(args[0], args[1]);
+      else if (fn === OPS.setLeadingMoveText) [leading] = [-args[1], move(args[0], args[1])];
+      else if (fn === OPS.setLeading) leading = args[0];
+      else if (fn === OPS.nextLine) move(0, -leading);
+      else if (fn === OPS.showText || fn === OPS.showSpacedText) {
+        if (placed) on.text(to(by(m, line), 0, 0), layer());
+        placed = false;
+      }
+    }
+    if (fn === OPS.beginMarkedContentProps) {
+      marks.push(args[0] !== "OC" || shows(args[1]));
+      groups.push(args[0] === "OC" ? args[1] : undefined);
+    } else if (fn === OPS.beginMarkedContent) {
+      marks.push(true);
+      groups.push(undefined);
+    } else if (fn === OPS.endMarkedContent) {
+      marks.pop();
+      groups.pop();
+    } else if (fn === OPS.save) save();
     else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd || fn === OPS.endGroup) ({ m, clip, look } = saved.pop() ?? { m, clip, look });
     else if (fn === OPS.transform) m = by(m, args);
     else if (fn === OPS.setLineWidth) look = { ...look, width: Number(args[0]) || 0 };
@@ -131,7 +164,7 @@ export function walkPage(
     else if (fn === OPS.constructPath) {
       const [paint, data, box] = args;
       const [fill, stroke] = [fills.has(paint) ? look.fill : null, strokes.has(paint) ? look.stroke : null];
-      if (data?.[0]?.length && marks.every(Boolean) && (fill || stroke)) on.path?.(data[0], { m, clip, closes: closes.has(paint), fill, stroke, width: look.width, dashed: look.dashed });
+      if (data?.[0]?.length && marks.every(Boolean) && (fill || stroke)) on.path?.(data[0], { m, clip, closes: closes.has(paint), fill, stroke, width: look.width, dashed: look.dashed, group: layer() });
       if (clips && box) clipTo(m, box);
       clips = false;
     } else if (pictures.has(fn) && marks.every(Boolean)) on.picture?.(m, clip);

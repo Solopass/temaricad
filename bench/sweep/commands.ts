@@ -296,6 +296,7 @@ export const GOOD: Record<string, Good> = {
   get: ["shapes", { id: "R1" }],
   group: ["shapes", { ids: ["R1", "C1"] }],
   history: ["history", {}],
+  "pdf.import": ["empty", { sheet: PANEL_PAGE, scales: [48], printed: 48, only: ["Circles"], replace: true, under: true }],
   "panels.read": ["empty", { sheet: PANEL_PAGE, scales: [48], printed: 48, numbers: "M-", only: ["M-1"], holes: "8 mm", drawn: true, replace: true, picture: { image: PIXEL, paper: 280 } }],
   "draw.holeDims": ["drilled panels", { panels: ["M-1"], each: true, whole: true }],
   "holes.check": ["drilled panels", { panels: ["M-1"], edge: 20, thickness: 10, fixed: 5 }],

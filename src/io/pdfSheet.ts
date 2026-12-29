@@ -26,7 +26,7 @@ function circleOf(pts: Vec2[]): { c: Vec2; r: number } | null {
   return gap < 1.2 ? { c, r } : null;
 }
 
-export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayLike<any> }, OPS: Ops, page: number[], w: number, h: number, shows: (group: unknown) => boolean, most = MOST): Pick<SheetPage, "shapes" | "dots" | "pictured" | "pictures" | "more"> {
+export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayLike<any> }, OPS: Ops, page: number[], w: number, h: number, shows: (group: unknown) => boolean, most = MOST, named?: (group: unknown) => string | undefined, text?: (start: Vec2, layer: string) => void): Pick<SheetPage, "shapes" | "dots" | "pictured" | "pictures" | "more"> {
   const shapes: SheetShape[] = [];
   const dots: SheetDot[] = [];
   let size = 0;
@@ -45,7 +45,8 @@ export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayL
     const { clip } = p;
     if (x1 < clip.x0 || x0 > clip.x1 || y1 < clip.y0 || y0 > clip.y1) return;
     const out = x0 < clip.x0 - 0.5 || x1 > clip.x1 + 0.5 || y0 < clip.y0 - 0.5 || y1 > clip.y1 + 0.5;
-    const look = { fill: p.fill, stroke: p.stroke };
+    const layer = named?.(p.group);
+    const look = { fill: p.fill, stroke: p.stroke, ...(layer ? { layer } : {}) };
     const round = closed && !out ? circleOf(pts) : null;
     size += pts.length;
     const edge = p.stroke === null ? 0 : p.width * Math.sqrt(Math.abs(p.m[0] * p.m[3] - p.m[1] * p.m[2]));
@@ -103,7 +104,12 @@ export function sheetShapes(ops: { fnArray: ArrayLike<number>; argsArray: ArrayL
     pictured += (wide * high) / (w * h);
     pictures.push(c);
   };
-  walkPage(ops, OPS, page, w, h, shows, { path, picture, more: () => size < most });
+  walkPage(ops, OPS, page, w, h, shows, {
+    path,
+    picture,
+    more: () => size < most,
+    ...(named && text ? { text: (start: Vec2, group: unknown) => { const name = named(group); if (name) text(start, name); } } : {}),
+  });
   return { shapes, dots, pictured: Math.min(1, pictured), ...(pictures.length ? { pictures } : {}), ...(size >= most ? { more: true as const } : {}) };
 }
 
@@ -114,14 +120,32 @@ export async function readSheet(pdf: PDFDocumentProxy, n: number, OPS: Ops, most
     const { width, height, transform } = page.getViewport({ scale: 1 });
     const m = by([1, 0, 0, -1, 0, height], transform);
     const [ops, layers] = [await page.getOperatorList({ annotationMode: 0 }), await pdf.getOptionalContentConfig()];
-    return { width, height, ...sheetShapes(ops, OPS, m, width, height, (g) => layers.isVisible(g), most), texts: await sheetTexts(page, m, width, height) };
+    // A layer's group is named by its own id, or by the first one it depends on.
+    const named = (g: unknown) => {
+      const { id, ids } = (g ?? {}) as { id?: string; ids?: string[] };
+      const key = id ?? ids?.[0];
+      return key === undefined ? undefined : layers.getGroup(key)?.name || undefined;
+    };
+    const starts: { at: Vec2; layer: string }[] = [];
+    const drawn = sheetShapes(ops, OPS, m, width, height, (g) => layers.isVisible(g), most, named, (at, layer) => starts.push({ at, layer }));
+    return { width, height, ...drawn, texts: await sheetTexts(page, m, width, height, starts) };
   } finally {
     page.cleanup();
   }
 }
 
-async function sheetTexts(page: PDFPageProxy, m: Matrix, width: number, height: number): Promise<SheetText[]> {
+async function sheetTexts(page: PDFPageProxy, m: Matrix, width: number, height: number, starts: { at: Vec2; layer: string }[]): Promise<SheetText[]> {
   const { items } = await page.getTextContent();
+  // pdf.js doesn't say which layer a text is on: the one that was begun at the same place does.
+  const key = (p: Vec2, dx = 0, dy = 0) => `${Math.round(p.x) + dx},${Math.round(p.y) + dy}`;
+  const begun = new Map(starts.map((s) => [key(s.at), s.layer]));
+  const layerAt = (p: Vec2) => {
+    for (const dx of [0, -1, 1]) for (const dy of [0, -1, 1]) {
+      const found = begun.get(key(p, dx, dy));
+      if (found) return found;
+    }
+    return undefined;
+  };
   return items.flatMap((i) => {
     if (!("str" in i) || !i.str.trim()) return [];
     const t = by(m, i.transform);
@@ -132,6 +156,7 @@ async function sheetTexts(page: PDFPageProxy, m: Matrix, width: number, height: 
     const [along, up] = [i.width / 2, size * 0.36];
     const c = { x: t[4] + cos * along - sin * up, y: t[5] + sin * along + cos * up };
     if (!(size > 0.5) || c.x < 0 || c.y < 0 || c.x > width || c.y > height) return [];
-    return [{ text: i.str, c, w: i.width, h: size, angle }];
+    const layer = begun.size ? layerAt({ x: t[4], y: t[5] }) : undefined;
+    return [{ text: i.str, c, w: i.width, h: size, angle, ...(layer ? { layer } : {}) }];
   });
 }
