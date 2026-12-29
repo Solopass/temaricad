@@ -742,13 +742,13 @@ function reportOf(t: Told): CarryReport & { others: ReturnType<typeof otherChang
   part("NEW", of("new"));
   part("GONE", of("gone"));
   const files = t.holes ? "cutting files" : "lists and cutting files";
-  const stop = retired.length ? [`Do not cut these any more: ${listed(retired, 200)}.${t.holes ? "" : " Their numbers are not used again."}`] : [];
+  const stop = retired.length ? [`Do not cut these any more: ${listed(retired, 200)}.${t.holes ? "" : " Their numbers are not used again. Throw away labels with them that are not on a panel yet."}`] : [];
   part("WHAT IS OUT OF DATE", [
     ...stop,
     ...(counts.length ? [`Another number of pieces: ${listed(counts, 200)}.`] : []),
     ...rule.map((r) => `${r} That is for every cutting file made before.`),
     ...(retired.length && !rule.length ? [`Cutting files of all other numbers made before are still right.`, "If the shop has cut any of the panels above, tell whoever gave the job now."] : []),
-    `The ${t.holes ? "sheet with holes and the hole list" : "cut list, the marked PDF and the sheet layouts"} of the old version: use the new ones. ${panels.length ? `Send the shop the new ${files}.` : ""}`.trim(),
+    `The ${t.holes ? "sheet with holes and the hole list" : "cut list, the marked PDF, the sheet layouts, the labels and the lists per wall"} of the old version: use the new ones. ${panels.length ? `Send the shop the new ${files}.` : ""}`.trim(),
   ]);
   part("CORRECTIONS BY HAND", corrections);
   part("ANSWERS", [

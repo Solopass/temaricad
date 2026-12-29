@@ -18,7 +18,7 @@ import type { Place } from "./firstCheck";
 import { sheetsText } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
 import { type Holding, type Released } from "./openQuestions";
-import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, wordingOf } from "./panelJob";
+import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, wallFiles, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
 
 /** Rules as they are typed, for one color or for the whole job. */
@@ -241,6 +241,8 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     made = await jobCuts(l.list, { color: l.color, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}) });
     if (i.stop?.()) return undefined;
     if (made.zip) done.files.push({ name: CUTS_FILE, data: made.zip });
+    // The label on a panel has the number of the file it was cut from.
+    if (made.renamed.length) for (const f of wallFiles(done.lists, done.states, i.name, (p) => made!.numbers.get(p.key) ?? p.id).files) done.files.find((q) => q.name === f.name)!.data = f.data;
     done.summary += cutsText(made);
     done.files.find((f) => f.name === SUMMARY_FILE)!.data = done.summary;
   }
@@ -254,7 +256,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     ...(made ? { cuts: made, drawing } : {}),
     files: done.files,
     job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}) } },
-    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts)(?: \d+)?\.(?:xlsx|pdf)$/),
+    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$/),
     changes: last ? [...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
   };
 }
@@ -269,7 +271,7 @@ function cutsText(c: JobCuts): string {
     ...(c.sheets ? sheetsText(c.sheets).map((l) => `  ${l}`) : []),
     ...(c.sheets?.files.length ? ["  Cut by the files of the full sheets or by those of the single panels, never by both."] : []),
     ...c.left.map((l) => `  No file for ${few(l.panels)}: ${l.why}`),
-    ...(c.renamed.length ? [`  Panels with one number that are not cut alike have numbers of their own there: ${few(c.renamed.map((r) => `${r.from} is ${r.to}`))}.`] : []),
+    ...(c.renamed.length ? [`  Panels with one number that are not cut alike have numbers of their own there, on the labels and on the lists per wall: ${few(c.renamed.map((r) => `${r.from} is ${r.to}`))}.`] : []),
     ...c.check.map((q) => `  ${q}`),
   ].join("\n")}\n`;
 }
