@@ -328,7 +328,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
 function siteLines(site: SiteSettled, made: Made[], call: (key: string) => string): string[] {
   const lists = made.map((m) => m.list);
   const say = (mm: number) => lengthText(mm, lists[0].units);
-  if (!site.results.length) return [`Nothing measured on site is in this job yet. Real walls differ from drawings, so panels for walls that stand already are measured before they are cut. "${MEASURE_FILE}" is the list to write on, and "${MEASURE_MARKED}" shows each length on the elevations.`];
+  if (!site.results.length) return [`Nothing measured on site is in this job yet. Real walls differ from drawings, so where a wall stands, measure it before its panels are cut. "${MEASURE_FILE}" is the list to write on, and "${MEASURE_MARKED}" shows each length on the elevations.`];
   const changed = lists.flatMap((l) => l.pieces).filter((p) => !p.out && p.drawnSize).length;
   return [...site.results.map((r) => `${siteName(r.site.no)}: ${say(r.site.measured)} on site${r.span ? `, ${say(r.site.instead ?? r.span.drawn)} on the drawing` : ""}: ${resultWords(r, lists, call)}.`), `${changed ? `${n(changed, "panel")} ${changed === 1 ? "has" : "have"} another size because of that` : "No panel has another size because of that"}. The spreadsheet has all of them on the tab "${SITE_TAB}", with the drawn, written and new size.`];
 }
