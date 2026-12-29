@@ -649,7 +649,7 @@ function holeSizes(kinds: HoleKind[], apart: SheetDot[], texts: SheetText[], uni
   for (const k of kinds) {
     const mine = given?.[k.color] ?? given?.all;
     if (mine !== undefined) {
-      Object.assign(k, { size: mine, from: "given" });
+      if (mine > 0) Object.assign(k, { size: mine, from: "given" });
       const words = legend.get(k.color)?.sort((a, b) => b.score - a.score)[0]?.words;
       if (words && /\bfix/i.test(words)) k.fixed = true;
       continue;

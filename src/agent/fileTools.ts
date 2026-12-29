@@ -28,6 +28,8 @@ import { isSamePdf, pdfSource } from "../state/ontoPdf";
 import { findPdf, rememberPdf } from "../state/originalPdf";
 import { READ_TAG } from "../state/panelsFromPdf";
 import { openPdf } from "../state/pdfFile";
+import { compareFiles, markedDrawing, markedPdf, readDrawings } from "../state/compareFiles";
+import { compareDrawings } from "../state/compareVersions";
 import type { CadDocument, UnitSystem } from "../kernel/types";
 import { choseUnits } from "./lengths";
 import { UNIT_NAMES } from "./toolDefs";
@@ -194,6 +196,16 @@ const AS_ASKED: Record<(typeof DOUBTS)[number], string> = {
   layer: `Only if nothing has to go there, call this again with meant: ["layer"].`,
   blank: `Move the outline of the part: set_layer {"name": "CUT", "work": "through", "ids": [its id or name]}. Only if the user says that the piece is cut already, call this again with meant: ["blank"].`,
 };
+
+/** What the user has to hear about the shapes and depths of a file to cut. */
+function tellOfCut(r: object, meant: Note[]): string[] {
+  const shapes = meant.filter((n) => n.type === "slant" || n.type === "round");
+  const deep = ((r as { work?: { layer: string; work: string; depth?: number }[] }).work ?? []).filter((w) => w.depth);
+  return [
+    ...(shapes.length ? [`Say in your answer where the outline ${shapes.some((n) => n.type === "slant") ? "is cut at a slant, with both ends of the slanted edge" : "goes from round to straight"}, so that the user can see whether that is right.`] : []),
+    ...(deep.length ? [`Say how deep each layer is cut: ${deep.map((w) => `${w.layer} ${w.depth} ${(r as { units?: string }).units}`).join(", ")}. If the user didn't give a depth, say that it is your guess and that the shop has to set it.`] : []),
+  ];
+}
 
 function meantArg(a: Args): string[] {
   const m = a.meant ?? [];
@@ -615,14 +627,108 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (wrong) return fail(`No file was made. ${wrong.message} ${REDRAW}`);
     const { stops, meant } = doubtsIn(a, r);
     if (stops.length) return fail(`No file was made. ${stops.map((n) => n.message).join(" ")}`);
-    const shapes = meant.filter((n) => n.type === "slant" || n.type === "round");
-    const deep = ((r as { work?: { layer: string; work: string; depth?: number }[] }).work ?? []).filter((w) => w.depth);
-    const tell = [
-      ...(shapes.length ? [`Say in your answer where the outline ${shapes.some((n) => n.type === "slant") ? "is cut at a slant, with both ends of the slanted edge" : "goes from round to straight"}, so that the user can see whether that is right.`] : []),
-      ...(deep.length ? [`Say how deep each layer is cut: ${deep.map((w) => `${w.layer} ${w.depth} ${(r as { units?: string }).units}`).join(", ")}. If the user didn't give a depth, say that it is your guess and that the shop has to set it.`] : []),
-    ];
+    const tell = tellOfCut(r, meant);
     await okToOverwrite(a, host, path);
     return { exported: path, ...withoutCorners(r), ...(tell.length ? { tellUser: tell.join(" ") } : {}), ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
+  },
+
+  async export_cut_sheets(a, host) {
+    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter", "width", "height", "space", "margin", "turn", "copies", "plainNames", "meant", "path", "_overwrite", "_full", "_stamp"], "export_cut_sheets");
+    const path = pathArg(a, ["zip"]);
+    const { ids, layers, units, gap, cutter } = cutUnits(a);
+    const given = Object.fromEntries(
+      Object.entries({
+        ids, layers, units, gap, cutter,
+        width: a.width, height: a.height, space: a.space, margin: a.margin,
+        turn: a.turn, copies: a.copies, plainNames: a.plainNames,
+      }).filter(([, v]) => v !== undefined),
+    );
+    // The same stops as for export_cutting: a wrong file is no better for lying on a full sheet.
+    const looked = execute(storeSession, "cut.check", Object.fromEntries(Object.entries({ ids, layers, units, gap, cutter }).filter(([, v]) => v !== undefined)));
+    if (!looked.ok) return fail(toolWords(looked.error.message));
+    const wrong = wrongUnits(looked.data as object);
+    if (wrong) return fail(`No file was made. ${wrong.message} ${REDRAW}`);
+    const { stops, meant } = doubtsIn(a, looked.data as Record<string, unknown>);
+    if (stops.length) return fail(`No file was made. ${stops.map((n) => n.message).join(" ")}`);
+    const tell = tellOfCut(looked.data as object, meant);
+    const res = execute(storeSession, "export.cutsheets", given);
+    if (!res.ok) return fail(toolWords(res.error.message));
+    const { base64, ...r } = res.data as { base64: string; units: string; parts: number; sheets: { file: string; parts: number }[]; used: number; warnings?: string[] };
+    await okToOverwrite(a, host, path);
+    return {
+      exported: path,
+      ...r,
+      ...(tell.length ? { tellUser: tell.join(" ") } : {}),
+      note: "Parts are laid out on full sheets with one DXF per sheet and a picture of all sheets. Tell the user how many sheets were used and any warnings; the layout is good, not proven optimal.",
+      __file: { base64 },
+      __token: handOver("export", path, a),
+    };
+  },
+
+  async compare_versions(a) {
+    onlyKeys(a, ["oldPath", "newPath", "out", "scale", "_oldFile", "_newFile", "_overwrite"], "compare_versions");
+    const rawOld = obj(a._oldFile, "old file (the bridge didn't send it)");
+    const rawNew = obj(a._newFile, "new file (the bridge didn't send it)");
+    if (typeof rawOld.base64 !== "string" || typeof rawOld.name !== "string" || typeof rawNew.base64 !== "string" || typeof rawNew.name !== "string") {
+      fail("The bridge didn't send both files to compare.");
+    }
+    const oldBytes = fromBase64(rawOld.base64 as string);
+    const newBytes = fromBase64(rawNew.base64 as string);
+    const oldName = rawOld.name as string;
+    const newName = rawNew.name as string;
+    const wantOut = a.out !== undefined;
+    const scale = a.scale !== undefined ? numArg(a, "scale") : undefined;
+    if (scale !== undefined && !(scale > 0)) fail("'scale' must be above zero.");
+    if (/\.pdf$/i.test(oldName) && /\.pdf$/i.test(newName)) {
+      const oldPdf = await openPdf(oldBytes.slice()).catch((e: Error) => fail(e.message));
+      try {
+        const newPdf = await openPdf(newBytes.slice()).catch((e: Error) => fail(e.message));
+        try {
+          const pages = await compareFiles(oldPdf, newPdf, scale ? { scale } : {});
+          const allChanges = pages.flatMap((p) => {
+            if (p.now === null) return [`Page ${p.old} was removed.`];
+            if (p.old === null) return [`Page ${p.now} was added.`];
+            return (p.view?.changes ?? []).map((c) => `Page ${p.now} #${c.no}: ${c.text.join(" ")}`);
+          });
+          const notes = pages.flatMap((p) => p.view?.notes ?? []);
+          const unsure = pages.some((p) => p.view?.unsure);
+          const marked = wantOut ? markedPdf(newBytes, pages) : null;
+          return {
+            old: oldName,
+            new: newName,
+            pages: pages.length,
+            same: allChanges.length === 0 && !unsure,
+            changeCount: allChanges.length,
+            changes: allChanges.slice(0, 25),
+            ...(notes.length ? { notes: [...new Set(notes)].slice(0, 10) } : {}),
+            ...(unsure ? { unsure: true } : {}),
+            ...(marked?.notes.length ? { warnings: marked.notes } : {}),
+            ...(marked ? { __file: { base64: toBase64(marked.pdf) } } : {}),
+          };
+        } finally {
+          newPdf.close();
+        }
+      } finally {
+        oldPdf.close();
+      }
+    }
+    const read = readDrawings({ name: oldName, bytes: oldBytes }, { name: newName, bytes: newBytes });
+    const cmp = compareDrawings(read.old, read.now);
+    const allChanges = cmp.views.flatMap((v) => v.changes.map((c) => `${v.name} #${c.no}: ${c.text.join(" ")}`));
+    const notes = [...read.notes, ...cmp.views.flatMap((v) => v.notes)];
+    const unsure = cmp.views.some((v) => v.unsure);
+    const pdf = wantOut ? markedDrawing(cmp, newName) : null;
+    return {
+      old: oldName,
+      new: newName,
+      views: cmp.views.length,
+      same: allChanges.length === 0 && !unsure,
+      changeCount: allChanges.length,
+      changes: allChanges.slice(0, 25),
+      ...(notes.length ? { notes: [...new Set(notes)].slice(0, 10) } : {}),
+      ...(unsure ? { unsure: true } : {}),
+      ...(pdf ? { __file: { base64: toBase64(pdf) } } : {}),
+    };
   },
 
   async view_drawing(a, host) {

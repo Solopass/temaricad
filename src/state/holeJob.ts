@@ -408,7 +408,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     ...(cut.left.length || cut.check.length ? ["CUTTING FILES", ...cut.left.map((l) => `  No file for ${listed(l.panels)}: ${l.why}`), ...cut.check.map((c) => `  ${c}`), ""] : []),
     ...(changes ? ["CHANGED SINCE THE LAST RUN", ...(changes.length ? changes.map((c) => `  ${c}`) : ["  Nothing in the holes."]), ""] : []),
     "WHAT WAITS FOR AN ANSWER", `  ${countText(totalOf(opened))}`, ...holdLines(items, made.map(({ p }) => ({ key: p.e.id, name: p.name }))).map((l) => `    ${l}`), `  ${NOT_RIGHT.replace(", then release it yourself", "")} An engineer has to agree too.`, "",
-    asks.length ? `TO ASK: ${n(items.filter((q) => q.ask).length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.", "",
+    items.some((q) => q.ask) ? `TO ASK: ${n(items.filter((q) => q.ask).length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.", "",
     "LOOK AT THIS YOURSELF", ...items.filter((q) => !q.ask).map((q) => `  ${q.no}. ${q.text}`),
     ...(dims.crowded.length ? [`  Some dimensions of ${listed(uniq(dims.crowded.map((c) => c.panel.name)))} had no free place and lie over something.`] : []),
     ...(onto.covered.length ? ["  Some new holes lie on words of the sheet. Look at the PDF."] : []),

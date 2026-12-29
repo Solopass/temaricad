@@ -1,5 +1,5 @@
 // Arrange ▸ First Check of a PDF: what to know about a new set of sheets, where it is, and the questions to send.
-import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { type PdfPicture, isPdf } from "../io/pdfPage";
 import { isTauri, openFile } from "../io/platform";
 import type { Box } from "../kernel/colorFaces";
@@ -34,7 +34,12 @@ export function FirstCheckDialog({ onClose }: { onClose(): void }) {
   const run = useRef(0);
   const drag = useRef<{ x: number; y: number; from: typeof cam } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
-  const [W, H] = useMemo(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 230))], []);
+  const [[W, H], setBox] = useState<[number, number]>(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 230))]);
+  useEffect(() => {
+    const onResize = () => setBox([Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 230))]);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => () => {
     run.current++;

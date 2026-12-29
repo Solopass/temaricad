@@ -77,7 +77,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
   const [rows, setRows] = useState<Row[]>([{ marks: "", edges: {} }]);
   const [spacing, setSpacing] = useState<number | null>(null);
   const [thickness, setThickness] = useState<number | null>(null);
-  const [sizes, setSizes] = useState<Record<string, number>>({});
+  const [sizes, setSizes] = useState<Record<string, number | null>>({});
   const [from, setFrom] = useState("");
   const [done, setDone] = useState<HolesRun | null>(null);
   const [saved, setSaved] = useState(false);
@@ -90,7 +90,12 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
   const cut = useRef<{ page: number; read: Promise<CutPage> } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ x: number; y: number; from: typeof cam; moved: boolean } | null>(null);
-  const [W, H] = useMemo(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 230))], []);
+  const [[W, H], setBox] = useState<[number, number]>(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 230))]);
+  useEffect(() => {
+    const onResize = () => setBox([Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 230))]);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   useEffect(() => () => {
     run.current++;
     live.current?.close();
@@ -133,7 +138,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
     setThickness(rules.thickness ?? null);
     setFrom(rules.from?.join(", ") ?? "");
     const given = f.holeSize === undefined ? {} : holeSizes(f.holeSize);
-    setSizes(typeof given === "number" ? Object.fromEntries(s.dots.map((d) => [d.color, given])) : given);
+    setSizes(typeof given === "number" ? Object.fromEntries(s.dots.map((d) => [d.color, given])) : Object.fromEntries(Object.entries(given).map(([c, v]) => [c, v > 0 ? v : null])));
     setAsked(f.asked ?? "");
   };
   const work = async (what: (mine: number) => Promise<unknown>) => {
@@ -196,6 +201,13 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       if (!file) return;
       // Another page is another job.
       setJob(null);
+      setVersion(null);
+      setRows([{ marks: "", edges: {} }]);
+      setSpacing(null);
+      setThickness(null);
+      setSizes({});
+      setFrom("");
+      setAsked("");
       setSaved(false);
       cut.current = null;
       const s = await see(file, page, mine);
@@ -240,7 +252,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
     return {
       holes: chosen, leave: undefined, pages: file!.open.pages > 1 ? [seen.page] : undefined, asked: asked.trim() ? asked : undefined,
       edges: edges.length ? edges : undefined, spacing: spacing === null ? undefined : mm(spacing), thickness: thickness === null ? undefined : mm(thickness), from: from.trim() || undefined,
-      holeSize: Object.keys(sizes).length ? Object.entries(sizes).map(([c, v]) => `${c}=${mm(v)}`).join(", ") : undefined,
+      holeSize: Object.keys(sizes).length ? Object.entries(sizes).map(([c, v]) => `${c}=${v === null ? "unknown" : mm(v)}`).join(", ") : undefined,
     };
   };
   const make = () =>
@@ -419,7 +431,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
                     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <SizeField label="Most between two holes" units={fieldUnits} value={spacing} min={50} max={3000} onChange={change(setSpacing)} hint="Holes stand no farther apart than this" />
                       <SizeField label="Panel thickness" units={fieldUnits} value={thickness} min={1} max={100} onChange={change(setThickness)} hint="With it, the holes are checked against the usual limits" />
-                      {seen.dots.map((d) => <SizeField key={d.color} label={`Width of ${d.color} holes${d.fixed ? " (fixed)" : ""}`} units={fieldUnits} value={sizes[d.color] ?? d.size} empty="not known" needed min={1} max={MAX_HOLE} onChange={(v) => change(setSizes)(v === null ? Object.fromEntries(Object.entries(sizes).filter(([c]) => c !== d.color)) : { ...sizes, [d.color]: v })} hint="From the key of the sheet. Without it there are no cutting files." />)}
+                      {seen.dots.map((d) => <SizeField key={d.color} label={`Width of ${d.color} holes${d.fixed ? " (fixed)" : ""}`} units={fieldUnits} value={d.color in sizes ? sizes[d.color] : d.size} empty="not known" needed min={1} max={MAX_HOLE} onChange={(v) => change(setSizes)(v === null && d.size === null ? Object.fromEntries(Object.entries(sizes).filter(([c]) => c !== d.color)) : { ...sizes, [d.color]: v })} hint="From the key of the sheet. Without it there are no cutting files." />)}
                     </span>
                     <label className="flex items-center gap-1" title="Panel numbers. Empty: the panels that are most alike in size.">Take the pattern from <input className="mac-field w-[150px]" aria-label="Take the pattern from" value={from} placeholder="panels most alike" onChange={(e) => change(setFrom)(e.target.value)} /></label>
                   </div>

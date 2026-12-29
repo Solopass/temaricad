@@ -33,13 +33,16 @@ fn find(drawing: Option<&Path>, places: &[PathBuf], max: u64, wanted: fn(&[u8]) 
     if is_remote(place) && (folder.is_none() || place.parent() != folder) {
       return None;
     }
-    let mut file = std::fs::File::open(place).ok()?;
+    let file = std::fs::File::open(place).ok()?;
     let about = file.metadata().ok()?;
     if !about.is_file() || about.len() > max {
       return None;
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
+    file.take(max + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > max {
+      return None;
+    }
     wanted(&bytes).then_some(bytes)
   })
 }

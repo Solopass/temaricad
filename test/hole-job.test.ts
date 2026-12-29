@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { edgesArg } from "../src/state/jobFile";
+import { edgesArg, holeSizes } from "../src/state/jobFile";
 import { run } from "../src/cli/run";
 import { marksIn } from "../src/state/holeJob";
 import { wall } from "./holeSheets";
@@ -95,4 +95,27 @@ test("a note about the fixed hole that the drilled panels don't follow is asked"
   const d = job([pdf, "--out", join(dir, "tall"), "--holes", "all"]);
   expect(d.questions).toMatch(/The sheet says about the fixed hole: ".*TOP CENTER".*it is in a lower row\. I followed the drilled panels on K-4\. Which one is right\?/);
   expect(() => job([pdf, "--out", join(dir, "both"), "--holes", "all", "--fold", '1"'])).toThrow("a job of their own");
+});
+
+test("summary says nothing was found when all questions are answered", () => {
+  const pdf = join(dir, "all-answered.pdf");
+  const out = join(dir, "all-answered");
+  writeFileSync(pdf, wall());
+  const first = job([pdf, "--out", out, "--holes", "all", "--thickness", "3/8"]);
+  const nums = [...first.questions.matchAll(/^(\d+)\. /gm)].map((m) => m[1]);
+  expect(nums.length).toBeGreaterThan(0);
+  job([out, "--answered", nums.join(",")]);
+  const summary = readFileSync(join(out, "Read this first.txt"), "utf8");
+  expect(summary).toContain("TO ASK: nothing was found.");
+  expect(summary).not.toContain("TO ASK: 0 question");
+});
+
+test("clearing a detected hole size with unknown keeps cutting files off and asks for it", () => {
+  expect(holeSizes("black=unknown, blue=7/32")).toEqual({ black: 0, blue: (7 / 32) * 25.4 });
+  const pdf = join(dir, "clear-size.pdf");
+  const out = join(dir, "clear-size");
+  writeFileSync(pdf, wall());
+  const d = job([pdf, "--out", out, "--holes", "K-9", "--hole-size", "black=unknown"]);
+  expect(d.questions).toContain("how wide the holes are that its black dots stand for");
+  expect(d.files).not.toContain("Cutting files.zip");
 });

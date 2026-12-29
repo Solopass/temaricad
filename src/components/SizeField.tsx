@@ -1,6 +1,6 @@
 // A length that may be left empty, which is not the same as zero. Shows what was typed as it is: other length fields round to
 // what the drawing shows, which turns 7/32" into 1/4".
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { lengthText } from "../kernel/readPanels";
 import { parseLength } from "../kernel/units";
 
@@ -33,13 +33,25 @@ interface Props {
 export function SizeField({ label, value, units, onChange, empty = "", needed, min = 0, max = 30_000, width = 64, hint, bare, name }: Props) {
   const [text, setText] = useState<string | null>(null);
   const [bad, setBad] = useState(false);
+  const lastSent = useRef<number | null>(value);
+  useEffect(() => {
+    if (value !== lastSent.current) {
+      setText(null);
+      setBad(false);
+      lastSent.current = value;
+    }
+  }, [value]);
+  const emit = (v: number | null) => {
+    lastSent.current = v;
+    onChange(v);
+  };
   /** Counts while it is typed, so that a button need not be pressed twice. */
   const type = (now: string) => {
     setText(now);
     setBad(false);
-    if (!now.trim()) return onChange(null);
+    if (!now.trim()) return emit(null);
     const v = read(now);
-    if (v !== null) onChange(v);
+    if (v !== null) emit(v);
   };
   const read = (t: string): number | null => {
     try {
@@ -53,7 +65,7 @@ export function SizeField({ label, value, units, onChange, empty = "", needed, m
     if (text === null) return;
     if (text.trim() && read(text) === null) {
       // It must not look as if the length before still counted.
-      onChange(null);
+      emit(null);
       return setBad(true);
     }
     setText(null);

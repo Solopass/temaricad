@@ -3,13 +3,14 @@
 //   bun compare.ts <JSON of PdfAsk>
 // The last line it prints is JSON: a PdfAnswer.
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPdf } from "../io/pdfPage";
 import type { UnitSystem } from "../kernel/types";
 import { type ComparedView, compareDrawings } from "../state/compareVersions";
 import { type ComparedPages, compareFiles, markedDrawing, markedPdf, readDrawings } from "../state/compareFiles";
+import { writeAtomic } from "./atomicWrite";
 import { openHere } from "./openPdf";
 
 export interface CompareAsk {
@@ -47,7 +48,7 @@ export function compareCommand(ask: CompareAsk): Record<string, unknown> {
   if (ask.page !== undefined || ask.oldPage !== undefined || ask.scale !== undefined) throw new Error("page, old-page and scale are for PDFs.");
   const { old, now, notes } = readDrawings({ name: ask.old, bytes: a }, { name: ask.now, bytes: b }, ask.units);
   const r = compareDrawings(old, now);
-  if (ask.out) writeFileSync(ask.out, markedDrawing(r, basename(ask.now)));
+  if (ask.out) writeAtomic(ask.out, markedDrawing(r, basename(ask.now)));
   return { changes: r.views.reduce((n, v) => n + v.changes.length, 0), views: r.views.map((v) => ({ name: v.name, ...(v.unsure ? { unsure: true } : {}), changes: plain(v), notes: v.notes })), ...(notes.length ? { notes } : {}), ...(ask.out ? { file: ask.out } : {}) };
 }
 
@@ -57,7 +58,7 @@ async function pdfs(ask: CompareAsk): Promise<Record<string, unknown>> {
   let marks: string[] = [];
   if (ask.out) {
     const made = markedPdf(new Uint8Array(readFileSync(ask.now)), pages);
-    writeFileSync(ask.out, made.pdf);
+    writeAtomic(ask.out, made.pdf);
     marks = made.notes;
   }
   return {

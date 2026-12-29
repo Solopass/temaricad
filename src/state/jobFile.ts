@@ -98,7 +98,7 @@ export function holeSizes(v: unknown): number | Record<string, number> {
   return Object.fromEntries(parts.map((s) => {
     const [color, size, more] = s.split("=").map((q) => q.trim());
     if (!color || !size || more !== undefined) throw new Error('"hole-size" must be a width like 5/16, or one for each color of the dots, like black=5/16, blue=7/32.');
-    return [color.toLowerCase(), holeLength(size, "hole-size")];
+    return [color.toLowerCase(), /^unknown$/i.test(size) ? 0 : holeLength(size, "hole-size")];
   }));
 }
 /** Throws where something can't be read. */

@@ -77,6 +77,7 @@ register({
     const sheet = sheetArg(a.sheet);
     const { units } = s.doc;
     const width = (v: unknown, name: string) => {
+      if (v === 0 && name !== "holes" && name !== "holes.all") return 0;
       const n = lengthArg(v, units, name);
       if (!(n >= 1 && n <= MAX_HOLE)) throw new CommandError("bad_args", `"${name}" must be from 1 to ${MAX_HOLE} mm.`, { argument: "holes" });
       return n;

@@ -172,4 +172,30 @@ describe("room in inside corners", () => {
     await expect(run("relieve_corners", { cutter: 6 })).rejects.toThrow(/ids/);
     await expect(run("relieve_corners", { ids: ["slot"] })).rejects.toThrow(/cutter/);
   });
+
+  test("export_cut_sheets nests parts onto sheets and returns a zip", async () => {
+    await run("add_shapes", { shapes: [rect(0, 0, 300, 200, { name: "p1" }), rect(400, 0, 300, 200, { name: "p2" })] });
+    const r = await run("export_cut_sheets", { path: "sheets.zip", width: 1220, height: 2440, copies: 2 });
+    expect(r.exported).toBe("sheets.zip");
+    expect(r.parts).toBe(4);
+    expect(r.sheets.length).toBeGreaterThanOrEqual(1);
+    expect(typeof r.__file?.base64).toBe("string");
+  });
+
+  test("export_cut_sheets stops where export_cutting stops", async () => {
+    const path = "sheets.zip";
+    await run("add_shapes", { shapes: [rect(0, 0, 8, 6)] });
+    await expect(run("export_cut_sheets", { path, units: "in" })).rejects.toThrow(/No file was made.*25\.4 times too small/);
+    await run("new_drawing", { type: "part", units: "mm" });
+    await run("set_layer", { name: "CUT", work: "through" });
+    await run("set_layer", { name: "GROOVE", work: "pocket", depth: 6 });
+    await run("add_shapes", { shapes: [rect(0, 0, 500, 150), rect(25, 12, 450, 6, { name: "groove" })], layer: "CUT" });
+    await expect(run("export_cut_sheets", { path })).rejects.toThrow(/No file was made.*"GROOVE" is set to pocket, but nothing is on it/);
+    await run("set_layer", { name: "GROOVE", ids: ["groove"] });
+    expect((await run("export_cut_sheets", { path })).tellUser).toContain("GROOVE 6 mm");
+    await run("new_drawing", { type: "part", units: "mm" });
+    await run("add_shapes", { shapes: [outline([[0, 0], [200, 0], [200, 100], [150, 150], [0, 150]])] });
+    await expect(run("export_cut_sheets", { path })).rejects.toThrow(/No file was made.*slants/);
+    expect((await run("export_cut_sheets", { path, meant: ["slant"] })).tellUser).toContain("slant");
+  });
 });

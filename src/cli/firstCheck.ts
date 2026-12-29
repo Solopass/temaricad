@@ -3,12 +3,13 @@
 //   bun firstCheck.ts <JSON of CheckAsk>
 // The last line it prints is JSON: the answer, or { problem }.
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type CutPage, readCutPage } from "../state/cutList";
 import { CHECK_WARNING, USUAL_QUESTIONS, firstCheck, questionsText } from "../state/firstCheck";
 import { firstCheckPdf } from "../state/firstCheckFiles";
+import { writeAtomic } from "./atomicWrite";
 import { openHere } from "./openPdf";
 
 export interface CheckAsk {
@@ -47,7 +48,7 @@ async function make(ask: CheckAsk): Promise<Record<string, unknown>> {
   const notes: string[] = [];
   if (ask.out) {
     const made = firstCheckPdf(new Uint8Array(readFileSync(ask.pdf)), r.findings);
-    writeFileSync(ask.out, made.pdf);
+    writeAtomic(ask.out, made.pdf);
     notes.push(...made.notes);
   }
   return {

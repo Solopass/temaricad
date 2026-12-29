@@ -13,7 +13,7 @@ import { type AgentHost, runAgentTool } from "../src/agent/tools";
 import { run } from "../src/cli/run";
 import { pdfOpener } from "../src/state/pdfFile";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
-import { cutSheet } from "./cutSheets";
+import { OAK, cutSheet } from "./cutSheets";
 import { wall } from "./holeSheets";
 import { Sheet, openPdfHere, pdfOf } from "./sheets";
 
@@ -158,6 +158,13 @@ test("a hole job in one call, and again after an answer", async () => {
   expect(two.changes.length).toBeGreaterThan(0);
   expect(two.panels[0]).toContain('3" down');
   expect(existsSync(join(dir, "holes holes", "Drawing changed by hand.tcad"))).toBe(true);
+  // Edges stored as a string[] (as HoleJobDialog and carryJob write them) must be kept when another edge is added.
+  const jobPath = join(dir, "holes holes", "job.json");
+  const saved = JSON.parse(readFileSync(jobPath, "utf8"));
+  saved.edges = ["top=3in"];
+  writeFileSync(jobPath, JSON.stringify(saved, null, 1));
+  const three = await call("run_hole_job", { ...args, asked: "Bottom is 4 inches", bottom: "4 in" });
+  expect(three.panels[0]).toContain('3" + 18" + 4" down');
   // A sheet without a scale: the tool that takes one is named.
   const bare = new Sheet(48).rect(0, 0, 60, 80).text([30, 50], "M-1").rect(61, 0, 40, 80).text([81, 50], "M-2").line([0, -10], [90, -10]).line([0, -20], [90, -20]).line([0, -30], [90, -30]);
   for (const x of [2, 30, 58]) for (const y of [2.5, 77.5]) bare.dot([x, y]);
@@ -179,5 +186,43 @@ test("a drawing with unsaved work stays open, and the answer says where the new 
 test("the rules lead to the job tools", () => {
   expect(writingRulesFor("make a cut list from walls.pdf")).toContain("run_cut_list_job");
   expect(writingRulesFor("add holes to the panels in sheet.pdf")).toContain("run_hole_job");
+  expect(writingRulesFor("a changed PDF for the panel job")).toContain("carry_job");
   expect(writingRulesFor("draw a kitchen")).not.toContain("run_cut_list_job");
+});
+
+test("carry_job continues a saved job with a changed PDF", async () => {
+  const s1 = cutSheet();
+  const s2 = cutSheet();
+  s2.board(0, 200, 60, 36, OAK);
+  writeFileSync(join(dir, "v1.pdf"), pdfOf(s1));
+  writeFileSync(join(dir, "v2.pdf"), pdfOf(s2));
+  const first = await call("run_cut_list_job", { path: "v1.pdf", color: "oak", folder: "rev job", asked: "Oak cut list" });
+  expect(first.colors[0].panels).toBe(15);
+  const next = await call("carry_job", { folder: "rev job", path: "v2.pdf", asked: "Revised sheet added one panel" });
+  expect(next.same).toBe(15);
+  expect(next.new).toBe(1);
+  expect(next.changed).toBe(0);
+  expect(next.gone).toBe(0);
+  expect(next.files).toEqual(expect.arrayContaining(["What changed.txt", "What changed marked.pdf"]));
+  expect(existsSync(join(dir, "rev job", "What changed.txt"))).toBe(true);
+  expect(existsSync(join(dir, "rev job", "What changed marked.pdf"))).toBe(true);
+  expect(next.tellUser).toContain("What changed.txt");
+  expect(next.tellUser).toContain("nobody has checked");
+
+  // Malformed job.json fails with a clear message instead of a raw SyntaxError.
+  mkdirSync(join(dir, "bad job"));
+  writeFileSync(join(dir, "bad job", "job.json"), "{not json");
+  await expect(call("carry_job", { folder: "bad job", path: "v2.pdf" })).rejects.toThrow(/can't be read/);
+});
+
+test("compare_versions compares two PDFs and optionally writes a marked PDF", async () => {
+  const r = await call("compare_versions", { oldPath: "v1.pdf", newPath: "v2.pdf", out: "diff.pdf" });
+  expect(r.same).toBe(false);
+  expect(r.changeCount).toBeGreaterThan(0);
+  expect(r.changes.length).toBeGreaterThan(0);
+  expect(existsSync(join(dir, "diff.pdf"))).toBe(true);
+  // The job giver's PDF is never the place for the marked copy.
+  const was = readFileSync(join(dir, "v2.pdf"));
+  for (const out of ["v2.pdf", "./v2.pdf", "v1.pdf"]) await expect(call("compare_versions", { oldPath: "v1.pdf", newPath: "v2.pdf", out })).rejects.toThrow();
+  expect(readFileSync(join(dir, "v2.pdf")).equals(was)).toBe(true);
 });

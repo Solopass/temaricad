@@ -162,3 +162,23 @@ test("a new version of the PDF keeps the holes of the panels that are as before,
   expect(readJobZip(saved!.data, saved!.name).job.kept).toHaveLength(4);
   await w.close();
 }, 120_000);
+
+test("clearing a detected hole size persists as unknown across save and reload", async () => {
+  const w = await show(null);
+  const input = w.field("PDF");
+  Object.defineProperty(input, "files", { configurable: true, value: [{ name: "wall.pdf", arrayBuffer: async () => wall().slice().buffer }] });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  await w.until(() => w.el.textContent!.includes("Panels that get holes"));
+  expect(w.field("Width of black holes").value).not.toBe("");
+  await w.type("Width of black holes", "");
+  await w.make();
+  expect(w.el.textContent).toContain("No cutting files yet");
+  const files = await w.save();
+  expect(JSON.parse(strFromU8(files["job.json"])).holeSize).toContain("black=unknown");
+  await w.close();
+
+  const back = await show({ name: saved!.name, ...readJobZip(saved!.data, saved!.name) });
+  await back.until(() => back.el.textContent!.includes("Panels that get holes"));
+  expect(back.field("Width of black holes").value).toBe("");
+  await back.close();
+}, 120_000);

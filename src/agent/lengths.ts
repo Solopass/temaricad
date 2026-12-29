@@ -226,6 +226,7 @@ const FROM_TASK: Record<string, RegExp> = {
   export_panel_cuts: /^hole$/,
   set_layer: /^depth$/,
   export_cutting: /^(gap|cutter)$/,
+  export_cut_sheets: /^(gap|cutter|width|height|space|margin)$/,
   check_cutting: /^(gap|cutter)$/,
   relieve_corners: /^cutter$/,
   add_dimensions: /\.(p[12]\.[xy]|offset)$/,

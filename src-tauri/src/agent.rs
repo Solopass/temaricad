@@ -211,6 +211,15 @@ pub fn agent_stop(app: AppHandle, state: State<AgentState>) {
   });
 }
 
+/// Ends any running agent process tree when the app exits.
+pub fn shutdown(app: &AppHandle) {
+  let run = app.state::<AgentState>().0.lock().ok().and_then(|mut s| s.take());
+  if let Some(mut run) = run {
+    drop(run.stdin.take());
+    kill(run.pid);
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

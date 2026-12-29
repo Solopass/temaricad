@@ -87,8 +87,9 @@ pub fn run() {
     .build(tauri::generate_context!())
     .expect("error while building tauri application");
 
-  app.run(move |_, event| {
+  app.run(move |app_handle, event| {
     if let RunEvent::Exit = event {
+      agent::shutdown(app_handle);
       if let Some(path) = info_for_exit.lock().unwrap_or_else(|e| e.into_inner()).take() {
         bridge::remove_info_if_ours(&path);
       }
