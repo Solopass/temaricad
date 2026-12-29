@@ -16,7 +16,7 @@ import { onSheet, sheetText, stockOf, usedOf } from "./cutStock";
 
 /** Shown and saved wherever a list is made. */
 export const CUT_WARNING = "No professional has checked this list. Compare it with the sheets before anyone orders or cuts.";
-const PAINTS = ["#ff9f1c", "#2ec4b6", "#7aa6ff", "#ff6b8b", "#9bd24a", "#c08cff", "#ffd23f", "#5fc8f0"];
+export const PAINTS = ["#ff9f1c", "#2ec4b6", "#7aa6ff", "#ff6b8b", "#9bd24a", "#c08cff", "#ffd23f", "#5fc8f0"];
 const TEXT = "#0b2e83";
 /** The outline of a panel that is not certain. */
 export const UNSURE = "#d6001c";

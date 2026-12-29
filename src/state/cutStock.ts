@@ -15,7 +15,7 @@ export interface StockCount extends Stock {
 }
 
 /** What is kept free for the cutter when nobody said: a common router bit. It is always told. */
-const usualGap = (units: "in" | "mm") => (units === "in" ? 6.35 : 6);
+export const usualGap = (units: "in" | "mm") => (units === "in" ? 6.35 : 6);
 const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
 export const sheetText = (s: CutStock, units: "in" | "mm") => `${lengthText(s.width, units)} x ${lengthText(s.height, units)}`;
 

@@ -15,6 +15,7 @@ import { foldText, foldsTwice, framed } from "./cutList";
 import { foldsOf, originOf } from "./cutPanels";
 import { type FlatPiece, MISSING_COUNT, flatPieces } from "./flatPiece";
 import { type PanelState, STATES, type StateName, stateName } from "./openQuestions";
+import type { SheetPiece } from "./fullSheets";
 import type { Op } from "./ops";
 import { DOUBT_TAG, type HolePanel, READ_TAG, checkHoles, findHoles } from "./panelHoles";
 
@@ -189,6 +190,10 @@ export interface PartFile {
 }
 export interface PartSet {
   zip: Uint8Array;
+  /** The same, not packed yet, and what each file is made from: state/fullSheets lays these out on full sheets. */
+  entries: Record<string, Uint8Array>;
+  pieces: SheetPiece[];
+  unit: "in" | "mm";
   files: PartFile[];
   layers: string[];
   side: Side;
@@ -236,6 +241,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   };
   const zip: Record<string, Uint8Array> = {};
   const files: PartFile[] = [];
+  const onSheets: SheetPiece[] = [];
   const rows: Cell[][] = [];
   /** The rows of the list in each folder. */
   const sorted: Record<StateName, Cell[][]> = { released: [], open: [], waiting: [] };
@@ -307,6 +313,23 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
       const waits = [...new Set(ps.flatMap((p) => o.state!(p.panel)?.waits ?? []))].sort((a, b) => a - b);
       sorted[state].push(row(name, ps, [...(waits.length ? [`Waits for no. ${waits.join(", ")}.`] : []), ...notes]));
     }
+    const from = originOf(first.panel.e);
+    const missing = g.parts.every((p) => p.panel.none) ? null : unfinished(first);
+    onSheets.push({
+      mark: g.mark,
+      part,
+      color: from?.color ?? null,
+      print: from?.print ?? doc.underlay?.pdf?.print,
+      lots: states?.map((q) => ({ count: q.ps.length, state: q.state, waits: [...new Set(q.ps.flatMap((p) => o.state!(p.panel)?.waits ?? []))].sort((a, b) => a - b) })) ?? [{ count: g.parts.length, state: null, waits: [] }],
+      hold: [
+        ...(missing ? [missing === "NO HOLES" ? "it has no holes, where others have some" : "it has only 1 hole, where others have more"] : []),
+        ...(said.get(first) === null ? ["nobody has said whether its edges fold back"] : []),
+        ...(fold && fold.bend === undefined ? ["nobody has said how much one fold takes off"] : []),
+        ...(g.parts.some(unsureHoles) ? ["places of its holes are not certain"] : []),
+        // In a job the questions hold these, until a person has looked.
+        ...(o.state ? [] : new Set(g.parts.flatMap((p) => doubtOf(p) ?? [])).size ? ["it was not certain when it was counted"] : []),
+      ],
+    });
     reliefs ||= base.drill.length > 0;
     plainHoles ||= !known && first.holes.length > 0;
     if (flat && (first.rings.length > 1 || first.rings[0].length !== 4)) notched.push(first);
@@ -343,6 +366,8 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
       l.ids.push(...same.map((x) => x.e.id));
       continue;
     }
+    const missing = unfinished(f);
+    onSheets.push({ mark, part, color: null, print: doc.underlay?.pdf?.print, lots: [{ count, state: o.state ? "waiting" : null, waits: [] }], hold: [...(missing ? [missing === "NO HOLES" ? "it has no holes, where others have some" : "it has only 1 hole, where others have more"] : []), ...(same.some((x) => x.missing.length) ? ["something about it was not given"] : []), ...(same.some((x) => x.doubts.length) ? ["it is not certain"] : [])] });
     reliefs ||= f.reliefs.length > 0;
     plainHoles ||= !known && f.holes.length > 0;
     files.push({ name, panel: mark, count, width: f.width, height: f.height, holes: f.holes.length, ...(f.folded.length ? { folded: true as const } : {}) });
@@ -422,5 +447,5 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     ];
     zip["READ ME FIRST.txt"] = strToU8(`${text.join("\r\n\r\n")}\r\n`);
   }
-  return { zip: zipSync(zip), files, layers: LAYERS.map((l) => l.name).filter((l) => on.has(l)), side, panels: all.length + d.flats.reduce((n, f) => n + pieces(f), 0), left: [...left].map(([why, l]) => ({ why, ...l })), check, holes: files.reduce((s, f) => s + f.holes * f.count, 0) };
+  return { zip: zipSync(zip), entries: zip, pieces: onSheets, unit, files, layers: LAYERS.map((l) => l.name).filter((l) => on.has(l)), side, panels: all.length + d.flats.reduce((n, f) => n + pieces(f), 0), left: [...left].map(([why, l]) => ({ why, ...l })), check, holes: files.reduce((s, f) => s + f.holes * f.count, 0) };
 }

@@ -110,6 +110,8 @@ interface CutPen {
   line(layer: string, a: Vec2, b: Vec2): void;
   circle(layer: string, c: Vec2, r: number): void;
   outline(layer: string, points: CutPoint[], closed: boolean): void;
+  /** One line of words with its middle at `at`, turned by `angle` degrees. */
+  text(layer: string, at: Vec2, height: number, words: string, angle: number): void;
 }
 
 /** Lines, circles and outlines as an AutoCAD 2000 file, the oldest kind that says which units it is in. In mm; `draw` puts them in the order of the work. */
@@ -132,6 +134,7 @@ export function plainDxf(unit: "in" | "mm", layers: { name: string; color: numbe
       g(0, "LWPOLYLINE", 8, layer, 90, points.length, 70, closed ? 1 : 0);
       for (const v of points) g(10, n(v.x), 20, n(v.y), ...(v.bulge ? [42, String(+v.bulge.toFixed(9))] : []));
     },
+    text: (layer, at, height, words, angle) => g(0, "TEXT", 8, layer, 10, n(at.x), 20, n(at.y), 30, "0.0", 40, n(height), 1, words.replace(/[^\x20-\x7e]/g, "?"), 50, `${angle}.0`, 72, 1, 11, n(at.x), 21, n(at.y), 31, "0.0", 73, 2),
   });
   g(0, "ENDSEC");
   return `${structureDxf(out, { sheets: [], page: { paper: { w: 420, h: 297 }, tags: [] }, imperial: unit === "in", dimVars: [], safe: (t) => t, comment: "" }).join("\r\n")}\r\n`;
