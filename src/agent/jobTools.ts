@@ -11,6 +11,7 @@ import { areaText } from "../state/cutList";
 import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type JobInput, type ListRun, isHoleJob, jobFileText, readJobFile, runHoleJob, runListJob } from "../state/jobFile";
 import { carryJob } from "../state/carryJob";
 import { type JobItem, SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
+import { sheetsText } from "../state/fullSheets";
 import { countText, totalOf } from "../state/openQuestions";
 import { openPdf } from "../state/pdfFile";
 import { percentSaid, sizeSaid, typedSize } from "./askedAmounts";
@@ -226,9 +227,9 @@ export const JOB_HANDLERS: Record<string, Handler> = {
         waiting: short(waitingIn(run.done), 25),
         ...(shaped.length ? { notRectangles: short(shaped.map((s) => `${s.id}: ${s.count} x ${lengthText(s.width, s.units)} x ${lengthText(s.height, s.units)}${s.words ? `, ${s.words}` : ""}`), 12) } : {}),
         ...(others.length ? { notInThisJob: short(others, 12) } : {}),
-        ...(c ? { cuttingFiles: { files: c.files, forPanels: c.inFiles, of: c.panels, ...(c.left.length ? { withoutFile: c.left.map((l) => ({ panels: l.panels.slice(0, 20).join(", "), why: l.why })) } : {}), ...(c.renamed.length ? { newNumbers: short(c.renamed.map((r) => `${r.from} is ${r.to}`), 20) } : {}), check: short(c.check, 8) } } : {}),
+        ...(c ? { cuttingFiles: { files: c.files, forPanels: c.inFiles, of: c.panels, ...(c.sheets ? { onFullSheets: short(sheetsText(c.sheets), 8) } : {}), ...(c.left.length ? { withoutFile: c.left.map((l) => ({ panels: l.panels.slice(0, 20).join(", "), why: l.why })) } : {}), ...(c.renamed.length ? { newNumbers: short(c.renamed.map((r) => `${r.from} is ${r.to}`), 20) } : {}), check: short(c.check, 8) } } : {}),
         ...told,
-        tellUser: `${tellUser(unsure, lists.every((l) => l.list.fold), lists.every((l) => l.list.waste !== null), lists.reduce((s, l) => s + l.list.pieces.filter((p) => p.hand === "size" && !p.out).length, 0), shaped.reduce((s, q) => s + q.count, 0))} Also say: ${ASK(asks)}${c ? "that nobody has checked the cutting files, and every point of their check; " : ""}how many panels wait for an answer, as in waiting; the folder. Never call panels ready to cut, also those without an open question: only the user releases panels.${lists.some((l) => l.stock) ? SHEETS_TOO : ""}`,
+        tellUser: `${tellUser(unsure, lists.every((l) => l.list.fold), lists.every((l) => l.list.waste !== null), lists.reduce((s, l) => s + l.list.pieces.filter((p) => p.hand === "size" && !p.out).length, 0), shaped.reduce((s, q) => s + q.count, 0))} Also say: ${ASK(asks)}${c ? `that nobody has checked the cutting files, and every point of their check${c.sheets ? " and of onFullSheets" : ""}; ` : ""}how many panels wait for an answer, as in waiting; the folder. Never call panels ready to cut, also those without an open question: only the user releases panels.${lists.some((l) => l.stock) ? SHEETS_TOO : ""}`,
         next: `The job is done, so don't count, read or draw these panels again. ${c ? 'If the user gave the drawing or the cutting files a name of their own: save_drawing with it, and export_panel_cuts without panels. ' : ""}correct_cut_list and export_cut_list go on from this list. ${again(told.folder, "run_cut_list_job")}`,
         ...sent,
       };

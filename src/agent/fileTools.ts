@@ -278,7 +278,7 @@ async function drawnCuts(a: Args, host: AgentHost, path: string) {
   const { changed } = oneStep("number panels", (run) => run("panels.number", {})) as { changed: { from: string; to: string }[] };
   const res = execute(storeSession, "panels.cut", options);
   if (!res.ok) return fail(toolWords(res.error.message));
-  const r = res.data as { side: string; panels: number; inFiles: number; holes: number; layers: string[]; files: { name: string; count: number }[]; left?: { panels: string[]; why: string }[]; check: string[]; bytes: number; base64: string };
+  const r = res.data as { side: string; panels: number; inFiles: number; holes: number; layers: string[]; files: { name: string; count: number }[]; left?: { panels: string[]; why: string }[]; check: string[]; fullSheets?: { sheets: number; files: number; notToCutYet: number; notes?: string[]; onNoSheet?: { panels: string[]; why: string }[] }; bytes: number; base64: string };
   const missing = r.panels - r.inFiles;
   return {
     status: `NOT CHECKED: ${r.files.length} files for ${r.inFiles} of ${r.panels} panels.`,
@@ -291,7 +291,8 @@ async function drawnCuts(a: Args, host: AgentHost, path: string) {
     ...(r.left ? { withoutFile: r.left } : {}),
     ...(changed.length ? { newNumbers: changed.slice(0, 20).map((c) => `${c.from} is now ${c.to}`), why: "Panels with one number were not alike, so each kind got its own." } : {}),
     check: r.check,
-    tellUser: `Tell the user ${missing ? `that ${missing} panels have no file and why, and ` : ""}every point of check. Say that nobody has checked the files. Never call them ready to cut.`,
+    ...(r.fullSheets ? { fullSheets: { sheets: r.fullSheets.sheets, files: r.fullSheets.files, notToCutYet: r.fullSheets.notToCutYet, ...(r.fullSheets.notes ? { notes: r.fullSheets.notes } : {}), ...(r.fullSheets.onNoSheet ? { onNoSheet: r.fullSheets.onNoSheet } : {}) } } : {}),
+    tellUser: `Tell the user ${missing ? `that ${missing} panels have no file and why, and ` : ""}every point of check${r.fullSheets ? ", and what fullSheets says" : ""}. Say that nobody has checked the files. Never call them ready to cut.`,
     bytes: r.bytes,
     __file: { base64: r.base64 },
     __token: handOver("export", path, a),

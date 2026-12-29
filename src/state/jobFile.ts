@@ -15,6 +15,7 @@ import { pdfPrint } from "../io/pdfStamp";
 import { type CutNumber, type CutPage, readCutPage } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import type { Place } from "./firstCheck";
+import { sheetsText } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
 import { type Holding, type Released } from "./openQuestions";
 import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, wordingOf } from "./panelJob";
@@ -237,7 +238,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     const [l] = done.lists;
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
     const used = { ...rules, ...rulesOf(job.colors![0]) };
-    made = await jobCuts(l.list, { color: l.color, states: done.states, pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}) });
+    made = await jobCuts(l.list, { color: l.color, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}) });
     if (i.stop?.()) return undefined;
     if (made.zip) done.files.push({ name: CUTS_FILE, data: made.zip });
     done.summary += cutsText(made);
@@ -265,6 +266,8 @@ function cutsText(c: JobCuts): string {
     "DRAWING AND CUTTING FILES",
     `  ${DRAWING_FILE}: ${c.panels} panels at true size, with the numbers of the list.`,
     c.zip ? `  ${CUTS_FILE}: ${c.files} files for ${c.inFiles} of ${c.panels} panels, in a folder for each state: what waits for an answer is apart from the rest.` : "  There are no cutting files.",
+    ...(c.sheets ? sheetsText(c.sheets).map((l) => `  ${l}`) : []),
+    ...(c.sheets?.files.length ? ["  Cut by the files of the full sheets or by those of the single panels, never by both."] : []),
     ...c.left.map((l) => `  No file for ${few(l.panels)}: ${l.why}`),
     ...(c.renamed.length ? [`  Panels with one number that are not cut alike have numbers of their own there: ${few(c.renamed.map((r) => `${r.from} is ${r.to}`))}.`] : []),
     ...c.check.map((q) => `  ${q}`),

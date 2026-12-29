@@ -13,6 +13,7 @@ import { type CutSheets, cutSheetFiles } from "../io/cutSheets";
 import { writeXlsx } from "../io/xlsx";
 import { layoutPanels } from "../kernel/panels";
 import { panelWorkbook } from "../kernel/panelList";
+import { fullSheetsSoon, sheetsText } from "./fullSheets";
 import { drawnParts, partFiles, renumber } from "./panelParts";
 import { fixingFor } from "./panelViews";
 import { selectedPanels } from "./panels";
@@ -455,8 +456,9 @@ async function cutDrawnPanels() {
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
   const left = set.left.map((l) => ` No file for ${l.panels.slice(0, 8).join(", ")}${l.panels.length > 8 ? ` and ${l.panels.length - 8} more` : ""}: ${l.why}`).join("");
   if (!set.files.length) return postNotice(`There is nothing to cut.${left}`);
+  const full = (await fullSheetsSoon(doc, set))!;
   const numbers = first.changed.length ? ` ${n(first.changed.length, "panel")} got ${first.changed.length === 1 ? "another number" : "other numbers"}, because panels with one number were not alike.` : "";
-  await saveNew({ suggestedName: `${stem(fileName)} cutting files.zip`, filters: [{ name: "Zip", extensions: ["zip"] }], data: set.zip }, `${n(set.files.length, "cutting file")} saved for ${n(set.files.reduce((s, f) => s + f.count, 0), "panel")}, seen from the ${set.side === "back" ? "back" : "finished face"}.${numbers}${left} Nobody has checked them: READ ME FIRST in the zip says what to look at before anyone cuts.`);
+  await saveNew({ suggestedName: `${stem(fileName)} cutting files.zip`, filters: [{ name: "Zip", extensions: ["zip"] }], data: full.zip }, `${n(set.files.length, "cutting file")} saved for ${n(set.files.reduce((s, f) => s + f.count, 0), "panel")}, seen from the ${set.side === "back" ? "back" : "finished face"}.${numbers}${left}${full.sheets ? ` ${sheetsText(full.sheets).join(" ")}` : ""} Nobody has checked them: READ ME FIRST in the zip says what to look at before anyone cuts.`);
 }
 
 /** A full-size DXF of every panel for the shop that cuts them, in one zip. */

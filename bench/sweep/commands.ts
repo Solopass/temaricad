@@ -331,7 +331,7 @@ export const GOOD: Record<string, Good> = {
   "corners.relieve": ["notched part", { ids: ["N1", "N2"], cutter: 6, style: "tbone", at: [[140, 60], [30, 30]], layers: ["layer-1"] }],
   "export.cut": ["shapes", { layers: ["Extra"], units: "in", gap: 0.5, keepPlace: true, plainNames: true }],
   "export.cutsheets": ["shapes", { ids: ["R1"], units: "in", width: 2000, height: 3000, space: 10, margin: 10, turn: "any", copies: 2, cutter: 6 }],
-  "panels.cut": ["panels", (i) => ({ id: i.panels, side: "back", units: "mm", hole: 8 })],
+  "panels.cut": ["drilled panels", { side: "back", units: "mm", hole: 8, sheet: "2440 x 1220 mm", gap: "6mm", margin: "10mm", turn: true }],
   "panels.edit": ["panels", (i) => ({ id: i.panels, panelWidth: 1000, joint: 12 })],
   "panels.export": ["panels", (i) => ({ id: i.panels })],
   "panels.info": ["panels", (i) => ({ id: i.panels })],

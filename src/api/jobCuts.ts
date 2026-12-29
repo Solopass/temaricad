@@ -4,6 +4,7 @@ import type { CutExtra, CutFixes, CutFold, CutStock } from "../kernel/cutFixes";
 import type { CadDocument } from "../kernel/types";
 import type { CutList, CutPage } from "../state/cutList";
 import { drawArgs, originOf } from "../state/cutPanels";
+import { type FullSheets, fullSheetsSoon } from "../state/fullSheets";
 import type { PanelState } from "../state/openQuestions";
 import { drawnParts, partFiles } from "../state/panelParts";
 import type { OpenPdf } from "../state/pdfFile";
@@ -23,6 +24,8 @@ export interface JobCuts {
   /** Panels with one number that are not alike got numbers of their own. */
   renamed: { from: string; to: string }[];
   check: string[];
+  /** The same panels laid out on full sheets. Missing when nobody gave the size of one. */
+  sheets?: FullSheets;
 }
 export interface JobCutsOptions {
   /** The type and color, as the list calls it. */
@@ -37,6 +40,10 @@ export interface JobCutsOptions {
   bend?: number;
   waste?: number;
   stock?: CutStock;
+  /** How many full sheets the list counts. */
+  together?: number;
+  /** Asked now and then. True: the full sheets are left, as nobody waits for them any more. */
+  stop?: () => boolean;
   /** What each panel waits for, by its key on the list. */
   states: Map<string, PanelState>;
 }
@@ -65,5 +72,6 @@ export async function jobCuts(list: CutList, o: JobCutsOptions): Promise<JobCuts
   const left = cut.left.map(({ panels, why }) => ({ panels, why }));
   const check = [...new Set([...(drawn.check ?? []), ...cut.check])];
   if (!cut.files.length) return { ...base, zip: null, inFiles: 0, files: 0, left, check: [...check, "There is nothing to cut."] };
-  return { ...base, zip: cut.zip, inFiles: cut.files.reduce((n, f) => n + f.count, 0), files: cut.files.length, left, check };
+  const full = await fullSheetsSoon(s.doc, cut, { ...(o.together === undefined ? {} : { together: o.together }) }, o.stop);
+  return { ...base, zip: full?.zip ?? cut.zip, ...(full?.sheets ? { sheets: full.sheets } : {}), inFiles: cut.files.reduce((n, f) => n + f.count, 0), files: cut.files.length, left, check };
 }

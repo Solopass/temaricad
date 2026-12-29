@@ -1,0 +1,263 @@
+// Cutting files for full sheets of material: the panels of state/panelParts laid out, with a DXF for every way that a sheet is
+// cut and how many sheets are cut like it. The files of single panels stay beside them, as some shops lay out sheets themselves.
+//
+// A sheet is cut as a whole, so one panel that may still change spoils it. Panels that wait for an answer are therefore never
+// on a sheet with others, and their files say so in the folder, in the name and beside every panel. As long as nobody has said
+// how much the cutter needs and what is trimmed off a sheet, no place on a sheet is final, and all of them are marked.
+import { strToU8, zipSync } from "fflate";
+import { type CutPart, LAYERS, fileSafe } from "../io/cutFiles";
+import { NOTE_LAYER, type PlacedPart, type Rect, laidPart, leftOver, sheetDxf, sheetFault } from "../io/panelSheets";
+import { type Cell, writeXlsx } from "../io/xlsx";
+import type { CutStock } from "../kernel/cutFixes";
+import { lengthText } from "../kernel/readPanels";
+import { type Stock, stockSteps } from "../kernel/stockSheets";
+import type { CadDocument } from "../kernel/types";
+import { MM_PER } from "../kernel/units";
+import { PAINTS } from "./cutListFiles";
+import { stockFor } from "./cutPanels";
+import { sheetText, usualGap } from "./cutStock";
+import { type DrawnSheet, layoutPdf } from "./cutStockFiles";
+import { NOT_RIGHT, STATES, type StateName } from "./openQuestions";
+import type { PartSet } from "./panelParts";
+
+/** A panel number that has a cutting file. */
+export interface SheetPiece {
+  mark: string;
+  part: CutPart;
+  /** What the list calls the type and color, and the PDF it is from. */
+  color: string | null;
+  print?: string;
+  /** How many, by what they wait for in a job. Null: not part of a job. */
+  lots: { count: number; state: StateName | null; waits: number[] }[];
+  /** Why it must not be cut yet, besides open questions, in words that follow a panel number. */
+  hold: string[];
+}
+
+export interface SheetFile {
+  /** With its folder. */
+  name: string;
+  /** How many sheets are cut by this file. */
+  times: number;
+  /** Panels on one of them. */
+  panels: { mark: string; count: number }[];
+  /** Not to be cut yet. */
+  held: boolean;
+  /** Of a job: nothing is open, but nobody has released these panels. */
+  unreleased?: true;
+}
+export interface FullSheets {
+  files: SheetFile[];
+  sheets: number;
+  /** Those that must not be cut yet. */
+  held: number;
+  /** Those that wait only for a person to release them. */
+  unreleased: number;
+  panels: number;
+  /** Panels with a file of their own that are on no sheet, and why. */
+  left: { panels: string[]; why: string }[];
+  /** What the numbers stand on, in sentences. */
+  notes: string[];
+}
+export interface FullSheetOptions {
+  /** The sheet for panels of every color. Default: what the drawing remembers for each. */
+  stock?: CutStock;
+  /** How many the list counts when all panels are laid out together. */
+  together?: number;
+}
+
+/** Smaller pieces are not worth keeping, mm: 12" x 24" or 300 x 600 mm. Our own choice. */
+const KEEP = { in: [304.8, 609.6], mm: [300, 600] } as const;
+/** No cutter fits in less, mm. */
+const LEAST_GAP = 1;
+export const SHEETS_FOLDER = "Full sheets";
+const STOP_FOLDER = "DO NOT CUT YET";
+const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+const some = (all: string[], most = 15) => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
+const uniq = <T,>(all: T[]) => [...new Set(all)];
+
+/** Panels that are laid out together. */
+interface Batch {
+  color: string | null;
+  stock: CutStock;
+  state: StateName | null;
+  held: boolean;
+  pieces: { of: SheetPiece; count: number; waits: number[] }[];
+}
+
+/** Adds files for full sheets to a set, in short steps. `sheets` is null when nobody gave the size of a sheet. */
+export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOptions = {}): Generator<undefined, { zip: Uint8Array; sheets: FullSheets | null }, undefined> {
+  const { unit, side } = set;
+  const say = (mm: number) => lengthText(mm, unit);
+  const num = (mm: number) => +(unit === "in" ? mm / MM_PER.in : mm).toFixed(unit === "in" ? 4 : 2);
+  const left: FullSheets["left"] = [];
+  const colors = new Map<string, { color: string | null; stock: CutStock; pieces: SheetPiece[] }>();
+  const bare: string[] = [];
+  for (const p of set.pieces) {
+    const stock = o.stock ?? stockFor(doc, p.print, p.color ?? undefined);
+    if (!stock) {
+      bare.push(p.mark);
+      continue;
+    }
+    const key = JSON.stringify([p.print, p.color]);
+    (colors.get(key) ?? colors.set(key, { color: p.color, stock, pieces: [] }).get(key)!).pieces.push(p);
+  }
+  if (!colors.size) return { zip: set.zip, sheets: null };
+  if (bare.length) left.push({ panels: bare, why: "Nobody has said how large their full sheets are." });
+
+  const notes: string[] = [];
+  const entries: Record<string, Uint8Array> = {};
+  const files: SheetFile[] = [];
+  let panels = 0;
+  let count = 0;
+  /** What belongs in each folder, for its list, picture and instructions. */
+  const folders = new Map<string, { held: boolean; batches: { b: Batch; stock: Stock; at: { file: SheetFile; placed: PlacedPart[]; over: Rect[] }[] }[] }>();
+  for (const { color, stock, pieces } of colors.values()) {
+    const of = colors.size > 1 ? `${color ?? "Panels without a color"}: ` : "";
+    if (stock.gap !== undefined && stock.gap < LEAST_GAP) {
+      left.push({ panels: pieces.map((p) => p.mark), why: `${say(stock.gap)} between two pieces leaves no room for a cutter. Ask the shop how much it needs.` });
+      continue;
+    }
+    const open = [...(stock.gap === undefined ? ["how much room the cutter needs between two pieces"] : []), ...(stock.margin === undefined ? ["how much is trimmed off each edge of a sheet"] : [])];
+    if (open.length) notes.push(`${of}NOBODY HAS SAID ${open.join(" or ")}, so the places on the sheets are not final. Do not cut any of these sheets yet. Give the amounts, and the sheets are made again.`);
+    const batches: Batch[] = [];
+    for (const p of pieces) for (const lot of p.lots) {
+      const held = !!open.length || lot.state === "waiting" || p.hold.length > 0;
+      const state = lot.state && (held ? "waiting" : lot.state);
+      const b = batches.find((q) => q.state === state && q.held === held) ?? batches[batches.push({ color, stock, state, held, pieces: [] }) - 1];
+      const same = b.pieces.find((q) => q.of === p);
+      if (same) [same.count, same.waits] = [same.count + lot.count, uniq([...same.waits, ...lot.waits]).sort((x, y) => x - y)];
+      else b.pieces.push({ of: p, count: lot.count, waits: lot.waits });
+    }
+    batches.sort((a, b) => STATES.findIndex((s) => s.name === a.state) - STATES.findIndex((s) => s.name === b.state) || Number(a.held) - Number(b.held));
+    let mine = 0;
+    for (const b of batches) {
+      const room = { gap: stock.gap ?? usualGap(unit), margin: stock.margin ?? 0 };
+      const laid = yield* stockSteps(b.pieces.map(({ of: p, count }) => ({ width: p.part.width, height: p.part.height, count })), { width: stock.width, height: stock.height, ...room, lay: stock.turn ? "any" : "same" });
+      for (const turned of [true, false]) {
+        const those = laid.tooLarge.filter((t) => t.turned === turned).map((t) => b.pieces[t.piece].of.mark);
+        if (those.length) left.push({ panels: those, why: turned ? "They only fit on a sheet when they are turned. Ask whether they may be." : "They are larger than a full sheet." });
+      }
+      if (!laid.sheets) continue;
+      const placed = laid.layouts.map((l) => l.places.map((q): PlacedPart => {
+        const { of: p, waits } = b.pieces[q.piece];
+        return { mark: p.mark, part: p.part, x: q.x, y: q.y, turned: q.turned, ...(b.held ? { note: `DO NOT CUT YET${waits.length ? `, WAITS FOR NO. ${waits.join(", ")}` : ""}` } : {}) };
+      }));
+      // Looked at once more by the shapes that are cut, and counted: a sheet cut wrongly can't be put right.
+      const size = { width: laid.width, height: laid.height, ...room };
+      const got = new Map<string, number>();
+      laid.layouts.forEach((l, i) => placed[i].forEach((p) => got.set(p.mark, (got.get(p.mark) ?? 0) + l.times)));
+      const wrong = b.pieces.find((p, i) => (got.get(p.of.mark) ?? 0) !== (laid.tooLarge.some((t) => t.piece === i) ? 0 : p.count));
+      const fault = wrong ? `the number of ${wrong.of.mark} doesn't come out right` : placed.map((p) => sheetFault(p, size)).find(Boolean);
+      if (fault) {
+        left.push({ panels: b.pieces.map((p) => p.of.mark), why: `Their sheets did not pass the check, as ${fault}. Lay them out from the files of the single panels.` });
+        continue;
+      }
+      const folder = b.state ? `${STATES.find((s) => s.name === b.state)!.words}/${SHEETS_FOLDER}` : b.held ? `${SHEETS_FOLDER}/${STOP_FOLDER}` : SHEETS_FOLDER;
+      const f = folders.get(folder) ?? folders.set(folder, { held: b.held, batches: [] }).get(folder)!;
+      const at = laid.layouts.map((l, i) => {
+        // One count over all folders, so that no two files of a set have the same number.
+        const name = `${b.held ? `${STOP_FOLDER} - ` : b.state === "open" ? "NOT RELEASED - " : ""}${colors.size > 1 ? `${fileSafe(color ?? "no color").slice(0, 60)} - ` : ""}Sheet ${String(++count).padStart(2, "0")} x ${l.times}_${side}.dxf`;
+        const many = new Map<string, number>();
+        for (const p of placed[i]) many.set(p.mark, (many.get(p.mark) ?? 0) + 1);
+        const file: SheetFile = { name: `${folder}/${name}`, times: l.times, panels: [...many].map(([mark, count]) => ({ mark, count })).sort((x, y) => x.mark.localeCompare(y.mark, "en", { numeric: true })), held: b.held, ...(b.state === "open" ? { unreleased: true as const } : {}) };
+        entries[file.name] = strToU8(sheetDxf(placed[i], unit));
+        files.push(file);
+        return { file, placed: placed[i], over: leftOver(l.places, size, [...KEEP[unit]]) };
+      });
+      yield;
+      f.batches.push({ b, stock: laid, at });
+      mine += laid.sheets;
+      panels += [...got.values()].reduce((s, k) => s + k, 0);
+    }
+    if (batches.length > 1) notes.push(`${of}Panels that wait for something are never on a sheet with others, and released ones only with released ones, so this takes ${n(mine, "full sheet")}.${o.together !== undefined && o.together < mine ? ` The ${o.together} of the cut list are only enough when all panels are cut in one go.` : ""}`);
+  }
+
+  // ---- What stands beside the files in each folder ----
+  for (const [folder, { held, batches }] of folders) {
+    const all = batches.flatMap((q) => q.at.map((a) => ({ ...a, ...q })));
+    const sheets = all.reduce((s, a) => s + a.file.times, 0);
+    const base = (name: string) => name.slice(folder.length + 1);
+    const colorOf = (b: Batch) => (colors.size > 1 ? [b.color ?? ""] : []);
+    const totals = new Map<string, { b: Batch; count: number }>();
+    for (const { b, file } of all) for (const p of file.panels) { const key = `${b.color}\n${p.mark}`; totals.set(key, { b, count: (totals.get(key)?.count ?? 0) + p.count * file.times }); }
+    const sum = (rows: Cell[][], i: number): Cell => ({ sum: [2, rows.length + 1], value: rows.reduce((s, r) => s + (r[i] as number), 0) });
+    const used = (a: (typeof all)[number]) => a.placed.reduce((s, p) => s + p.part.width * p.part.height, 0) / (a.stock.width * a.stock.height);
+    const color = colors.size > 1 ? ["Type and color"] : [];
+    const one = all.map((a): Cell[] => [base(a.file.name), a.file.times, ...colorOf(a.b), a.placed.length, a.file.panels.map((p) => `${p.mark} x ${p.count}`).join(", "), num(a.stock.width), num(a.stock.height), Math.round(100 * used(a))]);
+    const per = [...totals].map(([key, { b, count }]): Cell[] => [key.split("\n")[1], count, ...colorOf(b)]);
+    const over = all.flatMap((a) => a.over.map((r): Cell[] => [`${say(Math.max(r.w, r.h))} x ${say(Math.min(r.w, r.h))}`, a.file.times, num(Math.max(r.w, r.h)), num(Math.min(r.w, r.h)), base(a.file.name), ...colorOf(a.b)]));
+    entries[`${folder}/Sheet list.xlsx`] = writeXlsx([
+      { name: "Sheets", widths: [38, 14, ...color.map(() => 30), 14, 70, 14, 14, 10], total: 1, rows: [["File", "Cut how many", ...color, "Pieces on one", "Panels on one", `Sheet length (${unit})`, `Sheet width (${unit})`, "Used, %"], ...one, ["Total", sum(one, 1)]] },
+      { name: "Panels", widths: [14, 14, ...color.map(() => 30)], total: 1, rows: [["Panel", "Quantity", ...color], ...per, ["Total", sum(per, 1)]] },
+      { name: "Left over", widths: [24, 12, 14, 14, 38, ...color.map(() => 30)], rows: [["Piece left over", "How many", `Length (${unit})`, `Width (${unit})`, "From file", ...color], ...over] },
+    ]);
+    const reasons = held ? uniq(batches.flatMap(({ b }) => b.pieces.flatMap((p) => p.of.hold))).map((why) => `${some(uniq(batches.flatMap(({ b }) => b.pieces.filter((p) => p.of.hold.includes(why)).map((p) => p.of.mark))))}: ${why}.`) : [];
+    // Sizes differ between types, so each has its own pages.
+    for (const [i, { b, stock, at }] of batches.entries()) {
+      const drawn = at.map(({ file, placed, over }): DrawnSheet => ({
+        head: `${base(file.name).replace(/_(?:back|face)\.dxf$/, "")}: ${file.times > 1 ? `cut ${file.times} sheets like this` : "cut 1 sheet like this"}. ${n(placed.length, "piece")}${file.times > 1 ? " on each" : ""}.`,
+        stop: held,
+        pieces: placed.map((p) => { const l = laidPart(p); return { x: p.x, y: p.y, w: l.width, h: l.height, id: p.mark, size: `${say(p.part.width)} x ${say(p.part.height)}`, color: PAINTS[Math.max(0, b.pieces.findIndex((q) => q.of.mark === p.mark)) % PAINTS.length], rings: l.cut, lines: l.grooves }; }),
+        left: over.map((r) => ({ ...r, size: `${say(Math.max(r.w, r.h))} x ${say(Math.min(r.w, r.h))}` })),
+      }));
+      const title = `${b.color && b.color.length < 60 ? `${b.color}: ` : ""}full sheets${held ? ", DO NOT CUT YET" : ""}`;
+      entries[`${folder}/Picture of the sheets${batches.length > 1 ? ` ${i + 1}` : ""}.pdf`] = layoutPdf({ title, first: `${n(stock.sheets, "full sheet")} of ${sheetText(b.stock, unit)}, seen from the ${side === "back" ? "back" : "finished face"}, as in the files.`, lines: ["Sizes are those that are cut, with folded edges where there are any. Gray pieces are left over and large enough to keep.", "Drawn to a scale: cut by the files and not by measuring here."], units: unit, width: stock.width, height: stock.height, sheets: drawn });
+    }
+    const layers = LAYERS.filter((_, i) => all.some(({ placed }) => placed.some(({ part: p }) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide][i].length)));
+    const rooms = batches.map(({ b }) => `${colors.size > 1 ? `${b.color ?? "Panels without a color"}: ` : ""}${sheetText(b.stock, unit)}, ${say(b.stock.gap ?? usualGap(unit))} between two pieces${b.stock.gap === undefined ? " (ASSUMED)" : ""}, ${b.stock.margin ? `${say(b.stock.margin)} free along each edge` : b.stock.margin === undefined ? "nothing free along the edges (NOT ASKED YET)" : "nothing free along the edges, as given"}`);
+    entries[`${folder}/READ ME FIRST.txt`] = strToU8(`${[
+      `${held ? "DO NOT CUT YET: " : ""}FULL SHEETS: ${n(sheets, "sheet")} in ${n(all.length, "file")}`,
+      ...(held ? ["These panels can still change. Every file says so in its name and beside every panel.", ...(reasons.length ? [`Why:\r\n${reasons.map((r) => `  - ${r}`).join("\r\n")}`] : [])] : []),
+      ...(batches.some(({ b }) => b.state === "open" && !b.held) ? [`NOT RELEASED: ${NOT_RIGHT}`] : []),
+      ...notes,
+      "No professional has checked these files. Cut one sheet, measure the panels, and only then cut the rest.",
+      "Cut by these files OR by the files of the single panels, never by both: they are the same panels.",
+      "All files of a run belong together. A new run lays the panels out again, so never mix sheets of two runs. If some sheets are cut already, say so before anyone makes new files.",
+      `Every DXF is one full sheet at full size (1:1). "x 4" in the name means: cut 4 sheets by this file. One drawing unit is one ${unit === "in" ? "inch" : "millimeter"}. 0,0 is the lower left corner of the SHEET, X runs along its long side. The outline of the sheet is not in the files, so that it isn't cut.`,
+      `Sheets: ${uniq(rooms).join("; ")}. The cutter has to be narrower than the room between two pieces.${batches.some(({ b }) => b.stock.margin) ? " Where the edges are trimmed first, 0,0 is the corner of the sheet BEFORE trimming." : ""}`,
+      side === "back" ? "The files show the BACK, as the sheet lies with its finished face down. They are already mirrored: do not mirror them again." : "The files show the FINISHED FACE. Mirror whole sheets if you cut with the finished face down.",
+      batches.some(({ b }) => b.stock.turn) ? "Some pieces lie turned by a quarter, as was allowed, so a finish with a direction does not run alike on all of them." : "All pieces lie the same way, so that a finish with a direction runs alike. Lay every sheet with the arrows on its film pointing the same way.",
+      `Layers:\r\n${[...layers, NOTE_LAYER].map((l) => `  ${l.name.padEnd(16)} ${l.name === "DRILL" ? "Holes, at the size drawn. Drill them first." : l.what}`).join("\r\n")}`,
+      `"Sheet list.xlsx" has the panels on every sheet, how many of each there are in all, and the pieces left over that are at least ${say(KEEP[unit][0])} x ${say(KEEP[unit][1])}.`,
+    ].join("\r\n\r\n")}\r\n`);
+  }
+  const sheets: FullSheets = { files, sheets: files.reduce((s, f) => s + f.times, 0), held: files.reduce((s, f) => s + (f.held ? f.times : 0), 0), unreleased: files.reduce((s, f) => s + (f.unreleased ? f.times : 0), 0), panels, left, notes };
+  const main = "READ ME FIRST.txt";
+  const words = files.length ? `FULL SHEETS: the folders named "${SHEETS_FOLDER}" have the same panels laid out on full sheets, ${n(sheets.sheets, "sheet")} in ${n(files.length, "file")}. Cut by those files or by those of the single panels, never by both.${stateText(sheets)}${sheets.held || sheets.unreleased ? " The names of the files say so." : ""}` : "";
+  const lines = [...(words ? [words] : []), ...left.map((l) => `ON NO FULL SHEET: ${some(l.panels)}. ${l.why}`)];
+  const packed = { ...set.entries, ...entries, ...(set.entries[main] && lines.length ? { [main]: strToU8(`${new TextDecoder().decode(set.entries[main])}\r\n${lines.join("\r\n\r\n")}\r\n`) } : {}) };
+  return { zip: zipSync(packed), sheets };
+}
+
+/** All at once. Can take seconds for many sizes. */
+export function withFullSheets(doc: CadDocument, set: PartSet, o?: FullSheetOptions) {
+  const steps = fullSheetSteps(doc, set, o);
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+/** The same for a window, which stays usable meanwhile. Undefined when `stop` said so. */
+export async function fullSheetsSoon(doc: CadDocument, set: PartSet, o?: FullSheetOptions, stop: () => boolean = () => false) {
+  const steps = fullSheetSteps(doc, set, o);
+  for (;;) {
+    for (const from = Date.now(); Date.now() - from < 25; ) {
+      const s = steps.next();
+      if (s.done) return s.value;
+    }
+    await new Promise((go) => setTimeout(go, 0));
+    if (stop()) return undefined;
+  }
+}
+/** Which of the sheets are not for the shop yet. */
+const stateText = (s: FullSheets) => `${s.held ? (s.held === s.sheets ? " DO NOT CUT any of them yet." : ` DO NOT CUT ${s.held} of them yet, as something is still open.`) : ""}${s.unreleased ? ` ${s.unreleased === s.sheets ? "Nobody has released them yet." : `${s.unreleased} have no open question, but nobody has released them.`}` : ""}`;
+/** The outcome in a few sentences, for a notice or a page. */
+export function sheetsText(s: FullSheets): string[] {
+  return [
+    ...(s.files.length ? [`Full sheets: ${n(s.sheets, "sheet")} in ${n(s.files.length, "file")} for ${n(s.panels, "panel")}.${stateText(s)}`] : []),
+    ...s.notes,
+    ...s.left.map((l) => `On no full sheet: ${some(l.panels)}. ${l.why}`),
+  ];
+}
+/** For the answer of a command. */
+export const toldSheets = (s: FullSheets) => ({ sheets: s.sheets, files: s.files.length, panels: s.panels, notToCutYet: s.held, ...(s.unreleased ? { notReleased: s.unreleased } : {}), ...(s.notes.length ? { notes: s.notes } : {}), ...(s.left.length ? { onNoSheet: s.left } : {}) });
