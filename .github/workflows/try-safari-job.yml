@@ -19,8 +19,7 @@ jobs:
           safaridriver -p 4455 &
           sleep 6
           bun tools/try/safari.ts webkit http://127.0.0.1:4777/
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: pictures
-          path: tools/try/*.png
+      - name: Pictures
+        run: |
+          cd tools/try
+          for n in 4-folds 5b-answered 6-files 6b-saved; do sips -s format jpeg -s formatOptions 55 -Z 1300 webkit-$n.png --out $n.jpg >/dev/null; echo "PIC $n"; base64 -b 4000 -i $n.jpg; echo "END"; done
