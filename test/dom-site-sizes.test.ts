@@ -1,9 +1,11 @@
 // "Measured on site" in the cut list window. Invented sheets only.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom, uninstallDom } from "./dom/setup";
 
 installDom();
 afterAll(uninstallDom);
+// Another test file can leave it behind, and then saving goes to the installed app.
+delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 
 const { createRoot } = await import("react-dom/client");
 const { act, createElement } = await import("react");
@@ -16,6 +18,9 @@ const { cutSheet } = await import("./cutSheets");
 const { open } = pdfOpener;
 pdfOpener.open = openPdfHere;
 afterAll(() => void (pdfOpener.open = open));
+
+let close: (() => Promise<void>) | undefined;
+afterEach(() => close?.());
 
 test("a length is typed, its difference shared out, taken back and saved", async () => {
   let saved: { name: string; data: Uint8Array } | null = null;
@@ -30,6 +35,8 @@ test("a length is typed, its difference shared out, taken back and saved", async
   const el = document.createElement("div");
   document.body.appendChild(el);
   const root = createRoot(el);
+  // Also when it fails: a window that stays disturbs the test files after this one.
+  close = () => act(async () => { root.unmount(); el.remove(); });
   await act(async () => root.render(createElement(CutListDialog, { onClose() {}, opened: { name: "wall job.zip", ...readJobZip(jobZip(run, pdf), "wall job.zip") } })));
   const until = async (what: () => unknown) => {
     for (let i = 0; i < 600 && !what(); i++) await act(async () => Bun.sleep(20));
@@ -74,5 +81,4 @@ test("a length is typed, its difference shared out, taken back and saved", async
   expect(sites()).toBeUndefined();
   await act(async () => void useDocumentStore.getState().undo());
   await until(() => sizes().includes('31 1/2"24"'));
-  await act(async () => { root.unmount(); el.remove(); });
 }, 90_000);
