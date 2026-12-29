@@ -56,17 +56,19 @@ export async function openJobFolder(): Promise<void> {
 export interface JobInHand {
   file: JobFile;
   ticked: string[];
+  /** Numbers of the questions whether something is drawn twice that were answered with "the same". */
+  same: number[];
   /** Panels to release with the next run, as typed. */
   release: string;
   /** Of the last run in this window. */
   changes: string[] | null;
   message: string;
 }
-export const inHand = (file: JobFile, changes: string[] | null = null, message = ""): JobInHand => ({ file, ticked: file.answered ?? [], release: "", changes, message });
+export const inHand = (file: JobFile, changes: string[] | null = null, message = ""): JobInHand => ({ file, ticked: file.answered ?? [], same: [], release: "", changes, message });
 /** What the next run is told about the last one. Answers go by their wording, so also those that no saved run had asked. */
-export function goingOn(j: JobInHand): { old: JobFile; release?: string } {
+export function goingOn(j: JobInHand): { old: JobFile; release?: string; same?: number[] } {
   const { answered: _had, ...file } = j.file;
-  return { old: { ...file, ...(j.ticked.length ? { answered: j.ticked } : {}) }, ...(j.release.trim() ? { release: j.release } : {}) };
+  return { old: { ...file, ...(j.ticked.length ? { answered: j.ticked } : {}) }, ...(j.release.trim() ? { release: j.release } : {}), ...(j.same.length ? { same: j.same } : {}) };
 }
 
 /** A new version of the PDF for a job that a window has open. What comes back opens in the window like a saved job. */

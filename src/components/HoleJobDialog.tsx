@@ -394,7 +394,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
             <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden pr-1 [&>*]:shrink-0" style={{ height: H }}>
               {seen && (
                 <>
-                  {job && <JobAnswers job={job} busy={!!busy} hint="First change below what the answer changes, such as a distance or a panel. Then tick the question, press Make Holes and save the job again." onTicked={(ticked) => { setJob({ ...job, ticked }); setDone(null); setSaved(false); }} />}
+                  {job && <JobAnswers job={job} busy={!!busy} hint="First change below what the answer changes, such as a distance or a panel. Then tick the question, press Make Holes and save the job again." onTicked={(ticked) => { setJob({ ...job, ticked }); setDone(null); setSaved(false); }} onSame={(same) => { setJob({ ...job, same }); setDone(null); setSaved(false); }} />}
                   <div className="flex flex-col gap-1">
                     <b>1. What the job giver wrote</b>
                     <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste it here. Sizes and panel numbers in it are looked up on the sheet." onChange={(e) => change(setAsked)(e.target.value)} />

@@ -13,7 +13,7 @@ import { EVERY_LINE } from "../io/pdfSheet";
 import { edgeLines } from "./edgeParts";
 import { type OutlinedPanel, outlinedPanels } from "./outlined";
 import type { OpenPdf } from "./pdfFile";
-import { type Repeat, repeatsOf } from "./repeats";
+import { type Repeat, copiesOf, repeatsOf } from "./repeats";
 
 export const openCutList = () => void window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "cutList.open" }));
 
@@ -1210,6 +1210,13 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   for (const q of repeats) {
     const those = used.filter((p) => q.b.keys.includes(p.key));
     checks.push({ kind: "repeat", page: q.b.page, box: q.b.box, ids: ids(those), leave: q.b.keys, text: `${q.a.page === q.b.page ? `Page ${q.a.page} probably shows the same part of a wall twice` : `Pages ${q.a.page} and ${q.b.page} probably both show the same part of a wall`}, at grid line${q.grids.length > 1 ? "s" : ""} ${q.grids.join(", ")}. Both are counted. If it is the same wall, leave out the ${n(those.length, "panel")} marked on page ${q.b.page} (${list(those)}), ${areaText(those.reduce((s, p) => s + p.face, 0), units)}.` });
+  }
+  // A copy that a wall on two sheets has already isn't asked about twice.
+  for (const q of copiesOf(reads.map((r) => ({ p: r.page, K: r.K })), pieces)) {
+    if (repeats.some((r) => q.b.keys.some((k) => r.b.keys.includes(k)))) continue;
+    repeats.push(q);
+    const those = used.filter((p) => q.b.keys.includes(p.key));
+    checks.push({ kind: "repeat", page: q.b.page, box: q.b.box, ids: ids(those), leave: q.b.keys, text: `Panel ${q.mark} is drawn a second time on its own, on page ${q.b.page}, as details are. Both are counted. If it is the same panel, leave the second drawing out (${list(those)}).` });
   }
   if (usable.length > 1) checks.push({ kind: "match-line", text: "Sheets often show the end of a wall twice, on both sides of a match line. Leave one of the two areas out." });
   const total = (f: (s: CutSize) => number) => sizes.reduce((s, q) => s + f(q), 0);

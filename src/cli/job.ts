@@ -33,6 +33,8 @@ export interface JobAsk {
   set: Partial<Omit<JobFile, "last" | "answered" | "released">>;
   /** Numbers of questions of the last run that have their answer. */
   answered?: number[];
+  /** Numbers of questions whether something is drawn twice: it is the same. */
+  same?: number[];
   /** A new version of the PDF: the job goes on with it. */
   pdf?: string;
   /** Where the PDF of the job is now, when it isn't at its place any more. */
@@ -98,7 +100,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     return { folder: join(folder, r.name), first: SUMMARY_FILE, recut: r.no, panels: r.panels.map(({ width, height, ...p }) => ({ ...p, cut: `${lengthText(width, r.units)} x ${lengthText(height, r.units)}` })), from: r.from, ...(r.rest.length ? { onNoPiece: r.rest, ...(r.sheets ? { newFullSheets: r.sheets } : {}) } : {}), notes: recutLines(r), files: r.files.map((f) => f.name), job: "The job itself did not change: same numbers, counts and sheets to buy." };
   }
   if (ask.name && old?.colors?.length !== 1) throw new Error("--name is for a job with one color. For several, write it at the color in job.json.");
-  const given = { set: ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.site ? { site: ask.site } : {}), ...(fixes ? { fixes } : {}) };
+  const given = { set: ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.same ? { same: ask.same } : {}), ...(ask.site ? { site: ask.site } : {}), ...(fixes ? { fixes } : {}) };
   const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;
   const carried = ask.pdf ? (await carryJob({ ...given, job: old!, old: { open: await openHere(was), bytes: oldBytes, name: basename(was) }, now: { open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called } }))! : null;
   const run = carried?.run ?? (await runJob({ ...given, ...(ask.release === undefined ? {} : { release: ask.release }), open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called, old }))!;
@@ -151,7 +153,7 @@ function listAnswer({ done, cuts }: ListRun, folder: string, pdf: string, { look
     look,
     ...(done.others.length ? { notInJob: done.others } : {}),
     ...common,
-    next: `After an answer: correct panels with cutlist.set, cutlist.omit, cutlist.keep or cutlist.add on "${join(folder, FIXES)}" --pdf "${pdf}", or give a rule here, and run ${again} again. --answered 2,3 takes those numbers off the list and frees the panels they held. Panels keep their numbers. --measured "S-3 = 40' 3 1/4\\"" gives a length measured on site, by its number in "${MEASURE_FILE}", and --take "S-3 = right" says which panels take up the difference: a person decides that. --release "P-1, P-7" notes that you release them for cutting: only you decide that.`,
+    next: `After an answer: correct panels with cutlist.set, cutlist.omit, cutlist.keep or cutlist.add on "${join(folder, FIXES)}" --pdf "${pdf}", or give a rule here, and run ${again} again. --answered 2,3 takes those numbers off the list and frees the panels they held. --same 2 answers a question whether something is drawn twice with yes: it then counts once. Panels keep their numbers. --measured "S-3 = 40' 3 1/4\\"" gives a length measured on site, by its number in "${MEASURE_FILE}", and --take "S-3 = right" says which panels take up the difference: a person decides that. --release "P-1, P-7" notes that you release them for cutting: only you decide that.`,
   };
 }
 function holesAnswer({ done }: HolesRun, folder: string, common: Record<string, unknown>, again: string): Record<string, unknown> {
@@ -164,7 +166,7 @@ function holesAnswer({ done }: HolesRun, folder: string, common: Record<string, 
     ...(done.result.bare.length ? { withoutHoles: done.result.bare } : {}),
     questions: done.message,
     ...common,
-    next: `After an answer give the rule here and run ${again} again: --edges "bottom=3; M-12: top=2" (inches), --leave "M-14", --from "M-7,M-8", --spacing, --thickness, --hole-size "black=5/16, blue=7/32". --answered 2,3 takes those questions off the list.`,
+    next: `After an answer give the rule here and run ${again} again: --edges "bottom=3; M-12: top=2" (inches), --leave "M-14", --from "M-7,M-8", --spacing, --thickness, --hole-size "black=5/16, blue=7/32". --answered 2,3 takes those questions off the list; --same 2 says that what question 2 asks about is one panel drawn twice.`,
   };
 }
 export const jobFolderOf = (pdf: string) => join(dirname(pdf), `${basename(pdf).replace(/\.pdf$/i, "")} job`);

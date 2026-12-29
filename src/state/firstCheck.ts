@@ -3,6 +3,7 @@
 //
 // A short list that is right is worth more than a long one, so every check leaves out what it can't be sure of. That
 // nothing was found doesn't mean that nothing is there.
+import { detailCopies } from "../kernel/detailCopies";
 import { type Box, boxOf, outlinesOn, textBox } from "../kernel/colorFaces";
 import { SheetProblem, lengthText, readPanels, unreadable } from "../kernel/readPanels";
 import { depthIn } from "../kernel/panelShape";
@@ -21,6 +22,8 @@ export interface Place {
 }
 export type FindingKind = "scan" | "no-text" | "asked" | "scale" | "same-number" | "color-key" | "size-differs" | "missing-sheets" | "same-area" | "old-layout" | "drawn-twice" | "match-line" | "holes" | "verify";
 export interface Finding {
+  /** Numbers of panels that are drawn a second time on their own (kernel/detailCopies): the same ones, or others? */
+  once?: string[];
   /** From 1, as it is marked on the page. */
   no: number;
   kind: FindingKind;
@@ -253,6 +256,8 @@ function apart(a: string, b: string): number {
 export interface JobSaid {
   /** Folded edges, full sheets, the cutter, mm. */
   sizes?: number[];
+  /** Numbers whose second drawing is known to be the same panel. */
+  once?: string[];
   /** What our own panel numbers begin with. */
   prefix?: string;
 }
@@ -408,12 +413,25 @@ function numberedPanels(k: Known): Panels[] {
   });
 }
 
-function onPanels(all: Known[], units: SheetUnits, say: Say, had: Omit<Finding, "no">[]) {
-  for (const k of all) {
+function onPanels(all: Known[], units: SheetUnits, say: Say, had: Omit<Finding, "no">[], rules: JobSaid) {
+  const sheets = all.map((k) => ({ k, read: numberedPanels(k) }));
+  // ---- Panels drawn again on their own, on the same sheet or another one ----
+  const drawn = sheets.flatMap(({ k, read }) => read.flatMap(({ panels }) => panels.map((p) => ({ k, p, mark: p.mark ?? "", page: k.p.page, box: boxOf(p.ring) }))));
+  const copies = new Map([...detailCopies(drawn)].map(([i, of]) => [drawn[i].p, { copy: drawn[i], of: drawn[of] }]));
+  const asked = [...copies.values()].filter(({ copy }) => !rules.once?.includes(copy.mark));
+  if (asked.length) {
+    const marks = uniq(asked.map(({ copy }) => copy.mark)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    const names = uniq(asked.flatMap(({ copy, of }) => [of.k.name, copy.k.name]));
+    const one = marks.length === 1;
+    const places = asked.flatMap(({ copy, of }) => [of, copy].flatMap(({ k, box: b }) => at(k, { minX: b.minX / k.K!, minY: b.minY / k.K!, maxX: b.maxX / k.K!, maxY: b.maxY / k.K! })));
+    const words = `${listed(names)}: ${one ? "panel" : "panels"} ${listed(marks)} ${one ? "is" : "are"} drawn a second time on ${one ? "its" : "their"} own, apart from the wall, as details are`;
+    say({ kind: "drawn-twice", holds: "places", once: marks, places, text: `${words}.`, ask: `${words}. ${one ? "Is it the same panel, so that it is needed once" : "Are they the same panels, so that each is needed once"}? Or ${one ? "another one with that number" : "others with those numbers"}?` });
+  }
+  for (const { k, read } of sheets) {
     const boxes = (ps: Panels["panels"]) => at(k, ...ps.map((p) => { const b = boxOf(p.ring); return { minX: b.minX / k.K!, minY: b.minY / k.K!, maxX: b.maxX / k.K!, maxY: b.maxY / k.K! }; }));
-    for (const { panels, kinds, doubts } of numberedPanels(k)) {
+    for (const { panels, kinds, doubts } of read) {
       const by = new Map<string, Panels["panels"]>();
-      for (const p of panels) if (p.mark) (by.get(p.mark) ?? by.set(p.mark, []).get(p.mark)!).push(p);
+      for (const p of panels) if (p.mark && !copies.has(p)) (by.get(p.mark) ?? by.set(p.mark, []).get(p.mark)!).push(p);
       /** Where other panels with the number are all right, how many are meant. */
       const names = (ps: Panels["panels"]) => {
         const m = uniq(ps.map((p) => p.mark!)).map((mark) => { const [k, of] = [ps.filter((p) => p.mark === mark).length, by.get(mark)!.length]; return k < of ? `${mark} (${k} of ${of})` : mark; });
@@ -442,9 +460,11 @@ function onPanels(all: Known[], units: SheetUnits, say: Say, had: Omit<Finding, 
       // Holes, where the sheet tells the fixed ones from the others and most panels have one.
       const drilled = panels.filter((p) => p.mark && p.holes.length);
       const fixed = (p: Panels["panels"][number]) => p.holes.filter((h) => kinds[h.kind].fixed).length;
-      const without = drilled.filter((p) => p.holes.length > 1 && !fixed(p));
+      /** A second drawing says nothing where the panel it repeats is named already. */
+      const first = (ps: Panels["panels"]) => ps.filter((p) => !copies.has(p) || !ps.includes(copies.get(p)!.of.p));
+      const without = first(drilled.filter((p) => p.holes.length > 1 && !fixed(p)));
       if (without.length && without.length < 0.35 * drilled.length) say({ kind: "holes", holds: "places", places: boxes(without), text: `${k.name}: ${names(without)} ${without.length === 1 ? "has holes but no fixed one" : `(${n(without.length, "panel")}) have holes but no fixed one`}. Every panel needs one that holds it in place.`, ask: `On ${k.name} ${names(without)} ${without.length === 1 ? "has" : "have"} no fixed hole, and the other panels do. Which hole is the fixed one?` });
-      const near = drilled.map((p) => ({ p, d: Math.min(...p.holes.map((h) => depthIn([p.ring], h.at))) })).filter(({ d }) => d < LEAST_EDGE);
+      const near = drilled.filter((p) => first(drilled).includes(p)).map((p) => ({ p, d: Math.min(...p.holes.map((h) => depthIn([p.ring], h.at))) })).filter(({ d }) => d < LEAST_EDGE);
       if (near.length) say({ kind: "holes", holds: "places", places: boxes(near.map(({ p }) => p)), text: `${k.name}: ${near.length === 1 ? `a hole on ${near[0].p.mark} is` : `holes on ${names(near.map(({ p }) => p))} are`} too near the edge, ${lengthText(Math.max(0, Math.round((Math.min(...near.map(({ d }) => d)) / 25.4) * 16) / 16) * 25.4, units)} to the middle of the hole${near.length === 1 ? "" : " at the nearest"}. Trespa asks for ${units === "in" ? '13/16"' : "20 mm"} at least.`, ask: `On ${k.name} ${near.length === 1 ? `a hole on ${near[0].p.mark} is` : `holes on ${names(near.map(({ p }) => p))} are`} almost at the edge. Where should ${near.length === 1 ? "it" : "they"} be?` });
     }
   }
@@ -578,7 +598,7 @@ export function firstCheck(pages: CutPage[], asked = "", total = pages.length, r
   scales(all, units, say);
   colorNames(all, say);
   writtenAgainstDrawn(all, units, say);
-  onPanels(all, units, say, found);
+  onPanels(all, units, say, found, rules);
   if (pages.length === total) missingSheets(all, say);
   sameArea(all, say);
   layers(all, say);
