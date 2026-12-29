@@ -20,6 +20,7 @@ import { totalOf } from "../state/openQuestions";
 import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
 import { SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
 import { writeAtomic } from "./atomicWrite";
+import { edgesTold } from "./cutList";
 import { openHere } from "./openPdf";
 
 export interface JobAsk {
@@ -122,7 +123,7 @@ function listAnswer({ done, cuts }: ListRun, folder: string, pdf: string, { look
   return {
     folder,
     first: SUMMARY_FILE,
-    colors: done.lists.map(({ name, list, stock, open }) => ({ color: name, panels: list.count, sizes: list.sizes.length, face: areaText(list.face, units), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), number1: list.sizes.filter((s) => s.id.endsWith("-1")).map((s) => `${s.id}: ${say(s.width)} x ${say(s.height)}`)[0] ?? null, ...(stock ? { fullSheets: stock.sheets } : {}), ...(({ open, waiting, released }) => ({ noOpenQuestion: open, waiting, released }))(totalOf(open.sizes)) })),
+    colors: done.lists.map(({ name, list, stock, open }) => ({ color: name, panels: list.count, sizes: list.sizes.length, face: areaText(list.face, units), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), number1: list.sizes.filter((s) => s.id.endsWith("-1")).map((s) => `${s.id}: ${say(s.width)} x ${say(s.height)}`)[0] ?? null, ...(stock ? { fullSheets: stock.sheets } : {}), edges: edgesTold(list), ...(({ open, waiting, released }) => ({ noOpenQuestion: open, waiting, released }))(totalOf(open.sizes)) })),
     holds: waitingIn(done),
     ...(cuts ? { cutting: { files: cuts.files, panels: cuts.inFiles, ...(cuts.sheets ? { fullSheets: toldSheets(cuts.sheets) } : {}), ...(cuts.left.length ? { left: cuts.left } : {}), check: cuts.check } } : {}),
     questions: done.message,

@@ -1,6 +1,6 @@
 // cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
 // with the drawing, and Arrange ▸ Cut List from PDF, count with them.
-import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutStock, type PerSide, FOLD_KEYS, LEAST_SHEET, MAX_BEND, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_WASTE, SECOND, SIDES, firstOf, fixesOf, isEmpty, joinFolds, middleOf, noFixes, panelAt, placeOf, samePanel, secondOf } from "../../kernel/cutFixes";
+import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutHardware, type CutStock, type PerSide, type Side, FOLD_KEYS, HARDWARE_KEYS, LEAST_SHEET, LEAST_SPACING, LEAST_STICK, MAX_BEND, MAX_END, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_SPACING, MAX_STICK, MAX_WASTE, SECOND, SIDES, firstOf, fixesOf, isEmpty, joinFolds, middleOf, noFixes, panelAt, placeOf, samePanel, secondOf } from "../../kernel/cutFixes";
 import { MAX_IMAGE, imageSize, readSource } from "../../kernel/underlay";
 import { readPacked } from "../../kernel/underlayLines";
 import { lengthText } from "../../kernel/readPanels";
@@ -109,6 +109,30 @@ export function stockArg(a: Record<string, unknown>, old?: CutStock): CutStock |
   const out: CutStock = { ...size!, ...small("gap", MAX_GAP), ...small("margin", MAX_MARGIN), ...(turn === undefined ? {} : { turn }) };
   if (2 * (out.margin ?? 0) >= Math.min(out.width, out.height)) throw new CommandError("bad_args", '"margin" leaves nothing of the sheet.', { argument: "margin" });
   return out;
+}
+/** Edges as people name them: all, none, sides, or some of left, right, top and bottom. */
+function edgesArg(v: unknown, name: string): Side[] {
+  const words = (Array.isArray(v) ? v.map(String) : String(v).split(/[\s,;+]+/)).map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "and");
+  if (words.length === 1 && words[0] === "none") return [];
+  if (words.length === 1 && words[0] === "all") return [...SIDES];
+  const all = words.flatMap((w) => (w === "sides" ? ["left", "right"] : [w]));
+  if (!all.length || !all.every((w) => (SIDES as readonly string[]).includes(w))) throw new CommandError("bad_args", `"${name}" must be all, none, sides, or some of left, right, top and bottom${name === "profile" ? ", or shared for one profile in the joint of two panels" : ""}.`, { argument: name });
+  return SIDES.filter((k) => all.includes(k));
+}
+/** Profile and fasteners. What nobody names stays as it was, or missing. */
+export function hardwareArg(a: Record<string, unknown>, old?: CutHardware): CutHardware | undefined {
+  if (HARDWARE_KEYS.every((k) => a[k] === undefined)) return undefined;
+  const size = (k: (typeof HARDWARE_KEYS)[number], to: "stick" | "spacing" | "end", least: number, most: number) => {
+    if (a[k] === undefined) return {};
+    const v = a[k];
+    const zero = v === 0 || (typeof v === "string" && /^\s*0+\s*$/.test(v));
+    if (!zero && (typeof v === "number" || !/["'″”′’a-z]/i.test(String(v)))) throw new CommandError("bad_args", `Give "${k}" with its unit, like 16" or 400mm.`, { argument: k });
+    const mm = zero ? 0 : lengthArg(v, "mm", k);
+    if (!(mm >= least && mm <= most)) throw new CommandError("bad_args", `"${k}" must be from ${least} mm to ${most} mm.`, { argument: k });
+    return { [to]: mm };
+  };
+  const profile = a.profile === undefined ? {} : { profile: /^\s*shared\s*$/i.test(String(a.profile)) ? ("shared" as const) : edgesArg(a.profile, "profile") };
+  return { ...old, ...profile, ...size("profileLength", "stick", LEAST_STICK, MAX_STICK), ...(a.fasteners === undefined ? {} : { fasteners: edgesArg(a.fasteners, "fasteners") }), ...size("fastenerSpacing", "spacing", LEAST_SPACING, MAX_SPACING), ...size("fastenerEnd", "end", 0, MAX_END) };
 }
 /** `fold` for all sides, then each side by itself. A side nobody names has none. `second` and its sides are what a second fold adds to that. */
 export function foldsArg(a: Record<string, unknown>, old?: CutFold): CutFold | undefined {
@@ -294,7 +318,7 @@ register({
 const EDGE = "What this folded edge adds to the sheet (a length with its unit).";
 register({
   name: "cutlist.extra",
-  summary: "Folded edges, waste and the size of a full sheet for a cut list from a PDF, as whoever gave the job said. The list then has the cut size beside the face size, the material with waste, and how many full sheets to buy with how the pieces lie on them. Never guess them: without this command the list says that nobody gave them. 0 means none.",
+  summary: "Folded edges, waste, the size of a full sheet, edge profile and fasteners for a cut list from a PDF, as whoever gave the job said. The list then has the cut size beside the face size, the material with waste, and how many full sheets to buy with how the pieces lie on them. Never guess them: without this command the list says that nobody gave them. 0 means none.",
   mutates: true,
   args: {
     type: "object",
@@ -313,6 +337,11 @@ register({
       gap: { description: 'Room for the cutter between two pieces on a sheet, with its unit. Without it 1/4" (6 mm) is assumed, and the list says so.' },
       margin: { description: "What is trimmed off each edge of a full sheet, or stays free there, with its unit. Without it nothing is, and the list says that this is still open. 0 only when whoever gave the job says so." },
       turn: { type: "boolean", description: "true: pieces may lie turned by a quarter on the sheet. Only when the finish has no direction. Without it they all lie the same way." },
+      profile: { description: "Edges that get a metal profile of their own on every panel: all, none, sides, or some of left, right, top and bottom. shared: one in the joint for two panels, which is not counted. Only as whoever gave the job says." },
+      profileLength: { description: "How long the profiles are that are bought, with its unit, like 24'. The list then says how many." },
+      fasteners: { description: "Edges with clips, screws or rivets: all, none, sides, or some of left, right, top and bottom. They are counted once fastenerSpacing and fastenerEnd are given too." },
+      fastenerSpacing: { description: 'How far apart fasteners are at most, with its unit, like 16". From the maker of the panel system or the engineer, never a usual amount.' },
+      fastenerEnd: { description: 'How far the first and the last fastener of an edge are from its corners, with its unit, like 2".' },
       clear: { type: "boolean", description: "true: first forget what was given before for this color, or without color for every one." },
       pdf: PDF,
     },
@@ -322,8 +351,8 @@ register({
     const color = colorArg(a.color);
     const waste = a.waste === undefined ? undefined : wasteArg(a.waste);
     const bend = a.bend === undefined ? undefined : bendArg(a.bend);
-    const given = foldsGiven(a) || ["sheet", "gap", "margin", "turn"].some((k) => a[k] !== undefined) || waste !== undefined || bend !== undefined;
-    if (!given && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom, second, bend, waste or sheet, or clear: true.", { argument: "fold" });
+    const given = foldsGiven(a) || ["sheet", "gap", "margin", "turn"].some((k) => a[k] !== undefined) || waste !== undefined || bend !== undefined || HARDWARE_KEYS.some((k) => a[k] !== undefined);
+    if (!given && !a.clear) throw new CommandError("bad_args", "Give fold, left, right, top, bottom, second, bend, waste, sheet, profile or fasteners, or clear: true.", { argument: "fold" });
     const mine = (e: CutExtra) => e.color?.toLowerCase() === color?.toLowerCase();
     return change(s, a, "Folded Edges, Waste and Sheets", (f) => {
       const old = f.extras?.find(mine);
@@ -333,8 +362,9 @@ register({
       const percent = waste ?? was?.waste;
       const takes = bend ?? was?.bend;
       const stock = stockArg(a, was?.stock) ?? was?.stock;
-      const next: CutExtra = { ...(color ? { color } : {}), ...(fold ? { fold } : {}), ...(takes === undefined ? {} : { bend: takes }), ...(percent === undefined ? {} : { waste: percent }), ...(stock ? { stock } : {}) };
-      const all = [...(f.extras ?? []).filter((e) => !mine(e)), ...(fold || stock || percent !== undefined || takes !== undefined ? [next] : [])];
+      const hardware = hardwareArg(a, was?.hardware) ?? was?.hardware;
+      const next: CutExtra = { ...(color ? { color } : {}), ...(fold ? { fold } : {}), ...(takes === undefined ? {} : { bend: takes }), ...(percent === undefined ? {} : { waste: percent }), ...(stock ? { stock } : {}), ...(hardware ? { hardware } : {}) };
+      const all = [...(f.extras ?? []).filter((e) => !mine(e)), ...(fold || stock || hardware || percent !== undefined || takes !== undefined ? [next] : [])];
       if (all.length) f.extras = all;
       else delete f.extras;
       return { extra: next };

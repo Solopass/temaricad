@@ -7,8 +7,8 @@ import { execute, lengthArg } from "../api/registry";
 import { type JobCuts, jobCuts } from "../api/jobCuts";
 import { Session, newDocument, newId } from "../api/session";
 import "../api/commands";
-import { bendArg, foldsArg, stockArg, wasteArg } from "../api/commands/cutList";
-import { type CutFixes, FOLD_KEYS, fixesOf } from "../kernel/cutFixes";
+import { bendArg, foldsArg, hardwareArg, stockArg, wasteArg } from "../api/commands/cutList";
+import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf } from "../kernel/cutFixes";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
@@ -18,11 +18,11 @@ import type { Place } from "./firstCheck";
 import { sheetsText } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
 import { type Holding, type Released } from "./openQuestions";
-import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, wallFiles, wordingOf } from "./panelJob";
+import { type JobColor, type JobItem, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, rulesFor, wallFiles, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
 
 /** Rules as they are typed, for one color or for the whole job. */
-export const RULE_FLAGS = [...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", "prefix"] as const;
+export const RULE_FLAGS = [...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", ...HARDWARE_KEYS, "first", "prefix"] as const;
 /** The same for a job that adds holes to panels. */
 export const HOLE_FLAGS = ["holes", "holeSize", "from", "leave", "edges", "spacing", "thickness"] as const;
 type TypedHoles = Partial<Record<(typeof HOLE_FLAGS)[number], unknown>>;
@@ -65,8 +65,8 @@ function firstArg(v: unknown): [number, number][] {
 /** Throws where a rule can't be read. */
 export function rulesOf(t: Typed): JobRules {
   const a = t as Record<string, unknown>;
-  const [fold, stock] = [foldsArg(a), stockArg(a)];
-  return { ...(fold ? { fold } : {}), ...(t.bend === undefined ? {} : { bend: bendArg(t.bend) }), ...(t.waste === undefined ? {} : { waste: wasteArg(t.waste) }), ...(stock ? { stock } : {}), ...(t.first === undefined ? {} : { first: firstArg(t.first) }), ...(t.prefix === undefined ? {} : { prefix: String(t.prefix) }) };
+  const [fold, stock, hardware] = [foldsArg(a), stockArg(a), hardwareArg(a)];
+  return { ...(fold ? { fold } : {}), ...(t.bend === undefined ? {} : { bend: bendArg(t.bend) }), ...(t.waste === undefined ? {} : { waste: wasteArg(t.waste) }), ...(stock ? { stock } : {}), ...(hardware ? { hardware } : {}), ...(t.first === undefined ? {} : { first: firstArg(t.first) }), ...(t.prefix === undefined ? {} : { prefix: String(t.prefix) }) };
 }
 
 const EDGE = /^(left|right|top|bottom|sides)\s*=\s*(.+)$/i;
@@ -237,8 +237,8 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
   if (job.cuts) {
     const [l] = done.lists;
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
-    const used = { ...rules, ...rulesOf(job.colors![0]) };
-    made = await jobCuts(l.list, { color: l.color, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}) });
+    const used = rulesFor(rules, rulesOf(job.colors![0]));
+    made = await jobCuts(l.list, { color: l.color, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(i.fixes ? { fixes: i.fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
     if (i.stop?.()) return undefined;
     if (made.zip) done.files.push({ name: CUTS_FILE, data: made.zip });
     // The label on a panel has the number of the file it was cut from.

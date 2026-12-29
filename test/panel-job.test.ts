@@ -12,6 +12,8 @@ import { Sheet, openPdfHere, pdfOf } from "./sheets";
 
 setDefaultTimeout(60_000);
 const IN = 25.4;
+/** Nothing goes on the edges, so nothing is asked about it. */
+const hardware = { profile: [], fasteners: [] };
 const fold = (v: number) => ({ left: v * IN, right: v * IN, top: v * IN, bottom: v * IN });
 
 const pagesOf = async (bytes: Uint8Array): Promise<CutPage[]> => [await readCutPage(await openPdfHere(bytes.slice()), 1)];
@@ -26,7 +28,7 @@ test("rules that nobody gave are questions, and given ones are not", async () =>
   expect(asks(none)).toMatch(/edges fold back[\s\S]*size are the full sheets[\s\S]*waste/);
   expect(none.summary).toContain("Folded edges: NOT GIVEN");
   expect(none.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK open questions.pdf", "PANEL COLOR A OAK marked up.pdf", "PANEL COLOR A OAK labels.pdf", "Lists per wall.pdf", "Questions to send.txt"]);
-  const rules = { fold: fold(1), waste: 0, stock: { width: 60 * IN, height: 120 * IN, gap: 6, margin: 0, turn: false } };
+  const rules = { fold: fold(1), waste: 0, stock: { width: 60 * IN, height: 120 * IN, gap: 6, margin: 0, turn: false }, hardware };
   // The sheet has one notched panel, and a rule for four sides says nothing about its notch.
   const notch = asks(await jobOf(cutSheet(), rules));
   expect(notch).toMatch(/^1 panel \(P-\d+\) has a notch or a slanted edge\. .*$/);
@@ -39,15 +41,15 @@ test("rules that nobody gave are questions, and given ones are not", async () =>
 
 test("the trimmed edge of a sheet stays a question until its amount is given", async () => {
   const stock = { width: 97 * IN, height: 49 * IN, gap: 6.35, turn: false };
-  const open = await jobOf(cutSheet(), { fold: fold(0), waste: 0, stock });
+  const open = await jobOf(cutSheet(), { fold: fold(0), waste: 0, stock, hardware });
   const q = open.items.filter((i) => i.ask);
   expect(q).toHaveLength(1);
   expect(q[0].text).toMatch(/^How much is trimmed off each edge .* stays at 4 full sheets, with 1\/2" it takes \d+ full sheets/);
   expect(open.summary).toMatch(/To buy: 4 full sheets .* NOT FINAL: nobody said how much is trimmed .* With 1\/2" off each edge it is \d+/);
-  const ticked = await jobOf(cutSheet(), { fold: fold(0), waste: 0, stock, answered: [wordingOf(q[0])] });
+  const ticked = await jobOf(cutSheet(), { fold: fold(0), waste: 0, stock, hardware, answered: [wordingOf(q[0])] });
   expect(ticked.message).toContain("How much is trimmed");
   for (const margin of [0, 12.7]) {
-    const done = await jobOf(cutSheet(), { fold: fold(0), waste: 0, stock: { ...stock, margin } });
+    const done = await jobOf(cutSheet(), { fold: fold(0), waste: 0, hardware, stock: { ...stock, margin } });
     expect(done.message).toBe("");
     expect(done.summary).not.toContain("NOT FINAL");
     expect(done.lists[0].stock!.sheets > 4).toBe(margin > 0);
@@ -152,7 +154,7 @@ test("tcad job keeps its folder: rules, corrections, numbers and answers", () =>
     // A tick is no amount.
     expect(tcad("job", out, "--answered", every).data.questions).toContain("How much is trimmed off each edge");
     expect(job().answered.join()).not.toContain("trimmed");
-    const c = tcad("job", out, "--margin", "0");
+    const c = tcad("job", out, "--margin", "0", "--profile", "none", "--fasteners", "none");
     expect(c.data.questions).toBe("");
     expect(c.data.removed).toContain("Questions to send.txt");
     expect(existsSync(join(out, "Questions to send.txt"))).toBe(false);

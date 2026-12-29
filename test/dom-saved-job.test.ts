@@ -203,3 +203,31 @@ test("rules of a job file move to the corrections, those of one color to that co
   expect(fixes!.extras).toEqual([{ color: "OAK", waste: 5, fold: { left: 25.4, right: 25.4, top: 25.4, bottom: 25.4 } }, { waste: 5 }]);
   expect(rulesToFixes({ pdf: "a.pdf" }, undefined, src).fixes).toBeNull();
 });
+
+test("profile and fasteners are chosen in the window, and their questions go", async () => {
+  const run = await cliJob({ colors: [{ color: "oak", name: "Oak" }], fold: '1"', waste: 0, profile: "all", fasteners: "all", fastenerSpacing: '16"' });
+  const w = await show({ name: "wall job.zip", ...readJobZip(jobZip(run, pdf), "wall job.zip") });
+  await w.until(() => rows(w.el).length);
+  const lines = () => w.el.querySelector('[aria-label="Edges, profile and fasteners"]')!.textContent!;
+  expect(lines()).toContain("Profile: 171.0 ft on all edges");
+  expect(lines()).toContain("Still open: how far the first one is from a corner");
+  const field = <T extends HTMLElement>(label: string) => w.el.querySelector<T>(`[aria-label="${label}"]`)!;
+  const set = async (label: string, value: string) => {
+    const el = field<HTMLInputElement | HTMLSelectElement>(label);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(el.tagName === "SELECT" ? window.HTMLSelectElement.prototype : window.HTMLInputElement.prototype, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+    });
+  };
+  expect(field<HTMLInputElement>("Fasteners at most apart").value).toBe('16"');
+  await set("Profile", "none");
+  await set("Fasteners from a corner", '2"');
+  await act(async () => w.button("Set").click());
+  await w.until(() => lines().includes("Profile: None, as given."));
+  expect(lines()).toMatch(/Fasteners: \d+ places on all edges .* 2" from the corners/);
+  const two = await w.save();
+  expect(two.fixes!.extras!.at(-1)).toMatchObject({ hardware: { profile: [], fasteners: ["left", "right", "top", "bottom"], spacing: 406.4, end: 50.8 } });
+  expect(strFromU8(unzipSync(saved!.data)["Questions to send.txt"])).not.toMatch(/metal profile|clips, screws/);
+  expect(w.el.textContent).toContain("Oak: edge profile 0 ft, before 171 ft.");
+  await w.close();
+}, 90_000);

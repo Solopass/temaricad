@@ -3,7 +3,7 @@
 //
 // Counting, checking and laying out are done elsewhere (cutList, firstCheck, cutStock). Here they are put together: every
 // question once, with the number it has on the marked page, and in words what was given, what is assumed, and what is not known.
-import { type CutFixes, type CutFold, type CutStock, SIDES, firstOf, secondOf } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, secondOf } from "../kernel/cutFixes";
 import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
@@ -12,6 +12,7 @@ import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type
 import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from "./cutListFiles";
 import { type Shift, type StockCount, gapShift, sheetText, stockSoon, trimShift } from "./cutStock";
 import { stockPdf } from "./cutStockFiles";
+import { edgeCount, inRun, runText, runUnit } from "./edgeParts";
 import { CHECK_WARNING, type FirstCheck, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
 import { type ColorState, type Holding, NOT_RIGHT, type PanelState, type Released, STATES, countText, holdLines, reachOf, release, statesOf, totalOf, withReleased } from "./openQuestions";
@@ -24,6 +25,7 @@ export interface JobRules {
   fold?: CutFold;
   waste?: number;
   stock?: CutStock;
+  hardware?: CutHardware;
   /** Sizes that get the first numbers, mm. */
   first?: [number, number][];
   prefix?: string;
@@ -65,7 +67,7 @@ export interface PanelJob extends JobRules {
 }
 /** What one run came to, to say at the next one what is different. */
 export interface JobResult {
-  colors: { color: string; name: string; panels: number; face: number; sheets?: number; /** In words. Missing in jobs of older versions. */ fold?: string; waste?: string; sizes: { id: string; width: number; height: number; count: number; /** How many wait for an answer. Missing for none, and in jobs of older versions. */ waiting?: number }[]; /** How many panels are in each state. Missing in jobs of older versions. */ open?: number; waiting?: number; released?: number }[];
+  colors: { color: string; name: string; panels: number; face: number; sheets?: number; /** In words. Missing in jobs of older versions. */ fold?: string; waste?: string; /** mm and pieces, null while something is open. Missing in jobs of older versions. */ profile?: number | null; fasteners?: number | null; sizes: { id: string; width: number; height: number; count: number; /** How many wait for an answer. Missing for none, and in jobs of older versions. */ waiting?: number }[]; /** How many panels are in each state. Missing in jobs of older versions. */ open?: number; waiting?: number; released?: number }[];
 }
 export interface JobItem extends Holding {
   /** As on the marked PDF. Questions come first. */
@@ -108,10 +110,18 @@ const BEND_ASK = "How much length does one fold take off?";
 export const THICK_ASK = "How thick are the panels?";
 /** This one can change how many sheets to buy, and what fits on one. */
 const TRIM_ASK = "How much is trimmed off each edge of a full sheet before panels are cut?";
+/** What goes on the edges changes no panel, but nobody can order it before these are given. */
+const PROFILE_ASK = "Does a metal profile go on the edges of the panels, and on which ones?";
+const STICK_ASK = "How long are the profiles that we buy?";
+const FASTENER_ASK = "What holds the panels: clips, screws or rivets?";
+const NOTCH_ASK = "also run along those edges?";
 const AMOUNTS = [
   { ask: FOLD_ASK, at: "Type what each edge adds above, or 0 when none folds, press Set and save the job again." },
   { ask: BEND_ASK, at: 'Type it at "One fold takes off" above, or 0 for nothing, press Set and save the job again.' },
   { ask: TRIM_ASK, at: 'Type the amount at "Trim each edge" above, press Set and save the job again. 0 means nothing is trimmed.' },
+  { ask: PROFILE_ASK, at: 'Choose it at "Profile" above, also when there is none, press Set and save the job again.' },
+  { ask: STICK_ASK, at: 'Type it at "Bought in lengths of" above, press Set and save the job again.' },
+  { ask: FASTENER_ASK, at: 'Fill in "Fasteners" above, or choose none, press Set and save the job again.' },
   { ask: THICK_ASK, at: 'Type it at "Panel thickness", press Make Holes and save the job again.' },
 ];
 /** What to do in the window about a question that needs an amount. */
@@ -160,7 +170,7 @@ export function colorsOf(job: Pick<PanelJob, "colors">, pages: CutPage[]): { of:
 
 /** How the panels of one color are counted: its own rules go before those of the job. */
 export function listOptions(job: PanelJob, of: JobColor, color: SheetColor): CutListOptions {
-  return { ...pick(job), ...pick(of), ...((of.scale ?? job.scale) ? { scale: of.scale ?? job.scale } : {}), ...(of.skip ? { skip: of.skip } : {}), ...(of.keep ? { keep: of.keep } : {}), ...(job.fixes ? { fixes: job.fixes } : {}), numbers: job.numbers?.(wordsOf(color)) ?? [] };
+  return { ...rulesFor(job, of), ...((of.scale ?? job.scale) ? { scale: of.scale ?? job.scale } : {}), ...(of.skip ? { skip: of.skip } : {}), ...(of.keep ? { keep: of.keep } : {}), ...(job.fixes ? { fixes: job.fixes } : {}), numbers: job.numbers?.(wordsOf(color)) ?? [] };
 }
 
 /** The sheets needed when some answers are yes. Null for what there is nothing of, or without a sheet size. */
@@ -203,7 +213,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const made: Made[] = [];
   const empty: { name: string; problem: string }[] = [];
   for (const { of, color, name } of picked) {
-    const rules: JobRules = { ...pick(job), ...pick(of) };
+    const rules = rulesFor(job, of);
     try {
       const list = makeCutList(pages, color, listOptions(job, of, color));
       if (!list.count) throw new CutListProblem("No panels were counted.");
@@ -218,7 +228,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   }
   if (!made.length) throw new CutListProblem(`No panels were found in any color of this job. ${empty[0]?.problem ?? ""}`.trim());
 
-  const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : [])]).filter((v) => v > 0);
+  const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : []), l.hardware.stick ?? 0, l.hardware.spacing ?? 0, l.hardware.end ?? 0]).filter((v) => v > 0);
   const first = firstCheck(pages, job.asked, job.total ?? pages.length, { sizes: said, prefix: made[0].rules.prefix ?? "P-" });
   const elses: Else[] = [];
   for (const m of made) elses.push(await otherwise(m, stop));
@@ -232,7 +242,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   if (job.release?.trim()) released = release(job.release, made.map(({ color, name, list }, i) => ({ color, name, list, fold: folded[i], states })), released);
   const opens = made.map(({ color, list }, i) => withReleased(list, folded[i], states, released[color] ?? []));
   const message = questionsOf(items, job.pdf);
-  const result: JobResult = { colors: made.map(({ color, name, list, stock }, i) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), fold: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste === null ? "not given" : `${list.waste}%`, sizes: list.sizes.map((s, k) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count, ...(opens[i].sizes[k].waiting ? { waiting: opens[i].sizes[k].waiting } : {}) })), ...(({ open, waiting, released }) => ({ open, waiting, released }))(totalOf(opens[i].sizes)) })) };
+  const result: JobResult = { colors: made.map(({ color, name, list, stock }, i) => ({ color, name, panels: list.count, face: Math.round(list.face), ...(stock ? { sheets: stock.sheets } : {}), fold: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste === null ? "not given" : `${list.waste}%`, ...(({ profile, fasteners }) => ({ profile: profile === null ? null : Math.round(profile), fasteners }))(edgeCount(list)), sizes: list.sizes.map((s, k) => ({ id: s.id, width: +s.width.toFixed(2), height: +s.height.toFixed(2), count: s.count, ...(opens[i].sizes[k].waiting ? { waiting: opens[i].sizes[k].waiting } : {}) })), ...(({ open, waiting, released }) => ({ open, waiting, released }))(totalOf(opens[i].sizes)) })) };
 
   const files: JobDone["files"] = [];
   const names = new Set<string>();
@@ -283,7 +293,10 @@ export function wallFiles(colors: { name: string; list: CutList }[], states: Map
   };
 }
 const labelsFile = (name: string) => `${fileStem(name)} labels.pdf`;
-const pick = (r: JobRules): JobRules => Object.fromEntries((["fold", "bend", "waste", "stock", "first", "prefix"] as const).flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
+const pick = (r: JobRules): JobRules => Object.fromEntries((["fold", "bend", "waste", "stock", "hardware", "first", "prefix"] as const).flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
+
+/** Of a single color. What it says about a profile leaves what the job says about fasteners. */
+export const rulesFor = (job: JobRules, of: JobRules): JobRules => ({ ...pick(job), ...pick(of), ...(job.hardware && of.hardware ? { hardware: { ...job.hardware, ...of.hardware } } : {}) });
 
 const folds = (l: CutList) => !!l.fold && Object.values(l.fold).some((v) => typeof v === "number" && v > 0);
 /** What one fold takes off, when somebody said, by the corrections of a drawing. Without a color: for all of them. */
@@ -444,10 +457,21 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
     if (cut.length) asks.push({ ...about, ask: true, places: placesOf(cut), holds: keys(cut), text: `${n(cut.length, "panel")} (${listed(uniq(cut.map((p) => p.id)))}) ${cut.length === 1 ? "has" : "have"} a notch or a slanted edge. Do the edges there fold back too, and by how much? The cut size is the rectangle around the face, with the folds of its four sides.` });
   }
 
+  for (const { name, list } of made) {
+    const { odd, profile, fasteners } = edgeCount(list);
+    const what = [...(odd.profile ? ["the profile"] : []), ...(odd.fasteners ? ["the fasteners"] : [])];
+    if (!what.length) continue;
+    const ids = new Set(list.sizes.filter((s) => !s.rect).map((s) => s.id));
+    const those = usedOn(list).filter((p) => ids.has(p.id));
+    asks.push({ ...(several ? { about: name } : {}), ask: true, places: placesOf(those), holds: [], text: `${n(those.length, "panel")} (${listed(uniq(those.map((p) => p.id)))}) ${those.length === 1 ? "has" : "have"} a notch or a slanted edge. Does ${what.join(" and do ")} ${NOTCH_ASK} I counted them there. Without them it is ${[...(odd.profile ? [`${runText(profile! - odd.profile, units)} of profile instead of ${runText(profile!, units)}`] : []), ...(odd.fasteners ? [`${fasteners! - odd.fasteners} fasteners instead of ${fasteners}`] : [])].join(" and ")}.` });
+  }
+
   // ---- Rules that nobody gave. What all colors lack is one question ----
-  const lacking = (no: (l: CutList, m: Made) => boolean, text: string, holds: boolean | ((m: Made) => CutPiece[]) = true) => {
+  const lacking = (no: (l: CutList, m: Made) => boolean, say: string | ((those: Made[]) => string), holds: boolean | ((m: Made) => CutPiece[]) = true) => {
     const those = made.filter((m) => no(m.list, m));
-    if (those.length) asks.push({ ask: true, places: [], holds: holds ? those.flatMap((m) => keys(holds === true ? usedOn(m.list) : holds(m))) : [], text: those.length < made.length ? `${listed(those.map((m) => m.name))}: ${text}` : text });
+    if (!those.length) return;
+    const text = typeof say === "string" ? say : say(those);
+    asks.push({ ask: true, places: [], holds: holds ? those.flatMap((m) => keys(holds === true ? usedOn(m.list) : holds(m))) : [], text: those.length < made.length ? `${listed(those.map((m) => m.name))}: ${text}` : text });
   };
   lacking((l) => !l.fold, `${FOLD_ASK} For now the cut size is only the visible face.`);
   // Whether the grooves move is only for the cutting files.
@@ -467,6 +491,10 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
   // Trimming only changes panels that are nearly as large as the sheet, and those only where a lot comes off.
   lacking((l) => !!l.stock && l.stock.margin === undefined, `${TRIM_ASK} For now I took nothing off.${shifts("trim")}`, tight);
   lacking((l) => l.waste === null, "Should I add anything for waste or spare panels? For now there is none.", false);
+  // None of these changes a panel, so they hold none.
+  lacking((l) => l.hardware.profile === undefined, (those) => `${PROFILE_ASK} Does every panel have its own, or do two panels share one in the joint? All edges together are ${runText(those.reduce((s, m) => s + edgeCount(m.list).edge, 0), units)}. For now no profile is counted.`, false);
+  lacking((l) => Array.isArray(l.hardware.profile) && l.hardware.profile.length > 0 && l.hardware.stick === undefined, `${STICK_ASK} Then I can count how many to order.`, false);
+  lacking((l) => edgeCount(l).missing.length > 0, (those) => `${FASTENER_ASK} I still need to know ${listed(uniq(those.flatMap((m) => edgeCount(m.list).missing)))}. That comes from the maker of the panel system or the engineer, as it depends on the wind and the wall. For now none are counted.`, false);
   // General ones first, then color by color.
   const general = asks.filter((q) => !q.about);
   const { open, settled } = stillOpen([...general, ...asks.filter((q) => q.about), ...know], job);
@@ -515,6 +543,9 @@ export function changesOf(before: JobResult, now: JobResult, units: SheetUnits):
     if (was.sheets !== c.sheets) out.push(`${c.name}: ${c.sheets === undefined ? "no full sheets counted" : n(c.sheets, "full sheet")}, before ${was.sheets ?? "not counted"}.`);
     // The sizes below are those of the visible face, so a fold changes none of them.
     for (const [k, what] of [["fold", "folded edges"], ["waste", "waste"]] as const) if (was[k] !== undefined && was[k] !== c[k]) out.push(`${c.name}: ${what} ${c[k]}, before ${was[k]}${k === "fold" ? ", so the cut sizes are others" : ""}.`);
+    const run = (v?: number | null) => (v === null || v === undefined ? "not counted" : `${+inRun(v, units).toFixed(1)} ${runUnit(units)}`);
+    if (was.profile !== undefined && c.profile !== undefined && run(was.profile) !== run(c.profile)) out.push(`${c.name}: edge profile ${run(c.profile)}, before ${run(was.profile)}.`);
+    if (was.fasteners !== undefined && c.fasteners !== undefined && was.fasteners !== c.fasteners) out.push(`${c.name}: fasteners ${c.fasteners ?? "not counted"}, before ${was.fasteners ?? "not counted"}.`);
     if (was.waiting !== undefined && c.waiting !== undefined && was.waiting !== c.waiting) {
       const no = freed(was, c);
       out.push(`${c.name}: ${n(c.waiting, "panel")} ${c.waiting === 1 ? "waits" : "wait"} for an answer, before ${was.waiting}.${no.length ? ` Without an open question now: ${listed(no, 20)}.` : ""}`);
@@ -561,6 +592,10 @@ function summaryOf({ job, made, empty, sheets, items, units, others, opens, labe
     if (walls.length > 1) for (const w of walls) out.push(`    ${w.name}: ${n(w.panels, "panel")}, ${areaText(w.face, units)}`);
     if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if walls that seem to be drawn twice count once.` : ""}${stock.sheets && stock.asked.margin === undefined ? ` NOT FINAL: nobody said how much is trimmed off the edges of a sheet. ${sheets[i].trim?.short ?? ""}`.trimEnd() : ""}`);
     out.push(`  Folded edges: ${list.fold ? `${foldText(list.fold, units)}, as given` : "NOT GIVEN, so the cut size is only the visible face"}.`, `  Waste: ${list.waste === null ? "NOT GIVEN, none added" : `${list.waste}%, as given`}.`);
+    const edges = edgeCount(list);
+    const [waiting, notch] = [totalOf(opens[i].sizes).waiting, items.some((q) => q.text.includes(NOTCH_ASK) && (!q.about || q.about === name))];
+    const open = (k: number | null, odd: number | null) => { const why = [...(notch && odd ? ["the notches and slanted edges are still a question"] : []), ...(waiting ? [`${n(waiting, "panel")} ${waiting === 1 ? "waits" : "wait"} for an answer that can change ${waiting === 1 ? "its" : "their"} size`] : [])]; return k && why.length ? ` NOT FINAL: ${why.join(", and ")}.` : ""; };
+    out.push(`  Edges: ${edges.notes.edge}`, `  Edge profile: ${edges.notes.profile}${open(edges.profile, edges.odd.profile)}`, `  Fasteners: ${edges.notes.fasteners}${open(edges.fasteners, edges.odd.fasteners)}`);
     // The first note is the number itself.
     if (stock) out.push(...stock.notes.slice(1).filter((s) => !/^Folded edges were not given/.test(s)).map((s) => `  ${s}`));
     out.push("");
