@@ -1,0 +1,26 @@
+name: Try the Panel Job window in real Safari
+on:
+  push:
+    branches: [try-panel-job-safari]
+permissions:
+  contents: read
+jobs:
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bunx vite build | tail -1
+      - name: Whole job in Safari
+        run: |
+          sudo safaridriver --enable
+          bunx vite preview --port 4777 --host 127.0.0.1 &
+          safaridriver -p 4455 &
+          sleep 6
+          bun tools/try/safari.ts webkit http://127.0.0.1:4777/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: tools/try/*.png
