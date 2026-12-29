@@ -12,17 +12,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: sw_vers; bun install --production
-      - name: Whole job from the command line
-        run: |
-          mkdir -p job && cp tools/try/invented.pdf job/sheets.pdf
-          echo '{"pdf":"sheets.pdf","asked":"Slate gray, edges fold 1 inch","fold":"1in","sheet":"48x120in","cuts":true,"colors":[{"color":"SLATE GRAY","name":"Slate Gray"}]}' > job/job.json
-          bun src/cli/main.ts job job | head -c 700; ls job
       - run: bun install --frozen-lockfile && bunx vite build | tail -1
       - name: Whole job in Safari
         run: |
           sudo safaridriver --enable
           bunx vite preview & safaridriver -p 4455 &
           sleep 6
+          cp tools/try/invented.pdf /tmp/a.pdf; cp tools/try/invented.pdf ~/Downloads/a.pdf
+          PAGE=http://127.0.0.1:5184/ node tools/try/read.mjs http://127.0.0.1:4455 "$PWD/tools/try/invented.pdf" /tmp/a.pdf "$HOME/Downloads/a.pdf" || true
           for page in http://127.0.0.1:5184/ https://solopass.github.io/temaricad/; do
             PAGE=$page node tools/try/wd.mjs http://127.0.0.1:4455 "$PWD/tools/try/invented.pdf" 2 "$PWD/job.zip" || true
             unzip -l job.zip | tail -20
