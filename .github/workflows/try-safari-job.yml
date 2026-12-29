@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   safari:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -22,4 +26,4 @@ jobs:
       - name: Pictures
         run: |
           cd tools/try
-          for n in 4-folds 5b-answered 6-files 6b-saved; do sips -s format jpeg -s formatOptions 55 -Z 1300 webkit-$n.png --out $n.jpg >/dev/null; echo "PIC $n"; base64 -b 4000 -i $n.jpg; echo "END"; done
+          for f in webkit-plain screen-plain screen-2-color screen-4-folds screen-5b-answered screen-6b-saved; do sips -s format jpeg -s formatOptions 55 -Z 1300 $f.png --out $f.jpg >/dev/null || continue; echo "PIC $f"; base64 -b 4000 -i $f.jpg; echo "END"; done

@@ -11,7 +11,8 @@ if (kind === "webkit") {
   const S = `/session/${s.sessionId}`; await rq("POST", `${S}/timeouts`, { script: 160000 }); await rq("POST", `${S}/window/rect`, { width: 1400, height: 900 });
   go = () => rq("POST", `${S}/url`, { url: URL_ });
   evalJs = async (c) => { const r = await rq("POST", `${S}/execute/async`, { script: `const done=arguments[0];(async()=>{${c}})().then(v=>done({v}),e=>done({e:String(e&&e.stack||e)}))`, args: [] }); if (r.e) throw new Error(r.e); return r.v; };
-  shot = async (n) => writeFileSync(`tools/try/${kind}-${n}.png`, Buffer.from(await rq("GET", `${S}/screenshot`), "base64"));
+  shot = async (n) => { writeFileSync(`tools/try/${kind}-${n}.png`, Buffer.from(await rq("GET", `${S}/screenshot`), "base64")); if (/^(plain|2|4|5b|6b)/.test(n)) { await sleep(700); Bun.spawnSync(["screencapture", "-x", `tools/try/screen-${n}.png`]); } };
+  await rq("POST", `${S}/url`, { url: "data:text/html,<body style='background:%23fc0'><h1>PLAIN TEST PAGE</h1>" }); await sleep(1500); await shot("plain");
   stop = () => { void rq("DELETE", S).catch(() => {}).finally(() => { drv.kill(); process.exit(); }); };
 } else {
   const ch = Bun.spawn(["google-chrome", "--headless=new", `--remote-debugging-port=${port}`, "--user-data-dir=tools/try/prof", "--no-first-run","--disable-component-update","--disable-background-networking", "--no-sandbox", "--window-size=1400,900", "about:blank"], { stdout: "ignore", stderr: "ignore" });
