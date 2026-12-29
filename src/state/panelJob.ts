@@ -15,6 +15,7 @@ import { stockPdf } from "./cutStockFiles";
 import { CHECK_WARNING, type FirstCheck, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
 import { type ColorState, type Holding, NOT_RIGHT, type PanelState, type Released, STATES, countText, holdLines, reachOf, release, statesOf, totalOf, withReleased } from "./openQuestions";
+import { type NumberOf, WALLS_FILE, labelPdf, labelSheet, wallPdf, wallTab, wallWords, wallsOf } from "./wallLists";
 
 /** What was said about cutting. What is missing was not said, and is a question. */
 export interface JobRules {
@@ -128,8 +129,6 @@ const touch = (a: Box, b: Box, by = 12) => a.minX < b.maxX + by && a.maxX > b.mi
 const alongside = (d: CutDiffer, b: Box) => (d.side === "width" ? Math.abs(d.box.minX - b.minX) < 3 && Math.abs(d.box.maxX - b.maxX) < 3 : Math.abs(d.box.minY - b.minY) < 3 && Math.abs(d.box.maxY - b.maxY) < 3);
 /** Names of the color key come with quotes and odd spaces. */
 const plainName = (s: string) => s.replace(/["“”]/g, " ").replace(/\s+([:,;])/g, "$1").replace(/\s+/g, " ").trim();
-/** Titles come in capitals. */
-const wallWords = (t: string) => t.toLowerCase().replace(/(^|[\s-])[a-z]/g, (c) => c.toUpperCase());
 
 interface Made {
   color: string;
@@ -249,6 +248,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const tab: Sheet[] = [
     ...(asks.length ? [{ name: "Questions", widths: [8, 10, 120], rows: [["No.", "Page", "Question, with its number on the marked PDF"], ...asks] }] : []),
     { name: "What waits", widths: [12, ...(several ? [30] : []), 10, 18, 18, 22, 60], rows: [["Panel #", ...(several ? ["Type and color"] : []), "Quantity", ...STATES.map((s) => s.words), `Waits for no. (see "${SUMMARY_FILE}")`], ...waits] },
+    wallTab(made, states),
   ];
   // One color of several without panels is on the list of all as well.
   if (several) put("All colors cut list.xlsx", allWorkbook(togetherLists(pages, picked.map((c) => ({ color: c.color, name: c.name, list: made.find((m) => m.color === wordsOf(c.color))?.list ?? null, ...(empty.find((e) => e.name === c.name) ?? {}) })), job.fixes, job.colors.length > 0), tab));
@@ -260,14 +260,29 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
     notes.push(...marked.notes);
     if (m.stock?.sheets) put(`${fileStem(m.name)} sheet layouts.pdf`, stockPdf(m.list, m.name, m.stock));
   }
+  const paper = wallFiles(made, states, job.pdf);
+  for (const f of paper.files) put(f.name, f.data);
   if (items.some((q) => q.places.length)) put(MARKED_FILE, firstCheckPdf(bytes, items.map(({ no, text, ask, places }) => ({ no, kind: "asked" as const, text, places, ...(ask ? { ask: text } : {}) }))).pdf);
   if (message) put(QUESTIONS_FILE, message);
   const used = new Set(picked.map((p) => wordsOf(p.color)));
   const others = job.colors.length ? namedColors(pages).filter((c) => !used.has(wordsOf(c))).map((c) => plainName(nameOf(c))) : [];
-  const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, opens, notes: uniq(notes), files: files.map((f) => f.name), result });
+  const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, opens, labels: paper.labels, notes: uniq(notes), files: files.map((f) => f.name), result });
   files.unshift({ name: SUMMARY_FILE, data: summary });
   return { files, lists: made.map(({ rules: _r, shown: _s, ...m }, i) => ({ ...m, open: opens[i] })), states, released, items, settled, message, summary, result, others };
 }
+export interface PaperLists {
+  files: { name: string; data: Uint8Array }[];
+  labels: { name: string; labels: number; sheets: number }[];
+}
+/** Labels for the panels of each color, and the lists per wall for all of them. */
+export function wallFiles(colors: { name: string; list: CutList }[], states: Map<string, PanelState>, pdf: string, numberOf?: NumberOf): PaperLists {
+  const made = colors.map((c) => ({ name: c.name, ...labelPdf(c, colors, states, pdf, numberOf) }));
+  return {
+    files: [...made.map((m) => ({ name: labelsFile(m.name), data: m.pdf })), { name: WALLS_FILE, data: wallPdf(colors, states, pdf, CUT_WARNING, numberOf) }],
+    labels: made.map(({ name, labels, sheets }) => ({ name, labels, sheets })),
+  };
+}
+const labelsFile = (name: string) => `${fileStem(name)} labels.pdf`;
 const pick = (r: JobRules): JobRules => Object.fromEntries((["fold", "bend", "waste", "stock", "first", "prefix"] as const).flatMap((k) => (r[k] === undefined ? [] : [[k, r[k]]])));
 
 const folds = (l: CutList) => !!l.fold && Object.values(l.fold).some((v) => typeof v === "number" && v > 0);
@@ -530,25 +545,20 @@ interface Told {
   units: SheetUnits;
   others: string[];
   opens: ColorState[];
+  labels: PaperLists["labels"];
   notes: string[];
   files: string[];
   result: JobResult;
 }
 /** The page to read first: what came out, what it stands on, and what is open. */
-function summaryOf({ job, made, empty, sheets, items, units, others, opens, notes, files, result }: Told): string {
+function summaryOf({ job, made, empty, sheets, items, units, others, opens, labels, notes, files, result }: Told): string {
   const out: string[] = [`Panel job: ${job.pdf}`, "", CUT_WARNING, ""];
   const [asks, know] = [items.filter((q) => q.ask), items.filter((q) => !q.ask)];
   for (const [i, { name, list, stock }] of made.entries()) {
     const unsure = list.sizes.reduce((s, q) => s + q.unsure, 0);
     out.push(name.toUpperCase(), `  ${n(list.count, "panel")} in ${n(list.sizes.length, "size")}, ${areaText(list.face, units)} of visible face.${unsure ? ` ${n(unsure, "panel")} ${unsure === 1 ? "is" : "are"} not certain (red outline).` : ""}`);
-    const walls = new Map<string, { panels: number; face: number }>();
-    for (const a of list.areas) if (a.pieces && !a.out) {
-      const title = a.title ? wallWords(a.title) : `Area ${a.letter} on page ${a.page}`;
-      const w = walls.get(title) ?? walls.set(title, { panels: 0, face: 0 }).get(title)!;
-      w.panels += a.pieces;
-      w.face += a.face;
-    }
-    if (walls.size > 1) for (const [title, w] of walls) out.push(`    ${title}: ${n(w.panels, "panel")}, ${areaText(w.face, units)}`);
+    const walls = wallsOf([{ name, list }]);
+    if (walls.length > 1) for (const w of walls) out.push(`    ${w.name}: ${n(w.panels, "panel")}, ${areaText(w.face, units)}`);
     if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if walls that seem to be drawn twice count once.` : ""}${stock.sheets && stock.asked.margin === undefined ? ` NOT FINAL: nobody said how much is trimmed off the edges of a sheet. ${sheets[i].trim?.short ?? ""}`.trimEnd() : ""}`);
     out.push(`  Folded edges: ${list.fold ? `${foldText(list.fold, units)}, as given` : "NOT GIVEN, so the cut size is only the visible face"}.`, `  Waste: ${list.waste === null ? "NOT GIVEN, none added" : `${list.waste}%, as given`}.`);
     // The first note is the number itself.
@@ -571,6 +581,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, opens, note
   out.push(`  ${NOT_RIGHT}`, "");
   out.push(asks.length ? `TO ASK: ${n(asks.length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.");
   if (job.answered?.length) out.push(`  ${n(job.answered.length, "question")} marked as answered ${job.answered.length === 1 ? "is" : "are"} left out.`);
+  out.push("", "LABELS AND LISTS PER WALL", ...labels.map((l) => `  "${labelsFile(l.name)}": ${n(l.labels, "label")}, one for every panel, on ${n(l.sheets, "sheet")}. Print at actual size (100%) on ${labelSheet(units)}. Every state starts on a sheet of its own, so you can print only the released ones.`), "  Stick a label on with its arrow to the top of the panel as it hangs. Its small picture shows the panel from the front.", `  "${WALLS_FILE}": every wall with its panels, to write in how many are cut, packed and hung.`);
   out.push("", "LOOK AT THIS YOURSELF", ...(know.length ? linesOf(know).map((l) => (l ? `  ${l}` : l)) : ["  Nothing was found."]), `  ${CHECK_WARNING}`, "", "FILES", ...files.map((f) => `  ${f}`), ...(notes.length ? ["", ...notes] : []));
   return `${out.join("\n")}\n`;
 }
