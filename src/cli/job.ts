@@ -17,7 +17,9 @@ import { areaText } from "../state/cutList";
 import { carryJob } from "../state/carryJob";
 import { toldSheets } from "../state/fullSheets";
 import { totalOf } from "../state/openQuestions";
-import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
+import { today } from "../state/savedJob";
+import { recutJob, recutLines } from "../state/recut";
+import { CUTS_FILE, DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
 import { SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
 import { MEASURE_FILE, resultWords, siteName } from "../state/siteSizes";
 import { writeAtomic } from "./atomicWrite";
@@ -41,6 +43,8 @@ export interface JobAsk {
   site?: { measured?: string; take?: string };
   /** What the one color of a job that ran before is called. */
   name?: string;
+  /** Damaged panels to cut again, "P-7 x 2", and nothing else. */
+  recut?: { panels: string; wall?: string; pieces?: string };
 }
 const [JOB, FIXES, DRAWING] = [JOB_FILE, FIXES_FILE, DRAWING_FILE];
 
@@ -85,6 +89,14 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     }
   }
   const fixes = drawn && fixesOf(drawn.cutFixes, { bytes: oldBytes.length, print: pdfPrint(oldBytes) });
+  if (ask.recut) {
+    const kept = (name: string) => (existsSync(join(folder, name)) ? new Uint8Array(readFileSync(join(folder, name))) : undefined);
+    const [cutting, tcad] = [kept(CUTS_FILE), kept(DRAWING)];
+    const r = (await recutJob({ open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, job: old!, ...(fixes ? { fixes } : {}), ...ask.recut, ...(cutting ? { cutting } : {}), ...(tcad ? { drawing: tcad } : {}), date: today() }))!;
+    for (const f of r.files) write(join(r.name, f.name), f.data);
+    write(JOB, jobFileText(r.job));
+    return { folder: join(folder, r.name), first: SUMMARY_FILE, recut: r.no, panels: r.panels.map(({ width, height, ...p }) => ({ ...p, cut: `${lengthText(width, r.units)} x ${lengthText(height, r.units)}` })), from: r.from, ...(r.rest.length ? { onNoPiece: r.rest, ...(r.sheets ? { newFullSheets: r.sheets } : {}) } : {}), notes: recutLines(r), files: r.files.map((f) => f.name), job: "The job itself did not change: same numbers, counts and sheets to buy." };
+  }
   if (ask.name && old?.colors?.length !== 1) throw new Error("--name is for a job with one color. For several, write it at the color in job.json.");
   const given = { set: ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.site ? { site: ask.site } : {}), ...(fixes ? { fixes } : {}) };
   const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;

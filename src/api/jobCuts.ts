@@ -4,10 +4,11 @@ import { type CutExtra, type CutFixes, type CutFold, type CutHardware, type CutS
 import type { CadDocument } from "../kernel/types";
 import { type CutList, type CutPage, shownName } from "../state/cutList";
 import { drawArgs, originOf } from "../state/cutPanels";
-import { type FullSheets, fullSheetsSoon } from "../state/fullSheets";
+import { type FullSheets, type SheetPiece, fullSheetsSoon } from "../state/fullSheets";
 import type { PanelState } from "../state/openQuestions";
 import { drawnParts, partFiles } from "../state/panelParts";
 import type { OpenPdf } from "../state/pdfFile";
+import type { Side } from "../io/cutFiles";
 import { execute } from "./commands";
 import { Session, newDocument } from "./session";
 
@@ -26,6 +27,9 @@ export interface JobCuts {
   /** The number each panel has there, by its key on the list. */
   numbers: Map<string, string>;
   check: string[];
+  /** What each file is made from, and from which side they show it. */
+  pieces: SheetPiece[];
+  side: Side;
   /** The same panels laid out on full sheets. Missing when nobody gave the size of one. */
   sheets?: FullSheets;
 }
@@ -76,7 +80,7 @@ export async function jobCuts(list: CutList, o: JobCutsOptions): Promise<JobCuts
   const numbers = new Map(parts.found.panels.flatMap((p) => { const key = originOf(p.e)?.key; return key && p.mark ? [[key, p.mark] as const] : []; }));
   const call = (color: string) => o.name ?? shownName(color);
   const cut = partFiles(s.doc, parts, { state: (p) => o.states.get(originOf(p.e)?.key ?? ""), call });
-  const base = { doc: s.doc, panels: drawn.panels, numbers, renamed: changed.map(({ from, to }) => ({ from, to })) };
+  const base = { doc: s.doc, panels: drawn.panels, numbers, pieces: cut.pieces, side: cut.side, renamed: changed.map(({ from, to }) => ({ from, to })) };
   const left = cut.left.map(({ panels, why }) => ({ panels, why }));
   const check = [...new Set([...(drawn.check ?? []), ...cut.check])];
   if (!cut.files.length) return { ...base, zip: null, inFiles: 0, files: 0, left, check: [...check, "There is nothing to cut."] };

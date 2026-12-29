@@ -129,7 +129,7 @@ const LABELS = {
 };
 export const labelSheet = (units: SheetUnits) => LABELS[units].buy;
 
-interface Label {
+export interface Label {
   id: string;
   piece: CutPiece;
   size: CutSize;
@@ -139,6 +139,8 @@ interface Label {
   of: number;
   state: StateName;
   waits: number[];
+  /** Instead of which one of its wall it is: for a panel that is cut again. */
+  says?: string;
 }
 /** One for every counted panel: by number, as they are cut, and then by wall. */
 export function labelsOf(color: WallColor, all: WallColor[], states: Map<string, PanelState>, numberOf?: NumberOf): Label[] {
@@ -177,26 +179,29 @@ function labelMarks(l: Label, name: string, pdf: string, list: CutList, x: numbe
     line(`Face ${say(width, height)}`, left, at(18.2), 3.7 * k, words, { bold: true }),
     ...(cut ? [line(cut, left, at(23), 3.4 * k, words)] : []),
     line(l.wall, left, at(30.2), 5 * k, room - right - 2, { bold: true, least: 2.6 }),
-    line(`${l.no} of ${l.of} with this number on this wall`, left, at(34.7), 3 * k, words),
+    line(l.says ?? `${l.no} of ${l.of} with this number on this wall`, left, at(34.7), 3 * k, words),
     line(name, left, at(39), 3 * k, words),
     ...look(l.piece.ring, x + w - pad - right, at(38.5), right, 35 * k),
   ];
   const foot = at(47.2);
   if (l.state === "waiting") {
     const said = `DO NOT CUT. Waits for ${l.waits.length ? `no. ${l.waits.length > 8 ? `${l.waits.slice(0, 8).join(", ")} and more` : l.waits.join(", ")}` : "an answer"}`;
-    out.push(fill(rect(left, foot, room, 5.6 * k)), line(said, left + 1.5, foot + 1.5 * k, 3.6 * k, room - 3, { bold: true, color: "#ffffff" }));
+    const why = l.says && !l.waits.length ? "DO NOT CUT. The page that came with it says why" : said;
+    out.push(fill(rect(left, foot, room, 5.6 * k)), line(why, left + 1.5, foot + 1.5 * k, 3.6 * k, room - 3, { bold: true, color: "#ffffff" }));
   } else {
     out.push(line(pdf, left, foot + 1.5 * k, 2.4 * k, l.state === "open" ? room - 40 : room, { least: 1.8 }));
     if (l.state === "open") out.push(text("NOT RELEASED YET", x + w - pad, foot + 1.5 * k, 3 * k, { bold: true, align: "right" }));
   }
   return out;
 }
-/** Stickers for the panels of one color, to print at true size. Every state starts on a sheet of its own. */
+/** Stickers for the panels of one color. */
 export function labelPdf(color: WallColor, all: WallColor[], states: Map<string, PanelState>, pdf: string, numberOf?: NumberOf): { pdf: Uint8Array; labels: number; sheets: number } {
-  const { list, name } = color;
+  return printLabels(labelsOf(color, all, states, numberOf), color, pdf);
+}
+/** To print at true size. Every state starts on a sheet of its own. */
+export function printLabels(labels: Label[], { list, name }: WallColor, pdf: string): { pdf: Uint8Array; labels: number; sheets: number } {
   const size = paperOf(list.units);
   const s = LABELS[list.units];
-  const labels = labelsOf(color, all, states, numberOf);
   const pages: PaperSheet[] = [];
   for (const state of STATES) {
     const mine = labels.filter((l) => l.state === state.name);

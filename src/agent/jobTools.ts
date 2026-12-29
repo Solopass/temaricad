@@ -14,7 +14,9 @@ import { type JobItem, SUMMARY_FILE, waitingIn, wordingOf } from "../state/panel
 import { sheetsText } from "../state/fullSheets";
 import { countText, totalOf } from "../state/openQuestions";
 import { openPdf } from "../state/pdfFile";
-import { percentSaid, sizeSaid, typedSize } from "./askedAmounts";
+import { numbersIn, percentSaid, sizeSaid, typedSize } from "./askedAmounts";
+import { recutJob, recutLines } from "../state/recut";
+import { today } from "../state/savedJob";
 import { SHEETS_TOO, boughtOf, bytesOf, jobSheets, n, short, statusOf, tellUser, tooManyPages } from "./cutTools";
 import { type AgentHost, type Args, type Handler, fail, obj, onlyKeys, store } from "./common";
 import { fromBase64, openMade, toBase64 } from "./fileTools";
@@ -307,6 +309,49 @@ export const JOB_HANDLERS: Record<string, Handler> = {
         tellUser: `Say in your answer: which panels got holes${result.bare.length ? ` and that ${result.bare.slice(0, 20).join(", ")} stay without` : ""}; ${ASK(asks)}${cut ? "that the cutting files are only for the panels that got holes; " : "that there are no cutting files yet and why; "}that nobody has checked the holes, and an engineer has to agree before anyone drills; the folder. Never call it ready to cut or drill.`,
         next: `The job is done, with the dimensions from the edges, so don't read these panels or copy holes again. If the user gave the drawing a name of its own: save_drawing with it. For cutting files of all panels of the sheet, or under a name of its own: export_panel_cuts without panels. ${again(told.folder, "run_hole_job")}`,
         ...sent,
+      };
+    });
+  },
+
+  async recut_panels(a) {
+    onlyKeys(a, ["path", "folder", "asked", "panels", "wall", "pieces", ...OWN], "recut_panels");
+    const bytes = bytesOf(a);
+    const was = beforeOf(a, bytes);
+    const job = was.job ?? fail(`The folder "${String(a.folder)}" has no saved job (${JOB_FILE}).`);
+    const { asked, pair } = wordsOf(a, null);
+    if (!Array.isArray(a.panels) || !a.panels.length) fail("'panels' must be a list like [{\"panel\": \"P-7\", \"count\": 2}]");
+    const bare = (s: string) => s.toLowerCase().replace(/[\s.-]/g, "");
+    const said = numbersIn(asked);
+    const panels = (a.panels as unknown[]).map((x, i) => {
+      const o = obj(x, `panels[${i}]`);
+      onlyKeys(o, ["panel", "count", "color"], `panels[${i}]`);
+      if (typeof o.panel !== "string" || !o.panel.trim() || /[,;:]/.test(o.panel)) return fail(`panels[${i}].panel must be one panel number, such as P-7`);
+      if (o.count !== undefined && !(Number.isInteger(o.count) && (o.count as number) >= 1)) fail(`panels[${i}].count must be a whole number from 1`);
+      if (o.color !== undefined && (typeof o.color !== "string" || !o.color.trim() || o.color.includes(";"))) fail(`panels[${i}].color must be the name of a color of the job`);
+      const count = (o.count as number | undefined) ?? 1;
+      // "7" is enough for P-7, but P-7 is not in "P-71".
+      const digits = /\d+[a-z]?$/i.exec(o.panel.trim())?.[0];
+      if (!(digits ? new RegExp(`(?<!\\d)${digits}(?![\\da-z])`, "i").test(asked) : bare(asked).includes(bare(o.panel)))) fail(`Nothing was done. Panel ${o.panel} does not stand in asked, the words of the user. Ask the user which panels are damaged.`);
+      if (count > 1 && !said.includes(count) && !(count === 2 && /\b(?:both|pair|twice)\b/i.test(asked)) && !/\b(?:all|every)\b/i.test(asked)) fail(`Nothing was done. The user didn't say that ${count} of ${o.panel} are damaged. Ask how many.`);
+      return `${o.color ? `${(o.color as string).trim()}: ` : ""}${o.panel.trim()} x ${count}`;
+    }).join("; ");
+    if (a.wall !== undefined && (typeof a.wall !== "string" || !a.wall.trim())) fail("'wall' must be words of the name of a wall");
+    const pieces = a.pieces === undefined ? undefined : Array.isArray(a.pieces) && a.pieces.length ? a.pieces.map((p) => pair("pieces", p)).join("; ") : fail("'pieces' must be a list of sizes like [\"30 x 60 in\"]");
+    return pdfsOpen(bytes, async (file) => {
+      const j = obj(a._job, "folder of the job");
+      const r = (await recutJob({ open: file, bytes, name: String(a.path).split("/").pop()!, job, panels, date: today(), ...(was.fixes ? { fixes: was.fixes } : {}), ...(a.wall ? { wall: a.wall as string } : {}), ...(pieces ? { pieces } : {}), ...(typeof j.cutting === "string" ? { cutting: fromBase64(j.cutting) } : {}), ...(was.drawing ? { drawing: was.drawing } : {}) }))!;
+      const held = r.panels.filter((p) => p.state !== "released");
+      return {
+        status: held.length ? `NOT TO BE CUT YET: ${held.map((p) => p.panel).join(", ")}.` : "NOT CHECKED: files for panels that the user has released.",
+        recut: r.no,
+        folder: `${String(a.folder)}/${r.name}`,
+        files: r.files.map((f) => f.name),
+        panels: r.panels.map((p) => ({ panel: p.panel, count: p.count, color: p.color, cutSize: `${lengthText(p.width, r.units)} x ${lengthText(p.height, r.units)}`, wall: p.walls.join(" or "), state: p.state === "released" ? "released by the user" : p.state === "open" ? "not released" : "waits, do not cut" })),
+        toKnow: short(recutLines(r), 20),
+        tellUser: "Say which panels there are files for and the folder; everything in toKnow, above all what must not be cut yet and why, and which leftover piece fits; that the numbers, counts and sheets to buy of the job did not change; that nobody has checked the files. Never call them ready to cut.",
+        next: "This is done. Don't run the job again, and make no other cutting files for these panels.",
+        __into: r.name,
+        __files: [...r.files.map((f) => ({ name: f.name, base64: toBase64(typeof f.data === "string" ? strToU8(f.data) : f.data) })), { name: JOB_FILE, base64: toBase64(strToU8(jobFileText(r.job))) }],
       };
     });
   },
