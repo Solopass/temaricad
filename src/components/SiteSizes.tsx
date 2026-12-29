@@ -86,6 +86,7 @@ export function SiteSizes({ lists, known, sites, panel, pdf, busy, onSites, onLo
                     <button className="underline" aria-label={`Take ${siteName(r.site.no)} back`} disabled={busy} onClick={() => keep({}, sites.filter((s) => s.no !== r.site.no))}>Remove</button>
                   </span>
                   <span>Measured {say(r.site.measured)}{r.span ? `, drawn ${say(r.site.instead ?? r.span.drawn)}` : ""}. <span style={r.state === "open" || r.state === "against" ? { color: "#b00020" } : undefined}>{r.state === "lost" ? "Not in this list" : r.state === "open" ? "Which panels take up the difference?" : `${resultWords(r, lists, call)[0].toUpperCase()}${resultWords(r, lists, call).slice(1)}.`}</span></span>
+                  {r.span && r.state === "open" && r.suggest && <span>Suggested: {optionWords(r.suggest, r.span, lists, call)}.</span>}
                   {r.span && (r.options.length > 0 || r.site.who !== undefined) && (
                     <select className="mac-field max-w-full" aria-label={`Who takes up ${siteName(r.site.no)}`} disabled={busy} value={words} onChange={(e) => take(r, e.target.value)}>
                       <option value="ask">Not decided yet</option>
