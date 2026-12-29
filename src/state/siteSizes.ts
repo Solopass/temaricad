@@ -200,6 +200,8 @@ export function settleSites(spans: NumberedSpan[], sites: SiteSize[], lists: Lis
     }
   }
   const out = results.map((r): SiteSize => {
+    // It can be about panels of another color, in a list of its own.
+    if (r.state === "lost" && !r.site.moves?.some(([k]) => [...c.pieces.keys()].some((q) => samePanel(q, k)))) return r.site;
     const { moves: _m, ...s } = r.site;
     const got = r.state === "done" && r.options.length ? [...r.options[0].moves].filter(([, v]) => Math.abs(v) >= NOTHING).map(([k, v]): [string, number] => [k, +v.toFixed(4)]) : [];
     return { ...s, ...(got.length ? { moves: got } : {}) };
@@ -350,7 +352,11 @@ export const MEASURE_FILE = "What to measure on site.pdf";
 /** All lengths of the lists with their numbers, and the measurements that were made worked out. */
 export function sitesOf(lists: Lists, known: SpanNumber[], sites: SiteSize[], typed?: SiteTyped, marks: { key: string; id: string }[] = []): SiteSettled & { spans: NumberedSpan[] } {
   // A measurement has its own number and place, also in a drawing without a job.
-  const spans = numberedSpans(spansOf(lists), [...known, ...sites.filter((s) => !known.some((k) => k.no === s.no))]);
+  const all = spansOf(lists);
+  const own = sites.filter((s) => !known.some((k) => k.no === s.no));
+  // Without a job the others keep the numbers they have without any measurement.
+  const others = known.length ? [] : numberedSpans(all, []).filter((s) => !own.some((q) => q.no === s.no));
+  const spans = numberedSpans(all, [...known, ...own, ...others]);
   const now = typed?.measured || typed?.take ? typeSites(typed, spans, sites, lists[0].units, marks) : sites;
   return { spans, ...settleSites(spans, now, lists) };
 }
@@ -407,7 +413,7 @@ export function siteItems(settled: SiteSettled, lists: Lists, call: (key: string
   for (const r of settled.results) {
     const { site, span } = r;
     if (!span) {
-      out.push({ ask: false, holds: [], text: `${siteName(site.no)}, measured ${say(site.measured)}, was on page ${site.page}, and nothing like it is on the sheets now. It changes no panel. Look what it was for, and take it back when it is over.` });
+      out.push({ ask: false, holds: [], text: `${siteName(site.no)}, measured ${say(site.measured)}, was on page ${site.page}, and there is no such row among the panels of this list. It changes no panel here. Look what it was for, and take it back when it is over.` });
       continue;
     }
     if (r.state !== "open" && r.state !== "against") continue;

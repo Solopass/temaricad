@@ -27,7 +27,7 @@ test("rules that nobody gave are questions, and given ones are not", async () =>
   const none = await jobOf(cutSheet());
   expect(asks(none)).toMatch(/edges fold back[\s\S]*size are the full sheets[\s\S]*waste/);
   expect(none.summary).toContain("Folded edges: NOT GIVEN");
-  expect(none.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK open questions.pdf", "PANEL COLOR A OAK marked up.pdf", "PANEL COLOR A OAK labels.pdf", "Lists per wall.pdf", "Questions to send.txt"]);
+  expect(none.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK open questions.pdf", "PANEL COLOR A OAK marked up.pdf", "PANEL COLOR A OAK labels.pdf", "Lists per wall.pdf", "What to measure on site.pdf", "What to measure marked.pdf", "Questions to send.txt"]);
   const rules = { fold: fold(1), waste: 0, stock: { width: 60 * IN, height: 120 * IN, gap: 6, margin: 0, turn: false }, hardware };
   // The sheet has one notched panel, and a rule for four sides says nothing about its notch.
   const notch = asks(await jobOf(cutSheet(), rules));
@@ -36,7 +36,7 @@ test("rules that nobody gave are questions, and given ones are not", async () =>
   expect(asks(all)).toBe("");
   expect(all.message).toBe("");
   expect(all.summary).toContain('1" on every side, as given');
-  expect(all.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK open questions.pdf", "PANEL COLOR A OAK marked up.pdf", "PANEL COLOR A OAK sheet layouts.pdf", "PANEL COLOR A OAK labels.pdf", "Lists per wall.pdf"]);
+  expect(all.files.map((f) => f.name)).toEqual(["Read this first.txt", "PANEL COLOR A OAK cut list.xlsx", "PANEL COLOR A OAK open questions.pdf", "PANEL COLOR A OAK marked up.pdf", "PANEL COLOR A OAK sheet layouts.pdf", "PANEL COLOR A OAK labels.pdf", "Lists per wall.pdf", "What to measure on site.pdf", "What to measure marked.pdf"]);
 });
 
 test("the trimmed edge of a sheet stays a question until its amount is given", async () => {

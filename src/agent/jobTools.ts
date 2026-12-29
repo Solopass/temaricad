@@ -93,6 +93,8 @@ function wordsOf(a: Args, old: JobFile | null) {
 function bothFixes(folder: CutFixes | undefined, open: CutFixes | undefined): CutFixes | undefined {
   if (!folder || !open) return open ?? folder;
   const more = <T,>(a: T[], b: T[]) => [...a, ...b.filter((x) => !a.some((y) => JSON.stringify(x) === JSON.stringify(y)))];
+  // Measurements are worked out together, so one of the two has them all.
+  const site = open.site ?? folder.site;
   const extras = [...(folder.extras ?? []).filter((e) => !open.extras?.some((x) => x.color?.toLowerCase() === e.color?.toLowerCase())), ...(open.extras ?? [])];
   return {
     pdf: open.pdf,
@@ -101,6 +103,7 @@ function bothFixes(folder: CutFixes | undefined, open: CutFixes | undefined): Cu
     sizes: more(folder.sizes, open.sizes),
     added: more(folder.added, open.added),
     ...(extras.length ? { extras } : {}),
+    ...(site ? { site } : {}),
   };
 }
 
@@ -216,7 +219,8 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       const read = run.job.pages ?? Array.from({ length: file.pages }, (_, i) => i + 1);
       sheets.counted([...new Set(read)].sort((p, q) => p - q), all ? "all" : color);
       // The corrections of the open drawing belong to the job as well: with them the next run counts the same.
-      const corrections = mine || !was.corrections ? strToU8(serializeDocument({ ...newDocument(), ...(fixes ? { cutFixes: [fixes] } : {}) })) : null;
+      const kept = run.fixes ?? fixes;
+      const corrections = mine || run.fixes || !was.corrections ? strToU8(serializeDocument({ ...newDocument(), ...(kept ? { cutFixes: [kept] } : {}) })) : null;
       const { told, sent, asks } = await handOver(run, a, was, host, corrections);
       const { lists, others } = run.done;
       const count = lists.reduce((s, l) => s + l.list.count, 0);

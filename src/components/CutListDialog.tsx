@@ -8,7 +8,7 @@ import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { Vec2 } from "../kernel/vec";
 import { execute } from "../api/commands";
-import { type CutFixes, type CutFold, type CutHardware, type CutStock, type Side, SECOND, SIDES, firstOf, fixesOf, middleOf, panelAt, samePanel, secondOf } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutHardware, type CutStock, type Side, type SiteSize, SECOND, SIDES, firstOf, fixesOf, middleOf, panelAt, samePanel, secondOf } from "../kernel/cutFixes";
 import { parseLength } from "../kernel/units";
 import { pdfPrint } from "../io/pdfStamp";
 import { storeSession } from "../state/storeSession";
@@ -24,6 +24,10 @@ import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf,
 import { host } from "../api/host";
 import { JobAnswers } from "./JobAnswers";
 import { PdfButton } from "./PdfButton";
+import { SiteSizes } from "./SiteSizes";
+import { spanPlace } from "../state/siteFiles";
+import { spanPoint } from "../state/siteSpans";
+import { MEASURE_FILE, type NumberedSpan, type SpanNumber } from "../state/siteSizes";
 import { addReport } from "../state/carryJob";
 import { drawArgs, numbersOn } from "../state/cutPanels";
 import { saveNew } from "../state/fileCommands";
@@ -38,6 +42,8 @@ const pathOf = (ring: Vec2[]) => `M${ring.map((p) => `${+p.x.toFixed(2)} ${+(-p.
 /** Room for the message to show before the work starts. */
 const breathe = () => new Promise((done) => setTimeout(done, 30));
 
+const NO_SPANS: SpanNumber[] = [];
+const NO_SITES: SiteSize[] = [];
 /** The panels of a page, y down. */
 const Panels = memo(function Panels({ list, page, picked, chosen: one, onPanel }: { list: CutList; page: number; picked: string | null; chosen: string | null; onPanel(p: CutPiece): void }) {
   return (
@@ -178,6 +184,8 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
+  /** A length measured on site that is shown on the page. */
+  const [looked, setLooked] = useState<NumberedSpan | null>(null);
   const [cam, setCam] = useState({ k: 1, x: 0, y: 0 });
   const open = useRef<OpenPdf | null>(null);
   /** Counts up with every new file, so that reading an older one stops. */
@@ -412,6 +420,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
     // Saving the job changes nothing here: its numbers are those of these lists.
   }, [every, used, scale, fixes, reading, several]); // eslint-disable-line react-hooks/exhaustive-deps
   const counted = all?.colors.flatMap((c) => (c.list?.count ? [{ color: c.color, name: c.name, list: c.list }] : [])) ?? [];
+  const siteLists = useMemo(() => (all ? counted.map((c) => c.list) : list?.count ? [list] : []), [all, list]); // eslint-disable-line react-hooks/exhaustive-deps
   // How the pieces lie on full sheets takes seconds for a long list, so it comes after the list and the window stays usable.
   const [stocks, setStocks] = useState(new Map<CutList, StockCount>());
   useEffect(() => {
@@ -494,6 +503,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
   }, [panel?.key, panel?.width, panel?.height]); // eslint-disable-line react-hooks/exhaustive-deps
   const setSize = () => {
     if (!panel || !list) return;
+    if ((typed.all ? alike : [panel]).some((p) => p.drawnSize)) return setProblem("This size comes from what was measured on site. Change it at Measured on site, or remove the measurement there first.");
     let size: number[];
     try {
       size = [typed.width, typed.height].map((v) => parseLength(v, list.units === "in" ? "architectural" : "mm"));
@@ -701,7 +711,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
     }
   };
   const gone = list?.pieces.filter((p) => p.hand === "out").length ?? 0;
-  const corrections = fixes ? fixes.panels.length + fixes.areas.length + fixes.sizes.length + fixes.added.length : 0;
+  const corrections = fixes ? fixes.panels.length + fixes.areas.length + fixes.sizes.length + fixes.added.length + (fixes.site?.length ?? 0) : 0;
   const older = !fixes && !!file && !!kept?.some((f) => f.pdf.name === file.name);
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-6">
@@ -748,6 +758,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                 {paper && <rect x={0} y={-paper.height} width={paper.width} height={paper.height} fill="#fff" />}
                 {paper && picture && <image href={picture.image} x={0} y={-paper.height} width={paper.width} height={paper.height} preserveAspectRatio="none" />}
                 {list && <Panels list={list} page={shown} picked={picked} chosen={one} onPanel={click} />}
+                {looked?.page === shown && looked.rows.map((r, i) => { const v = (r.lo + r.hi) / 2; const [a, b] = [spanPoint(looked, looked.from, v), spanPoint(looked, looked.to, v)]; return <line key={i} aria-label="What is measured" x1={a.x} y1={-a.y} x2={b.x} y2={-b.y} stroke="#7a2bbf" strokeWidth={4} vectorEffect="non-scaling-stroke" />; })}
                 {box && <rect aria-label="New panel" x={Math.min(box.a.x, box.b.x)} y={-Math.max(box.a.y, box.b.y)} width={Math.abs(box.a.x - box.b.x)} height={Math.abs(box.a.y - box.b.y)} fill="#007a33" fillOpacity={0.3} stroke="#007a33" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
                 {list?.areas.filter((a) => a.page === shown && a.pieces).map((a) => <text key={a.letter} x={(a.box.minX + a.box.maxX) / 2} y={-a.box.maxY - 6 / cam.k} fontSize={14 / cam.k} fontWeight={700} textAnchor="middle" fill="#b00018" stroke="#fff" strokeWidth={4 / cam.k} paintOrder="stroke">{a.letter}{a.out ? " (not counted)" : ""}</text>)}
               </g>
@@ -789,6 +800,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                 </details>
               )}
               {list && <ul className="shrink-0 text-[11px]" aria-label="Edges, profile and fasteners">{edgeLines(list).map((t) => <li key={t}>{t}</li>)}</ul>}
+              {siteLists.length > 0 && <SiteSizes key={all ? "site all" : `site ${words}`} lists={siteLists} known={job?.file.last?.spans ?? NO_SPANS} sites={fixes?.site ?? NO_SITES} panel={panel && !panel.out ? panel : null} pdf={file!.name} busy={!!busy} onProblem={setProblem} onSites={(site) => apply("cutlist.site", { site })} onLook={(s, go) => { setLooked(s); if (s && go) lookAt(s.page, spanPlace(s).box); }} onSave={(data) => void saveNew({ suggestedName: MEASURE_FILE, filters: [{ name: "PDF", extensions: ["pdf"] }], data }).catch((e: Error) => setProblem(`Not saved. ${e.message}`))} />}
               {(list || all) && (
                 <details className="shrink-0 border border-[#bbb] p-2" open={wholeOpen} onToggle={(e) => setWholeOpen(e.currentTarget.open)}>
                   <summary className="cursor-pointer"><b>Whole job in one file</b></summary>
@@ -874,7 +886,7 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
                     <thead><tr><th>Panel</th><th>Face width</th><th>Face height</th>{list.fold && <><th>Cut width</th><th>Cut height</th></>}<th className="text-right">Count</th><th className="text-right">Area</th></tr></thead>
                     <tbody>
                       {list.sizes.map((s) => (
-                        <tr key={s.id} className="cursor-pointer border-b border-[#ddd]" aria-selected={picked === s.id} title={[s.words, s.written === "written" ? "Both sizes are written on the sheet." : s.written === "by hand" ? "Given by hand." : "Measured from the lines, where no size is written."].filter(Boolean).join(". ")} style={picked === s.id ? { background: "#cfe0ff" } : undefined} onClick={() => showSize(s.id)}>
+                        <tr key={s.id} className="cursor-pointer border-b border-[#ddd]" aria-selected={picked === s.id} title={[s.words, s.written === "written" ? "Both sizes are written on the sheet." : s.written === "on site" ? "Worked out from what was measured on site." : s.written === "by hand" ? "Given by hand." : "Measured from the lines, where no size is written."].filter(Boolean).join(". ")} style={picked === s.id ? { background: "#cfe0ff" } : undefined} onClick={() => showSize(s.id)}>
                           <td><b>{s.id}</b>{s.rect ? "" : " *"}{s.unsure ? <span style={{ color: UNSURE }} title={`Not sure about ${n(s.unsure, "panel")}`}> ?</span> : null}</td><td>{say(s.width)}</td><td>{say(s.height)}</td>{list.fold && <><td>{say(s.cutWidth)}</td><td>{say(s.cutHeight)}</td></>}<td className="text-right">{s.count}</td><td className="text-right">{areaText(s.face * s.count, list.units)}</td>
                         </tr>
                       ))}

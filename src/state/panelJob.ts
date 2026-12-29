@@ -104,7 +104,7 @@ export interface JobDone {
   fixes?: CutFixes;
   /** For job.json: the numbers of the lengths to measure. */
   spans: SpanNumber[];
-  site: SiteSettled;
+  site: ReturnType<typeof sitesOf>;
 }
 
 export const QUESTIONS_FILE = "Questions to send.txt";

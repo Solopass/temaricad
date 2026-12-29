@@ -22,19 +22,29 @@ export const SITE_TAB = "Measured on site";
 /** The nearest size a tape shows. */
 const taped = (v: number, units: SheetUnits) => lengthText(units === "in" ? Math.round(v / (25.4 / 16)) * (25.4 / 16) : Math.round(v), units);
 
-/** The fewest lengths that go over every panel, the longest first. They say most for the least climbing. */
+/** The sizes written on the sheet and its lines tell two different things here, so only the wall can say. */
+const doubtful = (s: NumberedSpan) => Math.abs(s.drawn - s.lines) > 6.4;
+/** The fewest lengths that go over every panel, the longest first: they say most for the least climbing. And the doubtful ones. */
 export function mainSpans(spans: NumberedSpan[]): Set<NumberedSpan> {
-  const out = new Set<NumberedSpan>();
+  const out = new Set(spans.filter(doubtful));
   const known = { width: new Set<string>(), height: new Set<string>() };
   for (const s of [...spans].filter((q) => !q.opening).sort((a, b) => b.drawn - a.drawn || a.no - b.no)) {
     const fresh = s.rows.flatMap((r) => r.keys).filter((k) => !known[s.side].has(k));
-    if (!fresh.length) continue;
-    out.add(s);
+    if (fresh.length) out.add(s);
     for (const k of fresh) known[s.side].add(k);
   }
   return out;
 }
 
+/** What a length is, short enough for a column. */
+function shortWords(s: NumberedSpan, units: SheetUnits, call: (key: string) => string): string {
+  const keys = s.rows[0].keys;
+  const lines = doubtful(s) ? `, by its lines ${taped(s.lines, units)}` : "";
+  const ends = keys.length === 1 ? call(keys[0]) : `${call(keys[0])} to ${call(keys.at(-1)!)}`;
+  if (s.opening) return `Opening, ${ends}${lines}`;
+  const rows = s.rows.length > 1 ? `, ${s.rows.length} ${s.side === "width" ? "rows" : "columns"}` : "";
+  return `${keys.length} ${keys.length === 1 ? "panel" : "panels"}, ${ends}${rows}${lines}`;
+}
 /** The list to write on. */
 export function measurePdf(spans: NumberedSpan[], units: SheetUnits, pdf: string, call: (key: string) => string): Uint8Array {
   const { room, page, skip, fits, put, row, done } = listPaper(units, `${pdf} what to measure`);
@@ -47,10 +57,10 @@ export function measurePdf(spans: NumberedSpan[], units: SheetUnits, pdf: string
   put("Real walls are never quite what is drawn, and a panel that is cut too large can't be hung. So the walls are measured before panels are cut.", 3.6);
   skip(2);
   for (const t of [
-    `The numbers are on "${MEASURE_MARKED}" too, where each one is a line on the elevation. Start with the ones marked FIRST: together they go over every panel. The others say where along the wall the difference is.`,
+    `The numbers are on "${MEASURE_MARKED}" too, where each one is a line on the elevation. Start with the ones marked FIRST: together they go over every panel, and over places where the written sizes and the lines of the sheet differ. The others say where along the wall the difference is.`,
     "Measure from where the first panel begins to where the last one ends. That is not always the end of the wall: leave out what the drawing leaves free there, such as a trim or a joint.",
-    'If you can only measure between two other points, write down what the drawing says for those two points as well. Type both: "S-3 = 40\' 3 1/4\\" for 40\' 2 1/2\\"".'.replace(/\\"/g, '"'),
-    "Measure in three places: a width low, in the middle and high; a height left, in the middle and right. Write all three down. If they differ, the smallest is the one a panel has to fit into. Ask when they differ by more than " + (units === "in" ? '1/4"' : "6 mm") + ".",
+`If you can only measure between two other points, write down what the drawing says for those two points as well. Type both, such as S-3 = ${units === "in" ? `40' 3 1/4" for 40' 2 1/2"` : "12280 for 12262"}.`,
+    "Measure in three places: a width low, in the middle and high; a height left, in the middle and right. Write all three down. If they differ, the smallest is the one that panels have to fit into, and for an opening that panels go around, such as a window, it is the largest. Write it under Use. Ask when they differ by more than " + (units === "in" ? '1/4"' : "6 mm") + ".",
     "Also check with a level or the two diagonals whether the ends are plumb. This list knows only lengths.",
     "Write down the date and who measured.",
   ].entries()) {
@@ -61,8 +71,8 @@ export function measurePdf(spans: NumberedSpan[], units: SheetUnits, pdf: string
   put("Date: ______________________     Measured by: ______________________________", 3.6);
   skip(2);
   put("Sizes measured here change nothing by themselves. TemariCad asks which panels take up a difference.", 3.4, true);
-  const cols = [16, 14, room - 156, 30, 24, 24, 24, 24];
-  const names = ["No.", "", "What", "On the drawing", "Low / left", "Middle", "High / right", "Use"];
+  const cols = [11, 13, room - 126, 26, 19, 19, 19, 19];
+  const names = ["No.", "", "What", "Drawn", "Low, left", "Middle", "Top, right", "Use"];
   for (const wall of [...new Set(spans.map(place))]) {
     const mine = spans.filter((s) => place(s) === wall);
     page(wall);
@@ -80,8 +90,7 @@ export function measurePdf(spans: NumberedSpan[], units: SheetUnits, pdf: string
           skip(2);
           row(cols, names, true);
         }
-        const what = spanWords(s, call).replace(/^(?:width|height) of /, "");
-        row(cols, [siteName(s.no), main.has(s) ? "FIRST" : "", what[0].toUpperCase() + what.slice(1), taped(s.drawn, units), ...Array.from({ length: 4 }, () => [blank(1, 22)])], main.has(s));
+        row(cols, [siteName(s.no), main.has(s) ? "FIRST" : "", shortWords(s, units, call), taped(s.drawn, units), ...Array.from({ length: 4 }, () => [blank(1, 17)])], main.has(s));
       }
     }
   }
