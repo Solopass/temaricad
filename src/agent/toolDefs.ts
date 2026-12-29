@@ -1426,7 +1426,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export_cut_sheets",
     description:
-      "Nest CNC parts from the drawing onto full sheets of material and export a ZIP containing one full-size DXF per sheet, a picture of all sheets, and instructions. Every part keeps its holes, pockets, and engravings. Fails when cut.check isn't ready or a part fits on no sheet.",
+      "Nest CNC parts from the drawing onto full sheets of material and export a ZIP containing one full-size DXF per sheet, a picture of all sheets, and instructions. Every part keeps its holes, pockets, and engravings. Fails when check_cutting isn't ready or a part fits on no sheet.",
     inputSchema: obj(
       {
         path: relPath(".zip"),
@@ -1442,6 +1442,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         turn: { type: "string", enum: ["half", "any", "none"], description: "Allowed part rotation: half (default), any (quarter turns too), or none." },
         copies: { type: "integer", minimum: 1, description: "Number of copies of each part (default 1)." },
         plainNames: { type: "boolean", description: "Keep layer names without work and depth." },
+        meant: cutChoice.meant,
       },
       ["path"],
     ),

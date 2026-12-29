@@ -221,4 +221,8 @@ test("compare_versions compares two PDFs and optionally writes a marked PDF", as
   expect(r.changeCount).toBeGreaterThan(0);
   expect(r.changes.length).toBeGreaterThan(0);
   expect(existsSync(join(dir, "diff.pdf"))).toBe(true);
+  // The job giver's PDF is never the place for the marked copy.
+  const was = readFileSync(join(dir, "v2.pdf"));
+  for (const out of ["v2.pdf", "./v2.pdf", "v1.pdf"]) await expect(call("compare_versions", { oldPath: "v1.pdf", newPath: "v2.pdf", out })).rejects.toThrow();
+  expect(readFileSync(join(dir, "v2.pdf")).equals(was)).toBe(true);
 });

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { addNote } from "../../src/state/aiNotes";
 import { pdfOpener } from "../../src/state/pdfFile";
 import { Sheet, openPdfHere, pdfOf } from "../../test/sheets";
-import { cutSheet } from "../../test/cutSheets";
+import { OAK, cutSheet } from "../../test/cutSheets";
 import { wall } from "../../test/holeSheets";
 import { call, dir, report, start, store } from "./world";
 
@@ -51,6 +51,13 @@ const builders: Record<string, () => Promise<void>> = {
   },
   "PDF of colored panels in the folder": async () => {
     writeFileSync(join(dir, "colors.pdf"), pdfOf(cutSheet()));
+  },
+  "saved job and a changed PDF in the folder": async () => {
+    const changed = cutSheet();
+    changed.board(0, 200, 60, 36, OAK);
+    writeFileSync(join(dir, "job-old.pdf"), pdfOf(cutSheet()));
+    writeFileSync(join(dir, "job-new.pdf"), pdfOf(changed));
+    await must("run_cut_list_job", { path: "job-old.pdf", color: "oak", asked: "Oak cut list", folder: "saved job" });
   },
   "drilled panels": async () => {
     await must("new_drawing", { type: "building", units: "mm" });

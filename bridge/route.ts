@@ -40,7 +40,12 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
     const newIsPdf = /\.pdf$/i.test(newFile.name);
     if (oldIsPdf !== newIsPdf) throw new ToolCallError("Compare either two PDFs or two drawings (.tcad or .dxf).");
     const outRoot = args.out !== undefined ? dirOf(dirs, args.out) : dirs.dir;
-    if (args.out !== undefined) resolveInAgentDir(outRoot, args.out, ["pdf"]);
+    if (args.out !== undefined) {
+      const same = (q: string) => q.replace(/\\/g, "/").toLowerCase();
+      const to = same(resolveInAgentDir(outRoot, args.out, ["pdf"]));
+      const inputs = [resolveInAgentDir(oldRoot, args.oldPath, ["pdf", "tcad", "dxf"]), resolveInAgentDir(newRoot, args.newPath, ["pdf", "tcad", "dxf"])];
+      if (inputs.some((q) => same(q) === to)) throw new ToolCallError("'out' is one of the files that are compared. Give the marked PDF a name of its own.");
+    }
     const outExists = args.out !== undefined ? agentFileExists(outRoot, args.out, ["pdf"]) : false;
     const r = (await hub.call(name, {
       ...args,

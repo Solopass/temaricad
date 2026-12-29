@@ -33,7 +33,7 @@ fn find(drawing: Option<&Path>, places: &[PathBuf], max: u64, wanted: fn(&[u8]) 
     if is_remote(place) && (folder.is_none() || place.parent() != folder) {
       return None;
     }
-    let mut file = std::fs::File::open(place).ok()?;
+    let file = std::fs::File::open(place).ok()?;
     let about = file.metadata().ok()?;
     if !about.is_file() || about.len() > max {
       return None;

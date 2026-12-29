@@ -197,6 +197,16 @@ const AS_ASKED: Record<(typeof DOUBTS)[number], string> = {
   blank: `Move the outline of the part: set_layer {"name": "CUT", "work": "through", "ids": [its id or name]}. Only if the user says that the piece is cut already, call this again with meant: ["blank"].`,
 };
 
+/** What the user has to hear about the shapes and depths of a file to cut. */
+function tellOfCut(r: object, meant: Note[]): string[] {
+  const shapes = meant.filter((n) => n.type === "slant" || n.type === "round");
+  const deep = ((r as { work?: { layer: string; work: string; depth?: number }[] }).work ?? []).filter((w) => w.depth);
+  return [
+    ...(shapes.length ? [`Say in your answer where the outline ${shapes.some((n) => n.type === "slant") ? "is cut at a slant, with both ends of the slanted edge" : "goes from round to straight"}, so that the user can see whether that is right.`] : []),
+    ...(deep.length ? [`Say how deep each layer is cut: ${deep.map((w) => `${w.layer} ${w.depth} ${(r as { units?: string }).units}`).join(", ")}. If the user didn't give a depth, say that it is your guess and that the shop has to set it.`] : []),
+  ];
+}
+
 function meantArg(a: Args): string[] {
   const m = a.meant ?? [];
   if (!Array.isArray(m) || m.some((x) => !DOUBTS.includes(x as (typeof DOUBTS)[number]))) return fail(`'meant' must be a list of ${DOUBTS.join(", ")}`);
@@ -617,18 +627,13 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     if (wrong) return fail(`No file was made. ${wrong.message} ${REDRAW}`);
     const { stops, meant } = doubtsIn(a, r);
     if (stops.length) return fail(`No file was made. ${stops.map((n) => n.message).join(" ")}`);
-    const shapes = meant.filter((n) => n.type === "slant" || n.type === "round");
-    const deep = ((r as { work?: { layer: string; work: string; depth?: number }[] }).work ?? []).filter((w) => w.depth);
-    const tell = [
-      ...(shapes.length ? [`Say in your answer where the outline ${shapes.some((n) => n.type === "slant") ? "is cut at a slant, with both ends of the slanted edge" : "goes from round to straight"}, so that the user can see whether that is right.`] : []),
-      ...(deep.length ? [`Say how deep each layer is cut: ${deep.map((w) => `${w.layer} ${w.depth} ${(r as { units?: string }).units}`).join(", ")}. If the user didn't give a depth, say that it is your guess and that the shop has to set it.`] : []),
-    ];
+    const tell = tellOfCut(r, meant);
     await okToOverwrite(a, host, path);
     return { exported: path, ...withoutCorners(r), ...(tell.length ? { tellUser: tell.join(" ") } : {}), ...(r.ready ? {} : { note: "Not ready to cut. Repair the problems without fixed: true and export again, or tell the user what is left." }), __file: { base64: toBase64(utf8(content)) }, __token: handOver("export", path, a) };
   },
 
   async export_cut_sheets(a, host) {
-    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter", "width", "height", "space", "margin", "turn", "copies", "plainNames", "path", "_overwrite", "_full", "_stamp"], "export_cut_sheets");
+    onlyKeys(a, ["ids", "layers", "units", "gap", "cutter", "width", "height", "space", "margin", "turn", "copies", "plainNames", "meant", "path", "_overwrite", "_full", "_stamp"], "export_cut_sheets");
     const path = pathArg(a, ["zip"]);
     const { ids, layers, units, gap, cutter } = cutUnits(a);
     const given = Object.fromEntries(
@@ -638,6 +643,14 @@ export const FILE_HANDLERS: Record<string, Handler> = {
         turn: a.turn, copies: a.copies, plainNames: a.plainNames,
       }).filter(([, v]) => v !== undefined),
     );
+    // The same stops as for export_cutting: a wrong file is no better for lying on a full sheet.
+    const looked = execute(storeSession, "cut.check", Object.fromEntries(Object.entries({ ids, layers, units, gap, cutter }).filter(([, v]) => v !== undefined)));
+    if (!looked.ok) return fail(toolWords(looked.error.message));
+    const wrong = wrongUnits(looked.data as object);
+    if (wrong) return fail(`No file was made. ${wrong.message} ${REDRAW}`);
+    const { stops, meant } = doubtsIn(a, looked.data as Record<string, unknown>);
+    if (stops.length) return fail(`No file was made. ${stops.map((n) => n.message).join(" ")}`);
+    const tell = tellOfCut(looked.data as object, meant);
     const res = execute(storeSession, "export.cutsheets", given);
     if (!res.ok) return fail(toolWords(res.error.message));
     const { base64, ...r } = res.data as { base64: string; units: string; parts: number; sheets: { file: string; parts: number }[]; used: number; warnings?: string[] };
@@ -645,6 +658,7 @@ export const FILE_HANDLERS: Record<string, Handler> = {
     return {
       exported: path,
       ...r,
+      ...(tell.length ? { tellUser: tell.join(" ") } : {}),
       note: "Parts are laid out on full sheets with one DXF per sheet and a picture of all sheets. Tell the user how many sheets were used and any warnings; the layout is good, not proven optimal.",
       __file: { base64 },
       __token: handOver("export", path, a),
