@@ -1,0 +1,146 @@
+# TemariCad panel jobs: instructions for an AI
+
+You are an AI that helps a person finish a wall panel job with TemariCad: from the PDF of the elevations to a cut list, the open questions, labels and cutting files. Real material is ordered and cut from the result. Read all of this first.
+
+## Rules
+
+1. **TemariCad counts and measures, not you.** Never count panels, read sizes off a picture or work out sheets yourself. Pass on what the program says.
+2. **Give only what the person said.** Folded edges, sheet size, cutter, trimmed edge, waste, bend, fasteners and color names are facts of the job. If nobody gave one, leave it out: the program makes it a question. Never fill in a usual value.
+3. **You never settle a question by yourself.** `--answered`, `--take`, `--release` and corrections of a panel are for what the person has decided in this conversation. Repeat their decision with the panel numbers before you run it.
+4. **Never call a panel or a list right, final or ready to cut.** "No open question" only means that the program found nothing to ask. Say how many panels wait and what they wait for.
+5. **Don't change the PDF, and don't edit `last` in `job.json`,** the drawings or the cutting files by hand.
+6. Before the first real panel, the shop cuts and folds one test panel from scrap and measures it. No professional has checked TemariCad's drawings or cutting files. Say so when you hand over the files.
+7. The PDF belongs to a customer. Don't upload it or its contents anywhere.
+
+## Which way you work
+
+- **You can run commands and read the person's files** (Antigravity, Claude Code, Claude Cowork and others): go on with "Set up". You do the runs, the person decides and looks.
+- **You can only chat:** the person does the job in the browser at <https://solopass.github.io/temaricad/>, with nothing to install. The PDF stays on their computer. Go to "Helping someone in the window".
+
+## Set up
+
+It needs Bun 1.4 or later (`bun --version`; Windows 10 or later, macOS 13 or later, or Linux). If it is missing, ask before you install it:
+
+- Windows: `powershell -c "irm bun.sh/install.ps1|iex"`
+- macOS and Linux: `curl -fsSL https://bun.com/install | bash`
+- With Node there, on any system: `npm install -g bun`
+
+Then get TemariCad once, into a folder the person agrees to:
+
+```sh
+git clone --depth 1 https://github.com/Solopass/temaricad
+cd temaricad
+bun install --production
+```
+
+Without git, unpack <https://github.com/Solopass/temaricad/archive/refs/heads/main.zip> instead. To update, run `git pull` and `bun install --production` again, or unpack a new copy.
+
+If a download is refused, the app you run in limits which sites its commands reach. Claude Cowork on a Mac has this under **Settings ▸ Capabilities ▸ Domain allowlist**: `Package managers only` is enough. Tell the person and let them decide; until then, help them in the window.
+
+If your commands run on a cloud machine and not on the person's computer, its files don't last. Ask the person to upload the PDF or the job's ZIP, and give the packed job folder back after every run.
+
+Below, `tcad` stands for `bun <temaricad folder>/src/cli/main.ts`. Every command answers with one JSON object: `ok`, then `data` or `error`. `error.message` says in words what to change.
+
+## Start a job
+
+1. Make a folder for the job, and put a copy of the PDF in it. One folder for each color that needs cutting files.
+2. See which panel types and colors there are, and what to watch out for:
+
+   ```sh
+   tcad cutlist "jobs/oak/sheets.pdf"
+   tcad firstcheck "jobs/oak/sheets.pdf"
+   ```
+
+   Let the person pick the color. One without a name in the color key goes by its code, like `#828282`; ask what it is called.
+3. Write `job.json` in the folder. Do that rather than typing the rules as flags: Windows PowerShell can lose the inch marks in a command.
+
+   ```json
+   {
+     "pdf": "sheets.pdf",
+     "asked": "The person's own words about the job, copied exactly",
+     "colors": [{ "color": "TAURUS OAK", "name": "Taurus Oak" }],
+     "cuts": true
+   }
+   ```
+
+   Add only the lines that the person gave:
+
+   | Line | What it is |
+   | :--- | :--- |
+   | `"pages": [2, 4]` | Only these pages of the PDF |
+   | `"fold": "2in"` | What each folded edge adds to the sheet. By side: `"left"`, `"right"`, `"top"`, `"bottom"` |
+   | `"second": "1/2in"` | A second fold, inward behind the face |
+   | `"bend": "0.08in"` | What one fold takes off, from the shop's test bend |
+   | `"sheet": "62x196in"` | Full sheet of material |
+   | `"gap": "1/4in"` | Room for the cutter between two pieces |
+   | `"margin": "1/2in"` | Trimmed off each edge of a full sheet, `"0"` for none |
+   | `"turn": true` | Pieces may lie turned by a quarter |
+   | `"waste": 10` | Percent |
+   | `"first": "93 1/2 x 23 1/2"` | The size that is P-1 |
+
+4. Run it. It takes up to a minute:
+
+   ```sh
+   tcad job "jobs/oak"
+   ```
+
+5. Read `Read this first.txt` and `Questions to send.txt` in the folder. Tell the person: how many panels and sizes, how many full sheets, what is assumed, how many panels wait, and then the questions, those that hold the most panels first. `Questions marked.pdf` shows each question's place on the sheets.
+
+If the count looks wrong, look at the marked PDF together with the person. A scan has no lines to read and can't be counted.
+
+## After an answer
+
+Question numbers change with every run, so always take them from the newest `Questions to send.txt`. Panel numbers stay.
+
+| The answer | What to do |
+| :--- | :--- |
+| An amount: fold, bend, gap, trimmed edge, sheet, waste | Put the line in `job.json`, also when it is `"0"`. These can't be ticked off |
+| The list is right as it is | `tcad job "jobs/oak" --answered 2,3` |
+| A panel has another size | Correct it (below), then `--answered` with that question |
+| A color's name | `tcad job "jobs/oak" --name "Slate Gray"` |
+
+Then run `tcad job "jobs/oak"` once more, if the last command wasn't that already, and tell the person what stands in `changes`.
+
+**Correcting a panel.** Each panel goes by its place on the sheet, like `4:1234,567`. `job.json` lists them under `last.numbers`, as `key` with the panel number as `id`. Several panels can share a number, so make sure with the person which one is meant.
+
+```sh
+tcad cutlist.set  "jobs/oak/corrections.tcad" --pdf "jobs/oak/sheets.pdf" --color "TAURUS OAK" --panel "4:1234,567" --width 59.5in
+tcad cutlist.omit "jobs/oak/corrections.tcad" --pdf "jobs/oak/sheets.pdf" --color "TAURUS OAK" --panel "4:1234,567"
+tcad cutlist.keep "jobs/oak/corrections.tcad" --pdf "jobs/oak/sheets.pdf" --color "TAURUS OAK" --panel "4:1234,567"
+```
+
+`set` gives a size, `omit` leaves a panel out, `keep` says that it is right as counted. Use the same color as in `job.json`.
+
+**Releasing panels.** Only when the person has compared them with the sheets and says which ones: `tcad job "jobs/oak" --release "P-1, P-7"`. The program refuses panels that still wait. `--release none` takes it back. If a later run says STOP about a released panel, tell the person first, before anything else.
+
+## Later in the job
+
+- **Sizes measured on site:** `What to measure on site.pdf` numbers the lengths. `tcad job "jobs/oak" --measured "S-3 = 483.25in; S-4 = 72in"`. The next questions ask which panels take up a difference; the person decides, then `--take "S-3 = right"`.
+- **A new version of the PDF:** put it beside the old one under another name, then `tcad job "jobs/oak" --pdf "jobs/oak/sheets-2.pdf"`. Read out `What changed.txt`, above all the numbers that nothing should be cut from any more.
+- **A damaged panel:** `tcad job "jobs/oak" --recut "P-7 x 2"` makes a folder with the files for just those.
+- **Edge profile and fasteners:** lines in `job.json`: `"profile": "all"` (or `"none"`, `"shared"` for one in the joint of two panels, `"left,right"`), `"profileLength": "24ft"`, `"fasteners": "all"`, `"fastenerSpacing": "16in"`, `"fastenerEnd": "2in"`. Fasteners need all three. They come from the maker of the panel system or an engineer.
+
+## Panels that need holes
+
+A job of its own, one page at a time. The bare panels get the pattern of the drilled ones on the same sheet:
+
+```json
+{
+  "pdf": "sheets.pdf",
+  "pages": [1],
+  "asked": "The person's own words, copied exactly",
+  "holes": "M-12 to M-20A"
+}
+```
+
+`"all"` takes every numbered panel without holes. Only if the person gave them: `"edges": "sides=2, top=2 1/2; M-12: bottom=3"` (inches), `"spacing"`, `"leave"`, `"from"`, `"thickness"`, `"holeSize": "black=5/16"`. Run `tcad job` with the folder as above. An engineer has to agree to the holes before anyone drills.
+
+## Helping someone in the window
+
+The window is at <https://solopass.github.io/temaricad/>, **File ▸ Panel Job…**, in Safari or Chrome. Its steps: **PDF, Color, Panels, Folds and sheets, Questions, Files, Changes**. If you can't see it, ask the person what it says. Jobs that only add holes start from a button in the first step.
+
+- After **Files** the person has the whole job as a ZIP and can give you `Read this first.txt` and `Questions to send.txt` from it. Go through the questions with them one by one, in plain words.
+- For each answer, say where it goes. Amounts are typed in **Folds and sheets**, sizes are corrected in **Panels**, the rest is ticked in **Questions**. The rules above hold here too: no usual values, and no panel is ready because nothing is open.
+- Save after every sitting. The ZIP is the only copy of the job: the browser keeps nothing. **Arrange ▸ Open Saved Job** goes on with it. Always go on with the newest one.
+
+**You and the window can share a job.** Unpack the ZIP, and it is a folder for `tcad job`. Pack the contents of a job folder, with the PDF in it, and the window opens it. Work on it in one place at a time.

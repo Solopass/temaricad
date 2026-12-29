@@ -8,7 +8,7 @@ A local-first 2D precision drafting program for Windows and macOS, modelled on t
 - **Files:** its own `.tcad`, DXF in and out, PDF, SVG and PNG out, and a picture or PDF page behind the drawing to trace over. There is no DWG support: convert a DWG to DXF first.
 - **AI and scripts:** a command line, two MCP servers, and an Agent panel for a local model.
 
-There is a web version at <https://solopass.github.io/temaricad/>. The guide is in the program (`F1`) and in [src/guide/GUIDE.md](src/guide/GUIDE.md).
+There is a web version at <https://solopass.github.io/temaricad/>. The guide is in the program (`F1`) and in [src/guide/GUIDE.md](src/guide/GUIDE.md). Someone who has a panel job to do with an AI of their own gives that AI [public/ai-panel-jobs.md](public/ai-panel-jobs.md), also at <https://solopass.github.io/temaricad/ai-panel-jobs.md>: how to set TemariCad up, run a job with `tcad job`, and what only the person may decide.
 
 > **Wall panel drawings are proposals.** No professional has reviewed the layouts, details, sections, fastening layouts, flat patterns or cutting files that TemariCad makes. A project engineer and the panel shop must check them before anything is ordered, cut or built.
 
