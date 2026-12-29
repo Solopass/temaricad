@@ -125,7 +125,7 @@ export default function App() {
   const [pdfPanels, setPdfPanels] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [firstCheck, setFirstCheck] = useState(false);
-  const [cutList, setCutList] = useState<{ no: number; job: OpenedJob | null } | null>(null);
+  const [cutList, setCutList] = useState<{ no: number; job: OpenedJob | null; guided: boolean } | null>(null);
   const [holeJob, setHoleJob] = useState<{ no: number; job: OpenedJob | null } | null>(null);
   const [folded, setFolded] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
@@ -180,12 +180,13 @@ export default function App() {
       if (id === "revisions.open") setRevisions(true);
       if (id === "compare.open") setComparing(true);
       if (id === "firstCheck.open") setFirstCheck(true);
-      if (id === "cutList.open" || id === "holeJob.open") {
-        const [set, other] = id === "cutList.open" ? [setCutList, setHoleJob] : [setHoleJob, setCutList];
+      if (id === "cutList.open" || id === "panelJob.open" || id === "holeJob.open") {
         // A saved job opens its window anew, and a window of the other kind makes room.
         const job = takeJob();
-        set((was) => (was && !job ? was : { no: (was?.no ?? 0) + 1, job }));
-        other(null);
+        const guided = id === "panelJob.open";
+        const next = <T extends { no: number }>(was: T | null, stays: boolean, now: Omit<T, "no">) => (was && stays && !job ? was : ({ no: (was?.no ?? 0) + 1, ...now } as T));
+        setCutList((was) => (id === "holeJob.open" ? null : next(was, was?.guided === guided, { job, guided })));
+        setHoleJob((was) => (id === "holeJob.open" ? next(was, true, { job }) : null));
       }
       if (id === "foldedPanel.open") setFolded(true);
       if (id === "schedule.open") setSchedule(true);
@@ -297,7 +298,7 @@ export default function App() {
       {holes && <HolesDialog onClose={() => setHoles(false)} />}
       {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}
       {firstCheck && <FirstCheckDialog onClose={() => setFirstCheck(false)} />}
-      {cutList && <CutListDialog key={cutList.no} opened={cutList.job} onClose={() => setCutList(null)} />}
+      {cutList && <CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} onClose={() => setCutList(null)} />}
       {holeJob && <HoleJobDialog key={holeJob.no} opened={holeJob.job} onClose={() => setHoleJob(null)} />}
       {folded && <FoldedPanelDialog onClose={() => setFolded(false)} />}
       {comparing && <CompareDialog onClose={() => setComparing(false)} />}
