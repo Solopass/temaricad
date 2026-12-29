@@ -172,4 +172,13 @@ describe("room in inside corners", () => {
     await expect(run("relieve_corners", { cutter: 6 })).rejects.toThrow(/ids/);
     await expect(run("relieve_corners", { ids: ["slot"] })).rejects.toThrow(/cutter/);
   });
+
+  test("export_cut_sheets nests parts onto sheets and returns a zip", async () => {
+    await run("add_shapes", { shapes: [rect(0, 0, 300, 200, { name: "p1" }), rect(400, 0, 300, 200, { name: "p2" })] });
+    const r = await run("export_cut_sheets", { path: "sheets.zip", width: 1220, height: 2440, copies: 2 });
+    expect(r.exported).toBe("sheets.zip");
+    expect(r.parts).toBe(4);
+    expect(r.sheets.length).toBeGreaterThanOrEqual(1);
+    expect(typeof r.__file?.base64).toBe("string");
+  });
 });

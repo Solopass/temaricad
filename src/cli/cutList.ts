@@ -4,7 +4,7 @@
 //   bun cutList.ts <JSON of CutAsk>
 // The last line it prints is JSON: the answer, or { problem }.
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type CutFixes, type CutFold, type CutStock, fixesOf } from "../kernel/cutFixes";
@@ -18,6 +18,7 @@ import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from ".
 import { numbersOn, originOf } from "../state/cutPanels";
 import type { CadDocument } from "../kernel/types";
 import { Session } from "../api/session";
+import { writeAtomic } from "./atomicWrite";
 import { openHere } from "./openPdf";
 
 export interface CutAsk {
@@ -99,15 +100,15 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
   const list = makeCutList(pages, fit[0], { ...ask, ...(known.fixes ? { fixes: known.fixes } : {}), numbers: known.numbers(wordsOf(fit[0])) });
   if (ask.raw) return { list, color: wordsOf(fit[0]), sheets: pages.map((p) => ({ page: p.page, width: p.sheet.width, height: p.sheet.height })) };
   const name = ask.name ?? fit[0].name ?? hexOf(fit[0].rgb);
-  if (ask.out) writeFileSync(ask.out, cutWorkbook(list, name));
+  if (ask.out) writeAtomic(ask.out, cutWorkbook(list, name));
   if (ask.marked) {
     const made = cutMarkedPdf(new Uint8Array(readFileSync(ask.pdf)), list, name);
-    writeFileSync(ask.marked, made.pdf);
+    writeAtomic(ask.marked, made.pdf);
     notes.push(...made.notes);
   }
   const stock = stockOf(list);
   const cuts = stock?.sheets && ask.out ? ask.out.replace(/\.xlsx$/i, " sheets.pdf") : undefined;
-  if (cuts) writeFileSync(cuts, stockPdf(list, name, stock!));
+  if (cuts) writeAtomic(cuts, stockPdf(list, name, stock!));
   const say = (mm: number) => lengthText(mm, list.units);
   const unit = list.units === "in" ? "sqFt" : "m2";
   const area = (mm2: number) => +inArea(mm2, list.units).toFixed(2);
@@ -157,7 +158,7 @@ function every(ask: CutAsk, pages: CutPage[]): Record<string, unknown> {
   const all = togetherLists(pages, colors.map((c) => oneOfAll(pages, c, { ...ask, ...(fixes ? { fixes } : {}), numbers: numbers(wordsOf(c)) })), fixes);
   const lists = all.colors.flatMap((c) => (c.list?.count ? [{ name: c.name, list: c.list }] : []));
   if (!lists.length) throw new Error(`No panels were found in any color of the color key. ${all.colors.find((c) => c.problem)?.problem ?? ""}`.trim());
-  if (ask.out) writeFileSync(ask.out, allWorkbook(all));
+  if (ask.out) writeAtomic(ask.out, allWorkbook(all));
   const marked: string[] = [];
   const stocks = lists.map(({ list }) => stockOf(list));
   const cuts: string[] = [];
@@ -165,7 +166,7 @@ function every(ask: CutAsk, pages: CutPage[]): Record<string, unknown> {
     const stem = `${ask.out.replace(/\.xlsx$/i, "")} ${fileStem(name)}`;
     let to = `${stem} sheets.pdf`;
     for (let k = 2; cuts.includes(to); k++) to = `${stem} ${k} sheets.pdf`;
-    writeFileSync(to, stockPdf(list, name, stocks[i]!));
+    writeAtomic(to, stockPdf(list, name, stocks[i]!));
     cuts[i] = to;
   }
   if (ask.marked) {
@@ -174,7 +175,7 @@ function every(ask: CutAsk, pages: CutPage[]): Record<string, unknown> {
       const made = cutMarkedPdf(bytes, list, name);
       let to = `${ask.marked} ${fileStem(name)} marked up.pdf`;
       for (let k = 2; marked.includes(to); k++) to = `${ask.marked} ${fileStem(name)} ${k} marked up.pdf`;
-      writeFileSync(to, made.pdf);
+      writeAtomic(to, made.pdf);
       marked.push(to);
       notes.push(...made.notes.filter((s) => !notes.includes(s)));
     }

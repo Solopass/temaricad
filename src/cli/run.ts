@@ -9,8 +9,9 @@
 // Output is one JSON object on stdout (the registry envelope), logs go to
 // stderr. Exit codes: 0 ok, 1 command error, 2 bad usage, 3 file error.
 import { withCutList, withListedPanel, withOriginal, withPicture, withSheet } from "./pictureFile";
-import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+import { writeAtomic } from "./atomicWrite";
 import { compareCommand } from "./compare";
 import { type CutAsk, cutListCommand } from "./cutList";
 import { firstCheckCommand } from "./firstCheck";
@@ -171,21 +172,7 @@ export function render(env: Envelope, format: unknown, exit: number): CliResult 
 }
 
 /** Write via a temp file in the same folder so a crash never leaves a half-written drawing. */
-let tmpCounter = 0;
-function saveAtomic(path: string, text: string) {
-  const tmp = join(dirname(path), `.${process.pid}.${Date.now().toString(36)}.${(tmpCounter++).toString(36)}.${Math.random().toString(36).slice(2, 8)}.tcad.tmp`);
-  try {
-    writeFileSync(tmp, text);
-    renameSync(tmp, path);
-  } catch (e) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      /* nothing to clean */
-    }
-    throw e;
-  }
-}
+const saveAtomic = (path: string, text: string) => writeAtomic(path, text);
 
 function load(path: string): { session: Session; warnings: string[]; text: string } {
   let text: string;
@@ -211,11 +198,11 @@ function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult 
   const d = env.data as { content?: string; base64?: string } | null;
   if (!d || (d.content === undefined && d.base64 === undefined)) return { env };
   try {
-    if (d.content !== undefined) writeFileSync(out, d.content);
+    if (d.content !== undefined) writeAtomic(out, d.content);
     else {
       const made = Buffer.from(d.base64!, "base64");
       if (env.command === "underlay.export" && existsSync(out) && isOriginalOf(readFileSync(out), made)) return { env, error: fail(env.command, "bad_args", KEEP_ORIGINAL, 2) };
-      writeFileSync(out, made);
+      writeAtomic(out, made);
     }
   } catch (e) {
     return { env, error: fail(env.command, "file_format", `Cannot write ${out}: ${(e as Error).message}`, 3) };

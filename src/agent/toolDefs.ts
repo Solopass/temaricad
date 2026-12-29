@@ -22,7 +22,7 @@ export interface AgentToolDef {
    * folder; the app only parses or produces the bytes. "list" runs in the bridge alone. "job" reads
    * the PDF and what an earlier run left in the job's folder, and writes all files of the run there.
    */
-  file?: "delete" | "read" | "write" | "list" | "job";
+  file?: "delete" | "read" | "write" | "list" | "job" | "compare";
   /** Returns a picture (`__image`, base64 PNG) the bridge passes on as MCP image content. */
   image?: boolean;
 }
@@ -595,6 +595,21 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         answered: ANSWERED,
       },
       ["path", "asked", "panels"],
+    ),
+    file: "job",
+  },
+  {
+    name: "carry_job",
+    description:
+      "Continue a saved cut-list or hole job folder with a newer version of its PDF. Panels drawn the same keep their number, corrections, and holes; changed panels get new numbers and old numbers are retired so nothing wrong is cut. Writes the updated folder with What changed.txt and What changed marked.pdf. Use whenever the job giver sends a changed or revised PDF for a job that already exists.",
+    inputSchema: obj(
+      {
+        folder: { type: "string", description: "Name of the saved job folder to continue." },
+        path: relPath(".pdf"),
+        asked: { type: "string", description: "Any new words from the user about the changed PDF." },
+        oldPath: relPath(".pdf"),
+      },
+      ["folder", "path"],
     ),
     file: "job",
   },
@@ -1409,6 +1424,45 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     file: "write",
   },
   {
+    name: "export_cut_sheets",
+    description:
+      "Nest CNC parts from the drawing onto full sheets of material and export a ZIP containing one full-size DXF per sheet, a picture of all sheets, and instructions. Every part keeps its holes, pockets, and engravings. Fails when cut.check isn't ready or a part fits on no sheet.",
+    inputSchema: obj(
+      {
+        path: relPath(".zip"),
+        ids: cutChoice.ids,
+        layers: cutChoice.layers,
+        units: cutChoice.units,
+        gap: cutChoice.gap,
+        cutter: cutChoice.cutter,
+        width: { ...len, description: "Sheet width (default 48 in or 1220 mm)." },
+        height: { ...len, description: "Sheet height (default 96 in or 2440 mm)." },
+        space: { ...len, description: "Gap between parts, at least the cutter width." },
+        margin: { ...len, description: "Margin left free along the sheet edge." },
+        turn: { type: "string", enum: ["half", "any", "none"], description: "Allowed part rotation: half (default), any (quarter turns too), or none." },
+        copies: { type: "integer", minimum: 1, description: "Number of copies of each part (default 1)." },
+        plainNames: { type: "boolean", description: "Keep layer names without work and depth." },
+      },
+      ["path"],
+    ),
+    file: "write",
+  },
+  {
+    name: "compare_versions",
+    description:
+      "Compare two versions of a PDF (or two .tcad/.dxf drawings) in the agent folder and return a summary of what changed. Optionally writes a marked PDF with changes highlighted in red/green and numbered clouds.",
+    inputSchema: obj(
+      {
+        oldPath: { type: "string", description: "Relative path to the older PDF, .tcad, or .dxf file in the agent folder." },
+        newPath: { type: "string", description: "Relative path to the newer PDF, .tcad, or .dxf file in the agent folder." },
+        out: relPath(".pdf"),
+        scale: { type: "number", exclusiveMinimum: 0, description: "Optional scale for PDF comparison." },
+      },
+      ["oldPath", "newPath"],
+    ),
+    file: "compare",
+  },
+  {
     name: "delete_file",
     description: "Only when the user asked for it: delete a drawing or export from the agent folder. It is moved to the .old folder there. This may ask the user first.",
     inputSchema: obj({ path: relPath(".tcad") }, ["path"]),
@@ -1473,7 +1527,9 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   boolean: "part",
   check_cutting: "part",
   export_cutting: "part",
+  export_cut_sheets: "part",
   relieve_corners: "part",
+  compare_versions: "sheet",
 
   add_rooms: "building",
   dimension_plan: "building",
@@ -1503,6 +1559,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   read_panels: "panels",
   run_cut_list_job: "panels",
   run_hole_job: "panels",
+  carry_job: "panels",
   read_cut_list: "panels",
   correct_cut_list: "panels",
   place_cut_list: "panels",

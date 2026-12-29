@@ -88,7 +88,7 @@ export interface ReportFiles {
 /** Puts the report into the files of a run, and in front of the page to read first. */
 export function addReport(run: ListRun | HolesRun, { head, files }: ReportFiles): void {
   const at = run.done.summary.indexOf("\n\n");
-  run.done.summary = `${run.done.summary.slice(0, at)}\n\n${head}${run.done.summary.slice(at + 1)}`;
+  run.done.summary = at < 0 ? `${head}\n${run.done.summary}` : `${run.done.summary.slice(0, at)}\n\n${head}${run.done.summary.slice(at + 1)}`;
   run.files.find((f) => f.name === SUMMARY_FILE)!.data = run.done.summary;
   run.files.splice(1, 0, ...files);
   if (run.job.last) run.job.last.files = run.files.map((f) => f.name);
@@ -410,7 +410,8 @@ function numbersFor(l: OneColor, had: CutNumber[]): CutNumber[] {
   for (const b of l.raw) {
     if (given.has(b) || b.p.out) continue;
     const alike = plain.get(sizeKey(b.p))?.find((o) => sameOutline(o, b));
-    if (alike) out.push({ ...entry(alike.p)!, key: b.p.key });
+    const e = alike && entry(alike.p);
+    if (e) out.push({ ...e, key: b.p.key });
   }
   // The others are over, and stay known so that no other size gets them.
   const live = new Set(out.map((q) => q.id));
@@ -469,7 +470,7 @@ function moveFixes(f: CutFixes, lists: OneColor[], pages: Pages, renamed: Map<st
     // A width that was given still counts where only the height was changed.
     const still: CutFix = { panel: b.p.key, ...(x.color ? { color: x.color } : {}), ...(x.width && Math.abs(o.read[0] - b.p.width) < 0.5 ? { width: x.width } : {}), ...(x.height && Math.abs(o.read[1] - b.p.height) < 0.5 ? { height: x.height } : {}) };
     if (still.width || still.height) out.panels.push(colorTo(still));
-    lines.push(`${nameOf(l, o)} was ${what} and is drawn differently now. ${still.width || still.height ? `Only its ${still.width ? "width" : "height"} was taken along, as that side is drawn as before.` : "The correction was not taken along."} Look at its size.`);
+    lines.push(`${nameOf(l, o)} was ${what} and is drawn differently now. ${still.width && still.height ? "Its width and height were taken along, as both sides are drawn as before." : still.width || still.height ? `Only its ${still.width ? "width" : "height"} was taken along, as that side is drawn as before.` : "The correction was not taken along."} Look at its size.`);
   }
   for (const a of f.areas) {
     const hit = find(a.panel);
@@ -558,13 +559,33 @@ async function carryHoles(i: CarryInput): Promise<CarriedJob | undefined> {
   const notes: string[] = [];
   const old = a.panels.map((p): OnPage => { const ring = p.ring.map((q) => onto(to.fit, q)); return { ...p, page: to.page, ring, box: boxOf(ring) }; });
   const partner = partnersOf(old, b.panels);
-  /** By its number where that is there once in both, as numbers are what the job goes by. Else by its place. */
-  const twin = (o: OnPage): OnPage | undefined => {
-    const [mine, theirs] = [old, b.panels].map((all) => all.filter((p) => plainMark(p.mark) === plainMark(o.mark)));
-    if (mine.length === 1 && theirs.length === 1) return theirs[0];
+  /** By its number where that is there once in both, as numbers are what the job goes by. Else by its place, each new panel claimed at most once. */
+  const twins = new Map<OnPage, OnPage>();
+  const claimed = new Set<OnPage>();
+  const byMark = (all: OnPage[], mark: string) => all.filter((p) => plainMark(p.mark) === plainMark(mark));
+  for (const o of old) {
+    const [mine, theirs] = [byMark(old, o.mark), byMark(b.panels, o.mark)];
+    if (mine.length === 1 && theirs.length === 1) {
+      twins.set(o, theirs[0]);
+      claimed.add(theirs[0]);
+      continue;
+    }
     const at = partner.get(o);
-    return at && plainMark(at.mark) === plainMark(o.mark) ? at : theirs.find((p) => p.size === o.size && ![...partner.values()].includes(p));
-  };
+    if (at && plainMark(at.mark) === plainMark(o.mark) && !claimed.has(at)) {
+      twins.set(o, at);
+      claimed.add(at);
+    }
+  }
+  const paired = new Set(partner.values());
+  for (const o of old) {
+    if (twins.has(o)) continue;
+    const match = byMark(b.panels, o.mark).find((p) => p.size === o.size && !claimed.has(p) && !paired.has(p));
+    if (match) {
+      twins.set(o, match);
+      claimed.add(match);
+    }
+  }
+  const twin = (o: OnPage): OnPage | undefined => twins.get(o);
   const there = new Set(b.panels.map((p) => plainMark(p.mark)));
   const before = new Set(old.map((p) => plainMark(p.mark)));
   /** A number that is gone, while the same panel stands there with a new one. */

@@ -9,6 +9,7 @@ import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
 import { areaText } from "../state/cutList";
 import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type JobInput, type ListRun, isHoleJob, jobFileText, readJobFile, runHoleJob, runListJob } from "../state/jobFile";
+import { carryJob } from "../state/carryJob";
 import { type JobItem, SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
 import { countText, totalOf } from "../state/openQuestions";
 import { openPdf } from "../state/pdfFile";
@@ -256,11 +257,16 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       }),
     ].filter(Boolean);
     // What was given before stays, and what comes later goes before it.
-    const had = typeof was.job?.edges === "string" ? was.job.edges.split(";").map((s) => s.trim()).filter(Boolean) : [];
+    const had = Array.isArray(was.job?.edges)
+      ? was.job.edges.map((s) => String(s).trim()).filter(Boolean)
+      : typeof was.job?.edges === "string"
+        ? was.job.edges.split(";").map((s) => s.trim()).filter(Boolean)
+        : [];
     const edges = [...had.filter((s) => !rules.includes(s)), ...rules].join("; ");
     const holeSize = a.holeSize === undefined ? undefined : typeof a.holeSize !== "string" ? fail("'holeSize' must be text like \"5/16 in\"") : a.holeSize.split(",").map((s) => {
-      const [first, second] = s.split("=").map((q) => q.trim());
-      return second === undefined ? size("holeSize", first) : `${first}=${size("holeSize", second)}`;
+      const [first, second, more] = s.split("=").map((q) => q.trim());
+      if (!first || more !== undefined) fail("'holeSize' must be text like \"5/16 in\" or \"black=5/16 in, blue=7/32 in\"");
+      return second === undefined ? size("holeSize", first) : /^unknown$/i.test(second) ? `${first}=unknown` : `${first}=${size("holeSize", second)}`;
     }).join(", ");
     const [from, leave, answered] = [strings(a, "from"), strings(a, "leave"), wholes(a, "answered")];
     const stay = [...new Set([...(Array.isArray(was.job?.leave) ? (was.job.leave as string[]) : []), ...(leave ?? [])])];
@@ -295,5 +301,59 @@ export const JOB_HANDLERS: Record<string, Handler> = {
         ...sent,
       };
     });
+  },
+
+  async carry_job(a, host) {
+    onlyKeys(a, ["path", "folder", "asked", "oldPath", ...OWN], "carry_job");
+    if (typeof a.folder !== "string" || !a.folder.trim()) fail("'folder' must be the name of the saved job folder.");
+    const bytes = bytesOf(a);
+    const j = obj(a._job, "folder of the job (the bridge didn't send it)");
+    const rawOld = obj(j.oldPdf, "old PDF of the job (the bridge didn't send it)");
+    if (typeof rawOld.base64 !== "string" || typeof rawOld.name !== "string") fail("The bridge didn't send the old PDF for this job.");
+    const oldBytes = fromBase64(rawOld.base64 as string);
+    const was = beforeOf(a, oldBytes);
+    const oldJob = was.job ?? fail(`The folder "${String(a.folder)}" has no saved job (${JOB_FILE}).`);
+    if (!oldJob.last) fail(`The saved job in "${String(a.folder)}" has not run yet, so there is nothing to carry over.`);
+    const askedNow = a.asked === undefined ? undefined : typeof a.asked === "string" && a.asked.trim() ? a.asked.trim() : fail("'asked' must be text.");
+    const asked = !askedNow ? oldJob.asked : !oldJob.asked || askedNow.includes(oldJob.asked) ? askedNow : oldJob.asked.includes(askedNow) ? oldJob.asked : `${oldJob.asked}\n${askedNow}`;
+    return pdfsOpen(oldBytes, async (oldOpen) =>
+      pdfsOpen(bytes, async (nowOpen) => {
+        const sheets = jobSheets(a, bytes, nowOpen);
+        const { version, loadSeq } = store();
+        const carried = (await carryJob({
+          job: oldJob,
+          ...(was.fixes ? { fixes: was.fixes } : {}),
+          old: { open: oldOpen, bytes: oldBytes, name: rawOld.name as string },
+          now: { open: nowOpen, bytes, name: sheets.pdf.name, pdf: was.pdf, path: sheets.pdf.path ?? null },
+          set: asked ? { asked } : {},
+        }))!;
+        if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was written. Try again.");
+        if (carried.run.kind === "list") {
+          const read = carried.run.job.pages ?? Array.from({ length: nowOpen.pages }, (_, i) => i + 1);
+          sheets.counted([...new Set(read)].sort((p, q) => p - q), carried.run.job.colors?.length === 1 ? carried.run.job.colors[0].color : "all");
+        }
+        const corrections = carried.fixes
+          ? strToU8(serializeDocument({ ...newDocument(), cutFixes: [carried.fixes] }))
+          : carried.run.kind === "list" && was.corrections
+            ? strToU8(serializeDocument(newDocument()))
+            : null;
+        const { told, sent, asks } = await handOver(carried.run, a, was, host, corrections);
+        const { report } = carried;
+        const count = (what: "changed" | "new" | "gone") => report.panels.filter((p) => p.what === what).length;
+        return {
+          status: `${n(report.same, "panel")} unchanged, ${n(count("changed"), "changed")}, ${n(count("new"), "new")}, ${n(count("gone"), "gone")}.`,
+          same: report.same,
+          changed: count("changed"),
+          new: count("new"),
+          gone: count("gone"),
+          ...(report.retired.length ? { retired: short(report.retired, 30) } : {}),
+          changes: short(report.lines, 25),
+          ...told,
+          tellUser: `Say what changed (${n(report.same, "panel")} unchanged, ${n(count("changed"), "changed")}, ${n(count("new"), "new")}, ${n(count("gone"), "gone")})${report.retired.length ? `; that the retired panel numbers (${report.retired.slice(0, 20).join(", ")}) must not be cut any more` : ""}; ${ASK(asks)}that "What changed.txt" and "What changed marked.pdf" are in the folder; and that nobody has checked the updated job yet.`,
+          next: `The job is now updated for the new PDF in folder ${JSON.stringify(told.folder)}. Don't rerun the old PDF. ${again(told.folder, carried.run.kind === "holes" ? "run_hole_job" : "run_cut_list_job")}`,
+          ...sent,
+        };
+      }),
+    );
   },
 };

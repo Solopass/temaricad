@@ -1,7 +1,7 @@
 // The tools that run a whole job write a folder: job.json with the rules, and every file of the last run. It is the same
 // folder that `tcad job` makes, so either can go on with a job of the other. The app does the work; the disk is only touched here.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, relative } from "node:path";
+import { basename, dirname, relative, resolve } from "node:path";
 import { type AgentDirs, dirOf, fileStamp, readAgentFile, resolveInAgentDir, retireAgentFile, writeAgentFile } from "./files";
 import { type Hub, ToolCallError } from "./hub";
 
@@ -29,22 +29,52 @@ export async function runJobTool(hub: Pick<Hub, "call">, dirs: AgentDirs, name: 
   const from = args.path === undefined ? dirs.dir : dirOf(dirs, args.path);
   const pdf = readAgentFile(from, args.path, ["pdf"]);
   const full = resolveInAgentDir(from, args.path);
+  if (name === "carry_job" && (typeof args.folder !== "string" || !args.folder.trim())) throw new ToolCallError("'folder' must be the name of the saved job folder");
   if (args.folder !== undefined && (typeof args.folder !== "string" || !args.folder.trim())) throw new ToolCallError("'folder' must be the name of a folder in the agent folder");
   const folder = (typeof args.folder === "string" ? args.folder.trim().replace(/[\\/]+$/, "") : folderFor(name, args)).replace(/\\/g, "/");
   const job = resolveInAgentDir(dirs.dir, `${folder}/${JOB}`, KINDS);
   const place = dirname(job);
   const there = existsSync(place) ? readdirSync(place) : [];
+  if (name === "carry_job" && !there.includes(JOB)) throw new ToolCallError(`The folder "${folder}" has no saved job (${JOB}).`);
   if (there.length && !there.includes(JOB)) throw new ToolCallError(`The folder "${folder}" has other files in it. Give folder a name that is not used yet.`);
   // How `tcad job` names the PDF: in the folder or beside it, so that both can move together.
   const near = relative(place, full).replace(/\\/g, "/");
   const old = (file: string) => (there.includes(file) ? readFileSync(resolveInAgentDir(dirs.dir, `${folder}/${file}`, KINDS)).toString("base64") : undefined);
+  let oldPdf: { name: string; base64: string } | undefined;
+  if (name === "carry_job") {
+    const rawJob = readFileSync(job, "utf-8");
+    let parsed: { pdf?: unknown };
+    try {
+      parsed = JSON.parse(rawJob) as { pdf?: unknown };
+    } catch {
+      throw new ToolCallError(`The saved job in "${folder}" (${JOB}) can't be read.`);
+    }
+    const givenOld = typeof args.oldPath === "string" && args.oldPath.trim() ? args.oldPath.trim() : undefined;
+    const want = givenOld ?? (typeof parsed.pdf === "string" ? parsed.pdf : undefined);
+    if (!want) throw new ToolCallError(`The saved job in "${folder}" does not name its old PDF. Give oldPath.`);
+    const oldFrom = givenOld ? dirOf(dirs, givenOld) : dirs.dir;
+    const oldTarget = givenOld ?? (() => {
+      const rel = relative(dirs.dir, resolve(place, want)).replace(/\\/g, "/");
+      if (!rel || rel === ".." || rel.startsWith("../") || rel.includes(":")) throw new ToolCallError(`The old PDF "${want}" is outside the agent folder. Give oldPath.`);
+      return rel;
+    })();
+    const oldFile = readAgentFile(oldFrom, oldTarget, ["pdf"]);
+    oldPdf = { name: oldFile.name, base64: Buffer.from(oldFile.bytes).toString("base64") };
+  }
   const r = (await hub.call(name, {
     ...args,
     folder,
     path: pdf.name,
     _full: full,
     _file: { base64: Buffer.from(pdf.bytes).toString("base64") },
-    _job: { pdf: /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : full, there, job: old(JOB), corrections: old("corrections.tcad"), drawing: old("Drawing.tcad") },
+    _job: {
+      pdf: /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : full,
+      there,
+      job: old(JOB),
+      corrections: old("corrections.tcad"),
+      drawing: old("Drawing.tcad"),
+      ...(oldPdf ? { oldPdf } : {}),
+    },
   })) as unknown as JobAnswer;
   if (!r?.__files?.length) throw new ToolCallError("The app sent no files");
   const { __files: files, __gone: gone, __open: open, ...told } = r;

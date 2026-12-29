@@ -216,15 +216,20 @@ export function CutListDialog({ onClose, opened }: { onClose(): void; /** A job 
       const kept = bytes.slice();
       const pdf = await openPdf(bytes);
       if (run.current !== mine) return pdf.close();
-      const source = { name: title, ...(path ? { path } : {}), bytes: kept.length, print: pdfPrint(kept) };
+      let source: { name: string; path?: string; bytes: number; print: string };
       let going: JobFile | null = null;
-      if (saved) {
-        if (saved.job.last && saved.job.last.print !== source.print) {
-          pdf.close();
-          throw new Error(`"${title}" is not the PDF that this job was made from, or it is another version of it. Choose "${saved.job.pdf.split(/[\\/]/).pop()}". With that one open, New Version of the PDF goes on with changed sheets.`);
+      try {
+        source = { name: title, ...(path ? { path } : {}), bytes: kept.length, print: pdfPrint(kept) };
+        if (saved) {
+          if (saved.job.last && saved.job.last.print !== source.print) {
+            throw new Error(`"${title}" is not the PDF that this job was made from, or it is another version of it. Choose "${saved.job.pdf.split(/[\\/]/).pop()}". With that one open, New Version of the PDF goes on with changed sheets.`);
+          }
+          going = await bring(saved, source);
+          if (run.current !== mine) return pdf.close();
         }
-        going = await bring(saved, source);
-        if (run.current !== mine) return pdf.close();
+      } catch (e) {
+        pdf.close();
+        throw e;
       }
       open.current?.close();
       open.current = pdf;

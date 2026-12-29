@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { run } from "../src/cli/run";
 import { pdfPrint } from "../src/io/pdfStamp";
 import { type CutFixes, noFixes } from "../src/kernel/cutFixes";
-import { type CarryInput, carryJob } from "../src/state/carryJob";
+import { type CarryInput, addReport, carryJob } from "../src/state/carryJob";
 import { type HolesRun, type JobInput, type ListRun, runJob } from "../src/state/jobFile";
 import { GRAY, OAK } from "./cutSheets";
 import { wall } from "./holeSheets";
@@ -218,4 +218,11 @@ test("tcad job goes on with a new PDF, and keeps the files of the older version"
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("addReport handles a summary without a blank line", () => {
+  const run = { done: { summary: "Panel job: single line" }, files: [{ name: "Read this first.txt", data: "Panel job: single line" }], job: { pdf: "a.pdf", last: { files: ["Read this first.txt"] } } } as unknown as Parameters<typeof addReport>[0];
+  addReport(run, { head: "NEW VERSION\n", files: [{ name: "What changed.txt", data: "ok" }] });
+  expect(run.done.summary).toBe("NEW VERSION\n\nPanel job: single line");
+  expect(run.files.map((f) => f.name)).toEqual(["Read this first.txt", "What changed.txt"]);
 });

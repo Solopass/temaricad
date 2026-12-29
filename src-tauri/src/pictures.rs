@@ -39,7 +39,10 @@ fn find(drawing: Option<&Path>, places: &[PathBuf], max: u64, wanted: fn(&[u8]) 
       return None;
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
+    file.take(max + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > max {
+      return None;
+    }
     wanted(&bytes).then_some(bytes)
   })
 }

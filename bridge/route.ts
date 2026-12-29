@@ -31,6 +31,33 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
   const dirs = typeof where === "string" ? { dir: where } : where;
   if (def.file === "list") return { text: JSON.stringify(listAllAgentFiles(dirs)) };
   if (def.file === "job") return { text: JSON.stringify(await runJobTool(hub, dirs, name, args)) };
+  if (def.file === "compare") {
+    const oldRoot = args.oldPath !== undefined ? dirOf(dirs, args.oldPath) : dirs.dir;
+    const newRoot = args.newPath !== undefined ? dirOf(dirs, args.newPath) : dirs.dir;
+    const oldFile = readAgentFile(oldRoot, args.oldPath, ["pdf", "tcad", "dxf"]);
+    const newFile = readAgentFile(newRoot, args.newPath, ["pdf", "tcad", "dxf"]);
+    const oldIsPdf = /\.pdf$/i.test(oldFile.name);
+    const newIsPdf = /\.pdf$/i.test(newFile.name);
+    if (oldIsPdf !== newIsPdf) throw new ToolCallError("Compare either two PDFs or two drawings (.tcad or .dxf).");
+    const outRoot = args.out !== undefined ? dirOf(dirs, args.out) : dirs.dir;
+    if (args.out !== undefined) resolveInAgentDir(outRoot, args.out, ["pdf"]);
+    const outExists = args.out !== undefined ? agentFileExists(outRoot, args.out, ["pdf"]) : false;
+    const r = (await hub.call(name, {
+      ...args,
+      _oldFile: { name: oldFile.name, base64: Buffer.from(oldFile.bytes).toString("base64") },
+      _newFile: { name: newFile.name, base64: Buffer.from(newFile.bytes).toString("base64") },
+      _overwrite: outExists,
+    })) as Record<string, unknown>;
+    const file = r?.__file as { base64?: string } | undefined;
+    if (args.out !== undefined && file?.base64) {
+      if (outExists) retireAgentFile(outRoot, args.out, "copy", ["pdf"]);
+      const full = writeAgentFile(outRoot, args.out, fromBase64(file.base64), ["pdf"]);
+      const { __file: _, ...rest } = r;
+      return { text: JSON.stringify({ ...rest, markedPdf: full }) };
+    }
+    const { __file: _, ...rest } = r;
+    return { text: JSON.stringify(rest) };
+  }
   const root = def.file && args.path !== undefined ? dirOf(dirs, args.path) : dirs.dir;
   // Without a path read_panels takes the PDF behind the drawing, which the app finds itself.
   if (def.file === "read" && !(name === "read_panels" && args.path === undefined)) {
@@ -49,7 +76,7 @@ export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDir
   }
   if (def.file === "write") {
     if (name === "export" && !EXPORT_FORMATS.includes(String(args.format))) throw new ToolCallError("'format' must be dxf, svg, png or pdf");
-    const exts = name === "save_drawing" ? ["tcad"] : name === "export_panel_list" ? ["xlsx"] : name === "export_cut_list" ? ["xlsx", "pdf"] : name === "export_panel_cuts" ? ["zip"] : name === "export_cutting" ? ["dxf"] : [String(args.format)];
+    const exts = name === "save_drawing" ? ["tcad"] : name === "export_panel_list" ? ["xlsx"] : name === "export_cut_list" ? ["xlsx", "pdf"] : name === "export_panel_cuts" || name === "export_cut_sheets" ? ["zip"] : name === "export_cutting" ? ["dxf"] : [String(args.format)];
     const exists = agentFileExists(root, args.path, exts);
     const target = resolveInAgentDir(root, args.path, exts);
     const r = (await hub.call(name, { ...args, _overwrite: exists, _full: target, _stamp: fileStamp(target) })) as Record<string, unknown>;

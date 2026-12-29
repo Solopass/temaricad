@@ -174,7 +174,7 @@ export async function call(tool: string, args: unknown = {}): Promise<Outcome> {
     if (bad) report(tool, args, `the answer has a number that is not finite: ${bad}`, "finite numbers", "high");
   }
   const after = snapshot();
-  const replaced = ["new_drawing", "open_drawing", "undo", "run_cut_list_job", "run_hole_job"].includes(tool) || (store().undoStack.length === 0 && loads !== store().doc && depth > 0);
+  const replaced = ["new_drawing", "open_drawing", "undo", "run_cut_list_job", "run_hole_job", "carry_job"].includes(tool) || (store().undoStack.length === 0 && loads !== store().doc && depth > 0);
   if (after !== before && !replaced) {
     if (!out.ok) report(tool, args, `refused (${out.error.slice(0, 120)}) but the drawing changed: ${firstDifference(before, after)}`, "a refused call changes nothing", "high");
     else checkChange(tool, args, before, after, store().undoStack.length - depth);

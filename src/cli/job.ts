@@ -5,7 +5,7 @@
 //   bun job.ts <JSON of JobAsk>
 // The last line it prints is JSON: the answer, or { problem }.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { newDocument } from "../api/session";
@@ -18,6 +18,7 @@ import { carryJob } from "../state/carryJob";
 import { totalOf } from "../state/openQuestions";
 import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
 import { SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
+import { writeAtomic } from "./atomicWrite";
 import { openHere } from "./openPdf";
 
 export interface JobAsk {
@@ -60,8 +61,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   const near = relative(folder, pdf).replace(/\\/g, "/");
   const write = (name: string, data: Uint8Array | string) => {
     try {
-      mkdirSync(dirname(join(folder, name)), { recursive: true });
-      writeFileSync(join(folder, name), data);
+      writeAtomic(join(folder, name), data);
     } catch (e) {
       throw new Error(`"${name}" could not be written, so this folder is only partly new: ${(e as Error).message}. Close the file if it is open in another program, and run the job again.`);
     }
@@ -69,7 +69,14 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   const drawing = join(folder, FIXES);
   const oldBytes = ask.pdf ? new Uint8Array(readFileSync(was)) : bytes;
   if (ask.pdf && old?.last && pdfPrint(oldBytes) !== old.last.print) throw new Error(`${was} is not the PDF that this job was made from. If the new version was saved over it, find the older one, for example in the e-mail it came with, and say where it is with --old-pdf.`);
-  const drawn = existsSync(drawing) ? parseDocument(readFileSync(drawing, "utf8")).doc : undefined;
+  let drawn: ReturnType<typeof parseDocument>["doc"] | undefined;
+  if (existsSync(drawing)) {
+    try {
+      drawn = parseDocument(readFileSync(drawing, "utf8")).doc;
+    } catch (e) {
+      throw new Error(`${drawing} can't be read: ${(e as Error).message}.`);
+    }
+  }
   const fixes = drawn && fixesOf(drawn.cutFixes, { bytes: oldBytes.length, print: pdfPrint(oldBytes) });
   const given = { set: ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(fixes ? { fixes } : {}) };
   const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;
