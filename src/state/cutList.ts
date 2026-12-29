@@ -3,13 +3,14 @@
 //
 // People order and cut material from this. What was not certain is in `checks`, with the place to look at.
 import { type Box, type Face, type PageLook, type Rgb, boxOf, colorFaces, colorIn, lookAt, outlinesOn, textBox } from "../kernel/colorFaces";
-import { type CutAdd, type CutFix, type CutFixes, type CutFold, type CutStock, SIDES, firstOf, middleOf, panelAt, placeOf, samePanel, secondOf } from "../kernel/cutFixes";
+import { type CutAdd, type CutFix, type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, middleOf, panelAt, placeOf, samePanel, secondOf } from "../kernel/cutFixes";
 import { lengthText, unreadable } from "../kernel/readPanels";
 import { booleanPolygons, pointInRing, ringArea } from "../kernel/regionOps";
 import { type SheetDim, type SheetUnits, joinTexts, lengthIn, readDims, slack, unitsOf } from "../kernel/sheetDims";
 import { POINT_MM, type SheetPage, type SheetText } from "../kernel/sheetPage";
 import { type Vec2, dist } from "../kernel/vec";
 import { EVERY_LINE } from "../io/pdfSheet";
+import { edgeLines } from "./edgeParts";
 import { type OutlinedPanel, outlinedPanels } from "./outlined";
 import type { OpenPdf } from "./pdfFile";
 import { type Repeat, repeatsOf } from "./repeats";
@@ -46,6 +47,8 @@ export interface CutListOptions {
   fold?: CutFold;
   waste?: number;
   stock?: CutStock;
+  /** Profile and fasteners. Each part goes before what the drawing keeps. */
+  hardware?: CutHardware;
   /** What panel numbers begin with. Default "P-". */
   prefix?: string;
   /** Sizes that get the first numbers, in this order, mm: whoever gave the job said that this one is P-1. */
@@ -181,6 +184,8 @@ export interface CutList {
   waste: number | null;
   /** state/cutStock counts how many of them are needed. */
   stock: CutStock | null;
+  /** state/edgeParts counts them. Empty when nobody said anything. */
+  hardware: CutHardware;
   /** The rectangles that all panels are cut from, mm², and the same with waste. */
   sheet: number;
   order: number;
@@ -770,12 +775,12 @@ function nameWalls(areas: CutArea[], p: CutPage) {
   }
 }
 
-function extrasFor(o: CutListOptions, pages: CutPage[], color: SheetColor, checks: CutCheck[]): { fold: CutFold | null; waste: number | null; stock: CutStock | null } {
+function extrasFor(o: CutListOptions, pages: CutPage[], color: SheetColor, checks: CutCheck[]): { fold: CutFold | null; waste: number | null; stock: CutStock | null; hardware: CutHardware } {
   const names = namedOn(pages);
   const mine = (o.fixes?.extras ?? []).filter((e) => {
     if (e.color === undefined) return false;
     const { mine: yes, others } = meant(color, e.color, names);
-    if (yes && others.length) checks.push({ unsure: "all", text: `The folded edges, waste and sheet size given for "${e.color}" were not used: ${bothFit(color, e.color, others)}` });
+    if (yes && others.length) checks.push({ unsure: "all", text: `The folded edges, waste, sheet size, profile and fasteners given for "${e.color}" were not used: ${bothFit(color, e.color, others)}` });
     return yes && !others.length;
   });
   const all = o.fixes?.extras?.find((e) => e.color === undefined);
@@ -784,7 +789,7 @@ function extrasFor(o: CutListOptions, pages: CutPage[], color: SheetColor, check
     if (o[k] === undefined && given.some((e) => JSON.stringify(e[k]) !== JSON.stringify(given[0][k]))) checks.push({ unsure: "all", text: `${what} given more than once for this color, and not the same. The last ones are in the list: those for "${given.at(-1)!.color}".` });
     return o[k] ?? given.at(-1)?.[k] ?? all?.[k] ?? null;
   };
-  return { fold: pick("fold", "Folded edges were") as CutFold | null, waste: pick("waste", "Waste was") as number | null, stock: pick("stock", "A sheet size was") as CutStock | null };
+  return { fold: pick("fold", "Folded edges were") as CutFold | null, waste: pick("waste", "Waste was") as number | null, stock: pick("stock", "A sheet size was") as CutStock | null, hardware: { ...all?.hardware, ...Object.assign({}, ...mine.map((e) => e.hardware)), ...o.hardware } };
 }
 
 /** How far a panel's folded edges reach out over the rectangle around its face. */
@@ -1095,7 +1100,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const given = numbered(kinds, o.numbers ?? [], o.prefix ?? "P-");
   const joint = median(reads.filter((r) => r.joint).map((r) => r.joint * r.K)) ?? 0;
   const said: CutCheck[] = [];
-  const { fold, waste, stock } = extrasFor(o, pages, color, said);
+  const { fold, waste, stock, hardware } = extrasFor(o, pages, color, said);
   const sizes = given.map(({ id, of: k }): CutSize => {
     for (const p of k) p.id = id;
     const face = k.reduce((s, p) => s + p.face, 0) / k.length;
@@ -1185,11 +1190,13 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const odd = sizes.some((s) => !s.rect) ? " A notched or slanted panel's cut size is the rectangle it comes out of; folded edges inside notches are not worked out." : "";
   said.push({ kind: "given", text: fold ? `Folded edges, as given: ${foldText(fold, units)}. The cut size is the visible face with them. Ask the shop whether the amount already allows for the bend.${odd}` : `Nobody has said whether edges fold back, so no folded edges are in the cut size: it is the same as the visible face. Ask before anyone cuts.${odd}` });
   said.push({ kind: "given", text: `${waste === null ? "No waste was given, so none is added to the material." : `Waste, as given: ${waste}%, added to the material.`} The material is the area of all cut sizes together, not how many full sheets to buy.${stock ? "" : " Give the size of a full sheet to count those."}` });
+  const edges = { units, hardware, sizes, pieces };
+  said.push(...edgeLines(edges).map((text): CutCheck => ({ kind: "given", text })));
   checks.unshift(...said);
   const sheet = total((s) => s.cutWidth * s.cutHeight * s.count);
   // Measured, so no closer than a sixteenth.
   const told = units === "in" ? Math.round(joint / 1.5875) * 1.5875 : Math.round(joint * 2) / 2;
-  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own, r: _r, row: _w, fix: _f, board: _b, ...p }) => (own.frame.angle ? { ...p, angle: own.frame.angle } : p)), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, differ, outlined, repeats, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, stock, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
+  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own, r: _r, row: _w, fix: _f, board: _b, ...p }) => (own.frame.angle ? { ...p, angle: own.frame.angle } : p)), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, differ, outlined, repeats, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, stock, hardware, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
 }
 
 /**
@@ -1382,7 +1389,7 @@ export function togetherLists(pages: CutPage[], colors: ColorList[], fixes?: Cut
     if (twice.length) checks.push({ page: twice[0].page, box: twice[0].box, ids: [...new Set(twice.map((p) => p.id))], text: `${n(twice.length, "panel")} of ${a.name} ${twice.length === 1 ? "lies" : "lie"} at the same place as panels of ${b.name}, so ${twice.length === 1 ? "it is" : "they are"} counted twice. Leave ${twice.length === 1 ? "it" : "them"} out of one of the two.` });
   }
   const nowhere = (fixes?.extras ?? []).filter((e) => e.color !== undefined && !colors.some((c) => isColor(c.color, e.color!)));
-  for (const e of nowhere) checks.push({ text: `Folded edges, waste or a sheet size were given for "${e.color}", which is ${chosen ? "none of the colors that were counted" : "no color of the color key"}.` });
+  for (const e of nowhere) checks.push({ text: `Folded edges, waste, a sheet size, a profile or fasteners were given for "${e.color}", which is ${chosen ? "none of the colors that were counted" : "no color of the color key"}.` });
   const none = sheetColors(pages).filter((c) => !c.name && !colors.some((q) => alike(q.color, c)));
   if (none.length && !chosen) checks.push({ text: `${n(none.length, "color")} on the sheets ${none.length === 1 ? "is" : "are"} not in the color key, so nothing of ${none.length === 1 ? "it" : "them"} was counted: ${none.slice(0, 8).map((c) => hexOf(c.rgb)).join(", ")}${none.length > 8 ? " and more" : ""}. Most often these are windows, doors or shading.` });
   if (lists.length > 1) checks.push({ text: "Panel numbers start again for each type and color, so give the color along with the number." });

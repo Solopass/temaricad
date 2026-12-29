@@ -12,6 +12,7 @@ import { textWidth } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
 import { type PanelState, STATES, stateName } from "./openQuestions";
 import { type CutList, type CutLists, type CutPiece, areaText, foldText, inArea } from "./cutList";
+import { edgeCells, edgeHeads } from "./edgeParts";
 import { onSheet, sheetText, stockOf, usedOf } from "./cutStock";
 
 /** Shown and saved wherever a list is made. */
@@ -46,7 +47,8 @@ function rowsOf(list: CutList, name: string) {
   const checks: Cell[][] = [...list.scales.map((s): Cell[] => [s.page, `Read at a scale of 1:${+s.scale.toFixed(1)}.`]), [null, list.joint ? `Joint between panels: ${say(list.joint)}, measured. Wall covered counts half of the joint on every side of a panel.` : "No joint between panels was found."], ...list.checks.map((c): Cell[] => [c.page ?? null, c.text])];
   const stock = stockOf(list);
   const sheets: Cell[][] = stock ? [...stock.layouts.map((l, i): Cell[] => [i + 1, l.times, l.places.length, +(100 * usedOf(stock, l)).toFixed(1), onSheet(stock, l)]), ...stock.notes.map((s): Cell[] => [null, null, null, null, s])] : [];
-  return { sizes, unsure, differ, hand, areas, checks, stock, sheets };
+  const edges: Cell[][] = list.sizes.map((s) => [s.id, s.count, ...edgeCells(list, s.id), ...edgeCells(list, s.id, s.count)]);
+  return { sizes, unsure, differ, hand, areas, checks, stock, sheets, edges };
 }
 function sizeTab(tab: string, list: CutList, rows: Cell[][]): Sheet {
   const [unit, area] = [list.units === "in" ? "in" : "mm", unitOf(list)];
@@ -58,6 +60,15 @@ function sizeTab(tab: string, list: CutList, rows: Cell[][]): Sheet {
 }
 const DIFFER = ["Panel #", "Panels", "Page", "Area", "Side", "Written", "Drawn", "In the list", "Why"];
 const SHEETS = ["Layout", "Sheets cut like it", "Pieces on each", "Used, %", "What is on it"];
+/** What stands along the edges, for one color or several. Blank cells are not known yet; the tab "To check" says what is missing. */
+function edgeTab(lists: { name: string; list: CutList; r: { edges: Cell[][] } }[]): Sheet {
+  const several = lists.length > 1;
+  const at = several ? 1 : 0;
+  const rows = lists.flatMap(({ name, r }) => r.edges.map((row): Cell[] => (several ? [name, ...row] : row)));
+  const all = lists.map((l) => l.list);
+  const total = (k: number, digits: number): Cell => (rows.some((r) => r[at + k] !== null) ? { sum: [2, rows.length + 1], value: +rows.reduce((s, r) => s + ((r[at + k] as number | null) ?? 0), 0).toFixed(digits) } : null);
+  return { name: "Edges and fasteners", total: 1, widths: [...(several ? [30] : []), 12, 10, 16, 26, 26, 16, 26, 26], rows: [[...(several ? ["Type and color"] : []), "Panel #", "Quantity", ...edgeHeads(all, "each"), ...edgeHeads(all, "total")], ...rows, ["Total", ...(several ? [null] : []), total(1, 0), null, null, null, total(5, 2), total(6, 2), total(7, 0)]] };
+}
 const PIECE = ["Panel #", "Page", "Area", "Face width", "Face height"];
 
 /** `more`: tabs of a whole job, right after the list. */
@@ -68,6 +79,7 @@ export function cutWorkbook(list: CutList, name: string, more: Sheet[] = []): Ui
     ...more,
     { name: "Areas", widths: [8, 8, 12, 10, 12, 34, 60], total: 1, rows: [["Area", "Page", "Counted", "Panels", unitOf(list), "Wall, by the title below it", "Note"], ...r.areas, ["Total", null, null, sum(3, r.areas, 0), sum(4, r.areas)]] },
     ...(r.stock ? [{ name: "Sheets to buy", widths: [10, 18, 16, 10, 120], rows: [SHEETS, ...r.sheets] }] : []),
+    edgeTab([{ name, list, r }]),
     ...(r.unsure.length ? [{ name: "Not sure", widths: [12, 8, 8, 14, 14, 90], rows: [[...PIECE, "Why"], ...r.unsure] }] : []),
     ...(r.differ.length ? [{ name: "Written or drawn", widths: [12, 8, 8, 8, 10, 14, 14, 14, 80], rows: [DIFFER, ...r.differ] }] : []),
     ...(r.hand.length ? [{ name: "By hand", widths: [12, 8, 8, 14, 14, 60], rows: [[...PIECE, "What was done"], ...r.hand] }] : []),
@@ -90,6 +102,7 @@ export function allWorkbook(all: CutLists, more: Sheet[] = []): Uint8Array {
     ...more,
     { name: "Areas", widths: [30, 8, 8, 12, 10, 12, 34, 60], rows: [["Type and color", "Area", "Page", "Counted", "Panels", area, "Wall, by the title below it", "Note"], ...areas] },
     ...(bought ? [{ name: "Sheets to buy", widths: [30, 10, 18, 16, 10, 120], rows: [["Type and color", ...SHEETS], ...each("sheets")] }] : []),
+    ...(lists.length ? [edgeTab(lists)] : []),
     ...(unsure.length ? [{ name: "Not sure", widths: [30, 12, 8, 8, 14, 14, 90], rows: [["Type and color", ...PIECE, "Why"], ...unsure] }] : []),
     ...(differ.length ? [{ name: "Written or drawn", widths: [30, 12, 8, 8, 8, 10, 14, 14, 14, 80], rows: [["Type and color", ...DIFFER], ...differ] }] : []),
     ...(hand.length ? [{ name: "By hand", widths: [30, 12, 8, 8, 14, 14, 60], rows: [["Type and color", ...PIECE, "What was done"], ...hand] }] : []),

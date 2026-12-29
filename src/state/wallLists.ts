@@ -13,6 +13,7 @@ import type { SheetUnits } from "../kernel/sheetDims";
 import { textWidth, wrapText } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
 import { type CutArea, type CutList, type CutPiece, type CutSize, areaText, inArea } from "./cutList";
+import { edgeCells, edgeHeads } from "./edgeParts";
 import { type PanelState, STATES, type StateName, stateName } from "./openQuestions";
 
 /** The panels of one type and color. */
@@ -90,14 +91,15 @@ export function wallTab(colors: WallColor[], states: Map<string, PanelState>): S
   const { units } = colors[0].list;
   const several = colors.length > 1;
   const say = (mm: number) => lengthText(mm, units);
-  const rows = wallsOf(colors).flatMap((w) => w.rows.map((r): Cell[] => [w.name, w.page, ...(several ? [r.color] : []), r.id, r.pieces.length, say(r.size.width), say(r.size.height), say(r.size.cutWidth), say(r.size.cutHeight), +inArea(r.pieces.reduce((s, p) => s + p.face, 0), units).toFixed(2), r.pieces.filter((p) => stateName(states.get(p.key)) === "waiting").length || null]));
+  const listOf = (name: string) => colors.find((c) => c.name === name)!.list;
+  const rows = wallsOf(colors).flatMap((w) => w.rows.map((r): Cell[] => [w.name, w.page, ...(several ? [r.color] : []), r.id, r.pieces.length, say(r.size.width), say(r.size.height), say(r.size.cutWidth), say(r.size.cutHeight), +inArea(r.pieces.reduce((s, p) => s + p.face, 0), units).toFixed(2), ...edgeCells(listOf(r.color), r.size.id, r.pieces.length), r.pieces.filter((p) => stateName(states.get(p.key)) === "waiting").length || null]));
   const at = several ? 4 : 3;
-  const sum = (i: number, digits: number): Cell => ({ sum: [2, rows.length + 1], value: +rows.reduce((s, r) => s + (r[i] as number), 0).toFixed(digits) });
+  const sum = (i: number, digits: number): Cell => ({ sum: [2, rows.length + 1], value: +rows.reduce((s, r) => s + ((r[i] as number | null) ?? 0), 0).toFixed(digits) });
   return {
     name: "Per wall",
     total: 1,
-    widths: [34, 8, ...(several ? [30] : []), 12, 10, 14, 14, 14, 14, 12, 22],
-    rows: [["Wall, by the title below it", "Page", ...(several ? ["Type and color"] : []), "Panel #", "Quantity", "Face width", "Face height", "Cut width", "Cut height", `Face, ${units === "in" ? "sq ft" : "m²"}`, "Waiting for an answer"], ...rows, ["Total", null, ...(several ? [null] : []), null, sum(at, 0), null, null, null, null, sum(at + 5, 2), null]],
+    widths: [34, 8, ...(several ? [30] : []), 12, 10, 14, 14, 14, 14, 12, 14, 24, 24, 22],
+    rows: [["Wall, by the title below it", "Page", ...(several ? ["Type and color"] : []), "Panel #", "Quantity", "Face width", "Face height", "Cut width", "Cut height", `Face, ${units === "in" ? "sq ft" : "m²"}`, ...edgeHeads(colors.map((c) => c.list), "total"), "Waiting for an answer"], ...rows, ["Total", null, ...(several ? [null] : []), null, sum(at, 0), null, null, null, null, sum(at + 5, 2), ...[6, 7, 8].map((k) => (rows.some((r) => r[at + k] !== null) ? sum(at + k, k === 8 ? 0 : 2) : null)), null]],
   };
 }
 

@@ -3,7 +3,7 @@
 // model only passes on what the user said and tells what came out. The bridge (bridge/job.ts) keeps the folder of the job.
 import { strToU8 } from "fflate";
 import { newDocument } from "../api/session";
-import { type CutFixes, FOLD_KEYS, fixesOf, samePanel } from "../kernel/cutFixes";
+import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf, samePanel } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
@@ -105,7 +105,7 @@ function bothFixes(folder: CutFixes | undefined, open: CutFixes | undefined): Cu
 }
 
 /** Rules of job.json, as the answer repeats them: what an earlier run was given still counts. */
-const RULES = ["pages", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", "holes", "edges", "from", "leave", "spacing", "thickness", "holeSize"] as const;
+const RULES = ["pages", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", ...HARDWARE_KEYS, "first", "holes", "edges", "from", "leave", "spacing", "thickness", "holeSize"] as const;
 const rulesIn = (job: JobFile) => Object.fromEntries(RULES.flatMap((k) => (job[k] === undefined ? [] : [[k, job[k]]])));
 
 const pdfsOpen = async <T,>(bytes: Uint8Array, work: (file: Awaited<ReturnType<typeof openPdf>>) => Promise<T>): Promise<T> => {

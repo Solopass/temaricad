@@ -27,7 +27,8 @@ export interface CutAdd {
   height?: number;
 }
 /** One amount for each side of a face as drawn, mm. */
-export type PerSide = Record<"left" | "right" | "top" | "bottom", number>;
+export type Side = "left" | "right" | "top" | "bottom";
+export type PerSide = Record<Side, number>;
 /**
  * What the edges folded back add to the sheet a panel is cut from, on each side of its face as drawn, mm. That is all of
  * it, so the cut size is always the face and these. `second` is how much of it folds a second time, inward behind the
@@ -47,6 +48,17 @@ export interface CutStock {
   /** Whether a piece may lie turned by a quarter, across the direction of the finish. */
   turn?: boolean;
 }
+/** What goes on the edges of the panels, mm. What nobody said is missing; an empty list of sides says that there is none. */
+export interface CutHardware {
+  /** Edges with a profile of their own on every panel, or "shared": one in the joint for two panels. */
+  profile?: Side[] | "shared";
+  /** How long the profiles are that are bought. */
+  stick?: number;
+  /** Edges with clips, screws or rivets, how far apart they are at most, and the first one from a corner. */
+  fasteners?: Side[];
+  spacing?: number;
+  end?: number;
+}
 /** What whoever gave the job said about cutting. What nobody said is missing, which is not the same as none (0). */
 export interface CutExtra {
   /** The type and color it is for. Without it: all of them that have none of their own. */
@@ -58,6 +70,7 @@ export interface CutExtra {
   waste?: number;
   /** The full sheets to buy. */
   stock?: CutStock;
+  hardware?: CutHardware;
 }
 export interface CutFixes {
   pdf: Omit<PdfSource, "page">;
@@ -101,6 +114,9 @@ export const MAX_WASTE = 100;
 export const LEAST_SHEET = 100;
 export const MAX_GAP = 100;
 export const MAX_MARGIN = 500;
+/** Lengths of a profile, and how far apart fasteners are, mm. */
+export const [LEAST_STICK, MAX_STICK, LEAST_SPACING, MAX_SPACING] = [300, 20_000, 10, 3000];
+export const MAX_END = 1000;
 /** A panel is no larger than this, mm. */
 export const MAX_SIDE = 30_000;
 const side = (v: unknown): v is number => typeof v === "number" && v > 0 && v <= MAX_SIDE;
@@ -114,6 +130,8 @@ export const SIDES = ["left", "right", "top", "bottom"] as const;
 export const SECOND = { left: "secondLeft", right: "secondRight", top: "secondTop", bottom: "secondBottom" } as const;
 /** Everything that says how edges fold, as commands and jobs name it. */
 export const FOLD_KEYS = ["fold", ...SIDES, "second", ...SIDES.map((k) => SECOND[k])] as const;
+/** Everything about profile and fasteners, as commands and jobs name it. */
+export const HARDWARE_KEYS = ["profile", "profileLength", "fasteners", "fastenerSpacing", "fastenerEnd"] as const;
 /** What the second fold of a side adds, and what the first adds without it. */
 export const secondOf = (f: Partial<CutFold> | null | undefined, k: keyof PerSide) => f?.second?.[k] ?? 0;
 export const firstOf = (f: Partial<CutFold>, k: keyof PerSide) => (f[k] ?? 0) - secondOf(f, k);
@@ -135,13 +153,21 @@ function readStock(x: any): CutStock | null {
   if (!x || typeof x !== "object" || ![x.width, x.height].every((v) => side(v) && v >= LEAST_SHEET)) return null;
   return { width: x.width, height: x.height, ...(within(x.gap, MAX_GAP) ? { gap: x.gap } : {}), ...(within(x.margin, MAX_MARGIN) ? { margin: x.margin } : {}), ...(typeof x.turn === "boolean" ? { turn: x.turn } : {}) };
 }
+const sides = (v: unknown): v is Side[] => Array.isArray(v) && v.length <= SIDES.length && v.every((k) => SIDES.includes(k));
+function readHardware(x: any): CutHardware | null {
+  if (!x || typeof x !== "object") return null;
+  const between = (v: unknown, least: number, most: number): v is number => within(v, most) && v >= least;
+  const out: CutHardware = { ...(x.profile === "shared" ? { profile: "shared" as const } : sides(x.profile) ? { profile: [...x.profile] } : {}), ...(between(x.stick, LEAST_STICK, MAX_STICK) ? { stick: x.stick } : {}), ...(sides(x.fasteners) ? { fasteners: [...x.fasteners] } : {}), ...(between(x.spacing, LEAST_SPACING, MAX_SPACING) ? { spacing: x.spacing } : {}), ...(within(x.end, MAX_END) ? { end: x.end } : {}) };
+  return Object.keys(out).length ? out : null;
+}
 function readExtra(x: any): CutExtra | null {
   // One that lost its color would count for every other one too.
   if (x.color !== undefined && !text(x.color)) return null;
   const fold = readFold(x.fold);
   const stock = readStock(x.stock);
-  const out: CutExtra = { ...(x.color ? { color: x.color } : {}), ...(fold ? { fold } : {}), ...(within(x.bend, MAX_BEND) ? { bend: x.bend } : {}), ...(within(x.waste, MAX_WASTE) ? { waste: x.waste } : {}), ...(stock ? { stock } : {}) };
-  return out.fold || out.stock || out.waste !== undefined || out.bend !== undefined ? out : null;
+  const hardware = readHardware(x.hardware);
+  const out: CutExtra = { ...(x.color ? { color: x.color } : {}), ...(fold ? { fold } : {}), ...(within(x.bend, MAX_BEND) ? { bend: x.bend } : {}), ...(within(x.waste, MAX_WASTE) ? { waste: x.waste } : {}), ...(stock ? { stock } : {}), ...(hardware ? { hardware } : {}) };
+  return out.fold || out.stock || out.hardware || out.waste !== undefined || out.bend !== undefined ? out : null;
 }
 
 /** Saved corrections, checked again. What is damaged is left out. */

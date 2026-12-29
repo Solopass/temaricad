@@ -7,11 +7,12 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type CutFixes, type CutFold, type CutStock, fixesOf } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutHardware, type CutStock, fixesOf } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import { parseDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
 import { type CutList, type CutNumber, type CutPage, NO_KEY, colorNamed, foldText, hexOf, inArea, makeCutList, namedColors, oneOfAll, readCutPage, sheetColors, togetherLists, wordsOf } from "../state/cutList";
+import { edgeCount, inRun } from "../state/edgeParts";
 import { type StockCount, onSheet, sheetText, stockOf } from "../state/cutStock";
 import { stockPdf } from "../state/cutStockFiles";
 import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from "../state/cutListFiles";
@@ -37,6 +38,7 @@ export interface CutAsk {
   fold?: CutFold;
   waste?: number;
   stock?: CutStock;
+  hardware?: CutHardware;
   /** A drawing whose corrections count, and the numbers of the panels that are on it. */
   drawing?: string;
   /** Instead of a drawing: its corrections and numbers for this PDF, as cutlist.draw has them. */
@@ -122,6 +124,7 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
     [`${unit}Material`]: area(list.sheet),
     ...(list.waste === null ? {} : { [`${unit}MaterialWithWaste`]: area(list.order) }),
     ...(stock ? { sheets: { ...bought(list, stock), layouts: stock.layouts.map((l) => ({ sheets: l.times, pieces: onSheet(stock, l) })) } } : {}),
+    edges: edgesTold(list),
     joint: list.joint ? say(list.joint) : null,
     scales: list.scales.map((s) => ({ page: s.page, scale: +s.scale.toFixed(2) })),
     sizes: list.sizes.map((s) => ({ panel: s.id, width: say(s.width), height: say(s.height), cutWidth: say(s.cutWidth), cutHeight: say(s.cutHeight), count: s.count, [unit]: area(s.face * s.count), ...(s.words ? { shape: s.words } : {}), from: s.written, ...(s.unsure ? { unsure: s.unsure } : {}) })),
@@ -146,6 +149,12 @@ async function make(ask: CutAsk): Promise<Record<string, unknown>> {
   };
 }
 
+/** Feet or meters of edge and profile, and fasteners. Null for what is still open. */
+export function edgesTold(list: CutList) {
+  const { edge, profile, fasteners, sticks, notes } = edgeCount(list);
+  const [u, run] = [list.units === "in" ? "Ft" : "M", (v: number) => +inRun(v, list.units).toFixed(1)];
+  return { [`edge${u}`]: run(edge), [`profile${u}`]: profile === null ? null : run(profile), ...(sticks === null ? {} : { profileLengths: sticks }), fasteners, notes };
+}
 /** The full sheets to buy, and what that number depends on. */
 const bought = (list: CutList, s: StockCount) => ({ buy: s.sheets, size: sheetText(s.asked, list.units), ...(s.least ? { least: s.least } : {}), notes: s.notes });
 
@@ -185,7 +194,7 @@ function every(ask: CutAsk, pages: CutPage[]): Record<string, unknown> {
   return {
     color: "all",
     panels: lists.reduce((s, c) => s + c.list.count, 0),
-    colors: lists.map(({ name, list }, i) => ({ color: name, panels: list.count, sizes: list.sizes.length, [unit]: area(list.face), [`${unit}Wall`]: area(list.cover), folds: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste ?? "not given", [`${unit}Material`]: area(list.sheet), ...(list.waste === null ? {} : { [`${unit}MaterialWithWaste`]: area(list.order) }), ...(stocks[i] ? { sheets: bought(list, stocks[i]!) } : {}), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), check: list.checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), ...(marked[i] ? { marked: marked[i] } : {}), ...(cuts[i] ? { layouts: cuts[i] } : {}) })),
+    colors: lists.map(({ name, list }, i) => ({ color: name, panels: list.count, sizes: list.sizes.length, [unit]: area(list.face), [`${unit}Wall`]: area(list.cover), folds: list.fold ? foldText(list.fold, list.units) : "not given", waste: list.waste ?? "not given", [`${unit}Material`]: area(list.sheet), ...(list.waste === null ? {} : { [`${unit}MaterialWithWaste`]: area(list.order) }), ...(stocks[i] ? { sheets: bought(list, stocks[i]!) } : {}), edges: edgesTold(list), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), check: list.checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), ...(marked[i] ? { marked: marked[i] } : {}), ...(cuts[i] ? { layouts: cuts[i] } : {}) })),
     none: all.colors.filter((c) => !c.list?.count).map((c) => c.name),
     check: [...all.checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), CUT_WARNING],
     ...(notes.length ? { notes } : {}),

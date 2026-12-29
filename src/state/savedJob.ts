@@ -1,7 +1,7 @@
 // Going on with a whole job in the app window: the ZIP that Save Whole Job made is opened, and the window of its kind takes it.
 import { isPdf } from "../io/pdfPage";
 import { openFile } from "../io/platform";
-import { type CutExtra, type CutFixes, FOLD_KEYS, isEmpty, noFixes } from "../kernel/cutFixes";
+import { type CutExtra, type CutFixes, FOLD_KEYS, HARDWARE_KEYS, isEmpty, noFixes } from "../kernel/cutFixes";
 import { type ReportFiles, carryJob } from "./carryJob";
 import type { CutNumber } from "./cutList";
 import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, openOf, readJobZip, rulesOf } from "./jobFile";
@@ -81,23 +81,25 @@ export function numbersOf(drawn: CutNumber[], last: CutNumber[] = []): CutNumber
  * job.json: they move over, so that there is one place to change them.
  */
 export function rulesToFixes(job: JobFile, had: CutFixes | undefined, pdf: CutFixes["pdf"]): { file: JobFile; fixes: CutFixes | null } {
-  type Rules = Partial<Pick<CutExtra, "fold" | "bend" | "waste" | "stock">>;
+  type Rules = Partial<Pick<CutExtra, "fold" | "bend" | "waste" | "stock" | "hardware">>;
   const given = (t: Parameters<typeof rulesOf>[0]): Rules => {
-    const { fold, bend, waste, stock } = rulesOf(t);
-    return { ...(fold ? { fold } : {}), ...(bend === undefined ? {} : { bend }), ...(waste === undefined ? {} : { waste }), ...(stock ? { stock } : {}) };
+    const { fold, bend, waste, stock, hardware } = rulesOf(t);
+    return { ...(fold ? { fold } : {}), ...(bend === undefined ? {} : { bend }), ...(waste === undefined ? {} : { waste }), ...(stock ? { stock } : {}), ...(hardware ? { hardware } : {}) };
   };
-  const rest = <T extends object>(t: T): T => Object.fromEntries(Object.entries(t).filter(([k]) => !([...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn"] as string[]).includes(k))) as T;
+  /** Each part of the hardware is a rule by itself. */
+  const over = (e: Rules, r: Rules) => Object.assign(e, r, e.hardware && r.hardware ? { hardware: { ...e.hardware, ...r.hardware } } : {});
+  const rest = <T extends object>(t: T): T => Object.fromEntries(Object.entries(t).filter(([k]) => !([...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", ...HARDWARE_KEYS] as string[]).includes(k))) as T;
   const extras = (had?.extras ?? []).map((e) => ({ ...e }));
   const put = (color: string | undefined, r: Rules) => {
     if (!Object.keys(r).length) return;
     const old = extras.find((e) => e.color?.toLowerCase() === color?.toLowerCase());
-    if (old) Object.assign(old, r);
+    if (old) over(old, r);
     else extras.push({ ...(color === undefined ? {} : { color }), ...r });
   };
   const all = given(job);
   put(undefined, all);
   // A rule of the job goes before what is with the corrections, also for a single color.
-  for (const e of extras) if (e.color !== undefined) Object.assign(e, all);
+  for (const e of extras) if (e.color !== undefined) over(e, all);
   for (const c of job.colors ?? []) put(c.color, given(c));
   const fixes: CutFixes = { ...(had ?? noFixes(pdf)), pdf, ...(extras.length ? { extras } : {}) };
   return { file: { ...rest(job), ...(job.colors ? { colors: job.colors.map(rest) } : {}) }, fixes: isEmpty(fixes) ? null : fixes };
