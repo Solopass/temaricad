@@ -140,7 +140,7 @@ A job of its own, one page at a time. The bare panels get the pattern of the dri
 The window is at <https://solopass.github.io/temaricad/>, **File ▸ Panel Job…**, in Safari or Chrome. Its steps: **PDF, Color, Panels, Folds and sheets, Questions, Files, Changes**. If you can't see it, ask the person what it says. Jobs that only add holes start from a button in the first step.
 
 - After **Files** the person has the whole job as a ZIP and can give you `Read this first.txt` and `Questions to send.txt` from it. Go through the questions with them one by one, in plain words.
-- For each answer, say where it goes. Amounts are typed in **Folds and sheets**, sizes are corrected in **Panels**, the rest is ticked in **Questions**. The rules above hold here too: no usual values, and no panel is ready because nothing is open.
-- Save after every sitting. The ZIP is the only copy of the job: the browser keeps nothing. **Arrange ▸ Open Saved Job** goes on with it. Always go on with the newest one.
+- For each answer, say where it goes. Amounts are typed in **Folds and sheets**, sizes are corrected in **Panels**, the rest is ticked in **Questions**. The person releases panels in **Files**, and only what is in the folder `Released by you` of `Cutting files.zip` may be cut. The rules above hold here too: no usual values, and no panel is ready because nothing is open.
+- Save after every sitting. The saved job is the only copy: the browser keeps nothing. **Open Saved Job…** in the first step goes on with a ZIP. Safari unpacks a downloaded ZIP by itself; **Open Job Folder…** goes on with that folder. Always go on with the newest one.
 
-**You and the window can share a job.** Unpack the ZIP, and it is a folder for `tcad job`. Pack the contents of a job folder, with the PDF in it, and the window opens it. Work on it in one place at a time.
+**You and the window can share a job.** Unpacked, a saved job is a folder for `tcad job`, and the window opens your job folder with **Open Job Folder…**, as long as the PDF is in it. The window never writes into that folder: it saves a new ZIP, so work in one place at a time and go on with the newest job.
