@@ -1021,7 +1021,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                     <div className="border border-black p-1" aria-label="What to do now">
                       <b>What to do now</b>
                       <ol className="list-decimal pl-5">
-                        <li>{isTauri() ? "" : "It is with your downloads. "}Unpack "{zipped.name}" and open "{SUMMARY_FILE}" in it.{isTauri() ? "" : " Safari has unpacked it already."}</li>
+                        <li>{isTauri() ? "" : "It is with your downloads. "}Unpack "{zipped.name}" and open "{SUMMARY_FILE}" in it.{isTauri() ? "" : " Safari may have unpacked it already."}</li>
                         {zipped.cuts && <li>{zipped.released ? `For the shop: "${CUTS_FILE}". Only the folder "${STATES[0].words}" may be cut, with ${n(zipped.released, "panel")}.` : `Nothing may be cut yet: no panel is released, and "${CUTS_FILE}" says so.`}</li>}
                         {zipped.left > 0 && <li>{n(zipped.left, "panel")} {zipped.left === 1 ? "is" : "are"} not released. Settle the questions, compare the panels, release them and save again.</li>}
                         <li>Keep {isTauri() ? "the ZIP. Open Saved Job goes on with it" : "the ZIP or its folder. Open Saved Job or Open Job Folder goes on with it"}, also on another computer.</li>
