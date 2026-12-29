@@ -1,11 +1,7 @@
 // Panels at their places on full sheets of material: the DXF of a sheet, a check of the layout by the shapes themselves, and
 // what is left over. Where the panels lie is worked out in kernel/stockSheets; how each is cut comes from io/cutFiles.
-import { textWidth } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
-import { type CutPart, LAYERS, plainDxf } from "./cutFiles";
-
-/** For the numbers of the panels. Cutting programs are given every layer, so the name itself says what it is not for. */
-export const NOTE_LAYER = { name: "NOTE_DO_NOT_CUT", color: 8, what: "Panel numbers, to know the pieces by. Nothing to cut: switch this layer off for the machine." } as const;
+import { type CutPart, LAYERS, NOTE_LAYER, notesOn, plainDxf } from "./cutFiles";
 
 export interface PlacedPart {
   mark: string;
@@ -15,7 +11,9 @@ export interface PlacedPart {
   y: number;
   /** Turned by a quarter, counter-clockwise. */
   turned: boolean;
-  /** A second line under the number. */
+  /** What its material is called, under the number. */
+  material?: string;
+  /** A line under these. */
   note?: string;
 }
 export interface Rect {
@@ -52,17 +50,7 @@ export function sheetDxf(placed: PlacedPart[], unit: "in" | "mm"): string {
     for (const p of parts) for (const [a, b] of p.slits) pen.line("SLIT", a, b);
     for (const p of parts) for (const ring of p.cut.slice(1)) pen.outline("CUT", ring, true);
     for (const p of parts) pen.outline("CUT", p.cut[0], true);
-    for (const [i, { mark, note, x, y }] of placed.entries()) {
-      const { width: w, height: h } = parts[i];
-      const up = h > w;
-      const [long, short] = up ? [h, w] : [w, h];
-      const rows = [mark, ...(note ? [note] : [])];
-      const size = Math.min(50, (0.5 * short) / rows.length, (0.8 * long) / Math.max(...rows.map((r) => textWidth(r, 1))));
-      rows.forEach((words, k) => {
-        const off = ((rows.length - 1) / 2 - k) * 1.6 * size;
-        pen.text(NOTE_LAYER.name, up ? { x: x + w / 2 - off, y: y + h / 2 } : { x: x + w / 2, y: y + h / 2 + off }, size, words, up ? 90 : 0);
-      });
-    }
+    for (const [i, { mark, material, note, x, y }] of placed.entries()) notesOn(pen, [mark, ...(material ? [material] : []), ...(note ? [note] : [])], { x, y, w: parts[i].width, h: parts[i].height });
   });
 }
 

@@ -45,8 +45,8 @@ test("the drawing, the list and the cutting files have the same panels and numbe
   const c = j.cut();
   expect(c.data).toMatchObject({ panels: 15, inFiles: 15, layers: ["CUT"], side: "face" });
   expect(c.data.files.map((f: Size) => [f.panel, f.count])).toEqual(before.sizes.map((s: Size) => [s.panel, s.count]));
-  expect(c.data.files[0]).toMatchObject({ name: "P-1_face.dxf", width: 1219.2, height: 609.6 });
-  expect(Object.keys(c.files)).toEqual(expect.arrayContaining(["P-1_face.dxf", "Cutting list.xlsx", "READ ME FIRST.txt"]));
+  expect(c.data.files[0]).toMatchObject({ name: "PANEL COLOR A- OAK - P-1_face.dxf", width: 1219.2, height: 609.6 });
+  expect(Object.keys(c.files)).toEqual(expect.arrayContaining(["PANEL COLOR A- OAK - P-1_face.dxf", "Cutting list.xlsx", "READ ME FIRST.txt"]));
   const words = strFromU8(c.files["READ ME FIRST.txt"]);
   expect(words).toContain("DO NOT CUT YET");
   expect(words).toContain("Nobody has said whether edges fold back");
@@ -67,18 +67,18 @@ test("holes go into the files, and panels of one size with other holes get their
   // Not alike, so no file, and it says why.
   const first = j.cut();
   expect(first.data.left).toEqual([{ panels: ["P-1"], why: expect.stringContaining("different holes") }]);
-  expect(Object.keys(first.files)).not.toContain("P-1_face.dxf");
+  expect(Object.keys(first.files)).not.toContain("PANEL COLOR A- OAK - P-1_face.dxf");
   expect(tcad("panels.number", j.plan).data.changed).toEqual([{ id: expect.any(String), from: "P-1", to: "P-1A" }]);
   const c = j.cut();
   expect(c.data.left).toBeUndefined();
   expect(c.data.files.slice(0, 2).map((f: Size & { holes: number }) => [f.panel, f.count, f.holes])).toEqual([["P-1", 10, 4], ["P-1A", 1, 5]]);
-  const dxf = strFromU8(c.files["P-1A_face.dxf"]);
+  const dxf = strFromU8(c.files["PANEL COLOR A- OAK - P-1A_face.dxf"]);
   expect(dxf.match(/\bCIRCLE\b/g)).toHaveLength(5);
   // The list that is counted again has the same numbers.
   const sizes = j.list().sizes;
   expect(sizes.slice(0, 2).map((s: Size) => [s.panel, s.count])).toEqual([["P-1", 10], ["P-1A", 1]]);
   // From the back the holes are mirrored.
-  expect(j.cut("--side", "back").data.files[0].name).toBe("P-1_back.dxf");
+  expect(j.cut("--side", "back").data.files[0].name).toBe("PANEL COLOR A- OAK - P-1_back.dxf");
   // The same holes again: one number again.
   const middle = j.doc().entities.filter((e) => e.kind === "circle").at(5 * 4 + 4)!;
   tcad("delete", j.plan, "--args", JSON.stringify({ ids: [middle.id] }));
@@ -116,8 +116,8 @@ test("folded edges as given are in the files, unfolded and from the back, at the
   const c = j.cut();
   expect(c.data).toMatchObject({ side: "back", inFiles: 15, layers: ["CUT", "SLIT", "VGROOVE", "DRILL"] });
   const file = (panel: string) => c.data.files.find((f: { panel: string }) => f.panel === panel);
-  expect(file("P-1A")).toMatchObject({ name: "P-1A_back.dxf", width: 1270, height: 660.4, holes: 1, folded: true });
-  const dxf = strFromU8(c.files["P-1A_back.dxf"]).replace(/\r/g, "");
+  expect(file("P-1A")).toMatchObject({ name: "PANEL COLOR A- OAK - P-1A_back.dxf", width: 1270, height: 660.4, holes: 1, folded: true });
+  const dxf = strFromU8(c.files["PANEL COLOR A- OAK - P-1A_back.dxf"]).replace(/\r/g, "");
   // 48" + 1" - 100 mm from the left, 1" + 200 mm up, in inches.
   expect(dxf.includes("\n10\n45.062992\n20\n8.874016\n")).toBe(true);
   // Every file is as large as the list says that the panel is cut.

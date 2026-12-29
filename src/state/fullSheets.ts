@@ -5,8 +5,8 @@
 // on a sheet with others, and their files say so in the folder, in the name and beside every panel. As long as nobody has said
 // how much the cutter needs and what is trimmed off a sheet, no place on a sheet is final, and all of them are marked.
 import { strToU8, zipSync } from "fflate";
-import { type CutPart, LAYERS, fileSafe } from "../io/cutFiles";
-import { NOTE_LAYER, type PlacedPart, type Rect, laidPart, leftOver, sheetDxf, sheetFault } from "../io/panelSheets";
+import { type CutPart, LAYERS, NOTE_LAYER, materialIn } from "../io/cutFiles";
+import { type PlacedPart, type Rect, laidPart, leftOver, sheetDxf, sheetFault } from "../io/panelSheets";
 import { type Cell, writeXlsx } from "../io/xlsx";
 import type { CutStock } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
@@ -37,6 +37,8 @@ export interface SheetPiece {
 export interface SheetFile {
   /** With its folder. */
   name: string;
+  /** The same without what the material is called, which can change: files of older versions, and what a recut notes. */
+  key: string;
   /** How many sheets are cut by this file. */
   times: number;
   /** Panels on one of them. */
@@ -149,7 +151,7 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
       if (!laid.sheets) continue;
       const placed = laid.layouts.map((l) => l.places.map((q): PlacedPart => {
         const { of: p, waits } = b.pieces[q.piece];
-        return { mark: p.mark, part: p.part, x: q.x, y: q.y, turned: q.turned, ...(b.held ? { note: `DO NOT CUT YET${waits.length ? `, WAITS FOR NO. ${waits.join(", ")}` : ""}` } : {}) };
+        return { mark: p.mark, part: p.part, x: q.x, y: q.y, turned: q.turned, ...(color ? { material: color } : {}), ...(b.held ? { note: `DO NOT CUT YET${waits.length ? `, WAITS FOR NO. ${waits.join(", ")}` : ""}` } : {}) };
       }));
       // Looked at once more by the shapes that are cut, and counted: a sheet cut wrongly can't be put right.
       const size = { width: laid.width, height: laid.height, ...room };
@@ -165,12 +167,13 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
       const f = folders.get(folder) ?? folders.set(folder, { held: b.held, batches: [] }).get(folder)!;
       const at = laid.layouts.map((l, i) => {
         // One count over all folders, so that no two files of a set have the same number.
-        const name = `${b.held ? `${STOP_FOLDER} - ` : b.state === "open" ? "NOT RELEASED - " : ""}${colors.size > 1 ? `${fileSafe(color ?? "no color").slice(0, 60)} - ` : ""}Sheet ${String(++count).padStart(2, "0")} x ${l.times}_${side}.dxf`;
+        const front = b.held ? `${STOP_FOLDER} - ` : b.state === "open" ? "NOT RELEASED - " : "";
+        const sheet = `Sheet ${String(++count).padStart(2, "0")} x ${l.times}_${side}.dxf`;
         const many = new Map<string, number>();
         for (const p of placed[i]) many.set(p.mark, (many.get(p.mark) ?? 0) + 1);
         const over = leftOver(l.places, size, [...KEEP[unit]]);
         const turned = placed[i].every((p) => p.turned) || (placed[i].some((p) => p.turned) ? null : false);
-        const file: SheetFile = { name: `${folder}/${name}`, times: l.times, panels: [...many].map(([mark, count]) => ({ mark, count })).sort((x, y) => x.mark.localeCompare(y.mark, "en", { numeric: true })), held: b.held, ...(b.state === "open" ? { unreleased: true as const } : {}), color, over, turned };
+        const file: SheetFile = { name: `${folder}/${front}${materialIn(color ?? (colors.size > 1 ? "no color" : null))}${sheet}`, key: `${folder}/${front}${sheet}`, times: l.times, panels: [...many].map(([mark, count]) => ({ mark, count })).sort((x, y) => x.mark.localeCompare(y.mark, "en", { numeric: true })), held: b.held, ...(b.state === "open" ? { unreleased: true as const } : {}), color, over, turned };
         entries[file.name] = strToU8(sheetDxf(placed[i], unit));
         files.push(file);
         return { file, placed: placed[i], over };
@@ -188,19 +191,21 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
     const all = batches.flatMap((q) => q.at.map((a) => ({ ...a, ...q })));
     const sheets = all.reduce((s, a) => s + a.file.times, 0);
     const base = (name: string) => name.slice(folder.length + 1);
-    const colorOf = (b: Batch) => (colors.size > 1 ? [b.color ?? ""] : []);
+    const of = uniq(batches.flatMap(({ b }) => b.color ?? []));
+    const named = of.length > 0;
+    const colorOf = (b: Batch) => (named ? [b.color ?? ""] : []);
     const totals = new Map<string, { b: Batch; count: number }>();
     for (const { b, file } of all) for (const p of file.panels) { const key = `${b.color}\n${p.mark}`; totals.set(key, { b, count: (totals.get(key)?.count ?? 0) + p.count * file.times }); }
     const sum = (rows: Cell[][], i: number): Cell => ({ sum: [2, rows.length + 1], value: rows.reduce((s, r) => s + (r[i] as number), 0) });
     const used = (a: (typeof all)[number]) => a.placed.reduce((s, p) => s + p.part.width * p.part.height, 0) / (a.stock.width * a.stock.height);
-    const color = colors.size > 1 ? ["Type and color"] : [];
+    const color = named ? ["Type and color"] : [];
     const one = all.map((a): Cell[] => [base(a.file.name), a.file.times, ...colorOf(a.b), a.placed.length, a.file.panels.map((p) => `${p.mark} x ${p.count}`).join(", "), num(a.stock.width), num(a.stock.height), Math.round(100 * used(a))]);
     const per = [...totals].map(([key, { b, count }]): Cell[] => [key.split("\n")[1], count, ...colorOf(b)]);
     const over = all.flatMap((a) => a.over.map((r): Cell[] => [`${say(Math.max(r.w, r.h))} x ${say(Math.min(r.w, r.h))}`, a.file.times, num(Math.max(r.w, r.h)), num(Math.min(r.w, r.h)), base(a.file.name), ...colorOf(a.b)]));
     entries[`${folder}/Sheet list.xlsx`] = writeXlsx([
-      { name: "Sheets", widths: [38, 14, ...color.map(() => 30), 14, 70, 14, 14, 10], total: 1, rows: [["File", "Cut how many", ...color, "Pieces on one", "Panels on one", `Sheet length (${unit})`, `Sheet width (${unit})`, "Used, %"], ...one, ["Total", sum(one, 1)]] },
+      { name: "Sheets", widths: [named ? 60 : 38, 14, ...color.map(() => 30), 14, 70, 14, 14, 10], total: 1, rows: [["File", "Cut how many", ...color, "Pieces on one", "Panels on one", `Sheet length (${unit})`, `Sheet width (${unit})`, "Used, %"], ...one, ["Total", sum(one, 1)]] },
       { name: "Panels", widths: [14, 14, ...color.map(() => 30)], total: 1, rows: [["Panel", "Quantity", ...color], ...per, ["Total", sum(per, 1)]] },
-      { name: "Left over", widths: [24, 12, 14, 14, 38, ...color.map(() => 30)], rows: [["Piece left over", "How many", `Length (${unit})`, `Width (${unit})`, "From file", ...color], ...over] },
+      { name: "Left over", widths: [24, 12, 14, 14, named ? 60 : 38, ...color.map(() => 30)], rows: [["Piece left over", "How many", `Length (${unit})`, `Width (${unit})`, "From file", ...color], ...over] },
     ]);
     const reasons = held ? uniq(batches.flatMap(({ b }) => b.pieces.flatMap((p) => p.of.hold))).map((why) => `${some(uniq(batches.flatMap(({ b }) => b.pieces.filter((p) => p.of.hold.includes(why)).map((p) => p.of.mark))))}: ${why}.`) : [];
     // Sizes differ between types, so each has its own pages.
@@ -217,7 +222,7 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
     const layers = LAYERS.filter((_, i) => all.some(({ placed }) => placed.some(({ part: p }) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide][i].length)));
     const rooms = batches.map(({ b }) => `${colors.size > 1 ? `${b.color ?? "Panels without a color"}: ` : ""}${sheetText(b.stock, unit)}, ${say(b.stock.gap ?? usualGap(unit))} between two pieces${b.stock.gap === undefined ? " (ASSUMED)" : ""}, ${b.stock.margin ? `${say(b.stock.margin)} free along each edge` : b.stock.margin === undefined ? "nothing free along the edges (NOT ASKED YET)" : "nothing free along the edges, as given"}`);
     entries[`${folder}/READ ME FIRST.txt`] = strToU8(`${[
-      `${held ? "DO NOT CUT YET: " : ""}FULL SHEETS: ${n(sheets, "sheet")} in ${n(all.length, "file")}`,
+      `${held ? "DO NOT CUT YET: " : ""}FULL SHEETS${of.length ? ` of ${of.join("; ")}` : ""}: ${n(sheets, "sheet")} in ${n(all.length, "file")}`,
       ...(held ? ["These panels can still change. Every file says so in its name and beside every panel.", ...(reasons.length ? [`Why:\r\n${reasons.map((r) => `  - ${r}`).join("\r\n")}`] : [])] : []),
       ...(batches.some(({ b }) => b.state === "open" && !b.held) ? [`NOT RELEASED: ${NOT_RIGHT}`] : []),
       ...notes,

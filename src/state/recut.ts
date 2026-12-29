@@ -5,7 +5,7 @@
 // saved. What waits for an answer still waits here, and a file that is not what it was says so in its name.
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { JobCuts } from "../api/jobCuts";
-import { LAYERS, cutDxf, fileSafe } from "../io/cutFiles";
+import { LAYERS, NOTE_LAYER, cutDxf, fileSafe, materialIn, workOf } from "../io/cutFiles";
 import { parseDocument } from "../io/nativeJson";
 import { type Rect, leftOver } from "../io/panelSheets";
 import { pdfPrint } from "../io/pdfStamp";
@@ -78,7 +78,8 @@ const LABELS_FILE = "Recut labels.pdf";
 const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
 const uniq = <T,>(all: T[]) => [...new Set(all)];
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+/** Cut alike. The words in a file can differ: an older version wrote none, and a color can get its name later. */
+const sameWork = (a: Uint8Array, b: Uint8Array) => workOf(strFromU8(a)) === workOf(strFromU8(b));
 const base = (name: string) => name.split("/").pop()!;
 const HOW = 'Say which panels to cut again, and how many of each: "P-7 x 2, P-9".';
 
@@ -178,12 +179,12 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     const before = job.last.result.colors.find((c) => c.color === l.color)?.sizes.find((s) => s.id === size.id);
     if (!before || Math.abs(before.width - size.width) > 0.1 || Math.abs(before.height - size.height) > 0.1) hold.push(`its size is not the one of the last run${before ? `, ${lengthText(before.width, l.list.units)} x ${lengthText(before.height, l.list.units)}` : ""}, so run the job again and look at what changed`);
     else if (saved && job.cuts) {
-      const was = [...single].find(([k]) => k.startsWith(`${fileSafe(mark)}_${cuts.side}`) && /^(?:_NO HOLES|_ONLY 1 HOLE)?(?:_\d+)?\.dxf$/.test(k.slice(`${fileSafe(mark)}_${cuts.side}`.length)))?.[1];
+      const was = [...single].find(([k]) => [materialIn(l.name), ""].some((m) => { const stem = `${m}${fileSafe(mark)}_${cuts.side}`; return k.startsWith(stem) && /^(?:_NO HOLES|_ONLY 1 HOLE)?(?:_\d+)?\.dxf$/.test(k.slice(stem.length)); }))?.[1];
       if (!was) hold.push(`it has no file in "${CUTS_FILE}" of this job to compare with, so compare it with a panel that is right`);
-      else if (!sameBytes(was, dxf)) hold.push(`its file is not the same as the one in "${CUTS_FILE}" of this job, so run the job again and look at what changed`);
+      else if (!sameWork(was, dxf)) hold.push(`its file is not the same as the one in "${CUTS_FILE}" of this job, so run the job again and look at what changed`);
     }
     const hand = drawn?.pieces.find((q) => same(q.mark, mark));
-    if (drawn && (!hand || !sameBytes(strToU8(cutDxf(hand.part, l.list.units)), dxf))) hold.push(`somebody changed ${DRAWING_FILE} by hand, and there it has another outline or other holes. If panels were cut by that drawing, use its file`);
+    if (drawn && (!hand || !sameWork(strToU8(cutDxf(hand.part, l.list.units)), dxf))) hold.push(`somebody changed ${DRAWING_FILE} by hand, and there it has another outline or other holes. If panels were cut by that drawing, use its file`);
     if (!saved || !job.cuts) notes.push(`This job has no cutting files to compare ${mark} with. Compare the new file with a panel that is right before you cut.`);
     const waits = uniq(states.flatMap((s) => s?.waits ?? [])).sort((a, b) => a - b);
     const names = states.map(stateName);
@@ -216,11 +217,12 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     const free: (Bin & { times: number })[] = [];
     let changed = 0;
     let held = 0;
+    const was = (f: { name: string; key: string }) => saved?.[f.name] ?? saved?.[f.key];
     for (const f of cuts.sheets?.files ?? []) {
       if (f.held) held++;
-      else if (!saved?.[f.name] || !sameBytes(saved[f.name], unpacked(cuts)[f.name])) changed++;
+      else if (!was(f) || !sameWork(was(f)!, unpacked(cuts)[f.name])) changed++;
       else if (stock!.turn || f.turned !== null) for (const r of f.over) {
-        const key = `${f.name}@${r.x.toFixed(1)},${r.y.toFixed(1)}`;
+        const key = `${f.key}@${r.x.toFixed(1)},${r.y.toFixed(1)}`;
         const gone = (job.recuts ?? []).flatMap((q) => q.from ?? []).filter((q) => q === key).length;
         if (f.times > gone) free.push({ key, words: `from "${base(f.name)}"`, w: r.w, h: r.h, turned: stock!.turn ? null : f.turned, on: [], marks: [], times: f.times - gone });
       }
@@ -286,9 +288,8 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
   const no = Math.max(0, ...(job.recuts ?? []).map((r) => r.no)) + 1;
   const files: Recut["files"] = [];
   const panels = picked.map((p): RecutPanel => {
-    const color = cutsOf.size > 1 ? `${fileSafe(p.l.name).slice(0, 60)} - ` : "";
-    const file = `${p.state === "waiting" ? "DO NOT CUT YET - " : p.state === "open" ? "NOT RELEASED - " : ""}${color}${fileSafe(p.mark)} x ${p.count}_${p.cuts.side}.dxf`;
-    files.push({ name: file, data: cutDxf(p.piece.part, units) });
+    const file = `${p.state === "waiting" ? "DO NOT CUT YET - " : p.state === "open" ? "NOT RELEASED - " : ""}${materialIn(p.l.name)}${fileSafe(p.mark)} x ${p.count}_${p.cuts.side}.dxf`;
+    files.push({ name: file, data: cutDxf(p.piece.part, units, [p.mark, p.l.name]) });
     return { color: p.l.name, panel: p.mark, count: p.count, state: p.state, waits: p.waits, hold: p.hold, walls: p.walls, width: p.piece.part.width, height: p.piece.part.height, file };
   });
   for (const l of cutsOf.keys()) {
@@ -328,7 +329,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
       ].join("\r\n")}`,
       ...(notes.length ? [`LOOK AT\r\n${uniq(notes).map((q) => `  - ${q}`).join("\r\n")}`] : []),
       `Every DXF is one panel at full size (1:1), with its lower left corner at 0,0. "x 2" in the name means: cut 2. One drawing unit is one ${units === "in" ? "inch" : "millimeter"}. ${sides[0] === "back" ? "The files show the BACK, as the sheet lies with its finished face down. They are already mirrored: do not mirror them again." : "The files show the FINISHED FACE. Mirror them if you cut with the finished face down."}`,
-      `Layers:\r\n${layers.map((l) => `  ${l.name.padEnd(11)} ${l.name === "DRILL" ? "Holes, at the size drawn. Drill them first." : l.what}`).join("\r\n")}`,
+      `Layers:\r\n${[...layers, NOTE_LAYER].map((l) => `  ${l.name.padEnd(16)} ${l.name === "DRILL" ? "Holes, at the size drawn. Drill them first." : l.what}`).join("\r\n")}`,
       `Labels: print at actual size on ${labelSheet(units)}. They say RECUT. Mark the damaged panel, so that it isn't hung by mistake.`,
       "The job stays as it is: its numbers, its counts and the sheets to buy don't change.",
       "No professional has checked these files.",

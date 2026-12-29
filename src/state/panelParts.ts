@@ -2,7 +2,7 @@
 // there from a cut list, or drawn by hand. One number is one part: panels that share a number and differ get no file.
 // (Layouts made by draw.panels have their own way, as they know folds and rivets: io/cutFiles.)
 import { strToU8, zipSync } from "fflate";
-import { type CutPart, LAYERS, type Side, cutDxf, fileSafe, foldedPart, rounded } from "../io/cutFiles";
+import { type CutPart, LAYERS, NOTE_LAYER, type Side, cutDxf, fileSafe, foldedPart, materialIn, rounded } from "../io/cutFiles";
 import { type Cell, type Sheet, writeXlsx } from "../io/xlsx";
 import { foldedPattern } from "../kernel/flatPattern";
 import { isImperial, sizeText } from "../kernel/panels";
@@ -248,6 +248,8 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   /** The rows of the list in each folder. */
   const sorted: Record<StateName, Cell[][]> = { released: [], open: [], waiting: [] };
   const taken = new Set<string>();
+  /** What the materials are called. */
+  const called = new Set<string>();
   const on = new Set<string>();
   let round = false;
   let reliefs = false;
@@ -261,13 +263,13 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   const most = Math.max(0, ...all.map((p) => p.holes.length), ...d.flats.map((f) => f.holes.length));
   /** Holes are still to come: none, or a single one on a panel large enough for more. */
   const unfinished = (p: { width: number; height: number; holes: unknown[] }) => (most && !p.holes.length ? "NO HOLES" : most >= 4 && p.holes.length === 1 && Math.min(p.width, p.height) > 300 ? "ONLY 1 HOLE" : null);
-  const save = (mark: string | null, part: CutPart, open: string | null, folders?: string[]): string => {
-    const stem = `${fileSafe(mark ?? "") || "panel"}_${side}${open ? `_${open}` : ""}`;
+  const save = (mark: string | null, part: CutPart, open: string | null, folders?: string[], color?: string): string => {
+    const stem = `${materialIn(color)}${fileSafe(mark ?? "") || "panel"}_${side}${open ? `_${open}` : ""}`;
     let name = stem;
     for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${stem}_${i}`;
     taken.add(name.toLowerCase());
     name += ".dxf";
-    const dxf = strToU8(cutDxf(part, unit));
+    const dxf = strToU8(cutDxf(part, unit, color ? [...(mark ? [mark] : []), color] : []));
     for (const where of folders ?? [""]) zip[`${where}${name}`] = dxf;
     for (const [i, x] of [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide].entries()) if (x.length) on.add(LAYERS[i].name);
     round ||= part.cut.some((q) => q.some((v) => v.bulge));
@@ -278,7 +280,12 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     const [first] = kinds[0];
     const fold = foldOf(first);
     const flat = fold ? foldedPart(foldedPattern(first.rings, fold.fold, fold.bend), side === "back", relief) : null;
-    const why = g.parts.some((p) => !sameShape(p, first))
+    const materials = [...new Set(g.parts.flatMap((p) => originOf(p.panel.e)?.color ?? []))].map(o.call ?? shownName);
+    const colors = materials.join("; ");
+    for (const c of materials) called.add(c);
+    const why = materials.length > 1
+      ? "One number stands on panels of different types or colors. Each needs its own number."
+      : g.parts.some((p) => !sameShape(p, first))
         ? "One number stands on panels of different sizes or shapes. Each needs its own number."
         : kinds.length > 1
           ? "Panels with this number have different holes. Each kind needs its own number."
@@ -291,7 +298,6 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
                 : null;
     const notes = [...new Set(g.parts.flatMap((p) => doubtOf(p) ?? []))];
     if (g.parts.some(unsureHoles)) notes.push("Places of holes are not certain.");
-    const colors = [...new Set(g.parts.flatMap((p) => originOf(p.panel.e)?.color ?? []))].map(o.call ?? shownName).join("; ");
     const row = (name: string, ps: PanelPart[], more: string[]): Cell[] => {
       const p = ps[0];
       const face = Math.abs(ringArea(p.rings[0])) - p.rings.slice(1).reduce((s, q) => s + Math.abs(ringArea(q)), 0);
@@ -310,7 +316,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     const base: CutPart = flat?.part ?? { width: first.width, height: first.height, cut: first.rings.map((q) => rounded(side === "back" ? q.map(at).reverse() : q, r)), slits: [], grooves: [], drill: [], fixed: [], slide: [] };
     const part: CutPart = { ...base, drill: [...base.drill, ...(known ? [] : circles(first.holes))], fixed: circles(first.holes.filter((h) => h.fixed)), slide: known ? circles(first.holes.filter((h) => !h.fixed)) : [] };
     const states = o.state && STATES.flatMap(({ name: state, words }) => { const ps = g.parts.filter((p) => stateName(o.state!(p.panel)) === state); return ps.length ? [{ state, words, ps }] : []; });
-    const name = save(g.mark, part, unfinished(first), states?.map((q) => `${q.words}/`));
+    const name = save(g.mark, part, unfinished(first), states?.map((q) => `${q.words}/`), colors);
     for (const { state, ps } of states ?? []) {
       const waits = [...new Set(ps.flatMap((p) => o.state!(p.panel)?.waits ?? []))].sort((a, b) => a - b);
       sorted[state].push(row(name, ps, [...(waits.length ? [`Waits for no. ${waits.join(", ")}.`] : []), ...notes]));
@@ -420,7 +426,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   if (files.length) {
     const heads = ["File", "Panel", "Quantity", "Width", "Height", `Width (${unit})`, `Height (${unit})`, ...(folds ? [`Cut width with folds (${unit})`, `Cut height with folds (${unit})`] : []), `Face, ${sq} each`, `Face, ${sq} total`, "Shape", "Holes, sliding or plain", "Holes, fixed", "Type and color", "Check first"];
     const total = (i: number, rows: Cell[][]): Cell => ({ sum: [2, rows.length + 1], value: +rows.reduce((s, q) => s + (q[i] as number), 0).toFixed(2) });
-    const cuttingList = (rows: Cell[][], files: number): Sheet => ({ name: "Cutting list", rows: [heads, ...rows, heads.map((_, i) => (i === 0 ? `Total: ${files} files` : i === 2 || heads[i] === `Face, ${sq} total` ? total(i, rows) : null))], widths: [18, 10, 10, 13, 13, 12, 12, ...(folds ? [14, 14] : []), 12, 12, 30, 14, 12, 30, 90], total: 1 });
+    const cuttingList = (rows: Cell[][], files: number): Sheet => ({ name: "Cutting list", rows: [heads, ...rows, heads.map((_, i) => (i === 0 ? `Total: ${files} files` : i === 2 || heads[i] === `Face, ${sq} total` ? total(i, rows) : null))], widths: [called.size ? 40 : 18, 10, 10, 13, 13, 12, 12, ...(folds ? [14, 14] : []), 12, 12, 30, 14, 12, 30, 90], total: 1 });
     const used = STATES.filter((s) => sorted[s.name].length);
     // One number can be in two folders, so each says how many of it are to be cut from there.
     for (const s of used) zip[`${s.words}/Cutting list of this folder.xlsx`] = writeXlsx([cuttingList(sorted[s.name], sorted[s.name].length)]);
@@ -429,7 +435,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
       { name: "Check first", rows: [["What to look at before anything is cut"], ...check.map((c): Cell[] => [c]), ...[...left].map(([why, l]): Cell[] => [`No file for ${l.panels.join(", ")}. ${why}`])], widths: [140] },
     ]);
     const text = [
-      "CUTTING FILES",
+      `CUTTING FILES${called.size ? `: ${[...called].join("; ")}` : ""}`,
       ...(o.state
         ? [
             ...(sorted.waiting.length ? [`DO NOT CUT what is in the folder "${STATES[2].words}". An answer can still change it. The numbers behind "Waits for no." are those of the questions of this job.`] : []),
@@ -443,7 +449,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
       ...(check.length ? [`LOOK AT:\r\n${check.map((c) => `  - ${c}`).join("\r\n")}`] : []),
       `Every DXF is one panel${folds ? ", unfolded," : ""} at full size (1:1). The cutting list says how many of each. One drawing unit is one ${unit === "in" ? "inch" : "millimeter"}. The lower left corner is at 0,0.`,
       side === "back" ? "The files show the BACK of the panel, as it lies with its finished face down. They are already mirrored: do not mirror them again." : "The files show the FINISHED FACE of the panel. Mirror them if you cut with the finished face down.",
-      `Layers:\r\n${LAYERS.filter((l) => on.has(l.name)).map((l) => `  ${l.name.padEnd(11)} ${l.name === "DRILL" ? [...(reliefs ? [l.what] : []), ...(plainHoles ? ["Holes, at the size drawn. Nothing on the drawing says which one is the fixed one."] : [])].join(" ") : l.what}`).join("\r\n")}`,
+      `Layers:\r\n${[...LAYERS.filter((l) => on.has(l.name)), ...(called.size ? [NOTE_LAYER] : [])].map((l) => `  ${l.name.padEnd(called.size ? 16 : 11)} ${l.name === "DRILL" ? [...(reliefs ? [l.what] : []), ...(plainHoles ? ["Holes, at the size drawn. Nothing on the drawing says which one is the fixed one."] : [])].join(" ") : l.what}`).join("\r\n")}`,
       ...(folds ? ["Shape and depth of the grooves: as the maker of the sheet asks. Holes for clips and corner angles are not in the files, unless they are on the drawing."] : []),
       ...(round ? [`Inside corners have a radius of ${num(r)} ${unit}, or less where an edge is too short for it.`] : []),
     ];

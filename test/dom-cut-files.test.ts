@@ -57,10 +57,25 @@ test("numbered panels that are drawn get files too, and unlike ones their own nu
   useDocumentStore.getState().load(doc);
   await exportCuttingFiles();
   expect(told()).toContain("1 panel got another number");
-  expect(Object.keys(unzipSync(saved!.data)).filter((n) => n.endsWith(".dxf")).sort()).toEqual(["P-1A_face.dxf", "P-1_face.dxf"]);
+  expect(Object.keys(unzipSync(saved!.data)).filter((n) => n.endsWith(".dxf")).sort()).toEqual(["OAK - P-1A_face.dxf", "OAK - P-1_face.dxf"]);
   expect(told()).toContain("1 panel got another number");
   const texts = () => useDocumentStore.getState().doc.entities.flatMap((e) => (e.kind === "text" ? [e.text] : []));
   expect(texts()).toEqual(["P-1", "P-1A"]);
   useDocumentStore.getState().undo();
   expect(texts()).toEqual(["P-1", "P-1"]);
+});
+
+test("one number on panels of two colors gets no file, as nobody could tell which color it is for", async () => {
+  const s = new Session(newDocument());
+  const { READ_TAG } = await import("../src/state/panelHoles");
+  const { drawnParts, partFiles } = await import("../src/state/panelParts");
+  for (const [x, mark] of [[0, "P-1"], [1100, "P-1"], [2200, "P-2"]] as const) {
+    execute(s, "draw.rect", { from: [x, 0], to: [x + 1000, 800] });
+    execute(s, "draw.text", { text: mark, at: [x + 300, 300], height: 1.5 });
+  }
+  let k = 0;
+  const doc = { ...s.doc, entities: s.doc.entities.map((e) => ({ ...e, tags: [READ_TAG, "place 1:10,10", "from pdf 0123456789abcdef 100 wall.pdf", `color ${e.kind !== "text" && k++ === 0 ? "SLATE" : "OAK"}`] })) };
+  const r = partFiles(doc, drawnParts(doc));
+  expect(r.files.map((f) => f.name)).toEqual(["OAK - P-2_face.dxf"]);
+  expect(r.left).toMatchObject([{ panels: ["P-1"], why: expect.stringContaining("different types or colors") }]);
 });

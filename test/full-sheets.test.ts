@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/cli/run";
-import type { CutPart } from "../src/io/cutFiles";
+import { type CutPart, cutDxf, workOf } from "../src/io/cutFiles";
 import { laidPart, leftOver, sheetDxf, sheetFault } from "../src/io/panelSheets";
 import { type JobInput, type ListRun, runJob } from "../src/state/jobFile";
 import { cutSheet } from "./cutSheets";
@@ -39,7 +39,7 @@ const box = (r: Ring) => [Math.min(...r.map((p) => p[0])), Math.min(...r.map((p)
 function look(zip: Uint8Array, o: { width: number; height: number; gap: number; margin: number }) {
   const files = unzipSync(zip);
   const names = Object.keys(files).filter((n) => n.endsWith(".dxf"));
-  const single = new Map(names.filter((n) => !n.includes("Full sheets")).map((n) => [n.split("/").pop()!.replace(/_(?:back|face).*/, ""), readDxf(files[n])]));
+  const single = new Map(names.filter((n) => !n.includes("Full sheets")).map((n) => [n.split("/").pop()!.replace(/^Oak - /, "").replace(/_(?:back|face).*/, ""), readDxf(files[n])]));
   const count: Record<string, number> = {};
   const folders: Record<string, number> = {};
   let sheets = 0;
@@ -49,8 +49,9 @@ function look(zip: Uint8Array, o: { width: number; height: number; gap: number; 
     const all = readDxf(files[name]);
     const texts = all.filter((e) => e.type === "TEXT");
     expect(texts.every((t) => t.layer === "NOTE_DO_NOT_CUT")).toBe(true);
-    const marks = texts.filter((t) => !t.text.startsWith("DO NOT CUT"));
-    expect(texts.length - marks.length).toBe(name.includes("DO NOT CUT YET") ? marks.length : 0);
+    const marks = texts.filter((t) => !/^(?:DO NOT CUT|Oak$)/.test(t.text));
+    expect(texts.filter((t) => t.text === "Oak")).toHaveLength(name.includes("Oak - Sheet") ? marks.length : 0);
+    expect(texts.filter((t) => t.text.startsWith("DO NOT CUT")).length).toBe(name.includes("DO NOT CUT YET") ? marks.length : 0);
     const boxes = all.filter((e) => e.type === "LWPOLYLINE").map((e) => box(e.at));
     expect(boxes).toHaveLength(marks.length);
     for (const [i, a] of boxes.entries()) {
@@ -68,7 +69,7 @@ function look(zip: Uint8Array, o: { width: number; height: number; gap: number; 
       folders[name.split("/Full")[0]] = (folders[name.split("/Full")[0]] ?? 0) + times;
     }
     // Nothing of a panel is lost, and nothing is added but the numbers.
-    const work = marks.flatMap((t) => single.get(t.text)!.map((e) => `${e.type} ${e.layer}`)).sort();
+    const work = marks.flatMap((t) => single.get(t.text)!.filter((e) => e.type !== "TEXT").map((e) => `${e.type} ${e.layer}`)).sort();
     expect(all.filter((e) => e.type !== "TEXT").map((e) => `${e.type} ${e.layer}`).sort()).toEqual(work);
   }
   return { files, names, count, folders, sheets };
@@ -92,6 +93,32 @@ test("a job has every panel on a full sheet, as often as the list says, and noth
   const bare = await listJob({ sheet: undefined });
   expect(bare.cuts!.sheets).toBeUndefined();
   expect(Object.keys(unzipSync(bare.cuts!.zip!)).join()).not.toContain("Full sheets");
+});
+
+test("every file says what the material is called, and it is never on a layer that is cut", async () => {
+  const r = await listJob({ gap: '1/4"', margin: '1/2"' });
+  const files = unzipSync(r.cuts!.zip!);
+  const dxfs = Object.entries(files).filter(([n]) => n.endsWith(".dxf"));
+  expect(dxfs.every(([n]) => n.split("/").pop()!.includes("Oak - "))).toBe(true);
+  for (const [, data] of dxfs) {
+    const texts = readDxf(data).filter((e) => e.type === "TEXT");
+    expect(texts.some((t) => t.text === "Oak")).toBe(true);
+    expect(texts.every((t) => t.layer === "NOTE_DO_NOT_CUT")).toBe(true);
+    expect(workOf(strFromU8(data))).not.toContain("TEXT");
+  }
+  for (const [n, data] of Object.entries(files)) {
+    if (n.endsWith("READ ME FIRST.txt")) expect(strFromU8(data)).toMatch(/^.*(?:CUTTING FILES: Oak|FULL SHEETS of Oak)/);
+    if (n.endsWith("Sheet list.xlsx")) expect(Object.values(unzipSync(data)).map((x) => strFromU8(x)).join()).toContain(">Oak</t>");
+  }
+  // The words change nothing in what is cut, and an outline that is another one is told apart.
+  const one = part(100, 40);
+  const bare = cutDxf(one, "mm");
+  const named = cutDxf(one, "mm", ["P-1", "Grün"]);
+  expect(bare).not.toContain("NOTE");
+  expect(named).toContain("Gr\\U+00FCn");
+  expect(workOf(named)).toBe(workOf(bare));
+  expect(workOf(cutDxf(part(100, 41), "mm"))).not.toBe(workOf(bare));
+  expect(workOf(cutDxf(one, "in"))).not.toBe(workOf(bare));
 });
 
 test("without the cutter's room and the trimmed edge no sheet looks ready, whatever the panels wait for", async () => {
@@ -119,7 +146,7 @@ test("panels in different states are never on one sheet", async () => {
   const got = look(some.cuts!.zip!, ROOM);
   expect(got.count).toEqual(countsOf(some));
   expect(got.folders).toEqual({ "Released by you": countsOf(some)["P-1"], "No open question": 15 - countsOf(some)["P-1"] });
-  expect(got.names.filter((n) => n.startsWith("Released by you/Full")).every((n) => /\/Sheet \d+ x \d+_back\.dxf$/.test(n))).toBe(true);
+  expect(got.names.filter((n) => n.startsWith("Released by you/Full")).every((n) => /\/Oak - Sheet \d+ x \d+_back\.dxf$/.test(n))).toBe(true);
   // No two files of a set have the same number.
   const numbers = got.names.flatMap((n) => /Sheet (\d+) x/.exec(n)?.[1] ?? []);
   expect(new Set(numbers).size).toBe(numbers.length);
