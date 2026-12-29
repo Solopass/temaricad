@@ -24,7 +24,7 @@ import { type HolesRun, type JobFile, edgesArg, holeRules, holeSizes, holesOnPag
 import { type HolePanel, MAX_HOLE, findHoles, panelSize, panelsWithNumbers } from "../state/panelHoles";
 import { SUMMARY_FILE } from "../state/panelJob";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
-import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, openSavedJob } from "../state/savedJob";
+import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, openPanelJob, openSavedJob } from "../state/savedJob";
 import { JobAnswers } from "./JobAnswers";
 import { PdfButton } from "./PdfButton";
 import { SizeField, badSize } from "./SizeField";
@@ -375,7 +375,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
             )}
             <b role="status">{busy}</b>
           </div>
-          {!file && <p>For a sheet where some panels show their holes and others don't have them yet. The others get holes in the same way. You get the sheet with the new holes and their dimensions, a hole list, cutting files, and the questions to send to whoever gave the job.</p>}
+          {!file && <p>For a sheet where some panels show their holes and others don't have them yet. The others get holes in the same way. You get the sheet with the new holes and their dimensions, a hole list, cutting files, and the questions to send to whoever gave the job. <button className="mac-btn px-2" disabled={!!busy} title="From the PDF to the cut list and the cutting files" onClick={openPanelJob}>Count and Cut Panels Instead</button></p>}
           {problem && <p role="alert" className="text-[#b00018]">{problem}</p>}
           <div className="flex gap-3">
             <svg ref={svg} width={W} height={H} aria-label="The page" className="shrink-0 border border-black" style={{ background: "#ddd", touchAction: "none", cursor: "grab" }} onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, from: cam, moved: false }; }} onPointerMove={onMove} onWheel={onWheel}>

@@ -90,6 +90,12 @@ body,
   height: 18px;
   outline: none;
 }
+/* Safari adds room above the words, and with this height it would cut them off. */
+select.mac-field {
+  padding-block: 0;
+  line-height: 16px;
+  min-height: 0;
+}
 .mac-field:focus {
   box-shadow: inset 0 0 0 1px var(--ink);
 }

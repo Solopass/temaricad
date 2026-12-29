@@ -80,6 +80,31 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
   });
 }
 
+/** Browser: every file of a folder by its path in there. Null when nothing was chosen. */
+export function openFolder(most: number): Promise<{ name: string; files: Record<string, Uint8Array> } | null> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.webkitdirectory = true;
+    input.onchange = async () => {
+      try {
+        const all = [...(input.files ?? [])];
+        if (!all.length) return resolve(null);
+        const pathOf = (f: File) => f.webkitRelativePath || f.name;
+        const name = pathOf(all[0]).split("/")[0];
+        if (all.length > most) throw new Error(`"${name}" has ${all.length} files, so it is not the folder of one job. Choose the folder that has job.json in it.`);
+        const files: Record<string, Uint8Array> = {};
+        for (const f of all) files[pathOf(f)] = new Uint8Array(await f.arrayBuffer());
+        resolve({ name, files });
+      } catch (err) {
+        reject(err);
+      }
+    };
+    input.addEventListener("cancel", () => resolve(null));
+    input.click();
+  });
+}
+
 /**
  * Desktop: a new empty file called `name`, or "name (2)" and so on when that is taken, beside the file `beside` or
  * else in Documents/TemariCAD (see src-tauri/src/saving.rs). Null when no file can be made there.
@@ -161,7 +186,8 @@ export async function saveFile(opts: {
       h = await w.showSaveFilePicker({ suggestedName: opts.suggestedName, ...typesOption(opts.filters) });
     } catch (err) {
       if (isAbort(err)) return null; // cancelled
-      throw err;
+      // After work of more than a few seconds Chrome no longer opens this window. A download still works.
+      if ((err as { name?: unknown } | null)?.name !== "SecurityError") throw err;
     }
   }
   if (h) {

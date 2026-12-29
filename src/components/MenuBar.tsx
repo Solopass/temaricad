@@ -27,7 +27,7 @@ import { openCompare } from "../state/compareVersions";
 import { openFirstCheck } from "../state/firstCheck";
 import { openCutList } from "../state/cutList";
 import { openFoldedPanel } from "../state/foldedPanel";
-import { openHoleJob, openSavedJob } from "../state/savedJob";
+import { openHoleJob, openPanelJob, openSavedJob } from "../state/savedJob";
 import { openPdfPanels } from "../state/panelsFromPdf";
 import { WALL_STYLE_CHOICES, flipDoorSwings, setWallStyle } from "../state/wallEdit";
 import { toggleSymbolEdit } from "../state/symbolEdit";
@@ -208,6 +208,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
         { label: "New", shortcut: sc("file.new"), run: newDrawing },
         { label: "New from Template…", shortcut: sc("file.template"), run: () => setTemplateOpen(true) },
         { label: "Open…", shortcut: sc("file.open"), run: () => void openDrawing() },
+        { label: "Panel Job…", run: openPanelJob },
         ...(recent.length ? (["-", ...recent.map((r) => ({ label: `Recent: ${r.name}`, run: () => reopenRecent(r.name, r.text, r.path) }))] as (Item | "-")[]) : []),
         "-",
         { label: "Save", shortcut: sc("file.save"), run: () => void saveDrawing() },
@@ -406,6 +407,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
           { label: "Panel Flat Patterns", run: drawFlatPatterns },
           { label: "Wall Sections", run: () => drawPanelView("sections") },
           { label: "Fastening Layout", run: () => drawPanelView("fixings") },
+          { label: "Panel Job…", run: openPanelJob },
           { label: "First Check of a PDF…", run: openFirstCheck },
           { label: "Panels from PDF…", run: openPdfPanels },
           { label: "Cut List from PDF…", run: openCutList },
