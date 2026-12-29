@@ -1,6 +1,6 @@
 // cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
 // with the drawing, and Arrange ▸ Cut List from PDF, count with them.
-import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutHardware, type CutStock, type PerSide, type Side, FOLD_KEYS, HARDWARE_KEYS, LEAST_SHEET, LEAST_SPACING, LEAST_STICK, MAX_BEND, MAX_END, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_SPACING, MAX_STICK, MAX_WASTE, SECOND, SIDES, firstOf, fixesOf, isEmpty, joinFolds, middleOf, noFixes, panelAt, placeOf, samePanel, secondOf } from "../../kernel/cutFixes";
+import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutHardware, type CutStock, type PerSide, type Side, FOLD_KEYS, HARDWARE_KEYS, LEAST_SHEET, LEAST_SPACING, LEAST_STICK, MAX_BEND, MAX_END, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_SPACING, MAX_STICK, MAX_WASTE, SECOND, SIDES, firstOf, fixesOf, isEmpty, joinFolds, middleOf, noFixes, panelAt, placeOf, readSite, samePanel, secondOf } from "../../kernel/cutFixes";
 import { MAX_IMAGE, imageSize, readSource } from "../../kernel/underlay";
 import { readPacked } from "../../kernel/underlayLines";
 import { lengthText } from "../../kernel/readPanels";
@@ -293,8 +293,33 @@ register({
 });
 
 register({
+  name: "cutlist.site",
+  summary: "What was measured on site for a cut list from a PDF, with how much larger or smaller each panel gets by it. It replaces all that was there; an empty list takes everything back. `tcad job folder --measured --take` and Arrange \u25b8 Cut List from PDF work it out, and which panels take up a difference is for a person to decide.",
+  mutates: true,
+  args: { type: "object", properties: { site: { type: "array", items: { type: "object" }, description: "One entry for each length: no (3 is S-3), page, side (width or height), from, to and at (its place in points of the page), measured in mm, and when they are known opening: true, instead (mm the drawing says between those points), who (first, last, both, all, joints, or places of panels) and moves ([panel, mm] pairs)." }, pdf: PDF }, required: ["site"], additionalProperties: false },
+  run(s, a) {
+    const site = (a.site as unknown[]).map((x) => {
+      const q = readSite(x);
+      if (!q) throw new CommandError("bad_args", "Every entry of site needs no, page, side, from, to, at and measured.", { argument: "site" });
+      // A saved file drops what it can't read. Here that would lose a decision without a word.
+      const given = x as { who?: unknown; moves?: unknown; opening?: unknown };
+      if (given.who !== undefined && q.who === undefined) throw new CommandError("bad_args", "who must be first, last, both, all, joints, or places of panels.", { argument: "site" });
+      if (given.opening !== undefined && typeof given.opening !== "boolean") throw new CommandError("bad_args", "opening must be true or false.", { argument: "site" });
+      if (given.moves !== undefined && (!Array.isArray(given.moves) || (q.moves?.length ?? 0) !== given.moves.length)) throw new CommandError("bad_args", "moves must be pairs of a panel and mm, and needs who.", { argument: "site" });
+      return q;
+    });
+    if (new Set(site.map((q) => q.no)).size < site.length) throw new CommandError("bad_args", "Two entries of site have the same number.", { argument: "site" });
+    return change(s, a, "Measured on Site", (f) => {
+      if (site.length) f.site = site;
+      else delete f.site;
+      return { measured: site.length };
+    });
+  },
+});
+
+register({
   name: "cutlist.clear",
-  summary: "Take corrections of a cut list back: those of panels, those made with was, or all of them (folded edges, waste and the sheet size stay; cutlist.extra clears those). The list then shows again what was read from the PDF.",
+  summary: "Take corrections of a cut list back: those of panels, those made with was, or all of them (folded edges, waste and the sheet size stay, and what was measured on site; cutlist.extra and cutlist.site clear those). The list then shows again what was read from the PDF.",
   mutates: true,
   args: { type: "object", properties: { panel: PANEL, was: { description: "Corrections of all panels of one size: the size from before or after." }, all: { type: "boolean" }, pdf: PDF }, additionalProperties: false },
   run(s, a) {
@@ -446,8 +471,8 @@ register({
 
 register({
   name: "cutlist.fixes",
-  summary: "The corrections to cut lists from PDFs that this drawing keeps, and the folded edges, waste and sheet sizes given for them, by PDF.",
+  summary: "The corrections to cut lists from PDFs that this drawing keeps, the folded edges, waste and sheet sizes given for them, and what was measured on site, by PDF.",
   mutates: false,
   args: { type: "object", properties: {}, additionalProperties: false },
-  run: (s) => ({ pdfs: (s.doc.cutFixes ?? []).map((f) => ({ pdf: f.pdf.name, panels: f.panels, areas: f.areas, sizes: f.sizes, added: f.added.map((x) => ({ panel: panelAt(x.page, middleOf(x)), ...x })), ...(f.extras ? { extras: f.extras } : {}) })) }),
+  run: (s) => ({ pdfs: (s.doc.cutFixes ?? []).map((f) => ({ pdf: f.pdf.name, panels: f.panels, areas: f.areas, sizes: f.sizes, added: f.added.map((x) => ({ panel: panelAt(x.page, middleOf(x)), ...x })), ...(f.extras ? { extras: f.extras } : {}), ...(f.site ? { site: f.site } : {}) })) }),
 });

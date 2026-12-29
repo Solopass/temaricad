@@ -9,7 +9,7 @@ import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { newDocument } from "../api/session";
-import { fixesOf } from "../kernel/cutFixes";
+import { fixesOf, isEmpty } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
@@ -21,6 +21,7 @@ import { today } from "../state/savedJob";
 import { recutJob, recutLines } from "../state/recut";
 import { CUTS_FILE, DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
 import { SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
+import { MEASURE_FILE, resultWords, siteName } from "../state/siteSizes";
 import { writeAtomic } from "./atomicWrite";
 import { edgesTold } from "./cutList";
 import { openHere } from "./openPdf";
@@ -38,6 +39,8 @@ export interface JobAsk {
   oldPdf?: string;
   /** Panels to release for cutting: "P-1, P-7", "all" or "none". */
   release?: string;
+  /** What was measured on site, and which panels take up the difference: "S-3 = 40' 3 1/4\"" and "S-3 = right". */
+  site?: { measured?: string; take?: string };
   /** What the one color of a job that ran before is called. */
   name?: string;
   /** Damaged panels to cut again, "P-7 x 2", and nothing else. */
@@ -95,7 +98,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     return { folder: join(folder, r.name), first: SUMMARY_FILE, recut: r.no, panels: r.panels.map(({ width, height, ...p }) => ({ ...p, cut: `${lengthText(width, r.units)} x ${lengthText(height, r.units)}` })), from: r.from, ...(r.rest.length ? { onNoPiece: r.rest, ...(r.sheets ? { newFullSheets: r.sheets } : {}) } : {}), notes: recutLines(r), files: r.files.map((f) => f.name), job: "The job itself did not change: same numbers, counts and sheets to buy." };
   }
   if (ask.name && old?.colors?.length !== 1) throw new Error("--name is for a job with one color. For several, write it at the color in job.json.");
-  const given = { set: ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(fixes ? { fixes } : {}) };
+  const given = { set: ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.site ? { site: ask.site } : {}), ...(fixes ? { fixes } : {}) };
   const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;
   const carried = ask.pdf ? (await carryJob({ ...given, job: old!, old: { open: await openHere(was), bytes: oldBytes, name: basename(was) }, now: { open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called } }))! : null;
   const run = carried?.run ?? (await runJob({ ...given, ...(ask.release === undefined ? {} : { release: ask.release }), open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called, old }))!;
@@ -117,7 +120,9 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   }
   for (const f of run.files) write(f.name, f.data);
   if (run.drawing) write(DRAWING, run.drawing);
-  if (run.kind === "list" && !existsSync(drawing)) write(FIXES, serializeDocument(newDocument()));
+  const own = run.kind === "list" ? run.fixes : undefined;
+  if (own) write(FIXES, serializeDocument({ ...(drawn ?? newDocument()), cutFixes: [...(drawn?.cutFixes ?? []).filter((f) => f !== fixes), ...(isEmpty(own) ? [] : [own])] }));
+  else if (run.kind === "list" && !existsSync(drawing)) write(FIXES, serializeDocument(newDocument()));
   else if (carried && drawn) write(FIXES, serializeDocument({ ...drawn, cutFixes: [...(drawn.cutFixes ?? []).filter((f) => f !== fixes), ...(carried.fixes ? [carried.fixes] : [])] }));
   for (const f of run.stale) rmSync(join(folder, f), { force: true });
   write(JOB, jobFileText(run.job));
@@ -140,12 +145,13 @@ function listAnswer({ done, cuts }: ListRun, folder: string, pdf: string, { look
     first: SUMMARY_FILE,
     colors: done.lists.map(({ name, list, stock, open }) => ({ color: name, panels: list.count, sizes: list.sizes.length, face: areaText(list.face, units), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), number1: list.sizes.filter((s) => s.id.endsWith("-1")).map((s) => `${s.id}: ${say(s.width)} x ${say(s.height)}`)[0] ?? null, ...(stock ? { fullSheets: stock.sheets } : {}), edges: edgesTold(list), ...(({ open, waiting, released }) => ({ noOpenQuestion: open, waiting, released }))(totalOf(open.sizes)) })),
     holds: waitingIn(done),
+    ...(done.site.results.length ? { onSite: done.site.results.map((r) => `${siteName(r.site.no)}: ${say(r.site.measured)}${r.span ? `, drawn ${say(r.site.instead ?? r.span.drawn)}` : ""}: ${resultWords(r, done.lists.map((l) => l.list), (k) => done.lists.flatMap((l) => l.numbers).find((q) => q.key === k)?.id ?? "a panel")}`) } : {}),
     ...(cuts ? { cutting: { files: cuts.files, panels: cuts.inFiles, ...(cuts.sheets ? { fullSheets: toldSheets(cuts.sheets) } : {}), ...(cuts.left.length ? { left: cuts.left } : {}), check: cuts.check } } : {}),
     questions: done.message,
     look,
     ...(done.others.length ? { notInJob: done.others } : {}),
     ...common,
-    next: `After an answer: correct panels with cutlist.set, cutlist.omit, cutlist.keep or cutlist.add on "${join(folder, FIXES)}" --pdf "${pdf}", or give a rule here, and run ${again} again. --answered 2,3 takes those numbers off the list and frees the panels they held. Panels keep their numbers. --release "P-1, P-7" notes that you release them for cutting: only you decide that.`,
+    next: `After an answer: correct panels with cutlist.set, cutlist.omit, cutlist.keep or cutlist.add on "${join(folder, FIXES)}" --pdf "${pdf}", or give a rule here, and run ${again} again. --answered 2,3 takes those numbers off the list and frees the panels they held. Panels keep their numbers. --measured "S-3 = 40' 3 1/4\\"" gives a length measured on site, by its number in "${MEASURE_FILE}", and --take "S-3 = right" says which panels take up the difference: a person decides that. --release "P-1, P-7" notes that you release them for cutting: only you decide that.`,
   };
 }
 function holesAnswer({ done }: HolesRun, folder: string, common: Record<string, unknown>, again: string): Record<string, unknown> {

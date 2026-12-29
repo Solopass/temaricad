@@ -131,3 +131,13 @@ test("tcad job folder --recut writes a folder beside the files of the job", asyn
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a panel with a size measured on site is cut again with that size", async () => {
+  const measured = savedOf(await listJob({}, { old: first.job, site: { measured: 'S-1 = 225 1/2"', take: "S-1 = right" } }));
+  const id = measured.job.last!.numbers[Object.keys(measured.job.last!.numbers)[0]].find((q) => Math.abs(q.width - 31.5 * 25.4) < 0.1)!.id;
+  const r = await again(measured, id, { fixes: measured.fixes! });
+  const was = Object.entries(unzipSync(measured.cutting!)).find(([k]) => k.endsWith(`/${id}_back.dxf`))![1];
+  expect(r.files.find((f) => f.name.endsWith(".dxf"))!.data).toBe(strFromU8(was));
+  // The folds add 1" on each side.
+  expect(r.text).toContain('33 1/2"');
+});

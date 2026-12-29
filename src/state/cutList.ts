@@ -94,6 +94,8 @@ export interface CutPiece {
   hand?: "size" | "out" | "added" | "right";
   /** Its size as it was read, when another one was given. */
   read?: [number, number];
+  /** Its size by the sheet and the corrections, when a size measured on site made it another one. */
+  drawnSize?: [number, number];
 }
 export interface CutArea {
   letter: string;
@@ -123,7 +125,7 @@ export interface CutSize {
   rect: boolean;
   /** What is cut out of it, or how its corners lie. */
   words: string;
-  written: "written" | "drawn" | "width written" | "height written" | "by hand";
+  written: "written" | "drawn" | "width written" | "height written" | "by hand" | "on site";
   areas: [string, number][];
   /** How many of them are not certain. */
   unsure: number;
@@ -660,7 +662,7 @@ function readAnew(p: CutPage, color: SheetColor, given: number | undefined, unit
 }
 
 /** Panels near to each other are one area. */
-function together(boxes: Box[], reach: number): number[] {
+export function together(boxes: Box[], reach: number): number[] {
   const of = boxes.map((_, i) => i);
   const root = (i: number): number => (of[i] === i ? i : (of[i] = root(of[i])));
   const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].minX - boxes[b].minX);
@@ -872,13 +874,17 @@ function putIn(a: CutAdd, r: Read, areas: CutArea[]): Found {
   return { key: panelAt(a.page, c), page: a.page, area: area.letter, ring, box, width: size[0], height: size[1], face: 0, written: [true, true], hidden: false, out: area.out, id: "", shape: [], hand: "added", drawn, dims: [null, null], own: framed(ring), r };
 }
 
-/** Does to a panel what was said by hand. Its cutouts keep their size and stay at the side they are at. */
+/** Does to a panel what was said by hand. */
 function correct(p: Found, fix: CutFix) {
   if (fix.out) return void (p.hand = "out");
   const [w, h] = [fix.width ?? p.width, fix.height ?? p.height];
   if (!fix.width && !fix.height) return void (p.hand ??= "right");
   p.read ??= [p.width, p.height];
   p.hand = "size";
+  resize(p, w, h);
+}
+/** Its cutouts keep their size and stay at the side they are at. */
+function resize(p: Found, w: number, h: number) {
   const level = p.shape.every((a, i) => { const b = p.shape[(i + 1) % p.shape.length]; return Math.abs(a.x - b.x) < 3 || Math.abs(a.y - b.y) < 3; });
   p.shape = p.shape.map((q) => (level ? { x: q.x > p.width / 2 ? q.x + w - p.width : q.x, y: q.y > p.height / 2 ? q.y + h - p.height : q.y } : { x: (q.x * w) / p.width, y: (q.y * h) / p.height }));
   [p.width, p.height] = [w, h];
@@ -1067,6 +1073,16 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     if (p.fix) correct(p, p.fix);
     if (p.hand === "size" || p.hand === "added") p.written = [true, true];
   }
+  // The wall is not quite what is drawn, and someone said which panels take up the difference.
+  for (const [i, k] of (["width", "height"] as const).entries()) for (const [key, by] of (fixes?.site ?? []).flatMap((s) => (s.side === k ? (s.moves ?? []) : []))) {
+    const p = pieces.find((q) => !q.out && samePanel(q.key, key));
+    if (!p) continue;
+    const to: [number, number] = [p.width, p.height];
+    to[i] += by;
+    if (to[i] < LEAST) continue;
+    p.drawnSize ??= [p.width, p.height];
+    resize(p, ...to);
+  }
 
   // ---- One number for each size ----
   const same = (a: CutPiece, b: CutPiece) => Math.abs(a.width - b.width) < 0.05 && Math.abs(a.height - b.height) < 0.05 && isRect(a) === isRect(b) && (isRect(a) || (a.shape.length === b.shape.length && a.shape.some((_, s) => a.shape.every((q, i) => dist(q, b.shape[(i + s) % b.shape.length]) < 9.6))));
@@ -1109,7 +1125,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     for (const p of k) in_.set(p.area, (in_.get(p.area) ?? 0) + 1);
     const q = k[0];
     const [dw, dh] = reach(q.shape, fold);
-    return { id, width: q.width, height: q.height, cutWidth: wide(boxOf(q.shape)) + dw, cutHeight: q.height + dh, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, its ends plumb and ${say(Math.round((q.height / Math.cos(q.own.slope)) / step) * step)} high, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: k.every((p) => p.hand === "size" || p.hand === "added") ? "by hand" : w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
+    return { id, width: q.width, height: q.height, cutWidth: wide(boxOf(q.shape)) + dw, cutHeight: q.height + dh, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, its ends plumb and ${say(Math.round((q.height / Math.cos(q.own.slope)) / step) * step)} high, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: k.every((p) => p.drawnSize) ? "on site" : k.every((p) => p.hand === "size" || p.hand === "added") ? "by hand" : w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
   });
   for (const a of areas) {
     const mine = pieces.filter((p) => p.area === a.letter && (a.out || !p.out));
@@ -1149,7 +1165,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     const [side, written, drawn] = [i ? ("height" as const) : ("width" as const), v, Math.round(p.drawn[i] / step) * step];
     const same = differ.find((q) => q.id === p.id && q.page === p.page && q.area === p.area && q.side === side && Math.abs(q.written - written) < 0.1 && Math.abs(q.drawn - drawn) < 0.1);
     if (same) { if (!same.pieces.includes(p.key)) same.pieces.push(p.key); }
-    else if (Math.abs(written - drawn) > 0.1) differ.push({ id: p.id, pieces: [p.key], page: p.page, area: p.area, box: p.box, side, written, drawn, used: p[side], why });
+    else if (Math.abs(written - drawn) > 0.1) differ.push({ id: p.id, pieces: [p.key], page: p.page, area: p.area, box: p.box, side, written, drawn, used: p.drawnSize?.[i] ?? p[side], why });
   }
   differ.sort((a, b) => a.page - b.page || a.area.localeCompare(b.area) || a.id.localeCompare(b.id, "en", { numeric: true }));
   if (differ.length) {

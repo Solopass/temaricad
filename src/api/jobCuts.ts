@@ -1,6 +1,6 @@
 // The counted panels of a job as a drawing, and a cutting file for every panel number. The drawing is made apart from any
 // open one, with the same commands that a person would run one after the other: cutlist.draw, panels.number, panels.cut.
-import type { CutExtra, CutFixes, CutFold, CutHardware, CutStock } from "../kernel/cutFixes";
+import { type CutExtra, type CutFixes, type CutFold, type CutHardware, type CutStock, isEmpty } from "../kernel/cutFixes";
 import type { CadDocument } from "../kernel/types";
 import { type CutList, type CutPage, shownName } from "../state/cutList";
 import { drawArgs, originOf } from "../state/cutPanels";
@@ -66,7 +66,7 @@ export async function jobCuts(list: CutList, o: JobCutsOptions): Promise<JobCuts
   const given: CutExtra = { color: o.color, ...(o.fold ? { fold: o.fold } : {}), ...(o.bend === undefined ? {} : { bend: o.bend }), ...(o.waste === undefined ? {} : { waste: o.waste }), ...(o.stock ? { stock: o.stock } : {}), ...(o.hardware ? { hardware: { ...old?.hardware, ...o.hardware } } : {}) };
   const extras = o.fold || o.bend !== undefined || o.waste !== undefined || o.stock || o.hardware ? [...(was.extras ?? []).filter((e) => e !== old), { ...old, ...given }] : was.extras;
   const fixes: CutFixes = { ...was, pdf: o.pdf, ...(extras?.length ? { extras } : {}) };
-  const any = fixes.panels.length || fixes.areas.length || fixes.sizes.length || fixes.added.length || extras?.length;
+  const any = !isEmpty(fixes);
   const s = new Session({ ...blank, ...(list.units === "mm" ? { units: "mm" as const, standard: "ISO" as const } : {}), ...(any ? { cutFixes: [fixes] } : {}) });
   const run = <T>(name: string, args: Record<string, unknown>): T => {
     const r = execute(s, name, args);

@@ -222,54 +222,76 @@ export function printLabels(labels: Label[], { list, name }: WallColor, pdf: str
 const MARGIN = 12;
 const ROW = 7;
 
+/** Pages to write on: words from the top down, and rows with a cell for every column. */
+export function listPaper(units: SheetUnits, title: string) {
+  const size = paperOf(units);
+  const room = size.w - 2 * MARGIN;
+  const pages: { sheet: PaperSheet; of: string }[] = [];
+  let marks: Mark[] = [];
+  let y = 0;
+  return {
+    room,
+    page(of: string) {
+      marks = [];
+      pages.push({ sheet: { dl: { marks, bbox: null }, paper: { w: size.w, h: size.h } }, of });
+      y = size.h - MARGIN;
+    },
+    skip(by: number) {
+      y -= by;
+    },
+    /** Whether so many rows still have room. */
+    fits: (rows: number, h = ROW) => y - rows * h >= MARGIN + 6,
+    put(str: string, h: number, bold = false) {
+      for (const l of wrapText(str, h, room, bold && { bold: true })) {
+        y -= 1.4 * h;
+        marks.push(text(l, MARGIN, y + 0.3 * h, h, { bold }));
+      }
+    },
+    /** Cells from the left, each in its column. */
+    row(widths: number[], cells: (string | Mark[])[], bold = false) {
+      y -= ROW;
+      let x = MARGIN;
+      for (const [i, c] of cells.entries()) {
+        if (typeof c === "string") {
+          if (c) marks.push(line(c, x + 1, y + 2.3, 3.3, widths[i] - 2, { bold, least: 1.8 }));
+        } else marks.push(...c.map((m) => (m.t === "text" ? { ...m, pos: { x: m.pos.x + x, y: m.pos.y + y } } : m.t === "stroke" ? { ...m, pts: m.pts.map((p) => ({ x: p.x + x, y: p.y + y })) } : m)));
+        x += widths[i];
+      }
+      marks.push(stroke([{ x: MARGIN, y }, { x: MARGIN + room, y }], bold ? 0.4 : 0.13, bold ? INK : GRAY, false));
+    },
+    done(): Uint8Array {
+      for (const [i, { sheet, of }] of pages.entries()) {
+        const same = pages.filter((p) => p.of === of);
+        sheet.dl.marks.push(line(`${of}${same.length > 1 ? `, page ${same.indexOf(pages[i]) + 1} of ${same.length}` : ""}`, MARGIN, 8, 2.8, room - 30), text(`${i + 1} / ${pages.length}`, size.w - MARGIN, 8, 2.8, { align: "right" }));
+      }
+      return pdfBytes(plotSheets(pages.map((p) => p.sheet), { paper: size, landscape: false, scale: 1, title, compress: true }).pdf);
+    },
+  };
+}
+/** An empty box to write in, in a row. */
+export const blank = (x: number, w: number): Mark => stroke(rect(x, 1.2, w, ROW - 2.4), 0.2);
+
 /** A page or more for every wall, to write on: how many of each number are cut, packed and hung. All walls together come first. */
 export function wallPdf(colors: WallColor[], states: Map<string, PanelState>, pdf: string, warning: string, numberOf?: NumberOf): Uint8Array {
   const { units } = colors[0].list;
   const walls = wallsOf(colors, numberOf);
-  const size = paperOf(units);
-  const room = size.w - 2 * MARGIN;
   const say = (a: number, b: number) => `${lengthText(a, units)} x ${lengthText(b, units)}`;
-  const pages: { sheet: PaperSheet; of: string }[] = [];
-  let marks: Mark[] = [];
-  let y = 0;
-  const page = (of: string) => {
-    marks = [];
-    pages.push({ sheet: { dl: { marks, bbox: null }, paper: { w: size.w, h: size.h } }, of });
-    y = size.h - MARGIN;
-  };
-  const put = (str: string, h: number, bold = false) => {
-    for (const l of wrapText(str, h, room, bold && { bold: true })) {
-      y -= 1.4 * h;
-      marks.push(text(l, MARGIN, y + 0.3 * h, h, { bold }));
-    }
-  };
-  /** Cells from the left, each in its column. */
-  const row = (widths: number[], cells: (string | Mark[])[], bold = false) => {
-    y -= ROW;
-    let x = MARGIN;
-    for (const [i, c] of cells.entries()) {
-      if (typeof c === "string") {
-        if (c) marks.push(line(c, x + 1, y + 2.3, 3.3, widths[i] - 2, { bold, least: 1.8 }));
-      } else marks.push(...c.map((m) => (m.t === "text" ? { ...m, pos: { x: m.pos.x + x, y: m.pos.y + y } } : m.t === "stroke" ? { ...m, pts: m.pts.map((p) => ({ x: p.x + x, y: p.y + y })) } : m)));
-      x += widths[i];
-    }
-    marks.push(stroke([{ x: MARGIN, y }, { x: MARGIN + room, y }], bold ? 0.4 : 0.13, bold ? INK : GRAY, false));
-  };
+  const { room, page, skip, fits, put, row, done } = listPaper(units, `${pdf} per wall`);
   const total = walls.reduce((s, w) => s + w.panels, 0);
 
   const over = "All walls";
   page(over);
   put(`${pdf}: panels per wall`, 5.5, true);
-  y -= 1;
+  skip(1);
   put(colors.map((c) => c.name).join("; "), 3.4);
   put("Each wall has its own list on the next pages. Write in how many panels of each number are cut, packed and hung, so that a missing one shows before the crew stands at the wall. The numbers are those on the labels.", 3.2);
   put(warning, 3.2, true);
-  y -= 3;
+  skip(3);
   const first = [86, 40, 30, room - 156];
   const head = ["Wall", "Page and areas", "Panels", "Face"];
   row(first, head, true);
   for (const w of walls) {
-    if (y - 2 * ROW < MARGIN + 6) {
+    if (!fits(2)) {
       page(over);
       row(first, head, true);
     }
@@ -286,15 +308,15 @@ export function wallPdf(colors: WallColor[], states: Map<string, PanelState>, pd
     put(`${n(w.panels, "panel")}, ${areaText(w.face, units)}. Page ${w.page} of ${pdf}${w.areas.length ? `, area${w.areas.length > 1 ? "s" : ""} ${w.areas.join(", ")} on the marked PDF` : ""}.`, 3.4);
     if (wait) put(`${wait === w.panels ? (wait === 1 ? "The panel waits" : "All of them wait") : `${wait} of them ${wait === 1 ? "waits" : "wait"}`} for an answer: do not cut ${wait === 1 ? "it" : "them"} yet.`, 3.4, true);
     if (open) put(`${open} ${open === 1 ? "has" : "have"} no open question, but nobody has released ${open === 1 ? "it" : "them"} for cutting yet.`, 3.4, true);
-    y -= 2;
+    skip(2);
     let color = "";
     row(cols, names, true);
     for (const r of w.rows) {
       const next = colors.length > 1 && r.color !== color;
-      if (y - (next ? 2 : 1) * ROW < MARGIN + 6) {
+      if (!fits(next ? 2 : 1)) {
         page(w.name);
         put(`${w.name}, continued`, 4.5, true);
-        y -= 2;
+        skip(2);
         row(cols, names, true);
         color = "";
       }
@@ -302,16 +324,12 @@ export function wallPdf(colors: WallColor[], states: Map<string, PanelState>, pd
       color = r.color;
       const k = r.pieces.length;
       const waits = r.pieces.filter((p) => stateName(states.get(p.key)) === "waiting").length;
-      const box: Mark[] = [stroke(rect(1, 1.2, 7, ROW - 2.4), 0.2), text(`of ${k}`, 9, 2.3, 2.8)];
+      const box: Mark[] = [blank(1, 7), text(`of ${k}`, 9, 2.3, 2.8)];
       const { list } = colors.find((c) => c.name === r.color)!;
       row(cols, [r.id, say(r.size.width, r.size.height), list.fold ? say(r.size.cutWidth, r.size.cutHeight) : "folds not given", String(k), box, box, box, waits ? String(waits) : ""]);
     }
-    if (y - ROW < MARGIN + 6) page(w.name);
+    if (!fits(1)) page(w.name);
     row(cols, ["Total", "", "", String(w.panels), "", "", "", ""], true);
   }
-  for (const [i, { sheet, of }] of pages.entries()) {
-    const same = pages.filter((p) => p.of === of);
-    sheet.dl.marks.push(line(`${of}${same.length > 1 ? `, page ${same.indexOf(pages[i]) + 1} of ${same.length}` : ""}`, MARGIN, 8, 2.8, room - 30), text(`${i + 1} / ${pages.length}`, size.w - MARGIN, 8, 2.8, { align: "right" }));
-  }
-  return pdfBytes(plotSheets(pages.map((p) => p.sheet), { paper: size, landscape: false, scale: 1, title: `${pdf} per wall`, compress: true }).pdf);
+  return done();
 }

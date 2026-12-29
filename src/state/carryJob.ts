@@ -5,7 +5,7 @@
 // One rule goes before all others: a panel number stands for one size and shape for good. Lists and cutting files with it may
 // be out already, so a panel that changed gets a new number, and the old one is never given to another panel.
 import type { Box } from "../kernel/colorFaces";
-import { type CutAdd, type CutFix, type CutFixes, middleOf, noFixes, panelAt, placeOf, samePanel } from "../kernel/cutFixes";
+import { type CutAdd, type CutFix, type CutFixes, type SiteSize, middleOf, noFixes, panelAt, placeOf, samePanel } from "../kernel/cutFixes";
 import { isImperial } from "../kernel/panels";
 import { lengthText } from "../kernel/readPanels";
 import { pointInRing } from "../kernel/regionOps";
@@ -26,6 +26,8 @@ import { type HoleJobResult, marksIn } from "./holeJob";
 import { findHoles, panelSize, panelsWithNumbers } from "./panelHoles";
 import { type PanelJob, SUMMARY_FILE, listOptions, recalledIn } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
+import { sizeBefore } from "./siteSpans";
+import { type SpanNumber, siteName } from "./siteSizes";
 import { type Placed, partnersOf, sameOutline } from "./samePlace";
 
 export const CHANGES_FILE = "What changed.txt";
@@ -244,7 +246,7 @@ async function carryList(i: CarryInput): Promise<CarriedJob | undefined> {
       const t = pages.to.get(p.page);
       if (!t) return null;
       const ring = p.ring.map((q) => onto(t.fit, q));
-      return { page: t.page, wall: p.area, ring, box: boxOf(ring), p, read: p.read ?? [p.width, p.height] };
+      return { page: t.page, wall: p.area, ring, box: boxOf(ring), p, read: p.read ?? sizeBefore(p) };
     };
     const placed = old.pieces.map((p) => ({ p, at: place(p) }));
     const mine = placed.flatMap(({ at }) => (at ? [at] : []));
@@ -278,7 +280,7 @@ async function carryList(i: CarryInput): Promise<CarriedJob | undefined> {
     ...(job.scale ? { scale: scaleTo(job.scale)! } : {}),
     ...(job.colors ? { colors: job.colors.length ? kept : [] } : {}),
     ...(job.released ? { released: Object.fromEntries(Object.entries(job.released).map(([c, all]) => [renamed.get(c.toLowerCase()) ?? c, all])) } : {}),
-    last: { ...last, print, numbers, result: { colors: last.result.colors.map((c) => ({ ...c, color: renamed.get(c.color.toLowerCase()) ?? c.color })) } },
+    last: { ...last, print, numbers, ...(last.spans ? { spans: last.spans.map((s) => spanTo(s, pages)) } : {}), result: { colors: last.result.colors.map((c) => ({ ...c, color: renamed.get(c.color.toLowerCase()) ?? c.color })) } },
   };
   await i.on?.("Counting with what was carried over\u2026");
   const run = await runListJob({ open: i.now.open, bytes: i.now.bytes, name: i.now.name, ...(i.now.pdf ? { pdf: i.now.pdf } : {}), ...(i.now.path ? { path: i.now.path } : {}), old: going, ...(i.set ? { set: i.set } : {}), ...(i.answered ? { answered: i.answered } : {}), ...(fixes ? { fixes } : {}), reopen, page: readNew, ...(i.stop ? { stop: i.stop } : {}) });
@@ -420,6 +422,16 @@ function numbersFor(l: OneColor, had: CutNumber[]): CutNumber[] {
   return [...over.values(), ...out];
 }
 
+/** A length to measure goes along to where it is now. One whose page is gone is on page 0, so that nothing else gets its number. */
+function spanTo<T extends SpanNumber>(s: T, pages: Pages): T {
+  const t = pages.to.get(s.page);
+  if (!t) return { ...s, page: 0 };
+  const wide = s.side === "width";
+  const [a, b] = [s.from, s.to].map((v) => onto(t.fit, wide ? { x: v, y: s.at } : { x: s.at, y: v }));
+  const r = (v: number) => +v.toFixed(2);
+  return { ...s, page: t.page, from: r(wide ? a.x : a.y), to: r(wide ? b.x : b.y), at: r(wide ? a.y : a.x) };
+}
+
 /** Corrections, for the panels they were made for. What was said about a panel that has changed since is not taken along. */
 function moveFixes(f: CutFixes, lists: OneColor[], pages: Pages, renamed: Map<string, string>): { fixes: CutFixes; lines: string[] } {
   const out: CutFixes = noFixes(f.pdf);
@@ -517,6 +529,34 @@ function moveFixes(f: CutFixes, lists: OneColor[], pages: Pages, renamed: Map<st
     if (pages.pairs.some((p) => p.now === t.page && p.view?.changes.some((q) => q.box && touch(q.box, here)))) lines.push(`${what} is still counted, but the sheet has changed there: look at it.`);
   }
   if (f.extras) out.extras = f.extras.map(colorTo);
+  // ---- Measured on site ----
+  const site: SiteSize[] = [];
+  for (const { who, moves, ...s } of f.site ?? []) {
+    const place = spanTo(s, pages);
+    if (!place.page) {
+      lines.push(`${siteName(s.no)}, measured on site, is gone with its page.`);
+      continue;
+    }
+    // The panels along it, and those that took something up.
+    const row = lists.flatMap((l) => l.old.filter((o) => {
+      if (o.p.out || o.p.page !== s.page) return false;
+      const b = o.p.box;
+      const [lo, hi, a, c] = s.side === "width" ? [b.minX, b.maxX, b.minY, b.maxY] : [b.minY, b.maxY, b.minX, b.maxX];
+      return (lo < s.to + 5 && hi > s.from - 5 && a < s.at && c > s.at) || moves?.some(([k]) => samePanel(k, o.p.key));
+    }).map((o) => ({ o, b: l.to.get(o) })));
+    const asDrawn = row.length > 0 && row.every(({ o, b }) => o.p.hand === "added" || (b && asBefore(o, b)));
+    if (!asDrawn && s.instead !== undefined) {
+      lines.push(`${siteName(s.no)}, measured on site as ${lengthText(s.measured, lists[0].before.units)}, was compared with ${lengthText(s.instead, lists[0].before.units)} on the old drawing. Its wall is drawn differently now, so it was not taken along. Type it again with what the new drawing says there.`);
+      continue;
+    }
+    const keyOf = (k: string) => row.find(({ o }) => samePanel(o.p.key, k))?.b?.p.key;
+    const named = Array.isArray(who) ? who.flatMap((k) => keyOf(k) ?? []) : who;
+    const still = asDrawn && who !== undefined && (!Array.isArray(who) || named!.length === who.length);
+    site.push({ ...place, ...(still ? { who: named! } : {}) });
+    if (asDrawn) taken++;
+    else lines.push(`${siteName(s.no)}, measured on site as ${lengthText(s.measured, lists[0].before.units)}, is on a wall that is drawn differently now. The measurement was taken along${who === undefined ? "" : ", and which panels take up the difference has to be chosen again"}.`);
+  }
+  if (site.length) out.site = site;
   if (taken) lines.unshift(`${n(taken, "correction")} taken along.`);
   return { fixes: out, lines };
 }
