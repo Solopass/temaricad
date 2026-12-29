@@ -131,7 +131,7 @@ test("a damaged panel is cut again from the saved job, and the next saved job kn
   await act(async () => w.button("Save Recut").click());
   await w.until(() => w.el.textContent!.includes("Recut 1 is saved."));
   expect(saved!.name).toBe("Recut 1 - P-1 x 2.zip");
-  expect(Object.keys(unzipSync(saved!.data)).sort()).toEqual(["DO NOT CUT YET - P-1 x 2_back.dxf", "Read this first.txt", "Recut labels.pdf"]);
+  expect(Object.keys(unzipSync(saved!.data)).sort()).toEqual(["DO NOT CUT YET - Oak - P-1 x 2_back.dxf", "Read this first.txt", "Recut labels.pdf"]);
   const two = await w.save();
   expect(two.job.recuts).toMatchObject([{ no: 1, panels: [{ panel: "P-1", count: 2 }] }]);
   expect(w.el.textContent).toContain("Nothing changed");

@@ -146,7 +146,7 @@ test("the counted panels go on the drawing, and the cutting files have their num
   expect(r).toMatchObject({ placed: 16, tellUser: expect.stringContaining("Don't call the list certain") });
   const cuts = await call("export_panel_cuts", { path: "cuts.zip" });
   const files = Object.keys(unzipSync(readFileSync(join(dir, "cuts.zip")))).filter((f) => f.endsWith(".dxf"));
-  expect(files.sort()).toEqual(list.sizes.map((s: { panel: string }) => `${s.panel}_face.dxf`).sort());
+  expect(files.sort()).toEqual(list.sizes.map((s: { panel: string }) => `PANEL COLOR A- OAK - ${s.panel}_face.dxf`).sort());
   expect(JSON.stringify(cuts)).toContain("NO PANEL HAS HOLES");
   // Its own panels are drawn again without asking; the user's drawing goes back in one step.
   await call("correct_cut_list", { action: "leave_out", panel: (await call("read_cut_list", { path: "wall.pdf", color: "oak" })).doubts[0].ids[0] });

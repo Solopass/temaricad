@@ -1,7 +1,8 @@
 // Files for the shop that cuts the panels: one full-size DXF for each panel number, zipped with a cutting list and
 // a page of instructions. Cutting shops ask for closed outlines at 1:1 in model space, one layer for each kind of
 // work, one part in a file and nothing else: no text, dimensions or frames (SendCutSend, Xometry, lasercut.parts,
-// CutPro). So what a person has to know stands in the file name, the list and the instructions.
+// CutPro). So what a person has to know stands in the file name, the list and the instructions. Only the number and the
+// type and color of a panel are also in the file, on a layer of their own that says that it isn't cut.
 import { strToU8, zipSync } from "fflate";
 import { type FixingSettings, type Hold, fixings, rivetHole } from "../kernel/fixings";
 import { type FlatPattern, flatPattern } from "../kernel/flatPattern";
@@ -9,6 +10,7 @@ import { type Panel, type PanelLayout, type PanelPicture, isImperial, samePanel 
 import { sheetOrder } from "../kernel/panelOrder";
 import type { UnitSystem } from "../kernel/types";
 import { MM_PER } from "../kernel/units";
+import { textWidth } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
 import { structureDxf } from "./dxfFile";
 import { type Cell, writeXlsx } from "./xlsx";
@@ -54,6 +56,9 @@ export const LAYERS = [
   { name: "RIVET_FIXED", color: 4, what: "Hole for the one rivet that keeps the board in place. Drill through, at the size drawn." },
   { name: "RIVET_SLIDE", color: 30, what: "Holes for the other rivets. They are wider, so that the board can move. Drill through, at the size drawn." },
 ] as const;
+
+/** For what a panel is called. Cutting programs are given every layer, so the name itself says what it is not for. */
+export const NOTE_LAYER = { name: "NOTE_DO_NOT_CUT", color: 8, what: "Panel numbers and what the material is called, to know the pieces by. Nothing to cut: switch this layer off for the machine." } as const;
 
 /** FunderMax asks for a radius of at least 5 mm in inside corners; 1/4" is the next inch size. The hole in folded panels is our own start: no maker gives one. */
 export const defaultHole = (p: PanelLayout, unit: "in" | "mm") => (p.returns ? (unit === "in" ? 0.25 * MM_PER.in : 6) : unit === "in" ? 0.5 * MM_PER.in : 10);
@@ -114,6 +119,19 @@ interface CutPen {
   text(layer: string, at: Vec2, height: number, words: string, angle: number): void;
 }
 
+/** AutoCAD 2000 files are plain ASCII: other letters go out as AutoCAD writes them. */
+const dxfWords = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, " ").replace(/[^\x20-\x7e]/g, (c) => `\\U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+/** Lines of words in the middle of a panel, along its longer side, each as large as fits. Other programs draw letters up to 1.4 times as wide. */
+export function notesOn(pen: CutPen, rows: string[], { x, y, w, h }: { x: number; y: number; w: number; h: number }) {
+  const up = h > w;
+  const [long, short] = up ? [h, w] : [w, h];
+  const most = Math.min(50, (0.5 * short) / rows.length);
+  rows.forEach((words, k) => {
+    const off = ((rows.length - 1) / 2 - k) * 1.6 * most;
+    pen.text(NOTE_LAYER.name, up ? { x: x + w / 2 - off, y: y + h / 2 } : { x: x + w / 2, y: y + h / 2 + off }, Math.min(most, (0.6 * long) / textWidth(words, 1)), words, up ? 90 : 0);
+  });
+}
+
 /** Lines, circles and outlines as an AutoCAD 2000 file, the oldest kind that says which units it is in. In mm; `draw` puts them in the order of the work. */
 export function plainDxf(unit: "in" | "mm", layers: { name: string; color: number }[], draw: (pen: CutPen) => void): string {
   const k = unit === "in" ? 1 / MM_PER.in : 1;
@@ -134,26 +152,42 @@ export function plainDxf(unit: "in" | "mm", layers: { name: string; color: numbe
       g(0, "LWPOLYLINE", 8, layer, 90, points.length, 70, closed ? 1 : 0);
       for (const v of points) g(10, n(v.x), 20, n(v.y), ...(v.bulge ? [42, String(+v.bulge.toFixed(9))] : []));
     },
-    text: (layer, at, height, words, angle) => g(0, "TEXT", 8, layer, 10, n(at.x), 20, n(at.y), 30, "0.0", 40, n(height), 1, words.replace(/[^\x20-\x7e]/g, "?"), 50, `${angle}.0`, 72, 1, 11, n(at.x), 21, n(at.y), 31, "0.0", 73, 2),
+    text: (layer, at, height, words, angle) => g(0, "TEXT", 8, layer, 10, n(at.x), 20, n(at.y), 30, "0.0", 40, n(height), 1, dxfWords(words), 50, `${angle}.0`, 72, 1, 11, n(at.x), 21, n(at.y), 31, "0.0", 73, 2),
   });
   g(0, "ENDSEC");
   return `${structureDxf(out, { sheets: [], page: { paper: { w: 420, h: 297 }, tags: [] }, imperial: unit === "in", dimVars: [], safe: (t) => t, comment: "" }).join("\r\n")}\r\n`;
 }
 
-/** One part as a file. */
-export function cutDxf(part: CutPart, unit: "in" | "mm"): string {
+/** One part as a file. `notes`: what it is called, on the layer that isn't cut. */
+export function cutDxf(part: CutPart, unit: "in" | "mm", notes: string[] = []): string {
   const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide][i].length);
-  return plainDxf(unit, [...used], (pen) => {
+  return plainDxf(unit, [...used, ...(notes.length ? [NOTE_LAYER] : [])], (pen) => {
     // In the order the shop works: the piece comes loose last.
     for (const [layer, list] of [["DRILL", part.drill], ["RIVET_FIXED", part.fixed], ["RIVET_SLIDE", part.slide]] as const) for (const { c, r } of list) pen.circle(layer, c, r);
     for (const [a, b] of part.grooves) pen.line("VGROOVE", a, b);
     for (const [a, b] of part.slits) pen.line("SLIT", a, b);
     for (const ring of [...part.cut.slice(1), part.cut[0]]) pen.outline("CUT", ring, true);
+    if (notes.length) notesOn(pen, notes, { x: 0, y: 0, w: part.width, h: part.height });
   });
+}
+/** What a file makes the machine do, without the words in it: two files that are the same here cut the same. */
+export function workOf(dxf: string): string {
+  const lines = dxf.split(/\r?\n/);
+  const out: string[][] = [];
+  for (let i = lines.indexOf("ENTITIES") + 1; i > 0 && i + 1 < lines.length && lines[i + 1] !== "ENDSEC"; i += 2) {
+    const [code, value] = [lines[i].trim(), lines[i + 1]];
+    if (code === "0") out.push([value]);
+    // Handles only count the records of a file.
+    else if (code !== "5" && code !== "330") out.at(-1)?.push(`${code} ${value}`);
+  }
+  const units = lines[lines.indexOf("$INSUNITS") + 2];
+  return [units, ...out.filter((e) => !e.includes(`8 ${NOTE_LAYER.name}`)).map((e) => e.join("\n"))].join("\n\n");
 }
 
 /** Without the signs that Windows doesn't allow in the name of a file. */
 export const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/^[. ]+|[. ]+$/g, "");
+/** What the material is called, in front of the name of a file. Two colors have the same numbers, and files get moved out of their folders. */
+export const materialIn = (name: string | null | undefined) => { const s = name && fileSafe(fileSafe(name).slice(0, 60)); return s ? `${s} - ` : ""; };
 
 export interface CutFile {
   name: string;

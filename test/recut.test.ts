@@ -36,11 +36,11 @@ test("a released panel comes out as the same file, with a label, and the job sta
   const before = JSON.stringify(free.job);
   const r = await again(free, "p-1 x 2");
   expect(JSON.stringify(free.job)).toBe(before);
-  expect(r.panels).toMatchObject([{ panel: "P-1", count: 2, state: "released", hold: [], file: "P-1 x 2_back.dxf" }]);
+  expect(r.panels).toMatchObject([{ panel: "P-1", count: 2, state: "released", hold: [], file: "Oak - P-1 x 2_back.dxf" }]);
   const cut = unzipSync(free.cutting!);
-  const was = Object.entries(cut).find(([k]) => k.endsWith("/P-1_back.dxf"))![1];
-  expect(r.files.find((f) => f.name === "P-1 x 2_back.dxf")!.data).toBe(strFromU8(was));
-  expect(r.files.map((f) => f.name)).toEqual(["Read this first.txt", "P-1 x 2_back.dxf", "Recut labels.pdf"]);
+  const was = Object.entries(cut).find(([k]) => k.endsWith("/Oak - P-1_back.dxf"))![1];
+  expect(r.files.find((f) => f.name === "Oak - P-1 x 2_back.dxf")!.data).toBe(strFromU8(was));
+  expect(r.files.map((f) => f.name)).toEqual(["Read this first.txt", "Oak - P-1 x 2_back.dxf", "Recut labels.pdf"]);
   expect(r.text).toMatch(/^RECUT 1: 2 panels of wall\.pdf/);
   expect(without(r.job)).toEqual(free.job);
   // The next run of the job counts as before and still knows of the recut.
@@ -59,7 +59,7 @@ test("a panel that waits for an answer is marked in the name, on the page and as
   expect(r.text).toMatch(new RegExp(`DO NOT CUT ${notched} YET: it waits for no\\. \\d`));
   // Nobody has released anything in the first run.
   const open = await again(savedOf(first), "P-1");
-  expect(open.panels[0]).toMatchObject({ state: "open", file: "NOT RELEASED - P-1 x 1_back.dxf" });
+  expect(open.panels[0]).toMatchObject({ state: "open", file: "NOT RELEASED - Oak - P-1 x 1_back.dxf" });
 });
 
 test("it fits on a piece left over from a sheet, once, with room for the cutter", async () => {
@@ -82,9 +82,18 @@ test("it fits on a piece left over from a sheet, once, with room for the cutter"
   expect((await again(free, "P-1 x 2", { pieces: "50 1/2 x 52 3/4" })).from).toMatchObject([{ panels: [{ panel: "P-1", count: 2 }] }]);
 });
 
+test("files of an older version, without the name of the material, are still the same files", async () => {
+  const old = Object.fromEntries(Object.entries(unzipSync(free.cutting!)).map(([k, v]) => [k.replace("Oak - ", ""), k.endsWith(".dxf") ? strToU8(strFromU8(v).replaceAll("\r\nOak\r\n", "\r\nP-0\r\n")) : v]));
+  const [now, then] = [await again(free, "P-1"), await again({ ...free, cutting: zipSync(old) }, "P-1")];
+  expect(then.panels).toEqual(now.panels);
+  expect(then.from.map((f) => f.size)).toEqual(now.from.map((f) => f.size));
+  // What a recut notes doesn't depend on the name, so that no piece is offered twice.
+  expect(now.job.recuts![0].from![0]).not.toContain("Oak");
+});
+
 test("a file that is not what was cut the first time is held", async () => {
   const cut = unzipSync(free.cutting!);
-  const other = Object.fromEntries(Object.entries(cut).map(([k, v]) => [k, k.endsWith("/P-1_back.dxf") ? strToU8(strFromU8(v).replace("50.0", "51.0")) : v]));
+  const other = Object.fromEntries(Object.entries(cut).map(([k, v]) => [k, k.endsWith("/Oak - P-1_back.dxf") ? strToU8(strFromU8(v).replace(/(ENTITIES[^]*?\n)50\.0/, (_, start) => `${start}51.0`)) : v]));
   const r = await again({ ...free, cutting: zipSync(other) }, "P-1");
   expect(r.panels[0]).toMatchObject({ state: "waiting", hold: [expect.stringContaining("not the same")] });
   // Holes somebody drew in the drawing of the job are not in the new file.
@@ -121,7 +130,7 @@ test("tcad job folder --recut writes a folder beside the files of the job", asyn
     const r = tcad("job", out, "--recut", "P-1 x 2");
     expect(r.data).toMatchObject({ recut: 1, panels: [{ panel: "P-1", count: 2, state: "waiting", hold: [], cut: '50" x 26"' }] });
     expect(r.data.notes[0]).toMatch(/^DO NOT CUT P-1 yet: it waits for no\. \d/);
-    expect(readdirSync(r.data.folder).sort()).toEqual(["DO NOT CUT YET - P-1 x 2_back.dxf", "Read this first.txt", "Recut labels.pdf"]);
+    expect(readdirSync(r.data.folder).sort()).toEqual(["DO NOT CUT YET - PANEL COLOR A- OAK - P-1 x 2_back.dxf", "Read this first.txt", "Recut labels.pdf"]);
     expect(before.map(([f]) => [f, readFileSync(join(out, f)).toString("base64")])).toEqual(before);
     expect(tcad("job", out, "--recut", "P-1").data.recut).toBe(2);
     expect(tcad("job", out, "--recut", "P-1", "--gap", "1in").error.message).toContain("changes nothing in the job");
@@ -136,7 +145,7 @@ test("a panel with a size measured on site is cut again with that size", async (
   const measured = savedOf(await listJob({}, { old: first.job, site: { measured: 'S-1 = 225 1/2"', take: "S-1 = right" } }));
   const id = measured.job.last!.numbers[Object.keys(measured.job.last!.numbers)[0]].find((q) => Math.abs(q.width - 31.5 * 25.4) < 0.1)!.id;
   const r = await again(measured, id, { fixes: measured.fixes! });
-  const was = Object.entries(unzipSync(measured.cutting!)).find(([k]) => k.endsWith(`/${id}_back.dxf`))![1];
+  const was = Object.entries(unzipSync(measured.cutting!)).find(([k]) => k.endsWith(` - ${id}_back.dxf`))![1];
   expect(r.files.find((f) => f.name.endsWith(".dxf"))!.data).toBe(strFromU8(was));
   // The folds add 1" on each side.
   expect(r.text).toContain('33 1/2"');
