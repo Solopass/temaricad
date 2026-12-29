@@ -22,6 +22,8 @@ export interface JobCuts {
   left: { panels: string[]; why: string }[];
   /** Panels with one number that are not alike got numbers of their own. */
   renamed: { from: string; to: string }[];
+  /** The number each panel has there, by its key on the list. */
+  numbers: Map<string, string>;
   check: string[];
 }
 export interface JobCutsOptions {
@@ -60,8 +62,10 @@ export async function jobCuts(list: CutList, o: JobCutsOptions): Promise<JobCuts
   const drawn = run<{ panels: number; check?: string[] }>("cutlist.draw", await drawArgs(list, o.color, o.pages, o.pdf, o.open));
   const { changed } = run<{ changed: { from: string; to: string }[] }>("panels.number", {});
   // As panels.cut does, sorted by what waits for an answer.
-  const cut = partFiles(s.doc, drawnParts(s.doc, s.index.ctx), { state: (p) => o.states.get(originOf(p.e)?.key ?? "") });
-  const base = { doc: s.doc, panels: drawn.panels, renamed: changed.map(({ from, to }) => ({ from, to })) };
+  const parts = drawnParts(s.doc, s.index.ctx);
+  const numbers = new Map(parts.found.panels.flatMap((p) => { const key = originOf(p.e)?.key; return key && p.mark ? [[key, p.mark] as const] : []; }));
+  const cut = partFiles(s.doc, parts, { state: (p) => o.states.get(originOf(p.e)?.key ?? "") });
+  const base = { doc: s.doc, panels: drawn.panels, numbers, renamed: changed.map(({ from, to }) => ({ from, to })) };
   const left = cut.left.map(({ panels, why }) => ({ panels, why }));
   const check = [...new Set([...(drawn.check ?? []), ...cut.check])];
   if (!cut.files.length) return { ...base, zip: null, inFiles: 0, files: 0, left, check: [...check, "There is nothing to cut."] };
