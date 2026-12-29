@@ -25,7 +25,46 @@ function folderFor(name: string, args: Record<string, unknown>): string {
   return name === "run_hole_job" ? `${pdf} holes${args.page === undefined ? "" : ` page ${tidy(String(args.page))}`}` : `${pdf} ${tidy(typeof args.color === "string" ? args.color : "")} job`.replace(/\s+/g, " ");
 }
 
+/** The PDF that a saved job is about: `given`, or as job.json names it. */
+function pdfOfJob(dirs: AgentDirs, folder: string, job: string, given: unknown, key: string, called: string): { name: string; bytes: Uint8Array } {
+  let parsed: { pdf?: unknown };
+  try {
+    parsed = JSON.parse(readFileSync(job, "utf-8")) as { pdf?: unknown };
+  } catch {
+    throw new ToolCallError(`The saved job in "${folder}" (${JOB}) can't be read.`);
+  }
+  const said = typeof given === "string" && given.trim() ? given.trim() : undefined;
+  const want = said ?? (typeof parsed.pdf === "string" ? parsed.pdf : undefined);
+  if (!want) throw new ToolCallError(`The saved job in "${folder}" does not name its ${called}. Give ${key}.`);
+  if (said) return readAgentFile(dirOf(dirs, said), said, ["pdf"]);
+  const rel = relative(dirs.dir, resolve(dirname(job), want)).replace(/\\/g, "/");
+  if (!rel || rel === ".." || rel.startsWith("../") || rel.includes(":")) throw new ToolCallError(`The ${called} "${want}" is outside the agent folder. Give ${key}.`);
+  return readAgentFile(dirs.dir, rel, ["pdf"]);
+}
+
+/** Damaged panels of a saved job. Its files go into a folder of their own inside that of the job, where nothing else changes but the note in job.json. */
+async function runRecut(hub: Pick<Hub, "call">, dirs: AgentDirs, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (typeof args.folder !== "string" || !args.folder.trim()) throw new ToolCallError("'folder' must be the name of the saved job folder");
+  const folder = args.folder.trim().replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  const job = resolveInAgentDir(dirs.dir, `${folder}/${JOB}`, KINDS);
+  if (!existsSync(job)) throw new ToolCallError(`The folder "${folder}" has no saved job (${JOB}).`);
+  const pdf = pdfOfJob(dirs, folder, job, args.path, "path", "PDF");
+  const old = (file: string) => { const at = resolveInAgentDir(dirs.dir, `${folder}/${file}`, KINDS); return existsSync(at) ? readFileSync(at).toString("base64") : undefined; };
+  const r = (await hub.call("recut_panels", { ...args, folder, path: pdf.name, _file: { base64: Buffer.from(pdf.bytes).toString("base64") }, _job: { pdf: pdf.name, job: old(JOB), corrections: old("corrections.tcad"), drawing: old("Drawing.tcad"), cutting: old("Cutting files.zip") } })) as unknown as JobAnswer & { __into?: string };
+  const { __files: files, __into: into, ...told } = r ?? {};
+  if (!files?.length || !into) throw new ToolCallError("The app sent no files");
+  if ([into, ...files.map((f) => f.name)].some((f) => f !== basename(f))) throw new ToolCallError("The app sent a file with a wrong name");
+  try {
+    // job.json comes last: only then is the recut noted.
+    for (const f of [...files].sort((a, b) => +(a.name === JOB) - +(b.name === JOB))) writeAgentFile(dirs.dir, f.name === JOB ? `${folder}/${JOB}` : `${folder}/${into}/${f.name}`, new Uint8Array(Buffer.from(f.base64, "base64")), [...KINDS, "dxf"]);
+  } catch (e) {
+    throw new ToolCallError(`Not all files of the recut could be written: ${(e as Error).message}. Tell the user to close its files in other programs, then try again.`);
+  }
+  return { ...told, folderOnDisk: resolve(dirname(job), into) };
+}
+
 export async function runJobTool(hub: Pick<Hub, "call">, dirs: AgentDirs, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (name === "recut_panels") return runRecut(hub, dirs, args);
   const from = args.path === undefined ? dirs.dir : dirOf(dirs, args.path);
   const pdf = readAgentFile(from, args.path, ["pdf"]);
   const full = resolveInAgentDir(from, args.path);
@@ -42,23 +81,7 @@ export async function runJobTool(hub: Pick<Hub, "call">, dirs: AgentDirs, name: 
   const old = (file: string) => (there.includes(file) ? readFileSync(resolveInAgentDir(dirs.dir, `${folder}/${file}`, KINDS)).toString("base64") : undefined);
   let oldPdf: { name: string; base64: string } | undefined;
   if (name === "carry_job") {
-    const rawJob = readFileSync(job, "utf-8");
-    let parsed: { pdf?: unknown };
-    try {
-      parsed = JSON.parse(rawJob) as { pdf?: unknown };
-    } catch {
-      throw new ToolCallError(`The saved job in "${folder}" (${JOB}) can't be read.`);
-    }
-    const givenOld = typeof args.oldPath === "string" && args.oldPath.trim() ? args.oldPath.trim() : undefined;
-    const want = givenOld ?? (typeof parsed.pdf === "string" ? parsed.pdf : undefined);
-    if (!want) throw new ToolCallError(`The saved job in "${folder}" does not name its old PDF. Give oldPath.`);
-    const oldFrom = givenOld ? dirOf(dirs, givenOld) : dirs.dir;
-    const oldTarget = givenOld ?? (() => {
-      const rel = relative(dirs.dir, resolve(place, want)).replace(/\\/g, "/");
-      if (!rel || rel === ".." || rel.startsWith("../") || rel.includes(":")) throw new ToolCallError(`The old PDF "${want}" is outside the agent folder. Give oldPath.`);
-      return rel;
-    })();
-    const oldFile = readAgentFile(oldFrom, oldTarget, ["pdf"]);
+    const oldFile = pdfOfJob(dirs, folder, job, args.oldPath, "oldPath", "old PDF");
     oldPdf = { name: oldFile.name, base64: Buffer.from(oldFile.bytes).toString("base64") };
   }
   const r = (await hub.call(name, {

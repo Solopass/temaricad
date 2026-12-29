@@ -35,6 +35,7 @@ const PHRASES: Record<string, (a: A) => string> = {
   run_cut_list_job: (a) => `doing the whole cut list job of${named(a.path) || " the PDF"}`,
   run_hole_job: (a) => `putting holes on the panels of${named(a.path) || " the PDF"}`,
   carry_job: (a) => `carrying the job forward with${named(a.path) || " the new PDF"}`,
+  recut_panels: () => "making files to cut damaged panels again",
   read_cut_list: (a) => `counting panels in${named(a.path) || " the PDF"}`,
   place_cut_list: () => "putting the counted panels on the drawing",
   correct_cut_list: () => "correcting the cut list",

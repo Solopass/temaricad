@@ -112,6 +112,32 @@ test("the window says which panels wait, and a person releases the others", asyn
   await w.close();
 }, 90_000);
 
+test("a damaged panel is cut again from the saved job, and the next saved job knows of it", async () => {
+  const run = await cliJob({ colors: [{ color: "oak", name: "Oak" }], fold: '1"' });
+  const w = await show({ name: "wall job.zip", ...readJobZip(jobZip(run, pdf), "wall job.zip") });
+  await w.until(() => rows(w.el).length);
+  const type = async (label: string, text: string) => {
+    const input = w.el.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await type("Damaged panels and how many", "P-99");
+  await act(async () => w.button("Save Recut").click());
+  await w.until(() => w.el.querySelector('[role="alert"]')?.textContent!.includes("no panel P-99"));
+  expect(saved).toBeNull();
+  await type("Damaged panels and how many", "P-1 x 2");
+  await act(async () => w.button("Save Recut").click());
+  await w.until(() => w.el.textContent!.includes("Recut 1 is saved."));
+  expect(saved!.name).toBe("Recut 1 - P-1 x 2.zip");
+  expect(Object.keys(unzipSync(saved!.data)).sort()).toEqual(["DO NOT CUT YET - P-1 x 2_back.dxf", "Read this first.txt", "Recut labels.pdf"]);
+  const two = await w.save();
+  expect(two.job.recuts).toMatchObject([{ no: 1, panels: [{ panel: "P-1", count: 2 }] }]);
+  expect(w.el.textContent).toContain("Nothing changed");
+  await w.close();
+}, 90_000);
+
 test("a job of all colors opens with all of them, and one without its PDF asks for it", async () => {
   const run = await cliJob({ waste: 5 });
   const back = readJobZip(jobZip(run, pdf), "all job.zip");

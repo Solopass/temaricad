@@ -190,6 +190,22 @@ test("the rules lead to the job tools", () => {
   expect(writingRulesFor("draw a kitchen")).not.toContain("run_cut_list_job");
 });
 
+test("recut_panels makes files for damaged panels only, in a folder of their own, and only for what the user said", async () => {
+  await call("run_cut_list_job", { path: "wall.pdf", color: "oak", folder: "recut job", asked: "Oak cut list with cutting files, 1 inch folds", fold: "1 in", cuts: true });
+  const before = readdirSync(join(dir, "recut job")).filter((f) => f !== "job.json").map((f) => [f, read("recut job", f).toString("base64")]);
+  const r = await call("recut_panels", { folder: "recut job", asked: "Two of P-1 fell off the truck", panels: [{ panel: "P-1", count: 2 }] });
+  expect(r).toMatchObject({ recut: 1, folder: "recut job/Recut 1 - P-1 x 2", panels: [{ panel: "P-1", count: 2, state: "waits, do not cut" }] });
+  expect(r.status).toStartWith("NOT TO BE CUT YET");
+  expect(r.tellUser).toContain("did not change");
+  expect(readdirSync(join(dir, "recut job", "Recut 1 - P-1 x 2")).sort()).toEqual([...r.files].sort());
+  for (const [f, was] of before) expect(read("recut job", f).toString("base64")).toBe(was);
+  expect(JSON.parse(read("recut job", "job.json").toString()).recuts).toHaveLength(1);
+  await expect(call("recut_panels", { folder: "recut job", asked: "P-1 is damaged", panels: [{ panel: "P-2" }] })).rejects.toThrow(/does not stand in asked/);
+  await expect(call("recut_panels", { folder: "recut job", asked: "P-1 is damaged", panels: [{ panel: "P-1", count: 3 }] })).rejects.toThrow(/Ask how many/);
+  await expect(call("recut_panels", { folder: "nothing", asked: "P-1 is damaged", panels: [{ panel: "P-1" }] })).rejects.toThrow(/no saved job/);
+  expect(writingRulesFor("a panel of the job was damaged")).toContain("recut_panels");
+});
+
 test("carry_job continues a saved job with a changed PDF", async () => {
   const s1 = cutSheet();
   const s2 = cutSheet();

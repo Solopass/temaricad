@@ -45,6 +45,11 @@ export interface SheetFile {
   held: boolean;
   /** Of a job: nothing is open, but nobody has released these panels. */
   unreleased?: true;
+  color: string | null;
+  /** Pieces of each sheet that are left over and large enough to keep, at their places on it. */
+  over: Rect[];
+  /** Its panels lie turned by a quarter. Null: some do. */
+  turned: boolean | null;
 }
 export interface FullSheets {
   files: SheetFile[];
@@ -163,10 +168,12 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
         const name = `${b.held ? `${STOP_FOLDER} - ` : b.state === "open" ? "NOT RELEASED - " : ""}${colors.size > 1 ? `${fileSafe(color ?? "no color").slice(0, 60)} - ` : ""}Sheet ${String(++count).padStart(2, "0")} x ${l.times}_${side}.dxf`;
         const many = new Map<string, number>();
         for (const p of placed[i]) many.set(p.mark, (many.get(p.mark) ?? 0) + 1);
-        const file: SheetFile = { name: `${folder}/${name}`, times: l.times, panels: [...many].map(([mark, count]) => ({ mark, count })).sort((x, y) => x.mark.localeCompare(y.mark, "en", { numeric: true })), held: b.held, ...(b.state === "open" ? { unreleased: true as const } : {}) };
+        const over = leftOver(l.places, size, [...KEEP[unit]]);
+        const turned = placed[i].every((p) => p.turned) || (placed[i].some((p) => p.turned) ? null : false);
+        const file: SheetFile = { name: `${folder}/${name}`, times: l.times, panels: [...many].map(([mark, count]) => ({ mark, count })).sort((x, y) => x.mark.localeCompare(y.mark, "en", { numeric: true })), held: b.held, ...(b.state === "open" ? { unreleased: true as const } : {}), color, over, turned };
         entries[file.name] = strToU8(sheetDxf(placed[i], unit));
         files.push(file);
-        return { file, placed: placed[i], over: leftOver(l.places, size, [...KEEP[unit]]) };
+        return { file, placed: placed[i], over };
       });
       yield;
       f.batches.push({ b, stock: laid, at });

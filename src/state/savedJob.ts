@@ -15,6 +15,8 @@ export interface OpenedJob extends SavedJob {
   /** It was carried over to this version of the PDF just now, and is not saved yet. */
   version?: { run: ListRun | HolesRun; added: ReportFiles; lines: string[] };
 }
+/** Today by the clock of this computer, as files have it. */
+export const today = (d = new Date()) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, "0")).join("-");
 let waiting: OpenedJob | null = null;
 /** The job that a window was opened for. It is given once. */
 export function takeJob(): OpenedJob | null {
