@@ -1,6 +1,6 @@
 // Cut lists of walls as CAD programs plot them: the color of a wall first, then the outlines of its boards, then labels and trims over them. Invented sheets only.
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { colorNamed, makeCutList, readCutPage, sheetColors } from "../src/state/cutList";
+import { colorAt, colorNamed, hexOf, makeCutList, readCutPage, sheetColors } from "../src/state/cutList";
 import { GRAY, OAK, inch } from "./cutSheets";
 import { Sheet, openPdfHere, pdfOf } from "./sheets";
 
@@ -144,4 +144,19 @@ test("boards that end beside a label with a name are no color key", async () => 
   const page = await readCutPage(pdf, 1);
   expect(sheetColors([page]).filter((c) => c.name).map((c) => c.name)).toEqual(["OAK PANELS", "GRAY PANELS"]);
   expect(makeCutList([page], colorNamed(sheetColors([page]), "oak")[0], { scale: 48 }).count).toBe(5);
+});
+
+test("the window counts a color with the same shade that a saved job has", async () => {
+  // Browsers paint a page a little differently: a job knows a color by its name or its code, not by the pixels.
+  const s = keyed();
+  boards(s, Array.from({ length: 5 }, () => [24]));
+  for (let i = 0; i < 4; i++) s.board(200 + i * 48.5, 0, 48, 30, "0.31 0.52 0.47");
+  const page = await readCutPage(await openPdfHere(pdfOf(s).slice()), 1);
+  const colors = sheetColors([page]);
+  expect(colors.some((c) => c.name) && colors.some((c) => !c.name)).toBe(true);
+  for (const c of colors) expect(colorNamed(colors, c.name ?? hexOf(c.rgb))[0]).toMatchObject({ rgb: c.rgb, spread: c.spread });
+  const board = page.sheet.shapes.find((q) => q.closed && q.fill && q.fill !== "#ffffff")!;
+  const at = { x: (board.pts[0].x + board.pts[2].x) / 2, y: (board.pts[0].y + board.pts[2].y) / 2 };
+  const picked = colorAt(page, at)!;
+  expect(colorNamed(colors, picked.name ?? hexOf(picked.rgb))[0]).toMatchObject({ rgb: picked.rgb, spread: picked.spread });
 });

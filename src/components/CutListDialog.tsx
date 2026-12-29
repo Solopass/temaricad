@@ -384,9 +384,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     const { doc, index } = useDocumentStore.getState();
     return numbersOf(numbersOn(doc, file!.pdf.print, wordsOf(c), index.ctx), job?.file.last?.numbers[wordsOf(c)]);
   };
-  const choose = (chosen: SheetColor) => {
-    // A color without a name is looked for as the saved job does, or one of them could split a panel that the other doesn't.
-    const c = chosen.name ? chosen : colorNamed(colors, wordsOf(chosen))[0];
+  const choose = (c: SheetColor) => {
     // An answer about one color says nothing about another.
     if (!same(color, c)) setLoose([]);
     setEvery(false);

@@ -186,7 +186,7 @@ export async function saveFile(opts: {
       h = await w.showSaveFilePicker({ suggestedName: opts.suggestedName, ...typesOption(opts.filters) });
     } catch (err) {
       if (isAbort(err)) return null; // cancelled
-      // After work of more than a few seconds Chrome no longer opens this window. A download still works.
+      // A browser only asks right after a click. When making the file took longer, it goes to the downloads.
       if ((err as { name?: unknown } | null)?.name !== "SecurityError") throw err;
     }
   }
