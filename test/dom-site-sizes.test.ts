@@ -20,7 +20,8 @@ pdfOpener.open = openPdfHere;
 afterAll(() => void (pdfOpener.open = open));
 
 let close: (() => Promise<void>) | undefined;
-afterEach(() => close?.());
+// act() gives no real promise, so it has to be awaited here: left open, it stops every window after it.
+afterEach(async () => { await close?.(); });
 
 test("a length is typed, its difference shared out, taken back and saved", async () => {
   let saved: { name: string; data: Uint8Array } | null = null;
