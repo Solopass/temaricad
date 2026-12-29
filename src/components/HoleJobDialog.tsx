@@ -4,7 +4,7 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { viewportRef } from "../canvas/controller";
 import { type PdfPicture, isPdf } from "../io/pdfPage";
-import { isTauri, openFile } from "../io/platform";
+import { isTauri, openFile, readChosen } from "../io/platform";
 import { pdfPrint } from "../io/pdfStamp";
 import { EDGES, type Edge } from "../kernel/holePattern";
 import { isImperial } from "../kernel/panels";
@@ -360,7 +360,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
             <label className="mac-btn shrink-0 cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); if (!busy) void pick(); } }}>
               Choose PDF{"\u2026"}
-              <input type="file" accept=".pdf" aria-label="PDF" disabled={!!busy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(new Uint8Array(b), f.name, null, waitsFor)); e.target.value = ""; }} />
+              <input type="file" accept=".pdf" aria-label="PDF" disabled={!!busy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void readChosen(f).then((b) => take(b, f.name, null, waitsFor)).catch((x: Error) => setProblem(x.message)); e.target.value = ""; }} />
             </label>
             <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void openSavedJob()}>Open Saved Job{"\u2026"}</button>
             {job?.file.last && file && seen && <PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} />}

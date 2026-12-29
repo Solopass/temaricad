@@ -13,7 +13,7 @@ import { snap } from "../kernel/snapEngine";
 import { type PackedLines, linesNear } from "../kernel/underlayLines";
 import type { Vec2 } from "../kernel/vec";
 import { isPdf } from "../io/pdfPage";
-import { isTauri, openFile } from "../io/platform";
+import { isTauri, openFile, readChosen } from "../io/platform";
 import type { Op } from "../state/ops";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
 import { pdfSource } from "../state/ontoPdf";
@@ -146,7 +146,7 @@ export function PictureDialog({ view, onClose }: { view: FoundView | null; onClo
     });
   const choose = (file: File | undefined) => file && work(() => take(file, file.name, null));
   const take = async (file: Blob, name: string, path: string | null) => {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = await readChosen(file, name);
     // Reading a PDF takes its bytes away, so what is kept is taken first.
     const source = isPdf(bytes) ? pdfSource(bytes, name, path, 1) : null;
     const copy = source && bytes.slice();

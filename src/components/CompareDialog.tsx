@@ -4,7 +4,7 @@ import { type PointerEvent as ReactPointerEvent, memo, useEffect, useMemo, useRe
 import { isPdf } from "../io/pdfPage";
 import type { PdfPicture } from "../io/pdfPage";
 import type { Mark } from "../io/plot";
-import { isTauri, openFile } from "../io/platform";
+import { isTauri, openFile, readChosen } from "../io/platform";
 import { POINT_MM } from "../kernel/sheetPage";
 import { LINE_HEIGHT, textLines } from "../kernel/textMetrics";
 import type { BBox, CadDocument } from "../kernel/types";
@@ -236,7 +236,7 @@ export function CompareDialog({ onClose }: { onClose(): void }) {
       <b className="shrink-0">{which === "old" ? "Old version" : "New version"}</b>
       <label className="mac-btn shrink-0 cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); void pick(which); } }}>
         Choose{"\u2026"}
-        <input type="file" accept=".pdf,.dxf,.tcad" aria-label={which === "old" ? "Old version" : "New version"} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(which, { name: f.name, bytes: new Uint8Array(b) })); e.target.value = ""; }} />
+        <input type="file" accept=".pdf,.dxf,.tcad" aria-label={which === "old" ? "Old version" : "New version"} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void readChosen(f).then((b) => take(which, { name: f.name, bytes: b })).catch((x: Error) => setProblem(x.message)); e.target.value = ""; }} />
       </label>
       {which === "now" && (
         <button className="mac-btn shrink-0" onClick={() => { const s = useDocumentStore.getState(); take("now", { name: s.fileName, doc: s.doc }); }}>

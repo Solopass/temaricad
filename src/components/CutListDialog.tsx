@@ -6,7 +6,7 @@
 // questions to the cutting files, and its questions are shown before anything is saved.
 import { type MutableRefObject, type PointerEvent as ReactPointerEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { type PdfPicture, isPdf } from "../io/pdfPage";
-import { isTauri, openFile } from "../io/platform";
+import { isTauri, openFile, readChosen } from "../io/platform";
 import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { Vec2 } from "../kernel/vec";
@@ -890,11 +890,11 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
             {on("pdf") && <>
             <label className="mac-btn shrink-0 cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); void pick(); } }}>
               Choose PDF{"\u2026"}
-              <input type="file" accept=".pdf" aria-label="PDF" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(new Uint8Array(b), f.name, null, file ? undefined : (opened ?? undefined))); e.target.value = ""; }} />
+              <input type="file" accept=".pdf" aria-label="PDF" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void readChosen(f).then((b) => take(b, f.name, null, file ? undefined : (opened ?? undefined))).catch((x: Error) => setProblem(x.message)); e.target.value = ""; }} />
             </label>
             <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void leaveFor(() => openSavedJob(!guided))}>Open Saved Job{"\u2026"}</button>
             </>}
-            {guided && step === "pdf" && !isTauri() && <button className="mac-btn shrink-0" disabled={!!busy} title="Safari unpacks a downloaded ZIP by itself. Then choose the folder it made." onClick={() => void leaveFor(openJobFolder)}>Open Job Folder{"\u2026"}</button>}
+            {guided && step === "pdf" && !isTauri() && <button className="mac-btn shrink-0" disabled={!!busy} title="If Safari has unpacked the ZIP by itself, choose the folder it made." onClick={() => void leaveFor(openJobFolder)}>Open Job Folder{"\u2026"}</button>}
             {guided && step === "pdf" && !file && <button className="mac-btn shrink-0" title="For a sheet where some panels show their holes and others have none yet" onClick={openHoleJob}>Only Add Holes to Panels{"\u2026"}</button>}
             {on("changes") && going?.file.last && file && <PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} />}
             <span className="max-w-[320px] truncate" title={file?.name}>{file?.name ?? "not chosen"}</span>
@@ -938,7 +938,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
             <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden pr-1" style={{ height: H }}>
               {guided && step === "pdf" && (
                 <div className="flex shrink-0 flex-col gap-2">
-                  {!file && <ul className="flex list-disc flex-col gap-1 pl-4"><li><b>New job:</b> Choose PDF. It has to come from a drawing program. A scan has no lines to measure.</li><li><b>Go on with a job:</b> Open Saved Job, and choose the ZIP that Save Whole Job made.{isTauri() ? "" : " Safari on a Mac unpacks it by itself after the download: then press Open Job Folder and choose that folder."}</li><li><b>Panels that only need holes</b> have a window of their own.</li></ul>}
+                  {!file && <ul className="flex list-disc flex-col gap-1 pl-4"><li><b>New job:</b> Choose PDF. It has to come from a drawing program. A scan has no lines to measure.</li><li><b>Go on with a job:</b> Open Saved Job, and choose the ZIP that Save Whole Job made.{isTauri() ? "" : " Safari on a Mac may unpack it by itself after the download: then press Open Job Folder and choose that folder."}</li><li><b>Panels that only need holes</b> have a window of their own.</li></ul>}
                   {file && file.pages === 1 && !reading && <span>The PDF has one page, and it is read.</span>}
                   {file && file.pages > 1 && (
                     <fieldset className="flex flex-col gap-1" disabled={!!busy}>

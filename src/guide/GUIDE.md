@@ -186,7 +186,7 @@ A whole job in one window, from the PDF of a panel sheet to the files for the sh
 7. **Changes**: For later: sizes measured on site, a new version of the PDF, or a damaged panel to cut again.
 
 - **Saving**: The job is only kept when you press **Save Whole Job…**. The window asks before it closes a job that is not saved. In a browser the ZIP goes to your downloads.
-- **On a Mac**: Safari unpacks a downloaded ZIP by itself, so you find a folder instead. **Open Job Folder…** goes on with that folder. Nothing in it needs to be packed again.
+- **On a Mac**: Safari may unpack a downloaded ZIP by itself, so you find a folder instead. **Open Job Folder…** goes on with that folder. Nothing in it needs to be packed again.
 - **Only holes to add**: The first step has a button to the window for that.
 - Each part is explained in more detail below, under **Cut List from a PDF**. That window has the same parts without the steps.
 

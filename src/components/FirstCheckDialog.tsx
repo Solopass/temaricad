@@ -1,7 +1,7 @@
 // Arrange ▸ First Check of a PDF: what to know about a new set of sheets, where it is, and the questions to send.
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { type PdfPicture, isPdf } from "../io/pdfPage";
-import { isTauri, openFile } from "../io/platform";
+import { isTauri, openFile, readChosen } from "../io/platform";
 import type { Box } from "../kernel/colorFaces";
 import { type CutPage, readCutPage } from "../state/cutList";
 import { saveNew } from "../state/fileCommands";
@@ -204,7 +204,7 @@ export function FirstCheckDialog({ onClose }: { onClose(): void }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
             <label className="mac-btn shrink-0 cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); void pick(); } }}>
               Choose PDF{"\u2026"}
-              <input type="file" accept=".pdf" aria-label="PDF" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.arrayBuffer().then((b) => take(new Uint8Array(b), f.name)); e.target.value = ""; }} />
+              <input type="file" accept=".pdf" aria-label="PDF" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void readChosen(f).then((b) => take(b, f.name)).catch((x: Error) => setProblem(x.message)); e.target.value = ""; }} />
             </label>
             <span className="max-w-[320px] truncate" title={file?.name}>{file?.name ?? "not chosen"}</span>
             {file && file.pages > 1 && (
