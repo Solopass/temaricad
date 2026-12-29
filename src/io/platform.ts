@@ -38,6 +38,15 @@ const typesOption = (filters: FileFilter[]) => {
   return types.length ? { types } : {};
 };
 
+/** What is in a chosen file. A browser can refuse, mostly for a file in the cloud that is not on this computer yet, and says so in words nobody understands. */
+export async function readChosen(file: Blob, name = (file as File).name): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await file.arrayBuffer());
+  } catch {
+    throw new Error(`"${name}" could not be read. If it is in iCloud or another cloud folder, wait until it is on this computer, or copy it to another folder, and choose it again.`);
+  }
+}
+
 /** Desktop: read a file the user opened from outside the app. */
 export async function readPath(path: string): Promise<OpenedFile> {
   const { readFile } = await import("@tauri-apps/plugin-fs");
@@ -57,7 +66,7 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
     try {
       const [h] = await w.showOpenFilePicker({ ...typesOption(filters), multiple: false });
       const file = await h.getFile();
-      return { name: file.name, path: null, bytes: new Uint8Array(await file.arrayBuffer()), handle: h };
+      return { name: file.name, path: null, bytes: await readChosen(file), handle: h };
     } catch (err) {
       if (isAbort(err)) return null; // cancelled
       throw err;
@@ -70,7 +79,7 @@ export async function openFile(filters: FileFilter[]): Promise<OpenedFile | null
     input.onchange = async () => {
       try {
         const f = input.files?.[0];
-        resolve(f ? { name: f.name, path: null, bytes: new Uint8Array(await f.arrayBuffer()) } : null);
+        resolve(f ? { name: f.name, path: null, bytes: await readChosen(f) } : null);
       } catch (err) {
         reject(err);
       }
@@ -94,7 +103,7 @@ export function openFolder(most: number): Promise<{ name: string; files: Record<
         const name = pathOf(all[0]).split("/")[0];
         if (all.length > most) throw new Error(`"${name}" has ${all.length} files, so it is not the folder of one job. Choose the folder that has job.json in it.`);
         const files: Record<string, Uint8Array> = {};
-        for (const f of all) files[pathOf(f)] = new Uint8Array(await f.arrayBuffer());
+        for (const f of all) files[pathOf(f)] = await readChosen(f);
         resolve({ name, files });
       } catch (err) {
         reject(err);

@@ -5,7 +5,7 @@ import { execute } from "../api/registry";
 import { viewportRef } from "../canvas/controller";
 import { isPdf } from "../io/pdfPage";
 import type { PdfPicture } from "../io/pdfPage";
-import { isTauri, openFile } from "../io/platform";
+import { isTauri, openFile, readChosen } from "../io/platform";
 import { type PanelReading, type ReadDoubt, lengthText, readPanels } from "../kernel/readPanels";
 import { POINT_MM, type SheetPage } from "../kernel/sheetPage";
 import type { Id } from "../kernel/types";
@@ -148,7 +148,7 @@ export function PdfPanelsDialog({ onClose }: { onClose(): void }) {
       const f = await openFile([{ name: "PDF", extensions: ["pdf"] }]);
       if (f && !gone.current) await take(new Uint8Array(f.bytes), f.name, f.path);
     });
-  const choose = (file: File | undefined) => file && work(async () => take(new Uint8Array(await file.arrayBuffer()), file.name, null));
+  const choose = (file: File | undefined) => file && work(async () => take(await readChosen(file), file.name, null));
 
   const put = () => {
     if (!page || !pdf || !got) return;
