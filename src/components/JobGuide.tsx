@@ -27,7 +27,7 @@ export function JobSteps({ steps, step, onStep }: { steps: StepNow[]; step: Step
 export const stepTodo = (step: StepId) => STEPS.find((s) => s.id === step)!.todo;
 
 /** Every question of the job, to go to its place, to settle, and to send to somebody else. */
-export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onShow, onStep }: { items: JobItem[]; /** Answered before, so the last look did not bring them. */ settled: string[]; ticked: string[]; pdf: string; busy: boolean; onTicked(all: string[]): void; onShow(p: Place): void; onStep(to: StepId): void }) {
+export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSame, onShow, onStep }: { items: JobItem[]; /** Answered before, so the last look did not bring them. */ settled: string[]; ticked: string[]; pdf: string; busy: boolean; onTicked(all: string[]): void; /** Leaves the second drawing of something out. */ onSame(leave: string[], color: string): void; onShow(p: Place): void; onStep(to: StepId): void }) {
   const [at, setAt] = useState<{ no: number; place: number } | null>(null);
   const [copied, setCopied] = useState("");
   const left = unsettled(items, ticked);
@@ -55,7 +55,12 @@ export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSh
       <li key={q.no} className="flex flex-col gap-1 border-b border-[#ddd] py-1" style={done ? { color: "#666" } : undefined}>
         <span><b>{q.no}.</b> {text} <i>{holds ? `Holds ${n(holds, "panel")}.` : "Holds no panel."}</i></span>
         <span className="flex flex-wrap items-center gap-2">
-          {step ? (
+          {q.same && "leave" in q.same && !done ? (
+            <>
+              <button className="mac-btn px-2" disabled={busy} title="The second place is left out of the list. Click a panel there to count it again." onClick={() => onSame((q.same as { leave: string[] }).leave, (q.same as { color: string }).color)}>Same: Count Once</button>
+              <button className="mac-btn px-2" disabled={busy} title="Both stay in the list" onClick={() => tick(text, true)}>Different: Keep Both</button>
+            </>
+          ) : step ? (
             <button className="mac-btn px-2" disabled={busy} onClick={() => onStep(step)}>Fill It In: {STEPS.find((s) => s.id === step)!.name}</button>
           ) : (
             <label className="flex items-center gap-1"><input type="checkbox" disabled={busy} checked={done} aria-label={`${q.ask ? "Answered" : "Looked at"}: ${q.no}`} onChange={(e) => tick(text, e.target.checked)} />{q.ask ? "Answered, and the list is right" : "I looked, and the list is right"}</label>

@@ -8,7 +8,7 @@ import { type JobCuts, jobCuts } from "../api/jobCuts";
 import { Session, newDocument, newId } from "../api/session";
 import "../api/commands";
 import { bendArg, foldsArg, hardwareArg, stockArg, wasteArg } from "../api/commands/cutList";
-import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf, isEmpty } from "../kernel/cutFixes";
+import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf, isEmpty, noFixes, samePanel } from "../kernel/cutFixes";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
@@ -19,7 +19,7 @@ import { sheetsText } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
 import type { SiteTyped, SpanNumber } from "./siteSizes";
 import { type Holding, type Released } from "./openQuestions";
-import { type JobColor, type JobItem, colorsOf, type JobDone, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, rulesFor, wallFiles, wordingOf } from "./panelJob";
+import { type JobColor, type JobItem, colorsOf, type JobDone, type SameAnswer, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, rulesFor, wallFiles, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
 
 /** Rules as they are typed, for one color or for the whole job. */
@@ -49,11 +49,13 @@ export interface JobFile extends Typed, TypedHoles {
   answered?: string[];
   /** Of a job with holes that went on with a new version of its PDF: panels that keep the holes they had, mm from their lower left corner. */
   kept?: HoleJobResult["panels"];
+  /** Numbers of panels whose second drawing was said to be the same panel (holes). */
+  once?: string[];
   /** Panels that a person released for cutting, by color. Only `release` changes it. */
   released?: Record<string, Released[]>;
   /** Panels that were cut again (state/recut), and the pieces left over that they were cut from. They change no number and no count. */
   recuts?: { no: number; date: string; panels: { color: string; panel: string; count: number }[]; from?: string[] }[];
-  last?: { print: string; questions: string[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
+  last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
 }
 
 /** `93 1/2x23 1/2` or a list of them, in inches unless they say another unit. */
@@ -143,6 +145,8 @@ export interface JobInput {
   set?: Partial<Omit<JobFile, "pdf" | "last" | "answered" | "kept" | "released" | "recuts">>;
   /** Numbers of questions of the last run that have their answer, and of what was to look at and is settled. */
   answered?: number[];
+  /** Numbers of questions of the last run whether something is drawn twice: it is the same, and counts once. */
+  same?: number[];
   /** Panels to release for cutting, as typed: "P-1, P-7", "all" or "none". Only a person decides that. */
   release?: string;
   /** What was measured on site, and who takes up the difference, as typed. The corrections keep it. */
@@ -186,19 +190,22 @@ export interface HolesRun extends JobRun {
 
 export interface OpenItem {
   no: number;
+  /** It asks whether something is drawn twice, and can be answered with "the same". */
+  same?: true;
   text: string;
   ask: boolean;
   /** How many panels wait for it. Missing in jobs of older versions. */
   holds?: number;
 }
 /** What the last run left to settle: its questions, and what somebody has to look at before some panels are free. */
-export const openOf = (last: JobFile["last"]): OpenItem[] => [...(last?.questions ?? []).map((text, i) => ({ no: i + 1, text, ask: true, ...(last?.holds ? { holds: last.holds[i] } : {}) })), ...(last?.looks ?? []).map((q) => ({ ...q, ask: false }))];
+export const openOf = (last: JobFile["last"]): OpenItem[] => [...(last?.questions ?? []).map((text, i) => ({ no: i + 1, text, ask: true, ...(last?.same?.some((q) => q.no === i + 1) ? { same: true as const } : {}), ...(last?.holds ? { holds: last.holds[i] } : {}) })), ...(last?.looks ?? []).map((q) => ({ ...q, ask: false }))];
 /** The same, for job.json. */
 function leftOpen(items: JobItem[]) {
   const many = (q: Holding) => new Set(q.holds).size;
   const looks = items.filter((q) => !q.ask && q.holds.length).map((q) => ({ no: q.no, text: wordingOf(q), holds: many(q) }));
   const asks = items.filter((q) => q.ask);
-  return { questions: asks.map(wordingOf), holds: asks.map(many), ...(looks.length ? { looks } : {}) };
+  const same = asks.flatMap((q) => (q.same ? [{ no: q.no, ...q.same }] : []));
+  return { questions: asks.map(wordingOf), holds: asks.map(many), ...(same.length ? { same } : {}), ...(looks.length ? { looks } : {}) };
 }
 
 /** Everything around a second run: the same PDF, rules that changed, and questions that have their answer. */
@@ -212,9 +219,21 @@ function begin(i: JobInput) {
   const wrong = i.answered?.find((k) => !textOf(k));
   if (wrong !== undefined) throw new Error(`The last run had no question ${wrong}.${last ? ` It had ${last.questions.length}${last.looks?.length ? `, and no. ${last.looks.map((q) => q.no).join(", ")} to look at` : ""}.` : ""}`);
   const answered = [...new Set([...had, ...(i.answered ?? []).map((k) => textOf(k)!)])].filter((q) => !needsAmount(q));
+  // "The same" is kept with the job: as the numbers that count once, or as panels left out in the corrections.
+  let fixes = i.fixes;
+  for (const k of i.same ?? []) {
+    const q = last?.same?.find((s) => s.no === k);
+    if (!q) throw new Error(`Question ${k} of the last run doesn't ask whether something is drawn twice, so it can't be answered with "the same".${last?.same?.length ? ` Those that do: ${last.same.map((s) => s.no).join(", ")}.` : ""}`);
+    if ("once" in q) job.once = [...new Set([...(job.once ?? []), ...q.once])];
+    else {
+      const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
+      const had = fixes ?? noFixes(pdf);
+      fixes = { ...had, panels: [...had.panels.filter((p) => !q.leave.some((k) => samePanel(k, p.panel))), ...q.leave.map((panel) => ({ panel, out: true as const, color: q.color }))] };
+    }
+  }
   /** Files made by a run, by their names: nothing else in a folder is taken for stale. */
   const stale = (names: string[], kind: RegExp) => (last?.files ?? []).filter((f) => !names.includes(f) && !/[\\/]/.test(f) && ([QUESTIONS_FILE, MARKED_FILE].includes(f) || kind.test(f)));
-  return { print, last, job, answered, stale, read: i.page ?? ((n: number) => readCutPage(i.open, n)) };
+  return { print, last, job, answered, stale, fixes, read: i.page ?? ((n: number) => readCutPage(i.open, n)) };
 }
 export const isHoleJob = (job: Pick<JobFile, "holes"> | null | undefined) => job?.holes !== undefined;
 
@@ -229,7 +248,7 @@ export interface CountedJob {
   cut(l: JobDone["lists"][number]): Promise<JobCuts>;
 }
 /** The first half of a run. The job itself stays as it is. */
-export async function countJob(i: JobInput, { last, job, answered, read }: Pick<ReturnType<typeof begin>, "last" | "job" | "answered" | "read"> = begin(i)): Promise<CountedJob | undefined> {
+export async function countJob(i: JobInput, { last, job, answered, read, fixes: kept }: Pick<ReturnType<typeof begin>, "last" | "job" | "answered" | "read" | "fixes"> = begin(i)): Promise<CountedJob | undefined> {
   const colors = (job.colors ?? []).map(({ color, name, scale, skip, keep, ...t }): JobColor => ({ color, ...(name ? { name } : {}), ...(scale ? { scale } : {}), ...(skip ? { skip } : {}), ...(keep ? { keep } : {}), ...rulesOf(t) }));
   const rules = rulesOf(job);
   if (job.cuts && colors.length !== 1) throw new Error("A drawing with cutting files is for one color, as numbers start again at P-1 for each. Name one color, and make each a job of its own.");
@@ -242,9 +261,9 @@ export async function countJob(i: JobInput, { last, job, answered, read }: Pick<
     if (i.stop?.()) return undefined;
     pages.push(await read(k));
   }
-  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(i.fixes ? { fixes: i.fixes } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last?.spans ? { spans: last.spans } : {}), ...(i.site ? { site: i.site } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
+  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { fixes: kept } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last?.spans ? { spans: last.spans } : {}), ...(i.site ? { site: i.site } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
   if (!done) return undefined;
-  const fixes = done.fixes ?? i.fixes;
+  const fixes = done.fixes ?? kept;
   const cut = (l: JobDone["lists"][number]) => {
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
     const used = rulesFor(rules, colorsOf({ colors }, pages).find((c) => wordsOf(c.color) === l.color)?.of ?? {});
@@ -276,7 +295,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
   return {
     kind: "list",
     done,
-    ...(done.fixes ? { fixes: done.fixes } : {}),
+    ...(done.fixes ?? (i.same?.length ? begun.fixes : undefined) ? { fixes: done.fixes ?? begun.fixes } : {}),
     ...(made ? { cuts: made, drawing } : {}),
     files: done.files,
     job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}) } },
@@ -335,7 +354,7 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   };
   const kept = job.kept && pattern(rules) === pattern(holeRules(i.old ?? {})) ? job.kept : undefined;
   if (!kept) delete job.kept;
-  const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(job.asked ? { asked: job.asked } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { kept } : {}), ...(last?.holes ? { before: last.holes } : {}) }, newId);
+  const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(job.asked ? { asked: job.asked } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { kept } : {}), ...(last?.holes ? { before: last.holes } : {}) }, newId);
   const drawing = serializeDocument(done.doc);
   const names = done.files.map((f) => f.name);
   return {

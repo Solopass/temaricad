@@ -5,11 +5,11 @@ import { STATES } from "../state/openQuestions";
 import { amountAt } from "../state/panelJob";
 import type { JobInHand } from "../state/savedJob";
 
-export function JobAnswers({ job, busy, hint, onTicked, onRelease }: { job: JobInHand; busy: boolean; /** What to change in this window before ticking. */ hint: string; onTicked(ticked: string[]): void; /** Only where panels can be released. */ onRelease?(typed: string): void }) {
+export function JobAnswers({ job, busy, hint, onTicked, onSame, onRelease }: { job: JobInHand; busy: boolean; /** What to change in this window before ticking. */ hint: string; onTicked(ticked: string[]): void; onSame(nos: number[]): void; /** Only where panels can be released. */ onRelease?(typed: string): void }) {
   const [copied, setCopied] = useState(false);
   const open = openOf(job.file.last);
   const answered = (job.file.answered ?? []).filter((text) => !open.some((q) => q.text === text));
-  const questions: { text: string; no?: number; ask?: boolean; holds?: number }[] = [...open, ...answered.map((text) => ({ text }))];
+  const questions: { text: string; no?: number; ask?: boolean; holds?: number; same?: true }[] = [...open, ...answered.map((text) => ({ text }))];
   const colors = job.file.last?.result.colors ?? [];
   // Jobs of older versions don't say which panels wait.
   const known = colors.length > 0 && colors.every((c) => c.waiting !== undefined);
@@ -53,6 +53,12 @@ export function JobAnswers({ job, busy, hint, onTicked, onRelease }: { job: JobI
                     {q.holds !== undefined && <i> {q.holds ? `Holds ${q.holds} panel${q.holds === 1 ? "" : "s"}.` : "Holds no panel."}</i>}
                   </span>
                 </label>
+                {q.same && q.no !== undefined && (
+                  <label className="flex items-center gap-1 pl-4">
+                    <input type="checkbox" disabled={busy} aria-label={`Same: ${q.no}`} checked={job.same.includes(q.no)} onChange={(e) => onSame(e.target.checked ? [...job.same, q.no!] : job.same.filter((k) => k !== q.no))} />
+                    They are the same: count them once
+                  </label>
+                )}
               </li>
             ))}
           </ul>

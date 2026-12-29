@@ -53,6 +53,8 @@ export interface PanelJob extends JobRules {
   scale?: number;
   /** Questions that have their answer, in the words they were asked in. */
   answered?: string[];
+  /** Numbers of the sheets whose second drawing is the same panel. */
+  once?: string[];
   /** Panels that changed since the answers were given: a question about one of them is asked again. */
   reopen?: Place[];
   /** Corrections, and the numbers that panels have already. */
@@ -75,7 +77,11 @@ export interface PanelJob extends JobRules {
 export interface JobResult {
   colors: { color: string; name: string; panels: number; face: number; sheets?: number; /** In words. Missing in jobs of older versions. */ fold?: string; waste?: string; /** mm and pieces, null while something is open. Missing in jobs of older versions. */ profile?: number | null; fasteners?: number | null; sizes: { id: string; width: number; height: number; count: number; /** How many wait for an answer. Missing for none, and in jobs of older versions. */ waiting?: number }[]; /** How many panels are in each state. Missing in jobs of older versions. */ open?: number; waiting?: number; released?: number }[];
 }
+/** How "they are the same, count them once" is carried out: by leaving panels of a color out, or by the numbers of the second drawings. */
+export type SameAnswer = { leave: string[]; color: string } | { once: string[] };
 export interface JobItem extends Holding {
+  /** Of a question whether something is drawn twice. */
+  same?: SameAnswer;
   /** As on the marked PDF. Questions come first. */
   no: number;
   text: string;
@@ -269,7 +275,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const call = (key: string) => ids.get(key) ?? "a panel";
 
   const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : []), l.hardware.stick ?? 0, l.hardware.spacing ?? 0, l.hardware.end ?? 0]).filter((v) => v > 0);
-  const first = firstCheck(pages, job.asked, job.total ?? pages.length, { sizes: said, prefix: made[0].rules.prefix ?? "P-" });
+  const first = firstCheck(pages, job.asked, job.total ?? pages.length, { sizes: said, prefix: made[0].rules.prefix ?? "P-", ...(job.once ? { once: job.once } : {}) });
   const elses: Else[] = [];
   for (const m of made) elses.push(await otherwise(m, stop));
   if (stop()) return undefined;
@@ -405,6 +411,8 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
 
   for (const f of first.findings) {
     // A wall on two sheets is asked with the panels that would go, or is settled when only one of the two still counts.
+    // Second drawings that are in the list are asked with it, below. Their places come in pairs: in the wall, then the copy.
+    if (f.once && (!f.places.some((p, i) => i % 2 === 1 && counted(p)) || made.some(({ list }) => list.repeats.some((r) => r.mark && f.once!.includes(r.mark))))) continue;
     if (f.kind === "same-area" && (!f.places.every(counted) || made.some(({ list }) => list.repeats.some((r) => [r.a, r.b].every((s) => f.places.some((p) => p.page === s.page && touch(p.box, s.box, 0))))))) continue;
     // The cut list finds the same places with the number of the panel.
     if (f.kind === "size-differs" && f.places.length && f.places.every((p) => differs.some((d) => d.page === p.page && f.text.includes(say(d.written)) && (touch(d.box, p.box) || alongside(d, p.box))))) continue;
@@ -413,7 +421,7 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
       continue;
     }
     const holds = keys(f.holds === "color" ? ofSample(f.places) : reachOf(f, everyOne));
-    if (f.ask) asks.push({ ask: true, text: f.ask, places: f.places, holds });
+    if (f.ask) asks.push({ ask: true, text: f.ask, places: f.places, holds, ...(f.once ? { same: { once: f.once } } : {}) });
     else know.push({ ask: false, text: f.text, places: f.places, holds });
   }
 
@@ -460,7 +468,12 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
     for (const q of list.repeats) {
       const those = list.pieces.filter((p) => !p.out && q.b.keys.includes(p.key));
       const [a, b] = [sheet(q.a.page), sheet(q.b.page)];
-      asks.push({ ...about, ask: true, places: [q.a, q.b].map(({ page, box }) => ({ page, box })), holds: uniq([...q.a.keys, ...q.b.keys, ...keys(usedOn(list).filter((p) => [q.a, q.b].some((s) => s.page === p.page && touch(s.box, p.box, 0))))]), text: `${a === b ? `Two places on ${a}` : `${a} and ${b} both`} seem to show the same part of a wall, at grid line${q.grids.length > 1 ? "s" : ""} ${listed(q.grids)}. Is it one wall, so that its panels are needed once? For now I counted both. If it is one, the ${n(those.length, "panel")} on ${a === b ? "the second place" : b} ${those.length === 1 ? "goes" : "go"} out (${listed(uniq(those.map((p) => p.id)))}, ${areaText(those.reduce((s, p) => s + p.face, 0), units)}).${list.repeats.length > 1 ? "" : fewer(sheets[i].once, made[i].stock?.sheets)}` });
+      const same = { leave: q.b.keys, color: made[i].color };
+      if (q.mark) {
+        asks.push({ ...about, ask: true, same, places: [q.a, q.b].map(({ page, box }) => ({ page, box })), holds: uniq([...q.a.keys, ...q.b.keys]), text: `${a === b ? `On ${a}` : `On ${a} and ${b}`} panel ${q.mark} is drawn a second time on its own, as details are. Is it the same panel, so that it is needed once? For now I counted both.` });
+        continue;
+      }
+      asks.push({ ...about, ask: true, same, places: [q.a, q.b].map(({ page, box }) => ({ page, box })), holds: uniq([...q.a.keys, ...q.b.keys, ...keys(usedOn(list).filter((p) => [q.a, q.b].some((s) => s.page === p.page && touch(s.box, p.box, 0))))]), text: `${a === b ? `Two places on ${a}` : `${a} and ${b} both`} seem to show the same part of a wall, at grid line${q.grids.length > 1 ? "s" : ""} ${listed(q.grids)}. Is it one wall, so that its panels are needed once? For now I counted both. If it is one, the ${n(those.length, "panel")} on ${a === b ? "the second place" : b} ${those.length === 1 ? "goes" : "go"} out (${listed(uniq(those.map((p) => p.id)))}, ${areaText(those.reduce((s, p) => s + p.face, 0), units)}).${list.repeats.length > 1 ? "" : fewer(sheets[i].once, made[i].stock?.sheets)}` });
     }
     const used = list.pieces.filter((p) => !p.out);
     const thin = list.checks.find((c) => c.kind === "thin");
@@ -647,7 +660,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, opens, labe
     out.push(name.toUpperCase(), `  ${n(list.count, "panel")} in ${n(list.sizes.length, "size")}, ${areaText(list.face, units)} of visible face.${unsure ? ` ${n(unsure, "panel")} ${unsure === 1 ? "is" : "are"} not certain (red outline).` : ""}`);
     const walls = wallsOf([{ name, list }]);
     if (walls.length > 1) for (const w of walls) out.push(`    ${w.name}: ${n(w.panels, "panel")}, ${areaText(w.face, units)}`);
-    if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if walls that seem to be drawn twice count once.` : ""}${stock.sheets && stock.asked.margin === undefined ? ` NOT FINAL: nobody said how much is trimmed off the edges of a sheet. ${sheets[i].trim?.short ?? ""}`.trimEnd() : ""}`);
+    if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if what seems to be drawn twice counts once.` : ""}${stock.sheets && stock.asked.margin === undefined ? ` NOT FINAL: nobody said how much is trimmed off the edges of a sheet. ${sheets[i].trim?.short ?? ""}`.trimEnd() : ""}`);
     out.push(`  Folded edges: ${list.fold ? `${foldText(list.fold, units)}, as given` : "NOT GIVEN, so the cut size is only the visible face"}.`, `  Waste: ${list.waste === null ? "NOT GIVEN, none added" : `${list.waste}%, as given`}.`);
     const edges = edgeCount(list);
     const [waiting, notch] = [totalOf(opens[i].sizes).waiting, items.some((q) => q.text.includes(NOTCH_ASK) && (!q.about || q.about === name))];

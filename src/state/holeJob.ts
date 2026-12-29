@@ -4,6 +4,7 @@
 //
 // How far holes stand from an edge depends on what is there: another panel, a window, or the end of the wall. So each kind
 // of edge takes the distance that most drilled panels have at that kind of edge, and where they don't agree it is asked.
+import { detailCopies } from "../kernel/detailCopies";
 import { EDGES, type Edge, rowText } from "../kernel/holePattern";
 import { isImperial, sizeText } from "../kernel/panels";
 import type { PrimContext } from "../kernel/prims";
@@ -41,6 +42,8 @@ export interface HoleJob {
   from?: string[];
   /** Panels that get no holes. */
   leave?: string[];
+  /** Numbers whose second drawing, apart from the wall, is known to be the same panel: it gets no holes of its own. */
+  once?: string[];
   rules?: EdgeRule[];
   /** Most from one hole to the next, mm. */
   spacing?: number;
@@ -218,7 +221,10 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   const wantedPanels = marked.filter((p) => wanted.includes(p.mark!));
   const rulesFor = (p: HolePanel) => Object.assign({}, ...(job.rules ?? []).filter((r) => !r.for || marksIn(r.for, marks, hint).includes(p.mark!)).map((r) => r.edges)) as Partial<Record<Edge, number>>;
   const targets: HolePanel[] = [];
+  const once = new Set(job.once?.length ? job.once : []);
+  const second = new Set([...detailCopies(wall.map((p) => ({ mark: p.mark ?? "", page: page.page, box: p.box }))).keys()].map((i) => wall[i]).filter((p) => once.has(p.mark!)));
   for (const p of wantedPanels) {
+    if (second.has(p)) continue;
     if (leave.has(p.mark!)) bare.push({ panel: p, why: "left" });
     else if (none(p)) bare.push({ panel: p, why: "none" });
     // One hole that stands there already is no pattern: a drafter began there.
@@ -294,7 +300,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   const spot = (p: HolePanel): Place => ({ page: page.page, box: { minX: (p.box.minX - under.minX) / k / POINT_MM, maxX: (p.box.maxX - under.minX) / k / POINT_MM, minY: page.sheet.height - (under.maxY - p.box.minY) / k / POINT_MM, maxY: page.sheet.height - (under.maxY - p.box.maxY) / k / POINT_MM } });
 
   // ---- Questions ----
-  const first = firstCheck([page], job.asked, 1);
+  const first = firstCheck([page], job.asked, 1, { once: job.once });
   const asks: Omit<JobItem, "no">[] = [];
   const know: Omit<JobItem, "no">[] = [];
   const idsOf = (ps: HolePanel[]) => ps.flatMap((p) => (ids.has(p.e.id) ? [p.e.id] : []));
@@ -352,7 +358,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   if (sizeless.length) asks.push({ ask: true, text: `The sheet doesn't say how wide the holes are that its ${sizeless.map((q) => q.dots).join(" and ")} dots stand for. How wide are they? Until then there are no cutting files.`, places: [], holds: everyOne });
   if (!job.thickness) asks.push({ ask: true, text: `${THICK_ASK} With that I can check that holes don't stand too far apart or too far from the edges.`, places: [], holds: everyOne });
   const placed = made.map(({ p }) => ({ key: p.e.id, ...spot(p) }));
-  for (const q of first.findings) (q.ask ? asks : know).push({ ask: !!q.ask, text: q.ask ?? q.text, places: q.places, holds: reachOf(q, placed).map((p) => p.key) });
+  for (const q of first.findings) (q.ask ? asks : know).push({ ask: !!q.ask, text: q.ask ?? q.text, places: q.places, holds: reachOf(q, placed).map((p) => p.key), ...(q.once ? { same: { once: q.once } } : {}) });
   for (const q of read.doubts) if ((q.type === "scale" || (q.type === "hole-size" && !/Give the size/.test(q.text)))) know.push({ ask: false, text: q.text, places: [], holds: everyOne });
   const { open: still, settled } = stillOpen([...asks, ...know], job);
   const items: JobItem[] = still.map((q, i) => ({ no: i + 1, ...q }));

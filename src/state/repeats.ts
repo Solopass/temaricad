@@ -2,7 +2,10 @@
 // counted twice. Grid lines tell it: they have the same names in the same order, so the two places can be laid on each other,
 // and then the color has to cover the same parts. Single panels need not agree: the two sheets often draw other joints, and
 // cut the wall off at other places. Whoever gave the job decides; nothing is left out here.
+//
+// Panels that the sheet numbers can also be drawn again on their own, as details (kernel/detailCopies).
 import type { Box } from "../kernel/colorFaces";
+import { detailCopies } from "../kernel/detailCopies";
 import { joinTexts } from "../kernel/sheetDims";
 import type { CutPage } from "./cutList";
 
@@ -19,6 +22,8 @@ export interface Repeat {
   b: RepeatSide;
   /** Names of the grid lines that both places have there, as on the first one. */
   grids: string[];
+  /** Instead: the number of a panel that is drawn a second time on its own. `a` is it in the wall, `b` the copy. */
+  mark?: string;
 }
 export interface RepeatSide {
   page: number;
@@ -172,4 +177,20 @@ function lying(a: Side, ra: Row, b: Side, rb: Row, dx: number, names: number, up
   const [x, y] = [side(a, 0, ma, all[0]), side(b, dx, mb, all[1])];
   const [keep, drop] = x.cut < y.cut ? [y, x] : [x, y];
   return drop.keys.length ? { a: { page: keep.page, box: keep.box, keys: keep.keys.length ? keep.keys : keep.all }, b: { page: drop.page, box: drop.box, keys: drop.keys } } : null;
+}
+
+/** Numbered panels that are drawn again on their own. `all` has every outline of the color, also those that don't count. */
+export function copiesOf(pages: { p: CutPage; K: number }[], all: (RepeatPiece & { out?: boolean })[]): Repeat[] {
+  const texts = new Map(pages.map(({ p }) => [p.page, joinTexts(p.sheet.texts).filter((t) => /^[A-Z]{1,3}-\d+[A-Z]?$/.test(t.text))]));
+  const K = new Map(pages.map(({ p, K }) => [p.page, K]));
+  const drawn = all.map((q) => {
+    const marks = new Set((texts.get(q.page) ?? []).filter((t) => t.c.x > q.box.minX && t.c.x < q.box.maxX && t.c.y > q.box.minY && t.c.y < q.box.maxY).map((t) => t.text));
+    return { page: q.page, mark: !q.out && marks.size === 1 ? [...marks][0] : "", box: times(q.box, K.get(q.page)!) };
+  });
+  const copies = [...detailCopies(drawn)];
+  return [...new Set(copies.map(([i]) => drawn[i].mark))].map((mark) => {
+    const mine = copies.filter(([i]) => drawn[i].mark === mark);
+    const side = (ks: number[]): RepeatSide => ({ page: all[ks[0]].page, box: around(ks.map((k) => all[k].box)), keys: ks.map((k) => all[k].key) });
+    return { a: side([mine[0][1]]), b: side(mine.map(([i]) => i)), grids: [], mark };
+  });
 }

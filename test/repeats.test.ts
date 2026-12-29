@@ -1,8 +1,11 @@
 // What a cut list counts twice or not at all: walls that two sheets show, and panels that are only outlined. Invented sheets only.
+import { detailCopies } from "../src/kernel/detailCopies";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { type CutList, type CutPage, colorNamed, makeCutList, readCutPage, sheetColors } from "../src/state/cutList";
 import type { CutAdd, CutFix, CutFixes } from "../src/kernel/cutFixes";
 import { panelJob } from "../src/state/panelJob";
+import { type JobInput, runListJob } from "../src/state/jobFile";
+import { firstCheck } from "../src/state/firstCheck";
 import { GRAY, OAK, inch } from "./cutSheets";
 import { Sheet, openPdfHere, pdfOf } from "./sheets";
 
@@ -77,4 +80,47 @@ test("panels that are only outlined are asked about and not counted", async () =
   const fixes = fixesFor([], list.outlined.map((p) => ({ page: 1, color: "OAK PANELS", box: [p.box.minX, p.box.minY, p.box.maxX, p.box.maxY] as CutAdd["box"] })));
   const more = makeCutList(pages, colorNamed(sheetColors(pages), "oak")[0], { fixes });
   expect([more.count, more.outlined.length]).toEqual([14, 0]);
+});
+
+test("a numbered panel drawn again on its own is a copy; two in a wall are two panels", () => {
+  const at = (mark: string, x: number, y: number, k = 1) => ({ mark, page: 1, box: { minX: x, minY: y, maxX: x + 1000 * k, maxY: y + 600 * k } });
+  const wall = [at("M-1", 0, 0), at("M-2", 1010, 0), at("M-1", 2020, 0)];
+  expect(detailCopies(wall).size).toBe(0);
+  expect([...detailCopies([...wall, at("M-2", 0, 5000)])]).toEqual([[3, 1]]);
+  // Bigger, as details are, but not another shape.
+  expect([...detailCopies([...wall, at("M-2", 0, 5000, 2)])]).toEqual([[3, 1]]);
+  expect(detailCopies([...wall, { ...at("M-2", 0, 5000), box: { minX: 0, minY: 5000, maxX: 500, maxY: 5600 } }]).size).toBe(0);
+  // Panels that all stand apart, as on a sheet of parts, repeat nothing.
+  expect(detailCopies([at("M-1", 0, 0), at("M-1", 0, 5000)]).size).toBe(0);
+});
+
+/** A wall of numbered panels, and one of them again on its own below. */
+const numbered = () => {
+  const s = wall(keyed("E-1"), 0, [48, 48, 48, 48], 1);
+  [0, 1, 2, 3].forEach((i) => s.text([i * 48.5 + 24, 12], `M-${i + 1}`));
+  return s.board(60, -90, 48, 24, OAK).text([84, -78], "M-2");
+};
+
+test("a detail of a numbered panel is asked about, and counted once when somebody says it is the same", async () => {
+  const bytes = pdfOf(numbered());
+  const input = async (more: Partial<JobInput>) => ({ open: await openPdfHere(bytes.slice()), bytes, name: "wall.pdf", ...more });
+  const first = (await runListJob(await input({ set: { colors: [{ color: "oak" }] } })))!;
+  expect(first.done.lists[0].list.count).toBe(5);
+  const asked = first.done.items.filter((q) => q.same);
+  expect(asked).toHaveLength(1);
+  expect(asked[0].text).toMatch(/panel M-2 is drawn a second time on its own/);
+  expect(first.done.items.filter((q) => /drawn a second time/.test(q.text))).toHaveLength(1);
+  const again = (await runListJob(await input({ old: first.job, same: [asked[0].no] })))!;
+  expect(again.done.lists[0].list.count).toBe(4);
+  expect(again.fixes!.panels).toMatchObject([{ out: true }]);
+  expect(again.done.items.filter((q) => /drawn a second time/.test(q.text))).toEqual([]);
+  expect(runListJob(await input({ old: first.job, same: [99] }))).rejects.toThrow(/doesn't ask whether something is drawn twice/);
+});
+
+test("the first check asks about second drawings, until their numbers are known to be the same", async () => {
+  const { pages } = await listOf(numbered());
+  const found = firstCheck(pages).findings.filter((f) => f.once);
+  expect(found).toHaveLength(1);
+  expect(found[0]).toMatchObject({ once: ["M-2"], ask: expect.stringContaining("panel M-2 is drawn a second time") });
+  expect(firstCheck(pages, "", 1, { once: ["M-2"] }).findings.filter((f) => f.once)).toEqual([]);
 });
