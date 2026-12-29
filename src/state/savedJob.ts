@@ -1,10 +1,10 @@
 // Going on with a whole job in the app window: the ZIP that Save Whole Job made is opened, and the window of its kind takes it.
 import { isPdf } from "../io/pdfPage";
-import { openFile } from "../io/platform";
+import { openFile, openFolder } from "../io/platform";
 import { type CutExtra, type CutFixes, FOLD_KEYS, HARDWARE_KEYS, isEmpty, noFixes } from "../kernel/cutFixes";
 import { type ReportFiles, carryJob } from "./carryJob";
 import type { CutNumber } from "./cutList";
-import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, openOf, readJobZip, rulesOf } from "./jobFile";
+import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, readJobFiles, readJobZip, rulesOf } from "./jobFile";
 import { postNotice } from "./notices";
 import { type OpenPdf, openPdf } from "./pdfFile";
 
@@ -24,16 +24,29 @@ export function takeJob(): OpenedJob | null {
   waiting = null;
   return job;
 }
-export function showJob(job: OpenedJob) {
+/** Opens the Panel Job window with it, or the plain cut list window that asked for it. */
+export function showJob(job: OpenedJob, plain = false) {
   waiting = job;
-  command(isHoleJob(job.job) ? "holeJob.open" : "cutList.open");
+  command(isHoleJob(job.job) ? "holeJob.open" : plain ? "cutList.open" : "panelJob.open");
 }
 export const openHoleJob = () => command("holeJob.open");
+export const openPanelJob = () => command("panelJob.open");
 /** Asks for the ZIP, then opens its window. */
-export async function openSavedJob(): Promise<void> {
+export async function openSavedJob(plain = false): Promise<void> {
   try {
     const f = await openFile([{ name: "Saved job", extensions: ["zip"] }]);
-    if (f) showJob({ name: f.name, ...readJobZip(new Uint8Array(f.bytes), f.name) });
+    if (f) showJob({ name: f.name, ...readJobZip(new Uint8Array(f.bytes), f.name) }, plain);
+  } catch (e) {
+    postNotice((e as Error).message, "error");
+  }
+}
+
+/** The same for the folder that a browser made of the ZIP when it unpacked it. */
+export async function openJobFolder(): Promise<void> {
+  try {
+    // A folder chosen by mistake can hold anything, and a job is never that large.
+    const f = await openFolder(400);
+    if (f) showJob({ name: f.name, ...readJobFiles(f.files, f.name) });
   } catch (e) {
     postNotice((e as Error).message, "error");
   }
@@ -50,22 +63,21 @@ export interface JobInHand {
   message: string;
 }
 export const inHand = (file: JobFile, changes: string[] | null = null, message = ""): JobInHand => ({ file, ticked: file.answered ?? [], release: "", changes, message });
-/** What the next run is told about the last one. */
-export function goingOn(j: JobInHand): { old: JobFile; answered: number[]; release?: string } {
-  const { answered = [], ...file } = j.file;
-  const still = answered.filter((q) => j.ticked.includes(q));
-  return { old: { ...file, ...(still.length ? { answered: still } : {}) }, answered: openOf(file.last).flatMap((q) => (j.ticked.includes(q.text) ? [q.no] : [])), ...(j.release.trim() ? { release: j.release } : {}) };
+/** What the next run is told about the last one. Answers go by their wording, so also those that no saved run had asked. */
+export function goingOn(j: JobInHand): { old: JobFile; release?: string } {
+  const { answered: _had, ...file } = j.file;
+  return { old: { ...file, ...(j.ticked.length ? { answered: j.ticked } : {}) }, ...(j.release.trim() ? { release: j.release } : {}) };
 }
 
 /** A new version of the PDF for a job that a window has open. What comes back opens in the window like a saved job. */
 export async function newVersion(i: { job: JobInHand; /** What the window shows by now. */ set: Partial<JobFile>; fixes?: CutFixes; old: { open: OpenPdf; bytes: Uint8Array; name: string }; now: { bytes: Uint8Array; name: string }; numbers?: (color: string) => CutNumber[]; on(step: string): Promise<void>; stop(): boolean }): Promise<OpenedJob | undefined> {
   if (!isPdf(i.now.bytes)) throw new Error(`"${i.now.name}" is not a PDF.`);
-  const { old, answered } = goingOn(i.job);
+  const { old } = goingOn(i.job);
   const { bytes, name } = i.now;
   // Reading a PDF takes its bytes away.
   const open = await openPdf(bytes.slice());
   try {
-    const made = await carryJob({ job: { ...old, ...i.set }, answered, old: i.old, now: { open, bytes, name }, on: i.on, stop: i.stop, ...(i.fixes ? { fixes: i.fixes } : {}), ...(i.numbers ? { numbers: i.numbers } : {}) });
+    const made = await carryJob({ job: { ...old, ...i.set }, old: i.old, now: { open, bytes, name }, on: i.on, stop: i.stop, ...(i.fixes ? { fixes: i.fixes } : {}), ...(i.numbers ? { numbers: i.numbers } : {}) });
     return made && { name, job: made.run.job, pdf: { name, bytes }, ...(made.fixes ? { fixes: made.fixes } : {}), version: { run: made.run, added: made.added, lines: made.report.lines } };
   } finally {
     open.close();
