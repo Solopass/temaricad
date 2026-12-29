@@ -11,7 +11,7 @@ import { ringArea } from "../kernel/regionOps";
 import type { CadDocument, Entity, Id } from "../kernel/types";
 import { MM_PER } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
-import { foldText, foldsTwice, framed } from "./cutList";
+import { foldText, foldsTwice, framed, shownName } from "./cutList";
 import { foldsOf, originOf } from "./cutPanels";
 import { type FlatPiece, MISSING_COUNT, flatPieces } from "./flatPiece";
 import { type PanelState, STATES, type StateName, stateName } from "./openQuestions";
@@ -175,6 +175,8 @@ export interface PartOptions {
   state?: (p: HolePanel) => PanelState | undefined;
   /** The hole in inside corners of panels that fold, mm. The others get inside corners as round as it. */
   hole?: number;
+  /** What a type and color is called, where the drawing only knows its value. */
+  call?: (color: string) => string;
 }
 export interface PartFile {
   name: string;
@@ -289,7 +291,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
                 : null;
     const notes = [...new Set(g.parts.flatMap((p) => doubtOf(p) ?? []))];
     if (g.parts.some(unsureHoles)) notes.push("Places of holes are not certain.");
-    const colors = [...new Set(g.parts.flatMap((p) => originOf(p.panel.e)?.color ?? []))].join("; ");
+    const colors = [...new Set(g.parts.flatMap((p) => originOf(p.panel.e)?.color ?? []))].map(o.call ?? shownName).join("; ");
     const row = (name: string, ps: PanelPart[], more: string[]): Cell[] => {
       const p = ps[0];
       const face = Math.abs(ringArea(p.rings[0])) - p.rings.slice(1).reduce((s, q) => s + Math.abs(ringArea(q)), 0);

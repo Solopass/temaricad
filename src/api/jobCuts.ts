@@ -2,7 +2,7 @@
 // open one, with the same commands that a person would run one after the other: cutlist.draw, panels.number, panels.cut.
 import type { CutExtra, CutFixes, CutFold, CutHardware, CutStock } from "../kernel/cutFixes";
 import type { CadDocument } from "../kernel/types";
-import type { CutList, CutPage } from "../state/cutList";
+import { type CutList, type CutPage, shownName } from "../state/cutList";
 import { drawArgs, originOf } from "../state/cutPanels";
 import { type FullSheets, fullSheetsSoon } from "../state/fullSheets";
 import type { PanelState } from "../state/openQuestions";
@@ -32,6 +32,8 @@ export interface JobCuts {
 export interface JobCutsOptions {
   /** The type and color, as the list calls it. */
   color: string;
+  /** What it is called on the lists, where it only has a value on the sheets. */
+  name?: string;
   pages: CutPage[];
   pdf: CutFixes["pdf"];
   open: () => Promise<OpenPdf>;
@@ -72,11 +74,12 @@ export async function jobCuts(list: CutList, o: JobCutsOptions): Promise<JobCuts
   // As panels.cut does, sorted by what waits for an answer.
   const parts = drawnParts(s.doc, s.index.ctx);
   const numbers = new Map(parts.found.panels.flatMap((p) => { const key = originOf(p.e)?.key; return key && p.mark ? [[key, p.mark] as const] : []; }));
-  const cut = partFiles(s.doc, parts, { state: (p) => o.states.get(originOf(p.e)?.key ?? "") });
+  const call = (color: string) => o.name ?? shownName(color);
+  const cut = partFiles(s.doc, parts, { state: (p) => o.states.get(originOf(p.e)?.key ?? ""), call });
   const base = { doc: s.doc, panels: drawn.panels, numbers, renamed: changed.map(({ from, to }) => ({ from, to })) };
   const left = cut.left.map(({ panels, why }) => ({ panels, why }));
   const check = [...new Set([...(drawn.check ?? []), ...cut.check])];
   if (!cut.files.length) return { ...base, zip: null, inFiles: 0, files: 0, left, check: [...check, "There is nothing to cut."] };
-  const full = await fullSheetsSoon(s.doc, cut, { ...(o.together === undefined ? {} : { together: o.together }) }, o.stop);
+  const full = await fullSheetsSoon(s.doc, cut, { ...(o.together === undefined ? {} : { together: o.together }), call }, o.stop);
   return { ...base, zip: full?.zip ?? cut.zip, ...(full?.sheets ? { sheets: full.sheets } : {}), inFiles: cut.files.reduce((n, f) => n + f.count, 0), files: cut.files.length, left, check };
 }

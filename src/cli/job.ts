@@ -36,6 +36,8 @@ export interface JobAsk {
   oldPdf?: string;
   /** Panels to release for cutting: "P-1, P-7", "all" or "none". */
   release?: string;
+  /** What the one color of a job that ran before is called. */
+  name?: string;
 }
 const [JOB, FIXES, DRAWING] = [JOB_FILE, FIXES_FILE, DRAWING_FILE];
 
@@ -80,7 +82,8 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     }
   }
   const fixes = drawn && fixesOf(drawn.cutFixes, { bytes: oldBytes.length, print: pdfPrint(oldBytes) });
-  const given = { set: ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(fixes ? { fixes } : {}) };
+  if (ask.name && old?.colors?.length !== 1) throw new Error("--name is for a job with one color. For several, write it at the color in job.json.");
+  const given = { set: ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(fixes ? { fixes } : {}) };
   const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;
   const carried = ask.pdf ? (await carryJob({ ...given, job: old!, old: { open: await openHere(was), bytes: oldBytes, name: basename(was) }, now: { open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called } }))! : null;
   const run = carried?.run ?? (await runJob({ ...given, ...(ask.release === undefined ? {} : { release: ask.release }), open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called, old }))!;

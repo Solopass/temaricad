@@ -126,3 +126,35 @@ test("labels have the numbers of the cutting files", async () => {
   const keys = run.done.lists[0].list.pieces.filter((p) => !p.out).map((p) => p.key).sort();
   expect([...run.cuts!.numbers.keys()].sort()).toEqual(keys);
 });
+
+test("a color that the sheets don't name is asked for, and no paper for the shop has its bare value", async () => {
+  const s = new Sheet(48);
+  for (let i = 0; i < 4; i++) s.board(i * 48.5, 0, 48, 30, OAK).dim(i * 48.5, i * 48.5 + 48, -14, '48"');
+  const bytes = pdfOf(s.dim(0, 30, -14, '30"', true));
+  const open = await openPdfHere(bytes.slice());
+  const code = "#8c5933";
+  const job = async (more: object, old?: ListRun) => (await runJob({ open, bytes, name: "wall.pdf", set: { colors: [{ color: code, ...more }], cuts: true, sheet: "60x120in", gap: "1/4in", fold: '1"' }, ...(old ? { old: old.job } : {}) })) as ListRun;
+  /** All words on paper and in the spreadsheets for the shop, by file. */
+  const shop = async (r: ListRun) => {
+    const zip = unzipSync(r.files.find((f) => f.name === "Cutting files.zip")!.data as Uint8Array);
+    const all = [...r.files.map((f) => [f.name, f.data] as const).filter(([k]) => /(?:labels|per wall|layouts)\.pdf$|xlsx$/.test(k)), ...Object.entries(zip).filter(([k]) => /\.(?:pdf|xlsx)$/.test(k))] as [string, Uint8Array][];
+    return Promise.all(all.map(async ([k, d]) => [k, k.endsWith("pdf") ? (await wordsOn(d)).flat().map((w) => w.text).join(" ") : Object.values(unzipSync(d)).map((v) => strFromU8(v)).join(" ")] as const));
+  };
+  const none = await job({});
+  const ask = none.done.items.find((q) => q.text.includes("What are this material and color called?"))!;
+  expect(ask).toMatchObject({ ask: true, holds: [] });
+  const papers = await shop(none);
+  expect(papers.length).toBeGreaterThan(5);
+  for (const [k, t] of papers) expect(`${k} ${t.replaceAll(`No name given, color ${code}`, "").replaceAll(`name the color ${code}`, "").includes(code.slice(1))}`).toBe(`${k} false`);
+  expect(papers.find(([k]) => k.includes("labels"))![1]).toContain(`No name given, color ${code}`);
+  // The name settles it, a tick doesn't, and the panels keep their numbers.
+  const ticked = (await runJob({ open, bytes, name: "wall.pdf", old: none.job, answered: [ask.no] })) as ListRun;
+  expect(ticked.done.message).toContain("called?");
+  const named = await job({ name: "Taupe Gray" }, none);
+  expect(named.done.message).not.toContain("called?");
+  expect(named.done.lists[0].numbers).toEqual(none.done.lists[0].numbers);
+  expect(named.stale.some((f) => f.includes("labels"))).toBe(true);
+  const after = await shop(named);
+  expect(after.filter(([, t]) => t.includes(code.slice(1))).map(([k]) => k)).toEqual([]);
+  expect(after.filter(([, t]) => t.includes("Taupe Gray")).map(([k]) => k).join()).toMatch(/labels.*per wall.*Cutting list.*Picture of the sheets/);
+});

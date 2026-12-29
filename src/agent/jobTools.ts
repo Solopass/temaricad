@@ -187,13 +187,16 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     const all = /^\s*all\s*$/i.test(named);
     // A user names a color without a name by its value, with some words around it.
     const color = /#[0-9a-f]{6}\b/i.exec(named)?.[0] ?? named.trim();
+    // Those words are its name, when they are the user's own.
+    const around = color === named.trim() ? "" : named.replace(color, " ").replace(/[^\p{L}\p{N}\s,.&/-]/gu, " ").replace(/\b(?:the|colou?r|panels?|of|in|with|value|code)\b/gi, " ").replace(/\s+/g, " ").replace(/^[\s,.&/-]+|[\s,.&/-]+$/g, "");
+    const name = /\p{L}{3}/u.test(around) && asked.toLowerCase().includes(around.toLowerCase()) ? around : undefined;
     const pages = wholes(a, "pages");
     const cuts = (a.cuts as boolean | undefined) ?? was.job?.cuts;
     if (all && cuts) fail("cuts is for one color, as panel numbers start again for each. Run the job for each color.");
     const answered = wholes(a, "answered");
     const set: JobInput["set"] = {
       asked,
-      colors: all ? [] : [{ ...was.job?.colors?.find((c) => c.color.toLowerCase() === color.toLowerCase()), color }],
+      colors: all ? [] : [{ ...was.job?.colors?.find((c) => c.color.toLowerCase() === color.toLowerCase()), color, ...(name ? { name } : {}) }],
       ...(pages ? { pages } : {}),
       ...(cuts === undefined ? {} : { cuts }),
       ...Object.fromEntries(([...FOLD_KEYS, "bend", "gap", "margin"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
