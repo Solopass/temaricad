@@ -85,7 +85,7 @@ export function ScheduleDialog({ onClose }: { onClose(): void }) {
     </td>
   );
   const list = (kind: OpeningKind, rows: ScheduleRow[]) => {
-    const each = kind === "door" && plan.doorNumbers === "each";
+    const each = kind === "door" && plan.doorNumbers !== "type";
     return (
       <table className="w-full">
         <thead>
@@ -129,9 +129,13 @@ export function ScheduleDialog({ onClose }: { onClose(): void }) {
                 <button className="mac-btn" disabled={!empty} title={`Doors ${size(usual.door)} high. Windows ${size(usual.window)} high, starting ${size(usual.sill)} above the floor. Check them against what is really built or ordered.`} onClick={fill}>
                   Fill Empty Heights with Usual Ones
                 </button>
-                <label className="flex items-center gap-1" title="On: doors of the same size, type and hand share a number, as windows do.">
-                  <input type="checkbox" checked={plan.doorNumbers === "type"} onChange={(e) => start(() => setDoors(e.target.checked ? "type" : "each"))} />
-                  Same number for equal doors
+                <label className="flex items-center gap-1" title="How doors are numbered on the plan and in the door schedule.">
+                  Door numbers
+                  <select className="mac-field" aria-label="Door numbers" value={plan.doorNumbers} onChange={(e) => start(() => setDoors(e.target.value as DoorNumbers))}>
+                    <option value="each">Each door (1, 2, 3)</option>
+                    <option value="type">Equal doors share a number</option>
+                    <option value="room">By room (101A, 102A)</option>
+                  </select>
                 </label>
                 <label className="flex items-center gap-1" title="Off: every door and window keeps the number it has. Start again only when nobody uses the numbers yet.">
                   <input type="checkbox" checked={renumber} onChange={(e) => start(() => setRenumber(e.target.checked))} />

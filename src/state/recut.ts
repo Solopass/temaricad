@@ -7,13 +7,13 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { JobCuts } from "../api/jobCuts";
 import { LAYERS, NOTE_LAYER, cutDxf, fileSafe, materialIn, workOf } from "../io/cutFiles";
 import { parseDocument } from "../io/nativeJson";
-import { type Rect, leftOver } from "../io/panelSheets";
+import { type PlacedPart, type Rect, sheetDxf } from "../io/panelSheets";
 import { pdfPrint } from "../io/pdfStamp";
 import { lengthText } from "../kernel/readPanels";
 import { stockSteps } from "../kernel/stockSheets";
 import type { CutPiece, CutSize } from "./cutList";
 import { usualGap } from "./cutStock";
-import { SHEETS_FOLDER, type SheetPiece } from "./fullSheets";
+import { SHEETS_FOLDER, type SheetPiece, spotOn } from "./fullSheets";
 import { DRAWING_FILE, type JobFile, type JobInput, CUTS_FILE, countJob, firstArg, isHoleJob } from "./jobFile";
 import { type StateName, stateName } from "./openQuestions";
 import { type JobDone, SUMMARY_FILE } from "./panelJob";
@@ -56,6 +56,8 @@ export interface RecutFrom {
   piece: string;
   size: string;
   panels: { panel: string; count: number }[];
+  /** DXF showing the panel(s) laid out on this leftover piece. */
+  file?: string;
 }
 export interface Recut {
   no: number;
@@ -122,7 +124,7 @@ interface Picked {
 /** One recut. Undefined when `stop` said so; throws with what is wrong, and then nothing was made. */
 export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
   const { job } = i;
-  if (isHoleJob(job)) throw new Error(`This job adds holes, and recuts are for cut lists. The file of a damaged panel is in "${CUTS_FILE}" of the job.`);
+  if (isHoleJob(job)) return recutHoleJob(i);
   if (!job.last) throw new Error("This job has not run yet, so nothing was cut from it.");
   const asked = recutArg(i.panels);
   const own = i.pieces?.trim() ? firstArg(i.pieces, "pieces") : [];
@@ -132,10 +134,24 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
   const { done } = counted;
   const { lists } = done;
   const notes: string[] = [];
-  const saved = i.cutting && unzipSync(i.cutting);
+  let saved: Record<string, Uint8Array> | undefined;
+  if (i.cutting) {
+    try {
+      saved = unzipSync(i.cutting);
+    } catch (e) {
+      throw new Error(`"${CUTS_FILE}" of this job can't be read: ${(e as Error).message}.`);
+    }
+  }
   /** By their names, as one file can be in the folders of two states. */
   const single = new Map(Object.entries(saved ?? {}).filter(([k]) => k.endsWith(".dxf") && !k.split("/").includes(SHEETS_FOLDER)).map(([k, v]) => [base(k), v]));
-  const byHand = i.drawing && pdfPrint(i.drawing) !== job.last.drawing ? parseDocument(strFromU8(i.drawing)).doc : null;
+  let byHand: ReturnType<typeof parseDocument>["doc"] | null = null;
+  if (i.drawing && pdfPrint(i.drawing) !== job.last.drawing) {
+    try {
+      byHand = parseDocument(strFromU8(i.drawing)).doc;
+    } catch (e) {
+      throw new Error(`"${DRAWING_FILE}" of this job can't be read: ${(e as Error).message}.`);
+    }
+  }
   const drawn = byHand && partFiles(byHand, drawnParts(byHand));
 
   // ---- Which panels ----
@@ -206,6 +222,8 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
   const needs: string[] = [];
   const mine = own.map(([w, h], k) => ({ w, h, k }));
   const taken = new Set<number>();
+  const fromFiles: { name: string; data: string }[] = [];
+  let fromNo = 0;
   for (const [l, cuts] of cutsOf) {
     const those = picked.filter((p) => p.l === l);
     const { stock } = l.list;
@@ -213,38 +231,30 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     const about = lists.length > 1 ? `${l.name}: ` : "";
     if (stock?.gap === undefined) notes.push(`${about}Nobody has said how much room the cutter needs, so ${say(gap)} is assumed around each panel.`);
     /** A piece with nothing on it yet. `turned`: how a panel lies on it; null when both ways are fine. */
-    type Bin = { key: string | null; words: string; w: number; h: number; turned: boolean | null; on: Rect[]; marks: string[]; mine?: number };
+    type Bin = { key: string | null; words: string; w: number; h: number; turned: boolean | null; on: Rect[]; marks: string[]; placed: PlacedPart[]; mine?: number };
     const free: (Bin & { times: number })[] = [];
     let changed = 0;
     let held = 0;
     const was = (f: { name: string; key: string }) => saved?.[f.name] ?? saved?.[f.key];
     for (const f of cuts.sheets?.files ?? []) {
       if (f.held) held++;
-      else if (!was(f) || !sameWork(was(f)!, unpacked(cuts)[f.name])) changed++;
+      else if (!f.locked && (!was(f) || !sameWork(was(f)!, unpacked(cuts)[f.name]))) changed++;
       else if (stock!.turn || f.turned !== null) for (const r of f.over) {
         const key = `${f.key}@${r.x.toFixed(1)},${r.y.toFixed(1)}`;
         const gone = (job.recuts ?? []).flatMap((q) => q.from ?? []).filter((q) => q === key).length;
-        if (f.times > gone) free.push({ key, words: `from "${base(f.name)}"`, w: r.w, h: r.h, turned: stock!.turn ? null : f.turned, on: [], marks: [], times: f.times - gone });
+        if (f.times > gone) free.push({ key, words: `from "${base(f.name)}"`, w: r.w, h: r.h, turned: stock!.turn ? null : f.turned, on: [], marks: [], placed: [], times: f.times - gone });
       }
     }
     free.sort((a, b) => a.w * a.h - b.w * b.h);
     const bins: Bin[] = [];
-    const place = (b: Bin, w: number, h: number): Rect | null => {
-      for (const turned of b.turned === null ? [false, true] : [b.turned]) {
-        const [x, y] = turned ? [h, w] : [w, h];
-        // Room for the cutter on every side: the edge of a piece left over is rough, and it has to be held somewhere.
-        const spot = leftOver(b.on, { width: b.w, height: b.h, gap, margin: gap }, [Math.min(x, y) - 0.01, Math.max(x, y) - 0.01]).find((r) => r.w >= x - 0.01 && r.h >= y - 0.01);
-        if (spot) return { x: spot.x, y: spot.y, w: x, h: y };
-      }
-      return null;
-    };
+    const place = (b: Bin, w: number, h: number) => spotOn(b, w, h, gap, b.turned === null ? [false, true] : [b.turned]);
     const all = those.flatMap((p) => Array.from({ length: p.count }, () => p)).sort((a, b) => b.piece.part.width * b.piece.part.height - a.piece.part.width * a.piece.part.height);
     const over: Picked[] = [];
     for (const p of all) {
       const { width: w, height: h } = p.piece.part;
-      const put = (b: Bin) => { const spot = place(b, w, h); if (spot) { b.on.push(spot); b.marks.push(p.mark); } return !!spot; };
+      const put = (b: Bin) => { const spot = place(b, w, h); if (spot) { b.on.push(spot.rect); b.marks.push(p.mark); b.placed.push({ mark: p.mark, part: p.piece.part, x: spot.rect.x, y: spot.rect.y, turned: spot.turned, material: p.l.name }); } return !!spot; };
       if (bins.some(put)) continue;
-      const lying = mine.filter((q) => !taken.has(q.k)).sort((a, b) => a.w * a.h - b.w * b.h).map((q): Bin => ({ key: null, words: "that you have", w: q.w, h: q.h, turned: stock?.turn ? null : false, on: [], marks: [], mine: q.k })).find(put);
+      const lying = mine.filter((q) => !taken.has(q.k)).sort((a, b) => a.w * a.h - b.w * b.h).map((q): Bin => ({ key: null, words: "that you have", w: q.w, h: q.h, turned: stock?.turn ? null : false, on: [], marks: [], placed: [], mine: q.k })).find(put);
       if (lying) {
         taken.add(lying.mine!);
         bins.push(lying);
@@ -254,15 +264,20 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
       if (next) {
         next.times--;
         const { times: _t, ...bin } = next;
-        const b: Bin = { ...bin, on: [], marks: [] };
+        const b: Bin = { ...bin, on: [], marks: [], placed: [] };
         put(b);
         bins.push(b);
       } else over.push(p);
     }
     const many = (marks: string[]) => uniq(marks).map((panel) => ({ panel, count: marks.filter((m) => m === panel).length }));
     for (const b of bins) {
+      fromNo++;
+      const inBin = b.marks.map((m) => those.find((p) => p.mark === m)!);
+      const prefix = inBin.some((p) => p.state === "waiting") ? "DO NOT CUT YET - " : inBin.some((p) => p.state === "open") ? "NOT RELEASED - " : "";
+      const file = `${prefix}${materialIn(l.name)}Leftover ${fromNo}_${those[0].cuts.side}.dxf`;
+      fromFiles.push({ name: file, data: sheetDxf(b.placed, units) });
       // The way a panel lies has to stay readable, so sizes of the user's own pieces stay as they were typed.
-      from.push({ piece: `${about}the piece ${b.words}`, size: b.key ? by(Math.max(b.w, b.h), Math.min(b.w, b.h)) : by(b.w, b.h), panels: many(b.marks) });
+      from.push({ piece: `${about}the piece ${b.words}`, size: b.key ? by(Math.max(b.w, b.h), Math.min(b.w, b.h)) : by(b.w, b.h), panels: many(b.marks), file });
       if (b.key) used.push(b.key);
     }
     rest.push(...many(over.map((p) => p.mark)));
@@ -292,6 +307,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     files.push({ name: file, data: cutDxf(p.piece.part, units, [p.mark, p.l.name]) });
     return { color: p.l.name, panel: p.mark, count: p.count, state: p.state, waits: p.waits, hold: p.hold, walls: p.walls, width: p.piece.part.width, height: p.piece.part.height, file };
   });
+  files.push(...fromFiles);
   for (const l of cutsOf.keys()) {
     const labels = picked.filter((p) => p.l === l).flatMap((p) => Array.from({ length: p.count }, (_, k): Label => ({ id: p.mark, piece: p.among[0], size: p.size, wall: p.walls.length > 2 ? "Wall: ________________" : p.walls.join(" or "), no: k + 1, of: p.count, state: p.state, waits: p.waits, says: `RECUT ${no}, ${k + 1} of ${p.count}: takes the place of a damaged one` })));
     files.push({ name: cutsOf.size > 1 ? `${fileSafe(l.name).slice(0, 60)} ${LABELS_FILE.toLowerCase()}` : LABELS_FILE, data: printLabels(labels, l, i.name).pdf });
@@ -320,7 +336,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
       ...(open.length ? [`NOT RELEASED: ${open.map((p) => p.mark).join(", ")}. ${open.length === 1 ? "It has" : "They have"} no open question, but nobody has released ${open.length === 1 ? "it" : "them"} for cutting.`] : []),
       `CUT AGAIN\r\n${picked.map((p) => `  ${p.mark} x ${p.count}: ${by(p.piece.part.width, p.piece.part.height)} as it is cut, face ${by(p.size.width, p.size.height)}. ${p.l.name}. For ${p.walls.join(" or ")}.`).join("\r\n")}`,
       `FROM WHICH PIECE\r\n${[
-        ...from.map((f) => `  ${list(f.panels)}: ${f.piece}, ${f.size}.`),
+        ...from.map((f) => `  ${list(f.panels)}: ${f.piece}, ${f.size}.${f.file ? ` Layout: "${f.file}".` : ""}`),
         ...(rest.length ? [`  ${list(rest)}: ${from.length || own.length ? "no other" : "no"} piece left over that the app knows is large enough${sheets ? `, so ${sheets === 1 ? "it takes a new full sheet" : `it takes ${sheets} new full sheets`}` : ""}. Spare sheets are never in the number of sheets to buy.`] : []),
         ...needs.map((q) => `  ${q}`),
         ...(used.length ? ['  The app goes by its own layouts. Look whether that sheet is cut already, whether the piece was kept, and measure it. "Picture of the sheets.pdf" in the cutting files shows it in gray.'] : []),
@@ -357,4 +373,76 @@ export function recutLines(r: Recut): string[] {
     ...(r.rest.length ? [`${list(r.rest)}: fits on no piece left over that the app knows${r.sheets ? `, so it takes ${n(r.sheets, "new full sheet")}` : ""}.`] : []),
     ...r.notes,
   ];
+}
+
+function recutHoleJob(i: RecutInput): Recut {
+  const { job } = i;
+  if (!job.last) throw new Error("This job has not run yet, so nothing was cut from it.");
+  if (i.bytes.length && job.last.print && pdfPrint(i.bytes) !== job.last.print) {
+    throw new Error(`This job is for another PDF, or for an older version of ${i.name}. Make a new job for this one, so that its numbers and files don't mix.`);
+  }
+  const asked = recutArg(i.panels);
+  if (!i.cutting) throw new Error(`"${CUTS_FILE}" of this hole job is required to recut its panels.`);
+  let saved: Record<string, Uint8Array>;
+  try {
+    saved = unzipSync(i.cutting);
+  } catch (e) {
+    throw new Error(`"${CUTS_FILE}" of this job can't be read: ${(e as Error).message}.`);
+  }
+  const dxfs = Object.entries(saved).filter(([k]) => k.endsWith(".dxf") && !k.split("/").includes(SHEETS_FOLDER));
+  const no = Math.max(0, ...(job.recuts ?? []).map((r) => r.no)) + 1;
+  const files: Recut["files"] = [];
+  const panels: RecutPanel[] = [];
+  const holePanels = job.last.holes?.panels ?? [];
+  for (const a of asked) {
+    const match = dxfs.find(([k]) => {
+      const f = base(k).replace(/^(?:DO NOT CUT YET - |NOT RELEASED - )/i, "");
+      const m = f.replace(/_(?:face|back)\.dxf$/i, "").replace(/\s+x\s+\d+$/i, "");
+      return same(m, a.panel);
+    });
+    if (!match) throw new Error(`This hole job has no cutting file for panel ${a.panel}.`);
+    const [fullPath, data] = match;
+    const upper = fullPath.toUpperCase();
+    const state: StateName = upper.includes("DO NOT CUT") ? "waiting" : upper.includes("NOT RELEASED") ? "open" : "released";
+    const sideMatch = /_(back|face)\.dxf$/i.exec(base(fullPath));
+    const side = sideMatch ? sideMatch[1].toLowerCase() : "face";
+    const prefix = state === "waiting" ? "DO NOT CUT YET - " : state === "open" ? "NOT RELEASED - " : "";
+    const file = `${prefix}${fileSafe(a.panel)} x ${a.count}_${side}.dxf`;
+    files.push({ name: file, data: strFromU8(data) });
+    const meta = holePanels.find((p) => same(p.mark, a.panel));
+    panels.push({
+      color: "holes",
+      panel: meta?.mark ?? a.panel,
+      count: a.count,
+      state,
+      waits: [],
+      hold: state === "waiting" ? ["it was marked DO NOT CUT YET in the saved cutting files"] : [],
+      walls: [],
+      width: 0,
+      height: 0,
+      file,
+    });
+  }
+  const units: "in" | "mm" = /['"]/.test(job.last.holes?.panels?.[0]?.size ?? "") ? "in" : "mm";
+  const total = panels.reduce((s, p) => s + p.count, 0);
+  const text = `${[
+    `${panels.some((p) => p.state === "waiting") ? "DO NOT CUT YET. " : ""}RECUT ${no}: ${n(total, "panel")} of ${i.name}, ${i.date} (hole job)`,
+    `CUT AGAIN\r\n${panels.map((p) => `  ${p.panel} x ${p.count}: ${p.file}`).join("\r\n")}`,
+    "Copied directly from the saved cutting files of this hole job. The job stays as it is.",
+    "No professional has checked these files.",
+  ].join("\r\n\r\n")}\r\n`;
+  files.unshift({ name: SUMMARY_FILE, data: text });
+  return {
+    no,
+    units,
+    name: `Recut ${no} - ${fileSafe(panels.slice(0, 3).map((p) => `${p.panel} x ${p.count}`).join(", "))}${panels.length > 3 ? " and more" : ""}`,
+    files,
+    panels,
+    from: [],
+    rest: panels.map((p) => ({ panel: p.panel, count: p.count })),
+    sheets: null,
+    notes: [],
+    text,
+    job: { ...job, recuts: [...(job.recuts ?? []), { no, date: i.date, panels: panels.map((p) => ({ color: p.color, panel: p.panel, count: p.count })) }] },
+  };
 }

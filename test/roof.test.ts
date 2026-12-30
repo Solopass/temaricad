@@ -193,4 +193,21 @@ describe("in the app", () => {
     ] });
     expect(selectedRects(S().doc, new Set(["r", "t"]))).toEqual([{ minX: -500, minY: -1000, maxX: 500, maxY: 1000 }]);
   });
+
+  test("shed roof over the main house slopes continuously from its high side and round-trips", () => {
+    const pLeft = partsOver(box, "shed", look, undefined, "left");
+    expect(roofFaces(pLeft)).toHaveLength(1);
+    expect(roofAt(pLeft, { x: 0, y: 4000 })!.z).toBeGreaterThan(roofAt(pLeft, { x: 12000, y: 4000 })!.z);
+    const pTop = partsOver(ell, "shed", look, undefined, "top");
+    expect(roofFaces(pTop)).toHaveLength(1);
+    expect(roofAt(pTop, { x: 2000, y: 9000 })!.z).toBeGreaterThan(roofAt(pTop, { x: 2000, y: 1000 })!.z);
+
+    const s = new Session(newDocument());
+    expect(execute(s, "draw.roof", { outline: [[0, 0], [8000, 0], [8000, 5000], [0, 5000]], form: "shed", high: "left", degrees: 15 }).ok).toBe(true);
+    const stored = roofsOf(s.doc);
+    expect(stored).toHaveLength(1);
+    expect(stored[0].spec).toMatchObject({ form: "shed", high: "left" });
+    const chk = execute(s, "check");
+    expect(chk.ok && (chk.data as { problems: unknown[] }).problems).toEqual([]);
+  });
 });

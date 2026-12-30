@@ -4,7 +4,7 @@ import { type CutExtra, type CutFixes, type CutFold, type CutHardware, type CutS
 import type { CadDocument } from "../kernel/types";
 import { type CutList, type CutPage, shownName } from "../state/cutList";
 import { drawArgs, originOf } from "../state/cutPanels";
-import { type FullSheets, type SheetPiece, fullSheetsSoon } from "../state/fullSheets";
+import { type FullSheets, type Leftover, type SheetPiece, fullSheetsSoon } from "../state/fullSheets";
 import type { PanelState } from "../state/openQuestions";
 import { drawnParts, partFiles } from "../state/panelParts";
 import type { OpenPdf } from "../state/pdfFile";
@@ -51,6 +51,12 @@ export interface JobCutsOptions {
   hardware?: CutHardware;
   /** How many full sheets the list counts. */
   together?: number;
+  /** Minimum [short, long] size (mm) for leftover pieces to keep. */
+  minLeftover?: [short: number, long: number];
+  /** Sheet file keys already cut in the shop. */
+  lockedSheets?: string[];
+  /** Leftover pieces from a prior job to consume before cutting new full sheets. */
+  priorLeftovers?: Leftover[];
   /** Asked now and then. True: the full sheets are left, as nobody waits for them any more. */
   stop?: () => boolean;
   /** What each panel waits for, by its key on the list. */
@@ -84,6 +90,6 @@ export async function jobCuts(list: CutList, o: JobCutsOptions): Promise<JobCuts
   const left = cut.left.map(({ panels, why }) => ({ panels, why }));
   const check = [...new Set([...(drawn.check ?? []), ...cut.check])];
   if (!cut.files.length) return { ...base, zip: null, inFiles: 0, files: 0, left, check: [...check, "There is nothing to cut."] };
-  const full = await fullSheetsSoon(s.doc, cut, { ...(o.together === undefined ? {} : { together: o.together }), call }, o.stop);
+  const full = await fullSheetsSoon(s.doc, cut, { ...(o.together === undefined ? {} : { together: o.together }), ...(o.minLeftover === undefined ? {} : { minLeftover: o.minLeftover }), ...(o.lockedSheets === undefined ? {} : { lockedSheets: o.lockedSheets }), ...(o.priorLeftovers === undefined ? {} : { priorLeftovers: o.priorLeftovers }), call }, o.stop);
   return { ...base, zip: full?.zip ?? cut.zip, ...(full?.sheets ? { sheets: full.sheets } : {}), inFiles: cut.files.reduce((n, f) => n + f.count, 0), files: cut.files.length, left, check };
 }

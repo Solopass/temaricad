@@ -37,9 +37,10 @@ register({
   args: {
     type: "object",
     properties: {
-      form: { enum: ["gable", "hip", "flat"], description: "Default gable." },
+      form: { enum: ["gable", "hip", "flat", "shed"], description: "Default gable." },
       ...SLOPES,
       ridge: { enum: ["x", "y"], description: "gable: which way the main ridge runs. Default: along the longer side." },
+      high: { enum: [...ROOF_SIDES], description: "shed: the side where the roof is highest. Default: top." },
       plate: { ...LEN, description: `Top of the walls above the floor. Default 8'-1 1/8" or 2500 mm.` },
       heel: { ...LEN, description: `Height from there to the top of the roof at the outside of the wall. Default 6" or 150 mm.` },
       eave: { ...LEN, description: `How far the roof goes past the walls at its low edges. Default 16" or 400 mm.` },
@@ -121,9 +122,12 @@ register({
       return { ...rect, form: kind, ...(name ? { name } : {}), ...(slope === undefined ? {} : { slope }), ...(x.ridge ? { ridge: x.ridge as "x" | "y" } : {}), ...(x.high ? { high: x.high as RoofExtra["high"] } : {}), ...sizes };
     });
     const ridge = (a.ridge ?? was?.ridge) as "x" | "y" | undefined;
+    if (a.high !== undefined && form !== "shed") throw bad('"high" is only for a shed roof.', "high");
+    const high = (a.high ?? (form === "shed" ? was?.high : undefined)) as RoofSpec["high"];
     const spec: RoofSpec = {
       form,
       ...(ridge ? { ridge } : {}),
+      ...(high ? { high } : {}),
       slope: slopeOf(a) ?? was?.slope ?? usual.slope,
       plate: len(a, "plate") ?? was?.plate ?? usual.plate,
       heel: len(a, "heel") ?? was?.heel ?? usual.heel,

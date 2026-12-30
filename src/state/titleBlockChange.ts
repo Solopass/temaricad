@@ -109,3 +109,16 @@ export function setTitleBlock(next: TitleBlock) {
   const words = [sheet, covers].filter(Boolean).join(" ");
   if (words) postNotice(words);
 }
+
+/** Returns a warning when a full title block overlaps visible drawing content after a paper or scale change. */
+export function checkTitleBlockRoom(doc: CadDocument, ctx?: PrimContext): string | undefined {
+  if ((doc.titleBlock?.form ?? "corner") !== "strip") return undefined;
+  const k = activeScale(doc);
+  const now = normalizeSheet(doc.sheet);
+  const beside = besidePage(doc);
+  const hidden = new Set(doc.layers.filter((l) => !l.visible || l.frozen || l.plot === false).map((l) => l.id));
+  const boxes = doc.entities
+    .filter((e) => !beside(e))
+    .flatMap((e): BBox[] => (e.kind === "guide" || e.bufferOf || hidden.has(e.layerId) ? [] : [entityBBox(e, ctx) ?? []].flat()));
+  return boxes.length && onTitle(doc, boxes, k, now) ? `The title block lies over part of the drawing. ${MORE_ROOM}` : undefined;
+}

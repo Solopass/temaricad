@@ -473,7 +473,7 @@ export const SHAPE_FIELDS: Record<string, string[]> = {
   arc: ["center", "r", "startDeg", "endDeg"],
   ellipse: ["center", "rx", "ry", "rotation"],
   polygon: ["points"],
-  text: ["position", "text", "size", "height", "rotation", "align"],
+  text: ["position", "text", "size", "height", "rotation", "align", "width"],
 };
 
 /** Geometry of one add_shapes item (no id, layer or style yet). */
@@ -556,6 +556,7 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
         if (typeof s.text !== "string" || !s.text.trim() || s.text.length > 2000) fail("'text' must be a non-empty string (max 2000 characters)");
         const align = s.align ?? "left";
         if (align !== "left" && align !== "center" && align !== "right") fail("'align' must be left, center or right");
+        const wrap = s.width !== undefined ? numArg(s, "width", { pos: true }) / layerScale : undefined;
         return {
           kind: "text",
           position: pointArg(s, "position"),
@@ -567,6 +568,7 @@ export function buildShape(raw: unknown, i: number, layerScale: number): Record<
           height: numArg(s, s.size === undefined && s.height !== undefined ? "height" : "size", { req: true, pos: true }) / layerScale,
           rotation: numArg(s, "rotation") * DEG,
           align,
+          ...(wrap ? { wrap, hang: true as const } : {}),
         };
       }
     }

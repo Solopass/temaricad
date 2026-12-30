@@ -2,7 +2,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { strFromU8, unzipSync } from "fflate";
 import { type CutHardware, readCutFixes } from "../src/kernel/cutFixes";
-import { edgesOf, placesOn, sticksFor } from "../src/kernel/edgeParts";
+import { cornerPieces, edgesOf, placesOn, sticksFor } from "../src/kernel/edgeParts";
 import { hardwareArg } from "../src/api/commands/cutList";
 import { runListJob } from "../src/state/jobFile";
 import { rulesToFixes } from "../src/state/savedJob";
@@ -104,8 +104,22 @@ test("none and shared are answers too", async () => {
   expect(edgeCount(none.lists[0].list)).toMatchObject({ profile: 0, fasteners: 0, missing: [] });
   const shared = await jobOf({ profile: "shared", fasteners: [] });
   expect(shared.message).not.toContain("profile");
-  expect(edgeCount(shared.lists[0].list).profile).toBeNull();
-  expect(shared.summary).toContain("NOT COUNTED: it is less than the 171.0 ft");
+  const sc = edgeCount(shared.lists[0].list);
+  expect(sc.profile).not.toBeNull();
+  expect(sc.profile!).toBeGreaterThanOrEqual(sc.edge / 2);
+  expect(sc.profile!).toBeLessThan(sc.edge);
+  expect(shared.summary).toContain("shared joint");
+  expect(sc.notes.profile).toContain("How many lengths to buy is NOT worked out");
+});
+
+test("noNotches excludes notch and slanted edges from profile and fasteners", async () => {
+  const given: CutHardware = { profile: [...all], fasteners: ["left", "right"], spacing: 16 * IN, end: 2 * IN, noNotches: true };
+  const d = await jobOf(given);
+  const c = edgeCount(d.lists[0].list);
+  expect(c.fasteners).toBe(14 * 6 + 3 + 2);
+  expect(c.profile!).toBeLessThan(c.edge);
+  expect(c.notes.profile).toContain("Notches and slanted edges are left out.");
+  expect(c.notes.fasteners).toContain("Notches and slanted edges are left out.");
 });
 
 test("as typed, saved, and moved from a job to the window", async () => {
@@ -126,4 +140,18 @@ test("as typed, saved, and moved from a job to the window", async () => {
   const again = (await runListJob({ open: await openPdfHere(bytes.slice()), bytes, name: "wall.pdf", old: moved.file, fixes: moved.fixes! }))!;
   expect(again.done.lists[0].list.hardware).toEqual(run.done.lists[0].list.hardware);
   expect(again.changes).toEqual([]);
+});
+
+test("cornerPieces counts outside and inside corners regardless of winding", () => {
+  const notched = [[0, 0], [48, 0], [48, 16], [38, 16], [38, 24], [0, 24]].map(([x, y]) => ({ x: x * IN, y: y * IN }));
+  expect(cornerPieces(notched)).toEqual({ outside: 5, inside: 1 });
+  expect(cornerPieces([...notched].reverse())).toEqual({ outside: 5, inside: 1 });
+  expect(cornerPieces([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 }])).toEqual({ outside: 4, inside: 0 });
+});
+
+test("readCutFixes preserves valid per-side sheet margins and ignores malformed ones", () => {
+  const pdf = { name: "wall.pdf", bytes: 10, print: "0123456789abcdef" };
+  const margins = { left: 10, right: 15, top: 20, bottom: 25 };
+  expect(readCutFixes([{ pdf, extras: [{ stock: { width: 1200, height: 2400, margins } }] }])[0].extras![0].stock?.margins).toEqual(margins);
+  expect(readCutFixes([{ pdf, extras: [{ stock: { width: 1200, height: 2400, margins: { left: 10 } } }] }])[0].extras![0].stock?.margins).toBeUndefined();
 });

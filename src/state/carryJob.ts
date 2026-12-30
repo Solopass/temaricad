@@ -193,7 +193,7 @@ async function carryList(i: CarryInput): Promise<CarriedJob | undefined> {
   const typedScale = job.scale !== undefined || job.colors?.some((c) => c.scale !== undefined);
   const scaled = (v: number) => (Math.abs(sizes[0] - 1) < 1e-3 ? v : +(v / sizes[0]).toFixed(4));
   if (typedScale && sizes.length > 1) notes.push("The scale of this job was typed, and the pages of the new version have other sizes on paper. The typed scale is used as it was: check a written size.");
-  else if (typedScale && Math.abs(sizes[0] - 1) >= 1e-3) notes.push("The new version is printed at another size, so the typed scale was changed with it.");
+  else if (typedScale && sizes.length === 1 && Math.abs(sizes[0] - 1) >= 1e-3) notes.push("The new version is printed at another size, so the typed scale was changed with it.");
   const scaleTo = (v: number | undefined) => (v === undefined || sizes.length !== 1 ? v : scaled(v));
 
   // ---- Colors, and both versions counted ----

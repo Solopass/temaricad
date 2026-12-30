@@ -235,7 +235,13 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const [savedKey, setSavedKey] = useState<string | null>(null);
   /** What the last ZIP has. */
   const [zipped, setZipped] = useState<{ name: string; cuts: boolean; released: number; left: number } | null>(null);
-  const [W, H] = useMemo(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))], []);
+  const viewSize = (): [number, number] => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))];
+  const [[W, H], setViewSize] = useState(viewSize);
+  useEffect(() => {
+    const onResize = () => setViewSize(viewSize());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => () => {
     run.current++;

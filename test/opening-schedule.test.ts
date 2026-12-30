@@ -18,7 +18,7 @@ const run = (s: Session, name: string, args: object = {}) => {
 };
 const door = (s: Session, wall: string, at: number, symbol = "door-single", more: object = {}) => run(s, "opening.add", { wall, at: at * FT, symbol: `builtin:${symbol}`, ...more });
 /** 24 x 16 ft, an inner wall at 10 ft: LIVING at the right, BED at the left. Walls run with the building at their left. */
-function house(units = "architectural") {
+function house(units = "architectural", [right, left] = ["Living", "Bed"]) {
   const s = new Session({ ...newDocument(), units } as any);
   const wall = (id: string, a: number[], b: number[]) => run(s, "draw.wall", { id, from: a.map((v) => v * FT), to: b.map((v) => v * FT), thickness: 152.4 });
   wall("south", [0, 0], [24, 0]);
@@ -31,8 +31,8 @@ function house(units = "architectural") {
   door(s, "south", 5, "window");
   door(s, "north", 6, "window");
   door(s, "west", 8, "window", { scale: 2 });
-  run(s, "room.tag", { name: "Living", at: [17 * FT, 11 * FT] });
-  run(s, "room.tag", { name: "Bed", at: [5 * FT, 11 * FT] });
+  run(s, "room.tag", { name: right, at: [17 * FT, 11 * FT] });
+  run(s, "room.tag", { name: left, at: [5 * FT, 11 * FT] });
   return s;
 }
 const numbers = (s: { doc: { entities: any[] } }, tag: string) => s.doc.entities.filter((e): e is TextEntity => e.kind === "text" && !!e.tags?.includes(tag));
@@ -208,5 +208,38 @@ describe("in the app", () => {
     expect(again.windows).toMatchObject([{ mark: "A", height: `4'-0"`, type: "SLIDING" }]);
     expect(again.tellUser).toBeUndefined();
     await expect(agent("edit_table", { name: "door schedule", rows: [["x"]] })).rejects.toThrow(/schedule_openings/);
+  });
+
+  test("double swing and pocket doors report hands", () => {
+    const s = house();
+    door(s, "east", 8, "door-double", { swingFlip: false });
+    door(s, "north", 16, "door-double", { swingFlip: true });
+    door(s, "inner", 4, "door-pocket", { hingeFlip: false });
+    const doors = run(s, "draw.schedule").doors;
+    const hands = doors.map((d: any) => d.hand);
+    expect(hands).toContain("LH/RH");
+    expect(hands).toContain("LHR/RHR");
+    expect(hands.some((h: string) => h === "PKT L" || h === "PKT R")).toBe(true);
+  });
+
+  test("doors can be numbered by room (101A, 102A) and persist on rerun", () => {
+    const s = house();
+    const res = run(s, "draw.schedule", { doors: "room", renumber: true });
+    expect(res.doors.map((d: any) => d.mark)).toEqual(["101A", "102A"]);
+    expect(numbers(s, DOOR_NUMBERS).map((t) => t.text).sort()).toEqual(["101A", "102A"]);
+    // Adding a second door to LIVING keeps 101A/102A and assigns 101B without re-specifying doors: "room".
+    door(s, "east", 8, "door-single");
+    const next = run(s, "draw.schedule");
+    expect(next.doors.map((d: any) => d.mark).sort()).toEqual(["101A", "101B", "102A"]);
+  });
+
+  test("two rooms of one name have numbers of their own, and a number in a name stays that room's", () => {
+    const marks = (first: string, second: string) => {
+      const s = house("architectural", [first, second]);
+      return run(s, "draw.schedule", { doors: "room", renumber: true }).doors.map((d: any) => d.mark).sort();
+    };
+    expect(marks("Bed", "Bed")).toEqual(["101A", "102A"]);
+    expect(marks("Living", "Office 101")).toEqual(["101A", "102A"]);
+    expect(marks("Office 101", "Living")).toEqual(["101A", "102A"]);
   });
 });

@@ -23,7 +23,7 @@ function notesOf(list: CutList, s: Omit<StockCount, "notes">): string[] {
   const say = (mm: number) => lengthText(mm, list.units);
   const { asked, choice } = s;
   const large = s.tooLarge.reduce((k, t) => k + s.pieces[t.piece].count, 0);
-  const open = s.sheets && asked.margin === undefined ? " Still open: how much is trimmed off the edges of a sheet." : "";
+  const open = s.sheets && asked.margin === undefined && asked.margins === undefined ? " Still open: how much is trimmed off the edges of a sheet." : "";
   const out = [`${n(s.sheets, "full sheet")} of ${sheetText(asked, list.units)} for ${n(list.count - large, "panel")}.${!s.sheets ? "" : s.least === s.sheets ? " No layout in rows needs fewer." : s.least ? ` Any layout in rows needs at least ${s.least}.` : ""}${open}`];
   for (const turned of [true, false]) {
     const those = s.tooLarge.filter((t) => t.turned === turned).map((t) => s.pieces[t.piece]);
@@ -31,7 +31,10 @@ function notesOf(list: CutList, s: Omit<StockCount, "notes">): string[] {
   }
   if (!list.fold) out.push("Folded edges were not given, so the pieces are only as large as the visible face. With folded edges more sheets are needed.");
   out.push(asked.gap === undefined ? `Nobody said how much the cutter needs between two pieces, so ${say(choice.gap)} is assumed.` : `${say(asked.gap)} between two pieces, as given.${asked.gap ? "" : " A cutter always takes some, so ask again."}`);
-  if (asked.margin === undefined) {
+  if (asked.margins) {
+    const m = asked.margins;
+    out.push(`${say(m.left)} left, ${say(m.right)} right, ${say(m.top)} top and ${say(m.bottom)} bottom trimmed off or kept free along the edges of a sheet, as given.`);
+  } else if (asked.margin === undefined) {
     const step = trimStep(list.units);
     const room = step * Math.floor(spareOf(s) / step + 1e-6);
     out.push(`Nobody said how much is trimmed off each edge of a sheet, so nothing is.${!s.sheets ? "" : room ? ` These layouts leave room for ${say(room)} on each edge. If more is trimmed, count again.` : " These layouts leave no room for it: with trimming the pieces have to be laid out again, and that can take more sheets."}`);
@@ -50,13 +53,15 @@ const known = new Map<string, Stock>();
 function* steps(list: CutList, goal: StockGoal = {}): Generator<undefined, StockCount | null, undefined> {
   const asked = list.stock;
   if (!asked) return null;
-  const choice: StockChoice = { width: asked.width, height: asked.height, gap: asked.gap ?? usualGap(list.units), margin: asked.margin ?? 0, lay: asked.turn ? "any" : "same" };
+  const m = asked.margins && asked.margins.left + asked.margins.right < asked.width && asked.margins.top + asked.margins.bottom < asked.height ? asked.margins : undefined;
+  const choice: StockChoice = { width: m ? asked.width - m.left - m.right : asked.width, height: m ? asked.height - m.bottom - m.top : asked.height, gap: asked.gap ?? usualGap(list.units), margin: m ? 0 : (asked.margin ?? 0), lay: asked.turn ? "any" : "same" };
   const pieces = list.sizes.map((s) => ({ id: s.id, width: s.cutWidth, height: s.cutHeight, count: s.count }));
-  const key = JSON.stringify([goal, choice, pieces.map((p) => [p.width, p.height, p.count])]);
-  const stock = known.get(key) ?? (yield* stockSteps(pieces, choice, undefined, goal));
+  const key = JSON.stringify([goal, choice, m ?? null, pieces.map((p) => [p.width, p.height, p.count])]);
+  const raw = known.get(key) ?? (yield* stockSteps(pieces, choice, undefined, goal));
   known.delete(key);
-  known.set(key, stock);
+  known.set(key, raw);
   if (known.size > 30) known.delete(known.keys().next().value!);
+  const stock = m ? { ...raw, width: asked.width, height: asked.height, layouts: raw.layouts.map((l) => ({ ...l, places: l.places.map((q) => ({ ...q, x: q.x + m.left, y: q.y + m.bottom })) })) } : raw;
   const s = { ...stock, asked, choice, pieces };
   return { ...s, notes: notesOf(list, s) };
 }

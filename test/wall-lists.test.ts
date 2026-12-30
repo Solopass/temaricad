@@ -158,3 +158,13 @@ test("a color that the sheets don't name is asked for, and no paper for the shop
   expect(after.filter(([, t]) => t.includes(code.slice(1))).map(([k]) => k)).toEqual([]);
   expect(after.filter(([, t]) => t.includes("Taupe Gray")).map(([k]) => k).join()).toMatch(/labels.*per wall.*Cutting list.*Picture of the sheets/);
 });
+
+test("a zero-size panel ring on a label does not produce NaN or Infinity coordinates", async () => {
+  const { printLabels } = await import("../src/state/wallLists");
+  const d = await jobOf([wall("WEST ELEVATION")], { colors: [{ color: "oak", name: "Oak" }] });
+  const [label] = labelsOf(d.lists[0], d.lists, d.states);
+  const flat = { ...label, piece: { ...label.piece, ring: [{ x: 10, y: 10 }, { x: 10, y: 10 }, { x: 10, y: 10 }] } };
+  const pdf = strFromU8(printLabels([flat], d.lists[0], "wall.pdf").pdf);
+  expect(pdf).not.toContain("NaN");
+  expect(pdf).not.toContain("Infinity");
+});

@@ -7,6 +7,7 @@ import { entityBBox } from "../src/kernel/prims";
 import { onSheet, onTitle } from "../src/state/fitSheet";
 import { activeScale, besidePage, normalizeSheet, sheetBounds } from "../src/state/sheetModel";
 import { sheetRoom } from "../src/state/titleBlock";
+import { checkTitleBlockRoom } from "../src/state/titleBlockChange";
 
 const WALL = { group: "p", width: "40'", height: "14'", panelWidth: "4'", panelHeight: "7'", name: "South", openings: [{ x: "6'", y: "3'", width: "5'", height: "4'", name: "W1" }] };
 function start() {
@@ -78,4 +79,16 @@ test("a drawing out of its way, and other fields, change nothing else", () => {
   expect(run("doc.titleBlock", strip)).toEqual({ titleBlock: expect.anything() });
   run("doc.titleBlock", { date: "2026-12-24" });
   expect(s.doc.entities).toEqual(before);
+});
+
+test("checkTitleBlockRoom warns when shrinking paper or changing scale puts content under the strip title block", () => {
+  const { s, run } = start();
+  run("doc.sheet", { paper: "archD", landscape: true });
+  run("doc.titleBlock", strip);
+  const k = activeScale(s.doc);
+  // 550–600 mm in paper coordinates lies clear of archD's right strip, but under archC's right strip.
+  run("draw.line", { from: [550 * k, 100 * k], to: [600 * k, 100 * k] });
+  expect(checkTitleBlockRoom(s.doc, s.index.ctx)).toBeUndefined();
+  run("doc.sheet", { paper: "archC", landscape: true });
+  expect(checkTitleBlockRoom(s.doc, s.index.ctx)).toContain("lies over part of the drawing");
 });

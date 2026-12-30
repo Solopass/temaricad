@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { run } from "../src/cli/run";
 import { type CutPart, cutDxf, workOf } from "../src/io/cutFiles";
 import { laidPart, leftOver, sheetDxf, sheetFault } from "../src/io/panelSheets";
+import { type FullSheets, cutMark, leftoversFrom } from "../src/state/fullSheets";
 import { type JobInput, type ListRun, runJob } from "../src/state/jobFile";
 import { cutSheet } from "./cutSheets";
 import { openPdfHere, pdfOf } from "./sheets";
@@ -208,4 +209,63 @@ test("what is left over is free, large enough and named once", () => {
   expect(over[1]).toMatchObject({ x: 1516, y: 10, w: 914, h: 700 });
   expect(over).toHaveLength(2);
   expect(leftOver([{ x: 10, y: 10, w: 2200, h: 1000 }], o, [300, 600])).toEqual([]);
+});
+
+test("leftoversFrom exports non-held sheet offcuts with stable keys", () => {
+  const sheets: FullSheets = {
+    files: [
+      { name: "Full sheets/Oak - Sheet 01 x 2_back.dxf", key: "Full sheets/Sheet 01 x 2_back.dxf", times: 2, panels: [{ mark: "P-1", count: 1 }], held: false, color: "Oak", over: [{ x: 10, y: 716, w: 2420, h: 494 }], turned: false, stamp: "a" },
+      { name: "Full sheets/DO NOT CUT YET/Oak - Sheet 02 x 1_back.dxf", key: "Full sheets/DO NOT CUT YET/Sheet 02 x 1_back.dxf", times: 1, panels: [{ mark: "P-2", count: 1 }], held: true, color: "Oak", over: [{ x: 0, y: 0, w: 500, h: 800 }], turned: false, stamp: "b" },
+    ],
+    sheets: 3, held: 1, unreleased: 0, panels: 2, left: [], notes: [],
+  };
+  expect(leftoversFrom(sheets)).toEqual([{ key: "Full sheets/Sheet 01 x 2_back.dxf@10.0,716.0", w: 2420, h: 494, times: 2, color: "Oak", turned: false }]);
+});
+
+test("priorLeftovers consumes matching offcuts before full sheets and emits leftover DXFs", async () => {
+  const given = { gap: '1/4"', margin: '1/2"', waste: 0, turn: false };
+  const first = await listJob({ ...given, priorLeftovers: [{ key: "prev/Sheet 01@0,0", w: 5000, h: 5000, times: 2, color: "Oak" }] });
+  // Held panels must never consume prior leftovers.
+  expect(Object.keys(unzipSync(first.cuts!.zip!)).filter((k) => k.includes("Prior leftover "))).toHaveLength(0);
+  const answered = first.done.items.map((q) => q.no);
+  const base = await listJob(given, { old: first.job, answered, release: "all" });
+  const withPrior = await listJob({ ...given, priorLeftovers: [{ key: "prev/Sheet 01@0,0", w: 5000, h: 5000, times: 2, color: "Oak" }] }, { old: first.job, answered, release: "all" });
+  const files = unzipSync(withPrior.cuts!.zip!);
+  const priorDxfs = Object.keys(files).filter((k) => k.includes("Prior leftover "));
+  // Both pieces would do, and one has room for them all.
+  expect(priorDxfs).toHaveLength(1);
+  expect(withPrior.cuts!.sheets!.panels).toBe(base.cuts!.sheets!.panels);
+  expect(withPrior.cuts!.sheets!.notes.some((n) => n.includes("Reused 1 leftover piece from prior jobs"))).toBe(true);
+  expect(Object.keys(files)).toEqual(expect.arrayContaining(["READ ME FIRST.txt", "Piece list.xlsx", "Picture of the pieces.pdf"].map((n) => priorDxfs[0].replace(/[^/]+$/, n))));
+  // Several panels on one piece, each with room for the cutter around it.
+  for (const name of priorDxfs) {
+    const boxes = readDxf(files[name]).filter((e) => e.type === "LWPOLYLINE").map((e) => box(e.at));
+    for (const [i, a] of boxes.entries()) {
+      expect(Math.min(a[0], a[1])).toBeGreaterThanOrEqual(0.25 - 1e-3);
+      for (const b of boxes.slice(i + 1)) expect(Math.max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])).toBeGreaterThanOrEqual(0.25 - 1e-3);
+    }
+  }
+  // Another color, or a color nobody gave, is not cut from it.
+  for (const color of ["Slate", undefined]) {
+    const other = await listJob({ ...given, priorLeftovers: [{ key: "prev/Sheet 01@0,0", w: 5000, h: 5000, times: 2, color }] }, { old: first.job, answered, release: "all" });
+    expect(Object.keys(unzipSync(other.cuts!.zip!)).join()).not.toContain("Prior leftover");
+  }
+});
+
+test("a sheet is only already cut while the same is on it", async () => {
+  const given = { gap: '1/4"', margin: '1/2"', waste: 0, turn: false };
+  const first = await listJob(given);
+  const answered = first.done.items.map((q) => q.no);
+  const more = { old: first.job, answered, release: "all" as const };
+  const base = await listJob(given, more);
+  const [one] = base.cuts!.sheets!.files;
+  const again = await listJob({ ...given, lockedSheets: [cutMark(one)] }, more);
+  expect(again.cuts!.sheets!.files.filter((f) => f.locked).map((f) => f.name)).toEqual([one.name]);
+  const files = unzipSync(again.cuts!.zip!);
+  expect(files[one.name]).toBeUndefined();
+  expect(strFromU8(files[one.name.replace(/[^/]+$/, "READ ME FIRST.txt")])).toContain("ALREADY CUT");
+  // With other folds the sheet of that name has other panels sizes on it.
+  const changed = await listJob({ ...given, fold: '2"', lockedSheets: [cutMark(one)] }, more);
+  expect(changed.cuts!.sheets!.files.some((f) => f.locked)).toBe(false);
+  expect(changed.cuts!.sheets!.notes.join(" ")).toContain("STOP");
 });

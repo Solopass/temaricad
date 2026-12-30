@@ -222,3 +222,20 @@ test("on the command line: measured, chosen, and the drawing keeps it", async ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a wider opening rejects taking the difference in the joints when the gap would get too narrow", async () => {
+  const l = await listOf(windowWall());
+  const opening = find(sitesOf([l], [], []).spans, "width", 224 - 2 * 76.5, true);
+  const measured = sitesOf([l], [], [], { measured: `S-${opening.no} = 73"` });
+  const tried = sitesOf([l], [], measured.sites, { take: `S-${opening.no} = joints` });
+  expect(tried.results[0].state).toBe("against");
+  expect(tried.results[0].why).toBe("the joints are too narrow for it");
+});
+
+test("corrupt corrections.tcad inside a saved job names the file in its error", async () => {
+  const { FIXES_FILE, readJobFiles } = await import("../src/state/jobFile");
+  const bytes = pdfOf(cutSheet());
+  const run = (await runJob({ open: await openPdfHere(bytes.slice()), bytes, name: "wall.pdf", set: RULES })) as ListRun;
+  const files = { "job.json": new TextEncoder().encode(JSON.stringify(run.job)), "wall.pdf": bytes, [FIXES_FILE]: new TextEncoder().encode("{bad") };
+  expect(() => readJobFiles(files, "broken job.zip")).toThrow('corrections.tcad in "broken job.zip" can\'t be read');
+});

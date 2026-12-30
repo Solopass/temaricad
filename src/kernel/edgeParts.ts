@@ -86,3 +86,69 @@ export function sticksFor(pieces: { length: number; count: number }[], stick: nu
   }
   return { sticks, joined };
 }
+
+/** A placed panel box on a PDF page, for finding shared joints between neighbors. */
+export interface PlacedBox {
+  page: number;
+  box: { minX: number; minY: number; maxX: number; maxY: number };
+  width: number;
+  height: number;
+  out?: boolean;
+}
+
+/**
+ * Total overlap length (mm) of shared joints between adjacent panels on the same page.
+ * Subtracting this once from the sum of all panel perimeters counts each shared joint once.
+ */
+export function sharedSeams(pieces: PlacedBox[], maxGapMm = 50): { sharedMm: number; joints: number } {
+  const active = pieces.filter((p) => !p.out && p.box.maxX > p.box.minX && p.box.maxY > p.box.minY && p.width > 0 && p.height > 0);
+  let sharedMm = 0;
+  let joints = 0;
+  for (let i = 0; i < active.length; i++) {
+    const a = active[i];
+    const [axScale, ayScale] = [a.width / (a.box.maxX - a.box.minX), a.height / (a.box.maxY - a.box.minY)];
+    for (let j = i + 1; j < active.length; j++) {
+      const b = active[j];
+      if (b.page !== a.page) continue;
+      const [bxScale, byScale] = [b.width / (b.box.maxX - b.box.minX), b.height / (b.box.maxY - b.box.minY)];
+      const [xScale, yScale] = [(axScale + bxScale) / 2, (ayScale + byScale) / 2];
+      // Vertical joint: horizontally adjacent with overlapping Y interval.
+      const xGapPt = Math.max(b.box.minX - a.box.maxX, a.box.minX - b.box.maxX);
+      const yOverlapPt = Math.min(a.box.maxY, b.box.maxY) - Math.max(a.box.minY, b.box.minY);
+      if (xGapPt >= -2 / xScale && xGapPt * xScale <= maxGapMm && yOverlapPt * yScale > 10) {
+        sharedMm += yOverlapPt * yScale;
+        joints++;
+        continue;
+      }
+      // Horizontal joint: vertically adjacent with overlapping X interval.
+      const yGapPt = Math.max(b.box.minY - a.box.maxY, a.box.minY - b.box.maxY);
+      const xOverlapPt = Math.min(a.box.maxX, b.box.maxX) - Math.max(a.box.minX, b.box.minX);
+      if (yGapPt >= -2 / yScale && yGapPt * yScale <= maxGapMm && xOverlapPt * xScale > 10) {
+        sharedMm += xOverlapPt * xScale;
+        joints++;
+      }
+    }
+  }
+  return { sharedMm, joints };
+}
+
+/**
+ * Counts convex (outside) and reflex (inside / notch) corners on a closed panel polygon.
+ * Winding-independent: works for both clockwise and counter-clockwise rings.
+ */
+export function cornerPieces(shape: Vec2[]): { outside: number; inside: number } {
+  const ring = corners(shape);
+  if (ring.length < 3) return { outside: 0, inside: 0 };
+  const sign = ringArea(ring) < 0 ? -1 : 1;
+  let outside = 0;
+  let inside = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[(i + ring.length - 1) % ring.length];
+    const b = ring[i];
+    const c = ring[(i + 1) % ring.length];
+    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (cross * sign < -1e-6) inside++;
+    else outside++;
+  }
+  return { outside, inside };
+}

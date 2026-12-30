@@ -44,7 +44,7 @@ const LEAF = 300;
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 export type OpeningKind = "door" | "window";
-export type DoorNumbers = "each" | "type";
+export type DoorNumbers = "each" | "type" | "room";
 
 /** The usual heights, offered but never assumed: 6'-8" or 2100 mm doors, 4'-0" or 1200 mm windows with their top level with the doors. */
 export const usualHeights = (units: CadDocument["units"]) => (isImperial(units) ? { door: 2032, window: 1219.2, sill: 812.8 } : { door: 2100, window: 1200, sill: 900 });
@@ -63,6 +63,8 @@ export interface ScheduledOpening {
   outside: 1 | -1 | 0;
   /** The rooms on both sides. Empty when no room has a name. */
   location: string;
+  /** The room it counts with when doors are numbered by room. Two rooms of one name have two keys. */
+  room: { key: string; name: string };
   hand: string;
   type: string;
   /** Where a single door hangs, and to which side of the wall it opens. */
@@ -116,7 +118,7 @@ const BUILTIN_TYPES: Record<Id, string> = {
 };
 
 /** The doors and windows of all walls that show. Openings without a symbol are plain gaps, and not listed. */
-export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: ScheduledOpening[]; plain: number } {
+export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: ScheduledOpening[]; plain: number; roomNames: string[] } {
   const walls = planWalls(doc);
   const known = new Map<Id, Id | undefined>();
   const symbol = (id: Id | undefined) => {
@@ -126,19 +128,19 @@ export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: Schedul
   };
   const all = walls.flatMap((wall) => (wall.openings ?? []).map((o) => ({ wall, o })));
   const shown = all.filter(({ o }) => symbol(o.symbolId));
-  if (!shown.length) return { list: [], plain: all.length };
+  if (!shown.length) return { list: [], plain: all.length, roomNames: [] };
   const rooms = doc.entities.flatMap((e) => {
     const rings = isRoomTag(e) && !e.bufferOf ? roomRings(e.room.seed, doc, ctx) : null;
     return rings && isRoomTag(e) ? [{ name: e.room.name.replace(/\s+/g, " ").toUpperCase(), seed: e.room.seed, rings }] : [];
   });
-  /** The names of the room there, "" for one without a name, null for outdoors. */
-  const roomAt = (p: Vec2): string | null => {
-    const there = rooms.filter((r) => pointInRings(p, r.rings)).map((r) => r.name);
-    if (there.length) return [...new Set(there)].join(" / ");
+  /** The names of the room there, "" for one without a name, null for outdoors, and which room that is. */
+  const roomAt = (p: Vec2): { name: string; key: string } | null => {
+    const there = rooms.flatMap((r, i) => (pointInRings(p, r.rings) ? [{ name: r.name, i }] : []));
+    if (there.length) return { name: [...new Set(there.map((r) => r.name))].join(" / "), key: there.map((r) => r.i).join("+") };
     // So is a porch without a name: only walls make a room.
     const rings = walledRings(p, doc, ctx);
     // A frame drawn round the whole plan doesn't make a room of the garden.
-    return !rings || rooms.some((r) => pointInRings(r.seed, [rings[0]])) ? null : "";
+    return !rings || rooms.some((r) => pointInRings(r.seed, [rings[0]])) ? null : { name: "", key: `walls ${Math.round(Math.min(...rings[0].map((q) => q.x)))} ${Math.round(Math.min(...rings[0].map((q) => q.y)))}` };
   };
   const symbols = new Map(doc.symbols.map((s) => [s.id, s]));
   const list = shown.map(({ wall, o }): ScheduledOpening => {
@@ -148,7 +150,7 @@ export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: Schedul
     const at = (off: number) => add(add(wall.a, scale(along, o.at)), scale(across, off));
     const [right, left] = [roomAt(at(lo - PROBE)), roomAt(at(hi + PROBE))];
     // A porch or a patio with a name is a place to list, but it is outdoors all the same.
-    const open = (off: number, name: string | null) => name === null || !walledRings(at(off), doc, ctx);
+    const open = (off: number, there: unknown) => there === null || !walledRings(at(off), doc, ctx);
     const [outRight, outLeft] = [open(lo - PROBE, right), open(hi + PROBE, left)];
     const outside = outRight === outLeft ? 0 : outLeft ? 1 : -1;
     const kind = isWindow(doc, o.symbolId) ? "window" : "door";
@@ -157,30 +159,49 @@ export function openingsIn(doc: CadDocument, ctx?: PrimContext): { list: Schedul
     let leaf: ScheduledOpening["leaf"];
     let leaves = 0;
     const frame = kind === "door" ? solveWalls([{ ...wall, openings: [o] }]).get(wall.id)?.frames[0] : undefined;
+    let hand = "";
     if (frame) {
       const M = multiply(frame.T, symbolInOpening(def, o.width));
-      const arcs = def.entities.flatMap((e) => toPrims(e, { symbols }, 1)).map((p) => transformPrim(p, M)).flatMap((p) => (p.t === "arc" && p.r >= LEAF && p.sweep <= Math.PI + 1e-6 ? [p] : []));
+      const prims = def.entities.flatMap((e) => toPrims(e, { symbols }, 1)).map((p) => transformPrim(p, M));
+      const arcs = prims.flatMap((p) => (p.t === "arc" && p.r >= LEAF && p.sweep <= Math.PI + 1e-6 ? [p] : []));
       leaves = arcs.length;
       if (leaves === 1) {
         const pts = flattenPrim(arcs[0], 2).pts;
         const to = dot(sub(pts[Math.floor(pts.length / 2)], mid), across) < 0 ? scale(across, -1) : across;
         leaf = { hinge: arcs[0].c, to };
+      } else if (leaves === 2) {
+        const pts = flattenPrim(arcs[0], 2).pts;
+        const to = dot(sub(pts[Math.floor(pts.length / 2)], mid), across) < 0 ? scale(across, -1) : across;
+        const reverse = outside !== 0 && dot(to, across) * outside > 0;
+        hand = reverse ? "LHR/RHR" : "LH/RH";
+      } else if (def.id === "builtin:door-pocket") {
+        // Compute which side the pocket extends toward when viewed from outside (or from the +across side for interior doors).
+        const xs = prims.flatMap((p) => (p.t === "seg" ? [dot(sub(p.a, mid), along), dot(sub(p.b, mid), along)] : []));
+        if (xs.length) {
+          const pocketDir = (Math.min(...xs) + Math.max(...xs)) / 2;
+          const look = outside > 0 ? scale(across, -1) : across;
+          const rightSide = { x: look.y, y: -look.x };
+          const sideSign = pocketDir * dot(along, rightSide);
+          hand = sideSign > 0 ? "PKT R" : "PKT L";
+        }
       }
     }
     // Seen from outside, or from the side an inside door is pushed: hinges at the left make a left hand door. One that
     // opens towards somebody outside is a "reverse".
-    let hand = "";
     if (leaf) {
       const reverse = outside !== 0 && dot(leaf.to, across) * outside > 0;
       const look = reverse ? scale(leaf.to, -1) : leaf.to;
       hand = `${dot(sub(leaf.hinge, mid), { x: look.y, y: -look.x }) > 0 ? "RH" : "LH"}${reverse ? "R" : ""}`;
     }
     const builtin = BUILTIN_TYPES[def.id] ?? def.name.toUpperCase();
-    const sides = outside > 0 ? [right, left] : [left, right];
+    const both = outside > 0 ? [right, left] : [left, right];
+    const own = both.find((r) => r?.name) ?? both.find((r) => r);
+    const room = own ? { key: own.key, name: own.name.split(" / ")[0] } : { key: "", name: "" };
+    const sides = both.map((r) => r?.name ?? null);
     const location = !rooms.length ? "" : (kind === "window" && outside ? sides.filter((n) => n !== null) : sides).map((n) => (n === null ? "EXTERIOR" : n || "UNNAMED")).join(" / ");
-    return { wall, o, kind, mid, along, across, outside, location, hand, type: o.type ?? builtin, ...(leaf ? { leaf } : {}) };
+    return { wall, o, kind, mid, along, across, outside, location, room, hand, type: o.type ?? builtin, ...(leaf ? { leaf } : {}) };
   });
-  return { list, plain: all.length - shown.length };
+  return { list, plain: all.length - shown.length, roomNames: rooms.map((r) => r.name) };
 }
 
 const letters = (n: number): string => (n < ALPHABET.length ? ALPHABET[n] : letters(Math.floor(n / ALPHABET.length) - 1) + ALPHABET[n % ALPHABET.length]);
@@ -198,6 +219,51 @@ function inOrder(list: ScheduledOpening[]): ScheduledOpening[] {
   const outer = (s: ScheduledOpening) => s.kind === "door" && s.outside !== 0;
   const row = (s: ScheduledOpening) => Math.round(s.mid.y / 1500);
   return [...list].sort((a, b) => Number(outer(b)) - Number(outer(a)) || (outer(a) ? row(a) - row(b) : row(b) - row(a)) || a.mid.x - b.mid.x);
+}
+
+function numberByRoom(list: ScheduledOpening[], now: Marks, roomNames: string[]) {
+  const used = new Set<string>();
+  const roomNum = new Map<string, string>();
+  const roomCount = new Map<string, number>();
+  const numberIn = (name: string) => /\b(\d{2,4})\b/.exec(name)?.[1];
+  // A number that is part of a room's name is that room's, also when it has no door yet.
+  const named = new Set(roomNames.flatMap((r) => numberIn(r) ?? []));
+  let nextRoom = 101;
+  // Pre-seed room numbers from existing marks so newly added doors join their room (e.g. 101B).
+  const ordered = inOrder(list);
+  const waiting: ScheduledOpening[] = [];
+  for (const s of ordered) {
+    const mark = now.get(s)!.mark;
+    if (mark && !used.has(mark)) {
+      used.add(mark);
+      const m = /^(\d{2,4})[A-Z]+$/i.exec(mark);
+      if (m) {
+        if (!roomNum.has(s.room.key)) roomNum.set(s.room.key, m[1]);
+        const n = Number(m[1]);
+        if (n >= nextRoom) nextRoom = n + 1;
+      }
+    } else waiting.push(s);
+  }
+  const numOf = ({ key, name }: ScheduledOpening["room"]) => {
+    const had = roomNum.get(key);
+    if (had) return had;
+    let num = numberIn(name);
+    if (!num) {
+      while (named.has(String(nextRoom))) nextRoom++;
+      num = String(nextRoom++);
+    }
+    roomNum.set(key, num);
+    return num;
+  };
+  for (const s of waiting) {
+    const base = numOf(s.room);
+    let k = roomCount.get(base) ?? 0;
+    while (used.has(`${base}${letters(k)}`)) k++;
+    const nextMark = `${base}${letters(k)}`;
+    roomCount.set(base, k + 1);
+    used.add(nextMark);
+    now.set(s, { ...now.get(s)!, mark: nextMark });
+  }
 }
 
 function numberEach(list: ScheduledOpening[], now: Marks) {
@@ -273,8 +339,12 @@ export interface OpeningPlan {
 
 /** Numbers every door and window and fills the rows, without changing the drawing. Throws in words when a change can't be made. */
 export function planOpenings(doc: CadDocument, ctx: PrimContext | undefined, opts: ScheduleOptions = {}): OpeningPlan {
-  const { list, plain } = openingsIn(doc, ctx);
-  const before: DoorNumbers = schedulesOf(doc).some((t) => t.spec.openings === "door-types") ? "type" : "each";
+  const { list, plain, roomNames } = openingsIn(doc, ctx);
+  const before: DoorNumbers = schedulesOf(doc).some((t) => t.spec.openings === "door-types")
+    ? "type"
+    : schedulesOf(doc).some((t) => t.spec.openings === "door-rooms")
+      ? "room"
+      : "each";
   const doorNumbers = opts.doors ?? before;
   const now: Marks = new Map(list.map((s) => [s, s.o]));
   // Numbers of the other way of counting doors would mean something else now.
@@ -288,6 +358,7 @@ export function planOpenings(doc: CadDocument, ctx: PrimContext | undefined, opt
   }
   const [doors, windows] = (["door", "window"] as const).map((k) => list.filter((s) => s.kind === k));
   if (doorNumbers === "each") numberEach(doors, now);
+  else if (doorNumbers === "room") numberByRoom(doors, now, roomNames);
   else numberKinds(doors, now, (n) => String(n + 1), (m) => (/^\d+$/.test(m) ? Number(m) - 1 : -1));
   numberKinds(windows, now, letters, letterNumber);
   // After the numbers, so that a new window first takes the height of its kind.
@@ -311,7 +382,7 @@ export function planOpenings(doc: CadDocument, ctx: PrimContext | undefined, opt
     if (c.newMark === undefined) continue;
     const all = holders(c.newMark);
     const [first] = all;
-    if (new Set(all.map((s) => s.kind)).size > 1 || (first.kind === "door" && doorNumbers === "each" && all.length > 1)) fail(`The number ${JSON.stringify(c.newMark.trim())} is taken. Every door needs one of its own.`);
+    if (new Set(all.map((s) => s.kind)).size > 1 || (first.kind === "door" && doorNumbers !== "type" && all.length > 1)) fail(`The number ${JSON.stringify(c.newMark.trim())} is taken. Every door needs one of its own.`);
     if (all.some((s) => !alike(first, now.get(first)!, s, now.get(s)!))) fail(`${JSON.stringify(c.newMark.trim())} is another kind: its size, type or remarks differ. Give it a number that is free.`);
   }
   return { list, now, doors: rowsOf(doors, now), windows: rowsOf(windows, now), doorNumbers, plain };
@@ -361,7 +432,7 @@ export function columnTable<R>(rows: R[], columns: ScheduleColumn<R>[], made: Pi
 export function scheduleTable(rows: ScheduleRow[], kind: NonNullable<TableSpec["openings"]>, units: CadDocument["units"], look?: TableSpec): TableSpec {
   const unit = isImperial(units) ? "" : " (MM)";
   const size = (v: number | undefined) => openingSize(v, units);
-  const each = kind === "door";
+  const each = kind === "door" || kind === "door-rooms";
   const columns: ScheduleColumn<ScheduleRow>[] = [
     { head: "MARK", cell: (r) => r.mark, align: "center", always: true },
     ...(each ? [{ head: "LOCATION", cell: (r: ScheduleRow) => r.location, align: "left" as const, width: 55 }] : [{ head: "QTY", cell: (r: ScheduleRow) => String(r.count), align: "center" as const, always: true }]),
@@ -567,7 +638,9 @@ export function drawSchedule(doc: CadDocument, ctx: PrimContext | undefined, opt
   step([...places].flatMap(([s, p]) => tagShapes(s.kind, plan.now.get(s)!.mark!, p.at, { newId: look.newId, layerId: p.layerId, k: p.k })).map((entity, i): Op => ({ op: "add", entity, index: base + i })));
 
   // The schedules.
-  const wanted = ([["door", plan.doors], ["window", plan.windows]] as const).flatMap(([kind, rows]) => (rows.length ? [{ kind, rows, as: kind === "door" && plan.doorNumbers === "type" ? ("door-types" as const) : kind }] : []));
+  const wanted = ([["door", plan.doors], ["window", plan.windows]] as const).flatMap(([kind, rows]) =>
+    rows.length ? [{ kind, rows, as: kind === "door" ? (plan.doorNumbers === "type" ? ("door-types" as const) : plan.doorNumbers === "room" ? ("door-rooms" as const) : ("door" as const)) : ("window" as const) }] : [],
+  );
   const kindOf = (t: FoundTable): OpeningKind => (t.spec.openings === "window" ? "window" : "door");
   const there = schedulesOf(doc);
   const byHand = doc.entities.filter((e) => e.kind === "text" && !!e.table?.openings && !e.bufferOf && tableOf(doc, e) === "changed").length;

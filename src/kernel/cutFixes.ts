@@ -45,6 +45,8 @@ export interface CutStock {
   gap?: number;
   /** Left free along every edge of the sheet. */
   margin?: number;
+  /** Optional per-side free edges (overrides `margin` where specified). */
+  margins?: PerSide;
   /** Whether a piece may lie turned by a quarter, across the direction of the finish. */
   turn?: boolean;
 }
@@ -58,6 +60,8 @@ export interface CutHardware {
   fasteners?: Side[];
   spacing?: number;
   end?: number;
+  /** Exclude notch and slanted edges from profile and fastener counts. */
+  noNotches?: boolean;
 }
 /** What whoever gave the job said about cutting. What nobody said is missing, which is not the same as none (0). */
 export interface CutExtra {
@@ -174,13 +178,15 @@ function readFold(x: any): CutFold | null {
 const within = (v: unknown, most: number): v is number => typeof v === "number" && v >= 0 && v <= most;
 function readStock(x: any): CutStock | null {
   if (!x || typeof x !== "object" || ![x.width, x.height].every((v) => side(v) && v >= LEAST_SHEET)) return null;
-  return { width: x.width, height: x.height, ...(within(x.gap, MAX_GAP) ? { gap: x.gap } : {}), ...(within(x.margin, MAX_MARGIN) ? { margin: x.margin } : {}), ...(typeof x.turn === "boolean" ? { turn: x.turn } : {}) };
+  const rawMargins = x.margins && typeof x.margins === "object" && SIDES.every((k) => within(x.margins[k], MAX_MARGIN)) ? (Object.fromEntries(SIDES.map((k) => [k, x.margins[k]])) as PerSide) : undefined;
+  const margins = rawMargins && rawMargins.left + rawMargins.right < x.width && rawMargins.top + rawMargins.bottom < x.height ? rawMargins : undefined;
+  return { width: x.width, height: x.height, ...(within(x.gap, MAX_GAP) ? { gap: x.gap } : {}), ...(within(x.margin, MAX_MARGIN) ? { margin: x.margin } : {}), ...(margins ? { margins } : {}), ...(typeof x.turn === "boolean" ? { turn: x.turn } : {}) };
 }
 const sides = (v: unknown): v is Side[] => Array.isArray(v) && v.length <= SIDES.length && v.every((k) => SIDES.includes(k));
 function readHardware(x: any): CutHardware | null {
   if (!x || typeof x !== "object") return null;
   const between = (v: unknown, least: number, most: number): v is number => within(v, most) && v >= least;
-  const out: CutHardware = { ...(x.profile === "shared" ? { profile: "shared" as const } : sides(x.profile) ? { profile: [...x.profile] } : {}), ...(between(x.stick, LEAST_STICK, MAX_STICK) ? { stick: x.stick } : {}), ...(sides(x.fasteners) ? { fasteners: [...x.fasteners] } : {}), ...(between(x.spacing, LEAST_SPACING, MAX_SPACING) ? { spacing: x.spacing } : {}), ...(within(x.end, MAX_END) ? { end: x.end } : {}) };
+  const out: CutHardware = { ...(x.profile === "shared" ? { profile: "shared" as const } : sides(x.profile) ? { profile: [...new Set<Side>(x.profile)] } : {}), ...(between(x.stick, LEAST_STICK, MAX_STICK) ? { stick: x.stick } : {}), ...(sides(x.fasteners) ? { fasteners: [...new Set<Side>(x.fasteners)] } : {}), ...(between(x.spacing, LEAST_SPACING, MAX_SPACING) ? { spacing: x.spacing } : {}), ...(within(x.end, MAX_END) ? { end: x.end } : {}), ...(typeof x.noNotches === "boolean" ? { noNotches: x.noNotches } : {}) };
   return Object.keys(out).length ? out : null;
 }
 function readExtra(x: any): CutExtra | null {

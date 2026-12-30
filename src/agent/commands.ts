@@ -387,7 +387,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   },
 
   draw_roof(a) {
-    onlyKeys(a, ["form", "rise", "degrees", "ridge", "plate", "heel", "eave", "rake", "extras", "walls", "at"], "draw_roof");
+    onlyKeys(a, ["form", "rise", "degrees", "ridge", "high", "plate", "heel", "eave", "rake", "extras", "walls", "at"], "draw_roof");
     const walls = a.walls === undefined ? {} : { walls: idsArg({ ids: a.walls }).flatMap(idsFor) };
     const { created, group: _group, notes, ...made } = oneStep("roof plan", (run) => run("draw.roof", { ...a, ...walls })) as { created: string[]; group: string; notes?: string[] };
     return { added: created.length, ...made, ...(notes ? { tellUser: notes.join(" ") } : {}), ...drawingWarnings(true) };
@@ -973,7 +973,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   },
 
   async edit_underlay(a, host) {
-    onlyKeys(a, ["at", "width", "scale", "printed", "fade", "snap", "hidden", "remove"], "edit_underlay");
+    onlyKeys(a, ["image", "at", "width", "scale", "printed", "fade", "snap", "hidden", "remove"], "edit_underlay");
     if (!Object.keys(a).length) {
       const r = execute(agentSession, "underlay.info", {});
       if (!r.ok) return fail(toolWords(r.error.message));
@@ -981,17 +981,20 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
     }
     if (a.remove === true) {
       if (Object.keys(a).length > 1) return fail("'remove' can't be used with other changes");
-      // The agent can't put a picture there itself, so it is always the user's.
+      // Whoever put it there, the user may be tracing over it.
       const kept = store().doc.underlay ? await okToRemove(host, "remove the picture behind the drawing") : {};
       const r = oneStep("remove underlay", (run) => run("underlay.remove", {}));
       return { ...(r as object), ...kept };
     }
     const { remove: _r, ...change } = a;
-    return oneStep("underlay", (run) => {
+    // Another picture takes the place of the one there, which is as good as removing it.
+    const kept = change.image !== undefined && store().doc.underlay ? await okToRemove(host, "replace the picture behind the drawing") : {};
+    const done = oneStep("underlay", (run) => {
       const r = run("underlay.set", change) as { width: number; height: number };
       if (Math.max(r.width, r.height) > MAX_PICTURE) fail(`The picture would be ${round(r.width / 1e6)} km wide. Sizes are mm of the drawing: check 'width' or 'scale'.`);
       return r;
     });
+    return { ...(done as object), ...kept };
   },
 
   add_table(a) {

@@ -115,6 +115,9 @@ describe("removing the user's work asks first", () => {
     await expect(go("edit_underlay", { remove: true }, busy)).rejects.toThrow(/changed while/);
     yes = false;
     await expect(go("edit_underlay", { remove: true })).rejects.toThrow(/did not allow/);
+    // Another picture takes its place, which is asked about too.
+    await expect(go("edit_underlay", { image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" })).rejects.toThrow(/did not allow/);
+    expect(st().doc.underlayImage).toBe("data:image/png;base64,AA==");
     yes = true;
     await go("edit_underlay", { remove: true });
     expect(st().doc.underlay).toBeUndefined();

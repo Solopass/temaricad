@@ -179,4 +179,16 @@ describe("the agent", () => {
     expect(r).not.toContain("draw.");
     expect(framingsOf(S().doc)[0].recipe.frame).toBe("rafters");
   });
+
+  test("shed roof framing aligns bay span with the slope and rejects trusses", async () => {
+    await runAgentTool("new_drawing", { type: "building", units: "mm" }, host);
+    await runAgentTool("add_rooms", { rooms: [{ name: "Cabin", x: 0, y: 0, width: 6000, height: 4000 }], thickness: 115 }, host);
+    await runAgentTool("draw_roof", { form: "shed", high: "left", degrees: 15 }, host);
+    await expect(runAgentTool("draw_framing", { frame: "trusses" }, host)).rejects.toThrow(/shed roof/);
+    await runAgentTool("draw_framing", {}, host);
+    const roof = roofsOf(S().doc)[0];
+    const plan = framingSet(S().doc, roof)!.plan({ frame: "rafters", spacing: 600, notes: true });
+    expect(plan.bays[0].run).toBe("x");
+    expect(plan.bays[0].span).toBeGreaterThan(5900);
+  });
 });
