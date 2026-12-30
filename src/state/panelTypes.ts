@@ -101,6 +101,8 @@ export interface Typed {
   height: number;
   /** The type someone gave it. */
   given?: string;
+  /** Drawn with ribs: corrugated sheet. */
+  ribbed?: boolean;
 }
 
 /** How far a ring is from a point, 0 inside it. */
@@ -142,7 +144,7 @@ export function panelTypes(panels: Typed[], mains: string[], typeOf: (code: stri
   const wall = new Map<string, Set<string>>();
   panels.forEach((p, i) => { const w = wall.get(p.area) ?? wall.set(p.area, new Set()).get(p.area)!; for (const t of said[i]) w.add(t); });
   const narrow = (p: Typed) => Math.min(p.width, p.height);
-  return panels.map((p, i) => {
+  const types = panels.map((p, i) => {
     if (said[i].size) return said[i].size === 1 ? [...said[i]][0] : null;
     if (main !== undefined) {
       // A type that the key doesn't have is told of one strip, and those like it on the same wall are of it too.
@@ -152,4 +154,10 @@ export function panelTypes(panels: Typed[], mains: string[], typeOf: (code: stri
     const w = wall.get(p.area)!;
     return w.size === 1 ? [...w][0] : null;
   });
+  // A pattern settles the rest: where the callouts name one type only on ribbed panels, and on no plain one, the other
+  // ribbed panels are of it too. Plain says nothing, as trims and caps are drawn plain whatever they are.
+  const on = (ribbed: boolean) => new Set(panels.flatMap((p, i) => (!!p.ribbed === ribbed ? [...said[i]] : [])));
+  const [rib, plain] = [on(true), on(false)];
+  const only = rib.size === 1 && !plain.has([...rib][0]) ? [...rib][0] : null;
+  return types.map((t, i) => (t === null && !said[i].size && panels[i].ribbed ? only : t));
 }

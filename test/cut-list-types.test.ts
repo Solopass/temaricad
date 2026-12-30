@@ -12,12 +12,12 @@ function wall(s: Sheet, x: number) {
   for (const at of [x, x + 48.5]) s.board(at, 0, 48, 36, GRAY).dim(at, at + 48, -14, '48"');
   return s.dim(0, 36, x - 14, '36"', true);
 }
-/** A callout above a wall, its arrow on the first panel. */
-function callout(s: Sheet, x: number, words: string) {
+/** A callout above a wall, its arrow on the first panel, `y` up it. */
+function callout(s: Sheet, x: number, words: string, y = 20) {
   const end = x + 30 + (words.length * 0.3 * 7 * 48) / 72;
   s.text([x + 30 + (words.length * 0.3 * 7 * 48) / 144, 80], words);
-  s.line([x + 20, 20], [x + 20, 80]).line([x + 20, 80], [x + 20, 80]).line([x + 20, 20], [end - (words.length * 0.3 * 7 * 48) / 72 - 4, 80]);
-  return s.fill([[x + 20, 20], [x + 22, 25], [x + 18, 25]], "0 0 0", true);
+  s.line([x + 20, y], [x + 20, 80]).line([x + 20, 80], [x + 20, 80]).line([x + 20, y], [end - (words.length * 0.3 * 7 * 48) / 72 - 4, 80]);
+  return s.fill([[x + 20, y], [x + 22, y + 5], [x + 18, y + 5]], "0 0 0", true);
 }
 function sheet(names: [string, string], says: (string | null)[], second = GRAY): Sheet {
   const s = new Sheet(48);
@@ -65,4 +65,31 @@ test("without a callout the types stay one list, and it says so", async () => {
   const list = makeCutList(pages, namedColors(pages)[0]);
   expect(list.count).toBe(4);
   expect(list.checks.map((c) => c.text).join()).toContain("nothing on the walls says which is which");
+});
+
+/** A wall painted without outlines, its joints drawn as lines, and as corrugated sheet also ribs of three hairlines every 6". */
+function sheeted(s: Sheet, x: number, ribs: boolean) {
+  // Painted as two triangles, as programs do, so that only the lines say where the panels are.
+  s.fill([[x, 0], [x + 96.5, 0], [x + 96.5, 36]], GRAY, true).fill([[x, 0], [x + 96.5, 36], [x, 36]], GRAY, true);
+  for (const at of [x, x + 48.5]) {
+    s.dim(at, at + 48, -14, '48"');
+    for (const e of [at, at + 48]) s.line([e, 0], [e, 36], 0.4);
+  }
+  for (const y of [0, 12, 24, 36]) s.line([x, y], [x + 96.5, y], 0.4);
+  if (ribs) for (let y = 3; y < 36; y += 6) for (const d of [0, 0.5, 1]) s.line([x, y + d], [x + 96.5, y + d], 0);
+  return s.dim(0, 12, x - 14, '12"', true);
+}
+
+test("ribs are no joints, and they settle the type of a ribbed wall that has no callout", async () => {
+  const s = new Sheet(48);
+  [true, false, true, false].forEach((ribs, i) => sheeted(s, i * 200, ribs));
+  callout(s, 0, "RIBBED # M5:", 33);
+  callout(s, 200, "RIBBED # M6:", 33);
+  TWINS.forEach((name, i) => s.board(900, 400 - i * 20, 20, 12, GRAY).text([926 + (name.length * 0.3 * 7 * 48) / 72, 406 - i * 20], name));
+  const pages = await pagesOf(s.text([200, -40], `SCALE: 1/4" = 1'-0"`));
+  const [m5, m6] = namedColors(pages).map((c) => makeCutList(pages, c));
+  // Two ribbed walls of 2 x 3 panels, and the plain wall that nothing settles, counted with the first and marked.
+  expect([m5.count, m6.count]).toEqual([18, 6]);
+  expect(m5.sizes.every((z) => Math.abs(z.height - 12 * 25.4) < 15)).toBe(true);
+  expect(m5.pieces.filter((p) => !p.out && p.doubt && p.type === "M5 or M6")).toHaveLength(6);
 });
