@@ -5,7 +5,7 @@
 // measured row has to add up again; where it can't, the measurements contradict each other, and that is said too.
 //
 // Differences count, not totals: a row that is 1/16" off on the sheet by rounding stays so.
-import { type SiteSize, type SiteTaker, MAX_SITE, samePanel } from "../kernel/cutFixes";
+import { type SiteSize, type SiteTaker, MAX_SITE, roomOn, samePanel } from "../kernel/cutFixes";
 import { POINT_MM } from "../kernel/sheetPage";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
@@ -105,7 +105,8 @@ function settling(lists: Lists): Settling {
       const l = of.get(p.key);
       if (!l?.stock) return null;
       const [w, h] = [width + (l.fold ? l.fold.left + l.fold.right : 0), height + (l.fold ? l.fold.top + l.fold.bottom : 0)];
-      const [a, b] = [l.stock.width, l.stock.height].map((v) => v - 2 * (l.stock!.margin ?? 0) + 0.01);
+      const room = roomOn(l.stock);
+      const [a, b] = [room.width + 0.01, room.height + 0.01];
       return (w <= a && h <= b) || (l.stock.turn !== false && w <= b && h <= a);
     },
   };

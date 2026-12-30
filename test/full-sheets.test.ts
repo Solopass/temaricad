@@ -301,3 +301,25 @@ test("leftover pieces are read as they are typed", () => {
   expect(leftoversArg('30x60; 24 x 48 x 3')).toEqual([{ w: 762, h: 1524, times: 1 }, { w: 24 * 25.4, h: 48 * 25.4, times: 3 }]);
   for (const wrong of ["30", "30x", "0x40", "30x60 x 0"]) expect(() => leftoversArg(wrong)).toThrow("width x height");
 });
+
+test("trim by side keeps every panel clear of each edge by its own amount", async () => {
+  // Left and right are the short ends of the sheet, which lies 196 across and 62 high.
+  const r = await listJob({ gap: '1/4"', margin: 'left=3", right=0, top=1/2", bottom=2"' });
+  const got = look(r.cuts!.zip!, { ...ROOM, margin: 0 });
+  expect(got.count).toEqual(countsOf(r));
+  expect(r.cuts!.sheets).toMatchObject({ left: [] });
+  // The count of sheets to buy lays them the same way.
+  const counted = r.done.lists[0].stock!;
+  expect([counted.width, counted.height, counted.tooLarge.length]).toEqual([196 * 25.4, 62 * 25.4, 0]);
+  expect(Math.min(...counted.layouts.flatMap((l) => l.places.map((p) => p.x)))).toBeCloseTo(3 * 25.4, 2);
+  const boxes = Object.entries(got.files).filter(([n]) => /Sheet \d+ x \d+_\w+\.dxf$/.test(n)).flatMap(([, data]) => readDxf(data).filter((e) => e.type === "LWPOLYLINE").map((e) => box(e.at)));
+  expect(Math.min(...boxes.map((b) => b[0]))).toBeCloseTo(3, 2);
+  expect(Math.min(...boxes.map((b) => b[1]))).toBeCloseTo(2, 2);
+  expect(Math.max(...boxes.map((b) => b[2]))).toBeLessThanOrEqual(196 + 1e-3);
+  expect(Math.max(...boxes.map((b) => b[3]))).toBeLessThanOrEqual(61.5 + 1e-3);
+});
+
+test("a trim that differs by side answers the question", async () => {
+  const r = await listJob({ gap: '1/4"', margin: '1/4", top=1/2"' });
+  expect(r.done.summary).not.toContain("trimmed off the edges of a sheet");
+});

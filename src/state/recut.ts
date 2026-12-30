@@ -3,6 +3,7 @@
 // The job is counted again as it was saved, and nothing in it changes: a recut takes the place of a panel that is counted
 // already. The file has to be the one that the first panel was cut by, so it is compared with the cutting files that were
 // saved. What waits for an answer still waits here, and a file that is not what it was says so in its name.
+import { roomOn } from "../kernel/cutFixes";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { JobCuts } from "../api/jobCuts";
 import { LAYERS, NOTE_LAYER, cutDxf, fileSafe, materialIn, workOf } from "../io/cutFiles";
@@ -285,7 +286,8 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     if (over.length) {
       if (!stock) sheets = null;
       else {
-        const steps = stockSteps(uniq(over).map((p) => ({ width: p.piece.part.width, height: p.piece.part.height, count: over.filter((q) => q === p).length })), { width: stock.width, height: stock.height, gap, margin: stock.margin ?? 0, lay: stock.turn ? "any" : "same" });
+        const room = roomOn(stock);
+        const steps = stockSteps(uniq(over).map((p) => ({ width: p.piece.part.width, height: p.piece.part.height, count: over.filter((q) => q === p).length })), { width: room.width, height: room.height, gap, margin: 0, lay: stock.turn ? "any" : "same", asGiven: true });
         let s = steps.next();
         while (!s.done) s = steps.next();
         sheets = s.value.tooLarge.length || sheets === null ? null : sheets + s.value.sheets;
