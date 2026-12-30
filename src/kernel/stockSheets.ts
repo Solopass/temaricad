@@ -23,6 +23,8 @@ export interface StockChoice {
   /** Left free along every edge of the sheet. */
   margin: number;
   lay: Lay;
+  /** `width` lies across even where `height` is longer. */
+  asGiven?: boolean;
 }
 export interface StockPlace {
   /** Which of the pieces given. */
@@ -324,7 +326,8 @@ export function stockSheets(pieces: StockPiece[], o: StockChoice, time?: number)
 /** The same in short steps, so that a window can do other things in between. After `time`, ms, it keeps the best it has. With `enough`
  * sheets it looks no further, and neither when it can't come `below` a number: then `least` or the best layout can be missing. */
 export function* stockSteps(pieces: StockPiece[], o: StockChoice, time = 5000, { enough = 0, below = Infinity }: StockGoal = {}): Steps<Stock> {
-  const [W, H] = [Math.max(o.width, o.height), Math.min(o.width, o.height)];
+  // The long side lies across, except where trimming by side has settled already which way is which.
+  const [W, H] = o.asGiven ? [o.width, o.height] : [Math.max(o.width, o.height), Math.min(o.width, o.height)];
   const room = { long: W - 2 * o.margin, high: H - 2 * o.margin };
   // Pieces of one size are one, whatever they are called.
   const kinds: { width: number; height: number; of: number[] }[] = [];

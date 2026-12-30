@@ -1,6 +1,6 @@
 // How many full sheets a cut list needs, and how its pieces lie on them. kernel/stockSheets works it out; here it is said in
 // words what was given and what is only assumed, as people order material by this number.
-import type { CutStock } from "../kernel/cutFixes";
+import { type CutStock, roomOn } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import { type Stock, type StockChoice, type StockGoal, type StockPiece, stockSteps } from "../kernel/stockSheets";
 import type { CutList } from "./cutList";
@@ -53,15 +53,16 @@ const known = new Map<string, Stock>();
 function* steps(list: CutList, goal: StockGoal = {}): Generator<undefined, StockCount | null, undefined> {
   const asked = list.stock;
   if (!asked) return null;
-  const m = asked.margins && asked.margins.left + asked.margins.right < asked.width && asked.margins.top + asked.margins.bottom < asked.height ? asked.margins : undefined;
-  const choice: StockChoice = { width: m ? asked.width - m.left - m.right : asked.width, height: m ? asked.height - m.bottom - m.top : asked.height, gap: asked.gap ?? usualGap(list.units), margin: m ? 0 : (asked.margin ?? 0), lay: asked.turn ? "any" : "same" };
+  const m = asked.margins;
+  const room = roomOn(asked);
+  const choice: StockChoice = { ...(m ? { width: room.width, height: room.height, margin: 0, asGiven: true } : { width: asked.width, height: asked.height, margin: asked.margin ?? 0 }), gap: asked.gap ?? usualGap(list.units), lay: asked.turn ? "any" : "same" };
   const pieces = list.sizes.map((s) => ({ id: s.id, width: s.cutWidth, height: s.cutHeight, count: s.count }));
   const key = JSON.stringify([goal, choice, m ?? null, pieces.map((p) => [p.width, p.height, p.count])]);
   const raw = known.get(key) ?? (yield* stockSteps(pieces, choice, undefined, goal));
   known.delete(key);
   known.set(key, raw);
   if (known.size > 30) known.delete(known.keys().next().value!);
-  const stock = m ? { ...raw, width: asked.width, height: asked.height, layouts: raw.layouts.map((l) => ({ ...l, places: l.places.map((q) => ({ ...q, x: q.x + m.left, y: q.y + m.bottom })) })) } : raw;
+  const stock = m ? { ...raw, width: room.long, height: room.short, layouts: raw.layouts.map((l) => ({ ...l, places: l.places.map((q) => ({ ...q, x: q.x + m.left, y: q.y + m.bottom })) })) } : raw;
   const s = { ...stock, asked, choice, pieces };
   return { ...s, notes: notesOf(list, s) };
 }

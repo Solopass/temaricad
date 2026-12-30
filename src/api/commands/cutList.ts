@@ -1,6 +1,6 @@
 // cutlist.*: corrections to a cut list that was read from a PDF. They are kept in the drawing (kernel/cutFixes); `tcad cutlist`
 // with the drawing, and Arrange ▸ Cut List from PDF, count with them.
-import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutHardware, type CutStock, type PerSide, type Side, FOLD_KEYS, HARDWARE_KEYS, LEAST_SHEET, LEAST_SPACING, LEAST_STICK, MAX_BEND, MAX_END, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_SPACING, MAX_STICK, MAX_WASTE, SECOND, SIDES, firstOf, fixesOf, isEmpty, joinFolds, middleOf, noFixes, panelAt, placeOf, readSite, samePanel, secondOf } from "../../kernel/cutFixes";
+import { type CutAdd, type CutExtra, type CutFix, type CutFixes, type CutFold, type CutHardware, type CutStock, type PerSide, type Side, FOLD_KEYS, HARDWARE_KEYS, LEAST_SHEET, LEAST_SPACING, LEAST_STICK, MAX_BEND, MAX_END, MAX_FOLD, MAX_GAP, MAX_MARGIN, MAX_SIDE, MAX_SPACING, MAX_STICK, MAX_WASTE, SECOND, SIDES, firstOf, fixesOf, isEmpty, joinFolds, middleOf, noFixes, panelAt, placeOf, readSite, samePanel, roomOn, secondOf } from "../../kernel/cutFixes";
 import { MAX_IMAGE, imageSize, readSource } from "../../kernel/underlay";
 import { readPacked } from "../../kernel/underlayLines";
 import { lengthText } from "../../kernel/readPanels";
@@ -83,11 +83,40 @@ export function wasteArg(v: unknown): number {
   if (!(n >= 0 && n <= MAX_WASTE)) throw new CommandError("bad_args", `"waste" must be a percentage from 0 to ${MAX_WASTE}, like 10.`, { argument: "waste" });
   return n;
 }
+const TRIM_HOW = 'Where the edges of a sheet differ, give "margin" as one amount for all and then those that differ, like 1/4", top=1/2", or all four of left, right, top and bottom.';
+/** One amount for every edge of a sheet, or by side: `1/4", top=1/2"`. `sides` is left and right. */
+export function trimArg(v: unknown): { margin: number } | { margins: PerSide } {
+  const read = (s: unknown) => {
+    const mm = foldArg(s, "margin");
+    if (mm > MAX_MARGIN) throw new CommandError("bad_args", `"margin" must be at most ${MAX_MARGIN} mm.`, { argument: "margin" });
+    return mm;
+  };
+  if (typeof v !== "string" || !v.includes("=")) return { margin: read(v) };
+  const bad = () => new CommandError("bad_args", TRIM_HOW, { argument: "margin" });
+  let rest: number | undefined;
+  const named: Partial<PerSide> = {};
+  for (const part of v.split(/[,;]/).map((s) => s.trim()).filter(Boolean)) {
+    const m = /^(?:(left|right|top|bottom|sides)\s*=)?\s*([^=]+)$/i.exec(part);
+    if (!m) throw bad();
+    const mm = read(m[2]);
+    const at = m[1]?.toLowerCase();
+    if (!at) {
+      if (rest !== undefined) throw bad();
+      rest = mm;
+    } else for (const k of at === "sides" ? (["left", "right"] as const) : [at as Side]) {
+      if (named[k] !== undefined) throw bad();
+      named[k] = mm;
+    }
+  }
+  const all = Object.fromEntries(SIDES.map((k) => [k, named[k] ?? rest])) as PerSide;
+  if (SIDES.some((k) => all[k] === undefined)) throw bad();
+  return SIDES.every((k) => all[k] === all.left) ? { margin: all.left } : { margins: all };
+}
 /** The size of a full sheet, then the room for the cutter, the margin and whether pieces may be turned. What nobody names stays missing. */
 export function stockArg(a: Record<string, unknown>, old?: CutStock): CutStock | undefined {
   if (["sheet", "gap", "margin", "turn"].every((k) => a[k] === undefined)) return undefined;
   if (a.sheet === undefined && !old) throw new CommandError("bad_args", 'Give the size of a full sheet too, with sheet, like 4\' x 8\'.', { argument: "sheet" });
-  const small = (k: "gap" | "margin", most: number) => {
+  const small = (k: "gap", most: number) => {
     if (a[k] === undefined) return old?.[k] === undefined ? {} : { [k]: old[k] };
     const v = foldArg(a[k], k);
     if (v > most) throw new CommandError("bad_args", `"${k}" must be at most ${most} mm.`, { argument: k });
@@ -106,8 +135,10 @@ export function stockArg(a: Record<string, unknown>, old?: CutStock): CutStock |
     if (![width, height].every((v) => v >= LEAST_SHEET && v <= MAX_SIDE)) throw new CommandError("bad_args", '"sheet" must be from 100 mm to 30 m on each side.', { argument: "sheet" });
     size = { width, height };
   }
-  const out: CutStock = { ...size!, ...small("gap", MAX_GAP), ...small("margin", MAX_MARGIN), ...(turn === undefined ? {} : { turn }) };
-  if (2 * (out.margin ?? 0) >= Math.min(out.width, out.height)) throw new CommandError("bad_args", '"margin" leaves nothing of the sheet.', { argument: "margin" });
+  const trim = a.margin !== undefined ? trimArg(a.margin) : old?.margins ? { margins: old.margins } : old?.margin !== undefined ? { margin: old.margin } : {};
+  const out: CutStock = { ...size!, ...small("gap", MAX_GAP), ...trim, ...(turn === undefined ? {} : { turn }) };
+  const room = roomOn(out);
+  if (room.width <= 0 || room.height <= 0) throw new CommandError("bad_args", '"margin" leaves nothing of the sheet.', { argument: "margin" });
   return out;
 }
 /** Edges as people name them: all, none, sides, or some of left, right, top and bottom. */
@@ -118,6 +149,12 @@ function edgesArg(v: unknown, name: string): Side[] {
   const all = words.flatMap((w) => (w === "sides" ? ["left", "right"] : [w]));
   if (!all.length || !all.every((w) => (SIDES as readonly string[]).includes(w))) throw new CommandError("bad_args", `"${name}" must be all, none, sides, or some of left, right, top and bottom${name === "profile" ? ", or shared for one profile in the joint of two panels" : ""}.`, { argument: name });
   return SIDES.filter((k) => all.includes(k));
+}
+/** Whether profile and fasteners leave out the edges along notches and slants. */
+function notchesOut(v: unknown): boolean {
+  const s = String(v).trim().toLowerCase();
+  if (s !== "in" && s !== "out") throw new CommandError("bad_args", '"notches" must be out, when profile and fasteners leave notches and slanted edges out, or in.', { argument: "notches" });
+  return s === "out";
 }
 /** Profile and fasteners. What nobody names stays as it was, or missing. */
 export function hardwareArg(a: Record<string, unknown>, old?: CutHardware): CutHardware | undefined {
@@ -132,7 +169,7 @@ export function hardwareArg(a: Record<string, unknown>, old?: CutHardware): CutH
     return { [to]: mm };
   };
   const profile = a.profile === undefined ? {} : { profile: /^\s*shared\s*$/i.test(String(a.profile)) ? ("shared" as const) : edgesArg(a.profile, "profile") };
-  return { ...old, ...profile, ...size("profileLength", "stick", LEAST_STICK, MAX_STICK), ...(a.fasteners === undefined ? {} : { fasteners: edgesArg(a.fasteners, "fasteners") }), ...size("fastenerSpacing", "spacing", LEAST_SPACING, MAX_SPACING), ...size("fastenerEnd", "end", 0, MAX_END) };
+  return { ...old, ...profile, ...size("profileLength", "stick", LEAST_STICK, MAX_STICK), ...(a.fasteners === undefined ? {} : { fasteners: edgesArg(a.fasteners, "fasteners") }), ...size("fastenerSpacing", "spacing", LEAST_SPACING, MAX_SPACING), ...size("fastenerEnd", "end", 0, MAX_END), ...(a.notches === undefined ? {} : { noNotches: notchesOut(a.notches) }) };
 }
 /** `fold` for all sides, then each side by itself. A side nobody names has none. `second` and its sides are what a second fold adds to that. */
 export function foldsArg(a: Record<string, unknown>, old?: CutFold): CutFold | undefined {
@@ -364,13 +401,14 @@ register({
       waste: { description: "Waste in percent, added to the material." },
       sheet: { description: 'The size of a full sheet of material, with its unit, like 48" x 96". The list then says how many are needed.' },
       gap: { description: 'Room for the cutter between two pieces on a sheet, with its unit. Without it 1/4" (6 mm) is assumed, and the list says so.' },
-      margin: { description: "What is trimmed off each edge of a full sheet, or stays free there, with its unit. Without it nothing is, and the list says that this is still open. 0 only when whoever gave the job says so." },
+      margin: { description: 'What is trimmed off each edge of a full sheet, or stays free there, with its unit. Edges that differ: one amount for all and then those that differ, like 1/4", top=1/2"; left and right are the short ends of a sheet, top and bottom its long edges. Without it nothing is, and the list says that this is still open. 0 only when whoever gave the job says so.' },
       turn: { type: "boolean", description: "true: pieces may lie turned by a quarter on the sheet. Only when the finish has no direction. Without it they all lie the same way." },
       profile: { description: "Edges that get a metal profile of their own on every panel: all, none, sides, or some of left, right, top and bottom. shared: one in the joint for two panels, which is not counted. Only as whoever gave the job says." },
       profileLength: { description: "How long the profiles are that are bought, with its unit, like 24'. The list then says how many." },
       fasteners: { description: "Edges with clips, screws or rivets: all, none, sides, or some of left, right, top and bottom. They are counted once fastenerSpacing and fastenerEnd are given too." },
       fastenerSpacing: { description: 'How far apart fasteners are at most, with its unit, like 16". From the maker of the panel system or the engineer, never a usual amount.' },
       fastenerEnd: { description: 'How far the first and the last fastener of an edge are from its corners, with its unit, like 2".' },
+      notches: { description: "out: profile and fasteners leave out the edges along notches and slants. in: they are counted, as without this. Only as whoever gave the job says." },
       clear: { type: "boolean", description: "true: first forget what was given before for this color, or without color for every one." },
       pdf: PDF,
     },

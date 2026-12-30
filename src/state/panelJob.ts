@@ -3,7 +3,7 @@
 //
 // Counting, checking and laying out are done elsewhere (cutList, firstCheck, cutStock). Here they are put together: every
 // question once, with the number it has on the marked page, and in words what was given, what is assumed, and what is not known.
-import { type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, noFixes, secondOf } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, noFixes, secondOf, trimOf } from "../kernel/cutFixes";
 import { materialOf, weightText } from "../kernel/panelWeight";
 import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
@@ -139,7 +139,7 @@ const AMOUNTS: { ask: string; at: string; /** Where the Panel Job window has the
   { ask: NAME_ASK, step: "color", at: 'Type it at "Name" above and save the job again.' },
   { ask: FOLD_ASK, step: "folds", at: "Type what each edge adds above, or 0 when none folds, press Set and save the job again." },
   { ask: BEND_ASK, step: "folds", at: 'Type it at "One fold takes off" above, or 0 for nothing, press Set and save the job again.' },
-  { ask: TRIM_ASK, step: "folds", at: 'Type the amount at "Trim each edge" above, press Set and save the job again. 0 means nothing is trimmed.' },
+  { ask: TRIM_ASK, step: "folds", at: 'Type the amount at "Trim each edge" above, press Set and save the job again. Edges that differ can be typed like 1/4", top=1/2". 0 means nothing is trimmed.' },
   { ask: PROFILE_ASK, step: "folds", at: 'Choose it at "Profile" above, also when there is none, press Set and save the job again.' },
   { ask: STICK_ASK, step: "folds", at: 'Type it at "Bought in lengths of" above, press Set and save the job again.' },
   { ask: FASTENER_ASK, step: "folds", at: 'Fill in "Fasteners" above, or choose none, press Set and save the job again.' },
@@ -216,7 +216,7 @@ async function otherwise({ list, stock }: Pick<Made, "list" | "stock">, stop?: (
     hatched: await sheetsWith(list, list.pieces.filter(isHatched), new Set(), stop),
     outlined: await sheetsWith(list, list.outlined.map((p) => ({ width: p.width, height: p.height, face: p.width * p.height })), new Set(), stop),
     once: await sheetsWith(list, [], twice, stop),
-    trim: (stock?.sheets && stock.asked.margin === undefined && (await trimShift(list, stock, stop))) || null,
+    trim: (stock?.sheets && !trimOf(stock.asked) && (await trimShift(list, stock, stop))) || null,
     gap: (stock?.sheets && stock.asked.gap === undefined && (await gapShift(list, stock, stop))) || null,
   };
 }
@@ -275,7 +275,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
   const ids = new Map(made.flatMap((m) => m.numbers.map((q) => [q.key, q.id] as const)));
   const call = (key: string) => ids.get(key) ?? "a panel";
 
-  const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0] : []), l.hardware.stick ?? 0, l.hardware.spacing ?? 0, l.hardware.end ?? 0]).filter((v) => v > 0);
+  const said = made.flatMap(({ list: l }) => [...(l.fold ? SIDES.flatMap((k) => [l.fold![k], firstOf(l.fold!, k), secondOf(l.fold!, k)]) : []), ...(l.stock ? [l.stock.width, l.stock.height, l.stock.gap ?? 0, l.stock.margin ?? 0, ...Object.values(l.stock.margins ?? {})] : []), l.hardware.stick ?? 0, l.hardware.spacing ?? 0, l.hardware.end ?? 0]).filter((v) => v > 0);
   const first = firstCheck(pages, job.asked, job.total ?? pages.length, { sizes: said, prefix: made[0].rules.prefix ?? "P-", ...(job.once ? { once: job.once } : {}) });
   const elses: Else[] = [];
   for (const m of made) elses.push(await otherwise(m, stop));
@@ -526,6 +526,8 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
 
   for (const { name, list } of made) {
     const { odd, profile, fasteners } = edgeCount(list);
+    // Said already, one way or the other.
+    if (list.hardware.noNotches !== undefined) continue;
     const what = [...(odd.profile ? ["the profile"] : []), ...(odd.fasteners ? ["the fasteners"] : [])];
     if (!what.length) continue;
     const ids = new Set(list.sizes.filter((s) => !s.rect).map((s) => s.id));
@@ -559,7 +561,7 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
   };
   lacking((l) => !!l.stock && l.stock.gap === undefined, `How much space does the cutter need between two pieces? For now I left ${units === "in" ? '1/4"' : "6 mm"}.${shifts("gap")}`, false);
   // Trimming only changes panels that are nearly as large as the sheet, and those only where a lot comes off.
-  lacking((l) => !!l.stock && l.stock.margin === undefined, `${TRIM_ASK} For now I took nothing off.${shifts("trim")}`, tight);
+  lacking((l) => !!l.stock && !trimOf(l.stock), `${TRIM_ASK} For now I took nothing off.${shifts("trim")}`, tight);
   lacking((l) => l.waste === null, "Should I add anything for waste or spare panels? For now there is none.", false);
   // None of these changes a panel, so they hold none.
   lacking((l) => l.hardware.profile === undefined, (those) => `${PROFILE_ASK} Does every panel have its own, or do two panels share one in the joint? All edges together are ${runText(those.reduce((s, m) => s + edgeCount(m.list).edge, 0), units)}. For now no profile is counted.`, false);
@@ -661,7 +663,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, opens, labe
     out.push(name.toUpperCase(), `  ${n(list.count, "panel")} in ${n(list.sizes.length, "size")}, ${areaText(list.face, units)} of visible face.${unsure ? ` ${n(unsure, "panel")} ${unsure === 1 ? "is" : "are"} not certain (red outline).` : ""}`);
     const walls = wallsOf([{ name, list }]);
     if (walls.length > 1) for (const w of walls) out.push(`    ${w.name}: ${n(w.panels, "panel")}, ${areaText(w.face, units)}`);
-    if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if what seems to be drawn twice counts once.` : ""}${stock.sheets && stock.asked.margin === undefined ? ` NOT FINAL: nobody said how much is trimmed off the edges of a sheet. ${sheets[i].trim?.short ?? ""}`.trimEnd() : ""}`);
+    if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if what seems to be drawn twice counts once.` : ""}${stock.sheets && !trimOf(stock.asked) ? ` NOT FINAL: nobody said how much is trimmed off the edges of a sheet. ${sheets[i].trim?.short ?? ""}`.trimEnd() : ""}`);
     const material = materialOf(name, list.said);
     if (material) {
       const { all, heaviest } = listWeight(list, material);

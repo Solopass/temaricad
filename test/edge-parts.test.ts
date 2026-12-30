@@ -160,3 +160,13 @@ test("readCutFixes preserves valid per-side sheet margins and ignores malformed 
   expect(readCutFixes([{ pdf, extras: [{ stock: { width: 1200, height: 2400, margins } }] }])[0].extras![0].stock?.margins).toEqual(margins);
   expect(readCutFixes([{ pdf, extras: [{ stock: { width: 1200, height: 2400, margins: { left: 10 } } }] }])[0].extras![0].stock?.margins).toBeUndefined();
 });
+
+test("notches left out, or said to count, are not asked about again", async () => {
+  const given: CutHardware = { profile: [...all], stick: 288 * IN, fasteners: ["left", "right"], spacing: 16 * IN, end: 2 * IN };
+  for (const noNotches of [true, false]) {
+    const d = await jobOf({ ...given, noNotches });
+    expect(d.message).not.toContain("also run along those edges");
+    expect(d.summary).not.toContain("NOT FINAL: the notches");
+    expect(edgeCount(d.lists[0].list).fasteners).toBe(noNotches ? 89 : 91);
+  }
+});

@@ -11,7 +11,7 @@ import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { Vec2 } from "../kernel/vec";
 import { execute } from "../api/commands";
-import { type CutFixes, type CutFold, type CutHardware, type CutStock, type Side, type SiteSize, SECOND, SIDES, firstOf, fixesOf, middleOf, panelAt, samePanel, secondOf } from "../kernel/cutFixes";
+import { type CutFixes, type CutFold, type CutHardware, type CutStock, type Side, type SiteSize, SECOND, SIDES, firstOf, fixesOf, middleOf, panelAt, samePanel, secondOf, trimOf } from "../kernel/cutFixes";
 import { parseLength } from "../kernel/units";
 import { pdfPrint } from "../io/pdfStamp";
 import { storeSession } from "../state/storeSession";
@@ -78,7 +78,7 @@ const edgesWord = (v?: Side[] | "shared") => (v === undefined ? "" : v === "shar
 /** Folded edges, waste, the full sheets, profile and fasteners, as whoever gave the job said. Left empty they are not known, and the list says so. */
 function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, onProblem, flush }: { /** In the Panel Job window: sets what is typed before another step is shown. False: it can't be read. */ flush?: MutableRefObject<(() => boolean) | null>; fold: CutFold | null; bend?: number; waste: number | null; stock: CutStock | null; hardware: CutHardware; units: "in" | "mm"; all: boolean; busy: boolean; onSet(args: Record<string, unknown>): boolean; onProblem(text: string): void }) {
   const small = (v?: number) => (v === undefined ? "" : v ? lengthText(v, units) : "0");
-  const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? small(firstOf(fold, k)) : ""])), ...Object.fromEntries(SIDES.map((k) => [SECOND[k], small(secondOf(fold, k) || undefined)])), bend: small(bend), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: small(stock?.margin), profile: edgesWord(hardware.profile), fasteners: edgesWord(hardware.fasteners), stick: small(hardware.stick), spacing: small(hardware.spacing), end: small(hardware.end) }) as Record<(typeof SIDES)[number] | (typeof SECOND)[(typeof SIDES)[number]] | "bend" | "waste" | "wide" | "long" | "gap" | "margin" | "profile" | "fasteners" | "stick" | "spacing" | "end", string>;
+  const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? small(firstOf(fold, k)) : ""])), ...Object.fromEntries(SIDES.map((k) => [SECOND[k], small(secondOf(fold, k) || undefined)])), bend: small(bend), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: stock?.margins ? SIDES.map((k) => `${k}=${small(stock.margins![k])}`).join(", ") : small(stock?.margin), profile: edgesWord(hardware.profile), fasteners: edgesWord(hardware.fasteners), stick: small(hardware.stick), spacing: small(hardware.spacing), end: small(hardware.end), notches: hardware.noNotches === undefined ? "" : hardware.noNotches ? "out" : "in" }) as Record<(typeof SIDES)[number] | (typeof SECOND)[(typeof SIDES)[number]] | "bend" | "waste" | "wide" | "long" | "gap" | "margin" | "profile" | "fasteners" | "stick" | "spacing" | "end" | "notches", string>;
   const [typed, setTyped] = useState(show);
   const [turn, setTurn] = useState(stock?.turn);
   useEffect(() => {
@@ -107,14 +107,17 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
         const size = [typed.wide, typed.long].map((v) => parseLength(v, units === "in" ? "architectural" : "mm"));
         if (!size.every((v) => v > 0)) throw new Error();
         args.sheet = size.map((v) => `${+v.toFixed(4)}mm`);
-        for (const k of ["gap", "margin"] as const) if (typed[k].trim()) args[k] = `${+parseLength(typed[k], units === "in" ? "architectural" : "mm").toFixed(4)}mm`;
+        const mm = (s: string) => `${+parseLength(s, units === "in" ? "architectural" : "mm").toFixed(4)}mm`;
+        if (typed.gap.trim()) args.gap = mm(typed.gap);
+        // The trim by side: `1/4", top=1/2"`.
+        if (typed.margin.trim()) args.margin = typed.margin.split(/[,;]/).filter((s) => s.trim()).map((s) => (s.includes("=") ? `${s.slice(0, s.indexOf("=")).trim()}=${mm(s.slice(s.indexOf("=") + 1).trim())}` : mm(s.trim()))).join(", ");
       } catch {
         return wrong(`Type both sides of a full sheet like ${units === "in" ? '48" and 96"' : "1220 and 2440"}, and the cutter and the trimmed edge like ${units === "in" ? '1/4"' : "6"}.`);
       }
       if (turn !== undefined) args.turn = turn;
     } else if (typed.gap.trim() || typed.margin.trim()) return wrong("Type the size of a full sheet too.");
     // Lengths stay with a choice that has no use for them now, so that nothing typed is lost.
-    for (const k of ["profile", "fasteners"] as const) if (typed[k]) args[k] = typed[k];
+    for (const k of ["profile", "fasteners", "notches"] as const) if (typed[k]) args[k] = typed[k];
     try {
       for (const [k, name] of [["stick", "profileLength"], ["spacing", "fastenerSpacing"], ["end", "fastenerEnd"]] as const) if (typed[k].trim()) args[name] = `${+parseLength(typed[k], units === "in" ? "architectural" : "mm").toFixed(4)}mm`;
     } catch {
@@ -150,7 +153,7 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
         <label className="flex items-center gap-1">Full sheet <input className="mac-field w-[50px]" aria-label="Full sheet width" value={typed.wide} onChange={(e) => setTyped({ ...typed, wide: e.target.value })} /></label>
         <label className="flex items-center gap-1">x <input className="mac-field w-[50px]" aria-label="Full sheet height" value={typed.long} onChange={(e) => setTyped({ ...typed, long: e.target.value })} /></label>
         <label className="flex items-center gap-1" title="Room for the cutter between two pieces">Cutter <input className="mac-field w-[42px]" aria-label="Room for the cutter" value={typed.gap} placeholder={units === "in" ? '1/4"' : "6"} onChange={(e) => setTyped({ ...typed, gap: e.target.value })} /></label>
-        <label className="flex items-center gap-1" title="What is trimmed off each edge of a full sheet, or kept free there. Type 0 only when the job giver says nothing is trimmed.">Trim each edge <input className="mac-field w-[42px]" aria-label="Trimmed off each edge of the sheet" value={typed.margin} placeholder="ask" onChange={(e) => setTyped({ ...typed, margin: e.target.value })} /></label>
+        <label className="flex items-center gap-1" title={'What is trimmed off each edge of a full sheet, or kept free there. Edges that differ: type them like 1/4", top=1/2". Left and right are the short ends of the sheet, top and bottom the long edges. Type 0 only when the job giver says nothing is trimmed.'}>Trim each edge <input className={`mac-field ${typed.margin.includes("=") ? "w-[220px]" : "w-[42px]"}`} aria-label="Trimmed off each edge of the sheet" value={typed.margin} placeholder="ask" onChange={(e) => setTyped({ ...typed, margin: e.target.value })} /></label>
         <label className="flex items-center gap-1" title="Only when the finish has no direction"><input type="checkbox" checked={!!turn} onChange={(e) => setTurn(e.target.checked)} />Pieces may be turned</label>
       </span>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1" title="A metal profile along the edges, measured on the visible face">
@@ -165,6 +168,7 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
             <label className="flex items-center gap-1"><input className="mac-field w-[42px]" aria-label="Fasteners from a corner" value={typed.end} placeholder="ask" onChange={(e) => setTyped({ ...typed, end: e.target.value })} /> from a corner</label>
           </>
         )}
+        {[typed.profile, typed.fasteners].some((v) => v && v !== "none") && <label className="flex items-center gap-1" title="Whether profile and fasteners run along notches and slanted edges too"><input type="checkbox" checked={typed.notches === "out"} onChange={(e) => setTyped({ ...typed, notches: e.target.checked ? "out" : "in" })} />Leave out notches and slanted edges</label>}
         <button type="submit" className="mac-btn px-2" disabled={busy}>Set</button>
       </span>
       <span className="text-[11px] text-[#444]">{fold ? `Cut size is the face with folded edges: ${foldText(fold, units)}.` : "Folded edges are not given, so the cut size is the same as the face."} {waste === null ? "No waste is given." : ""}{stock ? "" : " With the size of a full sheet, the list says how many to buy."} {flush ? "Only type what somebody knows, never a guess." : "Ask whoever gave the job."}</span>
@@ -761,7 +765,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const extras = all ? general : list ? { fold: list.fold ?? undefined, stock: list.stock ?? undefined } : undefined;
   const steps = stepsNow({
     file: !!file && !reading, panels: list?.count ?? counted.reduce((k, c) => k + c.list.count, 0), unsure: list ? doubtful.length : counted.reduce((k, c) => k + c.list.sizes.reduce((q, z) => q + z.unsure, 0), 0),
-    fold: !!extras?.fold, sheet: !!extras?.stock, margin: extras?.stock?.margin !== undefined, needsBend: cuts && !every && !!extras?.fold && SIDES.some((k) => extras.fold![k] > 0), bend: bendIn(fixes, all ? null : color) !== undefined,
+    fold: !!extras?.fold, sheet: !!extras?.stock, margin: !!extras?.stock && !!trimOf(extras.stock), needsBend: cuts && !every && !!extras?.fold && SIDES.some((k) => extras.fold![k] > 0), bend: bendIn(fixes, all ? null : color) !== undefined,
     left: fresh ? unsettled(look!.done.items, ticked).filter((q) => q.ask || q.holds.length).length : null, saved,
   });
   const goTo = (to: StepId) => {

@@ -52,6 +52,14 @@ export interface CutStock {
   /** Whether a piece may lie turned by a quarter, across the direction of the finish. */
   turn?: boolean;
 }
+/** What is trimmed off each side of a full sheet, or stays free there. Undefined while nobody has said. */
+export const trimOf = (s: CutStock): PerSide | undefined => s.margins ?? (s.margin === undefined ? undefined : { left: s.margin, right: s.margin, top: s.margin, bottom: s.margin });
+/** A sheet as it is laid out, its long side across, and the room on it once it is trimmed. Left and right are its short ends. */
+export function roomOn(s: CutStock) {
+  const [long, short] = [Math.max(s.width, s.height), Math.min(s.width, s.height)];
+  const off = trimOf(s) ?? { left: 0, right: 0, top: 0, bottom: 0 };
+  return { long, short, off, width: long - off.left - off.right, height: short - off.top - off.bottom };
+}
 /** What goes on the edges of the panels, mm. What nobody said is missing; an empty list of sides says that there is none. */
 export interface CutHardware {
   /** Edges with a profile of their own on every panel, or "shared": one in the joint for two panels. */
@@ -160,7 +168,7 @@ export const SECOND = { left: "secondLeft", right: "secondRight", top: "secondTo
 /** Everything that says how edges fold, as commands and jobs name it. */
 export const FOLD_KEYS = ["fold", ...SIDES, "second", ...SIDES.map((k) => SECOND[k])] as const;
 /** Everything about profile and fasteners, as commands and jobs name it. */
-export const HARDWARE_KEYS = ["profile", "profileLength", "fasteners", "fastenerSpacing", "fastenerEnd"] as const;
+export const HARDWARE_KEYS = ["profile", "profileLength", "fasteners", "fastenerSpacing", "fastenerEnd", "notches"] as const;
 /** What the second fold of a side adds, and what the first adds without it. */
 export const secondOf = (f: Partial<CutFold> | null | undefined, k: keyof PerSide) => f?.second?.[k] ?? 0;
 export const firstOf = (f: Partial<CutFold>, k: keyof PerSide) => (f[k] ?? 0) - secondOf(f, k);
@@ -181,7 +189,7 @@ const within = (v: unknown, most: number): v is number => typeof v === "number" 
 function readStock(x: any): CutStock | null {
   if (!x || typeof x !== "object" || ![x.width, x.height].every((v) => side(v) && v >= LEAST_SHEET)) return null;
   const rawMargins = x.margins && typeof x.margins === "object" && SIDES.every((k) => within(x.margins[k], MAX_MARGIN)) ? (Object.fromEntries(SIDES.map((k) => [k, x.margins[k]])) as PerSide) : undefined;
-  const margins = rawMargins && rawMargins.left + rawMargins.right < x.width && rawMargins.top + rawMargins.bottom < x.height ? rawMargins : undefined;
+  const margins = rawMargins && rawMargins.left + rawMargins.right < Math.max(x.width, x.height) && rawMargins.top + rawMargins.bottom < Math.min(x.width, x.height) ? rawMargins : undefined;
   return { width: x.width, height: x.height, ...(within(x.gap, MAX_GAP) ? { gap: x.gap } : {}), ...(within(x.margin, MAX_MARGIN) ? { margin: x.margin } : {}), ...(margins ? { margins } : {}), ...(typeof x.turn === "boolean" ? { turn: x.turn } : {}) };
 }
 const sides = (v: unknown): v is Side[] => Array.isArray(v) && v.length <= SIDES.length && v.every((k) => SIDES.includes(k));
