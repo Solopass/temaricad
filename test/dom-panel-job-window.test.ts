@@ -12,7 +12,8 @@ const { act, createElement } = await import("react");
 const { newDocument, useDocumentStore } = await import("../src/state/useDocumentStore");
 const { CutListDialog } = await import("../src/components/CutListDialog");
 const { pdfOpener } = await import("../src/state/pdfFile");
-const { readJobFiles, readJobZip } = await import("../src/state/jobFile");
+const { jobZip, readJobFiles, readJobZip, runJob } = await import("../src/state/jobFile");
+type ListRun = import("../src/state/jobFile").ListRun;
 const { setHost } = await import("../src/api/host");
 const { releaseText, rowKey, stepsNow } = await import("../src/state/jobSteps");
 const { openPdfHere, pdfOf } = await import("./sheets");
@@ -171,4 +172,39 @@ test("steps say what is open, and only picked panels without a question are rele
   const picked = new Set([rowKey("Oak", "P-1"), rowKey("Oak", "P-2"), rowKey("Slate", "P-1")]);
   expect(releaseText([row("Oak", "P-1", 2), row("Oak", "P-2", 0)], picked)).toBe("P-1");
   expect(releaseText([row("Oak", "P-1", 2), row("Slate", "P-1", 1)], picked)).toBe("Oak: P-1; Slate: P-1");
+});
+
+test("leftover pieces and sheets that are cut go into the saved job", async () => {
+  const set = { colors: [{ color: "oak", name: "Oak" }], fold: '1"', bend: "0", cuts: true, sheet: "62x196in", gap: '1/4"', margin: "0", waste: 0 };
+  const start = { open: await openPdfHere(pdf.slice()), bytes: pdf, name: "wall.pdf", set };
+  const first = (await runJob(start))!;
+  const answered = (first as ListRun).done.items.map((q) => q.no);
+  const run = (await runJob({ ...start, open: await openPdfHere(pdf.slice()), old: first.job, answered, release: "all" }))!;
+  const w = await show({ name: "wall job", ...readJobZip(jobZip(run, { name: "wall.pdf", bytes: pdf }), "wall job") });
+  await w.until(() => w.states().includes("Released by you: 15"));
+  await w.press("Next: Files");
+  await w.type("Leftover pieces", "62x196 x 2");
+  await w.press("Save Whole Job");
+  await w.until(() => saved && w.el.querySelector('[aria-label="What to do now"]'));
+  const spare = readJobZip(saved!.data, "x");
+  expect(spare.job.leftovers).toBe("62x196 x 2");
+  expect(Object.keys(unzipSync(spare.cutting!)).some((f) => f.includes("Prior leftover "))).toBe(true);
+  expect(w.el.querySelector('[aria-label="What to do now"]')!.textContent).toContain("leftover piece");
+
+  // Without the pieces there are full sheets again, which the shop then cuts.
+  await w.type("Leftover pieces", "");
+  saved = null;
+  await w.press("Save Whole Job");
+  await w.until(() => saved);
+  const sheets = readJobZip(saved!.data, "x").job.last!.sheets!;
+  await w.press("Next: Changes");
+  saved = null;
+  await w.press("All of these are cut");
+  await w.press("Back");
+  await w.press("Save Whole Job");
+  await w.until(() => saved);
+  const cut = readJobZip(saved!.data, "x").job;
+  expect(cut.cutSheets).toEqual(sheets);
+  expect(cut.last!.sheets).toEqual([]);
+  await w.unmount();
 });

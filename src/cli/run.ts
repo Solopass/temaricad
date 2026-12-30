@@ -16,7 +16,7 @@ import { compareCommand } from "./compare";
 import { type CutAsk, cutListCommand } from "./cutList";
 import { firstCheckCommand } from "./firstCheck";
 import { recutArg } from "../state/recut";
-import { HOLE_FLAGS, RULE_FLAGS, firstArg, holeRules, holeSizes, rulesOf } from "../state/jobFile";
+import { HOLE_FLAGS, RULE_FLAGS, firstArg, holeRules, holeSizes, leftoversArg, rulesOf } from "../state/jobFile";
 import { type JobAsk, jobCommand, jobFolderOf } from "./job";
 import type { UnitSystem } from "../kernel/types";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
@@ -286,10 +286,10 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
 
   if (name === "job") {
     const bad = (why: string) => fail("job", "bad_args", why, 2);
-    const usage = 'tcad job <sheets.pdf> [--out folder] [--asked "what the job giver wrote"] [--color "OAK;SLATE"] [--name "Oak"] [--pages 2,4] [--skip B] [--keep D] [--scale 64] [--fold 1"] [--left|--right|--top|--bottom 1"] [--second 1/2"] [--bend 1/16"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--profile all|none|shared|"left,right"] [--profile-length 24ft] [--fasteners all] [--fastener-spacing 16"] [--fastener-end 2"] [--first "48x24"] [--prefix P-] [--cuts]. For holes: --holes "M-12 to M-20A" (or all) [--from "M-7,M-8"] [--leave M-14] [--edges "sides=2, top=2 1/2; M-12: bottom=3"] [--spacing 30] [--thickness 3/8] [--hole-size "black=5/16, blue=7/32"]. Then: tcad job <folder> [--answered 2,3] [--release "P-1, P-7" (or all, none)] [--measured "S-3 = 40\' 3 1/4\"; S-4 = 483 for 482 1/2" (or none)] [--take "S-3 = right; S-4 = P-12, P-14" (left, right, bottom, top, both, all, joints, ask)] [any of these to change it]. For damaged panels: tcad job <folder> --recut "P-7 x 2" [--wall "North"] [--pieces "30x60; 24x48"]. With a new version of the PDF: tcad job <folder> --pdf new.pdf [--old-pdf where the older one is]';
+    const usage = 'tcad job <sheets.pdf> [--out folder] [--asked "what the job giver wrote"] [--color "OAK;SLATE"] [--name "Oak"] [--pages 2,4] [--skip B] [--keep D] [--scale 64] [--fold 1"] [--left|--right|--top|--bottom 1"] [--second 1/2"] [--bend 1/16"] [--waste 10] [--sheet 48x96in] [--gap 1/4"] [--margin 1/2"] [--turn] [--profile all|none|shared|"left,right"] [--profile-length 24ft] [--fasteners all] [--fastener-spacing 16"] [--fastener-end 2"] [--first "48x24"] [--prefix P-] [--cuts]. For holes: --holes "M-12 to M-20A" (or all) [--from "M-7,M-8"] [--leave M-14] [--edges "sides=2, top=2 1/2; M-12: bottom=3"] [--spacing 30] [--thickness 3/8] [--hole-size "black=5/16, blue=7/32"]. Then: tcad job <folder> [--answered 2,3] [--release "P-1, P-7" (or all, none)] [--measured "S-3 = 40\' 3 1/4\"; S-4 = 483 for 482 1/2" (or none)] [--take "S-3 = right; S-4 = P-12, P-14" (left, right, bottom, top, both, all, joints, ask)] [any of these to change it]. Pieces left over from earlier jobs, with --cuts: [--leftovers "30x60; 24x48 x 3" (or none)]. Full sheets that are cut by now, by their numbers, so that they are not laid out again: tcad job <folder> --already-cut "1, 2, 4 x 3". For damaged panels: tcad job <folder> --recut "P-7 x 2" [--wall "North"] [--pieces "30x60; 24x48"]. With a new version of the PDF: tcad job <folder> --pdf new.pdf [--old-pdf where the older one is]';
     if (rest.length > 1) return bad(`Usage: ${usage}`);
     const f = p.flags;
-    const known = ["asked", "color", "name", "pages", "skip", "keep", "scale", "answered", "same", "release", "measured", "take", "cuts", "pdf", "oldPdf", "recut", "wall", "pieces", ...RULE_FLAGS, ...HOLE_FLAGS];
+    const known = ["asked", "color", "name", "pages", "skip", "keep", "scale", "answered", "same", "release", "measured", "take", "leftovers", "alreadyCut", "cuts", "pdf", "oldPdf", "recut", "wall", "pieces", ...RULE_FLAGS, ...HOLE_FLAGS];
     const unknown = Object.keys(f).find((k) => !known.includes(k));
     if (unknown) return bad(`Unknown flag --${unknown} for job. Usage: ${usage}`);
     if (!existsSync(file)) return fail("job", "file_format", `There is no file or folder "${file}".`, 3);
@@ -300,11 +300,12 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     const parts = (v: unknown) => (Array.isArray(v) ? v : String(v).split(/[\s,]+/)).map(String).filter(Boolean);
     const whole = (v: unknown) => { const k = parts(v).map(Number); return k.length && k.every((q) => Number.isInteger(q) && q > 0) ? k : null; };
     for (const k of ["pages", "answered", "same"]) if (f[k] !== undefined && !whole(f[k])) return bad(`"${k}" must be numbers, like 2,4.`);
-    for (const k of ["asked", "pdf", "oldPdf", "color", "name", "first", "prefix", "from", "leave", "edges", "spacing", "thickness", "holeSize", "release", "measured", "take", "recut", "wall", "pieces"]) if (f[k] === true || f[k] === "") return bad(`"${k}" needs a value.`);
+    for (const k of ["asked", "pdf", "oldPdf", "color", "name", "first", "prefix", "from", "leave", "edges", "spacing", "thickness", "holeSize", "release", "measured", "take", "leftovers", "alreadyCut", "recut", "wall", "pieces"]) if (f[k] === true || f[k] === "") return bad(`"${k}" needs a value.`);
     if (f.scale !== undefined && !(typeof f.scale === "number" && f.scale > 0)) return bad('"scale" must be a number above 0.');
     const colors = f.color === undefined || /^\s*all\s*$/i.test(String(f.color)) ? [] : (Array.isArray(f.color) ? f.color.map(String) : String(f.color).split(";")).map((c) => c.trim()).filter(Boolean);
     if (f.release !== undefined && !again) return bad("Panels are released from a job that ran before: tcad job <folder> --release \"P-1, P-7\".");
     if ((f.measured !== undefined || f.take !== undefined) && !again) return bad('Sizes measured on site go into a job that ran before, by the numbers it printed: tcad job <folder> --measured "S-3 = 40\' 3 1/4\"".');
+    if (f.alreadyCut !== undefined && !again) return bad('Sheets are marked as cut in a job that ran before: tcad job <folder> --already-cut "1, 2".');
     if (f.recut === undefined && (f.wall !== undefined || f.pieces !== undefined)) return bad("--wall and --pieces go with --recut, the damaged panels.");
     if (f.recut !== undefined) {
       if (!again) return bad('Panels are cut again from a job that ran before: tcad job <folder> --recut "P-7 x 2".');
@@ -336,9 +337,13 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
         holeRules(forHoles);
         if (f.holeSize !== undefined) holeSizes(f.holeSize);
       }
-      const set: JobAsk["set"] = { ...typed, ...forHoles, ...(f.cuts === undefined ? {} : { cuts: f.cuts as boolean }), ...(f.asked === undefined ? {} : { asked: String(f.asked) }), ...(f.pages === undefined ? {} : { pages: whole(f.pages)! }), ...(f.color === undefined ? {} : { colors: colors.map((color) => ({ color, ...(f.name === undefined ? {} : { name: String(f.name) }), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }) })) }) };
+      const listed = (v: unknown, by: string) => (Array.isArray(v) ? v.join(by) : String(v));
+      const spare = f.leftovers === undefined ? undefined : /^\s*none\s*$/i.test(String(f.leftovers)) ? "" : listed(f.leftovers, "; ");
+      if (spare) leftoversArg(spare);
+      if (spare && !again && !f.cuts) return bad("Leftover pieces are cut from, so --leftovers needs --cuts.");
+      const set: JobAsk["set"] = { ...(spare === undefined ? {} : { leftovers: spare || undefined }), ...typed, ...forHoles, ...(f.cuts === undefined ? {} : { cuts: f.cuts as boolean }), ...(f.asked === undefined ? {} : { asked: String(f.asked) }), ...(f.pages === undefined ? {} : { pages: whole(f.pages)! }), ...(f.color === undefined ? {} : { colors: colors.map((color) => ({ color, ...(f.name === undefined ? {} : { name: String(f.name) }), ...(f.scale ? { scale: f.scale as number } : {}), ...(f.skip === undefined ? {} : { skip: parts(f.skip) }), ...(f.keep === undefined ? {} : { keep: parts(f.keep) }) })) }) };
       const out = typeof p.reserved.out === "string" ? p.reserved.out : jobFolderOf(file);
-      return render({ ok: true, command: "job", data: jobCommand({ from: file, ...(again ? {} : { out }), ...(f.pdf === undefined ? {} : { pdf: String(f.pdf) }), ...(f.oldPdf === undefined ? {} : { oldPdf: String(f.oldPdf) }), set, ...(f.answered === undefined ? {} : { answered: whole(f.answered)! }), ...(f.same === undefined ? {} : { same: whole(f.same)! }), ...(f.name !== undefined && f.color === undefined ? { name: String(f.name) } : {}), ...(f.release === undefined ? {} : { release: Array.isArray(f.release) ? f.release.join(", ") : String(f.release) }), ...(f.measured === undefined && f.take === undefined ? {} : { site: Object.fromEntries((["measured", "take"] as const).flatMap((k) => (f[k] === undefined ? [] : [[k, Array.isArray(f[k]) ? (f[k] as unknown[]).join("; ") : String(f[k])]]))) }) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+      return render({ ok: true, command: "job", data: jobCommand({ from: file, ...(again ? {} : { out }), ...(f.pdf === undefined ? {} : { pdf: String(f.pdf) }), ...(f.oldPdf === undefined ? {} : { oldPdf: String(f.oldPdf) }), set, ...(f.answered === undefined ? {} : { answered: whole(f.answered)! }), ...(f.same === undefined ? {} : { same: whole(f.same)! }), ...(f.name !== undefined && f.color === undefined ? { name: String(f.name) } : {}), ...(f.release === undefined ? {} : { release: Array.isArray(f.release) ? f.release.join(", ") : String(f.release) }), ...(f.alreadyCut === undefined ? {} : { alreadyCut: listed(f.alreadyCut, ", ") }), ...(f.measured === undefined && f.take === undefined ? {} : { site: Object.fromEntries((["measured", "take"] as const).flatMap((k) => (f[k] === undefined ? [] : [[k, Array.isArray(f[k]) ? (f[k] as unknown[]).join("; ") : String(f[k])]]))) }) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     } catch (e) {
       return e instanceof CommandError ? bad(e.message) : fail("job", "file_format", (e as Error).message, 3);
     }

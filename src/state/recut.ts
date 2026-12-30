@@ -238,7 +238,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     const was = (f: { name: string; key: string }) => saved?.[f.name] ?? saved?.[f.key];
     for (const f of cuts.sheets?.files ?? []) {
       if (f.held) held++;
-      else if (!f.locked && (!was(f) || !sameWork(was(f)!, unpacked(cuts)[f.name]))) changed++;
+      else if ((!was(f) || !sameWork(was(f)!, unpacked(cuts)[f.name]))) changed++;
       else if (stock!.turn || f.turned !== null) for (const r of f.over) {
         const key = `${f.key}@${r.x.toFixed(1)},${r.y.toFixed(1)}`;
         const gone = (job.recuts ?? []).flatMap((q) => q.from ?? []).filter((q) => q === key).length;

@@ -29,6 +29,8 @@ import { type Recut, recutJob, recutZip } from "../state/recut";
 import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, openHoleJob, openJobFolder, openSavedJob, rulesToFixes, today } from "../state/savedJob";
 import { host } from "../api/host";
 import { JobAnswers } from "./JobAnswers";
+import { CutSheets, LeftoverPieces } from "./ShopStock";
+import type { CutSheet } from "../state/fullSheets";
 import { JobQuestions, JobSteps, ReleasePanels, StateLegend, statePaint, stepTodo } from "./JobGuide";
 import { RecutPanels } from "./RecutPanels";
 import { PdfButton } from "./PdfButton";
@@ -153,7 +155,7 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
       </span>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1" title="A metal profile along the edges, measured on the visible face">
         {along("profile", "Profile")}
-        {typed.profile !== "none" && typed.profile !== "shared" && typed.profile && <label className="flex items-center gap-1">Bought in lengths of <input className="mac-field w-[50px]" aria-label="Length of a profile" value={typed.stick} placeholder="ask" onChange={(e) => setTyped({ ...typed, stick: e.target.value })} /></label>}
+        {typed.profile !== "none" && typed.profile && <label className="flex items-center gap-1">Bought in lengths of <input className="mac-field w-[50px]" aria-label="Length of a profile" value={typed.stick} placeholder="ask" onChange={(e) => setTyped({ ...typed, stick: e.target.value })} /></label>}
       </span>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1" title="Clips, screws or rivets. Where they sit comes from the maker of the panel system or the engineer.">
         {along("fasteners", "Fasteners")}
@@ -215,6 +217,9 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const [savedAs, setSavedAs] = useState<SavedJob | null>(null);
   /** The job also gets the drawing and the cutting files. */
   const [cuts, setCuts] = useState(false);
+  /** Leftover pieces in the shop, as typed, and the full sheets that are cut. */
+  const [spares, setSpares] = useState("");
+  const [cutSheets, setCutSheets] = useState<CutSheet[]>([]);
   /** What a new version of the PDF changed goes into the ZIP as well. */
   const [version, setVersion] = useState<OpenedJob["version"] | null>(null);
   /** Its colors are chosen once its pages are read. */
@@ -234,7 +239,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   /** What the job was made from when it was saved the last time. */
   const [savedKey, setSavedKey] = useState<string | null>(null);
   /** What the last ZIP has. */
-  const [zipped, setZipped] = useState<{ name: string; cuts: boolean; released: number; left: number } | null>(null);
+  const [zipped, setZipped] = useState<{ name: string; cuts: boolean; released: number; left: number; stock: string[] } | null>(null);
   const viewSize = (): [number, number] => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))];
   const [[W, H], setViewSize] = useState(viewSize);
   useEffect(() => {
@@ -325,6 +330,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
       setAll(null);
       setAsked(going?.asked ?? "");
       setCuts(going ? !!going.cuts : guided);
+      setSpares(going?.leftovers ?? "");
+      setCutSheets(going?.cutSheets ?? []);
       setLook(null);
       setFailed("");
       setLoose([]);
@@ -393,6 +400,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const choose = (c: SheetColor) => {
     // An answer about one color says nothing about another.
     if (!same(color, c)) setLoose([]);
+    if (color && !same(color, c)) setSpares("");
     setEvery(false);
     setAll(null);
     setColor(c);
@@ -685,7 +693,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     const colors = every || !color ? (going?.file.colors ?? []) : [{ ...own, color: wordsOf(color), name: title, ...(first ? { first: first.map((v) => `${+v.toFixed(4)}mm`).join(" x ") } : {}) }];
     return {
       open: open.current!, bytes: file!.bytes, name: file!.name,
-      set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file!.pages ? undefined : wanted },
+      set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file!.pages ? undefined : wanted, leftovers: spares.trim() || undefined, cutSheets: going && cutSheets.length ? cutSheets : undefined },
       ...(fixes ? { fixes } : {}),
       numbers: (c) => numbersOf(numbersOn(doc, file!.pdf.print, c, index.ctx), going?.file.last?.numbers[c]),
       page: async (k) => pages.find((p) => p.page === k) ?? readCutPage(open.current!, k),
@@ -706,7 +714,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const now = useMemo(() => (fresh ? rowsNow(look!.done, ticked, toCut, (c, id) => !!going?.file.released?.[c]?.some((q) => q.panel === id)) : null), [fresh, look, ticked, toCut, going?.file.released]);
   const releasing = now ? releaseText(now.rows, toCut) : "";
   const sorted = (all: string[]) => JSON.stringify([...all].sort());
-  const saved = !!savedKey && savedKey === key && !!going && !toCut.size && sorted(ticked) === sorted(going.file.answered ?? []) && JSON.stringify(going.file.released) === JSON.stringify(savedAs?.job.released);
+  const saved = !!savedKey && savedKey === key && !!going && !toCut.size && sorted(ticked) === sorted(going.file.answered ?? []) && JSON.stringify(going.file.released) === JSON.stringify(savedAs?.job.released) && spares.trim() === (going.file.leftovers ?? "") && JSON.stringify(cutSheets) === JSON.stringify(going.file.cutSheets ?? []);
   const ready = !!(list?.count || counted.length);
   /** An older job that nobody has touched yet has nothing to lose. */
   const unsaved = guided && !!file && (color !== null || every) && !saved && !(savedAs && savedKey === null);
@@ -793,7 +801,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
         setSavedKey(key);
         setPicks({ key: "", rows: new Set() });
         const total = done.job.last!.result.colors.reduce((t, c) => ({ released: t.released + (c.released ?? 0), left: t.left + c.panels - (c.released ?? 0) }), { released: 0, left: 0 });
-        setZipped({ name, cuts: !!done.cuts?.zip, ...total });
+        setZipped({ name, cuts: !!done.cuts?.zip, ...total, stock: done.cuts?.sheets?.notes.filter((t) => /leftover|already cut|^STOP/i.test(t)) ?? [] });
         setJob(inHand(done.job, going && version && !done.changes?.length ? version.lines : done.changes, done.done.message));
         setSavedAs(readJobZip(zip, "job"));
       }
@@ -843,7 +851,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
       const drawn = Object.keys(going.file.last?.numbers ?? {}).some((c) => on(c).length);
       const next = await newVersion({
         job: going,
-        set: { asked: asked.trim() ? asked : undefined, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file.pages ? undefined : wanted },
+        set: { asked: asked.trim() ? asked : undefined, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file.pages ? undefined : wanted, leftovers: spares.trim() || undefined, cutSheets: cutSheets.length ? cutSheets : undefined },
         ...(fixes ? { fixes } : {}),
         old: { open: open.current, bytes: file.bytes, name: file.name },
         now: f,
@@ -1005,6 +1013,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
               {siteLists.length > 0 && on("changes") && <SiteSizes key={all ? "site all" : `site ${words}`} lists={siteLists} known={job?.file.last?.spans ?? NO_SPANS} sites={fixes?.site ?? NO_SITES} panel={panel && !panel.out ? panel : null} pdf={file!.name} busy={!!busy} onProblem={setProblem} onSites={(site) => apply("cutlist.site", { site })} onLook={(s, go) => { setLooked(s); if (s && go) lookAt(s.page, spanPlace(s).box); }} onSave={(data) => void saveNew({ suggestedName: MEASURE_FILE, filters: [{ name: "PDF", extensions: ["pdf"] }], data }).catch((e: Error) => setProblem(`Not saved. ${e.message}`))} />}
               {guided && step === "changes" && (
                 <>
+                  {!every && <CutSheets last={going?.file.last?.sheets ?? []} cut={cutSheets} busy={!!busy} onCut={setCutSheets} />}
                   <div className="shrink-0 border border-[#bbb] p-2"><b>A changed PDF</b><p>{going?.file.last ? "Press New Version of the PDF above. Panels that are as before keep their number and corrections, and you see what changed." : "Once the job is saved, it can go on with a new version of the PDF from here."}</p></div>
                   <div className="shrink-0 border border-[#bbb] p-2">{going && savedAs?.job.last ? <RecutPanels busy={!!busy} several={savedAs.job.last.result.colors.length > 1} onRecut={recut} /> : <><b>A damaged panel</b><p>Once the job is saved, a damaged panel can be cut again from here.</p></>}</div>
                 </>
@@ -1024,6 +1033,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                   <ReleasePanels rows={now.rows} units={(all ?? list!).units} busy={!!busy} picked={toCut} onRelease={(keys) => setPicks({ key, rows: new Set([...toCut, ...keys]) })} onBack={takeBack} onShow={(q) => { if (list) return showSize(q.id); const c = counted.find((k) => wordsOf(k.color) === q.color); const p = c?.list.pieces.find((k) => !k.out && k.id === q.id); if (p) lookAt(p.page, p.box); }} />
                   <p className="text-[11px] text-[#444]">{CUT_WARNING} Where the wall stands already, measure it first: <button className="underline" onClick={() => goTo("changes")}>Changes</button> has the list. Let the shop cut one panel from scrap before any real one.</p>
                   {every ? <span className="text-[11px] text-[#444]">With all colors there are no cutting files. Choose a single color for those.</span> : <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" aria-label="Also the cutting files" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
+                  {cuts && !every && !!color && <LeftoverPieces value={spares} busy={!!busy} onChange={setSpares} />}
                   <span className="flex items-center gap-2"><button className="mac-btn px-2" disabled={!!busy || laying || !ready} title="Cut list, marked PDF, sheet layouts, labels, questions and cutting files, together in a ZIP" onClick={() => void saveJob()}><b>Save Whole Job{"\u2026"}</b></button>{saved && <span role="status">Saved as it is now.</span>}</span>
                   {zipped && saved && (
                     <div className="border border-black p-1" aria-label="What to do now">
@@ -1032,6 +1042,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                         <li>{isTauri() ? "" : "It is with your downloads. "}Unpack "{zipped.name}" and open "{SUMMARY_FILE}" in it.{isTauri() ? "" : " Safari may have unpacked it already."}</li>
                         {zipped.cuts && <li>{zipped.released ? `For the shop: "${CUTS_FILE}". Only the folder "${STATES[0].words}" may be cut, with ${n(zipped.released, "panel")}.` : `Nothing may be cut yet: no panel is released, and "${CUTS_FILE}" says so.`}</li>}
                         {zipped.left > 0 && <li>{n(zipped.left, "panel")} {zipped.left === 1 ? "is" : "are"} not released. Settle the questions, compare the panels, release them and save again.</li>}
+                        {zipped.stock.map((t) => <li key={t}>{t}</li>)}
+                        {zipped.cuts && <li>When the shop has cut full sheets, mark them at <button className="underline" onClick={() => goTo("changes")}>Changes</button> before anyone makes new files.</li>}
                         <li>Keep {isTauri() ? "the ZIP. Open Saved Job goes on with it" : "the ZIP or its folder. Open Saved Job or Open Job Folder goes on with it"}, also on another computer.</li>
                       </ol>
                     </div>
@@ -1046,6 +1058,9 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                     {going && savedAs?.job.last && <RecutPanels busy={!!busy} several={savedAs.job.last.result.colors.length > 1} onRecut={recut} />}
                     <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste what the job giver wrote. Sizes and panel numbers in it are looked up on the sheets." onChange={(e) => setAsked(e.target.value)} />
                     {list && !every && <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
+                    {list && !every && cuts && <LeftoverPieces value={spares} busy={!!busy} onChange={setSpares} />}
+                    {list && !every && going?.file.last && <CutSheets last={going.file.last.sheets ?? []} cut={cutSheets} busy={!!busy} onCut={setCutSheets} />}
+                    {zipped?.stock.map((t) => <span key={t} className="text-[11px]">{t}</span>)}
                     <span className="flex flex-wrap items-center gap-2">
                       {list && !numbers.length && <label className="flex items-center gap-1" title="Only when the job giver said which size is P-1. Otherwise it is the most common one.">P-1 is <input className="mac-field w-[110px]" aria-label="Size of P-1" value={firstText} placeholder="the most common" onChange={(e) => setFirstText(e.target.value)} onBlur={setFirstSize} onKeyDown={(e) => { if (e.key === "Enter") setFirstSize(); }} /></label>}
                       <button className="mac-btn px-2" disabled={!!busy || laying || !(list?.count || counted.length)} title="Cut list, marked PDF, sheet layouts and the questions to send, together in a ZIP" onClick={() => void saveJob()}>Save Whole Job{"\u2026"}</button>

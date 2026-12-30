@@ -99,11 +99,13 @@ export interface PlacedBox {
 /**
  * Total overlap length (mm) of shared joints between adjacent panels on the same page.
  * Subtracting this once from the sum of all panel perimeters counts each shared joint once.
+ * `seams` names each one with the second panel of the pair, as its place in `pieces`.
  */
-export function sharedSeams(pieces: PlacedBox[], maxGapMm = 50): { sharedMm: number; joints: number } {
+export function sharedSeams(pieces: PlacedBox[], maxGapMm = 50): { sharedMm: number; joints: number; seams: { of: number; upright: boolean; length: number }[] } {
   const active = pieces.filter((p) => !p.out && p.box.maxX > p.box.minX && p.box.maxY > p.box.minY && p.width > 0 && p.height > 0);
   let sharedMm = 0;
   let joints = 0;
+  const seams: { of: number; upright: boolean; length: number }[] = [];
   for (let i = 0; i < active.length; i++) {
     const a = active[i];
     const [axScale, ayScale] = [a.width / (a.box.maxX - a.box.minX), a.height / (a.box.maxY - a.box.minY)];
@@ -118,6 +120,7 @@ export function sharedSeams(pieces: PlacedBox[], maxGapMm = 50): { sharedMm: num
       if (xGapPt >= -2 / xScale && xGapPt * xScale <= maxGapMm && yOverlapPt * yScale > 10) {
         sharedMm += yOverlapPt * yScale;
         joints++;
+        seams.push({ of: pieces.indexOf(b), upright: true, length: yOverlapPt * yScale });
         continue;
       }
       // Horizontal joint: vertically adjacent with overlapping X interval.
@@ -126,10 +129,11 @@ export function sharedSeams(pieces: PlacedBox[], maxGapMm = 50): { sharedMm: num
       if (yGapPt >= -2 / yScale && yGapPt * yScale <= maxGapMm && xOverlapPt * xScale > 10) {
         sharedMm += xOverlapPt * xScale;
         joints++;
+        seams.push({ of: pieces.indexOf(b), upright: false, length: xOverlapPt * xScale });
       }
     }
   }
-  return { sharedMm, joints };
+  return { sharedMm, joints, seams };
 }
 
 /**
