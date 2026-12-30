@@ -109,3 +109,17 @@ test("a ribbed sheet painted in parts is one panel, straight across the crests o
   const list = makeCutList(pages, namedColors(pages)[0]);
   expect(list.sizes.map((z) => [Math.round(z.width / 25.4), Math.round(z.height / 25.4), z.count, z.rect])).toEqual([[48, 12, 3, true]]);
 });
+
+test("a double joint line down a whole painted wall divides the sheets it crosses", async () => {
+  const s = new Sheet(48);
+  for (const y of [0, 12, 24, 36]) {
+    s.rect(0, y, 72, 12).board(0, y, 72, 12, GRAY, true);
+    for (const d of [0, 0.5, 1]) for (const up of [3, 9]) s.line([0, y + up + d], [72, y + up + d], 0);
+  }
+  for (const y of [0, 12, 24, 36, 48]) s.line([0, y], [72, y]);
+  for (const x of [0, 24, 24.4, 72]) s.line([x, 0], [x, 48]);
+  TWINS.forEach((name, i) => s.board(900, 400 - i * 20, 20, 12, GRAY).text([926 + (name.length * 0.3 * 7 * 48) / 72, 406 - i * 20], name));
+  const pages = await pagesOf(s.dim(0, 72, -14, '72"').dim(0, 12, -14, '12"', true).text([200, -40], `SCALE: 1/4" = 1'-0"`));
+  const list = makeCutList(pages, namedColors(pages)[0]);
+  expect(list.sizes.map((z) => [Math.round(z.width / 25.4), Math.round(z.height / 25.4), z.count]).sort((a, b) => a[0] - b[0])).toEqual([[24, 12, 4], [48, 12, 4]]);
+});

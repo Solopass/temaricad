@@ -417,6 +417,7 @@ interface Found extends CutPiece {
   board?: true;
   /** It is drawn with ribs. */
   ribbed?: true;
+  crossed?: true;
   /** The box of all panels side by side with the same height, and of those above each other with the same width. */
   row?: [Box | null, Box | null];
 }
@@ -989,7 +990,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
         const key = panelAt(r.page.page, mid(f.box));
         const own = framed(f.ring);
         const drawn: [number, number] = [own.frame.w * r.K, own.frame.h * r.K];
-        pieces.push({ key, page: r.page.page, area: letter, ring: f.ring, box: f.box, width: drawn[0], height: drawn[1], face: 0, written: [false, false], hidden: f.seen === null, out: out || !!fixed.get(f)?.out, id: "", shape: [], ...(fixed.has(f) ? { fix: fixed.get(f)! } : {}), drawn, dims: [written(r, f.box, own.frame, false, f.ring), written(r, f.box, own.frame, true, f.ring)], own, r, ...(f.board ? { board: true as const } : {}), ...(f.ribbed ? { ribbed: true as const } : {}) });
+        pieces.push({ key, page: r.page.page, area: letter, ring: f.ring, box: f.box, width: drawn[0], height: drawn[1], face: 0, written: [false, false], hidden: f.seen === null, out: out || !!fixed.get(f)?.out, id: "", shape: [], ...(fixed.has(f) ? { fix: fixed.get(f)! } : {}), drawn, dims: [written(r, f.box, own.frame, false, f.ring), written(r, f.box, own.frame, true, f.ring)], own, r, ...(f.board ? { board: true as const } : {}), ...(f.ribbed ? { ribbed: true as const } : {}), ...(f.crossed ? { crossed: true as const } : {}) });
         const it = pieces[pieces.length - 1];
         if (f.whole) wholes.push([it, f.whole]);
         else if (f.hatched && !fixed.has(f)) Object.assign(it, { out: true, doubt: HATCHED });
@@ -1117,6 +1118,8 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const bent = pieces.filter((p) => p.ribbed && !p.out && !p.hand && !isRect(p));
   const touching = (a: Box, b: Box) => (Math.abs(a.minY - b.minY) < 1 && Math.abs(a.maxY - b.maxY) < 1 && Math.min(Math.abs(a.maxX - b.minX), Math.abs(b.maxX - a.minX)) < 1.5) || (Math.abs(a.minX - b.minX) < 1 && Math.abs(a.maxX - b.maxX) < 1 && Math.min(Math.abs(a.maxY - b.minY), Math.abs(b.maxY - a.minY)) < 1.5);
   for (const p of pieces) if (p.ribbed && !p.out && !p.hand && !p.doubt && bent.some((q) => q === p || (q.page === p.page && touching(p.box, q.box)))) p.doubt = "A notched panel on a corrugated wall, or the one beside it. Check on the sheet whether it is one straight panel.";
+
+  for (const p of pieces) if (p.crossed && !p.out && !p.hand && !p.doubt) p.doubt = "A double line crosses it from side to side. Check on the sheet whether it is two panels.";
 
   // ---- One number for each size ----
   const same = (a: CutPiece, b: CutPiece) => a.type === b.type && Math.abs(a.width - b.width) < 0.05 && Math.abs(a.height - b.height) < 0.05 && isRect(a) === isRect(b) && (isRect(a) || (a.shape.length === b.shape.length && a.shape.some((_, s) => a.shape.every((q, i) => dist(q, b.shape[(i + s) % b.shape.length]) < 9.6))));
