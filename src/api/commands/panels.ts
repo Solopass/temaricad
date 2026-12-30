@@ -229,7 +229,7 @@ register({
       hole: L("Width of the hole drilled in inside corners of folded panels; flat panels get inside corners as round as this hole. Default 1/4\" or 6 mm for folded, 1/2\" or 10 mm for flat panels."),
       sheet: { description: 'Without id: also a file for every full sheet, with the panels laid out on it. The size of a sheet with its unit, like 48" x 96". Default: what cutlist.extra gave for the color of the panels.' },
       gap: { description: "Room for the cutter between two pieces on a sheet, with its unit. Without it the sheets are marked as not to be cut yet." },
-      margin: { description: "What is trimmed off each edge of a full sheet, or stays free there, with its unit; 0 for nothing. Without it the sheets are marked as not to be cut yet." },
+      margin: { description: 'What is trimmed off each edge of a full sheet, or stays free there, with its unit; 0 for nothing; edges that differ like 1/4", top=1/2". Without it the sheets are marked as not to be cut yet.' },
       turn: { type: "boolean", description: "true: pieces may lie turned by a quarter on the sheet. Only when the finish has no direction." },
     },
     additionalProperties: false,

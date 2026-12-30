@@ -73,7 +73,8 @@ Below, `tcad` stands for `bun <temaricad folder>/src/cli/main.ts`. Every command
    | `"bend": "0.08in"` | What one fold takes off, from the shop's test bend |
    | `"sheet": "62x196in"` | Full sheet of material |
    | `"gap": "1/4in"` | Room for the cutter between two pieces |
-   | `"margin": "1/2in"` | Trimmed off each edge of a full sheet, `"0"` for none |
+   | `"margin": "1/2in"` | Trimmed off each edge of a full sheet, `"0"` for none. Edges that differ: `"1/4in, top=1/2in"` (left and right are the short ends of a sheet, top and bottom the long edges; the cutting files have the long side across, with 0,0 at the left bottom) |
+   | `"notches": "out"` | Profile and fasteners leave out notches and slanted edges, `"in"` to count them |
    | `"turn": true` | Pieces may lie turned by a quarter |
    | `"waste": 10` | Percent |
    | `"first": "93 1/2 x 23 1/2"` | The size that is P-1 |

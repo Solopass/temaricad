@@ -1,3 +1,4 @@
+import { roomOn } from "../kernel/cutFixes";
 // Cutting files for full sheets of material: the panels of state/panelParts laid out, with a DXF for every way that a sheet is
 // cut and how many sheets are cut like it. The files of single panels stay beside them, as some shops lay out sheets themselves.
 //
@@ -285,13 +286,14 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
       }
       const activePieces = b.pieces.map((p, i) => ({ ...p, count: remCounts[i] })).filter((p) => p.count > 0);
       if (!activePieces.length) continue;
-      const m = stock.margins && stock.margins.left + stock.margins.right < stock.width && stock.margins.top + stock.margins.bottom < stock.height ? stock.margins : undefined;
+      const m = stock.margins;
       const gap = stock.gap ?? usualGap(unit);
+      const trimmed = roomOn(stock);
       const room = m ? { gap, margin: 0 } : { gap, margin: stock.margin ?? 0 };
-      const innerW = m ? stock.width - m.left - m.right : stock.width;
-      const innerH = m ? stock.height - m.bottom - m.top : stock.height;
-      const rawLaid = yield* stockSteps(activePieces.map(({ of: p, count }) => ({ width: p.part.width, height: p.part.height, count })), { width: innerW, height: innerH, ...room, lay: stock.turn ? "any" : "same" });
-      const laid = m ? { ...rawLaid, width: stock.width, height: stock.height, layouts: rawLaid.layouts.map((l) => ({ ...l, places: l.places.map((q) => ({ ...q, x: q.x + m.left, y: q.y + m.bottom })) })) } : rawLaid;
+      const innerW = m ? trimmed.width : stock.width;
+      const innerH = m ? trimmed.height : stock.height;
+      const rawLaid = yield* stockSteps(activePieces.map(({ of: p, count }) => ({ width: p.part.width, height: p.part.height, count })), { width: innerW, height: innerH, ...room, lay: stock.turn ? "any" : "same", ...(m ? { asGiven: true } : {}) });
+      const laid = m ? { ...rawLaid, width: trimmed.long, height: trimmed.short, layouts: rawLaid.layouts.map((l) => ({ ...l, places: l.places.map((q) => ({ ...q, x: q.x + m.left, y: q.y + m.bottom })) })) } : rawLaid;
       for (const turned of [true, false]) {
         const those = laid.tooLarge.filter((t) => t.turned === turned).map((t) => activePieces[t.piece].of.mark);
         if (those.length) left.push({ panels: those, why: turned ? "They only fit on a sheet when they are turned. Ask whether they may be." : "They are larger than a full sheet." });
@@ -302,12 +304,14 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
         return { mark: p.mark, part: p.part, x: q.x, y: q.y, turned: q.turned, ...(color ? { material: color } : {}), ...(b.held ? { note: `DO NOT CUT YET${waits.length ? `, WAITS FOR NO. ${waits.join(", ")}` : ""}` } : {}) };
       }));
       // Looked at once more by the shapes that are cut, and counted: a sheet cut wrongly can't be put right.
-      const size = { width: laid.width, height: laid.height, gap, margin: m ? Math.min(m.left, m.right, m.top, m.bottom) : room.margin };
+      const size = { width: laid.width, height: laid.height, gap, margin: room.margin };
       const innerSize = { width: innerW, height: innerH, gap, margin: room.margin };
       const got = new Map<string, number>();
       laid.layouts.forEach((l, i) => placed[i].forEach((p) => got.set(p.mark, (got.get(p.mark) ?? 0) + l.times)));
       const wrong = activePieces.find((p, i) => (got.get(p.of.mark) ?? 0) !== (laid.tooLarge.some((t) => t.piece === i) ? 0 : p.count));
-      const fault = wrong ? `the number of ${wrong.of.mark} doesn't come out right` : placed.map((p) => sheetFault(p, size)).find(Boolean);
+      // With trim by side, the sheet that is left after trimming is what every piece has to lie on.
+      const onIt = (p: PlacedPart[]) => (m ? sheetFault(p.map((q) => ({ ...q, x: q.x - m.left, y: q.y - m.bottom })), innerSize) : sheetFault(p, size));
+      const fault = wrong ? `the number of ${wrong.of.mark} doesn't come out right` : placed.map(onIt).find(Boolean);
       if (fault) {
         left.push({ panels: activePieces.map((p) => p.of.mark), why: `Their sheets did not pass the check, as ${fault}. Lay them out from the files of the single panels.` });
         continue;

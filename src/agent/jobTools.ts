@@ -194,6 +194,14 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     for (const k of ["profile", "fasteners"] as const) if (a[k] !== undefined && !edgesSaid(k, a[k] as string, asked, a.answered !== undefined)) refuse(k, a[k]);
     if (a.measured !== undefined && !measuredSaid(a.measured as string, asked)) refuse("measured", a.measured);
     if (a.take !== undefined && !takeSaid(a.take as string, asked)) refuse("take", a.take);
+    if (a.notches !== undefined && (typeof a.notches !== "string" || !/^\s*(in|out)\s*$/i.test(a.notches))) fail("'notches' must be \"out\" or \"in\"");
+    if (a.notches !== undefined && !/\b(?:notch\w*|slant\w*|angled)\b/i.test(asked) && a.answered === undefined) refuse("notches", a.notches);
+    /** Every amount of the trim was said, also where the edges differ. */
+    const trimSaid = (v: unknown): string => {
+      if (typeof v !== "string" || !v.includes("=")) return size("margin", v);
+      for (const part of v.split(/[,;]/).filter((s) => s.trim())) size("margin", part.slice(part.indexOf("=") + 1).trim(), v);
+      return v.trim();
+    };
     if ((a.gap !== undefined || a.margin !== undefined) && a.sheet === undefined && was.job?.sheet === undefined) fail("'gap' and 'margin' are for the full sheets, so give sheet with them.");
     const named = a.color as string;
     const all = /^\s*all\s*$/i.test(named);
@@ -212,7 +220,9 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       colors: all ? [] : [{ ...was.job?.colors?.find((c) => c.color.toLowerCase() === color.toLowerCase()), color, ...(name ? { name } : {}) }],
       ...(pages ? { pages } : {}),
       ...(cuts === undefined ? {} : { cuts }),
-      ...Object.fromEntries(([...FOLD_KEYS, "bend", "gap", "margin", "profileLength", "fastenerSpacing", "fastenerEnd"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
+      ...Object.fromEntries(([...FOLD_KEYS, "bend", "gap", "profileLength", "fastenerSpacing", "fastenerEnd"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
+      ...(a.margin === undefined ? {} : { margin: trimSaid(a.margin) }),
+      ...(a.notches === undefined ? {} : { notches: (a.notches as string).trim() }),
       ...(a.profile === undefined ? {} : { profile: (a.profile as string).trim() }),
       ...(a.fasteners === undefined ? {} : { fasteners: (a.fasteners as string).trim() }),
       ...(a.sheet === undefined ? {} : { sheet: pair("sheet", a.sheet) }),
