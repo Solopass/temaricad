@@ -47,6 +47,8 @@ export interface JobAsk {
   site?: { measured?: string; take?: string };
   /** What the one color of a job that ran before is called. */
   name?: string;
+  /** Also the set to send out for approval, with what job.json says under "approval". */
+  approvalSet?: boolean;
   /** Damaged panels to cut again, "P-7 x 2", and nothing else. */
   recut?: { panels: string; wall?: string; pieces?: string };
 }
@@ -108,7 +110,8 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     return { folder: join(folder, r.name), first: SUMMARY_FILE, recut: r.no, panels: r.panels.map(({ width, height, ...p }) => ({ ...p, cut: `${lengthText(width, r.units)} x ${lengthText(height, r.units)}` })), from: r.from, ...(r.rest.length ? { onNoPiece: r.rest, ...(r.sheets ? { newFullSheets: r.sheets } : {}) } : {}), notes: recutLines(r), files: r.files.map((f) => f.name), job: "The job itself did not change: same numbers, counts and sheets to buy." };
   }
   if (ask.name && old?.colors?.length !== 1) throw new Error("--name is for a job with one color. For several, write it at the color in job.json.");
-  const given = { set: ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.same ? { same: ask.same } : {}), ...(ask.site ? { site: ask.site } : {}), ...(ask.alreadyCut === undefined ? {} : { alreadyCut: ask.alreadyCut }), ...(fixes ? { fixes } : {}) };
+  const typed = ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set;
+  const given = { set: ask.approvalSet && !old?.approval && !typed.approval ? { ...typed, approval: {} } : typed, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.same ? { same: ask.same } : {}), ...(ask.site ? { site: ask.site } : {}), ...(ask.alreadyCut === undefined ? {} : { alreadyCut: ask.alreadyCut }), ...(fixes ? { fixes } : {}) };
   const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;
   const carried = ask.pdf ? (await carryJob({ ...given, job: old!, old: { open: await openHere(was), bytes: oldBytes, name: basename(was) }, now: { open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called } }))! : null;
   const run = carried?.run ?? (await runJob({ ...given, ...(ask.release === undefined ? {} : { release: ask.release }), open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called, old }))!;

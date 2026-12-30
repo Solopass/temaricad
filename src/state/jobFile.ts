@@ -12,13 +12,16 @@ import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf, isEmpty, noFixes, sam
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
-import { type CutNumber, type CutPage, readCutPage, wordsOf } from "./cutList";
+import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo, approvalSet } from "./approvalSet";
+import { type CutNumber, type CutPage, hexOf, readCutPage, wordsOf } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import type { Place } from "./firstCheck";
 import { type CutSheet, type Leftover, sheetsText, cutSheetOf, markCut } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
 import type { SiteTyped, SpanNumber } from "./siteSizes";
 import { type Holding, type Released } from "./openQuestions";
+import type { NumberOf } from "./wallLists";
+import { spanPlace } from "./siteFiles";
 import { type JobColor, type JobItem, colorsOf, type JobDone, type SameAnswer, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, rulesFor, wallFiles, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
 
@@ -51,6 +54,8 @@ export interface JobFile extends Typed, TypedHoles {
   kept?: HoleJobResult["panels"];
   /** Numbers of panels whose second drawing was said to be the same panel (holes). */
   once?: string[];
+  /** What the set to approve says, once it is wanted: then every run makes it anew (state/approvalSet). */
+  approval?: { info?: ApprovalInfo };
   /** Panels that a person released for cutting, by color. Only `release` changes it. */
   released?: Record<string, Released[]>;
   /** Panels that were cut again (state/recut), and the pieces left over that they were cut from. They change no number and no count. */
@@ -185,6 +190,8 @@ export interface JobInput {
   numbers?: (color: string) => CutNumber[];
   /** Panels that changed since the last run: answers about them count no more. */
   reopen?: Place[];
+  /** For the set to approve, as 2026-12-30. Default: today. */
+  date?: string;
   /** Pages that were read already. */
   page?: (n: number) => Promise<CutPage>;
   /** Asked now and then. True: the run stops, and the answer is undefined. */
@@ -276,6 +283,8 @@ export const runJob = (i: JobInput): Promise<ListRun | HolesRun | undefined> => 
 export interface CountedJob {
   done: JobDone;
   cut(l: JobDone["lists"][number]): Promise<JobCuts>;
+  /** The set to send out for approval (state/approvalSet). `numberOf` where cutting files renamed panels. */
+  approval(info: ApprovalInfo, date: string, numberOf?: NumberOf): ReturnType<typeof approvalSet>;
 }
 /** The first half of a run. The job itself stays as it is. */
 export async function countJob(i: JobInput, { last, job, answered, read, fixes: kept }: Pick<ReturnType<typeof begin>, "last" | "job" | "answered" | "read" | "fixes"> = begin(i)): Promise<CountedJob | undefined> {
@@ -300,7 +309,11 @@ export async function countJob(i: JobInput, { last, job, answered, read, fixes: 
     const used = rulesFor(rules, colorsOf({ colors }, pages).find((c) => wordsOf(c.color) === l.color)?.of ?? {});
     return jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(job.minLeftover === undefined ? {} : { minLeftover: job.minLeftover }), ...(job.cutSheets?.length ? { cutSheets: job.cutSheets, sheetsFrom: Math.max(0, ...(last?.sheets ?? []).filter((s) => !s.piece).map((s) => s.no)), piecesFrom: Math.max(0, ...(last?.sheets ?? []).filter((s) => s.piece).map((s) => s.no)) } : {}), ...(spare.length || job.priorLeftovers ? { priorLeftovers: [...(job.priorLeftovers ?? []), ...spare.map((q, k) => ({ ...q, key: `No. ${k + 1} of the leftover pieces you gave`, color: l.name }))] } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(fixes ? { fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
   };
-  return { done, cut };
+  const approval = (info: ApprovalInfo, date: string, numberOf?: NumberOf) => {
+    const shown = colorsOf({ colors }, pages);
+    return approvalSet({ pdf: i.name, colors: done.lists.map((l) => ({ name: l.name, list: l.list, paint: hexOf(shown.find((c) => wordsOf(c.color) === l.color)!.color.rgb) })), pages, items: done.items, info, date, measured: done.site.results.flatMap((r) => (r.span ? [{ page: r.span.page, box: spanPlace(r.span).box }] : [])), ...(numberOf ? { numberOf } : {}) });
+  };
+  return { done, cut, approval };
 }
 /** Cut lists, marked sheets, sheet layouts and questions. */
 export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
@@ -319,6 +332,10 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     done.summary += cutsText(made);
     done.files.find((f) => f.name === SUMMARY_FILE)!.data = done.summary;
   }
+  if (job.approval) {
+    const set = counted.approval(job.approval.info ?? {}, i.date ?? new Date().toLocaleDateString("en-CA"), made?.renamed.length ? (p) => made!.numbers.get(p.key) ?? p.id : undefined);
+    done.files.push({ name: APPROVAL_FILE, data: set.pdf }, { name: APPROVAL_MESSAGE, data: set.message });
+  }
   const drawing = made && serializeDocument(made.doc);
   const names = done.files.map((f) => f.name);
   // A number that no panel has any more stays in there, so that no other size gets it. Lists with it may be out.
@@ -330,7 +347,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     ...(made ? { cuts: made, drawing } : {}),
     files: done.files,
     job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}), ...(made?.sheets ? { sheets: [...made.sheets.files.filter((f) => !f.held && !f.unreleased).map(cutSheetOf), ...made.sheets.pieces] } : {}) } },
-    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$|^What to measure (?:on site|marked)\.pdf$/),
+    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$|^What to measure (?:on site|marked)\.pdf$|^Approval (?:set\.pdf|message\.txt)$/),
     changes: last ? [...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
   };
 }
@@ -366,6 +383,7 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   const { print, last, job, answered, stale, read } = begin(i);
   if (i.site) throw new Error("Sizes measured on site are for a cut list. The panels of a job with holes have their sizes on the sheet: ask for a changed one.");
   if (i.release) throw new Error("A job with holes can't release panels yet: an engineer has to agree before anyone drills.");
+  if (job.approval) throw new Error("A job with holes can't make an approval set yet: that is for cut lists.");
   if (job.colors?.length) throw new Error("Holes and a cut list by color are two jobs. Make each a job of its own.");
   const total = i.open.pages;
   if (total > 1 && job.pages?.length !== 1) throw new Error(`The PDF has ${total} pages. Say on which one the panels get holes, with pages.`);
