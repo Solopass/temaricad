@@ -1,5 +1,31 @@
 # TemariCad Complete User Guide
 
+## Start Here
+
+TemariCad does two kinds of work, and you can learn either one without the other.
+
+| You want to | Start with |
+| :--- | :--- |
+| Count the panels on a PDF of an elevation and make the files for the shop | **File ▸ Panel Job…**. Nothing has to be drawn. Follow **Tutorial 1** under **Quick Tutorials**. |
+| Draw something: a part, a floor plan, a house, a wall of panels | **Getting Started**, then **Tutorial 2** (a room) or **Tutorial 3** (a part). |
+
+### Things to Know First
+- **Nothing is lost by trying.** `Ctrl+Z` takes back the last step, as often as you like, and `Ctrl+Shift+Z` brings it back. `Esc` gets you out of whatever tool you are in.
+- **Save often.** `Ctrl+S` saves a drawing. A panel job is saved separately, with **Save Whole Job…** in its window.
+- **On a Mac**, press `⌘` wherever this guide says `Ctrl`, and `⌥` (Option) where it says `Alt`. `F1` is usually `fn+F1`, or use the `Guide` menu. A right-click is a two-finger click.
+- **Finding things**: type in the search box of this guide. `Ctrl+/` lists every shortcut. The line with the coordinates at the bottom says what the active tool wants next.
+- **Getting your bearings**: `F` shows the whole drawing. Do this whenever you are lost.
+
+### In a Browser or Installed
+- The **browser version** needs nothing installed, and your files stay on your computer. Exports and saved jobs arrive in your downloads. It keeps no saved jobs for you, so keep the ZIP files. When it offers to restore a drawing that wasn't saved, **Restore** brings it back and **Cancel** throws that copy away.
+- **Brave**: turn Shields off for the TemariCad page. Shields can change what a page reads back from a picture, which might change what is found on a PDF. This hasn't been tested in Brave.
+- The **installed app** also saves straight to `Documents\TemariCAD`, opens `.tcad` files with a double-click and has the **Agent** panel for an AI on your own computer.
+
+### When an AI Helps You
+An AI can run panel jobs for you with the `tcad` command. Give it this address to read first: `solopass.github.io/temaricad/ai-panel-jobs.md`. It can also work from notes you put on a drawing (see **Notes for the AI**). You still decide every answer, correct what is wrong and release each panel.
+
+---
+
 ## Getting Started
 
 ### Workspace Overview
@@ -16,12 +42,15 @@ TemariCad is a precision 2D CAD program modeled on classic Macintosh drafting wo
 
 ### Starting a Drawing
 - `File ▸ New` (`Ctrl+N`) starts an empty architectural sheet. `File ▸ New from Template…` (`Alt+Shift+N`) also has a metric sheet and a one-room plan.
+- **Units** are chosen in the `Layout` menu: feet and inches, decimal inches or feet, millimetres, centimetres or metres. A number typed without a unit is in these.
 - The last few drawings are in the `File` menu as **Recent**.
 
 ### Navigating the Canvas
 - **Zoom**: Mouse wheel or `Ctrl+Pinch` zooms centred on the cursor. Use `Ctrl++` / `Ctrl+-`, `F` (**Fit to Drawing**), `Shift+F` (**Fit Page**), `Alt+F` (**Zoom to Selection**), `Alt+Z` (**Zoom Window**), or `Alt+Left` (**Previous View**).
 - **Pan**: Hold `Space` and drag, middle-mouse drag, or two-finger trackpad slide.
-- **Views**: `View ▸ Save Current View…` keeps a place under a name; the `View` menu goes back to it.
+- **Views**: `View ▸ Save Current View…` keeps a place under a name; the `View` menu goes back to it, and **Delete View** forgets it.
+- **What you see**: `View ▸ Show Grid` (`Alt+G`) and `View ▸ Show Line Weights` (`Alt+W`) switch the grid and the true pen widths on and off.
+- **Palettes** are switched on and off in the `Window` menu. **Reset Palettes** puts them back where they were, if one got lost.
 
 ### Precision Input (Tab-to-Type)
 While any drawing or editing tool is active:
@@ -76,6 +105,7 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 - **Intersect**: Keeps only the overlapping area shared by all selected shapes.
 
 ### Transform, Arrange & Organize
+- **Cut, Copy, Paste and Clear**: `Ctrl+X`, `Ctrl+C`, `Ctrl+V` and `Delete`. A right-click on the drawing has the commands that fit what is selected. The arrow keys nudge the selection; hold `Shift` for ten times as far.
 - **Duplicate (`Ctrl+D`)**, **Step and Repeat (`Ctrl+Alt+D`)**, **Polar Array (`Ctrl+Alt+P`)**: Create linear or circular pattern copies.
 - **Rotate (`Ctrl+Alt+R`)**, **Scale (`Ctrl+Alt+S`)**, **Flip Horizontal (`Alt+H`)**, **Flip Vertical (`Alt+V`)**.
 - **Align**: Align Left/Right/Top/Bottom (`Ctrl+Alt+Arrows`), Horizontal Centers (`Ctrl+Alt+H`), Vertical Centers (`Ctrl+Alt+J`).
@@ -97,9 +127,11 @@ Select two or more closed shapes (rectangles, circles, polygons, ellipses, or cl
 - **Built-in Starter Library**: Open `Window ▸ Symbols` (`Alt+4`) for doors (single, double, sliding, pocket, bifold and overhead garage doors), a window, bathroom, kitchen and laundry fixtures, a bed, electrical symbols (outlets, switches, lights, fans, alarms, the panel), a north arrow and a section mark.
 - **Dropping Doors/Windows on Walls**: Placing a door or window symbol onto a wall automatically inserts a wall opening sized to the symbol. Click side sets the swing; nearer end sets the hinge. A pocket door slides into the wall on its hinge side.
 - **Wall Styles**: Select walls and choose `Arrange ▸ Wall Style: …` (stud wall, insulated exterior, double cavity masonry, brick and block cavity). The wall's thickness becomes the sum of its layers, and layer boundaries and hatches draw on screen, in plots and in DXF export. CLI/MCP: `wall.styles`, `wall.style` (built-in or custom layers).
+- **Plain Wall**: `Arrange ▸ Wall Style: Plain Wall` takes the layers off again.
 - **Opening Grips**: Select a wall with openings to drag the **centre** (slide along wall), **jamb** (resize width), or **swing** grip. Press `Alt+Shift+S` to flip the door swing.
 - **Custom Symbols**: Select objects and run `Arrange ▸ Make Symbol` (`Ctrl+Shift+Y`). Export/import `.tcsym` symbol libraries from the Symbols palette.
 - **Edit Symbol in Place**: Double-click a symbol (or press `Alt+Shift+E`) to edit its geometry directly—every instance updates live in the same undo step. Press `Alt+Shift+E` again to exit.
+- **Explode Symbol** (`Arrange` menu) turns a symbol back into its lines, when one of them has to differ from the others.
 
 ---
 
@@ -111,6 +143,44 @@ A 3D view here is a flat picture that knows what it is made of. It can be change
 - **3D Walls**: `Arrange ▸ New 3D Wall…` draws a wall as on shop drawings, with its layers cut back one behind the other. Start from aluminum composite, phenolic, corrugated or screenwall panels, then change the list of layers from outside to inside: thickness, material, studs and girts with their spacing. Everything behind a layer moves along when its thickness changes. **Save…** keeps a wall for other drawings. Double-click a wall to change it. On a sheet at a small scale such as 1/4" = 1'-0" a new wall is drawn enlarged, like a detail, so its layers and notes can be read; the dimensions still show the real sizes.
 - **Callouts and dimensions on 3D views**: a new 3D wall gets a callout with its thickness for every layer, air gaps too, and dimensions of the thick ones, and they follow when you change the wall. Each layer's **Callout** box holds its words; write `{thickness}` where the thickness goes. For other sizes use the Dimension tool's **3D View** method: click a named part, then click beside, below or along the depth of the view. The number is the real size, not the slanted one. CLI/MCP: `draw.callout`, `draw.dim3d`, `wall3d.notes`.
 - **Tables and spec blocks**: **Arrange ▸ Table…** makes text in columns: a spec block with labels on the left and values on the right, numbered notes, or a sheet index with lines. Long text wraps in its column and pushes the next rows down. Cells copied from a spreadsheet can be pasted straight in. Double-click a selected table to change it. CLI/MCP: `draw.table`, `table.info`, `table.edit`.
+
+---
+
+## House Plans & Blueprints
+
+Draw the floor plan once, and TemariCad works out the other drawings from it. They are for a house of one floor. Sizes that aren't on your plan are usual ones for a small wood-framed house: an engineer or the building department has to confirm them, and no professional has reviewed these drawings.
+
+### The Order That Works
+1. **Walls**: draw them with the Wall tool (`W`), and put doors and windows in with the Symbols palette.
+2. **Rooms and fixtures**: name every room with **Room Tag** (Text tool), place sinks, toilets and the range from the Symbols palette, and draw counters as lines about 24" from their walls.
+3. **Sizes**: **Dimension Floor Plan** and **Dimension Rooms**.
+4. **Lists**: **Door and Window Schedule…**, **Window Types** and **Room Finish Schedule…**.
+5. **Roof Plan…**. The next drawings need it.
+6. **Outside Views…**, **Building Section…**, **Wall Section…**.
+7. **Foundation Plan…**, **Roof Framing Plan…** and **Inside Walls**.
+8. **Sheets**: put each drawing on a layout of its own (see **Sheets, Sets & Revisions**) and print them all as one PDF.
+
+All of these are in the `Arrange` menu. A menu item is gray until the drawing has what it needs. After you change the plan, choose the item again: it redraws in its place. Move views and add your own notes outside the drawings the program made, or a redraw may replace them.
+
+### The Floor Plan
+- **Dimension Floor Plan**: `Arrange ▸ Dimension Floor Plan` dimensions the outside of a plan made of walls in one step, the way architects do. Next to the building is a string to the doors and windows, then one to the inner walls and the corners where the outside steps back, and on the left and below the whole length and width. In feet and inches doors and windows are measured to their middle, in metric drawings to both edges (`draw.planDims --openings center|edges` chooses). Sizes go to the faces of the walls as they are drawn. The dimensions follow a window you drag; after bigger changes choose it again, and it replaces its own dimensions and leaves yours. Select walls first to dimension only their building. Doors inside, windows around a courtyard and slanted walls are left for you.
+- **Dimension Rooms**: the width and the length of every room between the faces of its walls, on lines that keep clear of names, doors and furniture. A size between the same two walls is given once. Select walls first for one building only. Doors inside aren't measured. The dimensions don't follow the walls when you move them, so choose it again after a change. CLI/MCP: `draw.roomDims`.
+- **Door and Window Schedule**: `Arrange ▸ Door and Window Schedule…` numbers the doors and windows of a floor plan and draws the tables that list them, as on house plans. Every door gets a number in a circle; windows of the same size and type share a letter in a hexagon, without I and O, which read as 1 and 0. Widths, the rooms a door joins and its hand come from the plan. Heights, how high a window starts above the floor, types such as CASEMENT and remarks don't show on a plan, so type them in the window; **Fill Empty Heights with Usual Ones** offers the common sizes, to be checked against what is really ordered. **Hand** is seen from outside, or from the side an inside door is pushed: LH has its hinges at the left, RH at the right, and an R behind it means the door opens towards somebody outside. After a change to the plan open the window again and press **OK**: numbers and tables are brought up to date, every door and window keeps its number, and numbers you moved to a free place stay there. Double-click a schedule to open the same window. Same as `draw.schedule`.
+- **Window Types** and **Door and Window Types**: draws every kind of window (and door) once, as seen from outside, with its letter, width, height, how it opens, the sill height and how many there are. Make the schedule first: it gives the letters and heights. CLI/MCP: `draw.openingTypes`.
+- **Room Finish Schedule…**: a table of the named rooms with floor, base, walls, ceiling, ceiling height and remarks. A plan doesn't show these, so type them. **Fill Empty Places with Usual Finishes** proposes them by the name of the room, and **Number the rooms** puts 101, 102 and on under the names. CLI/MCP: `draw.roomSchedule`.
+
+### The Roof and Outside
+- **Roof Plan**: `Arrange ▸ Roof Plan…` draws the roof over the walls of a floor plan, seen from above, at the right of the drawing. Choose **Gable** (two slopes, wings run into the main ridge), **Hip** (slopes to every side) or **Flat**, the slope, the wall height and how far the roof goes past the walls. Usual sizes for a house are filled in; check them. Ridges are heavy lines, hips and valleys lighter ones, the walls below are dashed, and arrows point downhill. For a porch, draw a rectangle around its posts that touches the house, select it, and open the window. Open it again after a change: it redraws the roof in its place. It needs a building with level and upright walls. `draw.roof` on the command line can also give every porch its own slope and height, and returns surfaces and lengths along the slopes for ordering.
+- **Outside Views**: `Arrange ▸ Outside Views…` draws all four sides of the building at the right of the drawing. It takes the walls, doors and windows from the floor plan, and the roof, the wall height and the porches from the roof plan, so make that one first; the window offers to. Choose what the walls and the roof are covered with and how far the ground lies below the floor. Doors and windows look the way they do in the schedule: a CASEMENT window gets dashed lines that meet at its hinges, SLIDING ones two panes, OVERHEAD doors four panels. Heights that the schedule doesn't have yet are drawn with a usual size. Every view gets the heights at its left, the slope of the roof, and a title by the compass: north is up on the page unless you turned a north arrow. After a change to the plan, open the window again: the views are drawn anew in their places, so things that you added inside their groups are lost. Draw notes on their own.
+
+### Cuts Through the House
+- **Building Section…**: cuts the whole house from the footings to the roof and marks the cut on the plan. Choose which way you look, where the cut is (leave it empty for a good place), how deep the footings go and whether rooms are open up to the roof. 0 for the footings leaves the foundation out. CLI/MCP: `draw.section`.
+- **Wall Section…**: one outside wall that carries the roof, at a large scale with every layer named. **Draw the details too** adds the slab edge and the eave, and the window sill and head where the cut goes through a window, twice as large. CLI/MCP: `draw.wallSection`.
+
+### Structure and Inside
+- **Foundation Plan…**: footings, concrete walls, the slab with its joints, porch piers, sizes and notes, for a slab on the ground. Porches come from the roof plan. How deep footings go depends on the frost where the house stands. CLI/MCP: `draw.foundation`.
+- **Roof Framing Plan…**: trusses or rafters over the walls, porch beams, and a header over every door and window with a table of their sizes. It doesn't size rafters, ridges or hips. CLI/MCP: `draw.framing`.
+- **Inside Walls**: views of the walls of kitchens, baths and laundries, with counters, cabinets, sinks, appliances, tile and mirrors. Select room names first to draw those rooms instead. Heights are usual ones, and the wall cabinets are a proposal. CLI/MCP: `draw.interiors`.
 
 ---
 
@@ -145,6 +215,16 @@ Select the layout and choose from the `Arrange` menu. Those without room on the 
 | **Panel Flat Patterns** | The panels before folding: outline, cut corners, fold lines and router sizes. |
 
 Panel Details and Wall Sections are for upright walls only, not for soffits or leaning walls.
+
+The notice above also applies to jobs read from a PDF: see **Panel Jobs from a PDF**.
+
+---
+
+## Panel Jobs from a PDF
+
+> **Check everything before it is cut.** No professional has reviewed how TemariCad reads a sheet or what it writes for the shop. Compare the panels with the sheets, have an engineer agree to holes and fasteners, and let the shop cut and fold one test panel from scrap first.
+
+**File ▸ Panel Job…** does a whole job step by step, and is the place to start. The other windows below each do one part of it, for when you need only that. They are in the `Arrange` menu.
 
 ### Panels from a PDF (`Arrange ▸ Panels from PDF…`)
 Reads the panels and their holes straight from a sheet, so that nobody has to trace them: every panel becomes a closed outline with its number, every hole a circle as wide as the sheet says, all at true size.
@@ -273,10 +353,6 @@ CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fi
   - Double-click a dimension (or press `Alt+Shift+T`) to enter or clear a custom **text override** while keeping associativity.
   - Press `Alt+Shift+F` to **flip** the dimension line/arrows to the opposite side.
 - **Drafting Standards**: Switch between `ANSI Y14.5`, `ISO`, `DIN`, `JIS`, and `BS 308` in the `Layout` menu (**Standard: …**).
-- **Dimension Floor Plan**: `Arrange ▸ Dimension Floor Plan` dimensions the outside of a plan made of walls in one step, the way architects do. Next to the building is a string to the doors and windows, then one to the inner walls and the corners where the outside steps back, and on the left and below the whole length and width. In feet and inches doors and windows are measured to their middle, in metric drawings to both edges (`draw.planDims --openings center|edges` chooses). Sizes go to the faces of the walls as they are drawn. The dimensions follow a window you drag; after bigger changes choose it again, and it replaces its own dimensions and leaves yours. Select walls first to dimension only their building. Doors inside, windows around a courtyard and slanted walls are left for you.
-- **Door and Window Schedule**: `Arrange ▸ Door and Window Schedule…` numbers the doors and windows of a floor plan and draws the tables that list them, as on house plans. Every door gets a number in a circle; windows of the same size and type share a letter in a hexagon, without I and O, which read as 1 and 0. Widths, the rooms a door joins and its hand come from the plan. Heights, how high a window starts above the floor, types such as CASEMENT and remarks don't show on a plan, so type them in the window; **Fill Empty Heights with Usual Ones** offers the common sizes, to be checked against what is really ordered. **Hand** is seen from outside, or from the side an inside door is pushed: LH has its hinges at the left, RH at the right, and an R behind it means the door opens towards somebody outside. After a change to the plan open the window again and press **OK**: numbers and tables are brought up to date, every door and window keeps its number, and numbers you moved to a free place stay there. Double-click a schedule to open the same window. Same as `draw.schedule`.
-- **Roof Plan**: `Arrange ▸ Roof Plan…` draws the roof over the walls of a floor plan, seen from above, at the right of the drawing. Choose **Gable** (two slopes, wings run into the main ridge), **Hip** (slopes to every side) or **Flat**, the slope, the wall height and how far the roof goes past the walls. Usual sizes for a house are filled in; check them. Ridges are heavy lines, hips and valleys lighter ones, the walls below are dashed, and arrows point downhill. For a porch, draw a rectangle around its posts that touches the house, select it, and open the window. Open it again after a change: it redraws the roof in its place. It needs a building with level and upright walls. `draw.roof` on the command line can also give every porch its own slope and height, and returns surfaces and lengths along the slopes for ordering.
-- **Outside Views**: `Arrange ▸ Outside Views…` draws all four sides of the building at the right of the drawing. It takes the walls, doors and windows from the floor plan, and the roof, the wall height and the porches from the roof plan, so make that one first; the window offers to. Choose what the walls and the roof are covered with and how far the ground lies below the floor. Doors and windows look the way they do in the schedule: a CASEMENT window gets dashed lines that meet at its hinges, SLIDING ones two panes, OVERHEAD doors four panels. Heights that the schedule doesn't have yet are drawn with a usual size. Every view gets the heights at its left, the slope of the roof, and a title by the compass: north is up on the page unless you turned a north arrow. After a change to the plan, open the window again: the views are drawn anew in their places, so things that you added inside their groups are lost. Draw notes on their own.
 - **Titles & Marks** (`4`, or `Arrange ▸ Titles & Marks`; press `4` again for the next way): what ties the sheets of a set together.
   - **View Title**: click under a view and type its name. It gets the next free number in a circle, and its scale.
   - **Section Mark**: click both ends of the cut line, then the side the section looks to. **Elevation Mark**: click a place, then the way it looks. **Detail Mark**: click the middle of what is enlarged, how far the circle goes, and where the mark goes. Then type the name or number of the view the mark points to. That view may be drawn later.
@@ -284,6 +360,8 @@ CLI/MCP: `draw.panels`, `panels.edit`, `draw.details`, `draw.sections`, `draw.fi
   - **Gridlines, Upright** and **Level**: click a point on every line, then `Enter`. Upright lines get 1, 2, 3 above the plan, level ones A, B, C at its left, without I and O, which read as 1 and 0.
   - CLI/MCP: `draw.viewTitle`, `draw.mark`, `draw.grid`, `views.list`, `views.edit`.
 - **Dimension Settings**: `Layout ▸ Dimension Settings` changes decimals (or the nearest fraction), whether the unit is shown, text height, and arrow size and style for every dimension in the drawing. **Use Standard** goes back to the drafting standard's look. Dimensions imported from another program's DXF keep the look they had there, until you choose **Use These Settings** in the same window.
+
+Whole floor plans are dimensioned in one step: see **House Plans & Blueprints**.
 
 ### Text & Leader Callouts (`Q`)
 - **Click to Type**: Place single or multi-line text (`Shift+Enter` starts a new line, `Enter` finishes). Double-click any text entity to edit its contents; use the Methods bar for paper height, alignment, and rotation.
@@ -538,7 +616,20 @@ While an agent works, the badge in the top-right corner says what it is doing an
 
 ## Quick Tutorials
 
-### Tutorial 1: Architectural Room with Door & Hatched Floor
+### Tutorial 1: Your First Panel Job
+You need a PDF of elevations made by a drawing program, not a scan, and what the job giver told you.
+
+1. **Open the window**: `File ▸ Panel Job…`.
+2. **PDF**: press **Choose PDF…** and tick the pages that have panels of this job. Press **Next**.
+3. **Color**: paste the job giver's words exactly, then choose one panel type and color.
+4. **Panels**: look at every page. Start with the red outlines: click one, type the true size and press **Set Size**, or press **It Is Right** or **Leave Out**. Press **Next Not Sure** until none is left. Add a missed panel with **Add a Panel**.
+5. **Folds and sheets**: type only what somebody told you. Leave the rest empty, so that it becomes a question.
+6. **Questions**: press **Copy Questions** and send them.
+7. **Files**: press **Save Whole Job…**. Open the ZIP and read `Read this first.txt`.
+8. **When the answers come**: open the window again, press **Open Saved Job…** and choose the newest ZIP. Type each amount in its field, correct panels, tick what is answered, and save again.
+9. **Before cutting**: compare the green panels with the sheets and press **Release** for those that are right (orange ones can't be released while they wait), and save once more. Give the shop only what is in `Released by you`, and have one test panel cut first.
+
+### Tutorial 2: Architectural Room with Door & Hatched Floor
 1. **Set Units**: Open `Layout ▸ Architectural (1'-2 1/2")`.
 2. **Draw Smart Walls**: Press `W` until **Continuous** is chosen, set **Thickness** to `6"` in the Methods bar, and click out a 16' × 12' room (press `Tab` after each click to type `16'` or `12'`, and press `C` on the last corner to close the loop).
 3. **Insert a Door**: Open `Window ▸ Symbols` (`Alt+4`), click **Door (single swing)**, and click on a wall. The wall automatically breaks open and draws the door swing.
@@ -546,7 +637,7 @@ While an agent works, the badge in the top-right corner says what it is doing an
 5. **Hatch the Floor**: Select a pattern in `Attributes` (e.g. **Diagonal** or **Wood Grain**), press `Z` (**Boundary Hatch**), and click inside the room.
 6. **Dimension & Plot**: Choose `Arrange ▸ Dimension Floor Plan` to dimension the outside (`M` adds single dimensions), then press `Ctrl+P` to preview and export a vector PDF.
 
-### Tutorial 2: Precision Mechanical Bracket
+### Tutorial 3: Precision Mechanical Bracket
 1. **Switch to Metric**: Choose `Layout ▸ Millimeters`.
 2. **Base & Boss**: Press `R` (**Rectangle**) and draw a `120 mm × 60 mm` plate. Press `C` (**Circle**) and draw a `30 mm` radius circle overlapping one end.
 3. **Merge with Booleans**: Press `V`, select both shapes, and choose `Arrange ▸ Union` to fuse them into one clean outline.
@@ -554,14 +645,23 @@ While an agent works, the badge in the top-right corner says what it is doing an
 5. **Round Corners**: Press `I` (**Fillet**), set Radius to `6 mm` in the Methods bar, and click adjacent edges.
 6. **Check Area**: Press `Ctrl+I` (**Get Info**) to inspect exact area and perimeter.
 
-### Tutorial 3: Multi-line Notes & Callouts
+### Tutorial 4: Multi-line Notes & Callouts
 1. **Leader Callout**: Press `Q` until **Leader Callout** is chosen in the Methods bar. Click the arrow tip on a part, click the shoulder point, press `Enter`, and type your note.
 2. **Multi-line Text**: Press `Q` (**Click to Type**), click on the drawing, type your first line, press `Shift+Enter` for a new line, and press `Enter` to finish. For long notes choose **Paragraph** instead.
 
-### Tutorial 4: Panel Layout for a Wall
+### Tutorial 5: Panel Layout for a Wall
 1. **New Drawing**: `File ▸ New`, then choose `Arrange ▸ Panel Layout…`.
 2. **The Wall**: Name it `North elevation`, set **Wall width** to `40'` and **Wall height** to `14'`, and the panels to `4'` by `7'`.
 3. **A Window**: Press **Add** beside **Windows and doors** and give it a place and a size. The preview shows the joints. Press **OK**.
 4. **The Rest**: With the layout selected, choose `Arrange ▸ Panel Details…`, **Wall Sections**, **Fastening Layout** and **Panel Flat Patterns**.
 5. **Change It**: Double-click the layout and make the window wider. Everything is drawn again.
 6. **Plot the Set**: Press `Ctrl+P`, tick the box for all sheets in one PDF, and save. Then have an engineer and the panel shop check it.
+
+### Tutorial 6: From a Plan to a Set of Sheets
+1. **Start**: `File ▸ New from Template…`, **One-room plan**.
+2. **Name the Room**: press `Q` until **Room Tag** is chosen, click inside the room and type `Bedroom`.
+3. **Dimension**: `Arrange ▸ Dimension Floor Plan`.
+4. **A Sheet**: press **+** beside the tabs. The new sheet has a large window and a small close-up one; press `V` to get the arrow back, click the small one's border and press **Delete view**. Press **Sheet** to give the sheet a title and number.
+5. **Print**: press `Ctrl+P` and **Save PDF**. The PDF has the sheet with its window, even though the preview in that window shows the drawing and not the sheet.
+6. **Roof and Views**: go back to the **Model** tab. Choose `Arrange ▸ Roof Plan…` and press **OK**, then `Arrange ▸ Outside Views…` and **OK**. Press `F` to see them all. To print them too, give them sheets of their own, set each window's scale under **Scales** (48 is 1/4" = 1'-0", 96 is 1/8" = 1'-0"), and tick **All sheets in one PDF** when you print.
+
