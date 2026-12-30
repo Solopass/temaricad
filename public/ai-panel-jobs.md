@@ -97,6 +97,8 @@ Question numbers change with every run, so always take them from the newest `Que
 | An amount: fold, bend, gap, trimmed edge, sheet, waste | Put the line in `job.json`, also when it is `"0"`. These can't be ticked off |
 | The list is right as it is | `tcad job "jobs/oak" --answered 2,3` |
 | A panel has another size | Correct it (below), then `--answered` with that question |
+| "Is this drawn twice?": yes, it is the same | `tcad job "jobs/oak" --same 2` |
+| "Is this drawn twice?": no, they are different | `tcad job "jobs/oak" --answered 2` |
 | A color's name | `tcad job "jobs/oak" --name "Slate Gray"` |
 
 Then run `tcad job "jobs/oak"` once more, if the last command wasn't that already, and tell the person what stands in `changes`.
@@ -118,6 +120,8 @@ tcad cutlist.keep "jobs/oak/corrections.tcad" --pdf "jobs/oak/sheets.pdf" --colo
 - **Sizes measured on site:** `What to measure on site.pdf` numbers the lengths. `tcad job "jobs/oak" --measured "S-3 = 483.25in; S-4 = 72in"`. The next questions ask which panels take up a difference; the person decides, then `--take "S-3 = right"`.
 - **A new version of the PDF:** put it beside the old one under another name, then `tcad job "jobs/oak" --pdf "jobs/oak/sheets-2.pdf"`. Read out `What changed.txt`, above all the numbers that nothing should be cut from any more.
 - **A damaged panel:** `tcad job "jobs/oak" --recut "P-7 x 2"` makes a folder with the files for just those.
+- **Leftover pieces in the shop:** `tcad job "jobs/oak" --leftovers "30x60; 24x48 x 3"` (width x height as the panel hangs, this color only). Released panels are cut from them first. Only sizes that somebody measured.
+- **The shop has cut sheets:** `tcad job "jobs/oak" --already-cut "1, 2, L1"` (`L1` is leftover piece 1). Their panels are left off the new sheets. Run it only when the person says they are cut.
 - **Edge profile and fasteners:** lines in `job.json`: `"profile": "all"` (or `"none"`, `"shared"` for one in the joint of two panels, `"left,right"`), `"profileLength": "24ft"`, `"fasteners": "all"`, `"fastenerSpacing": "16in"`, `"fastenerEnd": "2in"`. Fasteners need all three. They come from the maker of the panel system or an engineer.
 
 ## Panels that need holes
