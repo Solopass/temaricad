@@ -119,3 +119,25 @@ test("clearing a detected hole size with unknown keeps cutting files off and ask
   expect(d.questions).toContain("how wide the holes are that its black dots stand for");
   expect(d.files).not.toContain("Cutting files.zip");
 });
+
+test("a panel on a slope gets its holes along its own edges", () => {
+  // Apart from the wall: 60" along a slope of 1 in 5, its ends plumb, 24" high square to the slope.
+  const rise = 0.2;
+  const k = 1 / Math.hypot(1, rise);
+  const [run_, ends] = [60 * k, 24 / k];
+  const pdf = join(dir, "slope.pdf");
+  const out = join(dir, "slope");
+  writeFileSync(pdf, wall("FIXED HOLE", (s) => { s.poly([[300, 0], [300 + run_, run_ * rise], [300 + run_, run_ * rise + ends], [300, ends]]).text([300 + run_ / 2, (run_ * rise + ends) / 2], "K-15"); }));
+  const d = job([pdf, "--out", out, "--holes", "K-15", "--edges", "sides=2, top=2, bottom=3", "--hole-size", "black=5/16, blue=7/32", "--thickness", "3/8"]);
+  expect(d.panels).toEqual([expect.objectContaining({ panel: "K-15", columns: 3, across: '2" + 2 @ 28" + 2"', down: '2" + 19" + 3"' })]);
+  expect(d.panels[0].size).toBe('60" x 24"');
+  const kept = JSON.parse(readFileSync(join(out, "job.json"), "utf8"));
+  expect(JSON.stringify(kept)).toContain('"K-15"');
+  const read = readFileSync(join(out, "Read this first.txt"), "utf8");
+  expect(read).toContain("K-15 stands at an angle and has no dimensions on the drawing");
+  expect(read).not.toMatch(/too near the edge|over its edge/);
+  const files = unzipSync(new Uint8Array(readFileSync(join(out, "Cutting files.zip"))));
+  expect(Object.keys(files).filter((f) => f.endsWith(".dxf")).map((f) => /K-\d+/.exec(f)![0])).toEqual(["K-15"]);
+  // Run again, nothing moves.
+  expect(job([out]).changes).toEqual([]);
+});

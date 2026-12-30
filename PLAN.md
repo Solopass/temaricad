@@ -34,7 +34,7 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
   panel shop must check every job. The cutting files have not been opened in a cutting shop's software.
 - **No panel was ever drilled from copied holes.** The rules come from one real job and from the guides of Trespa and Fundermax; numbers that are our own choice are marked as such in `kernel/holePattern.ts` and `state/panelHoles.ts`.
 - **The files for CNC parts were never opened in the program of a real machine, and nothing was ever cut from them.** One was opened in FreeCAD 26.3: right sizes, closed outlines, layer names with their depth, and a tool path around the part at half a cutter's distance.
-- **The first check was tried on two real PDFs and on invented ones.** It says nothing where it is not sure, so it misses things: sizes along slanted panels are not compared. Not tried in the installed Windows app.
+- **The first check was tried on two real PDFs and on invented ones.** It says nothing where it is not sure, so it misses things. Not tried in the installed Windows app.
 - **Cut lists were tried on one real set of sheets and on invented ones.** On the real set all metal panels were found, about 19 of 20 within 1/8" of a list made another way and the others marked as not sure. Of the boards in rows, about 19 of 20 came out within 1/8" too; most others follow the drawn outline where the two readings differ by up to 3/8", or stand where the joints on the sheet are unclear. Where the size of the whole boards measures just between two eighths, the list says so and the true size has to be asked for. Two short strips of boards were missing from the other list, not from this one. No professional has checked either. Not tried in the installed Windows app.
 - **Holes added in one run were tried on one real sheet.** There it put them where an earlier job had put them another way, but for one more at a notch. When the holes of each drilled panel were taken away in turn and worked out again, 81 of 86 came back in the same places; the other five have patterns that no other panel shows.
 - **Walls drawn on two sheets, and panels without color, were found at every known place of two real sets.** Both are only asked about. A wall is seen as drawn twice only where both sheets have grid lines with names; a detail only where the panel has a number and the copy stands apart from all others; panels without color only where most other panels are drawn as closed outlines.
@@ -57,9 +57,9 @@ Wall panels:
 - Holes for the clips of folded panels in the cutting files. The side and the size of the inside-corner hole can only be chosen
   on the command line.
 
-- Hole dimensions: panels standing at an angle are measured level and upright, curved edges get no point to hold on to.
+- Hole dimensions: panels standing at an angle get none (the hole list measures them along their own edges), curved edges get no point to hold on to.
 - Words under new holes on the copy of a PDF: only panel numbers move, and only when a spot on their panel is free of lines, holes and words; sizes and notes stay and are named. Drawings whose panels were read before this need them read again.
-- Copying holes: panels standing at an angle, holes inside symbols, and rails or studs behind the panels, which the program doesn't know. Holes copied to the panels of a layout don't go into its cutting files.
+- Copying holes: panels at an angle that are neither rectangles nor parallelograms, holes inside symbols, and rails or studs behind the panels, which the program doesn't know. Holes copied to the panels of a layout don't go into its cutting files.
 
 Leftover pieces and cut sheets:
 - Leftover pieces are typed by hand, one color per job; the app does not carry them over from an earlier job's files. Per-side sheet margins and `noNotches` still have no window, command or tool that sets them. The local AI's tools take neither leftovers nor cut sheets.

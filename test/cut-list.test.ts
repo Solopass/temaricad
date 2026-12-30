@@ -126,6 +126,34 @@ test("slanted panels are measured along the slope", async () => {
   expect(slanted.rect).toBe(false);
 });
 
+test("sizes written along a slope are read, and one that differs from the drawing is marked", async () => {
+  // Two panels 60" along a slope, their ends plumb, with the dimensions turned as the panels are.
+  const wall = (rise: number, long: string, high: string) => {
+    const s = cutSheet();
+    const k = 1 / Math.hypot(1, rise);
+    const d = [k, rise * k];
+    for (const x of [0, 60.5 * k]) {
+      const [a, b] = [[500 + x, 200 + x * rise], [500 + x + 60 * k, 200 + (x + 60 * k) * rise]] as [number, number][];
+      s.fill([a, b, [b[0], b[1] + 20], [a[0], a[1] + 20]], OAK);
+      // Below it its length, and before its end its height, square to the slope.
+      if (long) s.slopeDim(a, b, -10, long);
+      if (high && !x) s.slopeDim(a, [a[0] - d[1] * 20 * k, a[1] + d[0] * 20 * k], 10, high);
+    }
+    return listOf(s);
+  };
+  for (const rise of [0.2, -0.2, 0.05]) {
+    const same = await wall(rise, '60"', "");
+    const it = same.sizes.find((q) => q.words.startsWith("slanted"))!;
+    expect([inch(it.width), it.written, it.count, it.unsure]).toEqual([60, "width written", 2, 0]);
+    expect(same.differ).toEqual([]);
+    const other = await wall(rise, '58"', "");
+    expect(other.differ.map((q) => [q.side, inch(q.written), inch(q.drawn), q.pieces.length])).toEqual([["width", 58, 60, 2]]);
+    expect(inch(other.sizes.find((q) => q.words.startsWith("slanted"))!.width)).toBe(58);
+  }
+  const both = await wall(0.2, '60"', '19 5/8"');
+  expect(both.sizes.find((q) => q.words.startsWith("slanted"))!.written).toBe("written");
+});
+
 test("on a slight slope panels are no rectangles either, and mirrored ones get their own number", async () => {
   const s = cutSheet();
   const rise = 0.1;

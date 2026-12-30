@@ -13,7 +13,7 @@ import { unpackLines } from "../kernel/underlayLines";
 import { MM_PER } from "../kernel/units";
 import type { Vec2 } from "../kernel/vec";
 import type { Op } from "./ops";
-import { type FoundHoles, type HolePanel, JOINT } from "./panelHoles";
+import { type FoundHoles, type HolePanel, JOINT, frameOf } from "./panelHoles";
 import { READ_TAG } from "./panelsFromPdf";
 
 /** The name of the dimensions made here, so that they can be found and replaced. */
@@ -61,6 +61,8 @@ export interface HoleDims {
   crowded: { panel: HolePanel; ids: Id[] }[];
   /** Strings that were there already. */
   known: number;
+  /** Panels at an angle. They get no dimensions yet. */
+  angled: HolePanel[];
 }
 
 interface Chain extends HoleChain {
@@ -170,7 +172,10 @@ function allChains(panels: HolePanel[], o: HoleDimOptions): Chain[] {
   return [...out.filter((c) => !c.whole), ...out.filter((c) => c.whole)];
 }
 
-export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: FoundHoles, panels: HolePanel[], o: HoleDimOptions, newId: (kind?: string) => Id): HoleDims {
+export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: FoundHoles, all: HolePanel[], o: HoleDimOptions, newId: (kind?: string) => Id): HoleDims {
+  const angled = all.filter((p) => frameOf(p)?.angled);
+  const panels = all.filter((p) => !angled.includes(p));
+  if (!panels.length) return { ops: [], made: [], layer: "", panels, strings: 0, shared: [], replaced: 0, crowded: [], known: 0, angled };
   const style = dimStyleOf(doc);
   const imperial = isImperial(doc.units);
   const chains = allChains(panels, o);
@@ -389,5 +394,6 @@ export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
     ops: [...ops, ...removed, ...made.map((entity, n) => ({ op: "add" as const, entity, index: base + n }))],
     made, layer: layer.id, panels, strings, shared, replaced: old.size, known,
     crowded: [...crowded].map(([panel, ids]) => ({ panel, ids })),
+    angled,
   };
 }

@@ -226,6 +226,24 @@ function ends(page: SheetPage): End[] {
   return out;
 }
 
+/** A point turned around the corner of the page. */
+export const spin = (p: Vec2, a: number): Vec2 => ({ x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * Math.sin(a) + p.y * Math.cos(a) });
+/** Slopes that are closer than this are one, in radians: the corners of what is drawn are rounded. */
+export const SAME_SLOPE = 0.003;
+/** How far a text is turned from level or upright, from -45 to 45 degrees. */
+export const slopeOf = (angle: number) => angle - (Math.round(angle / (Math.PI / 2)) * Math.PI) / 2;
+
+/**
+ * The page turned until a slope is level, so that the dimensions written along it can be read like any others. Only the
+ * texts turned that way come along, and of the lines only those `near` what is looked at: a page has tens of thousands.
+ */
+export function turnedPage(page: SheetPage, texts: SheetText[], angle: number, near: (p: Vec2) => boolean): { page: SheetPage; texts: SheetText[] } {
+  return {
+    page: { ...page, shapes: page.shapes.filter((s) => s.pts.some(near)).map((s) => ({ ...s, pts: s.pts.map((p) => spin(p, -angle)) })) },
+    texts: texts.filter((t) => Math.abs(slopeOf(t.angle - angle)) < 2 * SAME_SLOPE && near(t.c)).map((t) => ({ ...t, c: spin(t.c, -angle), angle: t.angle - angle })),
+  };
+}
+
 export interface SheetDims {
   units: SheetUnits;
   dims: SheetDim[];

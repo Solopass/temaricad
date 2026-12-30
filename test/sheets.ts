@@ -88,6 +88,22 @@ export class Sheet {
     this.text(p(wide < b - a ? mid : b + wide / 2 + 3 * u, up ? at - 5 * u : at + 5 * u), text, 6, up);
     return this;
   }
+  /** A dimension that runs along a slope, from `a` to `b`, its line `off` to the left of that way. */
+  slopeDim(a: P, b: P, off: number, text: string) {
+    const u = this.scale / 72;
+    const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let [c, s] = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+    const p = (along: number, out: number): P => [a[0] + c * along - s * out, a[1] + s * along + c * out];
+    for (const e of [0, long]) this.line(p(e, off - 8 * u), p(e, off + 4 * u), 0.2);
+    this.line(p(0, off), p(long, off), 0.2);
+    for (const [e, way] of [[0, 1], [long, -1]]) this.ops.push(`0 g ${this.path([p(e, off), p(e + way * 5 * u, off + u), p(e + way * 5 * u, off - u)])} f`);
+    const [x, y] = this.at(p(long / 2, off + 5 * u));
+    // Words are never upside down.
+    if (c < -0.01) [c, s] = [-c, -s];
+    const [half, low] = [text.length * 0.3 * 6, 0.3 * 6];
+    this.ops.push(`BT 0 g /F 6 Tf ${[c, s, -s, c, x - c * half + s * low, y - s * half - c * low].map((v) => this.n(v)).join(" ")} Tm (${text}) Tj ET`);
+    return this;
+  }
 }
 
 /** Several pages as one PDF. A string is a page's own content. */

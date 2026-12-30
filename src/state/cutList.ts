@@ -6,7 +6,7 @@ import { type Box, type Face, type PageLook, type Rgb, boxOf, colorFaces, colorI
 import { type CutAdd, type CutFix, type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, middleOf, panelAt, placeOf, samePanel, secondOf } from "../kernel/cutFixes";
 import { lengthText, unreadable } from "../kernel/readPanels";
 import { booleanPolygons, pointInRing, ringArea } from "../kernel/regionOps";
-import { type SheetDim, type SheetUnits, joinTexts, lengthIn, readDims, slack, unitsOf } from "../kernel/sheetDims";
+import { type SheetDim, type SheetUnits, SAME_SLOPE, joinTexts, lengthIn, readDims, slack, spin, turnedPage, unitsOf } from "../kernel/sheetDims";
 import { POINT_MM, type SheetPage, type SheetText } from "../kernel/sheetPage";
 import { type Vec2, dist } from "../kernel/vec";
 import { EVERY_LINE } from "../io/pdfSheet";
@@ -432,11 +432,11 @@ function covered(p: Found, ring: Vec2[], sure: Box[]) {
   const [lo, hi] = i ? (["minY", "maxY"] as const) : (["minX", "maxX"] as const);
   if (p.dims[i] === null && sure.some((b) => Math.abs(b[lo] - box[lo]) < 0.12 && Math.abs(b[hi] - box[hi]) < 0.12)) {
     const own = framed(ring);
-    Object.assign(p, { ring, box, own, dims: [written(p.r, box, own.frame, false), written(p.r, box, own.frame, true)], drawn: [own.frame.w * p.r.K, own.frame.h * p.r.K], doubt: "Something is drawn over a part of it. A size on the sheet fits its whole outline, and that is counted." });
+    Object.assign(p, { ring, box, own, dims: [written(p.r, box, own.frame, false, ring), written(p.r, box, own.frame, true, ring)], drawn: [own.frame.w * p.r.K, own.frame.h * p.r.K], doubt: "Something is drawn over a part of it. A size on the sheet fits its whole outline, and that is counted." });
   } else if ([wide(box) - wide(p.box), high(box) - high(p.box)].every((v) => v * p.r.K < 38)) {
     // Under 1 1/2": a trim or the panel around the corner laps over its edge.
     const own = framed(ring);
-    Object.assign(p, { ring, box, own, dims: [written(p.r, box, own.frame, false), written(p.r, box, own.frame, true)], drawn: [own.frame.w * p.r.K, own.frame.h * p.r.K], doubt: "Something laps a little over its edge. Its outline goes on beneath, and the whole of it is counted." });
+    Object.assign(p, { ring, box, own, dims: [written(p.r, box, own.frame, false, ring), written(p.r, box, own.frame, true, ring)], drawn: [own.frame.w * p.r.K, own.frame.h * p.r.K], doubt: "Something laps a little over its edge. Its outline goes on beneath, and the whole of it is counted." });
   } else p.doubt = `Something is drawn over a part of it. Its outline goes on beneath, to ${[wide(box), high(box)].map((v) => { const step = p.r.units === "in" ? 25.4 / 8 : 1; return lengthText(Math.round((v * p.r.K) / step) * step, p.r.units); }).join(" x ")}. What shows is counted.`;
 }
 
@@ -598,6 +598,8 @@ interface Read {
   joint: number;
   /** Whether a written length is that of lines on the page. */
   fits(s: Said): boolean;
+  /** The dimensions that run along a slope, read with the page turned until that slope is level. One for each slope met. */
+  turned: Turned[];
   /** How far a length of its lines can be off because the program that made the PDF rounded them, in points. */
   off: number;
 }
@@ -674,7 +676,10 @@ function readAnew(p: CutPage, color: SheetColor, given: number | undefined, unit
   if (!faces.length && !loose.length && !must) return null;
   if (p.sheet.more) checks.push({ unsure: "page", page: p.page, text: `Page ${p.page} has more lines than could be read. Panels can be missing.` });
   const dims = readDims(p.sheet, texts, scale, units).dims;
-  return { units, page: p, texts, dims, off: lineError(p.sheet), fits: fitting(dims, K), said, blurred: units === "in" ? texts.filter((t) => /^[\d\s/"”″+-]+$/.test(t.text) && /\d\/\d/.test(t.text) && lengthIn(t.text, units) === null).map((t) => ({ at: t.c, v: 0, h: t.h })) : [], K, scale, faces, loose, joint: found.joint };
+  const turned: Turned[] = [];
+  const level = fitting(dims, K);
+  const fits = (q: Said) => level(q) || turned.some((t) => t.fits({ ...q, at: spin(q.at, -t.angle) }));
+  return { units, page: p, texts, dims, fits, turned, off: lineError(p.sheet), said, blurred: units === "in" ? texts.filter((t) => /^[\d\s/"”″+-]+$/.test(t.text) && /\d\/\d/.test(t.text) && lengthIn(t.text, units) === null).map((t) => ({ at: t.c, v: 0, h: t.h })) : [], K, scale, faces, loose, joint: found.joint };
 }
 
 /** Panels near to each other are one area. */
@@ -980,7 +985,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
         const key = panelAt(r.page.page, mid(f.box));
         const own = framed(f.ring);
         const drawn: [number, number] = [own.frame.w * r.K, own.frame.h * r.K];
-        pieces.push({ key, page: r.page.page, area: letter, ring: f.ring, box: f.box, width: drawn[0], height: drawn[1], face: 0, written: [false, false], hidden: f.seen === null, out: out || !!fixed.get(f)?.out, id: "", shape: [], ...(fixed.has(f) ? { fix: fixed.get(f)! } : {}), drawn, dims: [written(r, f.box, own.frame, false), written(r, f.box, own.frame, true)], own, r, ...(f.board ? { board: true as const } : {}) });
+        pieces.push({ key, page: r.page.page, area: letter, ring: f.ring, box: f.box, width: drawn[0], height: drawn[1], face: 0, written: [false, false], hidden: f.seen === null, out: out || !!fixed.get(f)?.out, id: "", shape: [], ...(fixed.has(f) ? { fix: fixed.get(f)! } : {}), drawn, dims: [written(r, f.box, own.frame, false, f.ring), written(r, f.box, own.frame, true, f.ring)], own, r, ...(f.board ? { board: true as const } : {}) });
         const it = pieces[pieces.length - 1];
         if (f.whole) wholes.push([it, f.whole]);
         else if (f.hatched && !fixed.has(f)) Object.assign(it, { out: true, doubt: HATCHED });
@@ -1027,7 +1032,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
         const beside = near.length && near.every((q) => Math.abs(q - near[0]) < 0.3) ? near[0] : null;
         // Among dozens drawn alike, what is written at one or two belongs to something else beside them.
         const rare = own !== null && set.length >= 20 && votes.get(Math.round(own * 100) / 100)! < 0.05 * set.length && Math.abs(own - drawn) > step / 2;
-        const v = own !== null && !rare && ((!p.own.frame.angle && atEdges(p.r, p.box, i === 1) === own) || votes.get(Math.round(own * 100) / 100)! > 1 || set.length < 5 || Math.abs(own - drawn) < near1) ? own : all && Math.abs(best - drawn) < near1 ? best : near.length >= 0.2 * set.filter((q) => q.area === p.area).length ? beside : null;
+        const v = own !== null && !rare && (atEdges(p.r, p.box, p.own.frame, p.ring, i === 1) === own || votes.get(Math.round(own * 100) / 100)! > 1 || set.length < 5 || Math.abs(own - drawn) < near1) ? own : all && Math.abs(best - drawn) < near1 ? best : near.length >= 0.2 * set.filter((q) => q.area === p.area).length ? beside : null;
         p[i ? "height" : "width"] = v ?? Math.round(drawn / step) * step;
         p.written[i] = v !== null;
       }
@@ -1287,27 +1292,65 @@ const inBox = (d: SheetDim, b: Box, by: number) => {
   return x > b.minX - by && x < b.maxX + by && y > b.minY - by && y < b.maxY + by;
 };
 
+/** How far from the panels on a slope their dimensions can stand, in points. */
+const NEAR_SLOPE = 150;
+interface Turned {
+  angle: number;
+  dims: SheetDim[];
+  fits(s: Said): boolean;
+}
+/** The dimensions along one slope. Only what is near panels on a slope is turned, as a page has tens of thousands of lines. */
+function along(r: Read, angle: number): Turned {
+  const known = r.turned.find((t) => Math.abs(t.angle - angle) < SAME_SLOPE);
+  if (known) return known;
+  const slopes = r.faces.filter((f) => framed(f.ring).frame.angle).map((f) => f.box);
+  const near = (p: Vec2) => slopes.some((b) => p.x > b.minX - NEAR_SLOPE && p.x < b.maxX + NEAR_SLOPE && p.y > b.minY - NEAR_SLOPE && p.y < b.maxY + NEAR_SLOPE);
+  const turned = turnedPage(r.page.sheet, r.texts, angle, near);
+  const dims = readDims(turned.page, turned.texts, r.scale, r.units).dims;
+  const got = { angle, dims, fits: fitting(dims, r.K) };
+  r.turned.push(got);
+  return got;
+}
+/**
+ * The dimensions that can be those of an outline, and the stretches they would run over, along x or y. On a slope they are
+ * turned with it, and its two long sides don't start at the same place where the ends are plumb.
+ */
+function sides(r: Read, b: Box, f: Frame, ring: Vec2[] | undefined, up: boolean): { dims: SheetDim[]; over: [number, number][]; cross: [number, number] } {
+  const t = f.angle && ring ? along(r, f.angle) : null;
+  const pts = t ? ring!.map((p) => spin(p, -t.angle)) : null;
+  const box = pts ? boxOf(pts) : b;
+  const [lo, hi] = up ? [box.minY, box.maxY] : [box.minX, box.maxX];
+  const cross: [number, number] = up ? [box.minX, box.maxX] : [box.minY, box.maxY];
+  if (!pts) return { dims: f.angle ? [] : r.dims, over: [[lo, hi]], cross };
+  if (up) return { dims: t!.dims, over: [[lo, hi]], cross };
+  const over = [box.minY, box.maxY].flatMap((y): [number, number][] => {
+    const on = pts.filter((p) => Math.abs(p.y - y) < 0.5).map((p) => p.x);
+    return on.length > 1 ? [[Math.min(...on), Math.max(...on)]] : [];
+  });
+  return { dims: t!.dims, over: over.length ? over : [[lo, hi]], cross };
+}
+
 /** What a dimension says whose line ends right at both edges of a panel: that is its size, although something else is drawn. */
-function atEdges(r: Read, b: Box, up: boolean): number | null {
-  const [lo, hi, c0, c1] = up ? [b.minY, b.maxY, b.minX, b.maxX] : [b.minX, b.maxX, b.minY, b.maxY];
+function atEdges(r: Read, b: Box, f: Frame, ring: Vec2[] | undefined, up: boolean): number | null {
+  const { dims, over, cross: [c0, c1] } = sides(r, b, f, ring, up);
   // Closer than the joint, as one from joint to joint is no size of a panel.
   const tight = r.joint ? Math.min(0.2, 0.4 * r.joint) : 0.2;
   const far = (d: SheetDim) => Math.max(0, c0 - d.at, d.at - c1);
-  return r.dims.filter((d) => d.inside && d.up === up && Math.abs(d.a - lo) < tight && Math.abs(d.b - hi) < tight && far(d) < 90 && Math.abs(d.value - (hi - lo) * r.K) < 0.1 * (hi - lo) * r.K).sort((p, q) => far(p) - far(q))[0]?.value ?? null;
+  const fits = (d: SheetDim) => over.some(([lo, hi]) => Math.abs(d.a - lo) < tight && Math.abs(d.b - hi) < tight && Math.abs(d.value - (hi - lo) * r.K) < 0.1 * (hi - lo) * r.K);
+  return dims.filter((d) => d.inside && d.up === up && far(d) < 90 && fits(d)).sort((p, q) => far(p) - far(q))[0]?.value ?? null;
 }
-/** The size a dimension gives for a panel: from edge to edge, and near to it. */
-function written(r: Read, b: Box, f: Frame, up: boolean): number | null {
-  const [lo, hi] = up ? [b.minY, b.maxY] : [b.minX, b.maxX];
-  const cross = up ? [b.minX, b.maxX] : [b.minY, b.maxY];
+/** The size a dimension gives for a panel: from edge to edge, and near to it. `ring` is its outline, needed on a slope. */
+function written(r: Read, b: Box, f: Frame, up: boolean, ring?: Vec2[]): number | null {
+  const { dims, over: stretch, cross } = sides(r, b, f, ring, up);
   let best: { off: number; v: number } | null = null;
-  for (const d of f.angle ? [] : r.dims) {
-    if (d.up !== up || Math.abs(d.a - lo) > 0.6 || Math.abs(d.b - hi) > 0.6) continue;
-    if (Math.abs(d.value - (hi - lo) * r.K) > slack(d.value, r.scale)) continue;
+  for (const d of dims) {
+    const on = d.up === up && stretch.find(([lo, hi]) => Math.abs(d.a - lo) <= 0.6 && Math.abs(d.b - hi) <= 0.6);
+    if (!on || Math.abs(d.value - (on[1] - on[0]) * r.K) > slack(d.value, r.scale)) continue;
     const far = Math.max(0, cross[0] - d.at, d.at - cross[1]);
     if (far < 90 && (!best || far < best.off)) best = { off: far, v: d.value };
   }
   if (best) return best.v;
-  const own = f.angle ? null : atEdges(r, b, up);
+  const own = atEdges(r, b, f, ring, up);
   if (own !== null) return own;
   // The height of plumb ends on a slope, as it is square to the slope.
   const ends = up && f.plumb ? f.plumb * r.K : null;
