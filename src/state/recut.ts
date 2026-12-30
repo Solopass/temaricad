@@ -7,13 +7,13 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { JobCuts } from "../api/jobCuts";
 import { LAYERS, NOTE_LAYER, cutDxf, fileSafe, materialIn, workOf } from "../io/cutFiles";
 import { parseDocument } from "../io/nativeJson";
-import { type PlacedPart, type Rect, leftOver, sheetDxf } from "../io/panelSheets";
+import { type PlacedPart, type Rect, sheetDxf } from "../io/panelSheets";
 import { pdfPrint } from "../io/pdfStamp";
 import { lengthText } from "../kernel/readPanels";
 import { stockSteps } from "../kernel/stockSheets";
 import type { CutPiece, CutSize } from "./cutList";
 import { usualGap } from "./cutStock";
-import { SHEETS_FOLDER, type SheetPiece } from "./fullSheets";
+import { SHEETS_FOLDER, type SheetPiece, spotOn } from "./fullSheets";
 import { DRAWING_FILE, type JobFile, type JobInput, CUTS_FILE, countJob, firstArg, isHoleJob } from "./jobFile";
 import { type StateName, stateName } from "./openQuestions";
 import { type JobDone, SUMMARY_FILE } from "./panelJob";
@@ -238,7 +238,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     const was = (f: { name: string; key: string }) => saved?.[f.name] ?? saved?.[f.key];
     for (const f of cuts.sheets?.files ?? []) {
       if (f.held) held++;
-      else if (!was(f) || !sameWork(was(f)!, unpacked(cuts)[f.name])) changed++;
+      else if (!f.locked && (!was(f) || !sameWork(was(f)!, unpacked(cuts)[f.name]))) changed++;
       else if (stock!.turn || f.turned !== null) for (const r of f.over) {
         const key = `${f.key}@${r.x.toFixed(1)},${r.y.toFixed(1)}`;
         const gone = (job.recuts ?? []).flatMap((q) => q.from ?? []).filter((q) => q === key).length;
@@ -247,15 +247,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     }
     free.sort((a, b) => a.w * a.h - b.w * b.h);
     const bins: Bin[] = [];
-    const place = (b: Bin, w: number, h: number): { rect: Rect; turned: boolean } | null => {
-      for (const turned of b.turned === null ? [false, true] : [b.turned]) {
-        const [x, y] = turned ? [h, w] : [w, h];
-        // Room for the cutter on every side: the edge of a piece left over is rough, and it has to be held somewhere.
-        const spot = leftOver(b.on, { width: b.w, height: b.h, gap, margin: gap }, [Math.min(x, y) - 0.01, Math.max(x, y) - 0.01]).find((r) => r.w >= x - 0.01 && r.h >= y - 0.01);
-        if (spot) return { rect: { x: spot.x, y: spot.y, w: x, h: y }, turned };
-      }
-      return null;
-    };
+    const place = (b: Bin, w: number, h: number) => spotOn(b, w, h, gap, b.turned === null ? [false, true] : [b.turned]);
     const all = those.flatMap((p) => Array.from({ length: p.count }, () => p)).sort((a, b) => b.piece.part.width * b.piece.part.height - a.piece.part.width * a.piece.part.height);
     const over: Picked[] = [];
     for (const p of all) {

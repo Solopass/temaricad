@@ -76,14 +76,15 @@ function count({ units, hardware: h, sizes, pieces }: Counted): EdgeCount {
   const sharedProfile = shared ? Math.max(sum.edge / 2, (skipOdd ? sum.edge - odd.edge : sum.edge) - shared.sharedMm) : null;
   const profileTotal = shared ? sharedProfile : sum.profile;
   const bars = on?.length && h.stick !== undefined ? sticksFor(all.flatMap((s) => s.edges.filter((e) => (!skipOdd || !e.odd) && on.includes(e.side)).map((e) => ({ length: e.length, count: s.count }))), h.stick, usualSaw(units)) : null;
+  const noLengths = ` How many lengths to buy is NOT worked out for a shared profile${h.stick === undefined ? "" : `, also with lengths of ${say(h.stick)} given`}, so count that before ordering.`;
   const also = (k: number, text: string) => (!skipOdd && k ? ` ${text}: check that this is meant.` : "");
   const oddNote = skipOdd ? " Notches and slanted edges are left out." : "";
   const profile =
     h.profile === undefined ? "NOT GIVEN, so none is counted."
     : h.profile === "shared"
       ? shared
-        ? `${run(sharedProfile!)} with one profile in each joint, shared by two panels (${n(shared.joints, "shared joint")} counted once from the panel layout).${oddNote}`
-        : `One in each joint, shared by two panels, as given. NOT COUNTED: it is less than the ${run(sum.edge)} of all edges and at least half of it.`
+        ? `${run(sharedProfile!)} with one profile in each joint, shared by two panels (${n(shared.joints, "shared joint")} counted once from the panel layout).${oddNote}${noLengths}`
+        : `One in each joint, shared by two panels, as given. NOT COUNTED: it is less than the ${run(sum.edge)} of all edges and at least half of it.${noLengths}`
       : !h.profile.length ? "None, as given."
       : `${run(sum.profile!)} on ${sidesText(h.profile)} of every panel, as given, measured along the visible face.${oddNote}${also(odd.profile!, `${run(odd.profile!)} of it runs along notches and slanted edges`)} ${
           bars ? `That takes ${n(bars.sticks, "length")} of ${say(h.stick!)}, with ${say(usualSaw(units))} for each saw cut (assumed) and no spares.${bars.joined ? ` ${n(bars.joined, "edge")} ${bars.joined === 1 ? "is" : "are"} longer than one length, so the profile has a joint there.` : ""}` : "Offcuts are not in it: nobody said how long the profiles are that you buy, so how many to order is still open."

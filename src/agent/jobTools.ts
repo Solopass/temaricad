@@ -14,7 +14,7 @@ import { type JobItem, SUMMARY_FILE, waitingIn, wordingOf } from "../state/panel
 import { sheetsText } from "../state/fullSheets";
 import { countText, totalOf } from "../state/openQuestions";
 import { openPdf } from "../state/pdfFile";
-import { numbersIn, percentSaid, sizeSaid, typedSize } from "./askedAmounts";
+import { edgesSaid, measuredSaid, numbersIn, percentSaid, sizeSaid, takeSaid, typedSize } from "./askedAmounts";
 import { recutJob, recutLines } from "../state/recut";
 import { today } from "../state/savedJob";
 import { SHEETS_TOO, boughtOf, bytesOf, jobSheets, n, short, statusOf, tellUser, tooManyPages } from "./cutTools";
@@ -191,6 +191,9 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     // One amount is easily taken for both folds.
     const twice = FOLD_KEYS.slice(FOLD_KEYS.indexOf("second")).find((k) => a[k] !== undefined && typedSize(a[k]) !== 0);
     if (twice && !/\b(?:second|2nd|twice|two folds|2 folds|doubl\w*|again|then|legs?|lips?|hem\w*|inward\w*)\b/i.test(asked)) refuse(twice, a[twice]);
+    for (const k of ["profile", "fasteners"] as const) if (a[k] !== undefined && !edgesSaid(k, a[k] as string, asked, a.answered !== undefined)) refuse(k, a[k]);
+    if (a.measured !== undefined && !measuredSaid(a.measured as string, asked)) refuse("measured", a.measured);
+    if (a.take !== undefined && !takeSaid(a.take as string, asked)) refuse("take", a.take);
     if ((a.gap !== undefined || a.margin !== undefined) && a.sheet === undefined && was.job?.sheet === undefined) fail("'gap' and 'margin' are for the full sheets, so give sheet with them.");
     const named = a.color as string;
     const all = /^\s*all\s*$/i.test(named);

@@ -15,7 +15,7 @@ import { pdfPrint } from "../io/pdfStamp";
 import { type CutNumber, type CutPage, readCutPage, wordsOf } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import type { Place } from "./firstCheck";
-import { sheetsText } from "./fullSheets";
+import { type Leftover, sheetsText } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
 import type { SiteTyped, SpanNumber } from "./siteSizes";
 import { type Holding, type Released } from "./openQuestions";
@@ -60,7 +60,7 @@ export interface JobFile extends Typed, TypedHoles {
   /** Minimum [short, long] size (mm) for leftover pieces to keep. */
   minLeftover?: [short: number, long: number];
   /** Leftover pieces from a prior job (from `leftoversFrom`) to consume before cutting new full sheets. */
-  priorLeftovers?: { key: string; w: number; h: number; times: number }[];
+  priorLeftovers?: Leftover[];
   last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
 }
 

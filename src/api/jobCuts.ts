@@ -4,7 +4,7 @@ import { type CutExtra, type CutFixes, type CutFold, type CutHardware, type CutS
 import type { CadDocument } from "../kernel/types";
 import { type CutList, type CutPage, shownName } from "../state/cutList";
 import { drawArgs, originOf } from "../state/cutPanels";
-import { type FullSheets, type SheetPiece, fullSheetsSoon } from "../state/fullSheets";
+import { type FullSheets, type Leftover, type SheetPiece, fullSheetsSoon } from "../state/fullSheets";
 import type { PanelState } from "../state/openQuestions";
 import { drawnParts, partFiles } from "../state/panelParts";
 import type { OpenPdf } from "../state/pdfFile";
@@ -56,7 +56,7 @@ export interface JobCutsOptions {
   /** Sheet file keys already cut in the shop. */
   lockedSheets?: string[];
   /** Leftover pieces from a prior job to consume before cutting new full sheets. */
-  priorLeftovers?: { key: string; w: number; h: number; times: number }[];
+  priorLeftovers?: Leftover[];
   /** Asked now and then. True: the full sheets are left, as nobody waits for them any more. */
   stop?: () => boolean;
   /** What each panel waits for, by its key on the list. */

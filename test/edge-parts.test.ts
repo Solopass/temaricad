@@ -109,6 +109,7 @@ test("none and shared are answers too", async () => {
   expect(sc.profile!).toBeGreaterThanOrEqual(sc.edge / 2);
   expect(sc.profile!).toBeLessThan(sc.edge);
   expect(shared.summary).toContain("shared joint");
+  expect(sc.notes.profile).toContain("How many lengths to buy is NOT worked out");
 });
 
 test("noNotches excludes notch and slanted edges from profile and fasteners", async () => {

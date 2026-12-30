@@ -259,3 +259,9 @@ test("run_cut_list_job accepts edge hardware rules and site measurements", async
   const two = await call("run_cut_list_job", { ...args, asked: 'S-1 measured 225 1/2", put it in the right panel', measured: 'S-1 = 225 1/2"', take: "S-1 = right" });
   expect(two.changes.join(" ")).toContain("P-");
 });
+
+test("a measurement and edges that the user didn't give are refused", async () => {
+  const args = { path: "wall.pdf", color: "oak", folder: "not said", asked: "Oak cut list, 1 inch folds" };
+  for (const more of [{ measured: 'S-1 = 225 1/2"' }, { take: "S-1 = right" }, { profile: "all" }, { fasteners: "left, right" }]) await expect(call("run_cut_list_job", { ...args, ...more })).rejects.toThrow(/does not stand in asked/);
+  expect(existsSync(join(dir, "not said"))).toBe(false);
+});
