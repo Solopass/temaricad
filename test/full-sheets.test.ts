@@ -218,7 +218,7 @@ test("leftoversFrom exports non-held sheet offcuts with stable keys", () => {
       { name: "Full sheets/Oak - Sheet 01 x 2_back.dxf", key: "Full sheets/Sheet 01 x 2_back.dxf", times: 2, no: 1, panels: [{ mark: "P-1", count: 1, width: 100, height: 100 }], held: false, color: "Oak", over: [{ x: 10, y: 716, w: 2420, h: 494 }], turned: false, stamp: "a" },
       { name: "Full sheets/DO NOT CUT YET/Oak - Sheet 02 x 1_back.dxf", key: "Full sheets/DO NOT CUT YET/Sheet 02 x 1_back.dxf", times: 1, no: 2, panels: [{ mark: "P-2", count: 1, width: 100, height: 100 }], held: true, color: "Oak", over: [{ x: 0, y: 0, w: 500, h: 800 }], turned: false, stamp: "b" },
     ],
-    sheets: 3, held: 1, unreleased: 0, panels: 2, left: [], notes: [],
+    sheets: 3, held: 1, unreleased: 0, panels: 2, pieces: [], left: [], notes: [],
   };
   expect(leftoversFrom(sheets)).toEqual([{ key: "Full sheets/Sheet 01 x 2_back.dxf@10.0,716.0", w: 2420, h: 494, times: 2, color: "Oak", turned: false }]);
 });
@@ -278,6 +278,23 @@ test("the panels of sheets that are cut are not laid out again", async () => {
   const changed = await listJob({ ...given, fold: '2"' }, { old: again.job });
   expect(changed.cuts!.sheets!.notes.join(" ")).toContain("STOP");
   await expect(listJob(given, { old: base.job, alreadyCut: "99" })).rejects.toThrow("no sheet 99");
+});
+
+test("a leftover piece that is cut is not used again, and its panels are not laid out again", async () => {
+  const given = { gap: '1/4"', margin: '1/2"', waste: 0, turn: false, priorLeftovers: [{ key: "k", w: 5000, h: 5000, times: 2, color: "Oak" }] };
+  const first = await listJob(given);
+  const more = { old: first.job, answered: first.done.items.map((q) => q.no), release: "all" as const };
+  const base = await listJob(given, more);
+  const [piece] = base.job.last!.sheets!.filter((s) => s.piece);
+  expect(piece.no).toBe(1);
+  const onIt = piece.panels.reduce((s, p) => s + p.count, 0);
+  const again = await listJob(given, { old: base.job, release: "all", alreadyCut: "L1" });
+  const { sheets, zip } = again.cuts!;
+  expect(again.job.cutSheets).toEqual([piece]);
+  expect(sheets!.panels).toBe(base.cuts!.sheets!.panels - onIt);
+  expect(sheets!.notes.join(" ")).toContain("1 leftover piece is already cut");
+  expect(Object.keys(unzipSync(zip!)).join()).not.toContain("Prior leftover 1_");
+  await expect(listJob(given, { old: base.job, alreadyCut: "L9" })).rejects.toThrow("no leftover piece 9");
 });
 
 test("leftover pieces are read as they are typed", () => {
