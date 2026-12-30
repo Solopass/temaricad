@@ -95,6 +95,8 @@ export interface CutPiece {
   doubt?: string;
   /** Which type it is, where several are painted in this color: "M5", or "M5 or M6" when nothing says. */
   type?: string;
+  /** It is `out` because it is of a type that this list isn't about. */
+  elsewhere?: true;
   /** What was done by hand: its size, left out, added, or said to be right. */
   hand?: "size" | "out" | "added" | "right";
   /** Its size as it was read, when another one was given. */
@@ -1462,6 +1464,7 @@ function typesOf(pages: CutPage[], color: SheetColor, pieces: Found[], areas: Cu
     if (other) {
       if (!skipped) t === null ? unsettled++ : elsewhere++;
       p.out = true;
+      p.elsewhere = true;
       delete p.doubt;
     } else if (t === null && !skipped) {
       p.doubt = [p.doubt, `It can be ${either}: they are painted alike, and no callout on the sheet settles it. Ask, and give its type.`].filter(Boolean).join(" ");

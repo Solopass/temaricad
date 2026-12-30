@@ -1111,9 +1111,10 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                           {typeChoices.length > 1 && typeChoices.map((t) => <button key={t} className="mac-btn px-2" disabled={!!busy || t === panelType} onClick={() => apply("cutlist.set", { panel: panel.key, type: t })}>It Is {t}</button>)}
                         </span>
                       )}
+                      {panelType && typeChoices.length > 1 && <span className="text-[11px] text-[#444]">{panel.elsewhere ? `It is ${panelType}, so it is not in this list. ` : ""}A type you give also settles the other panels of the same wall, where the sheet names no type there.</span>}
                       <span className="flex flex-wrap gap-2">
                         {panel.doubt && !panel.out && <button className="mac-btn px-2" disabled={!!busy} onClick={count}>It Is Right</button>}
-                        {panel.out ? <button className="mac-btn px-2" disabled={!!busy} onClick={count}>{its.out ? "Count Its Area" : "Count It"}</button> : <button className="mac-btn px-2" disabled={!!busy} onClick={leave}>{panel.hand === "added" ? "Take Away" : "Leave Out"}</button>}
+                        {panel.elsewhere ? null : panel.out ? <button className="mac-btn px-2" disabled={!!busy} onClick={count}>{its.out ? "Count Its Area" : "Count It"}</button> : <button className="mac-btn px-2" disabled={!!busy} onClick={leave}>{panel.hand === "added" ? "Take Away" : "Leave Out"}</button>}
                         {own && panel.hand !== "added" && <button className="mac-btn px-2" disabled={!!busy} onClick={() => apply("cutlist.clear", { panel: panel.key })}>As It Was Read</button>}
                       </span>
                     </>

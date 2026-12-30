@@ -94,6 +94,8 @@ export interface FullSheets {
   /** Those that wait only for a person to release them. */
   unreleased: number;
   panels: number;
+  /** How many of `panels` are cut from leftover pieces, so on no full sheet. */
+  fromLeftovers?: number;
   /** Panels with a file of their own that are on no sheet, and why. */
   left: { panels: string[]; why: string }[];
   /** What the numbers stand on, in sentences. */
@@ -405,7 +407,7 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
       `"Sheet list.xlsx" has the panels on every sheet, how many of each there are in all, and the pieces left over that are at least ${say((o.minLeftover ?? KEEP[unit])[0])} x ${say((o.minLeftover ?? KEEP[unit])[1])}.`,
     ].join("\r\n\r\n")}\r\n`);
   }
-  const sheets: FullSheets = { files, sheets: files.reduce((s, f) => s + f.times, 0), held: files.reduce((s, f) => s + (f.held ? f.times : 0), 0), unreleased: files.reduce((s, f) => s + (f.unreleased ? f.times : 0), 0), panels, left, notes };
+  const sheets: FullSheets = { files, sheets: files.reduce((s, f) => s + f.times, 0), held: files.reduce((s, f) => s + (f.held ? f.times : 0), 0), unreleased: files.reduce((s, f) => s + (f.unreleased ? f.times : 0), 0), panels, ...(priorUsedPanels ? { fromLeftovers: priorUsedPanels } : {}), left, notes };
   const main = "READ ME FIRST.txt";
   const words = files.length ? `FULL SHEETS: the folders named "${SHEETS_FOLDER}" have the same panels laid out on full sheets, ${n(sheets.sheets, "sheet")} in ${n(files.length, "file")}. Cut by those files or by those of the single panels, never by both.${stateText(sheets)}${sheets.held || sheets.unreleased ? " The names of the files say so." : ""}` : "";
   const lines = [...(words ? [words] : []), ...above, ...left.map((l) => `ON NO FULL SHEET: ${some(l.panels)}. ${l.why}`)];
@@ -443,7 +445,7 @@ const stateText = (s: FullSheets) => `${s.held ? (s.held === s.sheets ? " DO NOT
 /** The outcome in a few sentences, for a notice or a page. */
 export function sheetsText(s: FullSheets): string[] {
   return [
-    ...(s.files.length ? [`Full sheets: ${n(s.sheets, "sheet")} in ${n(s.files.length, "file")} for ${n(s.panels, "panel")}.${stateText(s)}`] : []),
+    ...(s.files.length ? [`Full sheets: ${n(s.sheets, "sheet")} in ${n(s.files.length, "file")} for ${n(s.panels - (s.fromLeftovers ?? 0), "panel")}.${stateText(s)}`] : []),
     ...s.notes,
     ...s.left.map((l) => `On no full sheet: ${some(l.panels)}. ${l.why}`),
   ];
