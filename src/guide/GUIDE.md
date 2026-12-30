@@ -662,6 +662,6 @@ You need a PDF of elevations made by a drawing program, not a scan, and what the
 2. **Name the Room**: press `Q` until **Room Tag** is chosen, click inside the room and type `Bedroom`.
 3. **Dimension**: `Arrange ▸ Dimension Floor Plan`.
 4. **A Sheet**: press **+** beside the tabs. The new sheet has a large window and a small close-up one; press `V` to get the arrow back, click the small one's border and press **Delete view**. Press **Sheet** to give the sheet a title and number.
-5. **Print**: press `Ctrl+P` and **Save PDF**. The PDF has the sheet with its window, even though the preview in that window shows the drawing and not the sheet.
+5. **Print**: press `Ctrl+P` and **Save PDF**. The preview and the PDF show the sheet with its window.
 6. **Roof and Views**: go back to the **Model** tab. Choose `Arrange ▸ Roof Plan…` and press **OK**, then `Arrange ▸ Outside Views…` and **OK**. Press `F` to see them all. To print them too, give them sheets of their own, set each window's scale under **Scales** (48 is 1/4" = 1'-0", 96 is 1/8" = 1'-0"), and tick **All sheets in one PDF** when you print.
 

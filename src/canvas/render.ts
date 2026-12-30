@@ -764,7 +764,7 @@ export function drawTitleBlock(ctx: CanvasRenderingContext2D, cam: Camera, doc: 
 }
 
 /** Model geometry through each viewport, clipped, then the viewport frames, what lies on the sheet itself and the title block. */
-export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, doc: CadDocument, layout: Layout, entities: Entity[], base: Omit<DrawContext, "cam" | "paperZoom">) {
+export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, doc: CadDocument, layout: Layout, entities: Entity[], base: Omit<DrawContext, "cam" | "paperZoom">, { frames = true }: { frames?: boolean } = {}) {
   for (const vp of layout.viewports) {
     const origin = worldToScreen(paperCam, { x: vp.x, y: vp.y + vp.h });
     const sw = vp.w * paperCam.zoom;
@@ -783,7 +783,7 @@ export function drawPaperSpace(ctx: CanvasRenderingContext2D, paperCam: Camera, 
   ctx.strokeStyle = "#000";
   ctx.lineWidth = 1;
   ctx.setLineDash([]);
-  for (const vp of layout.viewports) {
+  for (const vp of frames ? layout.viewports : []) {
     const r = pageScreenRect(paperCam, vp);
     ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, r.w, r.h);
   }
