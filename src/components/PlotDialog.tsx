@@ -97,7 +97,7 @@ export function PlotDialog({ onClose }: { onClose(): void }) {
           </div>
           <div className="flex w-[280px] shrink-0 flex-col gap-2">
           <b>Plot</b>
-          {layoutName && <p className="text-[11px]">Plotting {layoutName} as one sheet. Each viewport keeps its own scale, and the title block is included. The picture on the left is the model sheet.</p>}
+          {layoutName && <p className="text-[11px]">Plotting {layoutName} as one sheet. Each viewport keeps its own scale, and the title block is included.</p>}
           <label className="flex items-center justify-between">
             Paper
             <select className="mac-field w-[200px]" disabled={!!layoutName} value={o.paper} onChange={(e) => set({ paper: e.target.value })}>

@@ -8,6 +8,7 @@ const { createRoot } = await import("react-dom/client");
 const { act, createElement } = await import("react");
 const { PagePreview } = await import("../src/components/PagePreview");
 const { newDocument, useDocumentStore } = await import("../src/state/useDocumentStore");
+const { addLayout, useLayoutStore } = await import("../src/state/layouts");
 
 type Calls = { calls: [string, unknown[]][] };
 let root: ReturnType<typeof createRoot>;
@@ -55,5 +56,14 @@ describe("PagePreview", () => {
     const all = (await draw(false)).calls.filter(([n]) => n === "stroke").length;
     const plotted = (await draw(true)).calls.filter(([n]) => n === "stroke").length;
     expect(plotted).toBeLessThan(all);
+  });
+  test("on a layout tab, the plot preview shows that sheet", async () => {
+    const layout = addLayout();
+    useLayoutStore.getState().setActive(layout.id);
+    const sheet = (await draw(true)).calls;
+    useLayoutStore.getState().setActive(null);
+    // Each window is clipped to its place on the paper; the model page has none.
+    expect(sheet.filter(([n]) => n === "clip").length).toBeGreaterThanOrEqual(layout.viewports.length);
+    expect((await draw(true)).calls.filter(([n]) => n === "clip").length).toBe(0);
   });
 });
