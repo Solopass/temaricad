@@ -38,6 +38,8 @@ export interface Face {
   colorEnd?: Box;
   /** On a painted wall: not painted, only hatched with lines that together look like the color. */
   hatched?: true;
+  /** It lies on a wall that is drawn with ribs: corrugated sheet. */
+  ribbed?: true;
 }
 export interface Faces {
   faces: Face[];
@@ -424,7 +426,9 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
   const kinds = new Map<string, number>();
   for (const f of own) if (f.line) kinds.set(f.line, (kinds.get(f.line) ?? 0) + 1);
   const joints = own.length > 3 ? new Set([...kinds].filter(([, v]) => v > 0.02 * own.length).map(([key]) => key)) : null;
-  const segs = new RBush<Box & Seg>().load(straight(page.shapes, joints));
+  const sides = straight(page.shapes, joints);
+  const ribbing = ribs(page.shapes, sides);
+  const segs = new RBush<Box & Seg>().load(sides.filter((s) => !ribbing.lines.has(s)));
   // Where the page paints the wall, the outline of a board that ends at a window or goes on beneath something else tells the
   // board together with what is painted there.
   const cutOff = new Map<Own, Vec2[]>();
@@ -506,6 +510,7 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     if ((["minX", "maxX", "minY", "maxY"] as const).some((e) => Math.abs(f.box[e] - was[e]) > 0.4)) inLines.set(f, was);
   }
   const faces: Face[] = [...own.map((f) => ({ ring: f.ring, box: f.box, own: true, seen: f.seen, ...(boards.has(f) ? { board: true as const } : {}), ...((inLines.get(f) ?? ends(f)) ? { colorEnd: (inLines.get(f) ?? ends(f))! } : {}), ...(cutOff.has(f) ? { whole: cutOff.get(f)! } : {}) })), ...found];
+  for (const f of faces) if (ribbing.boxes.some((b) => overlap(b, f.box) > 0.5 * boxArea(f.box))) f.ribbed = true;
   if (paint) {
     const only = faces.filter((f, i) => (i < own.length ? bare.has(own[i]) : onlyLines(f.ring, f.box)));
     // Where most of a sheet is hatched, that is how it shows this color.
@@ -1025,6 +1030,49 @@ function straight(shapes: SheetShape[], joints: Set<string> | null): (Box & Seg)
     }
   }
   return withoutDashes(out);
+}
+
+/**
+ * Corrugated sheet is drawn with its ribs: tight bundles of three lines or more, evenly spaced, all over a wall. They are a
+ * pattern and no joints. Only hairlines are taken for ribs, and only where lines with a width of their own, the joints,
+ * run beside them: where all lines look the same, none can be told from a joint.
+ */
+function ribs(shapes: SheetShape[], sides: (Box & Seg)[]): { lines: Set<Box & Seg>; boxes: Box[] } {
+  const lines = new Set<Box & Seg>();
+  const boxes: Box[] = [];
+  const hair = (s: Seg) => !shapes[s.no].width;
+  for (const up of [false, true]) {
+    const [lo, hi, at] = up ? (["minY", "maxY", "minX"] as const) : (["minX", "maxX", "minY"] as const);
+    // Lines of the same length in the same place, one above the other.
+    const long = sides.filter((s) => s.up === up && shapes[s.no].stroke && s[hi] - s[lo] >= 30).sort((a, b) => a[lo] - b[lo]);
+    const runs: (Box & Seg)[][] = [];
+    let open: (Box & Seg)[][] = [];
+    for (const s of long) {
+      // Those that begin too far back can take no more.
+      open = open.filter((r) => s[lo] - r[0][lo] < 3);
+      const run = open.find((r) => Math.abs(r[0][hi] - s[hi]) < 3);
+      if (run) run.push(s);
+      else {
+        runs.push([s]);
+        open.push(runs[runs.length - 1]);
+      }
+    }
+    for (const run of runs) {
+      if (run.length < 12 || run.every(hair)) continue;
+      run.sort((a, b) => a[at] - b[at]);
+      const bundles: (Box & Seg)[][] = [[run[0]]];
+      for (let i = 1; i < run.length; i++) run[i][at] - run[i - 1][at] > 1.5 ? bundles.push([run[i]]) : bundles[bundles.length - 1].push(run[i]);
+      const tight = bundles.filter((b) => b[b.length - 1][at] - b[0][at] < 4 && distinct(b.filter(hair).map((s) => s[at])).length >= 3);
+      if (tight.length < 4) continue;
+      const gaps = tight.slice(1).map((b, i) => b[0][at] - tight[i][0][at]);
+      const usual = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
+      if (gaps.filter((g) => Math.abs(g - usual) < 0.2 * usual).length < 0.6 * gaps.length) continue;
+      for (const b of tight) for (const s of b) if (hair(s)) lines.add(s);
+      const [from, to] = [tight[0][0][at] - usual / 2, tight[tight.length - 1][0][at] + usual / 2];
+      boxes.push(up ? { minX: from, maxX: to, minY: run[0][lo], maxY: run[0][hi] } : { minX: run[0][lo], maxX: run[0][hi], minY: from, maxY: to });
+    }
+  }
+  return { lines, boxes };
 }
 
 /** Dashed lines often come as a row of short lines. They are hidden edges and section marks, not joints between panels. */

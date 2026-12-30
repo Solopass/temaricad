@@ -415,6 +415,8 @@ interface Found extends CutPiece {
   fix?: CutFix;
   /** Drawn as the boards of its wall are, however little of it shows. */
   board?: true;
+  /** It is drawn with ribs. */
+  ribbed?: true;
   /** The box of all panels side by side with the same height, and of those above each other with the same width. */
   row?: [Box | null, Box | null];
 }
@@ -987,7 +989,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
         const key = panelAt(r.page.page, mid(f.box));
         const own = framed(f.ring);
         const drawn: [number, number] = [own.frame.w * r.K, own.frame.h * r.K];
-        pieces.push({ key, page: r.page.page, area: letter, ring: f.ring, box: f.box, width: drawn[0], height: drawn[1], face: 0, written: [false, false], hidden: f.seen === null, out: out || !!fixed.get(f)?.out, id: "", shape: [], ...(fixed.has(f) ? { fix: fixed.get(f)! } : {}), drawn, dims: [written(r, f.box, own.frame, false, f.ring), written(r, f.box, own.frame, true, f.ring)], own, r, ...(f.board ? { board: true as const } : {}) });
+        pieces.push({ key, page: r.page.page, area: letter, ring: f.ring, box: f.box, width: drawn[0], height: drawn[1], face: 0, written: [false, false], hidden: f.seen === null, out: out || !!fixed.get(f)?.out, id: "", shape: [], ...(fixed.has(f) ? { fix: fixed.get(f)! } : {}), drawn, dims: [written(r, f.box, own.frame, false, f.ring), written(r, f.box, own.frame, true, f.ring)], own, r, ...(f.board ? { board: true as const } : {}), ...(f.ribbed ? { ribbed: true as const } : {}) });
         const it = pieces[pieces.length - 1];
         if (f.whole) wholes.push([it, f.whole]);
         else if (f.hatched && !fixed.has(f)) Object.assign(it, { out: true, doubt: HATCHED });
@@ -1482,7 +1484,7 @@ function typesOf(pages: CutPage[], color: SheetColor, pieces: Found[], areas: Cu
   const typeOf = (code: string) => inKey.find((t) => t.codes.includes(code))?.label ?? (others.has(code) ? null : code);
   const marks = new Map(pages.filter((p) => !unreadable(p.sheet)).map((p) => [p.page, typeMarks(p.sheet, known)]));
   const clean = (s: string) => s.toUpperCase().replace(/\s+/g, "");
-  const types = panelTypes(pieces.map((p) => ({ page: p.page, area: p.area, ring: p.ring, width: p.width, height: p.height, ...(p.fix?.type ? { given: typeOf(clean(p.fix.type)) ?? clean(p.fix.type) } : {}) })), inKey.map((t) => t.label), typeOf, marks);
+  const types = panelTypes(pieces.map((p) => ({ page: p.page, area: p.area, ring: p.ring, width: p.width, height: p.height, ribbed: p.ribbed, ...(p.fix?.type ? { given: typeOf(clean(p.fix.type)) ?? clean(p.fix.type) } : {}) })), inKey.map((t) => t.label), typeOf, marks);
   if (!types) return;
   const all = [...new Set([...inKey.map((t) => t.label), ...types.flatMap((t) => (t === null ? [] : [t]))])];
   const either = orList(inKey.length > 1 ? inKey.map((t) => t.label) : all);
