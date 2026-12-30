@@ -792,7 +792,7 @@ const bothFit = (c: SheetColor, words: string, others: SheetColor[]) => `"${word
  * Gives areas the title of the elevation they are part of. It stands below the drawing, mostly at its left or middle, so one
  * that starts to the right of an area belongs to the next drawing.
  */
-function nameWalls(areas: CutArea[], p: CutPage) {
+export function nameWalls(areas: (Pick<CutArea, "box" | "title"> & Partial<Pick<CutArea, "out">>)[], p: Pick<CutPage, "sheet">) {
   const titles = joinTexts(p.sheet.texts).filter((t) => Math.abs(t.angle) < 0.05 && /\bELEVATIONS?\b/i.test(t.text) && /[a-z]{3,}.*\s.*[a-z]{3,}/i.test(t.text));
   // The same words small are a remark that points to one.
   const large = 0.8 * Math.max(0, ...titles.map((t) => t.h));

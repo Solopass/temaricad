@@ -115,6 +115,8 @@ export function newIn(now: NowRow[], base: SentPanel[]): Map<NowRow, number> {
   return out;
 }
 
+/** How the shape of a panel starts where its holes are what was approved (state/approvalHoles). */
+export const HOLES_SHAPE = "holes ";
 const word = (s: string) => s.trim().toLowerCase();
 const named = (list: string[] | undefined, ...names: string[]) => !!list?.some((s) => names.some((n) => word(n) === word(s)));
 /** Whether a choice of walls and panels has this one. No choice has all. */
@@ -190,7 +192,7 @@ export function judge(a: Approval, now: NowRow[], units: SheetUnits): ApprovalSt
     if (!g.k) continue;
     const there = now.find((r) => spot(r.sent) === spot(g.p));
     if (!there) stops.add(`${called(g.p)} was approved as ${say(g.p)}, and it is not there any more.`);
-    else if (!sameSent(g.p, there.sent)) stops.add(`${called(g.p)} was approved as ${say(g.p)}. Now it is ${say(there.sent)}${say(g.p) === say(there.sent) ? ", with other folded edges or another shape" : ""}, so it needs approval again.`);
+    else if (!sameSent(g.p, there.sent)) stops.add(`${called(g.p)} was approved as ${say(g.p)}. Now it is ${say(there.sent)}${say(g.p) === say(there.sent) ? (there.sent.shape?.startsWith(HOLES_SHAPE) ? ", with other holes" : ", with other folded edges or another shape") : ""}, so it needs approval again.`);
     else stops.add(`${g.k} fewer of ${called(g.p)} than were approved are there now.`);
   }
   for (const [row, k] of got) if (k && k < row.keys.length) stops.add(`There are more of ${called(row.sent)} than were approved: ${row.keys.length - k} need approval.`);
@@ -268,17 +270,17 @@ export function changesMade(a: Approval | undefined, nos: number[]): Approval {
 export const changeWords = (c: ApprovalChange) => `${c.no}. ${c.text}${c.walls?.length || c.panels?.length ? ` (${[...(c.walls ?? []), ...(c.panels ?? [])].join(", ")})` : ""}`;
 
 /** What the page to read first says about approval. */
-export function approvalLines(s: ApprovalState): string[] {
+export function approvalLines(s: ApprovalState, holes = false): string[] {
   const a = s.record;
   const out: string[] = [];
   const [all, got] = [s.walls.reduce((k, w) => k + w.panels, 0), s.walls.reduce((k, w) => k + w.approved, 0)];
-  out.push(a.needed ? (got === all ? `All ${all} panels are approved.` : `${got} of ${all} panels are approved. The others wait: nothing of them is cut before an approver's answer for them is recorded.`) : "This job waits for no approval.");
+  out.push(a.needed ? (got === all ? `All ${all} panels are approved.` : `${got} of ${all} panels are approved. The others wait: nothing of them is ${holes ? "drilled" : "cut"} before an approver's answer for them is recorded.`) : "This job waits for no approval.");
   for (const q of a.answers ?? []) {
     out.push(`Set ${q.set}, ${q.date}: ${RESULT_WORDS[q.result].toLowerCase()} by ${q.by}${q.walls?.length || q.panels?.length ? `, for ${[...(q.walls ?? []), ...(q.panels ?? [])].join(", ")}` : ""}.${q.file ? ` Signed copy: "${q.file}".` : ""}`);
     for (const c of q.changes ?? []) out.push(`  Change ${changeWords(c)}${c.done ? " Made." : " NOT MADE YET: what it touches waits."}`);
   }
   if (a.needed && got !== all && got) out.push(...s.walls.map((w) => `  ${w.wall}: ${w.approved} of ${w.panels} approved.`));
   out.push(...s.stops.map((t) => `STOP. ${t}`));
-  if (got) out.push("Approval does not release a panel: compare each with the sheets and release it yourself.");
+  if (got) out.push(holes ? "An engineer has to agree to the holes too, before anyone drills." : "Approval does not release a panel: compare each with the sheets and release it yourself.");
   return out;
 }

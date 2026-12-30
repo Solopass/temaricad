@@ -18,7 +18,7 @@ import type { Box } from "../kernel/colorFaces";
 import { wrapText } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
 import { BLUE, GRAY, INK, RED, SMALL, type Strip, fill, fit, frame, line, para, paperOf, rect, roomOf, rowHeight, sheetOf, signatureBox, stroke, table, text, viewTitle, widthOf } from "./approvalPaper";
-import { type ApprovalAnswer, type ApprovalRecord, newIn, sameSent, sentRows } from "./approval";
+import { type ApprovalAnswer, type ApprovalRecord, type NowRow, newIn, sameSent, sentRows } from "./approval";
 import { type Attach, type DetailPage, kindsOf, systemsOf, typicalSheets } from "./approvalDetails";
 import { DIMS, SCALES, type View, background, drawView, mmPerPoint, scaleFor, scaleWords, viewsOf, wallPieces } from "./approvalWalls";
 import { type CutList, type CutPage, type CutPiece, type CutSize, areaText, foldText } from "./cutList";
@@ -96,7 +96,7 @@ interface Row {
   pieces: CutPiece[];
   walls: Map<string, number>;
 }
-interface Draft {
+export interface Draft {
   number: string;
   title: string;
   scale: string;
@@ -116,27 +116,10 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
   const sent = sentRows(walls, i.colors);
   const asks = i.items.filter(forApprover);
   const questions = asks.map(wordingOf);
-  // The same panels and questions are the same set, with its number and date. Anything else is the next one.
-  const before = i.sets ?? [];
-  const last = before[before.length - 1];
-  const panels = sent.map((r) => r.sent);
-  if (info.own && !i.own?.length) throw new Error(`The set is to have pages of "${info.own.name}", and that PDF is not with the job. Add it again, or take it off.`);
-  const own = info.own ? i.own! : [];
-  // What the D sheets say about attaching. Another choice makes another set.
-  const attach = [
-    ...(systemsOf(info.attach).length ? [`typical ${info.attach}: ${kindsOf(info.attachKinds).join(" ")}`] : []),
-    ...(own.length ? [`own pages ${own.map((p) => p.page).join(" ")}: ${pdfPrint(new TextEncoder().encode(own.map((p) => p.image).join("")))}`] : []),
-  ].join("; ") || undefined;
-  const again = !!last && last.details === attach && last.file === i.pdf && JSON.stringify(last.questions) === JSON.stringify(questions) && last.panels.length === panels.length && panels.every((p, k) => sameSent(p, last.panels[k]) && p.panel === last.panels[k].panel && p.count === last.panels[k].count);
-  const no = again ? last.no : (last?.no ?? 0) + 1;
-  const date = again ? last.date : i.date;
-  // Changes are shown against what the approver saw last: the latest set that has an answer, else the one before.
-  const earlier = before.filter((q) => q.no < no);
-  const base = [...earlier].reverse().find((q) => i.answers?.some((a) => a.set === q.no)) ?? earlier[earlier.length - 1];
-  const fresh = base ? newIn(sent, base.panels) : new Map<(typeof sent)[number], number>();
-  const changed = new Set([...fresh].flatMap(([row, k]) => row.keys.slice(row.keys.length - k)));
+  const own = ownPages(info, i.own);
+  const attach = attachKey(info, own);
+  const { no, date, earlier, base, fresh, changed, gone } = setNumber(i, sent, questions, attach);
   const changedNumbers = new Set([...fresh.keys()].map((r) => `${r.sent.color}\n${r.sent.id ?? r.sent.panel}`));
-  const gone = base ? base.panels.filter((p) => !panels.some((q) => q.color === p.color && q.wall === p.wall && (q.id ?? q.panel) === (p.id ?? p.panel))) : [];
   const material = (c: ApprovalColor) => materialOf([info.material, info.thickness].filter(Boolean).join(" "), c.name, c.list.said);
 
   // ---- Every panel number, by color, as they are on the walls ----
@@ -198,18 +181,26 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
   // ---- The cover, which names all sheets ----
   const cover: Draft = { number: "C-1", title: "COVER", scale: "NONE", marks: [] };
   const sheets = ["C-1", ...drafts.map((d) => d.number)];
-  coverSheet(cover.marks, i, all, material, [{ number: "C-1", title: "Cover" }, ...drafts.map((d) => ({ number: d.number, title: d.title }))], room, units, total, asks.length, no, date, base ? [...changeLines(base, [...fresh], gone, i.colors.length > 1), ...(base.details !== attach ? [`The attachment details are not the same as in set ${base.no}.`] : [])] : []);
+  const listed = [{ number: "C-1", title: "Cover" }, ...drafts.map((d) => ({ number: d.number, title: d.title }))];
+  const since = base ? [...changeLines(base, [...fresh], gone, i.colors.length > 1), ...(base.details !== attach ? [`The attachment details are not the same as in set ${base.no}.`] : [])] : [];
+  coverSheet(cover.marks, {
+    info, pdf: i.pdf, subtitle: "PANEL DRAWINGS FOR APPROVAL", sheets: listed, since,
+    facts: [["SENT TO", info.sentTo ?? ""], ["DATE", date], ["SET", String(no)], ["FROM THE DRAWINGS", i.pdf], ["PANELS", String(total)], ["OPEN QUESTIONS", String(asks.length)]],
+    key: (m, x, y) => colorKey(m, x, y, i, all, material, units),
+    notes: [
+      "Fabrication starts only after this set is approved in writing.",
+      "Sizes are the visible face unless they are marked as cut sizes.",
+      `Sizes come from ${i.pdf}, dated as sent. Site conditions are to be confirmed by the approver.`,
+      "Joints are as drawn. Colors are to be confirmed against a sample.",
+      "Weights are estimates for handling, of the panel only.",
+      "Attachment and engineering are by others unless shown.",
+    ],
+  }, room);
   drafts.unshift(cover);
 
-  const strip = (d: Draft): Strip => ({
-    ...(info.company ? { company: info.company } : {}), ...(info.address ? { address: info.address } : {}), ...(info.phone ? { phone: info.phone } : {}), ...(info.logo ? { logo: info.logo } : {}),
-    log: [...earlier.map((q) => ({ rev: String(q.no - 1), date: q.date, what: "FOR APPROVAL" })), { rev: String(no - 1), date, what: "FOR APPROVAL" }],
-    title: d.title, job: info.job || i.pdf.replace(/\.pdf$/i, ""), ...(info.jobAddress ? { jobAddress: info.jobAddress } : {}), ...(info.drawnBy ? { drawnBy: info.drawnBy } : {}), ...(info.ref ? { ref: info.ref } : {}),
-    scale: d.scale, date, number: d.number, revision: String(no - 1),
-  });
-  const pdf = pdfBytes(plotSheets(drafts.map((d) => sheetOf(paper, [...d.marks, ...frame(paper, strip(d))])), { paper: { id: "set", label: "set", w: paper.w, h: paper.h }, landscape: false, scale: 1, title: `${info.job || i.pdf} approval set`, compress: true }).pdf);
+  const pdf = bindSet(drafts, info, paper, i.pdf, earlier, no, date);
 
-  const record: ApprovalRecord = { no, date, file: i.pdf, sheets, panels, questions, ...(attach ? { details: attach } : {}) };
+  const record: ApprovalRecord = { no, date, file: i.pdf, sheets, panels: sent.map((r) => r.sent), questions, ...(attach ? { details: attach } : {}) };
   const message = [
     `Please find attached the panel drawings for approval: ${info.job || i.pdf} (${n(total, "panel")}, set ${no}, ${date}).`,
     ...(base ? [`What changed since set ${base.no} is clouded on the walls and listed on the cover.`] : []),
@@ -221,8 +212,48 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
   return { pdf, sheets, message, record };
 }
 
+/** The pages of the user's own details that the set is to have. Throws where they are not with the job. */
+export function ownPages(info: ApprovalInfo, pages: DetailPage[] | undefined): DetailPage[] {
+  if (info.own && !pages?.length) throw new Error(`The set is to have pages of "${info.own.name}", and that PDF is not with the job. Add it again, or take it off.`);
+  return info.own ? pages! : [];
+}
+/** What the D sheets say about attaching. Another choice makes another set. */
+export const attachKey = (info: ApprovalInfo, own: DetailPage[]) => [
+  ...(systemsOf(info.attach).length ? [`typical ${info.attach}: ${kindsOf(info.attachKinds).join(" ")}`] : []),
+  ...(own.length ? [`own pages ${own.map((p) => p.page).join(" ")}: ${pdfPrint(new TextEncoder().encode(own.map((p) => p.image).join("")))}`] : []),
+].join("; ") || undefined;
+
+/** Which set this is, and what changed since the one that the approver saw. */
+export function setNumber(i: { pdf: string; date: string; sets?: ApprovalRecord[]; answers?: ApprovalAnswer[] }, sent: NowRow[], questions: string[], attach: string | undefined) {
+  // The same panels and questions are the same set, with its number and date. Anything else is the next one.
+  const before = i.sets ?? [];
+  const last = before[before.length - 1];
+  const panels = sent.map((r) => r.sent);
+  const again = !!last && last.details === attach && last.file === i.pdf && JSON.stringify(last.questions) === JSON.stringify(questions) && last.panels.length === panels.length && panels.every((p, k) => sameSent(p, last.panels[k]) && p.panel === last.panels[k].panel && p.count === last.panels[k].count);
+  const no = again ? last.no : (last?.no ?? 0) + 1;
+  const date = again ? last.date : i.date;
+  // Changes are shown against what the approver saw last: the latest set that has an answer, else the one before.
+  const earlier = before.filter((q) => q.no < no);
+  const base = [...earlier].reverse().find((q) => i.answers?.some((a) => a.set === q.no)) ?? earlier[earlier.length - 1];
+  const fresh = base ? newIn(sent, base.panels) : new Map<NowRow, number>();
+  const changed = new Set([...fresh].flatMap(([row, k]) => row.keys.slice(row.keys.length - k)));
+  const gone = base ? base.panels.filter((p) => !panels.some((q) => q.color === p.color && q.wall === p.wall && (q.id ?? q.panel) === (p.id ?? p.panel))) : [];
+  return { no, date, earlier, base, fresh, changed, gone };
+}
+
+/** The sheets with their frames as one PDF. */
+export function bindSet(drafts: Draft[], info: ApprovalInfo, paper: ReturnType<typeof paperOf>, pdfName: string, earlier: ApprovalRecord[], no: number, date: string): Uint8Array {
+  const strip = (d: Draft): Strip => ({
+    ...(info.company ? { company: info.company } : {}), ...(info.address ? { address: info.address } : {}), ...(info.phone ? { phone: info.phone } : {}), ...(info.logo ? { logo: info.logo } : {}),
+    log: [...earlier.map((q) => ({ rev: String(q.no - 1), date: q.date, what: "FOR APPROVAL" })), { rev: String(no - 1), date, what: "FOR APPROVAL" }],
+    title: d.title, job: info.job || pdfName.replace(/\.pdf$/i, ""), ...(info.jobAddress ? { jobAddress: info.jobAddress } : {}), ...(info.drawnBy ? { drawnBy: info.drawnBy } : {}), ...(info.ref ? { ref: info.ref } : {}),
+    scale: d.scale, date, number: d.number, revision: String(no - 1),
+  });
+  return pdfBytes(plotSheets(drafts.map((d) => sheetOf(paper, [...d.marks, ...frame(paper, strip(d))])), { paper: { id: "set", label: "set", w: paper.w, h: paper.h }, landscape: false, scale: 1, title: `${info.job || pdfName} approval set`, compress: true }).pdf);
+}
+
 /** What the cover of a later set says is different, wall by wall. */
-function changeLines(base: ApprovalRecord, fresh: [ReturnType<typeof sentRows>[number], number][], gone: ApprovalRecord["panels"], several: boolean): string[] {
+export function changeLines(base: ApprovalRecord, fresh: [NowRow, number][], gone: ApprovalRecord["panels"], several: boolean): string[] {
   const walls = new Map<string, { fresh: string[]; gone: string[] }>();
   const at = (w: string) => walls.get(w) ?? walls.set(w, { fresh: [], gone: [] }).get(w)!;
   const called = (color: string, id: string) => (several ? `${id} (${color})` : id);
@@ -233,7 +264,7 @@ function changeLines(base: ApprovalRecord, fresh: [ReturnType<typeof sentRows>[n
 }
 
 /** A cloud around each group of changed panels of a view, with the number of the revision in a triangle. */
-function clouds(marks: Mark[], v: View, x: number, y: number, changed: Set<string>, rev: number) {
+export function clouds(marks: Mark[], v: View, x: number, y: number, changed: Set<string>, rev: number) {
   const to = (p: Vec2): Vec2 => ({ x: x + DIMS.left + (p.x - v.box.minX) * v.k, y: y + DIMS.bottom + (p.y - v.box.minY) * v.k });
   const groups: Box[] = [];
   for (const q of v.pieces) {
@@ -259,10 +290,10 @@ function clouds(marks: Mark[], v: View, x: number, y: number, changed: Set<strin
 }
 
 const BIG = { row: 9.5, h: 4.8 };
-type Room = ReturnType<typeof roomOf>;
-interface Spot { view: View; sheet: number; x: number; y: number; no: number }
+export type Room = ReturnType<typeof roomOf>;
+export interface Spot { view: View; sheet: number; x: number; y: number; no: number }
 /** Where each view goes: in rows from the top, a new sheet when no more fits. */
-function arrange(views: View[], room: Room): Spot[] {
+export function arrange(views: View[], room: Room): Spot[] {
   const places: Spot[] = [];
   let [sheet, x, top, high, on] = [0, room.x0, room.y1, 0, 0];
   for (const view of views) {
@@ -274,30 +305,63 @@ function arrange(views: View[], room: Room): Spot[] {
   }
   return places;
 }
-const sheetsOf = (places: Spot[]) => (places.length ? places[places.length - 1].sheet + 1 : 0);
+export const sheetsOf = (places: Spot[]) => (places.length ? places[places.length - 1].sheet + 1 : 0);
 type MaterialOf = (c: ApprovalColor) => ReturnType<typeof materialOf>;
 
-function coverSheet(marks: Mark[], i: ApprovalInput, all: Row[], material: MaterialOf, sheets: { number: string; title: string }[], room: Room, units: SheetUnits, total: number, asks: number, no: number, date: string, since: string[]) {
-  const { info } = i;
+export interface Cover {
+  info: ApprovalInfo;
+  /** The job's name where none was typed. */
+  pdf: string;
+  subtitle: string;
+  facts: [string, string][];
+  sheets: { number: string; title: string }[];
+  /** The key below the list of sheets: what the colors or holes are. Gives back where it ends. */
+  key(marks: Mark[], x: number, y: number): number;
+  notes: string[];
+  /** What the approver is to check, where it is not panels to make. */
+  check?: string;
+  since: string[];
+  /** Boxes to sign below the approver's. Gives back where they end. */
+  signed?(marks: Mark[], x: number, y: number, w: number): number;
+}
+export function coverSheet(marks: Mark[], c: Cover, room: Room) {
+  const { info } = c;
   const wide = room.x1 - room.x0;
   const signW = 230;
   const left = wide - signW - 20;
   let y = room.y1 - 8;
   if (info.company) y = para(marks, info.company, room.x0, y, 12, left, { bold: true }) - 6;
-  y = para(marks, info.job || i.pdf.replace(/\.pdf$/i, ""), room.x0, y, 22, left, { bold: true });
+  y = para(marks, info.job || c.pdf.replace(/\.pdf$/i, ""), room.x0, y, 22, left, { bold: true });
   if (info.jobAddress) y = para(marks, info.jobAddress, room.x0, y, 9, left);
   y -= 4;
-  y = para(marks, "PANEL DRAWINGS FOR APPROVAL", room.x0, y, 11, left, { bold: true }) - 4;
-  for (const [name, v] of [["SENT TO", info.sentTo ?? ""], ["DATE", date], ["SET", String(no)], ["FROM THE DRAWINGS", i.pdf], ["PANELS", String(total)], ["OPEN QUESTIONS", String(asks)]]) {
+  y = para(marks, c.subtitle, room.x0, y, 11, left, { bold: true }) - 4;
+  for (const [name, v] of c.facts) {
     marks.push(text(name, room.x0, y - 6, 5, { bold: true }), text(fit(v, 5.5, left - 90).str, room.x0 + 85, y - 6, 5.5));
     if (!v) marks.push(line(room.x0 + 85, y - 7, room.x0 + 230, y - 7, 0.25));
     y -= 11;
   }
   y -= 6;
   marks.push(text("SHEETS", room.x0, y - 7, 7, { bold: true }));
-  y = table(marks, room.x0, y - 11, [45, 180], [["SHEET", "WHAT IS ON IT"], ...sheets.map((s) => [s.number, s.title])], BIG);
-  y -= 10;
-  marks.push(text("COLORS", room.x0, y - 7, 7, { bold: true }));
+  y = table(marks, room.x0, y - 11, [45, 180], [["SHEET", "WHAT IS ON IT"], ...c.sheets.map((s) => [s.number, s.title])], BIG);
+  y = c.key(marks, room.x0, y - 10) - 10;
+  marks.push(text("GENERAL NOTES", room.x0, y - 7, 7, { bold: true }));
+  y -= 11;
+  c.notes.forEach((t, k) => { y = para(marks, `${k + 1}. ${t}`, room.x0, y, 5, left); });
+  let under = signatureBox(marks, room.x1 - signW, room.y1, signW, c.check) - 6;
+  if (c.signed) under = c.signed(marks, room.x1 - signW, under, signW) - 6;
+  if (c.since.length) {
+    marks.push(text("WHAT CHANGED", room.x1 - signW, under - 7, 7, { bold: true, color: RED }));
+    under -= 11;
+    for (const [k, line_] of c.since.entries()) {
+      if (under - 24 < room.y0) { para(marks, `And ${c.since.length - k} more walls. The clouds on the walls show them.`, room.x1 - signW, under, 4, signW); break; }
+      under = para(marks, line_, room.x1 - signW, under, 4, signW) - 1;
+    }
+  }
+}
+
+/** The key of the colors, with their material, number of panels and area. */
+function colorKey(marks: Mark[], x: number, y: number, i: ApprovalInput, all: Row[], material: MaterialOf, units: SheetUnits): number {
+  marks.push(text("COLORS", x, y - 7, 7, { bold: true }));
   const keyRows = i.colors.map((c) => {
     const mine = all.filter((r) => r.color === c.name);
     const m = material(c);
@@ -305,33 +369,13 @@ function coverSheet(marks: Mark[], i: ApprovalInput, all: Row[], material: Mater
   });
   const widths = [165, 190, 40, 60];
   let ky = y - 11 - rowHeight(["COLOR"], BIG.row, BIG.h);
-  y = table(marks, room.x0, y - 11, widths, [["COLOR", "MATERIAL AND THICKNESS", "PANELS", "AREA"], ...keyRows], { right: [2, 3], ...BIG });
+  const end = table(marks, x, y - 11, widths, [["COLOR", "MATERIAL AND THICKNESS", "PANELS", "AREA"], ...keyRows], { right: [2, 3], ...BIG });
   for (const [k, c] of i.colors.entries()) {
     const h = rowHeight(keyRows[k], BIG.row, BIG.h);
     ky -= h;
-    marks.push(fill(rect(room.x0 + 1, ky + (h - 6) / 2, 9, 6), c.paint), stroke(rect(room.x0 + 1, ky + (h - 6) / 2, 9, 6), 0.2));
+    marks.push(fill(rect(x + 1, ky + (h - 6) / 2, 9, 6), c.paint), stroke(rect(x + 1, ky + (h - 6) / 2, 9, 6), 0.2));
   }
-  y -= 10;
-  marks.push(text("GENERAL NOTES", room.x0, y - 7, 7, { bold: true }));
-  y -= 11;
-  const notes = [
-    "Fabrication starts only after this set is approved in writing.",
-    "Sizes are the visible face unless they are marked as cut sizes.",
-    `Sizes come from ${i.pdf}, dated as sent. Site conditions are to be confirmed by the approver.`,
-    "Joints are as drawn. Colors are to be confirmed against a sample.",
-    "Weights are estimates for handling, of the panel only.",
-    "Attachment and engineering are by others unless shown.",
-  ];
-  notes.forEach((t, k) => { y = para(marks, `${k + 1}. ${t}`, room.x0, y, 5, left); });
-  let under = signatureBox(marks, room.x1 - signW, room.y1, signW) - 6;
-  if (since.length) {
-    marks.push(text("WHAT CHANGED", room.x1 - signW, under - 7, 7, { bold: true, color: RED }));
-    under -= 11;
-    for (const [k, line_] of since.entries()) {
-      if (under - 24 < room.y0) { para(marks, `And ${since.length - k} more walls. The clouds on the walls show them.`, room.x1 - signW, under, 4, signW); break; }
-      under = para(marks, line_, room.x1 - signW, under, 4, signW) - 1;
-    }
-  }
+  return end;
 }
 
 function listSheets(i: ApprovalInput, all: Row[], material: MaterialOf, room: Room, units: SheetUnits, changed: Set<string>, since?: number): Draft[] {
@@ -520,18 +564,25 @@ function detailSheets(i: ApprovalInput, all: Row[], room: Room, units: SheetUnit
       }
     }
   });
-  const sheetsOfOwn = own.map((_, k) => `D-${2 + typical.length + k}`);
-  const attached = [
-    ...(typical.length ? [`typical details on ${typical.map((_, k) => `D-${2 + k}`).join(", ")}, to be confirmed`] : []),
-    ...(own.length ? [`as given on ${sheetsOfOwn.join(", ")}`] : []),
-  ].join("; ");
-  marks.push(text(`HOW THE PANELS ARE ATTACHED: ${attached || "not given in this set. By others unless shown"}.`, room.x0, room.y0, 3.6, { bold: true, color: RED }));
+  const attached = attachedSheets(drafts.length + 1, i.info, typical, own, room);
+  marks.push(text(`HOW THE PANELS ARE ATTACHED: ${attached.said || "not given in this set. By others unless shown"}.`, room.x0, room.y0, 3.6, { bold: true, color: RED }));
   if (i.colors.length > 3) marks.push(text(`Details of the other colors follow the same folds as listed on the panel list.`, room.x0, room.y0 + 7, 3.4, { color: GRAY }));
+  drafts.push(...attached.drafts);
+  return drafts;
+}
+
+/** The sheets about attaching, from D-`from` on, and what the first D sheet says about them. */
+export function attachedSheets(from: number, info: ApprovalInfo, typical: ReturnType<typeof typicalSheets>, own: DetailPage[], room: Room): { said: string; drafts: Draft[] } {
+  const drafts: Draft[] = [];
+  const said = [
+    ...(typical.length ? [`typical details on ${typical.map((_, k) => `D-${from + k}`).join(", ")}, to be confirmed`] : []),
+    ...(own.length ? [`as given on ${own.map((_, k) => `D-${from + typical.length + k}`).join(", ")}`] : []),
+  ].join("; ");
   for (const t of typical) {
     const m: Mark[] = [...t.marks];
     para(m, `TYPICAL, TO BE CONFIRMED: ${t.system.toUpperCase()} PANELS`, room.x0, room.y1, 8, room.x1 - room.x0, { bold: true, color: RED });
     para(m, `These are general details, not those of a chosen product, and no engineer has checked them. Sizes on them are typical, not measured from this job. ${t.assumed}`, room.x0, room.y0 + 16, 3.6, room.x1 - room.x0, { color: RED });
-    drafts.push({ number: `D-${drafts.length + 1}`, title: "TYPICAL DETAILS", scale: "AS NOTED", marks: m });
+    drafts.push({ number: `D-${from + drafts.length}`, title: "TYPICAL DETAILS", scale: "AS NOTED", marks: m });
   }
   for (const p of own) {
     const m: Mark[] = [];
@@ -539,13 +590,13 @@ function detailSheets(i: ApprovalInput, all: Row[], room: Room, units: SheetUnit
     const [w, h] = [p.w * k, p.h * k];
     const [x, y] = [room.x0 + (room.x1 - room.x0 - w) / 2, room.y0 + 10];
     m.push({ t: "image", href: p.image, at: [{ x, y }, { x: x + w, y }, { x, y: y + h }], rings: [rect(x, y, w, h)], opacity: 1 }, stroke(rect(x, y, w, h), 0.25));
-    m.push(text(fit(`ATTACHMENT DETAILS AS GIVEN: ${i.info.own!.name}, page ${p.page}`, 4.5, room.x1 - room.x0, true).str, room.x0, room.y0, 4.5, { bold: true }));
-    drafts.push({ number: `D-${drafts.length + 1}`, title: "ATTACHMENT DETAILS", scale: "NOT TO SCALE", marks: m });
+    m.push(text(fit(`ATTACHMENT DETAILS AS GIVEN: ${info.own!.name}, page ${p.page}`, 4.5, room.x1 - room.x0, true).str, room.x0, room.y0, 4.5, { bold: true }));
+    drafts.push({ number: `D-${from + drafts.length}`, title: "ATTACHMENT DETAILS", scale: "NOT TO SCALE", marks: m });
   }
-  return drafts;
+  return { said, drafts };
 }
 
-function questionSheets(asks: JobItem[], pdf: string, room: Room): Draft[] {
+export function questionSheets(asks: JobItem[], pdf: string, room: Room): Draft[] {
   const drafts: Draft[] = [];
   let marks: Mark[] = [];
   let y = 0;

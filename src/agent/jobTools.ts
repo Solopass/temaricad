@@ -7,6 +7,8 @@ import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf, samePanel } from "../
 import { lengthText } from "../kernel/readPanels";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
+import { type Approval, approvalLines } from "../state/approval";
+import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo } from "../state/approvalSet";
 import { areaText } from "../state/cutList";
 import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type JobInput, type ListRun, isHoleJob, jobFileText, readJobFile, runHoleJob, runListJob } from "../state/jobFile";
 import { carryJob } from "../state/carryJob";
@@ -129,6 +131,33 @@ const pdfsOpen = async <T,>(bytes: Uint8Array, work: (file: Awaited<ReturnType<t
 const forModel = (s: string) => s.replace(/, with pages\./, ", with page.").replace(/ To go on with this job and a newer version.*$/, "").replace("Make a new job for this one", "Give folder a new name")
   .replace(/ Say (?:which scale the panels are drawn at|at which scale it was printed)\./, " Ask the user for the scale of the page. Then read_panels takes it as printed, and copy_holes gives the panels their holes.");
 
+const COVER = ["company", "address", "phone", "job", "jobAddress", "sentTo", "ref", "drawnBy"] as const;
+/** The set to send out for approval, with the cover as the user gave it. It never records an answer or changes what waits. */
+function approvalOf(a: Args, asked: string, was: Before): Approval | undefined {
+  if (a.approvalSet === undefined) return undefined;
+  const o = obj(a.approvalSet, "approvalSet");
+  onlyKeys(o, [...COVER], "approvalSet");
+  const flat = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
+  const info: ApprovalInfo = Object.fromEntries(COVER.flatMap((k) => {
+    const v = o[k];
+    if (v === undefined) return [];
+    if (typeof v !== "string" || !v.trim() || v.length > 200) return fail(`approvalSet.${k} must be text.`);
+    if (!flat(asked).includes(flat(v.trim()))) return fail(`Nothing was done. approvalSet.${k} ${JSON.stringify(v)} does not stand in asked, the words of the user. If the user didn't say it, leave it out: the set then leaves that place empty.`);
+    return [[k, v.trim()]];
+  }));
+  return { ...was.job?.approval, info: { ...was.job?.approval?.info, ...info } };
+}
+/** What both answers say about approval. */
+function approvalTold(run: ListRun | HolesRun, holes: boolean) {
+  const made = run.files.some((f) => f.name === APPROVAL_FILE);
+  const judged = run.done.approval;
+  const lines = judged && (judged.record.needed || judged.record.answers) ? approvalLines(judged, holes) : [];
+  return {
+    told: { ...(made ? { approvalSet: `"${APPROVAL_FILE}", with the words to send in "${APPROVAL_MESSAGE}".` } : {}), ...(lines.length ? { approval: lines } : {}) },
+    say: `${made ? "that the approval set is in the folder, to be looked through and sent by the user; " : ""}${made || lines.length ? "that only the user records the approver's answer, in the window or with tcad job, never you; " : ""}`,
+  };
+}
+
 /** Questions and things to look at: all of them where they fit, else the first and where the rest stands. */
 const lines = (items: JobItem[], most: number) => short(items.map((q) => `${q.no}. ${wordingOf(q)}`), most);
 
@@ -173,7 +202,7 @@ const again = (folder: string, tool: string) => `After an answer from the user c
 
 export const JOB_HANDLERS: Record<string, Handler> = {
   async run_cut_list_job(a, host) {
-    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", ...HARDWARE_KEYS, "measured", "take", "folder", "answered", ...OWN], "run_cut_list_job");
+    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", ...HARDWARE_KEYS, "measured", "take", "approvalSet", "folder", "answered", ...OWN], "run_cut_list_job");
     const bytes = bytesOf(a);
     const was = beforeOf(a, bytes);
     if (isHoleJob(was.job)) fail(`The folder "${String(a.folder)}" has a job that adds holes. Leave folder out, or give a new name.`);
@@ -220,6 +249,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       colors: all ? [] : [{ ...was.job?.colors?.find((c) => c.color.toLowerCase() === color.toLowerCase()), color, ...(name ? { name } : {}) }],
       ...(pages ? { pages } : {}),
       ...(cuts === undefined ? {} : { cuts }),
+      ...(a.approvalSet === undefined ? {} : { approval: approvalOf(a, asked, was) }),
       ...Object.fromEntries(([...FOLD_KEYS, "bend", "gap", "profileLength", "fastenerSpacing", "fastenerEnd"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
       ...(a.margin === undefined ? {} : { margin: trimSaid(a.margin) }),
       ...(a.notches === undefined ? {} : { notches: (a.notches as string).trim() }),
@@ -250,7 +280,9 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       const unsure = lists.reduce((s, l) => s + unsureIn(l), 0);
       const shaped = lists.flatMap((l) => l.list.sizes.filter((s) => !s.rect).map((s) => ({ ...s, units: l.list.units })));
       const c = run.cuts;
+      const set_ = approvalTold(run, false);
       return {
+        ...set_.told,
         status: statusOf(unsure, count),
         colors: lists.map((l) => ({ color: l.name, panels: l.list.count, sizes: l.list.sizes.length, faceArea: areaText(l.list.face, l.list.units), ...(l.list.fold ? { cutArea: areaText(l.list.order, l.list.units) } : {}), ...(l.stock ? { fullSheets: boughtOf(l.list, l.stock) } : {}), doubtful: unsureIn(l) })),
         waiting: short(waitingIn(run.done), 25),
@@ -258,7 +290,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
         ...(others.length ? { notInThisJob: short(others, 12) } : {}),
         ...(c ? { cuttingFiles: { files: c.files, forPanels: c.inFiles, of: c.panels, ...(c.sheets ? { onFullSheets: short(sheetsText(c.sheets), 8) } : {}), ...(c.left.length ? { withoutFile: c.left.map((l) => ({ panels: l.panels.slice(0, 20).join(", "), why: l.why })) } : {}), ...(c.renamed.length ? { newNumbers: short(c.renamed.map((r) => `${r.from} is ${r.to}`), 20) } : {}), check: short(c.check, 8) } } : {}),
         ...told,
-        tellUser: `${tellUser(unsure, lists.every((l) => l.list.fold), lists.every((l) => l.list.waste !== null), lists.reduce((s, l) => s + l.list.pieces.filter((p) => p.hand === "size" && !p.out).length, 0), shaped.reduce((s, q) => s + q.count, 0))} Also say: ${ASK(asks)}${c ? `that nobody has checked the cutting files, and every point of their check${c.sheets ? " and of onFullSheets" : ""}; ` : ""}how many panels wait for an answer, as in waiting; the folder. Never call panels ready to cut, also those without an open question: only the user releases panels.${lists.some((l) => l.stock) ? SHEETS_TOO : ""}`,
+        tellUser: `${tellUser(unsure, lists.every((l) => l.list.fold), lists.every((l) => l.list.waste !== null), lists.reduce((s, l) => s + l.list.pieces.filter((p) => p.hand === "size" && !p.out).length, 0), shaped.reduce((s, q) => s + q.count, 0))} Also say: ${ASK(asks)}${c ? `that nobody has checked the cutting files, and every point of their check${c.sheets ? " and of onFullSheets" : ""}; ` : ""}how many panels wait for an answer, as in waiting; ${set_.say}the folder. Never call panels ready to cut, also those without an open question: only the user releases panels.${lists.some((l) => l.stock) ? SHEETS_TOO : ""}`,
         next: `The job is done, so don't count, read or draw these panels again. ${c ? 'If the user gave the drawing or the cutting files a name of their own: save_drawing with it, and export_panel_cuts without panels. ' : ""}correct_cut_list and export_cut_list go on from this list. ${again(told.folder, "run_cut_list_job")}`,
         ...sent,
       };
@@ -267,7 +299,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
 
   async run_hole_job(a, host) {
     const EDGES = ["sides", ...CUT_SIDES] as const;
-    onlyKeys(a, ["path", "asked", "panels", "page", "from", "leave", ...EDGES, "except", "spacing", "thickness", "holeSize", "folder", "answered", ...OWN], "run_hole_job");
+    onlyKeys(a, ["path", "asked", "panels", "page", "from", "leave", ...EDGES, "except", "spacing", "thickness", "holeSize", "approvalSet", "folder", "answered", ...OWN], "run_hole_job");
     const bytes = bytesOf(a);
     const was = beforeOf(a, bytes);
     if (was.job && !isHoleJob(was.job)) fail(`The folder "${String(a.folder)}" has a cut list job. Leave folder out, or give a new name.`);
@@ -310,23 +342,26 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       ...(a.spacing === undefined ? {} : { spacing: size("spacing", a.spacing) }),
       ...(a.thickness === undefined ? {} : { thickness: size("thickness", a.thickness) }),
       ...(holeSize === undefined ? {} : { holeSize }),
+      ...(a.approvalSet === undefined ? {} : { approval: approvalOf(a, asked, was) }),
     };
     return pdfsOpen(bytes, async (file) => {
       const sheets = jobSheets(a, bytes, file);
       const { version, loadSeq } = store();
-      const run = (await runHoleJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, page: sheets.page, ...(answered ? { answered } : {}) }))!;
+      const run = (await runHoleJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, withoutOwnPages: true, page: sheets.page, ...(answered ? { answered } : {}) }))!;
       if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was written. Try again.");
       const { told, sent, asks } = await handOver(run, a, was, host, null);
       const { panels: made, result } = run.done;
       const holes = made.reduce((s, p) => s + p.holes, 0);
       const cut = told.files.includes("Cutting files.zip");
+      const set_ = approvalTold(run, true);
       return {
+        ...set_.told,
         status: `NOT CHECKED: ${n(holes, "hole")} on ${n(made.length, "panel")}.`,
         waiting: countText(totalOf(run.done.open)),
         panels: short(made.map((p) => `${p.panel}, ${p.size}: ${n(p.holes, "hole")}, ${p.across} across, ${p.down} down`), 40),
         ...(result.bare.length ? { stayWithoutHoles: result.bare } : {}),
         ...told,
-        tellUser: `Say in your answer: which panels got holes${result.bare.length ? ` and that ${result.bare.slice(0, 20).join(", ")} stay without` : ""}; ${ASK(asks)}${cut ? "that the cutting files are only for the panels that got holes; " : "that there are no cutting files yet and why; "}that nobody has checked the holes, and an engineer has to agree before anyone drills; the folder. Never call it ready to cut or drill.`,
+        tellUser: `Say in your answer: which panels got holes${result.bare.length ? ` and that ${result.bare.slice(0, 20).join(", ")} stay without` : ""}; ${ASK(asks)}${cut ? "that the cutting files are only for the panels that got holes; " : "that there are no cutting files yet and why; "}that nobody has checked the holes, and an engineer has to agree before anyone drills; ${set_.say}the folder. Never call it ready to cut or drill.`,
         next: `The job is done, with the dimensions from the edges, so don't read these panels or copy holes again. If the user gave the drawing a name of its own: save_drawing with it. For cutting files of all panels of the sheet, or under a name of its own: export_panel_cuts without panels. ${again(told.folder, "run_hole_job")}`,
         ...sent,
       };
