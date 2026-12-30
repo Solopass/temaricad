@@ -13,6 +13,8 @@ export interface CutFix {
   out?: true;
   /** Right as it is: counted, and no doubt about it. */
   keep?: true;
+  /** Its panel type by its code, such as M5, where several types are painted in one color (state/panelTypes). */
+  type?: string;
   /** What was meant, to tell when a correction fits no panel any more. */
   color?: string;
 }
@@ -223,8 +225,8 @@ export function readCutFixes(raw: unknown): CutFixes[] {
       pdf: { name: p.name, ...(typeof p.path === "string" && p.path && p.path.length <= 4000 ? { path: p.path } : {}), bytes: p.bytes, print: p.print },
       panels: list(f.panels, (x): CutFix | null => {
         if (!text(x.panel) || !placeOf(x.panel)) return null;
-        const fix: CutFix = { panel: x.panel, ...(side(x.width) ? { width: x.width } : {}), ...(side(x.height) ? { height: x.height } : {}), ...(x.out === true ? { out: true } : {}), ...(x.keep === true ? { keep: true } : {}), ...(text(x.color) ? { color: x.color } : {}) };
-        return fix.width || fix.height || fix.out || fix.keep ? fix : null;
+        const fix: CutFix = { panel: x.panel, ...(side(x.width) ? { width: x.width } : {}), ...(side(x.height) ? { height: x.height } : {}), ...(x.out === true ? { out: true } : {}), ...(x.keep === true ? { keep: true } : {}), ...(text(x.type) ? { type: x.type } : {}), ...(text(x.color) ? { color: x.color } : {}) };
+        return fix.width || fix.height || fix.out || fix.keep || fix.type ? fix : null;
       }),
       areas: list(f.areas, (x) => (text(x.panel) && placeOf(x.panel) && typeof x.out === "boolean" ? { panel: x.panel, out: x.out } : null)),
       sizes: list(f.sizes, (x) => (text(x.color) && pair(x.from) && pair(x.to) ? { color: x.color, from: [...x.from] as [number, number], to: [...x.to] as [number, number] } : null)),

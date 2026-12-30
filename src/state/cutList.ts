@@ -12,6 +12,7 @@ import { type Vec2, dist } from "../kernel/vec";
 import { EVERY_LINE } from "../io/pdfSheet";
 import { edgeLines } from "./edgeParts";
 import { type OutlinedPanel, outlinedPanels } from "./outlined";
+import { codesIn, colorWord, panelTypes, typeMarks } from "./panelTypes";
 import type { OpenPdf } from "./pdfFile";
 import { type Repeat, copiesOf, repeatsOf } from "./repeats";
 
@@ -92,6 +93,8 @@ export interface CutPiece {
   angle?: number;
   /** Why it is not certain. One that is `out` as well was found but not counted. */
   doubt?: string;
+  /** Which type it is, where several are painted in this color: "M5", or "M5 or M6" when nothing says. */
+  type?: string;
   /** What was done by hand: its size, left out, added, or said to be right. */
   hand?: "size" | "out" | "added" | "right";
   /** Its size as it was read, when another one was given. */
@@ -113,6 +116,8 @@ export interface CutArea {
 }
 export interface CutSize {
   id: string;
+  /** As CutPiece.type. */
+  type?: string;
   /** Of the visible face. */
   width: number;
   height: number;
@@ -889,7 +894,7 @@ function putIn(a: CutAdd, r: Read, areas: CutArea[]): Found {
 function correct(p: Found, fix: CutFix) {
   if (fix.out) return void (p.hand = "out");
   const [w, h] = [fix.width ?? p.width, fix.height ?? p.height];
-  if (!fix.width && !fix.height) return void (p.hand ??= "right");
+  if (!fix.width && !fix.height) return void (fix.type && !fix.keep ? 0 : (p.hand ??= "right"));
   p.read ??= [p.width, p.height];
   p.hand = "size";
   resize(p, w, h);
@@ -1095,8 +1100,11 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     resize(p, ...to);
   }
 
+  // ---- Types that share the color ----
+  typesOf(pages, color, pieces, areas, checks);
+
   // ---- One number for each size ----
-  const same = (a: CutPiece, b: CutPiece) => Math.abs(a.width - b.width) < 0.05 && Math.abs(a.height - b.height) < 0.05 && isRect(a) === isRect(b) && (isRect(a) || (a.shape.length === b.shape.length && a.shape.some((_, s) => a.shape.every((q, i) => dist(q, b.shape[(i + s) % b.shape.length]) < 9.6))));
+  const same = (a: CutPiece, b: CutPiece) => a.type === b.type && Math.abs(a.width - b.width) < 0.05 && Math.abs(a.height - b.height) < 0.05 && isRect(a) === isRect(b) && (isRect(a) || (a.shape.length === b.shape.length && a.shape.some((_, s) => a.shape.every((q, i) => dist(q, b.shape[(i + s) % b.shape.length]) < 9.6))));
   const kinds: (typeof pieces)[] = [];
   for (const p of pieces) {
     if (p.out) continue;
@@ -1112,7 +1120,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     for (const p of pieces) if (!p.out && wall.has(p.area) && ((w >= h && Math.abs(p.height - h) < 5 && p.width > w + 25) || (h >= w && Math.abs(p.width - w) < 5 && p.height > h + 25))) p.doubt ??= `Longer than a full panel, which is ${say(Math.max(w, h))}. A joint may be missing on the sheet.`;
   }
   // Someone looked at these.
-  for (const p of pieces) if (p.hand === "added" || (p.fix && !p.fix.out)) delete p.doubt;
+  for (const p of pieces) if (p.hand === "added" || (p.fix && !p.fix.out && (p.fix.keep || p.fix.width || p.fix.height))) delete p.doubt;
   // The most common whole size is number 1; then the rest from large to small, those with something cut out last.
   const common = kinds.filter((k) => isRect(k[0])).sort((a, b) => b.length - a.length || b[0].face - a[0].face)[0];
   kinds.sort((a, b) => Number(b === common) - Number(a === common) || Number(isRect(b[0])) - Number(isRect(a[0])) || b[0].height - a[0].height || b[0].width - a[0].width);
@@ -1136,7 +1144,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     for (const p of k) in_.set(p.area, (in_.get(p.area) ?? 0) + 1);
     const q = k[0];
     const [dw, dh] = reach(q.shape, fold);
-    return { id, width: q.width, height: q.height, cutWidth: wide(boxOf(q.shape)) + dw, cutHeight: q.height + dh, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, its ends plumb and ${say(Math.round((q.height / Math.cos(q.own.slope)) / step) * step)} high, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: k.every((p) => p.drawnSize) ? "on site" : k.every((p) => p.hand === "size" || p.hand === "added") ? "by hand" : w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
+    return { id, ...(q.type ? { type: q.type } : {}), width: q.width, height: q.height, cutWidth: wide(boxOf(q.shape)) + dw, cutHeight: q.height + dh, count: k.length, face, cover: k.length * (face + joint * (q.width + q.height) + joint * joint), rect: isRect(q), words: isRect(q) ? "" : q.own.slope ? `slanted, its ends plumb and ${say(Math.round((q.height / Math.cos(q.own.slope)) / step) * step)} high, down to the ${q.own.slope > 0 ? "left" : "right"}` : shapeWords(q.shape, q.width, q.height, say), written: k.every((p) => p.drawnSize) ? "on site" : k.every((p) => p.hand === "size" || p.hand === "added") ? "by hand" : w && h ? "written" : w ? "width written" : h ? "height written" : "drawn", areas: [...in_], unsure: k.filter((p) => p.doubt).length };
   });
   for (const a of areas) {
     const mine = pieces.filter((p) => p.area === a.letter && (a.out || !p.out));
@@ -1387,13 +1395,91 @@ export interface CutLists {
   units: SheetUnits;
   checks: CutCheck[];
 }
-/** The colors of the color key, each once. Two names for one color are one here, as nothing on the walls tells them apart. */
+// ---- Types that share a color ----
+
+/** A type of the color key, by its codes: "M5", or "P1,P2" for one entry with two. */
+interface KeyType {
+  label: string;
+  codes: string[];
+  name: string;
+}
+const typeFor = (c: SheetColor): KeyType => ({ label: codesIn(c.name!).join(",") || c.name!, codes: codesIn(c.name!), name: c.name! });
+const keyEntries = (pages: CutPage[]) => namedOn(pages).filter((c) => c.name);
+/** The types that the color key has for this color, in its order, each once. */
+function keyTypes(pages: CutPage[], color: { rgb: Rgb }): KeyType[] {
+  const out: KeyType[] = [];
+  for (const c of keyEntries(pages)) if (alike(c, color, 3) && !out.some((t) => t.label === typeFor(c).label)) out.push(typeFor(c));
+  return out;
+}
+const codesOfKey = (pages: CutPage[]) => new Set(keyEntries(pages).flatMap((c) => codesIn(c.name!)));
+/** Whether types of one color can be listed apart: each has its code, and the walls name at least one of them. */
+function apart(pages: CutPage[], types: KeyType[]): boolean {
+  if (types.length < 2 || types.some((t) => !t.codes.length)) return false;
+  const known = codesOfKey(pages);
+  return pages.some((p) => typeMarks(p.sheet, known).some((m) => types.some((t) => t.codes.includes(m.code))));
+}
+const orList = (all: string[]) => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} or ${all.at(-1)}`);
+
+/**
+ * Says of each panel which type it is, where several share the color. When only some of them were asked for, those of the
+ * others are left out, and those that nothing settles are counted with the first of the key, so that none counts twice.
+ */
+function typesOf(pages: CutPage[], color: SheetColor, pieces: Found[], areas: CutArea[], checks: CutCheck[]) {
+  const given = pieces.some((p) => p.fix?.type);
+  const inKey = keyTypes(pages, color);
+  const split = apart(pages, inKey);
+  if (inKey.length > 1 && !split && !given) {
+    checks.push({ text: `The color key has ${inKey.map((t) => `"${t.name}"`).join(" and ")} in the same color, and nothing on the walls says which is which. All of the color is counted here; ask which panels are which.` });
+    return;
+  }
+  const known = codesOfKey(pages);
+  const others = new Set(keyEntries(pages).filter((c) => !alike(c, color, 3)).flatMap((c) => codesIn(c.name!)));
+  const typeOf = (code: string) => inKey.find((t) => t.codes.includes(code))?.label ?? (others.has(code) ? null : code);
+  const marks = new Map(pages.filter((p) => !unreadable(p.sheet)).map((p) => [p.page, typeMarks(p.sheet, known)]));
+  const clean = (s: string) => s.toUpperCase().replace(/\s+/g, "");
+  const types = panelTypes(pieces.map((p) => ({ page: p.page, area: p.area, ring: p.ring, width: p.width, height: p.height, ...(p.fix?.type ? { given: typeOf(clean(p.fix.type)) ?? clean(p.fix.type) } : {}) })), inKey.map((t) => t.label), typeOf, marks);
+  if (!types) return;
+  const all = [...new Set([...inKey.map((t) => t.label), ...types.flatMap((t) => (t === null ? [] : [t]))])];
+  const either = orList(inKey.length > 1 ? inKey.map((t) => t.label) : all);
+  // The types asked for, by their names. A color chosen by its value asks for all of them.
+  const asked = color.name === null ? inKey : inKey.filter((t) => called(color).some((c) => typeFor(c).label === t.label));
+  const part = split && asked.length > 0 && asked.length < inKey.length;
+  // A type the key doesn't have goes with the one of the color its callout names, else with the first, as one that nothing settles.
+  const owner = (t: string | null) => {
+    const own = inKey.find((k) => k.label === t);
+    if (own) return own;
+    const color = [...marks.values()].flat().find((m) => m.code === t && m.color)?.color;
+    return inKey.find((k) => color && colorWord(k.name) === color) ?? inKey[0];
+  };
+  const count = new Map<string, number>();
+  let [elsewhere, unsettled] = [0, 0];
+  pieces.forEach((p, i) => {
+    const t = types[i];
+    const skipped = areas.find((a) => a.letter === p.area)!.out || p.out;
+    if (!skipped && t !== null) count.set(t, (count.get(t) ?? 0) + 1);
+    const other = part && !asked.includes(owner(t));
+    p.type = t ?? either;
+    if (other) {
+      if (!skipped) t === null ? unsettled++ : elsewhere++;
+      p.out = true;
+      delete p.doubt;
+    } else if (t === null && !skipped) {
+      p.doubt = [p.doubt, `It can be ${either}: they are painted alike, and no callout on the sheet settles it. Ask, and give its type.`].filter(Boolean).join(" ");
+    }
+  });
+  if (count.size) checks.push({ text: `This color stands for ${all.join(" and ")}. By the callouts on the sheet${given ? " and what was given by hand" : ""}: ${[...count].map(([t, k]) => `${n(k, "panel")} ${t}`).join(", ")}. Compare a few with the sheet.` });
+  if (elsewhere) checks.push({ text: `${n(elsewhere, "panel")} of this color ${elsewhere === 1 ? "is" : "are"} of another type, so not in this list.` });
+  if (unsettled) checks.push({ unsure: "all", text: `${n(unsettled, "panel")} of this color could be ${either}. ${unsettled === 1 ? "It is" : "They are"} counted with ${inKey[0].label}, not here, until someone says which.` });
+  if (pieces.every((p) => p.out) && (elsewhere || unsettled)) throw new CutListProblem(`No panel of this color is settled as ${asked.map((t) => t.label).join(" or ")}.${unsettled ? ` ${n(unsettled, "panel")} could be, and ${unsettled === 1 ? "is" : "are"} counted with ${inKey[0].label} until someone says which.` : ""}`);
+}
+
+/** The colors of the color key, each once. Two names for one color are one here, unless the walls tell their types apart. */
 export function namedColors(pages: CutPage[]): SheetColor[] {
   const out: SheetColor[] = [];
   const plain = (s: string | null) => s!.toLowerCase().replace(/[^a-z0-9]+/g, "");
   for (const p of pages) for (const c of colorKey(p)) {
     if (out.some((q) => [q.name, ...(q.also ?? [])].some((s) => plain(s) === plain(c.name)))) continue;
-    const same = out.find((q) => alike(q, c, 3));
+    const same = apart(pages, keyTypes(pages, c)) ? undefined : out.find((q) => alike(q, c, 3));
     if (same) (same.also ??= []).push(c.name!);
     else out.push({ ...c });
   }

@@ -655,12 +655,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "correct_cut_list",
     description:
-      "Correct the cut list that read_cut_list counted last, and only as the user says: set_size gives a panel its true width, height or both (a number such as P-2 changes all panels of that size, an id only one); leave_out takes one panel or a whole area out; add puts in a panel that was missed. It answers with the new list. Doubts can't be settled here: a person has to look at those panels.",
+      "Correct the cut list that read_cut_list counted last, and only as the user says: set_size gives a panel its true width, height or both (a number such as P-2 changes all panels of that size, an id only one); set_type says which panel type it is where two are painted in one color; leave_out takes one panel or a whole area out; add puts in a panel that was missed. It answers with the new list. Doubts can't be settled here: a person has to look at those panels.",
     inputSchema: obj(
       {
-        action: { type: "string", enum: ["set_size", "leave_out", "add"] },
+        action: { type: "string", enum: ["set_size", "set_type", "leave_out", "add"] },
         panel: { type: "string", description: "Number from the last answer, such as P-2, or an id such as 2:310,455." },
         area: { type: "string", description: "For leave_out: the letter of an area." },
+        type: { type: "string", description: "For set_type: the type's code, such as M5." },
         width: { type: "string", description: 'With its unit: "59 1/2 in".' },
         height: { type: "string", description: 'With its unit: "23 1/4 in".' },
         page: { type: "integer", minimum: 1, description: "For add." },

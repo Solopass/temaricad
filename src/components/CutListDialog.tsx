@@ -579,6 +579,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   };
   const count = () => panel && its && apply("cutlist.keep", its.out ? { panel: panel.key, area: true } : { panel: panel.key, color: words });
   const own = !!panel && (panel.hand === "added" || !!fixes?.panels.some((f) => samePanel(f.panel, panel.key)));
+  const panelType = panel?.type;
+  const typeChoices = useMemo(() => [...new Set(list?.pieces.flatMap((p) => p.type?.split(/ or |, | and /) ?? []) ?? [])].sort(), [list]);
   const doubtful = useMemo(() => list?.pieces.filter((p) => p.doubt && !p.out) ?? [], [list]);
   const next = () => {
     const p = doubtful[(doubtful.findIndex((q) => q.key === one) + 1) % doubtful.length];
@@ -1087,6 +1089,12 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                           <button type="submit" className="mac-btn px-2" disabled={!!busy}>Set Size</button>
                           {alike.length > 1 && <label className="flex items-center gap-1"><input type="checkbox" aria-label="All of this size" checked={typed.all} onChange={(e) => setTyped({ ...typed, all: e.target.checked })} />all {alike.length} of {panel.id}</label>}
                         </form>
+                      )}
+                      {panelType && (
+                        <span className="flex flex-wrap items-center gap-2">
+                          Type: {panelType}
+                          {typeChoices.length > 1 && typeChoices.map((t) => <button key={t} className="mac-btn px-2" disabled={!!busy || t === panelType} onClick={() => apply("cutlist.set", { panel: panel.key, type: t })}>It Is {t}</button>)}
+                        </span>
                       )}
                       <span className="flex flex-wrap gap-2">
                         {panel.doubt && !panel.out && <button className="mac-btn px-2" disabled={!!busy} onClick={count}>It Is Right</button>}
