@@ -1112,6 +1112,12 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   // ---- Types that share the color ----
   typesOf(pages, color, pieces, areas, checks);
 
+  // Corrugated sheet is seldom notched, so a shape on such a wall that is no rectangle is likely a line read wrong, and the
+  // panel beside it with it.
+  const bent = pieces.filter((p) => p.ribbed && !p.out && !p.hand && !isRect(p));
+  const touching = (a: Box, b: Box) => (Math.abs(a.minY - b.minY) < 1 && Math.abs(a.maxY - b.maxY) < 1 && Math.min(Math.abs(a.maxX - b.minX), Math.abs(b.maxX - a.minX)) < 1.5) || (Math.abs(a.minX - b.minX) < 1 && Math.abs(a.maxX - b.maxX) < 1 && Math.min(Math.abs(a.maxY - b.minY), Math.abs(b.maxY - a.minY)) < 1.5);
+  for (const p of pieces) if (p.ribbed && !p.out && !p.hand && !p.doubt && bent.some((q) => q === p || (q.page === p.page && touching(p.box, q.box)))) p.doubt = "A notched panel on a corrugated wall, or the one beside it. Check on the sheet whether it is one straight panel.";
+
   // ---- One number for each size ----
   const same = (a: CutPiece, b: CutPiece) => a.type === b.type && Math.abs(a.width - b.width) < 0.05 && Math.abs(a.height - b.height) < 0.05 && isRect(a) === isRect(b) && (isRect(a) || (a.shape.length === b.shape.length && a.shape.some((_, s) => a.shape.every((q, i) => dist(q, b.shape[(i + s) % b.shape.length]) < 9.6))));
   const kinds: (typeof pieces)[] = [];

@@ -93,3 +93,19 @@ test("ribs are no joints, and they settle the type of a ribbed wall that has no 
   expect(m5.sizes.every((z) => Math.abs(z.height - 12 * 25.4) < 15)).toBe(true);
   expect(m5.pieces.filter((p) => !p.out && p.doubt && p.type === "M5 or M6")).toHaveLength(6);
 });
+
+test("a ribbed sheet painted in parts is one panel, straight across the crests of its wavy end", async () => {
+  const s = new Sheet(48);
+  for (const y of [0, 12, 24]) {
+    // Each row in two shapes with no line between them, the first as wavy at its end as the profile.
+    s.fill([[0, y], [30, y], [30, y + 12], [0, y + 12], [0, y + 9], [3, y + 9], [3, y + 3], [0, y + 3]], GRAY, true);
+    s.board(30, y, 18, 12, GRAY, true);
+    for (const d of [0, 0.5, 1]) for (const up of [3, 9]) s.line([0, y + up + d], [48, y + up + d], 0);
+  }
+  for (const y of [0, 12, 24, 36]) s.line([0, y], [48, y], 0.4);
+  for (const x of [0, 48]) s.line([x, 0], [x, 36], 0.4);
+  TWINS.forEach((name, i) => s.board(900, 400 - i * 20, 20, 12, GRAY).text([926 + (name.length * 0.3 * 7 * 48) / 72, 406 - i * 20], name));
+  const pages = await pagesOf(s.dim(0, 48, -14, '48"').dim(0, 12, -14, '12"', true).text([200, -40], `SCALE: 1/4" = 1'-0"`));
+  const list = makeCutList(pages, namedColors(pages)[0]);
+  expect(list.sizes.map((z) => [Math.round(z.width / 25.4), Math.round(z.height / 25.4), z.count, z.rect])).toEqual([[48, 12, 3, true]]);
+});
