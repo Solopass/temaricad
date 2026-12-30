@@ -627,7 +627,7 @@ You need a PDF of elevations made by a drawing program, not a scan, and what the
 6. **Questions**: press **Copy Questions** and send them.
 7. **Files**: press **Save Whole Job…**. Open the ZIP and read `Read this first.txt`.
 8. **When the answers come**: open the window again, press **Open Saved Job…** and choose the newest ZIP. Type each amount in its field, correct panels, tick what is answered, and save again.
-9. **Before cutting**: compare the orange and green panels with the sheets, press **Release** for those that are right, and save once more. Give the shop only what is in `Released by you`, and have one test panel cut first.
+9. **Before cutting**: compare the green panels with the sheets and press **Release** for those that are right (orange ones can't be released while they wait), and save once more. Give the shop only what is in `Released by you`, and have one test panel cut first.
 
 ### Tutorial 2: Architectural Room with Door & Hatched Floor
 1. **Set Units**: Open `Layout ▸ Architectural (1'-2 1/2")`.
@@ -661,7 +661,7 @@ You need a PDF of elevations made by a drawing program, not a scan, and what the
 1. **Start**: `File ▸ New from Template…`, **One-room plan**.
 2. **Name the Room**: press `Q` until **Room Tag** is chosen, click inside the room and type `Bedroom`.
 3. **Dimension**: `Arrange ▸ Dimension Floor Plan`.
-4. **A Sheet**: press **+** beside the tabs. The new sheet has a large window and a small close-up one; click the small one's border and press **Delete view**. Press **Sheet** to give the sheet a title and number.
-5. **Print**: press `Ctrl+P`, look at the preview and save the PDF.
+4. **A Sheet**: press **+** beside the tabs. The new sheet has a large window and a small close-up one; press `V` to get the arrow back, click the small one's border and press **Delete view**. Press **Sheet** to give the sheet a title and number.
+5. **Print**: press `Ctrl+P` and **Save PDF**. The PDF has the sheet with its window, even though the preview in that window shows the drawing and not the sheet.
 6. **Roof and Views**: go back to the **Model** tab. Choose `Arrange ▸ Roof Plan…` and press **OK**, then `Arrange ▸ Outside Views…` and **OK**. Press `F` to see them all. To print them too, give them sheets of their own, set each window's scale under **Scales** (48 is 1/4" = 1'-0", 96 is 1/8" = 1'-0"), and tick **All sheets in one PDF** when you print.
 
