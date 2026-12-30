@@ -30,7 +30,9 @@ export const stepTodo = (step: StepId) => STEPS.find((s) => s.id === step)!.todo
 export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSame, onShow, onStep }: { items: JobItem[]; /** Answered before, so the last look did not bring them. */ settled: string[]; ticked: string[]; pdf: string; busy: boolean; onTicked(all: string[]): void; /** Leaves the second drawing of something out. */ onSame(leave: string[], color: string): void; onShow(p: Place): void; onStep(to: StepId): void }) {
   const [at, setAt] = useState<{ no: number; place: number } | null>(null);
   const [copied, setCopied] = useState("");
-  const left = unsettled(items, ticked);
+  // The wait for approval has its own step.
+  const shown = items.filter((q) => !q.approval);
+  const left = unsettled(shown, ticked);
   const message = questionsOf(left, pdf);
   const tick = (text: string, on: boolean) => onTicked(on ? [...ticked, text] : ticked.filter((t) => t !== text));
   const show = (q: JobItem) => {
@@ -72,7 +74,7 @@ export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSa
   };
   const group = (title: string, all: JobItem[]) => all.length > 0 && <div><b>{title}</b><ul>{all.map(row)}</ul></div>;
   // Things to know that hold nothing would only stand in the way of what does.
-  const [asks, looks, know] = [items.filter((q) => q.ask), items.filter((q) => !q.ask && q.holds.length), items.filter((q) => !q.ask && !q.holds.length)];
+  const [asks, looks, know] = [shown.filter((q) => q.ask), shown.filter((q) => !q.ask && q.holds.length), shown.filter((q) => !q.ask && !q.holds.length)];
   const old = settled.filter((t) => ticked.includes(t));
   return (
     <div className="flex flex-col gap-2" role="group" aria-label="Questions of this job">
@@ -99,8 +101,12 @@ export function StateLegend({ rows }: { rows: CutRow[] }) {
 }
 export const statePaint = (s: Parameters<typeof stateName>[0]) => STATES.find((q) => q.name === stateName(s))!.color;
 
+const waitsFor = (waits: number[], approval?: number) => {
+  const others = waits.filter((k) => k !== approval);
+  return [...(others.length ? [`no. ${others.join(", ")}`] : []), ...(others.length < waits.length ? ["approval"] : [])].join(" and ");
+};
 /** Every number of the list with a button to release it. Only a person presses it: no command does the same. */
-export function ReleasePanels({ rows, units, busy, picked, onRelease, onBack, onShow }: { rows: CutRow[]; units: SheetUnits; busy: boolean; picked: ReadonlySet<string>; onRelease(keys: string[]): void; onBack(keys: string[]): void; onShow(row: CutRow): void }) {
+export function ReleasePanels({ approvalNo, rows, units, busy, picked, onRelease, onBack, onShow }: { /** The number under which panels wait for approval. */ approvalNo?: number; rows: CutRow[]; units: SheetUnits; busy: boolean; picked: ReadonlySet<string>; onRelease(keys: string[]): void; onBack(keys: string[]): void; onShow(row: CutRow): void }) {
   const several = new Set(rows.map((r) => r.color)).size > 1;
   const free = rows.filter((r) => r.free > r.released);
   const out = rows.filter((r) => r.released);
@@ -116,7 +122,7 @@ export function ReleasePanels({ rows, units, busy, picked, onRelease, onBack, on
                 <td><button className="underline" title="Show it on the page" onClick={() => onShow(r)}><b>{r.id}</b></button>{several ? ` ${r.name}` : ""}</td>
                 <td>{lengthText(r.width, units)} x {lengthText(r.height, units)}</td>
                 <td className="text-right">{r.count}</td>
-                <td>{[...(r.released ? [`${r.released} released`] : []), ...(r.free > r.released ? [`${r.free - r.released} to compare`] : []), ...(r.count > r.free ? [`${r.count - r.free} ${r.count - r.free === 1 ? "waits" : "wait"} for no. ${r.waits.join(", ")}`] : [])].join(", ")}</td>
+                <td>{[...(r.released ? [`${r.released} released`] : []), ...(r.free > r.released ? [`${r.free - r.released} to compare`] : []), ...(r.count > r.free ? [`${r.count - r.free} ${r.count - r.free === 1 ? "waits" : "wait"} for ${waitsFor(r.waits, approvalNo)}`] : [])].join(", ")}</td>
                 <td className="whitespace-nowrap text-right">
                   {r.free > r.released && <button className="mac-btn px-2" aria-label={`Release ${r.id}`} disabled={busy} onClick={() => onRelease([r.key])}>Release</button>}
                   {r.released > 0 && <button className="mac-btn px-2" aria-label={`Take ${r.id} back`} disabled={busy} onClick={() => onBack([r.key])}>Take Back</button>}

@@ -96,7 +96,8 @@ test("from the PDF to the cutting files in one window, and on from the saved job
   expect(w.step()).toContain("Folds");
   await w.type("One fold takes off", "0");
   await w.press("Next: Questions");
-  await w.until(() => w.states().includes("No open question: 15"));
+  // A new job waits for approval, which no tick settles.
+  await w.until(() => w.states().includes("Waiting for an answer: 15"));
 
   // Nothing is released before a person does it, one number at a time.
   await w.press("Next: Approval");
@@ -105,6 +106,11 @@ test("from the PDF to the cutting files in one window, and on from the saved job
   await w.press("Make Approval Set");
   await w.until(() => saved?.name.endsWith("approval set.pdf") && w.el.querySelector('[aria-label="Message to send with the set"]'));
   expect(w.el.querySelector<HTMLTextAreaElement>('[aria-label="Message to send with the set"]')!.value).toContain("Nothing is made until it is signed");
+  expect(w.el.querySelector('[aria-label="Approved panels"]')!.textContent).toContain("0 of 15 approved");
+  await act(async () => w.el.querySelector<HTMLInputElement>('input[name="approvalResult"]')!.click());
+  await w.type("Who answered", "J. Doe");
+  await w.press("Record Answer");
+  await w.until(() => w.el.querySelector('[aria-label="Approved panels"]')?.textContent!.includes("15 of 15 approved"));
   saved = null;
   await w.press("Next: Files");
   await w.press("Release P-1");
@@ -114,6 +120,7 @@ test("from the PDF to the cutting files in one window, and on from the saved job
   const back = readJobZip(saved!.data, saved!.name);
   expect(back.job.asked).toBe("Oak, start with M-77");
   expect(back.job.approval!.info!.company).toBe("Acme Panels");
+  expect(back.job.approval!.answers).toMatchObject([{ set: 1, by: "J. Doe", result: "approved" }]);
   expect(Object.values(back.job.released!)[0]).toMatchObject([{ panel: "P-1", count: 11 }]);
   expect(back.job.answered!.length).toBeGreaterThan(1);
   expect(Object.keys(unzipSync(back.cutting!)).some((f) => f.startsWith("Released by you/"))).toBe(true);

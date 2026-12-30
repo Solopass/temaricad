@@ -344,6 +344,7 @@ async function carryList(i: CarryInput): Promise<CarriedJob | undefined> {
   }
   if (odd.length) notes.push(`Some panels that did not change have another number now: ${listed(uniq(odd))}. Go by the new list.`);
 
+  notes.push(...(run.done.approval?.stops ?? []).map((t) => `STOP. ${t}`));
   // What a person released can be at the shop already.
   const given = Object.values(run.job.released ?? {}).flat().map((r) => r.panel);
   const recalled = [...recalledIn(run.done), ...uniq(panels.filter((p) => p.was && p.was === p.now && given.includes(p.was)).map((p) => `${p.was} is released, and one of them is drawn differently now, with the size as before.`))];

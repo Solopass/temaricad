@@ -57,7 +57,7 @@ export function ApprovalStep({ info, onInfo, items, busy, message, onMake, onPro
       onProblem((e as Error).message);
     }
   };
-  const open = items?.filter((q) => !q.ask && q.holds.length) ?? [];
+  const open = items?.filter((q) => !q.ask && !q.approval && q.holds.length) ?? [];
   const asks = items?.filter(forApprover) ?? [];
   const own = items?.filter((q) => q.ask && !forApprover(q)) ?? [];
   const copy = async () => {

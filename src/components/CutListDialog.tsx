@@ -31,6 +31,8 @@ import { host } from "../api/host";
 import { JobAnswers } from "./JobAnswers";
 import { CutSheets, LeftoverPieces } from "./ShopStock";
 import type { CutSheet } from "../state/fullSheets";
+import { ApprovalAnswers, type SignedCopy } from "./ApprovalAnswers";
+import { type Approval, tidy, withSet } from "../state/approval";
 import { ApprovalStep, filledIn, rememberCompany, rememberedCompany } from "./ApprovalStep";
 import { JobQuestions, JobSteps, ReleasePanels, StateLegend, statePaint, stepTodo } from "./JobGuide";
 import { RecutPanels } from "./RecutPanels";
@@ -231,7 +233,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const [step, setStep] = useState<StepId>("pdf");
   const flush = useRef<(() => boolean) | null>(null);
   /** The job worked out without saving it: its questions, and which panels they hold. `key` has what it was made from. */
-  const [look, setLook] = useState<{ key: string; done: Pick<JobDone, "items" | "settled" | "lists"> } | null>(null);
+  const [look, setLook] = useState<{ key: string; done: Pick<JobDone, "items" | "settled" | "lists" | "approval"> } | null>(null);
   /** It could not be worked out from this, so it isn't tried again before something changes. */
   const [failed, setFailed] = useState("");
   /** Settled questions of a job that is not saved yet. */
@@ -244,6 +246,9 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const [info, setInfo] = useState<ApprovalInfo>({});
   const [approval, setApproval] = useState(false);
   const [sendWith, setSendWith] = useState("");
+  /** Whether panels wait for approval, the sets that were made and the answers, and the signed copies that came back. */
+  const [appr, setAppr] = useState<Approval>();
+  const [signed, setSigned] = useState<SignedCopy[]>([]);
   /** What the last ZIP has. */
   const [zipped, setZipped] = useState<{ name: string; cuts: boolean; released: number; left: number; stock: string[] } | null>(null);
   const viewSize = (): [number, number] => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))];
@@ -345,7 +350,10 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
       setSavedKey(null);
       setZipped(null);
       setInfo(going?.approval?.info ?? rememberedCompany());
-      setApproval(!!going?.approval);
+      setApproval(!!(going?.approval?.info || going?.approval?.sets));
+      // A new job in the Panel Job window waits for approval until somebody says it needs none.
+      setAppr(going ? going.approval : guided ? { needed: true } : undefined);
+      if (!saved?.version) setSigned(saved?.signed ?? []);
       setSendWith("");
       setStep(going ? "questions" : "pdf");
       setFirst(null);
@@ -695,6 +703,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const going = job && (every ? !job.file.colors?.length || several : !!color && jobColors?.length === 1 && !!inJob(color)) ? job : null;
   const ticked = going?.ticked ?? loose;
   const setTicked = (all: string[]) => (going ? setJob({ ...going, ticked: all }) : setLoose(all));
+  const approvalNow = tidy(appr || approval ? { ...appr, ...(approval ? { info: filledIn(info) } : {}) } : undefined);
   /** The job as the window has it now. */
   const input = (mine: number): JobInput => {
     const { doc, index } = useDocumentStore.getState();
@@ -702,7 +711,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     const colors = every || !color ? (going?.file.colors ?? []) : [{ ...own, color: wordsOf(color), name: title, ...(first ? { first: first.map((v) => `${+v.toFixed(4)}mm`).join(" x ") } : {}) }];
     return {
       open: open.current!, bytes: file!.bytes, name: file!.name,
-      set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file!.pages ? undefined : wanted, leftovers: spares.trim() || undefined, cutSheets: going && cutSheets.length ? cutSheets : undefined, ...(approval ? { approval: { info: filledIn(info) } } : {}) },
+      set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file!.pages ? undefined : wanted, leftovers: spares.trim() || undefined, cutSheets: going && cutSheets.length ? cutSheets : undefined, ...(approvalNow ? { approval: approvalNow } : {}) },
       ...(fixes ? { fixes } : {}),
       numbers: (c) => numbersOf(numbersOn(doc, file!.pdf.print, c, index.ctx), going?.file.last?.numbers[c]),
       page: async (k) => pages.find((p) => p.page === k) ?? readCutPage(open.current!, k),
@@ -716,14 +725,14 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   };
 
   // ---- The Panel Job window: the questions come before anything is saved ----
-  const key = JSON.stringify([file?.pdf.print, every ? "*" : words, title, first, scale, asked.trim(), cuts, wanted, fixes, drawnNumbers.length]);
+  const key = JSON.stringify([file?.pdf.print, every ? "*" : words, title, first, scale, asked.trim(), cuts, wanted, fixes, drawnNumbers.length, appr?.needed, appr?.answers?.map((a) => ({ ...a, changes: a.changes?.map(({ became: _b, ...c }) => c) }))]);
   const fresh = !!look && look.key === key && look.done.settled.every((t) => ticked.includes(t));
   const toCut = picks.key === key ? picks.rows : NO_ROWS;
   const recalled = fresh ? look!.done.lists.flatMap((l) => l.open.recalled) : [];
   const now = useMemo(() => (fresh ? rowsNow(look!.done, ticked, toCut, (c, id) => !!going?.file.released?.[c]?.some((q) => q.panel === id)) : null), [fresh, look, ticked, toCut, going?.file.released]);
   const releasing = now ? releaseText(now.rows, toCut) : "";
   const sorted = (all: string[]) => JSON.stringify([...all].sort());
-  const saved = !!savedKey && savedKey === key && !!going && !toCut.size && sorted(ticked) === sorted(going.file.answered ?? []) && JSON.stringify(going.file.released) === JSON.stringify(savedAs?.job.released) && spares.trim() === (going.file.leftovers ?? "") && JSON.stringify(cutSheets) === JSON.stringify(going.file.cutSheets ?? []) && JSON.stringify(approval ? filledIn(info) : null) === JSON.stringify(going.file.approval ? (going.file.approval.info ?? {}) : null);
+  const saved = !!savedKey && savedKey === key && !!going && !toCut.size && sorted(ticked) === sorted(going.file.answered ?? []) && JSON.stringify(going.file.released) === JSON.stringify(savedAs?.job.released) && spares.trim() === (going.file.leftovers ?? "") && JSON.stringify(cutSheets) === JSON.stringify(going.file.cutSheets ?? []) && JSON.stringify(approvalNow) === JSON.stringify(tidy(going.file.approval));
   const ready = !!(list?.count || counted.length);
   /** An older job that nobody has touched yet has nothing to lose. */
   const unsaved = guided && !!file && (color !== null || every) && !saved && !(savedAs && savedKey === null);
@@ -749,8 +758,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     try {
       const made = await countJob({ ...input(mine), ...goOn(false) });
       if (!made || run.current !== mine) return;
-      const { items, settled, lists } = made.done;
-      setLook({ key, done: { items, settled, lists } });
+      const { items, settled, lists, approval: judged } = made.done;
+      setLook({ key, done: { items, settled, lists, approval: judged } });
       if (savedAs && savedKey === null) setSavedKey(key);
     } catch (e) {
       if (run.current !== mine) return;
@@ -771,7 +780,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const steps = stepsNow({
     file: !!file && !reading, panels: list?.count ?? counted.reduce((k, c) => k + c.list.count, 0), unsure: list ? doubtful.length : counted.reduce((k, c) => k + c.list.sizes.reduce((q, z) => q + z.unsure, 0), 0),
     fold: !!extras?.fold, sheet: !!extras?.stock, margin: extras?.stock?.margin !== undefined, needsBend: cuts && !every && !!extras?.fold && SIDES.some((k) => extras.fold![k] > 0), bend: bendIn(fixes, all ? null : color) !== undefined,
-    left: fresh ? unsettled(look!.done.items, ticked).filter((q) => q.ask || q.holds.length).length : null, saved, approval,
+    left: fresh ? unsettled(look!.done.items, ticked).filter((q) => !q.approval && (q.ask || q.holds.length)).length : null, saved, approval,
   });
   const goTo = (to: StepId) => {
     if (flush.current && !flush.current()) return;
@@ -801,6 +810,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
       const done = (await runJob({ ...input(mine), ...goOn(true) })) as ListRun | undefined;
       if (!done) return;
       if (going && version) addReport(done, version.added);
+      done.files.push(...signed);
       const asks = done.done.items.filter((q) => q.ask).length;
       const zip = jobZip(done, file, fixes);
       const name = `${fileStem(all ? file.name.replace(/\.pdf$/i, "") : `${file.name.replace(/\.pdf$/i, "")} ${title}`)} job.zip`;
@@ -813,6 +823,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
         setZipped({ name, cuts: !!done.cuts?.zip, ...total, stock: done.cuts?.sheets?.notes.filter((t) => /leftover|already cut|^STOP/i.test(t)) ?? [] });
         setJob(inHand(done.job, going && version && !done.changes?.length ? version.lines : done.changes, done.done.message));
         setSavedAs(readJobZip(zip, "job"));
+        setAppr(done.job.approval);
       }
     } catch (e) {
       if (run.current === mine) setProblem(`Not saved. ${(e as Error).message}`);
@@ -838,6 +849,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
       if (!saved || run.current !== mine) return;
       rememberCompany(info);
       setApproval(true);
+      setAppr((a) => withSet(a, set.record));
       setSendWith(set.message);
     } catch (e) {
       if (run.current === mine) setProblem(`No approval set was made. ${(e as Error).message}`);
@@ -1061,11 +1073,12 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
               {now && on("questions", "files") && guided && <StateLegend rows={now.rows} />}
               {guided && step === "questions" && fresh && <JobQuestions items={look!.done.items} settled={look!.done.settled} ticked={ticked} pdf={file!.name} busy={!!busy} onTicked={setTicked} onSame={(leave, color) => apply("cutlist.omit", { panel: leave, color })} onShow={(p) => lookAt(p.page, p.box)} onStep={goTo} />}
               {guided && step === "approval" && (list || all) && <ApprovalStep info={info} onInfo={setInfo} items={fresh ? unsettled(look!.done.items, ticked) : null} busy={!!busy || laying} message={sendWith} onMake={() => void makeSet()} onProblem={setProblem} />}
+              {guided && step === "approval" && (list || all) && <ApprovalAnswers approval={appr} status={fresh ? (look!.done.approval ?? null) : null} busy={!!busy || laying} onApproval={setAppr} onSigned={(copy) => setSigned((all) => [...all.filter((q) => q.name !== copy.name), copy])} onProblem={setProblem} />}
               {guided && (step === "questions" || step === "approval" || step === "files") && failed === key && !busy && <span><button className="mac-btn px-2" onClick={() => setFailed("")}>Try Again</button></span>}
               {guided && step === "files" && now && (
                 <div className="flex shrink-0 flex-col gap-2">
                   {recalled.length > 0 && <div role="alert" className="border border-[#b00018] p-1 text-[#b00018]"><b>STOP, a released panel has changed.</b><ul>{recalled.map((t) => <li key={t}>{t}</li>)}</ul></div>}
-                  <ReleasePanels rows={now.rows} units={(all ?? list!).units} busy={!!busy} picked={toCut} onRelease={(keys) => setPicks({ key, rows: new Set([...toCut, ...keys]) })} onBack={takeBack} onShow={(q) => { if (list) return showSize(q.id); const c = counted.find((k) => wordsOf(k.color) === q.color); const p = c?.list.pieces.find((k) => !k.out && k.id === q.id); if (p) lookAt(p.page, p.box); }} />
+                  <ReleasePanels approvalNo={look!.done.items.find((q) => q.approval)?.no} rows={now.rows} units={(all ?? list!).units} busy={!!busy} picked={toCut} onRelease={(keys) => setPicks({ key, rows: new Set([...toCut, ...keys]) })} onBack={takeBack} onShow={(q) => { if (list) return showSize(q.id); const c = counted.find((k) => wordsOf(k.color) === q.color); const p = c?.list.pieces.find((k) => !k.out && k.id === q.id); if (p) lookAt(p.page, p.box); }} />
                   <p className="text-[11px] text-[#444]">{CUT_WARNING} Where the wall stands already, measure it first: <button className="underline" onClick={() => goTo("changes")}>Changes</button> has the list. Let the shop cut one panel from scrap before any real one.</p>
                   {every ? <span className="text-[11px] text-[#444]">With all colors there are no cutting files. Choose a single color for those.</span> : <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" aria-label="Also the cutting files" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
                   {cuts && !every && !!color && <LeftoverPieces value={spares} busy={!!busy} onChange={setSpares} />}

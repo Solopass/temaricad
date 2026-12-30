@@ -14,6 +14,7 @@ import { lengthText } from "../kernel/readPanels";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
 import { areaText } from "../state/cutList";
+import { type AnswerTyped, approvalLines, changesMade, recordAnswer } from "../state/approval";
 import { carryJob } from "../state/carryJob";
 import { toldSheets } from "../state/fullSheets";
 import { totalOf } from "../state/openQuestions";
@@ -49,6 +50,14 @@ export interface JobAsk {
   name?: string;
   /** Also the set to send out for approval, with what job.json says under "approval". */
   approvalSet?: boolean;
+  /** The approver's answer to a set, as the user gives it. */
+  answer?: Omit<AnswerTyped, "date" | "file">;
+  /** Changes of recorded answers that are made now, by their numbers. */
+  changeMade?: number[];
+  /** Whether panels wait for approval. */
+  waitApproval?: boolean;
+  /** The signed copy that came back with the answer. */
+  signed?: string;
   /** Damaged panels to cut again, "P-7 x 2", and nothing else. */
   recut?: { panels: string; wall?: string; pieces?: string };
 }
@@ -111,7 +120,18 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   }
   if (ask.name && old?.colors?.length !== 1) throw new Error("--name is for a job with one color. For several, write it at the color in job.json.");
   const typed = ask.name ? { ...ask.set, colors: [{ ...old!.colors![0], name: ask.name }] } : ask.set;
-  const given = { set: ask.approvalSet && !old?.approval && !typed.approval ? { ...typed, approval: {} } : typed, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.same ? { same: ask.same } : {}), ...(ask.site ? { site: ask.site } : {}), ...(ask.alreadyCut === undefined ? {} : { alreadyCut: ask.alreadyCut }), ...(fixes ? { fixes } : {}) };
+  let approval = typed.approval ?? old?.approval;
+  if (ask.approvalSet && !approval?.info && !approval?.sets) approval = { ...approval, info: {} };
+  if (ask.waitApproval !== undefined) approval = { ...approval, needed: ask.waitApproval };
+  let signed: { name: string; data: Uint8Array } | undefined;
+  if (ask.answer) {
+    const ext = ask.signed && /\.(pdf|png|jpe?g)$/i.exec(ask.signed)?.[1].toLowerCase();
+    if (ask.signed && (!ext || !existsSync(ask.signed))) throw new Error(`The signed copy has to be a PDF or a picture that is there. "${ask.signed}" is not.`);
+    if (ext) signed = { name: `Signed approval ${(approval?.answers?.length ?? 0) + 1}.${ext}`, data: new Uint8Array(readFileSync(ask.signed!)) };
+    approval = recordAnswer(approval, { ...ask.answer, date: today(), ...(signed ? { file: signed.name } : {}) });
+  }
+  if (ask.changeMade) approval = changesMade(approval, ask.changeMade);
+  const given = { set: approval ? { ...typed, approval } : typed, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.same ? { same: ask.same } : {}), ...(ask.site ? { site: ask.site } : {}), ...(ask.alreadyCut === undefined ? {} : { alreadyCut: ask.alreadyCut }), ...(fixes ? { fixes } : {}) };
   const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;
   const carried = ask.pdf ? (await carryJob({ ...given, job: old!, old: { open: await openHere(was), bytes: oldBytes, name: basename(was) }, now: { open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called } }))! : null;
   const run = carried?.run ?? (await runJob({ ...given, ...(ask.release === undefined ? {} : { release: ask.release }), open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called, old }))!;
@@ -132,6 +152,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     write(kept, readFileSync(made));
   }
   for (const f of run.files) write(f.name, f.data);
+  if (signed) write(signed.name, signed.data);
   if (run.drawing) write(DRAWING, run.drawing);
   const own = run.kind === "list" ? run.fixes : undefined;
   if (own) write(FIXES, serializeDocument({ ...(drawn ?? newDocument()), cutFixes: [...(drawn?.cutFixes ?? []).filter((f) => f !== fixes), ...(isEmpty(own) ? [] : [own])] }));
@@ -158,6 +179,7 @@ function listAnswer({ done, cuts }: ListRun, folder: string, pdf: string, { look
     first: SUMMARY_FILE,
     colors: done.lists.map(({ name, list, stock, open }) => ({ color: name, panels: list.count, sizes: list.sizes.length, face: areaText(list.face, units), unsure: list.sizes.reduce((s, q) => s + q.unsure, 0), number1: list.sizes.filter((s) => s.id.endsWith("-1")).map((s) => `${s.id}: ${say(s.width)} x ${say(s.height)}`)[0] ?? null, ...(stock ? { fullSheets: stock.sheets } : {}), edges: edgesTold(list), ...(({ open, waiting, released }) => ({ noOpenQuestion: open, waiting, released }))(totalOf(open.sizes)) })),
     holds: waitingIn(done),
+    ...(done.approval && (done.approval.record.needed || done.approval.record.answers) ? { approval: approvalLines(done.approval) } : {}),
     ...(done.site.results.length ? { onSite: done.site.results.map((r) => `${siteName(r.site.no)}: ${say(r.site.measured)}${r.span ? `, drawn ${say(r.site.instead ?? r.span.drawn)}` : ""}: ${resultWords(r, done.lists.map((l) => l.list), (k) => done.lists.flatMap((l) => l.numbers).find((q) => q.key === k)?.id ?? "a panel")}`) } : {}),
     ...(cuts ? { cutting: { files: cuts.files, panels: cuts.inFiles, ...(cuts.sheets ? { fullSheets: toldSheets(cuts.sheets) } : {}), ...(cuts.left.length ? { left: cuts.left } : {}), check: cuts.check } } : {}),
     questions: done.message,

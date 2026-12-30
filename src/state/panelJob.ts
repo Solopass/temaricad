@@ -3,6 +3,7 @@
 //
 // Counting, checking and laying out are done elsewhere (cutList, firstCheck, cutStock). Here they are put together: every
 // question once, with the number it has on the marked page, and in words what was given, what is assumed, and what is not known.
+import { type Approval, type ApprovalState, approvalLines, judge, sentRows } from "./approval";
 import { type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, noFixes, secondOf } from "../kernel/cutFixes";
 import { materialOf, weightText } from "../kernel/panelWeight";
 import type { Box } from "../kernel/colorFaces";
@@ -67,6 +68,8 @@ export interface PanelJob extends JobRules {
   before?: JobResult;
   /** The job makes cutting files too, so what only they need to know is asked as well. */
   cuts?: boolean;
+  /** What was sent for approval and what came back (state/approval). */
+  approval?: Approval;
   /** Panels that a person released before, by color, and what is typed to release now: "P-1, P-7", "all" or "none". */
   released?: Record<string, Released[]>;
   release?: string;
@@ -95,6 +98,8 @@ export interface JobItem extends Holding {
 export interface JobDone {
   files: { name: string; data: Uint8Array | string }[];
   lists: { color: string; name: string; list: CutList; stock: StockCount | null; numbers: CutNumber[]; open: ColorState }[];
+  /** Of a job with something about approval. */
+  approval?: ApprovalState;
   /** By the keys of the panels. */
   states: Map<string, PanelState>;
   /** Everything that is released now, for job.json. */
@@ -122,6 +127,7 @@ const SMALL_OFF = 12.7;
 const MOST_DIFFER = 6;
 
 /** The answer to these is an amount that changes sizes, so they only go when it is given, also when it is 0. A tick is not enough. */
+export const APPROVAL_WAIT = "Not approved yet. These panels wait until an approver's answer for them is recorded.";
 const FOLD_ASK = "Do the panel edges fold back? If so, how much do I add on each side?";
 const BEND_ASK = "How much length does one fold take off?";
 /** Of a job that adds holes: how far they may stand from each other and from the edges hangs on it. */
@@ -283,6 +289,11 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
 
   const { items, settled } = itemsOf(first, made, elses, several, job, pages, siteItems(site, made.map((m) => m.list), call).map(({ span, ...q }) => ({ ...q, places: span ? [spanPlace(span)] : [] })));
   const { units } = made[0].list;
+  const approval = job.approval ? judge(job.approval, sentRows(wallsOf(made), made), units) : undefined;
+  if (job.approval?.needed && approval) {
+    const holds = made.flatMap(({ list }) => list.pieces.flatMap((p) => (p.out || approval.approved.has(p.key) ? [] : [p.key])));
+    if (holds.length) items.push({ no: items.length + 1, ask: false, approval: true, text: APPROVAL_WAIT, places: [], holds });
+  }
   const states = statesOf(items, made.flatMap(({ list }) => list.pieces.flatMap((p) => (p.out ? [] : [p.key]))));
   const folded = made.map((m) => { const { fold, units } = m.list; const bend = bendOf(m, job); return `${fold ? foldText(fold, units) : "not given"}${fold && bend !== undefined ? `, ${lengthText(bend, units)} taken off for each fold` : ""}`; });
   let released = job.released ?? {};
@@ -324,13 +335,13 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
     put(MEASURE_FILE, measurePdf(site.spans, units, job.pdf, call));
     put(MEASURE_MARKED, measureMarked(bytes, site.spans));
   }
-  if (items.some((q) => q.places.length)) put(MARKED_FILE, firstCheckPdf(bytes, items.map(({ no, text, ask, places }) => ({ no, kind: "asked" as const, text, places, ...(ask ? { ask: text } : {}) }))).pdf);
+  if (items.some((q) => q.places.length)) put(MARKED_FILE, firstCheckPdf(bytes, items.filter((q) => !q.approval).map(({ no, text, ask, places }) => ({ no, kind: "asked" as const, text, places, ...(ask ? { ask: text } : {}) }))).pdf);
   if (message) put(QUESTIONS_FILE, message);
   const used = new Set(picked.map((p) => wordsOf(p.color)));
   const others = job.colors.length ? namedColors(pages).filter((c) => !used.has(wordsOf(c))).map((c) => plainName(nameOf(c))) : [];
-  const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, opens, labels: paper.labels, notes: uniq(notes), site: site.spans.length ? siteLines(site, made, call) : [], files: files.map((f) => f.name), result });
+  const summary = summaryOf({ job, first, made, empty, sheets: elses, items, units, others, opens, labels: paper.labels, notes: uniq(notes), site: site.spans.length ? siteLines(site, made, call) : [], files: files.map((f) => f.name), result, approval: approval && (job.approval!.needed || job.approval!.answers?.length) ? approvalLines(approval) : [] });
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, lists: made.map(({ rules: _r, shown: _s, unnamed: _u, ...m }, i) => ({ ...m, open: opens[i] })), states, released, items, settled, message, summary, result, others, ...(changedFixes ? { fixes: changedFixes } : {}), spans: spanNumbers(site.spans, job.spans), site };
+  return { files, lists: made.map(({ rules: _r, shown: _s, unnamed: _u, ...m }, i) => ({ ...m, open: opens[i] })), states, released, ...(approval ? { approval } : {}), items, settled, message, summary, result, others, ...(changedFixes ? { fixes: changedFixes } : {}), spans: spanNumbers(site.spans, job.spans), site };
 }
 /** What the page to read first says about measuring. */
 function siteLines(site: SiteSettled, made: Made[], call: (key: string) => string): string[] {
@@ -637,6 +648,7 @@ export function changesOf(before: JobResult, now: JobResult, units: SheetUnits):
 }
 
 interface Told {
+  approval: string[];
   job: PanelJob;
   first: FirstCheck;
   made: Made[];
@@ -653,9 +665,9 @@ interface Told {
   result: JobResult;
 }
 /** The page to read first: what came out, what it stands on, and what is open. */
-function summaryOf({ job, made, empty, sheets, items, units, others, opens, labels, site, notes, files, result }: Told): string {
+function summaryOf({ job, made, empty, sheets, items, units, others, opens, labels, site, notes, files, result, approval }: Told): string {
   const out: string[] = [`Panel job: ${job.pdf}`, "", CUT_WARNING, ""];
-  const [asks, know] = [items.filter((q) => q.ask), items.filter((q) => !q.ask)];
+  const [asks, know] = [items.filter((q) => q.ask), items.filter((q) => !q.ask && !q.approval)];
   for (const [i, { name, list, stock }] of made.entries()) {
     const unsure = list.sizes.reduce((s, q) => s + q.unsure, 0);
     out.push(name.toUpperCase(), `  ${n(list.count, "panel")} in ${n(list.sizes.length, "size")}, ${areaText(list.face, units)} of visible face.${unsure ? ` ${n(unsure, "panel")} ${unsure === 1 ? "is" : "are"} not certain (red outline).` : ""}`);
@@ -684,6 +696,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, opens, labe
   }
   const recalled = recalledIn({ lists: made.map(({ name }, i) => ({ name, open: opens[i] })) });
   if (recalled.length) out.push("STOP: RELEASED PANELS HAVE CHANGED", ...recalled.map((l) => `  ${l}`), "");
+  if (approval.length) out.push("APPROVAL", ...approval.map((l) => `  ${l}`), "");
   out.push("WHAT WAITS FOR AN ANSWER");
   for (const [i, { name, list }] of made.entries()) {
     out.push(`  ${made.length > 1 ? `${name}. ` : ""}${countText(totalOf(opens[i].sizes))}`);
