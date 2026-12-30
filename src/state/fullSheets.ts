@@ -42,8 +42,10 @@ export interface SheetFile {
   key: string;
   /** How many sheets are cut by this file. */
   times: number;
-  /** Panels on one of them. */
-  panels: { mark: string; count: number }[];
+  /** Its number in the name. */
+  no: number;
+  /** Panels on one of them, with the size each is cut at, mm. */
+  panels: CutSheet["panels"];
   /** Not to be cut yet. */
   held: boolean;
   /** Of a job: nothing is open, but nobody has released these panels. */
@@ -55,8 +57,34 @@ export interface SheetFile {
   turned: boolean | null;
   /** A print of what is on it and where, without the name of the material. */
   stamp: string;
-  /** Already cut in the shop (from `lockedSheets`): there is no DXF for it. */
-  locked?: true;
+}
+/** Full sheets that were cut in the shop, as they were then. Their panels are not laid out again. */
+export interface CutSheet {
+  no: number;
+  name: string;
+  color: string | null;
+  /** How many sheets of this file. */
+  times: number;
+  /** On one of them. */
+  panels: { mark: string; count: number; width: number; height: number }[];
+}
+export const cutSheetOf = ({ no, name, color, times, panels }: SheetFile): CutSheet => ({ no, name, color, times, panels });
+const SHEET_HOW = 'Say which full sheets are cut, by their numbers, and how many where a file is cut more than once: "1, 2, 4 x 3".';
+/** `before` are the sheets that the last run gave the shop. Adds those that `typed` names to `had`. Throws where it can't. */
+export function markCut(before: CutSheet[], had: CutSheet[], typed: string): CutSheet[] {
+  const out = new Map(had.map((s) => [s.name, s]));
+  const parts = typed.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) throw new Error(SHEET_HOW);
+  for (const part of parts) {
+    const m = /^(\d+)(?:\s*[x×]\s*(\d+))?$/i.exec(part);
+    if (!m) throw new Error(`${SHEET_HOW} "${part}" is not like that.`);
+    const sheet = before.find((s) => s.no === Number(m[1]));
+    if (!sheet) throw new Error(`The last run had no sheet ${m[1]} that may be cut.${before.length ? ` It had ${before.map((s) => s.no).join(", ")}.` : ""}`);
+    const times = m[2] === undefined ? sheet.times : Number(m[2]);
+    if (!(times >= 1 && times <= sheet.times)) throw new Error(`Sheet ${sheet.no} is cut ${sheet.times} times at most, not ${times}.`);
+    out.set(sheet.name, { ...sheet, times });
+  }
+  return [...out.values()];
 }
 export interface FullSheets {
   files: SheetFile[];
@@ -80,8 +108,10 @@ export interface FullSheetOptions {
   call?: (color: string) => string;
   /** Minimum [short, long] size (mm) for leftover pieces to keep. Defaults to 12" x 24" (in) or 300 x 600 mm (mm). */
   minLeftover?: [short: number, long: number];
-  /** Sheets already cut in the shop, as `cutMark` of their `SheetFile` says them. One with other panels by now doesn't count. */
-  lockedSheets?: string[];
+  /** Sheets already cut in the shop. Their panels are left off the new sheets. */
+  cut?: CutSheet[];
+  /** New sheets are numbered after this, so that none is taken for one of an earlier run. */
+  from?: number;
   /** Leftover pieces from a prior job (e.g. from `leftoversFrom`) to consume before cutting new full sheets. */
   priorLeftovers?: Leftover[];
 }
@@ -97,9 +127,6 @@ export interface Leftover {
   /** How the panels of its sheet lay, which the new ones keep where they may not be turned. Default false. Null: unknown. */
   turned?: boolean | null;
 }
-/** What `lockedSheets` takes for a sheet: its place in the set, and what was on it. */
-export const cutMark = (f: Pick<SheetFile, "key" | "stamp">) => `${f.key}#${f.stamp}`;
-
 /** Where a panel fits on a piece beside those that are on it, with room for the cutter on every side: the edge of a piece
  *  left over is rough, and it has to be held somewhere. `turns`: the ways it may lie. */
 export function spotOn(piece: { w: number; h: number; on: Rect[] }, w: number, h: number, gap: number, turns: boolean[]): { rect: Rect; turned: boolean } | null {
@@ -156,7 +183,11 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
   const entries: Record<string, Uint8Array> = {};
   const files: SheetFile[] = [];
   let panels = 0;
-  let count = 0;
+  const done = o.cut ?? [];
+  let count = done.length ? Math.max(o.from ?? 0, ...done.map((c) => c.no)) : 0;
+  /** Panels on the cut sheets that still have to be left off, by number and size. */
+  const owed = done.flatMap((c) => c.panels.map((p) => ({ ...p, color: c.color, left: p.count * c.times })));
+  let leftOff = 0;
   const priorPool = (o.priorLeftovers ?? []).filter((r) => r.w > 0 && r.h > 0 && r.times > 0).map((r) => ({ ...r }));
   let priorUsedPanels = 0;
   /** Leftover pieces that panels are cut from, by the folder of their files. */
@@ -182,8 +213,17 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
       else b.pieces.push({ of: p, count: lot.count, waits: lot.waits });
     }
     batches.sort((a, b) => STATES.findIndex((s) => s.name === a.state) - STATES.findIndex((s) => s.name === b.state) || Number(a.held) - Number(b.held));
+    // Those that are cut already: first of the ones that may be cut.
+    for (const b of batches) for (const p of b.pieces) for (const q of owed) {
+      if (q.mark !== p.of.mark || (colors.size > 1 && q.color !== color) || Math.abs(q.width - p.of.part.width) > 0.5 || Math.abs(q.height - p.of.part.height) > 0.5) continue;
+      const k = Math.min(p.count, q.left);
+      p.count -= k;
+      q.left -= k;
+      leftOff += k;
+    }
     let mine = 0;
     for (const b of batches) {
+      b.pieces = b.pieces.filter((p) => p.count > 0);
       const remCounts = b.pieces.map((p) => p.count);
       if (!b.held && b.state !== "open" && priorPool.length > 0) {
         const folder = `${b.state ? `${STATES.find((s) => s.name === b.state)!.words}/` : ""}${SHEETS_FOLDER}/${PIECES_FOLDER}`;
@@ -271,9 +311,8 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
         const turned = placed[i].every((p) => p.turned) || (placed[i].some((p) => p.turned) ? null : false);
         const key = `${folder}/${front}${sheet}`;
         const stamp = pdfPrint(strToU8(JSON.stringify([laid.width, laid.height, placed[i].map((p) => [p.mark, p.x, p.y, p.turned, p.part.width, p.part.height, p.part.cut, p.part.slits, p.part.grooves, p.part.drill, p.part.fixed, p.part.slide])])));
-        const locked = o.lockedSheets?.includes(cutMark({ key, stamp })) ? (true as const) : undefined;
-        const file: SheetFile = { name: `${folder}/${front}${materialIn(color ?? (colors.size > 1 ? "no color" : null))}${sheet}`, key, times: l.times, panels: [...many].map(([mark, count]) => ({ mark, count })).sort((x, y) => x.mark.localeCompare(y.mark, "en", { numeric: true })), held: b.held, ...(b.state === "open" ? { unreleased: true as const } : {}), color, over, turned, stamp, ...(locked ? { locked } : {}) };
-        if (!locked) entries[file.name] = strToU8(sheetDxf(placed[i], unit));
+        const file: SheetFile = { name: `${folder}/${front}${materialIn(color ?? (colors.size > 1 ? "no color" : null))}${sheet}`, key, times: l.times, no: count, panels: [...many].map(([mark, k]) => { const { part } = placed[i].find((p) => p.mark === mark)!; return { mark, count: k, width: part.width, height: part.height }; }).sort((x, y) => x.mark.localeCompare(y.mark, "en", { numeric: true })), held: b.held, ...(b.state === "open" ? { unreleased: true as const } : {}), color, over, turned, stamp };
+        entries[file.name] = strToU8(sheetDxf(placed[i], unit));
         files.push(file);
         return { file, placed: placed[i], over };
       });
@@ -287,10 +326,11 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
   /** What the whole set has to say besides the sheets, also in its first READ ME. */
   const above: string[] = [];
   if (priorUsedPanels > 0) above.push(`Reused ${n(used.length, "leftover piece")} from prior jobs for ${n(priorUsedPanels, "panel")}. Their files are in the folders "${PIECES_FOLDER}", and they are on no full sheet.`);
-  const lockedCount = files.filter((f) => f.locked).reduce((s, f) => s + f.times, 0);
-  if (lockedCount) above.push(`${n(lockedCount, "sheet")} ${lockedCount === 1 ? "is" : "are"} already cut: there is no file for ${lockedCount === 1 ? "it" : "them"}. Do not cut ${lockedCount === 1 ? "it" : "them"} again.`);
-  const gone = (o.lockedSheets ?? []).filter((m) => !files.some((f) => cutMark(f) === m));
-  if (gone.length) above.push(`STOP: ${n(gone.length, "sheet")} that ${gone.length === 1 ? "was" : "were"} given as already cut ${gone.length === 1 ? "is" : "are"} not in this set as ${gone.length === 1 ? "it was" : "they were"} (${some(gone.map((m) => m.replace(/#[^#]*$/, "")))}). Panels on ${gone.length === 1 ? "it" : "them"} may be in these files again. Find out what is cut before anyone cuts more.`);
+  if (priorPool.length && !priorUsedPanels) above.push("No panel is cut from the leftover pieces you gave. Only released panels are, of the same color, and only where one fits with room for the cutter on every side.");
+  const cutNow = done.reduce((s, c) => s + c.times, 0);
+  if (cutNow) above.push(`${n(cutNow, "sheet")} ${cutNow === 1 ? "is" : "are"} already cut, so ${n(leftOff, "panel")} ${leftOff === 1 ? "is" : "are"} left off the sheets here. The files of the single panels still have every panel: do not cut those ones again from them.`);
+  const lost = uniq(owed.filter((q) => q.left > 0).map((q) => q.mark));
+  if (lost.length) above.push(`STOP: ${some(lost)} on sheets that are already cut ${lost.length === 1 ? "is" : "are"} not in this job at that size any more. The cut ones may not fit. Compare them with the list before anyone cuts more.`);
   notes.push(...above);
 
   // ---- What stands beside the files of the leftover pieces ----
@@ -327,7 +367,7 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
     const sum = (rows: Cell[][], i: number): Cell => ({ sum: [2, rows.length + 1], value: rows.reduce((s, r) => s + (r[i] as number), 0) });
     const used = (a: (typeof all)[number]) => a.placed.reduce((s, p) => s + p.part.width * p.part.height, 0) / (a.stock.width * a.stock.height);
     const color = named ? ["Type and color"] : [];
-    const one = all.map((a): Cell[] => [`${a.file.locked ? "ALREADY CUT, no file: " : ""}${base(a.file.name)}`, a.file.times, ...colorOf(a.b), a.placed.length, a.file.panels.map((p) => `${p.mark} x ${p.count}`).join(", "), num(a.stock.width), num(a.stock.height), Math.round(100 * used(a))]);
+    const one = all.map((a): Cell[] => [base(a.file.name), a.file.times, ...colorOf(a.b), a.placed.length, a.file.panels.map((p) => `${p.mark} x ${p.count}`).join(", "), num(a.stock.width), num(a.stock.height), Math.round(100 * used(a))]);
     const per = [...totals].map(([key, { b, count }]): Cell[] => [key.split("\n")[1], count, ...colorOf(b)]);
     const over = all.flatMap((a) => a.over.map((r): Cell[] => [`${say(Math.max(r.w, r.h))} x ${say(Math.min(r.w, r.h))}`, a.file.times, num(Math.max(r.w, r.h)), num(Math.min(r.w, r.h)), base(a.file.name), ...colorOf(a.b)]));
     entries[`${folder}/Sheet list.xlsx`] = writeXlsx([
@@ -339,7 +379,7 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
     // Sizes differ between types, so each has its own pages.
     for (const [i, { b, stock, at }] of batches.entries()) {
       const drawn = at.map(({ file, placed, over }): DrawnSheet => ({
-        head: `${file.locked ? "ALREADY CUT: " : ""}${base(file.name).replace(/_(?:back|face)\.dxf$/, "")}: ${file.times > 1 ? `cut ${file.times} sheets like this` : "cut 1 sheet like this"}. ${n(placed.length, "piece")}${file.times > 1 ? " on each" : ""}.`,
+        head: `${base(file.name).replace(/_(?:back|face)\.dxf$/, "")}: ${file.times > 1 ? `cut ${file.times} sheets like this` : "cut 1 sheet like this"}. ${n(placed.length, "piece")}${file.times > 1 ? " on each" : ""}.`,
         stop: held,
         pieces: placed.map((p) => { const l = laidPart(p); return { x: p.x, y: p.y, w: l.width, h: l.height, id: p.mark, size: `${say(p.part.width)} x ${say(p.part.height)}`, color: PAINTS[Math.max(0, b.pieces.findIndex((q) => q.of.mark === p.mark)) % PAINTS.length], rings: l.cut, lines: l.grooves }; }),
         left: over.map((r) => ({ ...r, size: `${say(Math.max(r.w, r.h))} x ${say(Math.min(r.w, r.h))}` })),
@@ -353,7 +393,6 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
       `${held ? "DO NOT CUT YET: " : ""}FULL SHEETS${of.length ? ` of ${of.join("; ")}` : ""}: ${n(sheets, "sheet")} in ${n(all.length, "file")}`,
       ...(held ? ["These panels can still change. Every file says so in its name and beside every panel.", ...(reasons.length ? [`Why:\r\n${reasons.map((r) => `  - ${r}`).join("\r\n")}`] : [])] : []),
       ...(batches.some(({ b }) => b.state === "open" && !b.held) ? [`NOT RELEASED: ${NOT_RIGHT}`] : []),
-      ...(all.some((a) => a.file.locked) ? [`ALREADY CUT, there is no file for these and they are not to be cut again: ${all.filter((a) => a.file.locked).map((a) => base(a.file.name).replace(/_(?:back|face)\.dxf$/, "")).join("; ")}.`] : []),
       ...notes,
       "No professional has checked these files. Cut one sheet, measure the panels, and only then cut the rest.",
       "Cut by these files OR by the files of the single panels, never by both: they are the same panels.",

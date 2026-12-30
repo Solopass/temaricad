@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { run } from "../src/cli/run";
 import { type CutPart, cutDxf, workOf } from "../src/io/cutFiles";
 import { laidPart, leftOver, sheetDxf, sheetFault } from "../src/io/panelSheets";
-import { type FullSheets, cutMark, leftoversFrom } from "../src/state/fullSheets";
+import { leftoversArg } from "../src/state/jobFile";
+import { type FullSheets, leftoversFrom } from "../src/state/fullSheets";
 import { type JobInput, type ListRun, runJob } from "../src/state/jobFile";
 import { cutSheet } from "./cutSheets";
 import { openPdfHere, pdfOf } from "./sheets";
@@ -214,8 +215,8 @@ test("what is left over is free, large enough and named once", () => {
 test("leftoversFrom exports non-held sheet offcuts with stable keys", () => {
   const sheets: FullSheets = {
     files: [
-      { name: "Full sheets/Oak - Sheet 01 x 2_back.dxf", key: "Full sheets/Sheet 01 x 2_back.dxf", times: 2, panels: [{ mark: "P-1", count: 1 }], held: false, color: "Oak", over: [{ x: 10, y: 716, w: 2420, h: 494 }], turned: false, stamp: "a" },
-      { name: "Full sheets/DO NOT CUT YET/Oak - Sheet 02 x 1_back.dxf", key: "Full sheets/DO NOT CUT YET/Sheet 02 x 1_back.dxf", times: 1, panels: [{ mark: "P-2", count: 1 }], held: true, color: "Oak", over: [{ x: 0, y: 0, w: 500, h: 800 }], turned: false, stamp: "b" },
+      { name: "Full sheets/Oak - Sheet 01 x 2_back.dxf", key: "Full sheets/Sheet 01 x 2_back.dxf", times: 2, no: 1, panels: [{ mark: "P-1", count: 1, width: 100, height: 100 }], held: false, color: "Oak", over: [{ x: 10, y: 716, w: 2420, h: 494 }], turned: false, stamp: "a" },
+      { name: "Full sheets/DO NOT CUT YET/Oak - Sheet 02 x 1_back.dxf", key: "Full sheets/DO NOT CUT YET/Sheet 02 x 1_back.dxf", times: 1, no: 2, panels: [{ mark: "P-2", count: 1, width: 100, height: 100 }], held: true, color: "Oak", over: [{ x: 0, y: 0, w: 500, h: 800 }], turned: false, stamp: "b" },
     ],
     sheets: 3, held: 1, unreleased: 0, panels: 2, left: [], notes: [],
   };
@@ -252,20 +253,30 @@ test("priorLeftovers consumes matching offcuts before full sheets and emits left
   }
 });
 
-test("a sheet is only already cut while the same is on it", async () => {
+test("the panels of sheets that are cut are not laid out again", async () => {
   const given = { gap: '1/4"', margin: '1/2"', waste: 0, turn: false };
   const first = await listJob(given);
   const answered = first.done.items.map((q) => q.no);
   const more = { old: first.job, answered, release: "all" as const };
   const base = await listJob(given, more);
-  const [one] = base.cuts!.sheets!.files;
-  const again = await listJob({ ...given, lockedSheets: [cutMark(one)] }, more);
-  expect(again.cuts!.sheets!.files.filter((f) => f.locked).map((f) => f.name)).toEqual([one.name]);
-  const files = unzipSync(again.cuts!.zip!);
-  expect(files[one.name]).toBeUndefined();
-  expect(strFromU8(files[one.name.replace(/[^/]+$/, "READ ME FIRST.txt")])).toContain("ALREADY CUT");
-  // With other folds the sheet of that name has other panels sizes on it.
-  const changed = await listJob({ ...given, fold: '2"', lockedSheets: [cutMark(one)] }, more);
-  expect(changed.cuts!.sheets!.files.some((f) => f.locked)).toBe(false);
+  const before = base.job.last!.sheets!;
+  const [one] = before;
+  const onIt = one.panels.reduce((s, p) => s + p.count, 0) * one.times;
+  const again = await listJob(given, { old: base.job, alreadyCut: String(one.no) });
+  const { sheets, zip } = again.cuts!;
+  expect(again.job.cutSheets).toEqual([one]);
+  expect(sheets!.panels).toBe(base.cuts!.sheets!.panels - onIt);
+  // None of the new sheets has the number of one of the last run.
+  expect(Math.min(...sheets!.files.map((f) => f.no))).toBeGreaterThan(Math.max(...before.map((s) => s.no)));
+  expect(sheets!.notes.join(" ")).toContain("already cut");
+  expect(unzipSync(zip!)[base.cuts!.sheets!.files[0].name]).toBeUndefined();
+  // With other folds what was cut fits no more.
+  const changed = await listJob({ ...given, fold: '2"' }, { old: again.job });
   expect(changed.cuts!.sheets!.notes.join(" ")).toContain("STOP");
+  await expect(listJob(given, { old: base.job, alreadyCut: "99" })).rejects.toThrow("no sheet 99");
+});
+
+test("leftover pieces are read as they are typed", () => {
+  expect(leftoversArg('30x60; 24 x 48 x 3')).toEqual([{ w: 762, h: 1524, times: 1 }, { w: 24 * 25.4, h: 48 * 25.4, times: 3 }]);
+  for (const wrong of ["30", "30x", "0x40", "30x60 x 0"]) expect(() => leftoversArg(wrong)).toThrow("width x height");
 });

@@ -75,19 +75,38 @@ function count({ units, hardware: h, sizes, pieces }: Counted): EdgeCount {
   const shared = h.profile === "shared" && placedPieces.length > 0 ? sharedSeams(placedPieces) : null;
   const sharedProfile = shared ? Math.max(sum.edge / 2, (skipOdd ? sum.edge - odd.edge : sum.edge) - shared.sharedMm) : null;
   const profileTotal = shared ? sharedProfile : sum.profile;
-  const bars = on?.length && h.stick !== undefined ? sticksFor(all.flatMap((s) => s.edges.filter((e) => (!skipOdd || !e.odd) && on.includes(e.side)).map((e) => ({ length: e.length, count: s.count }))), h.stick, usualSaw(units)) : null;
-  const noLengths = ` How many lengths to buy is NOT worked out for a shared profile${h.stick === undefined ? "" : `, also with lengths of ${say(h.stick)} given`}, so count that before ordering.`;
+  const runs = (on?.length ? all.flatMap((s) => s.edges.filter((e) => (!skipOdd || !e.odd) && on.includes(e.side)).map((e) => ({ length: e.length, count: s.count }))) : []);
+  // Shared: one piece for every edge, less what the panel beside it has a profile for already.
+  const sharedRuns = () => {
+    const rect = new Map(sizes.map((s) => [s.id, s.rect]));
+    const mine = placedPieces.map((p) => (p.out ? [] : rect.get(p.id) ? plainEdges(p.width, p.height) : edgesOf(p.shape)));
+    for (const q of shared!.seams) {
+      let rest = q.length;
+      for (const e of mine[q.of].filter((e) => (e.side === "left" || e.side === "right") === q.upright && (!skipOdd || !e.odd)).sort((a, b) => b.length - a.length)) {
+        const k = Math.min(rest, e.length);
+        e.length -= k;
+        rest -= k;
+        if (rest <= 0) break;
+      }
+    }
+    return mine.flatMap((edges) => edges.filter((e) => (!skipOdd || !e.odd) && e.length > 0.5).map((e) => ({ length: e.length, count: 1 })));
+  };
+  // Without a place on a sheet for every panel, the joints are not all known.
+  const placedAll = placedPieces.filter((p) => !p.out).length === sizes.reduce((k, s) => k + s.count, 0);
+  const bars = h.stick === undefined ? null : on?.length ? sticksFor(runs, h.stick, usualSaw(units)) : shared && placedAll ? sticksFor(sharedRuns(), h.stick, usualSaw(units)) : null;
+  const toBuy = bars ? `That takes ${n(bars.sticks, "length")} of ${say(h.stick!)}, with ${say(usualSaw(units))} for each saw cut (assumed) and no spares.${bars.joined ? ` ${n(bars.joined, "edge")} ${bars.joined === 1 ? "is" : "are"} longer than one length, so the profile has a joint there.` : ""}` : null;
+  const noLengths = h.stick === undefined ? "Offcuts are not in it: nobody said how long the profiles are that you buy, so how many to order is still open." : "How many lengths to buy is NOT worked out, as the joints are not all known, so count that before ordering.";
   const also = (k: number, text: string) => (!skipOdd && k ? ` ${text}: check that this is meant.` : "");
   const oddNote = skipOdd ? " Notches and slanted edges are left out." : "";
   const profile =
     h.profile === undefined ? "NOT GIVEN, so none is counted."
     : h.profile === "shared"
       ? shared
-        ? `${run(sharedProfile!)} with one profile in each joint, shared by two panels (${n(shared.joints, "shared joint")} counted once from the panel layout).${oddNote}${noLengths}`
-        : `One in each joint, shared by two panels, as given. NOT COUNTED: it is less than the ${run(sum.edge)} of all edges and at least half of it.${noLengths}`
+        ? `${run(sharedProfile!)} with one profile in each joint, shared by two panels (${n(shared.joints, "shared joint")} counted once from the panel layout).${oddNote} ${toBuy ?? noLengths}`
+        : `One in each joint, shared by two panels, as given. NOT COUNTED: it is less than the ${run(sum.edge)} of all edges and at least half of it. How many lengths to buy is NOT worked out either.`
       : !h.profile.length ? "None, as given."
       : `${run(sum.profile!)} on ${sidesText(h.profile)} of every panel, as given, measured along the visible face.${oddNote}${also(odd.profile!, `${run(odd.profile!)} of it runs along notches and slanted edges`)} ${
-          bars ? `That takes ${n(bars.sticks, "length")} of ${say(h.stick!)}, with ${say(usualSaw(units))} for each saw cut (assumed) and no spares.${bars.joined ? ` ${n(bars.joined, "edge")} ${bars.joined === 1 ? "is" : "are"} longer than one length, so the profile has a joint there.` : ""}` : "Offcuts are not in it: nobody said how long the profiles are that you buy, so how many to order is still open."
+          toBuy ?? noLengths
         }`;
   const fasteners =
     missing.length ? `${h.fasteners || h.spacing !== undefined || h.end !== undefined ? "NOT COUNTED YET" : "NOT GIVEN, so none are counted"}. Still open: ${joined(missing)}.`

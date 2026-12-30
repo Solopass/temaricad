@@ -109,7 +109,12 @@ test("none and shared are answers too", async () => {
   expect(sc.profile!).toBeGreaterThanOrEqual(sc.edge / 2);
   expect(sc.profile!).toBeLessThan(sc.edge);
   expect(shared.summary).toContain("shared joint");
-  expect(sc.notes.profile).toContain("How many lengths to buy is NOT worked out");
+  expect(sc.notes.profile).toContain("how many to order is still open");
+  // With the length it is sold in, the pieces are packed into lengths.
+  const bought = edgeCount((await jobOf({ profile: "shared", fasteners: [], stick: 7315.2 })).lists[0].list);
+  expect(bought.sticks).toBeGreaterThanOrEqual(Math.ceil(sc.profile! / 7315.2));
+  expect(bought.sticks).toBeLessThanOrEqual(Math.ceil((2 * sc.profile!) / 7315.2) + 1);
+  expect(bought.notes.profile).toContain(`${bought.sticks} length`);
 });
 
 test("noNotches excludes notch and slanted edges from profile and fasteners", async () => {

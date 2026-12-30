@@ -15,7 +15,7 @@ import { pdfPrint } from "../io/pdfStamp";
 import { type CutNumber, type CutPage, readCutPage, wordsOf } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import type { Place } from "./firstCheck";
-import { type Leftover, sheetsText } from "./fullSheets";
+import { type CutSheet, type Leftover, sheetsText, cutSheetOf, markCut } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
 import type { SiteTyped, SpanNumber } from "./siteSizes";
 import { type Holding, type Released } from "./openQuestions";
@@ -55,13 +55,15 @@ export interface JobFile extends Typed, TypedHoles {
   released?: Record<string, Released[]>;
   /** Panels that were cut again (state/recut), and the pieces left over that they were cut from. They change no number and no count. */
   recuts?: { no: number; date: string; panels: { color: string; panel: string; count: number }[]; from?: string[] }[];
-  /** Sheet file keys marked as already cut so reruns flag them instead of silently treating them as uncut. */
-  lockedSheets?: string[];
+  /** Full sheets that are cut already. Their panels are left off the next sheets. */
+  cutSheets?: CutSheet[];
+  /** Pieces that lie in the shop, "30x60; 24x48 x 3", width as the panel hangs. Released panels are cut from them first. */
+  leftovers?: string;
   /** Minimum [short, long] size (mm) for leftover pieces to keep. */
   minLeftover?: [short: number, long: number];
   /** Leftover pieces from a prior job (from `leftoversFrom`) to consume before cutting new full sheets. */
   priorLeftovers?: Leftover[];
-  last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
+  last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string; /** The full sheets that may be cut. */ sheets?: CutSheet[] };
 }
 
 /** `93 1/2x23 1/2` or a list of them, in inches unless they say another unit. */
@@ -71,6 +73,24 @@ export function firstArg(v: unknown, name = "first"): [number, number][] {
     const unit = /[a-z"″”]+$/i.exec(parts[1] ?? "")?.[0] ?? "in";
     if (parts.length !== 2) throw new Error(`"${name}" must be sizes like 93 1/2 x 23 1/2, with ; between them. "${s.trim()}" is none.`);
     return parts.map((q) => lengthArg(/[a-z"'″”′’]$/i.test(q) ? q : `${q}${unit}`, "mm", name)) as [number, number];
+  });
+}
+const LEFT_HOW = 'Type each leftover piece as width x height, with ; between them, and how many where there are several: "30x60; 24x48 x 3".';
+/** Inches unless a size says another unit. Throws where one can't be read. */
+export function leftoversArg(typed: string): { w: number; h: number; times: number }[] {
+  return typed.split(";").map((s) => s.trim()).filter(Boolean).map((s) => {
+    const m = /^(.*?[x×].*?)(?:\s*[x×]\s*(\d+))?$/i.exec(s);
+    if (!m) throw new Error(`${LEFT_HOW} "${s}" is not like that.`);
+    let size: [number, number];
+    try {
+      [size] = firstArg(m[1], "leftovers");
+    } catch {
+      throw new Error(`${LEFT_HOW} "${s}" is not like that.`);
+    }
+    const [w, h] = size;
+    const times = m[2] === undefined ? 1 : Number(m[2]);
+    if (!(w > 0 && h > 0 && times >= 1)) throw new Error(`${LEFT_HOW} "${s}" is not like that.`);
+    return { w, h, times };
   });
 }
 /** Throws where a rule can't be read. */
@@ -151,6 +171,8 @@ export interface JobInput {
   set?: Partial<Omit<JobFile, "pdf" | "last" | "answered" | "kept" | "released" | "recuts">>;
   /** Numbers of questions of the last run that have their answer, and of what was to look at and is settled. */
   answered?: number[];
+  /** Full sheets of the last run that are cut now, as "1, 2, 4 x 3". */
+  alreadyCut?: string;
   /** Numbers of questions of the last run whether something is drawn twice: it is the same, and counts once. */
   same?: number[];
   /** Panels to release for cutting, as typed: "P-1, P-7", "all" or "none". Only a person decides that. */
@@ -239,6 +261,8 @@ function begin(i: JobInput) {
   }
   /** Files made by a run, by their names: nothing else in a folder is taken for stale. */
   const stale = (names: string[], kind: RegExp) => (last?.files ?? []).filter((f) => !names.includes(f) && !/[\\/]/.test(f) && ([QUESTIONS_FILE, MARKED_FILE].includes(f) || kind.test(f)));
+  if (i.alreadyCut !== undefined) job.cutSheets = markCut(last?.sheets ?? [], job.cutSheets ?? [], i.alreadyCut);
+  if (job.leftovers) leftoversArg(job.leftovers);
   return { print, last, job, answered, stale, fixes, read: i.page ?? ((n: number) => readCutPage(i.open, n)) };
 }
 export const isHoleJob = (job: Pick<JobFile, "holes"> | null | undefined) => job?.holes !== undefined;
@@ -272,8 +296,9 @@ export async function countJob(i: JobInput, { last, job, answered, read, fixes: 
   const fixes = done.fixes ?? kept;
   const cut = (l: JobDone["lists"][number]) => {
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
+    const spare = job.leftovers ? leftoversArg(job.leftovers) : [];
     const used = rulesFor(rules, colorsOf({ colors }, pages).find((c) => wordsOf(c.color) === l.color)?.of ?? {});
-    return jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(job.minLeftover === undefined ? {} : { minLeftover: job.minLeftover }), ...(job.lockedSheets === undefined ? {} : { lockedSheets: job.lockedSheets }), ...(job.priorLeftovers === undefined ? {} : { priorLeftovers: job.priorLeftovers }), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(fixes ? { fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
+    return jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(job.minLeftover === undefined ? {} : { minLeftover: job.minLeftover }), ...(job.cutSheets?.length ? { cutSheets: job.cutSheets, sheetsFrom: Math.max(0, ...(last?.sheets ?? []).map((s) => s.no)) } : {}), ...(spare.length || job.priorLeftovers ? { priorLeftovers: [...(job.priorLeftovers ?? []), ...spare.map((q, k) => ({ ...q, key: `No. ${k + 1} of the leftover pieces you gave`, color: l.name }))] } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(fixes ? { fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
   };
   return { done, cut };
 }
@@ -304,7 +329,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     ...(done.fixes ?? (i.same?.length ? begun.fixes : undefined) ? { fixes: done.fixes ?? begun.fixes } : {}),
     ...(made ? { cuts: made, drawing } : {}),
     files: done.files,
-    job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}) } },
+    job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}), ...(made?.sheets ? { sheets: made.sheets.files.filter((f) => !f.held && !f.unreleased).map(cutSheetOf) } : {}) } },
     stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$|^What to measure (?:on site|marked)\.pdf$/),
     changes: last ? [...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
   };
