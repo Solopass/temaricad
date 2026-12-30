@@ -423,7 +423,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     "WHAT WAITS FOR AN ANSWER", `  ${countText(totalOf(opened))}`, ...holdLines(items, made.map(({ p }) => ({ key: p.e.id, name: p.name }))).map((l) => `    ${l}`), `  ${NOT_RIGHT.replace(", then release it yourself", "")} An engineer has to agree too.`, "",
     items.some((q) => q.ask) ? `TO ASK: ${n(items.filter((q) => q.ask).length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.", "",
     "LOOK AT THIS YOURSELF", ...items.filter((q) => !q.ask).map((q) => `  ${q.no}. ${q.text}`),
-    ...(dims.angled.length ? [`  ${listed(uniq(dims.angled.map((p) => p.name)).sort(byMark))} ${dims.angled.length === 1 ? "stands" : "stand"} at an angle and ${dims.angled.length === 1 ? "has" : "have"} no dimensions on the drawing. The hole list measures them along ${dims.angled.length === 1 ? "its" : "their"} own edges: from the left along the lower sloped edge, and from the top square to it.`] : []),
+    ...(dims.angled.length ? [`  ${listed(uniq(dims.angled.map((p) => p.name)).sort(byMark))} ${dims.angled.length === 1 ? "stands" : "stand"} at an angle. ${dims.angled.length === 1 ? "Its" : "Their"} dimensions run along ${dims.angled.length === 1 ? "its" : "their"} own edges, as the hole list measures: along the lower sloped edge, and square to it.`] : []),
     ...(dims.crowded.length ? [`  Some dimensions of ${listed(uniq(dims.crowded.map((c) => c.panel.name)))} had no free place and lie over something.`] : []),
     ...(onto.covered.length ? ["  Some new holes lie on words of the sheet. Look at the PDF."] : []),
     `  ${CHECK_WARNING}`, "", "FILES", ...files.map((q) => `  ${q.name}`), ...onto.notes.map((q) => `  ${q}`),

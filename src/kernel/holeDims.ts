@@ -34,7 +34,8 @@ export function inside(rings: Vec2[][], along: Along, level: number): [number, n
 /** Growing, without those that stand for the same place. */
 const places = (vs: number[]) => [...vs].sort((a, b) => a - b).filter((v, i, all) => !i || v - all[i - 1] > SAME_ROW);
 
-export function holeChains(rings: Vec2[][], holes: Vec2[], along: Along): HoleChain[] {
+/** `most`: with more different strings than this, one string takes every place. */
+export function holeChains(rings: Vec2[][], holes: Vec2[], along: Along, most = MOST): HoleChain[] {
   if (!holes.length) return [];
   const across = other(along);
   const rows: Vec2[][] = [];
@@ -57,7 +58,7 @@ export function holeChains(rings: Vec2[][], holes: Vec2[], along: Along): HoleCh
     if (home) home.rows.push(...c.rows);
     else kept.push({ at: c.at, rows: [...c.rows] });
   }
-  if (kept.length <= MOST) return kept;
+  if (kept.length <= most) return kept;
   const edge = rings[0].map((p) => p[along]);
   return [{ at: [Math.min(...edge), ...places(holes.map((h) => h[along])), Math.max(...edge)], rows: rows.map((r) => r[0][across]) }];
 }

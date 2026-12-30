@@ -5,7 +5,7 @@ import type { CadDocument, DimRef, DimensionEntity, Entity, Id } from "../kernel
 import { handleAt, resolveHandle } from "../kernel/handles";
 import { relocateLinePoint } from "../kernel/dimensions";
 import { type Transform2D, apply, applyDir } from "../kernel/transform";
-import { type Vec2, dist } from "../kernel/vec";
+import { type Vec2, dist, dot, mid, normalize, perp, sub, add, scale } from "../kernel/vec";
 import type { Grip, Op, Patch } from "./ops";
 
 const MATCH_TOL = 1e-6;
@@ -18,6 +18,14 @@ interface Change {
   after: Entity;
   transform?: Transform2D;
   grip?: Grip;
+}
+
+/** The ends of a slanted dimension's line for moved points: the same line, each end level with its point as before. */
+function slantFor(slant: [Vec2, Vec2], points: Vec2[]): [Vec2, Vec2] {
+  if (dist(...slant) < 1e-9) return slant;
+  const n = perp(normalize(sub(slant[1], slant[0])));
+  const off = dot(slant[0], n);
+  return slant.map((_, i) => add(points[i], scale(n, off - dot(points[i], n)))) as [Vec2, Vec2];
 }
 
 export function withDependents(doc: CadDocument, patch: Patch): Patch {
@@ -124,12 +132,15 @@ export function withDependents(doc: CadDocument, patch: Patch): Patch {
       .map((r) => replaced.get(r.entityId)!.transform)
       .filter((t): t is Transform2D => !!t);
     const oneT = !movedItself && !hasRemovedRef && activeTs.length > 0 && activeTs.length === attached && activeTs.every((t) => sameTransform(t, activeTs[0])) ? activeTs[0] : undefined;
-    const linePoint = oneT ? apply(oneT, basis.linePoint) : relocateLinePoint(basis, points);
+    // Extension lines at a slant: the line turns with what it measures, or stays where it is and its ends follow the points.
+    const slant = basis.slant && !basis.solid ? (oneT ? (basis.slant.map((p) => apply(oneT, p)) as [Vec2, Vec2]) : slantFor(basis.slant, points)) : undefined;
+    const linePoint = slant ? mid(...slant) : oneT ? apply(oneT, basis.linePoint) : relocateLinePoint(basis, points);
     // A dragged text offset is in model space. A rigid move of the measured geometry
     // rotates that offset with it; the link to the geometry stays.
     const textShift = basis.textShift && oneT ? applyDir(oneT, basis.textShift) : basis.textShift;
     if (!dirty && dist(linePoint, basis.linePoint) <= 1e-12 && (!textShift || !basis.textShift || dist(textShift, basis.textShift) <= 1e-12)) continue;
     const after: DimensionEntity = textShift ? { ...basis, points, refs, linePoint, textShift } : { ...basis, points, refs, linePoint };
+    if (slant) after.slant = slant;
     extra.push({ op: "replace", before: orig, after });
     merged.add(orig.id);
   }
