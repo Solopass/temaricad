@@ -2,6 +2,8 @@
 // send out (state/approvalSet). Company details are remembered on this computer for the next job.
 import { useState } from "react";
 import { openFile } from "../io/platform";
+import { type Attach, MOST_PAGES, kindsOf } from "../state/approvalDetails";
+import { DETAIL_KINDS, DETAIL_TITLES } from "../kernel/panelDetails";
 import { type ApprovalInfo, MOST_LOGO, forApprover } from "../state/approvalSet";
 import { type JobItem, wordingOf } from "../state/panelJob";
 
@@ -25,9 +27,15 @@ export function rememberCompany(info: ApprovalInfo) {
   }
 }
 /** Only what was filled in. */
-export const filledIn = (info: ApprovalInfo): ApprovalInfo => Object.fromEntries(Object.entries(info).filter(([, v]) => typeof v === "string" && v.trim()));
+export const filledIn = (info: ApprovalInfo): ApprovalInfo => Object.fromEntries(Object.entries(info).filter(([, v]) => (typeof v === "string" ? v.trim() : v !== undefined)));
+/** "1, 3" as page numbers; undefined for all. */
+const pagesTyped = (t: string) => {
+  const k = t.split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  return k.length ? k : undefined;
+};
 
-const FIELDS: [keyof ApprovalInfo, string, string][] = [
+type Typed = "company" | "address" | "phone" | "job" | "jobAddress" | "sentTo" | "ref" | "drawnBy" | "material" | "thickness";
+const FIELDS: [Typed, string, string][] = [
   ["company", "Your company", "Printed on every sheet"],
   ["address", "Your address", ""],
   ["phone", "Your phone", ""],
@@ -40,7 +48,7 @@ const FIELDS: [keyof ApprovalInfo, string, string][] = [
   ["thickness", "Thickness", "Such as 4 mm"],
 ];
 
-export function ApprovalStep({ info, onInfo, items, busy, message, onMake, onProblem }: { info: ApprovalInfo; onInfo(next: ApprovalInfo): void; /** Null until the questions are looked up. */ items: JobItem[] | null; busy: boolean; /** To send with the PDF, once one is made. */ message: string; onMake(): void; onProblem(text: string): void }) {
+export function ApprovalStep({ info, onInfo, items, busy, message, onMake, onOwn, onProblem }: { info: ApprovalInfo; onInfo(next: ApprovalInfo): void; /** Null until the questions are looked up. */ items: JobItem[] | null; busy: boolean; /** To send with the PDF, once one is made. */ message: string; onMake(): void; /** The user's own PDF of details, or null to take it off. */ onOwn(file: { name: string; bytes: Uint8Array } | null): void; onProblem(text: string): void }) {
   const [copied, setCopied] = useState(false);
   const chooseLogo = async () => {
     try {
@@ -57,6 +65,15 @@ export function ApprovalStep({ info, onInfo, items, busy, message, onMake, onPro
       onProblem((e as Error).message);
     }
   };
+  const chooseOwn = async () => {
+    try {
+      const f = await openFile([{ name: "PDF", extensions: ["pdf"] }]);
+      if (f) onOwn({ name: f.name, bytes: new Uint8Array(f.bytes) });
+    } catch (e) {
+      onProblem((e as Error).message);
+    }
+  };
+  const kinds = kindsOf(info.attachKinds);
   const open = items?.filter((q) => !q.ask && !q.approval && q.holds.length) ?? [];
   const asks = items?.filter(forApprover) ?? [];
   const own = items?.filter((q) => q.ask && !forApprover(q)) ?? [];
@@ -82,6 +99,43 @@ export function ApprovalStep({ info, onInfo, items, busy, message, onMake, onPro
         <button type="button" className="mac-btn px-2" disabled={busy} onClick={() => void chooseLogo()}>{info.logo ? "Change Logo\u2026" : "Add Logo\u2026"}</button>
         {info.logo && <><img src={info.logo} alt="Your logo" style={{ maxHeight: 28, maxWidth: 120 }} /><button type="button" className="mac-btn px-2" onClick={() => onInfo({ ...info, logo: undefined })}>Remove</button></>}
       </span>
+      <div className="flex flex-col gap-1" role="group" aria-label="How the panels attach">
+        <b>How the panels attach</b>
+        <label className="flex items-center gap-2">General details
+          <select className="mac-field" aria-label="General attachment details" value={info.attach ?? ""} onChange={(e) => onInfo({ ...info, attach: (e.target.value || undefined) as Attach | undefined })}>
+            <option value="">None</option>
+            <option value="composite">Composite panels</option>
+            <option value="phenolic">Phenolic panels</option>
+            <option value="both">Both</option>
+          </select>
+        </label>
+        {info.attach && (
+          <>
+            <span className="text-[11px] text-[#444]">They are marked "Typical, to be confirmed": they are not your system, and no engineer has checked them.</span>
+            <div className="grid grid-cols-2 gap-x-2">
+              {DETAIL_KINDS.map((k) => (
+                <label key={k} className="flex items-center gap-1">
+                  <input type="checkbox" checked={kinds.includes(k)} disabled={kinds.length === 1 && kinds[0] === k} onChange={(e) => onInfo({ ...info, attachKinds: DETAIL_KINDS.filter((q) => (q === k ? e.target.checked : kinds.includes(q))) })} />
+                  {DETAIL_TITLES[k].charAt(0) + DETAIL_TITLES[k].slice(1).toLowerCase()}
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+        <span className="flex flex-wrap items-center gap-2">
+          <button type="button" className="mac-btn px-2" disabled={busy} title="Pages of your own standard details, from a PDF" onClick={() => void chooseOwn()}>{info.own ? "Change Your Details\u2026" : "Add Your Own Details\u2026"}</button>
+          {info.own && (
+            <>
+              <span>{info.own.name}</span>
+              <label className="flex items-center gap-1">Pages
+                <input key={info.own.name} className="mac-field w-20" aria-label="Pages of your details" placeholder="All" defaultValue={info.own.pages?.join(", ") ?? ""} onChange={(e) => onInfo({ ...info, own: { name: info.own!.name, ...(pagesTyped(e.target.value) ? { pages: pagesTyped(e.target.value) } : {}) } })} />
+              </label>
+              <button type="button" className="mac-btn px-2" onClick={() => onOwn(null)}>Remove</button>
+            </>
+          )}
+        </span>
+        {info.own && <span className="text-[11px] text-[#444]">Each page gets a sheet of its own, as a picture, up to {MOST_PAGES}.</span>}
+      </div>
       {open.length > 0 && (
         <div className="border border-[#b00018] p-1">
           <b>Look at these first. They do not go into the set.</b>

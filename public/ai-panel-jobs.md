@@ -116,6 +116,8 @@ tcad cutlist.keep "jobs/oak/corrections.tcad" --pdf "jobs/oak/sheets.pdf" --colo
 
 **Approval.** A job can wait until an approver says yes (`--wait-approval yes`; new jobs in the app's window do). `--approval-set` writes the PDF to send out. Record an answer only when the person gives you the approver's answer in words, and repeat it back first: `tcad job "jobs/oak" --approval approved --by "their name"`, with `--walls` or `--panels` when it covers only those, `--approval changes --change "P-7: move the joint"`, or `--approval no`. Run `--change-made 1` only when the person says that change is made. Never guess an answer, a name or who approved, and never switch the wait off unless the person says the job needs no approval. Approval releases nothing.
 
+**How the panels attach** goes into the set only as the person says; never choose it for them. `--attach composite` (or `phenolic`, `both`, `none`) adds general details, marked "TYPICAL, TO BE CONFIRMED": say that they are not their system. `--details "their details.pdf" --detail-pages 1,3` adds pages of their own PDF, up to 8; the PDF is kept with the job as `Attachment details.pdf`, and `--details none` takes it off. The AI's tools in the app can't draw such pages, so they leave the set of such a job unmade and say so.
+
 **Releasing panels.** Only when the person has compared them with the sheets and says which ones: `tcad job "jobs/oak" --release "P-1, P-7"`. The program refuses panels that still wait. `--release none` takes it back. If a later run says STOP about a released panel, tell the person first, before anything else.
 
 ## Later in the job

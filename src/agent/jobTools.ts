@@ -236,7 +236,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       const mine = fixesOf(store().doc.cutFixes, sheets.pdf);
       const fixes = bothFixes(was.fixes, mine);
       const { version, loadSeq } = store();
-      const run = (await runListJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, page: sheets.page, ...(answered ? { answered } : {}), ...(site ? { site } : {}), ...(fixes ? { fixes } : {}) }))!;
+      const run = (await runListJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, withoutOwnPages: true, page: sheets.page, ...(answered ? { answered } : {}), ...(site ? { site } : {}), ...(fixes ? { fixes } : {}) }))!;
       if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was written. Try again.");
       const read = run.job.pages ?? Array.from({ length: file.pages }, (_, i) => i + 1);
       sheets.counted([...new Set(read)].sort((p, q) => p - q), all ? "all" : color);
@@ -399,6 +399,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
           old: { open: oldOpen, bytes: oldBytes, name: rawOld.name as string },
           now: { open: nowOpen, bytes, name: sheets.pdf.name, pdf: was.pdf, path: sheets.pdf.path ?? null },
           set: asked ? { asked } : {},
+          withoutOwnPages: true,
         }))!;
         if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was written. Try again.");
         if (carried.run.kind === "list") {

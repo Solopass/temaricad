@@ -40,7 +40,7 @@ export interface PdfVersion {
   /** Pages that were read already. */
   page?: (n: number) => Promise<CutPage>;
 }
-export interface CarryInput extends Pick<JobInput, "set" | "answered" | "stop"> {
+export interface CarryInput extends Pick<JobInput, "set" | "answered" | "stop" | "details" | "withoutOwnPages"> {
   job: SavedJob["job"];
   fixes?: CutFixes;
   old: PdfVersion;
@@ -283,7 +283,7 @@ async function carryList(i: CarryInput): Promise<CarriedJob | undefined> {
     last: { ...last, print, numbers, ...(last.spans ? { spans: last.spans.map((s) => spanTo(s, pages)) } : {}), result: { colors: last.result.colors.map((c) => ({ ...c, color: renamed.get(c.color.toLowerCase()) ?? c.color })) } },
   };
   await i.on?.("Counting with what was carried over\u2026");
-  const run = await runListJob({ open: i.now.open, bytes: i.now.bytes, name: i.now.name, ...(i.now.pdf ? { pdf: i.now.pdf } : {}), ...(i.now.path ? { path: i.now.path } : {}), old: going, ...(i.set ? { set: i.set } : {}), ...(i.answered ? { answered: i.answered } : {}), ...(fixes ? { fixes } : {}), reopen, page: readNew, ...(i.stop ? { stop: i.stop } : {}) });
+  const run = await runListJob({ open: i.now.open, bytes: i.now.bytes, name: i.now.name, ...(i.now.pdf ? { pdf: i.now.pdf } : {}), ...(i.now.path ? { path: i.now.path } : {}), old: going, ...(i.set ? { set: i.set } : {}), ...(i.answered ? { answered: i.answered } : {}), ...(fixes ? { fixes } : {}), reopen, page: readNew, ...(i.details ? { details: i.details } : {}), ...(i.withoutOwnPages ? { withoutOwnPages: true } : {}), ...(i.stop ? { stop: i.stop } : {}) });
   if (!run) return undefined;
 
   // ---- What became of every panel ----

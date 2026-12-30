@@ -33,6 +33,8 @@ export interface ApprovalRecord {
   sheets: string[];
   panels: SentPanel[];
   questions: string[];
+  /** What the D sheets said about attaching, when anything. */
+  details?: string;
 }
 export interface ApprovalChange {
   no: number;

@@ -4,7 +4,7 @@ import { openFile, openFolder } from "../io/platform";
 import { type CutExtra, type CutFixes, FOLD_KEYS, HARDWARE_KEYS, isEmpty, noFixes } from "../kernel/cutFixes";
 import { type ReportFiles, carryJob } from "./carryJob";
 import type { CutNumber } from "./cutList";
-import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, readJobFiles, readJobZip, rulesOf } from "./jobFile";
+import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, readJobFiles, readJobZip, rulesOf, type JobInput } from "./jobFile";
 import { postNotice } from "./notices";
 import { type OpenPdf, openPdf } from "./pdfFile";
 
@@ -72,14 +72,14 @@ export function goingOn(j: JobInHand): { old: JobFile; release?: string; same?: 
 }
 
 /** A new version of the PDF for a job that a window has open. What comes back opens in the window like a saved job. */
-export async function newVersion(i: { job: JobInHand; /** What the window shows by now. */ set: Partial<JobFile>; fixes?: CutFixes; old: { open: OpenPdf; bytes: Uint8Array; name: string }; now: { bytes: Uint8Array; name: string }; numbers?: (color: string) => CutNumber[]; on(step: string): Promise<void>; stop(): boolean }): Promise<OpenedJob | undefined> {
+export async function newVersion(i: { job: JobInHand; /** What the window shows by now. */ set: Partial<JobFile>; fixes?: CutFixes; old: { open: OpenPdf; bytes: Uint8Array; name: string }; now: { bytes: Uint8Array; name: string }; numbers?: (color: string) => CutNumber[]; details?: JobInput["details"]; on(step: string): Promise<void>; stop(): boolean }): Promise<OpenedJob | undefined> {
   if (!isPdf(i.now.bytes)) throw new Error(`"${i.now.name}" is not a PDF.`);
   const { old } = goingOn(i.job);
   const { bytes, name } = i.now;
   // Reading a PDF takes its bytes away.
   const open = await openPdf(bytes.slice());
   try {
-    const made = await carryJob({ job: { ...old, ...i.set }, old: i.old, now: { open, bytes, name }, on: i.on, stop: i.stop, ...(i.fixes ? { fixes: i.fixes } : {}), ...(i.numbers ? { numbers: i.numbers } : {}) });
+    const made = await carryJob({ job: { ...old, ...i.set }, old: i.old, now: { open, bytes, name }, on: i.on, stop: i.stop, ...(i.fixes ? { fixes: i.fixes } : {}), ...(i.numbers ? { numbers: i.numbers } : {}), ...(i.details ? { details: i.details } : {}) });
     return made && { name, job: made.run.job, pdf: { name, bytes }, ...(made.fixes ? { fixes: made.fixes } : {}), version: { run: made.run, added: made.added, lines: made.report.lines } };
   } finally {
     open.close();
