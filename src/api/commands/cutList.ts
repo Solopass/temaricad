@@ -179,7 +179,7 @@ function put(f: CutFixes, panel: string, next: (old: CutFix | undefined) => CutF
 
 register({
   name: "cutlist.set",
-  summary: "Give panels of a cut list from a PDF their true size: single ones by panel, or all plain rectangles of one size and color by was. The list then counts them with it, without a doubt for single ones. The PDF itself never changes.",
+  summary: "Give panels of a cut list from a PDF their true size: single ones by panel, or all plain rectangles of one size and color by was. With type instead, say which panel type they are where several are painted in one color. The list then counts them with it, without a doubt for single ones. The PDF itself never changes.",
   mutates: true,
   args: {
     type: "object",
@@ -188,6 +188,7 @@ register({
       was: { description: 'Instead of panel: the size in the list that all of them have, like 60" x 8". Needs color, width and height.' },
       width: { description: "The true width (a length)." },
       height: { description: "The true height (a length)." },
+      type: { type: "string", description: 'With panel: the code of its type, such as M5. Where the color key has several types in this color, it holds for the other panels of its wall that no callout settles.' },
       color: COLOR,
       pdf: PDF,
     },
@@ -196,7 +197,9 @@ register({
   run(s, a) {
     const color = colorArg(a.color);
     if ((a.panel === undefined) === (a.was === undefined)) throw new CommandError("bad_args", "Give either panel or was.", { argument: "panel" });
-    if (a.width === undefined && a.height === undefined) throw new CommandError("bad_args", "Give width, height or both.", { argument: "width" });
+    const type = a.type === undefined ? undefined : String(a.type).trim();
+    if (type !== undefined && (!/^[A-Za-z0-9 ,.-]{1,40}$/.test(type) || a.was !== undefined)) throw new CommandError("bad_args", '"type" is the code of a panel type, such as M5, and goes with panel.', { argument: "type" });
+    if (a.width === undefined && a.height === undefined && type === undefined) throw new CommandError("bad_args", "Give width, height or both, or type.", { argument: "width" });
     const size = { ...(a.width === undefined ? {} : { width: sideArg(a.width, s, "width") }), ...(a.height === undefined ? {} : { height: sideArg(a.height, s, "height") }) };
     if (a.was !== undefined) {
       const from = sizeArg(a.was, s);
@@ -209,11 +212,12 @@ register({
       });
     }
     const panels = panelsArg(a.panel);
-    return change(s, a, "Correct Panel Size", (f) => {
+    return change(s, a, type === undefined ? "Correct Panel Size" : "Give Panel Type", (f) => {
       for (const p of panels) {
         const i = addedAt(f, p);
-        if (i >= 0) f.added[i] = { ...f.added[i], ...size };
-        else put(f, p, (old) => ({ panel: p, ...(old?.width ? { width: old.width } : {}), ...(old?.height ? { height: old.height } : {}), ...size, ...(color ? { color } : {}) }));
+        if (i >= 0 && type !== undefined) throw new CommandError("bad_args", "A panel added by hand has the color it was added with. Add it in the list of its type.", { argument: "type" });
+        else if (i >= 0) f.added[i] = { ...f.added[i], ...size };
+        else put(f, p, (old) => ({ panel: p, ...(old?.width ? { width: old.width } : {}), ...(old?.height ? { height: old.height } : {}), ...size, ...((type ?? old?.type) ? { type: type ?? old!.type } : {}), ...(old?.keep ? { keep: true as const } : {}), ...(color && type === undefined ? { color } : {}) }));
       }
       return { panels };
     });
@@ -251,7 +255,7 @@ register({
     return change(s, a, "Confirm Panel", (f) => {
       for (const p of panels) {
         if (a.area) f.areas = [...f.areas.filter((x) => !samePanel(x.panel, p)), { panel: p, out: false }];
-        else if (addedAt(f, p) < 0) put(f, p, (old) => ({ panel: p, ...(old?.width ? { width: old.width } : {}), ...(old?.height ? { height: old.height } : {}), keep: true, ...(color ? { color } : {}) }));
+        else if (addedAt(f, p) < 0) put(f, p, (old) => ({ panel: p, ...(old?.width ? { width: old.width } : {}), ...(old?.height ? { height: old.height } : {}), keep: true, ...(old?.type ? { type: old.type } : {}), ...(color ? { color } : {}) }));
       }
       return { panels };
     });
