@@ -134,7 +134,7 @@ test("a panel on a slope gets its holes along its own edges", () => {
   const kept = JSON.parse(readFileSync(join(out, "job.json"), "utf8"));
   expect(JSON.stringify(kept)).toContain('"K-15"');
   const read = readFileSync(join(out, "Read this first.txt"), "utf8");
-  expect(read).toContain("K-15 stands at an angle and has no dimensions on the drawing");
+  expect(read).toContain("K-15 stands at an angle. Its dimensions run along its own edges");
   expect(read).not.toMatch(/too near the edge|over its edge/);
   const files = unzipSync(new Uint8Array(readFileSync(join(out, "Cutting files.zip"))));
   expect(Object.keys(files).filter((f) => f.endsWith(".dxf")).map((f) => /K-\d+/.exec(f)![0])).toEqual(["K-15"]);

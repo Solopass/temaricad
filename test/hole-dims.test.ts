@@ -51,6 +51,21 @@ function clashes(s: Session) {
   return all.flatMap((a, i) => [...all.slice(i + 1), ...others].filter((b) => meet(a.b, b.b)).map((b) => `${a.str} on ${b.str}`));
 }
 
+/** Numbers that lie on another number or on a hole, by their own slanted outlines. */
+function slantedClashes(s: Session) {
+  const all = dims(s).map((d) => ({ str: words(s, d).str, p: textBox(words(s, d)) }));
+  const holes = s.doc.entities.flatMap((e) => (e.kind === "circle" ? [{ str: "hole", p: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => ({ x: e.center.x + x * e.r, y: e.center.y + y * e.r })) }] : []));
+  // Two convex shapes are apart when an edge of one of them parts them.
+  const apart = (a: { x: number; y: number }[], b: { x: number; y: number }[]) =>
+    [a, b].some((r) => r.some((p, i) => {
+      const q = r[(i + 1) % r.length];
+      const side = (v: { x: number; y: number }) => (q.x - p.x) * v.y - (q.y - p.y) * v.x;
+      const [u, v] = [a.map(side), b.map(side)];
+      return Math.max(...u) <= Math.min(...v) || Math.max(...v) <= Math.min(...u);
+    }));
+  return all.flatMap((a, i) => [...all.slice(i + 1), ...holes].filter((b) => !apart(a.p, b.p)).map((b) => `${a.str} on ${b.str}`));
+}
+
 describe("what is measured", () => {
   const square = [[{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 800 }, { x: 0, y: 800 }]];
   const grid = (xs: number[], ys: number[]) => ys.flatMap((y) => xs.map((x) => ({ x, y })));
@@ -184,6 +199,46 @@ test("a whole job: read the sheet, copy holes, dimension them, and put them on a
     return [t.c.x - w * 0.45, t.c.y - h * 0.35, t.c.x + w * 0.45, t.c.y + h * 0.35];
   };
   expect(texts.flatMap((t, i) => [...before.texts, ...texts.slice(i + 1)].filter((o) => meet(b(t), b(o))).map((o) => `${t.text} on ${o.text}`))).toEqual([]);
+});
+
+describe("panels at an angle", () => {
+  /** A board turned by `deg`. `plumb`: its bottom and top run at that angle and its ends stay upright, as on a raked wall. */
+  function turned(deg: number, plumb = false) {
+    const s = start();
+    const [c, si] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+    const at = (x: number, y: number) => (plumb ? [1000 + c * x, 1000 + si * x + y / c] : [1000 + c * x - si * y, 1000 + si * x + c * y]);
+    run(s, "draw.polyline", { id: "p", layer: "w", closed: true, points: [at(0, 0), at(1500, 0), at(1500, 900), at(0, 900)] });
+    for (const y of [60, 450, 840]) for (const x of [50, 750, 1450]) run(s, "draw.circle", { layer: "w", center: at(x, y), r: 5 });
+    return s;
+  }
+  const sizes = (s: Session) => dims(s).map((d) => words(s, d).str).sort();
+  const expected = ["1500", "390", "390", "50", "50", "60", "60", "700", "700", "900"];
+
+  for (const [deg, plumb] of [[20, false], [-30, false], [20, true], [-30, true]] as const)
+    test(`${deg} degrees${plumb ? " with plumb ends" : ""}: along the lower sloped edge and square to it`, () => {
+      const s = turned(deg, plumb);
+      expect(run(s, "draw.holeDims").notes).toEqual([]);
+      expect(sizes(s)).toEqual(expected);
+      expect(dims(s).every((d) => d.dimType === "aligned" && !!d.slant)).toBe(true);
+      // Every dimension line runs along the slope or square to it.
+      for (const d of dims(s)) {
+        const [a, b] = d.slant!;
+        const off = ((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI - deg + 360) % 90;
+        expect(Math.min(off, 90 - off)).toBeLessThan(0.01);
+      }
+      expect(slantedClashes(s)).toEqual([]);
+      // Again replaces them.
+      expect(run(s, "draw.holeDims").replaced).toBe(10);
+      expect(sizes(s)).toEqual(expected);
+    });
+
+  test("a hole that is moved takes its sizes along", () => {
+    const s = turned(20);
+    run(s, "draw.holeDims");
+    const holes = s.doc.entities.filter((e) => e.kind === "circle").map((e) => e.id);
+    run(s, "move", { ids: ["p", ...holes], by: [100, 50] });
+    expect(sizes(s)).toEqual(expected);
+  });
 });
 
 describe("the agent", () => {

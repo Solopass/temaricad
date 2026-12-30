@@ -58,7 +58,7 @@ Wall panels:
 - Holes for the clips of folded panels in the cutting files. The side and the size of the inside-corner hole can only be chosen
   on the command line.
 
-- Hole dimensions: panels standing at an angle get none (the hole list measures them along their own edges), curved edges get no point to hold on to.
+- Hole dimensions: each panel at an angle gets its own (no shared strings between sloped panels), curved edges get no point to hold on to.
 - Words under new holes on the copy of a PDF: only panel numbers move, and only when a spot on their panel is free of lines, holes and words; sizes and notes stay and are named. Drawings whose panels were read before this need them read again.
 - Copying holes: panels at an angle that are neither rectangles nor parallelograms, holes inside symbols, and rails or studs behind the panels, which the program doesn't know. Holes copied to the panels of a layout don't go into its cutting files.
 

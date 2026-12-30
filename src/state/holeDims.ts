@@ -11,7 +11,7 @@ import type { BBox, CadDocument, DimLook, DimNumber, DimRef, DimensionEntity, Id
 import { underlayBox } from "../kernel/underlay";
 import { unpackLines } from "../kernel/underlayLines";
 import { MM_PER } from "../kernel/units";
-import type { Vec2 } from "../kernel/vec";
+import { type Vec2, mid } from "../kernel/vec";
 import type { Op } from "./ops";
 import { type FoundHoles, type HolePanel, JOINT, frameOf } from "./panelHoles";
 import { READ_TAG } from "./panelsFromPdf";
@@ -61,9 +61,25 @@ export interface HoleDims {
   crowded: { panel: HolePanel; ids: Id[] }[];
   /** Strings that were there already. */
   known: number;
-  /** Panels at an angle. They get no dimensions yet. */
+  /** Panels at an angle. Their dimensions run along the lower sloped edge and square to it. */
   angled: HolePanel[];
 }
+
+/**
+ * Where the strings are worked out: the drawing as it is for upright panels. A panel at an angle is turned level first, on
+ * its own, and what was found is turned back. Across it, x runs along the lower sloped edge, so ends that lean stay the
+ * same distance from the holes in every row. Up it, sizes are square to that edge, so there it is only turned.
+ */
+interface View {
+  panels: HolePanel[];
+  axes: Along[];
+  turned: boolean;
+  to(v: Vec2): Vec2;
+  at(v: Vec2): Vec2;
+}
+/** A panel as a view sees it. `reach`: what its columns are measured to, when that is not its outline. */
+type Flat = HolePanel & { real: HolePanel; reach?: Vec2[][]; most?: number };
+const same = (v: Vec2) => v;
 
 interface Chain extends HoleChain {
   along: Along;
@@ -109,12 +125,30 @@ function numberOf(mm: number, imperial: boolean): DimNumber {
   return den ? { form: "fractional", per: 1 / MM_PER.in, decimals: den, suffix: '"' } : { form: "decimal", per: 1 / MM_PER.in, decimals: 3, suffix: '"' };
 }
 
+/**
+ * A level or upright dimension of a turned view, as it lies on the drawing: aligned, its line along the panel or square to
+ * it, from the same points. Its number stays where the view had it.
+ */
+function turnBack(d: DimensionEntity, view: View, k: number, style: DimStyle, units: CadDocument["units"]): DimensionEntity {
+  const level = d.dimType === "horizontal";
+  const ends = d.points.map((p) => view.at(level ? { x: p.x, y: d.linePoint.y } : { x: d.linePoint.x, y: p.y })) as [Vec2, Vec2];
+  const { textShift: _, ...rest } = d;
+  const turned: DimensionEntity = { ...rest, dimType: "aligned", points: d.points.map(view.at), slant: ends, linePoint: mid(...ends) };
+  const want = view.at(dimGeometry(d, k, style, units).text!.pos);
+  const has = dimGeometry(turned, k, style, units).text!.pos;
+  const shift = { x: want.x - has.x, y: want.y - has.y };
+  return Math.hypot(shift.x, shift.y) > 1e-6 ? { ...turned, textShift: shift } : turned;
+}
+
 /** What stands on the drawing and on the page behind it, for numbers and lines to keep clear of. */
-export function thingsOn(doc: CadDocument, ctx: PrimContext | undefined, f: FoundHoles, gone: Set<Id>, near: BBox, k: number, style: DimStyle): RBush<Thing> {
+export function thingsOn(doc: CadDocument, ctx: PrimContext | undefined, f: FoundHoles, gone: Set<Id>, near: BBox, k: number, style: DimStyle, to: (v: Vec2) => Vec2 = same): RBush<Thing> {
   const list: Thing[] = [];
   const add = (t: Thing) => void (meet(t, near) && list.push(t));
-  const line = (a: Vec2, b: Vec2) => add({ is: "line", a, b, ...boxOf([a, b]) });
-  const words = (b: BBox) => add({ is: "words", ...b });
+  const line = (from: Vec2, end: Vec2) => {
+    const [a, b] = [to(from), to(end)];
+    add({ is: "line", a, b, ...boxOf([a, b]) });
+  };
+  const words = (corners: Vec2[]) => add({ is: "words", ...boxOf(corners.map(to)) });
   const shown = new Map(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => [l.id, l]));
   const r = (DOT / 2) * k;
   const holes = new Set<Id>();
@@ -122,15 +156,16 @@ export function thingsOn(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
     for (const h of p.holes) {
       for (const c of h.circles) holes.add(c.id);
       const wide = Math.max(r, ...h.circles.map((c) => c.r));
-      add({ is: "hole", c: h.c, minX: h.c.x - wide, minY: h.c.y - wide, maxX: h.c.x + wide, maxY: h.c.y + wide });
+      const c = to(h.c);
+      add({ is: "hole", c, minX: c.x - wide, minY: c.y - wide, maxX: c.x + wide, maxY: c.y + wide });
     }
   for (const e of doc.entities) {
     const layer = shown.get(e.layerId);
     if (!layer || gone.has(e.id) || holes.has(e.id) || e.bufferOf || e.kind === "guide") continue;
-    if (e.kind === "text") words(boxOf(textCorners(e, ctx)));
+    if (e.kind === "text") words(textCorners(e, ctx));
     else if (e.kind === "dimension") {
       const g = dimGeometry(e, layer.scale || 1, style, doc.units);
-      if (g.text) words(boxOf(textBox(g.text)));
+      if (g.text) words(textBox(g.text));
       for (const [a, b] of g.lines) line(a, b);
     } else for (const p of primsOf(e, ctx)) if (p.t === "seg") line(p.a, p.b);
   }
@@ -138,18 +173,18 @@ export function thingsOn(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
   if (u) {
     const at = (p: Vec2): Vec2 => ({ x: u.at.x + p.x * u.size, y: u.at.y + (u.h - p.y) * u.size });
     for (const l of u.lines ? unpackLines(u.lines) : []) line(at(l.pts[0]), at(l.pts[l.pts.length - 1]));
-    for (const t of u.words ? unpackLines(u.words) : []) words(boxOf(t.pts.map(at)));
+    for (const t of u.words ? unpackLines(u.words) : []) words(t.pts.map(at));
   }
   return new RBush<Thing>().load(list);
 }
 
 /** The strings of all panels, those that are the same on panels next to each other as one. */
-function allChains(panels: HolePanel[], o: HoleDimOptions): Chain[] {
+function allChains(panels: Flat[], o: HoleDimOptions, axes: Along[]): Chain[] {
   const out: Chain[] = [];
-  for (const along of ["x", "y"] as const) {
+  for (const along of axes) {
     const single = panels.flatMap((p): Chain[] => {
       const whole = o.whole ?? !p.e.tags?.includes(READ_TAG);
-      const chains = holeChains(p.rings, p.holes.map((h) => h.c), along).map((c): Chain => ({ ...c, along, panels: [p] }));
+      const chains = holeChains((along === "y" && p.reach) || p.rings, p.holes.map((h) => h.c), along, p.most).map((c): Chain => ({ ...c, along, panels: [p] }));
       return [...chains, ...(whole ? [{ at: [lo(p.box, along), hi(p.box, along)], rows: [], along, panels: [p], whole: true as const }] : [])];
     });
     const across = other(along);
@@ -173,12 +208,11 @@ function allChains(panels: HolePanel[], o: HoleDimOptions): Chain[] {
 }
 
 export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: FoundHoles, all: HolePanel[], o: HoleDimOptions, newId: (kind?: string) => Id): HoleDims {
+  const panels = all;
   const angled = all.filter((p) => frameOf(p)?.angled);
-  const panels = all.filter((p) => !angled.includes(p));
   if (!panels.length) return { ops: [], made: [], layer: "", panels, strings: 0, shared: [], replaced: 0, crowded: [], known: 0, angled };
   const style = dimStyleOf(doc);
   const imperial = isImperial(doc.units);
-  const chains = allChains(panels, o);
   const layers = new Map(doc.layers.map((l) => [l.id, l]));
   const ops: Op[] = [];
   const scale = layers.get(panels[0].e.layerId)?.scale || 1;
@@ -194,30 +228,39 @@ export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
   // The earlier ones of these panels go.
   const own = new Set(panels.flatMap((p) => [p.e.id, ...p.holes.flatMap((h) => h.circles.map((c) => c.id))]));
   const on = (p: HolePanel, v: Vec2) => v.x >= p.box.minX - 1 && v.x <= p.box.maxX + 1 && v.y >= p.box.minY - 1 && v.y <= p.box.maxY + 1;
+  const inPanel = (p: HolePanel) => {
+    const frame = frameOf(p);
+    if (!frame?.angled) return (v: Vec2) => on(p, v);
+    return (v: Vec2) => {
+      const at = frame.to(v);
+      return at.x >= -1 && at.x <= frame.width + 1 && at.y >= -1 && at.y <= frame.height + 1;
+    };
+  };
   const old = new Set<Id>();
   for (const e of doc.entities) {
     if (!isOurs(e) || e.kind !== "dimension" || e.locked || layers.get(e.layerId)?.locked) continue;
-    if (e.refs.some((r) => r && own.has(r.entityId)) || panels.some((p) => e.points.every((v) => on(p, v)))) old.add(e.id);
+    if (e.refs.some((r) => r && own.has(r.entityId)) || panels.some((p) => e.points.every(inPanel(p)))) old.add(e.id);
   }
-  const drawn = doc.entities.filter((e): e is DimensionEntity => e.kind === "dimension" && !old.has(e.id) && !e.solid && !e.slant && e.points.length === 2 && !!layers.get(e.layerId)?.visible);
-  /** Every size of it stands on one of its panels already. */
-  const there = (c: Chain) =>
-    c.at.slice(1).every((to, i) =>
-      drawn.some((e) => {
-        if (e.dimType !== (c.along === "x" ? "horizontal" : "vertical") && !(e.dimType === "aligned" && Math.abs(e.points[0][other(c.along)] - e.points[1][other(c.along)]) < 1)) return false;
-        const [a, b] = e.points.map((v) => v[c.along]).sort((x, y) => x - y);
-        return Math.abs(a - c.at[i]) < 1 && Math.abs(b - to) < 1 && c.panels.some((p) => e.points.every((v) => on(p, v)));
-      }),
-    );
-
-  const whole = panels.map((p) => p.box).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) }));
-  const m = (FARTHEST + 20) * k;
-  const things = thingsOn(doc, ctx, f, old, { minX: whole.minX - m, minY: whole.minY - m, maxX: whole.maxX + m, maxY: whole.maxY + m }, k, style);
+  const drawn = doc.entities.filter((e): e is DimensionEntity => e.kind === "dimension" && !old.has(e.id) && !e.solid && e.points.length === 2 && !!layers.get(e.layerId)?.visible);
   const sheet = doc.underlay && underlayBox(doc.underlay);
-  const boxes = new RBush<BBox & { p: HolePanel }>().load(f.panels.map((p) => ({ ...p.box, p })));
-  const levels: Record<Along, number[]> = { x: [], y: [] };
-  /** How far out the strings beside each panel reach, by side. */
-  const reached = new Map<string, number>();
+  const m = (FARTHEST + 20) * k;
+
+  const upright = panels.filter((p) => !angled.includes(p));
+  const views: View[] = upright.length ? [{ panels: upright, axes: ["x", "y"], turned: false, to: same, at: same }] : [];
+  for (const p of angled) {
+    const frame = frameOf(p)!;
+    const origin = frame.at({ x: 0, y: 0 });
+    const along = frame.at({ x: 1, y: 0 });
+    const u = { x: along.x - origin.x, y: along.y - origin.y };
+    views.push({ panels: [p], axes: ["x"], turned: true, to: frame.to, at: frame.at });
+    views.push({
+      panels: [p], axes: ["y"], turned: true,
+      to: (v) => ({ x: u.x * (v.x - origin.x) + u.y * (v.y - origin.y), y: u.x * (v.y - origin.y) - u.y * (v.x - origin.x) }),
+      at: (v) => ({ x: origin.x + u.x * v.x - u.y * v.y, y: origin.y + u.y * v.x + u.x * v.y }),
+    });
+  }
+  /** What has been placed so far, as it lies on the drawing. */
+  const placed = { words: [] as Vec2[][], lines: [] as [Vec2, Vec2][] };
 
   const sizes = [1, 0.8, 0.65].map((s) => Math.min(style.textHeight, Math.max(LEAST_TEXT, style.textHeight * s))).filter((h, i, all) => all.indexOf(h) === i);
   const styles = sizes.map((h, i) => ({ h, level: false, extra: 3 + i * 5 }));
@@ -226,7 +269,44 @@ export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
   let [strings, known] = [0, 0];
   const shared: HolePanel[][] = [];
 
-  for (const c of chains) {
+  for (const view of views) {
+  const { to, at } = view;
+  const flats = view.panels.map((p): Flat => {
+    if (!view.turned) return { ...p, real: p };
+    const rings = p.rings.map((r) => r.map(to));
+    const box = boxOf(rings[0]);
+    const reach = view.axes[0] === "y" ? [[{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY }, { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }]] : undefined;
+    // Where the ends lean, the columns of one row don't stand over those of the next: up the panel one string takes all rows.
+    const leans = reach && rings[0].some((v) => Math.min(v.x - box.minX, box.maxX - v.x) > SAME_ROW);
+    return { ...p, real: p, rings, box, holes: p.holes.map((h) => ({ ...h, c: to(h.c) })), reach, ...(leans ? { most: 0 } : {}) };
+  });
+  const seen = (p: HolePanel) => (view.turned ? boxOf(p.rings[0].map(to)) : p.box);
+  const whole = flats.map((p) => p.box).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) }));
+  const things = thingsOn(doc, ctx, f, old, { minX: whole.minX - m, minY: whole.minY - m, maxX: whole.maxX + m, maxY: whole.maxY + m }, k, style, to);
+  for (const w of placed.words) things.insert({ is: "words", ...boxOf(w.map(to)) });
+  for (const [p, q] of placed.lines) {
+    const [a, b] = [to(p), to(q)];
+    things.insert({ is: "line", a, b, ...boxOf([a, b]) });
+  }
+  const boxes = new RBush<BBox & { p: Id }>().load(f.panels.map((p) => ({ ...seen(p), p: p.e.id })));
+  const levels: Record<Along, number[]> = { x: [], y: [] };
+  /** How far out the strings beside each panel reach, by side. */
+  const reached = new Map<string, number>();
+  /** Every size of it stands on one of its panels already. */
+  const there = (c: Chain) =>
+    c.at.slice(1).every((end, i) =>
+      drawn.some((e) => {
+        // At an angle only aligned dimensions run along the panel, straight or with their lines at a slant.
+        if (view.turned ? e.dimType !== "aligned" : !!e.slant || (e.dimType !== (c.along === "x" ? "horizontal" : "vertical") && e.dimType !== "aligned")) return false;
+        const line = (e.slant ?? e.points).map(to);
+        if (e.dimType === "aligned" && Math.abs(line[0][other(c.along)] - line[1][other(c.along)]) >= 1) return false;
+        const points = e.points.map(to);
+        const [a, b] = points.map((v) => v[c.along]).sort((x, y) => x - y);
+        return Math.abs(a - c.at[i]) < 1 && Math.abs(b - end) < 1 && c.panels.some((p) => e.points.every(inPanel((p as Flat).real)));
+      }),
+    );
+
+  for (const c of allChains(flats, o, view.axes)) {
     if (there(c)) {
       known++;
       continue;
@@ -245,8 +325,9 @@ export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
       for (const d of tries) {
         const level = edge + out * d;
         const strip = boxOf([point(along, span[0] + 1, edge + out), point(along, span[1] - 1, level + out * 2 * k)]);
-        if (boxes.search(strip).some((b) => b.p !== panel)) continue;
-        if (sheet && (level < lo(sheet, across) + 5 * k || level > hi(sheet, across) - 5 * k)) continue;
+        if (boxes.search(strip).some((b) => b.p !== panel.e.id)) continue;
+        if (sheet && !view.turned && (level < lo(sheet, across) + 5 * k || level > hi(sheet, across) - 5 * k)) continue;
+        if (sheet && view.turned && span.map((v) => at(point(along, v, level))).some((q) => q.x < sheet.minX + 5 * k || q.x > sheet.maxX - 5 * k || q.y < sheet.minY + 5 * k || q.y > sheet.maxY - 5 * k)) continue;
         // Above and to the left first, as most sheets have it.
         spots.push({ level, panel, out, cost: ((d - start) / (STEP * k)) * 0.25 + (out > 0 === (along === "x") ? 0 : 0.5) + bonus(level) });
       }
@@ -273,7 +354,7 @@ export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
         const corners = s.panel.rings.flat().filter((p) => Math.abs(p[along] - v) < 0.05);
         if (!corners.length) return { p: point(along, v, c.rows.length ? c.rows.reduce((a, b) => (Math.abs(b - s.level) < Math.abs(a - s.level) ? b : a)) : s.level), ref: null };
         const p = nearest(corners);
-        const handle = handleAt(s.panel.e, p, 0.01);
+        const handle = handleAt(s.panel.e, at(p), 0.01);
         return { p, ref: handle ? { entityId: s.panel.e.id, handle } : null };
       });
     const pointsAt = new Map(spots.map((s) => [s, ends(s)]));
@@ -304,7 +385,7 @@ export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
       if (best && s.cost >= best.cost) break;
       const pts = pointsAt.get(s)!;
       // Beside upright lines the numbers stand level, as on most panel sheets, or run along the line where that needs less room.
-      for (const { h, level, extra } of along === "y" ? [...styles, ...styles.map((x) => ({ ...x, level: true, extra: x.extra - 3 }))].sort((a, b) => a.extra - b.extra) : styles) {
+      for (const { h, level, extra } of along === "y" && !view.turned ? [...styles, ...styles.map((x) => ({ ...x, level: true, extra: x.extra - 3 }))].sort((a, b) => a.extra - b.extra) : styles) {
         let cost = s.cost + extra;
         let bad = 0;
         if (best && cost >= best.cost) break;
@@ -375,17 +456,28 @@ export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
     if (!best) continue;
     const { spot } = best;
     strings++;
-    if (c.panels.length > 1) shared.push(c.panels);
+    const real = (p: HolePanel) => (p as Flat).real;
+    if (c.panels.length > 1) shared.push(c.panels.map(real));
     levels[along].push(spot.level);
     if (spot.out) {
       const edge = spot.out > 0 ? hi(spot.panel.box, across) : lo(spot.panel.box, across);
       const key = `${spot.panel.e.id} ${across} ${spot.out}`;
       reached.set(key, Math.max(reached.get(key) ?? 0, (spot.level - edge) * spot.out));
     }
-    if (best.bad >= BAD) crowded.set(spot.panel, [...(crowded.get(spot.panel) ?? []), ...best.dims.map((d) => d.id)]);
-    for (const w of best.words) things.insert({ is: "words", ...w });
-    for (const d of best.dims) for (const [a, b] of dimGeometry(d, k, style, doc.units).lines) things.insert({ is: "line", a, b, ...boxOf([a, b]) });
-    made.push(...best.dims);
+    if (best.bad >= BAD) crowded.set(real(spot.panel), [...(crowded.get(real(spot.panel)) ?? []), ...best.dims.map((d) => d.id)]);
+    const dims = view.turned ? best.dims.map((d) => turnBack(d, view, k, style, doc.units)) : best.dims;
+    for (const w of best.words) {
+      things.insert({ is: "words", ...w });
+      placed.words.push([{ x: w.minX, y: w.minY }, { x: w.maxX, y: w.minY }, { x: w.maxX, y: w.maxY }, { x: w.minX, y: w.maxY }].map(at));
+    }
+    for (const d of dims)
+      for (const [p, q] of dimGeometry(d, k, style, doc.units).lines) {
+        const [a, b] = [to(p), to(q)];
+        things.insert({ is: "line", a, b, ...boxOf([a, b]) });
+        placed.lines.push([p, q]);
+      }
+    made.push(...dims);
+  }
   }
 
   const removed = doc.entities.map((entity, index) => ({ op: "remove" as const, entity, index })).filter((x) => old.has(x.entity.id)).reverse();
