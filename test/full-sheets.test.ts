@@ -9,7 +9,7 @@ import { run } from "../src/cli/run";
 import { type CutPart, cutDxf, workOf } from "../src/io/cutFiles";
 import { laidPart, leftOver, sheetDxf, sheetFault } from "../src/io/panelSheets";
 import { leftoversArg } from "../src/state/jobFile";
-import { type FullSheets, leftoversFrom } from "../src/state/fullSheets";
+import { type FullSheets, leftoversFrom, sheetsText } from "../src/state/fullSheets";
 import { type JobInput, type ListRun, runJob } from "../src/state/jobFile";
 import { cutSheet } from "./cutSheets";
 import { openPdfHere, pdfOf } from "./sheets";
@@ -237,6 +237,10 @@ test("priorLeftovers consumes matching offcuts before full sheets and emits left
   expect(priorDxfs).toHaveLength(1);
   expect(withPrior.cuts!.sheets!.panels).toBe(base.cuts!.sheets!.panels);
   expect(withPrior.cuts!.sheets!.notes.some((n) => n.includes("Reused 1 leftover piece from prior jobs"))).toBe(true);
+  // The sentence about the full sheets counts only what lies on them.
+  const cut = withPrior.cuts!.sheets!;
+  expect(cut.fromLeftovers).toBe(15);
+  expect(sheetsText({ ...cut, files: [{} as FullSheets["files"][number]], sheets: 1, panels: 20, fromLeftovers: 15 })[0]).toContain("for 5 panels.");
   expect(Object.keys(files)).toEqual(expect.arrayContaining(["READ ME FIRST.txt", "Piece list.xlsx", "Picture of the pieces.pdf"].map((n) => priorDxfs[0].replace(/[^/]+$/, n))));
   // Several panels on one piece, each with room for the cutter around it.
   for (const name of priorDxfs) {
