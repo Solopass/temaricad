@@ -1043,7 +1043,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                         {zipped.cuts && <li>{zipped.released ? `For the shop: "${CUTS_FILE}". Only the folder "${STATES[0].words}" may be cut, with ${n(zipped.released, "panel")}.` : `Nothing may be cut yet: no panel is released, and "${CUTS_FILE}" says so.`}</li>}
                         {zipped.left > 0 && <li>{n(zipped.left, "panel")} {zipped.left === 1 ? "is" : "are"} not released. Settle the questions, compare the panels, release them and save again.</li>}
                         {zipped.stock.map((t) => <li key={t}>{t}</li>)}
-                        {zipped.cuts && <li>When the shop has cut full sheets, mark them at <button className="underline" onClick={() => goTo("changes")}>Changes</button> before anyone makes new files.</li>}
+                        {zipped.cuts && <li>When the shop has cut full sheets or leftover pieces, mark them at <button className="underline" onClick={() => goTo("changes")}>Changes</button> before anyone makes new files.</li>}
                         <li>Keep {isTauri() ? "the ZIP. Open Saved Job goes on with it" : "the ZIP or its folder. Open Saved Job or Open Job Folder goes on with it"}, also on another computer.</li>
                       </ol>
                     </div>
