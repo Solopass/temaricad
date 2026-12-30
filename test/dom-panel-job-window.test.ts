@@ -99,6 +99,13 @@ test("from the PDF to the cutting files in one window, and on from the saved job
   await w.until(() => w.states().includes("No open question: 15"));
 
   // Nothing is released before a person does it, one number at a time.
+  await w.press("Next: Approval");
+  await w.until(() => w.el.querySelector('[aria-label="Approval set"]'));
+  await w.type("Your company", "Acme Panels");
+  await w.press("Make Approval Set");
+  await w.until(() => saved?.name.endsWith("approval set.pdf") && w.el.querySelector('[aria-label="Message to send with the set"]'));
+  expect(w.el.querySelector<HTMLTextAreaElement>('[aria-label="Message to send with the set"]')!.value).toContain("Nothing is made until it is signed");
+  saved = null;
   await w.press("Next: Files");
   await w.press("Release P-1");
   expect(w.states()).toContain("Released by you: 11");
@@ -106,6 +113,7 @@ test("from the PDF to the cutting files in one window, and on from the saved job
   await w.until(() => saved && w.el.querySelector('[aria-label="What to do now"]'));
   const back = readJobZip(saved!.data, saved!.name);
   expect(back.job.asked).toBe("Oak, start with M-77");
+  expect(back.job.approval!.info!.company).toBe("Acme Panels");
   expect(Object.values(back.job.released!)[0]).toMatchObject([{ panel: "P-1", count: 11 }]);
   expect(back.job.answered!.length).toBeGreaterThan(1);
   expect(Object.keys(unzipSync(back.cutting!)).some((f) => f.startsWith("Released by you/"))).toBe(true);
@@ -124,14 +132,17 @@ test("from the PDF to the cutting files in one window, and on from the saved job
   expect(v.step()).toContain("Questions");
   expect(v.states()).toContain("Released by you: 11");
   // Taking a panel back needs no new look, and an answer taken back holds its panels again.
+  await v.press("Next: Approval");
   await v.press("Next: Files");
   await v.press("Take P-1 back");
   expect(v.states()).toContain("Released by you: 0");
+  await v.press("Back");
   await v.press("Back");
   await v.until(() => v.boxes().length);
   await act(async () => v.boxes()[0].click());
   await v.until(() => /Waiting for an answer: [1-9]/.test(v.states()));
   saved = null;
+  await v.press("Next: Approval");
   await v.press("Next: Files");
   await v.press("Save Whole Job");
   await v.until(() => saved);
@@ -165,7 +176,7 @@ test("closing asks first when the job is not saved", async () => {
 test("steps say what is open, and only picked panels without a question are released", () => {
   const now = { file: true, panels: 15, unsure: 2, fold: true, sheet: true, margin: false, needsBend: true, bend: false, left: 3, saved: false };
   const of = (j: Partial<typeof now>) => Object.fromEntries(stepsNow({ ...now, ...j }).map((s) => [s.id, s.open ?? s.state]));
-  expect(of({})).toMatchObject({ pdf: "done", color: "done", panels: "2 not sure", folds: "not given: what a fold takes off, trimmed edge", questions: "3 open", files: "not saved yet" });
+  expect(of({})).toMatchObject({ pdf: "done", color: "done", panels: "2 not sure", folds: "not given: what a fold takes off, trimmed edge", questions: "3 open", files: "not saved yet", approval: "no set made yet" });
   expect(of({ unsure: 0, margin: true, bend: true, left: 0, saved: true })).toMatchObject({ panels: "done", folds: "done", questions: "done", files: "done" });
   expect(stepsNow({ ...now, file: false, panels: 0 }).filter((s) => s.ready).map((s) => s.id)).toEqual(["pdf"]);
   const row = (color: string, id: string, free: number) => ({ key: rowKey(color, id), color, name: color, id, width: 1, height: 1, count: 2, free, released: 0, waits: [] });
@@ -182,6 +193,7 @@ test("leftover pieces and sheets that are cut go into the saved job", async () =
   const run = (await runJob({ ...start, open: await openPdfHere(pdf.slice()), old: first.job, answered, release: "all" }))!;
   const w = await show({ name: "wall job", ...readJobZip(jobZip(run, { name: "wall.pdf", bytes: pdf }), "wall job") });
   await w.until(() => w.states().includes("Released by you: 15"));
+  await w.press("Next: Approval");
   await w.press("Next: Files");
   await w.type("Leftover pieces", "62x196 x 2");
   await w.press("Save Whole Job");

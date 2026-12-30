@@ -262,8 +262,9 @@ A whole job in one window, from the PDF of a panel sheet to the files for the sh
 3. **Panels**: Compare the panels with the sheet. Click one to correct its size or leave it out, and go through those marked not sure.
 4. **Folds and sheets**: Type what each folded edge adds, the size of a full sheet, and the rest that you know. Never guess: what stays empty becomes a question. Type 0 for "none".
 5. **Questions**: Everything the app can't know. **Show** goes to the place on the sheet. If the answer changes a panel, click that panel and correct it first, then tick the question. Amounts can't be ticked: **Fill It In** goes to the field. **Copy Questions** copies the open ones, to send to whoever knows.
-6. **Files**: Orange panels wait for an answer, green ones have no open question, blue ones you have released. Compare a panel with the sheet, then press **Release** beside its number. **Save Whole Job…** makes one ZIP with the cut list, marked PDFs, labels, lists per wall, questions and cutting files. Only what is in the folder `Released by you` may be cut.
-7. **Changes**: For later: sizes measured on site, a new version of the PDF, or a damaged panel to cut again.
+6. **Approval**: One PDF to send out before anything is cut. Type your company, the job and who is to approve it (your company and logo are remembered on this computer), then press **Make Approval Set…**. It has a cover with a box to tick and sign, the walls with every panel number and size, the panel list, the folded edges, and the open questions for the approver. Look through it before you send it: what you have to check yourself is listed in the window and never goes into the PDF. **Copy Message** gives a short text to send with it. **Save Whole Job…** puts a copy in the ZIP. Recording the answer is not built yet, so wait with releasing panels until it is signed.
+7. **Files**: Orange panels wait for an answer, green ones have no open question, blue ones you have released. Compare a panel with the sheet, then press **Release** beside its number. **Save Whole Job…** makes one ZIP with the cut list, marked PDFs, labels, lists per wall, questions and cutting files. Only what is in the folder `Released by you` may be cut.
+8. **Changes**: For later: sizes measured on site, a new version of the PDF, or a damaged panel to cut again.
 
 - **Saving**: The job is only kept when you press **Save Whole Job…**. The window asks before it closes a job that is not saved. In a browser the ZIP goes to your downloads.
 - **On a Mac**: Safari may unpack a downloaded ZIP by itself, so you find a folder instead. **Open Job Folder…** goes on with that folder. Nothing in it needs to be packed again.
@@ -626,9 +627,10 @@ You need a PDF of elevations made by a drawing program, not a scan, and what the
 4. **Panels**: look at every page. Start with the red outlines: click one, type the true size and press **Set Size**, or press **It Is Right** or **Leave Out**. Press **Next Not Sure** until none is left. Add a missed panel with **Add a Panel**.
 5. **Folds and sheets**: type only what somebody told you. Leave the rest empty, so that it becomes a question.
 6. **Questions**: press **Copy Questions** and send them.
-7. **Files**: press **Save Whole Job…**. Open the ZIP and read `Read this first.txt`.
-8. **When the answers come**: open the window again, press **Open Saved Job…** and choose the newest ZIP. Type each amount in its field, correct panels, tick what is answered, and save again.
-9. **Before cutting**: compare the green panels with the sheets and press **Release** for those that are right (orange ones can't be released while they wait), and save once more. Give the shop only what is in `Released by you`, and have one test panel cut first.
+7. **Approval**: if somebody has to approve the panels first, type your company and the job and press **Make Approval Set…**. Otherwise go on.
+8. **Files**: press **Save Whole Job…**. Open the ZIP and read `Read this first.txt`.
+9. **When the answers come**: open the window again, press **Open Saved Job…** and choose the newest ZIP. Type each amount in its field, correct panels, tick what is answered, and save again.
+10. **Before cutting**: compare the green panels with the sheets and press **Release** for those that are right (orange ones can't be released while they wait), and save once more. Give the shop only what is in `Released by you`, and have one test panel cut first.
 
 ### Tutorial 2: Architectural Room with Door & Hatched Floor
 1. **Set Units**: Open `Layout ▸ Architectural (1'-2 1/2")`.
