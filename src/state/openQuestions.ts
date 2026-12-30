@@ -15,6 +15,8 @@ export interface Holding {
   ask: boolean;
   /** The panels that its answer could change, by their keys. */
   holds: string[];
+  /** The wait for an approver's answer: no tick and no question settles it. */
+  approval?: true;
 }
 export interface HeldPanel {
   key: string;
@@ -179,7 +181,7 @@ export function holdLines(items: Holding[], panels: { key: string; name: string 
     const many = new Map<string, number>();
     for (const k of keys) many.set(names.get(k)!, (many.get(names.get(k)!) ?? 0) + 1);
     const which = keys.length === panels.length ? (panels.length === 1 ? names.get(keys[0])! : `all ${n(panels.length, "panel")}`) : `${n(keys.length, "panel")}: ${some([...many].sort(([a], [b]) => byMark(a, b)).map(([m, k]) => (k > 1 ? `${m} (${k})` : m)))}`;
-    out.push(`No. ${q.no}${q.ask ? "" : ", to look at yourself,"} holds ${which}.`);
+    out.push(`No. ${q.no}${q.approval ? ", the approval," : q.ask ? "" : ", to look at yourself,"} holds ${which}.`);
   }
   if (free.length) out.push(`${free.length === 1 ? "Question" : "Questions"} ${free.join(", ")} ${free.length === 1 ? "changes" : "change"} no panel that is in the list.`);
   return out;

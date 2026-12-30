@@ -13,6 +13,7 @@ import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
 import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo, approvalSet } from "./approvalSet";
+import { type Approval, SIGNED_FILE, wantsSet, withSet } from "./approval";
 import { type CutNumber, type CutPage, hexOf, readCutPage, wordsOf } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import type { Place } from "./firstCheck";
@@ -54,8 +55,8 @@ export interface JobFile extends Typed, TypedHoles {
   kept?: HoleJobResult["panels"];
   /** Numbers of panels whose second drawing was said to be the same panel (holes). */
   once?: string[];
-  /** What the set to approve says, once it is wanted: then every run makes it anew (state/approvalSet). */
-  approval?: { info?: ApprovalInfo };
+  /** What the set to approve says, what was sent and what came back (state/approval). `needed`: panels wait for it. */
+  approval?: Approval;
   /** Panels that a person released for cutting, by color. Only `release` changes it. */
   released?: Record<string, Released[]>;
   /** Panels that were cut again (state/recut), and the pieces left over that they were cut from. They change no number and no count. */
@@ -237,7 +238,7 @@ export const openOf = (last: JobFile["last"]): OpenItem[] => [...(last?.question
 /** The same, for job.json. */
 function leftOpen(items: JobItem[]) {
   const many = (q: Holding) => new Set(q.holds).size;
-  const looks = items.filter((q) => !q.ask && q.holds.length).map((q) => ({ no: q.no, text: wordingOf(q), holds: many(q) }));
+  const looks = items.filter((q) => !q.ask && !q.approval && q.holds.length).map((q) => ({ no: q.no, text: wordingOf(q), holds: many(q) }));
   const asks = items.filter((q) => q.ask);
   const same = asks.flatMap((q) => (q.same ? [{ no: q.no, ...q.same }] : []));
   return { questions: asks.map(wordingOf), holds: asks.map(many), ...(same.length ? { same } : {}), ...(looks.length ? { looks } : {}) };
@@ -300,7 +301,7 @@ export async function countJob(i: JobInput, { last, job, answered, read, fixes: 
     if (i.stop?.()) return undefined;
     pages.push(await read(k));
   }
-  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { fixes: kept } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last?.spans ? { spans: last.spans } : {}), ...(i.site ? { site: i.site } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
+  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { fixes: kept } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.approval ? { approval: job.approval } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last?.spans ? { spans: last.spans } : {}), ...(i.site ? { site: i.site } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
   if (!done) return undefined;
   const fixes = done.fixes ?? kept;
   const cut = (l: JobDone["lists"][number]) => {
@@ -311,7 +312,7 @@ export async function countJob(i: JobInput, { last, job, answered, read, fixes: 
   };
   const approval = (info: ApprovalInfo, date: string, numberOf?: NumberOf) => {
     const shown = colorsOf({ colors }, pages);
-    return approvalSet({ pdf: i.name, colors: done.lists.map((l) => ({ name: l.name, list: l.list, paint: hexOf(shown.find((c) => wordsOf(c.color) === l.color)!.color.rgb) })), pages, items: done.items, info, date, measured: done.site.results.flatMap((r) => (r.span ? [{ page: r.span.page, box: spanPlace(r.span).box }] : [])), ...(numberOf ? { numberOf } : {}) });
+    return approvalSet({ ...(job.approval?.sets ? { sets: job.approval.sets } : {}), ...(job.approval?.answers ? { answers: job.approval.answers } : {}), pdf: i.name, colors: done.lists.map((l) => ({ name: l.name, list: l.list, paint: hexOf(shown.find((c) => wordsOf(c.color) === l.color)!.color.rgb) })), pages, items: done.items, info, date, measured: done.site.results.flatMap((r) => (r.span ? [{ page: r.span.page, box: spanPlace(r.span).box }] : [])), ...(numberOf ? { numberOf } : {}) });
   };
   return { done, cut, approval };
 }
@@ -332,9 +333,12 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     done.summary += cutsText(made);
     done.files.find((f) => f.name === SUMMARY_FILE)!.data = done.summary;
   }
-  if (job.approval) {
-    const set = counted.approval(job.approval.info ?? {}, i.date ?? new Date().toLocaleDateString("en-CA"), made?.renamed.length ? (p) => made!.numbers.get(p.key) ?? p.id : undefined);
+  // With the changes that were made now.
+  let approval = done.approval?.record ?? job.approval;
+  if (wantsSet(job.approval)) {
+    const set = counted.approval(job.approval!.info ?? {}, i.date ?? new Date().toLocaleDateString("en-CA"), made?.renamed.length ? (p) => made!.numbers.get(p.key) ?? p.id : undefined);
     done.files.push({ name: APPROVAL_FILE, data: set.pdf }, { name: APPROVAL_MESSAGE, data: set.message });
+    approval = withSet(approval, set.record);
   }
   const drawing = made && serializeDocument(made.doc);
   const names = done.files.map((f) => f.name);
@@ -346,9 +350,9 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     ...(done.fixes ?? (i.same?.length ? begun.fixes : undefined) ? { fixes: done.fixes ?? begun.fixes } : {}),
     ...(made ? { cuts: made, drawing } : {}),
     files: done.files,
-    job: { ...without(job, "released"), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}), ...(made?.sheets ? { sheets: [...made.sheets.files.filter((f) => !f.held && !f.unreleased).map(cutSheetOf), ...made.sheets.pieces] } : {}) } },
+    job: { ...without(job, "released"), ...(approval ? { approval } : {}), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}), ...(made?.sheets ? { sheets: [...made.sheets.files.filter((f) => !f.held && !f.unreleased).map(cutSheetOf), ...made.sheets.pieces] } : {}) } },
     stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$|^What to measure (?:on site|marked)\.pdf$|^Approval (?:set\.pdf|message\.txt)$/),
-    changes: last ? [...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
+    changes: last ? [...(done.approval?.stops ?? []).map((l) => `STOP. ${l}`), ...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
   };
 }
 
@@ -435,6 +439,8 @@ export interface SavedJob {
   /** Cutting files.zip and Drawing.tcad as they were made or changed since. */
   cutting?: Uint8Array;
   drawing?: Uint8Array;
+  /** Signed copies of approval sets. */
+  signed?: { name: string; data: Uint8Array }[];
 }
 /** Reads what jobZip made, or a folder of `tcad job` that somebody packed. Throws with what is wrong. */
 export function readJobZip(zip: Uint8Array, name: string): SavedJob {
@@ -468,5 +474,6 @@ export function readJobFiles(packed: Record<string, Uint8Array>, name: string): 
     }
   }
   const [cutting, drawing] = [files[folder + CUTS_FILE], files[folder + DRAWING_FILE]];
-  return { job, pdf: bytes ? { name: called, bytes } : null, ...(fixes ? { fixes } : {}), ...(cutting ? { cutting } : {}), ...(drawing ? { drawing } : {}) };
+  const signed = Object.entries(files).flatMap(([k, data]) => (k.startsWith(folder) && SIGNED_FILE.test(k.slice(folder.length)) ? [{ name: k.slice(folder.length), data }] : []));
+  return { job, pdf: bytes ? { name: called, bytes } : null, ...(signed.length ? { signed } : {}), ...(fixes ? { fixes } : {}), ...(cutting ? { cutting } : {}), ...(drawing ? { drawing } : {}) };
 }

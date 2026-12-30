@@ -114,6 +114,8 @@ tcad cutlist.keep "jobs/oak/corrections.tcad" --pdf "jobs/oak/sheets.pdf" --colo
 
 `set` gives a size, `omit` leaves a panel out, `keep` says that it is right as counted. Use the same color as in `job.json`.
 
+**Approval.** A job can wait until an approver says yes (`--wait-approval yes`; new jobs in the app's window do). `--approval-set` writes the PDF to send out. Record an answer only when the person gives you the approver's answer in words, and repeat it back first: `tcad job "jobs/oak" --approval approved --by "their name"`, with `--walls` or `--panels` when it covers only those, `--approval changes --change "P-7: move the joint"`, or `--approval no`. Run `--change-made 1` only when the person says that change is made. Never guess an answer, a name or who approved, and never switch the wait off unless the person says the job needs no approval. Approval releases nothing.
+
 **Releasing panels.** Only when the person has compared them with the sheets and says which ones: `tcad job "jobs/oak" --release "P-1, P-7"`. The program refuses panels that still wait. `--release none` takes it back. If a later run says STOP about a released panel, tell the person first, before anything else.
 
 ## Later in the job
