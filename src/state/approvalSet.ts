@@ -15,7 +15,7 @@ import type { Box } from "../kernel/colorFaces";
 import { wrapText } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
 import { BLUE, GRAY, INK, RED, SMALL, type Strip, fill, fit, frame, line, para, paperOf, rect, roomOf, rowHeight, sheetOf, signatureBox, stroke, table, text, viewTitle, widthOf } from "./approvalPaper";
-import { DIMS, type View, background, drawView, mmPerPoint, scaleWords, viewsOf, wallPieces } from "./approvalWalls";
+import { SCALES, type View, background, drawView, mmPerPoint, scaleFor, scaleWords, viewsOf, wallPieces } from "./approvalWalls";
 import { type CutList, type CutPage, type CutPiece, type CutSize, areaText, foldText } from "./cutList";
 import { NO_MATERIAL } from "./cutListFiles";
 import { type JobItem, wordingOf } from "./panelJob";
@@ -139,17 +139,14 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
   // ---- Walls ----
   const painted = i.colors.map((c) => ({ name: c.name, list: c.list, fill: c.paint }));
   const content = walls.map((wall) => ({ wall, pieces: wallPieces(wall, painted) }));
-  const views = viewsOf(content, units, lists, { w: room.x1 - room.x0, h: room.y1 - room.y0 - DIMS.bottom * 0 }, i.measured ?? []);
-  // Where each view goes: in rows from the top, a new sheet when no more fits.
-  const places: { view: View; sheet: number; x: number; y: number; no: number }[] = [];
-  let sheet = 0;
-  let [x, top, high, on] = [room.x0, room.y1, 0, 0];
-  for (const view of views) {
-    if (x + view.w > room.x1 && x > room.x0) [x, top, high] = [room.x0, top - high - 6, 0];
-    if (top - view.h < room.y0 && on) [sheet, x, top, high, on] = [sheet + 1, room.x0, room.y1, 0, 0];
-    places.push({ view, sheet, x, y: top - view.h, no: ++on });
-    x += view.w + 8;
-    high = Math.max(high, view.h);
+  const base = scaleFor(content.flatMap((w) => w.pieces), units);
+  const laid = (scale: number) => arrange(viewsOf(content, units, lists, { w: room.x1 - room.x0, h: room.y1 - room.y0 }, i.measured ?? [], scale), room);
+  // As large as it goes without another sheet.
+  let places = laid(base);
+  for (const s of SCALES[units].filter((s) => s < base && s >= (units === "in" ? 48 : 50))) {
+    const larger = laid(s);
+    if (sheetsOf(larger) > sheetsOf(places)) break;
+    places = larger;
   }
   for (const [k, p] of places.entries()) {
     const next = places[k + 1];
@@ -161,8 +158,7 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
   const boxes = new Map<number, Box[]>();
   for (const c of i.colors) for (const p of c.list.pieces) if (!p.out) (boxes.get(p.page) ?? boxes.set(p.page, []).get(p.page)!).push(p.box);
   const drafts: Draft[] = [];
-  const several = places.length ? places[places.length - 1].sheet + 1 : 0;
-  for (let s = 0; s < several; s++) {
+  for (let s = 0; s < sheetsOf(places); s++) {
     const here = places.filter((p) => p.sheet === s);
     const marks: Mark[] = [];
     for (const p of here) {
@@ -213,6 +209,21 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
 
 const BIG = { row: 9.5, h: 4.8 };
 type Room = ReturnType<typeof roomOf>;
+interface Spot { view: View; sheet: number; x: number; y: number; no: number }
+/** Where each view goes: in rows from the top, a new sheet when no more fits. */
+function arrange(views: View[], room: Room): Spot[] {
+  const places: Spot[] = [];
+  let [sheet, x, top, high, on] = [0, room.x0, room.y1, 0, 0];
+  for (const view of views) {
+    if (x + view.w > room.x1 && x > room.x0) [x, top, high] = [room.x0, top - high - 6, 0];
+    if (top - view.h < room.y0 && on) [sheet, x, top, high, on] = [sheet + 1, room.x0, room.y1, 0, 0];
+    places.push({ view, sheet, x, y: top - view.h, no: ++on });
+    x += view.w + 8;
+    high = Math.max(high, view.h);
+  }
+  return places;
+}
+const sheetsOf = (places: Spot[]) => (places.length ? places[places.length - 1].sheet + 1 : 0);
 type MaterialOf = (c: ApprovalColor) => ReturnType<typeof materialOf>;
 
 function coverSheet(marks: Mark[], i: ApprovalInput, all: Row[], material: MaterialOf, sheets: { number: string; title: string }[], room: Room, units: SheetUnits, total: number, asks: number) {
@@ -341,15 +352,15 @@ function outline(marks: Mark[], x: number, y: number, w: number, h: number, r: R
   const [mx, my] = [Math.max(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.y))];
   const k = Math.min((w - 24) / mx, (h - 24) / my);
   const to = (p: Vec2): Vec2 => ({ x: x + (w - mx * k) / 2 + p.x * k, y: y + 10 + p.y * k });
-  marks.push(stroke(pts.map(to), 0.35), text(`${r.id}${several ? ` ${r.color}` : ""}, ${n(r.count, "panel")}`, x + w / 2, y + 2, 3.4, { bold: true, align: "center" }));
-  const middle = to({ x: mx / 2, y: my / 2 });
+  marks.push(stroke(pts.map(to), 0.35), text(`${r.id}${several ? ` ${r.color}` : ""}, ${n(r.count, "panel")}`, x + w / 2, y, 3.4, { bold: true, align: "center" }));
+  // Which way round the outline runs tells the outer side of each edge, also in notches.
+  const around = Math.sign(pts.reduce((s, p, j) => s + p.x * pts[(j + 1) % pts.length].y - pts[(j + 1) % pts.length].x * p.y, 0)) || 1;
   pts.forEach((a, j) => {
     const b = pts[(j + 1) % pts.length];
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     if (len * k < widthOf(say(len), SMALL) * 0.7) return;
     const c = to({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-    const d = Math.hypot(c.x - middle.x, c.y - middle.y) || 1;
-    const out = { x: c.x + ((c.x - middle.x) / d) * 4.5, y: c.y + ((c.y - middle.y) / d) * 4.5 };
+    const out = { x: c.x + ((b.y - a.y) / len) * around * 3.5, y: c.y - ((b.x - a.x) / len) * around * 3.5 };
     const turned = Math.abs(b.y - a.y) > Math.abs(b.x - a.x);
     marks.push(text(say(len), out.x + (turned ? 1.1 : 0), out.y - (turned ? 0 : 1.1), SMALL, { align: "center", turned, color: BLUE }));
   });

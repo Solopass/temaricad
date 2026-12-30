@@ -121,9 +121,9 @@ function parts(all: Piece[], room: number): Piece[][] {
  * The views of all walls. `room` is what of a sheet a view may take, paper mm. One scale for all, where every wall fits
  * its height at it.
  */
-export function viewsOf(walls: { wall: Wall; pieces: Piece[] }[], units: SheetUnits, lists: CutList[], room: { w: number; h: number }, measured: { page: number; box: Box }[]): View[] {
+export function viewsOf(walls: { wall: Wall; pieces: Piece[] }[], units: SheetUnits, lists: CutList[], room: { w: number; h: number }, measured: { page: number; box: Box }[], at?: number): View[] {
   const list = lists[0];
-  const scale = scaleFor(walls.flatMap((w) => w.pieces), units);
+  const scale = at ?? scaleFor(walls.flatMap((w) => w.pieces), units);
   const views: View[] = [];
   for (const { wall, pieces } of walls) {
     const mm = mmPerPoint(list, wall.page);
