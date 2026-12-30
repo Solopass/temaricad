@@ -209,4 +209,27 @@ describe("in the app", () => {
     expect(again.tellUser).toBeUndefined();
     await expect(agent("edit_table", { name: "door schedule", rows: [["x"]] })).rejects.toThrow(/schedule_openings/);
   });
+
+  test("double swing and pocket doors report hands", () => {
+    const s = house();
+    door(s, "east", 8, "door-double", { swingFlip: false });
+    door(s, "north", 16, "door-double", { swingFlip: true });
+    door(s, "inner", 4, "door-pocket", { hingeFlip: false });
+    const doors = run(s, "draw.schedule").doors;
+    const hands = doors.map((d: any) => d.hand);
+    expect(hands).toContain("LH/RH");
+    expect(hands).toContain("LHR/RHR");
+    expect(hands.some((h: string) => h === "PKT L" || h === "PKT R")).toBe(true);
+  });
+
+  test("doors can be numbered by room (101A, 102A) and persist on rerun", () => {
+    const s = house();
+    const res = run(s, "draw.schedule", { doors: "room", renumber: true });
+    expect(res.doors.map((d: any) => d.mark)).toEqual(["101A", "102A"]);
+    expect(numbers(s, DOOR_NUMBERS).map((t) => t.text).sort()).toEqual(["101A", "102A"]);
+    // Adding a second door to LIVING keeps 101A/102A and assigns 101B without re-specifying doors: "room".
+    door(s, "east", 8, "door-single");
+    const next = run(s, "draw.schedule");
+    expect(next.doors.map((d: any) => d.mark).sort()).toEqual(["101A", "101B", "102A"]);
+  });
 });

@@ -77,7 +77,7 @@ export function FramingDialog({ onClose }: { onClose(): void }) {
                   ))}
                 </div>
               ) : (
-                <p>{roof.spec.form === "flat" ? "A flat roof gets joists." : "A hip roof is shown with rafters."}</p>
+                <p>{roof.spec.form === "flat" ? "A flat roof gets joists." : roof.spec.form === "shed" ? "A shed roof is shown with rafters." : "A hip roof is shown with rafters."}</p>
               )}
               <label className="flex items-center gap-2" title="From the middle of one to the middle of the next.">
                 <span className="w-[170px]">Distance between them</span>

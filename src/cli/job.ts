@@ -54,7 +54,13 @@ const [JOB, FIXES, DRAWING] = [JOB_FILE, FIXES_FILE, DRAWING_FILE];
 export function jobCommand(ask: JobAsk): Record<string, unknown> {
   if (!existsSync(ask.from)) throw new Error(`There is no file or folder "${ask.from}".`);
   const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), JSON.stringify(ask)], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28, windowsHide: true });
-  const answer = JSON.parse(r.stdout?.toString().trim().split("\n").at(-1) || '{"problem":"The PDF could not be read."}') as { problem?: string } & Record<string, unknown>;
+  const last = r.stdout?.toString().trim().split("\n").at(-1);
+  let answer: { problem?: string } & Record<string, unknown>;
+  try {
+    answer = JSON.parse(last || '{"problem":"The PDF could not be read."}');
+  } catch {
+    throw new Error("The PDF could not be read.");
+  }
   if (answer.problem) throw new Error(answer.problem);
   return answer;
 }

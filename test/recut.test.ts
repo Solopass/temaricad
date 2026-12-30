@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { pdfPrint } from "../src/io/pdfStamp";
 import { run } from "../src/cli/run";
 import { type JobFile, type JobInput, type ListRun, jobZip, readJobZip, runJob } from "../src/state/jobFile";
 import { readCutPage } from "../src/state/cutList";
@@ -40,7 +41,13 @@ test("a released panel comes out as the same file, with a label, and the job sta
   const cut = unzipSync(free.cutting!);
   const was = Object.entries(cut).find(([k]) => k.endsWith("/Oak - P-1_back.dxf"))![1];
   expect(r.files.find((f) => f.name === "Oak - P-1 x 2_back.dxf")!.data).toBe(strFromU8(was));
-  expect(r.files.map((f) => f.name)).toEqual(["Read this first.txt", "Oak - P-1 x 2_back.dxf", "Recut labels.pdf"]);
+  expect(r.files.map((f) => f.name)).toEqual(["Read this first.txt", "Oak - P-1 x 2_back.dxf", "Oak - Leftover 1_back.dxf", "Recut labels.pdf"]);
+  expect(r.from[0].file).toBe("Oak - Leftover 1_back.dxf");
+  const leftoverDxf = r.files.find((f) => f.name === "Oak - Leftover 1_back.dxf")!.data as string;
+  expect(leftoverDxf).toContain("SECTION");
+  expect(leftoverDxf).toContain("ENTITIES");
+  expect(leftoverDxf).toContain("P-1");
+  expect(r.text).toContain('Layout: "Oak - Leftover 1_back.dxf"');
   expect(r.text).toMatch(/^RECUT 1: 2 panels of wall\.pdf/);
   expect(without(r.job)).toEqual(free.job);
   // The next run of the job counts as before and still knows of the recut.
@@ -79,7 +86,10 @@ test("it fits on a piece left over from a sheet, once, with room for the cutter"
   expect((await again(free, "P-1", { pieces: "50 1/2 x 26 1/2" })).from[0]).toMatchObject({ piece: "the piece that you have", panels: [{ panel: "P-1", count: 1 }] });
   expect((await again(free, "P-1", { pieces: "50 1/4 x 26 1/2; 26 1/2 x 50 1/2" })).from[0].piece).not.toContain("you have");
   // Two on one piece need the cutter between them only once.
-  expect((await again(free, "P-1 x 2", { pieces: "50 1/2 x 52 3/4" })).from).toMatchObject([{ panels: [{ panel: "P-1", count: 2 }] }]);
+  const onOwn = await again(free, "P-1 x 2", { pieces: "50 1/2 x 52 3/4" });
+  expect(onOwn.from).toMatchObject([{ panels: [{ panel: "P-1", count: 2 }], file: "Oak - Leftover 1_back.dxf" }]);
+  const ownDxf = onOwn.files.find((f) => f.name === "Oak - Leftover 1_back.dxf")!.data as string;
+  expect(ownDxf.split("\r\nP-1\r\n").length - 1).toBe(2);
 });
 
 test("files of an older version, without the name of the material, are still the same files", async () => {
@@ -149,4 +159,33 @@ test("a panel with a size measured on site is cut again with that size", async (
   expect(r.files.find((f) => f.name.endsWith(".dxf"))!.data).toBe(strFromU8(was));
   // The folds add 1" on each side.
   expect(r.text).toContain('33 1/2"');
+});
+
+test("corrupt cutting ZIP or drawing in recut throws a clear file-named error", async () => {
+  await expect(again(free, "P-1", { cutting: new Uint8Array([1, 2, 3, 4]) })).rejects.toThrow("Cutting files.zip");
+  await expect(again(free, "P-1", { drawing: new TextEncoder().encode("{not json") })).rejects.toThrow("Drawing.tcad");
+});
+
+test("hole-job recut extracts saved panel DXFs preserving hold state", async () => {
+  const holeJob: JobFile = {
+    pdf: "holes.pdf",
+    holes: ["M-12"],
+    last: { print: pdfPrint(bytes), questions: [], numbers: {}, result: { colors: [] }, files: ["Cutting files.zip"], holes: { panels: [{ mark: "M-12", size: '48" x 24"', holes: [[10, 10, 0]] }, { mark: "M-13", size: '48" x 24"', holes: [[10, 10, 1]] }], bare: [] } },
+  };
+  const cutting = zipSync({
+    "M-12_face.dxf": strToU8("DXF-M12"),
+    "DO NOT CUT YET/M-13_back.dxf": strToU8("DXF-M13"),
+  });
+  const r = (await recutJob({ open: pdf, page: async () => page, bytes, name: "holes.pdf", job: holeJob, panels: "M-12 x 2, M-13", date: "2026-12-30", cutting }))!;
+  expect(r.no).toBe(1);
+  expect(r.units).toBe("in");
+  expect(r.panels.map((p) => [p.panel, p.state, p.file])).toEqual([
+    ["M-12", "released", "M-12 x 2_face.dxf"],
+    ["M-13", "waiting", "DO NOT CUT YET - M-13 x 1_back.dxf"],
+  ]);
+  expect(r.files.find((f) => f.name === "M-12 x 2_face.dxf")!.data).toBe("DXF-M12");
+  expect(r.files.find((f) => f.name === "DO NOT CUT YET - M-13 x 1_back.dxf")!.data).toBe("DXF-M13");
+  expect(r.job.recuts).toHaveLength(1);
+  await expect(recutJob({ open: pdf, page: async () => page, bytes, name: "holes.pdf", job: holeJob, panels: "M-99", date: "2026-12-30", cutting })).rejects.toThrow("no cutting file for panel M-99");
+  await expect(recutJob({ open: pdf, page: async () => page, bytes: strToU8("different-pdf"), name: "holes.pdf", job: holeJob, panels: "M-12", date: "2026-12-30", cutting })).rejects.toThrow("another PDF");
 });

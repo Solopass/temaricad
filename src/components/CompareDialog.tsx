@@ -67,7 +67,13 @@ export function CompareDialog({ onClose }: { onClose(): void }) {
   const run = useRef(0);
   const drag = useRef<{ x: number; y: number; from: typeof cam } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
-  const [W, H] = useMemo(() => [Math.max(360, Math.min(1000, window.innerWidth - 420)), Math.max(260, Math.min(760, window.innerHeight - 260))], []);
+  const viewSize = (): [number, number] => [Math.max(360, Math.min(1000, window.innerWidth - 420)), Math.max(260, Math.min(760, window.innerHeight - 260))];
+  const [[W, H], setViewSize] = useState(viewSize);
+  useEffect(() => {
+    const onResize = () => setViewSize(viewSize());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const closeFiles = () => {
     files.current?.old.close();

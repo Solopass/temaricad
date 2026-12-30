@@ -468,8 +468,8 @@ export interface TableSpec {
   panels?: Id;
   /** This is the sheet index: its rows are the sheets of the set. */
   sheets?: true;
-  /** This is a schedule: its rows are the doors or windows of the drawing. "door-types": one row for each kind of door. */
-  openings?: "door" | "door-types" | "window";
+  /** This is a schedule: its rows are the doors or windows of the drawing. "door-types": one row for each kind of door. "door-rooms": doors numbered by room (101A). */
+  openings?: "door" | "door-types" | "door-rooms" | "window";
   /** This is a room finish schedule: its rows are the rooms of the drawing. */
   rooms?: true;
 }

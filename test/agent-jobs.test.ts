@@ -242,3 +242,20 @@ test("compare_versions compares two PDFs and optionally writes a marked PDF", as
   for (const out of ["v2.pdf", "./v2.pdf", "v1.pdf"]) await expect(call("compare_versions", { oldPath: "v1.pdf", newPath: "v2.pdf", out })).rejects.toThrow();
   expect(readFileSync(join(dir, "v2.pdf")).equals(was)).toBe(true);
 });
+
+test("run_cut_list_job accepts edge hardware rules and site measurements", async () => {
+  const args = { path: "wall.pdf", color: "oak", folder: "hw site job" };
+  await expect(call("run_cut_list_job", { ...args, asked: "Oak cut list with profile on all edges", profile: "all", profileLength: "12 ft" })).rejects.toThrow(/does not stand in asked/);
+  const one = await call("run_cut_list_job", {
+    ...args,
+    asked: "Oak cut list with profile on all edges in 12 ft lengths, fasteners on left and right at most 16 in apart and 2 in from corners",
+    profile: "all",
+    profileLength: "12 ft",
+    fasteners: "sides",
+    fastenerSpacing: "16 in",
+    fastenerEnd: "2 in",
+  });
+  expect(one.rules).toMatchObject({ profile: "all", profileLength: "12 ft", fasteners: "sides", fastenerSpacing: "16 in", fastenerEnd: "2 in" });
+  const two = await call("run_cut_list_job", { ...args, asked: 'S-1 measured 225 1/2", put it in the right panel', measured: 'S-1 = 225 1/2"', take: "S-1 = right" });
+  expect(two.changes.join(" ")).toContain("P-");
+});

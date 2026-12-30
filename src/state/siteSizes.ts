@@ -214,7 +214,11 @@ export function settleSites(spans: NumberedSpan[], sites: SiteSize[], lists: Lis
 function shareOut(c: Settling, span: Span, rows: { row: SpanRow; left: number }[], who: SiteTaker, free: (k: string) => boolean): SiteOption | string {
   const moves = new Map<string, number>();
   if (who === "joints") {
-    if (span.opening) return { who, moves, joint: rows[0].left / 2 };
+    if (span.opening) {
+      const joint = rows[0].left / 2;
+      if (c.joint + joint < 0.25 * c.joint) return "the joints are too narrow for it";
+      return { who, moves, joint };
+    }
     const most = rows.map(({ row, left }) => (row.joints ? left / row.joints : Infinity)).reduce((a, v) => (Math.abs(v) > Math.abs(a) ? v : a), 0);
     if (!Number.isFinite(most)) return "it has no joint that could take it";
     if (c.joint + most < 0.25 * c.joint) return "the joints are too narrow for it";

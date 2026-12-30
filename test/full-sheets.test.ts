@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { run } from "../src/cli/run";
 import { type CutPart, cutDxf, workOf } from "../src/io/cutFiles";
 import { laidPart, leftOver, sheetDxf, sheetFault } from "../src/io/panelSheets";
+import { type FullSheets, leftoversFrom } from "../src/state/fullSheets";
 import { type JobInput, type ListRun, runJob } from "../src/state/jobFile";
 import { cutSheet } from "./cutSheets";
 import { openPdfHere, pdfOf } from "./sheets";
@@ -208,4 +209,30 @@ test("what is left over is free, large enough and named once", () => {
   expect(over[1]).toMatchObject({ x: 1516, y: 10, w: 914, h: 700 });
   expect(over).toHaveLength(2);
   expect(leftOver([{ x: 10, y: 10, w: 2200, h: 1000 }], o, [300, 600])).toEqual([]);
+});
+
+test("leftoversFrom exports non-held sheet offcuts with stable keys", () => {
+  const sheets: FullSheets = {
+    files: [
+      { name: "Full sheets/Oak - Sheet 01 x 2_back.dxf", key: "Full sheets/Sheet 01 x 2_back.dxf", times: 2, panels: [{ mark: "P-1", count: 1 }], held: false, color: "Oak", over: [{ x: 10, y: 716, w: 2420, h: 494 }], turned: false },
+      { name: "Full sheets/DO NOT CUT YET/Oak - Sheet 02 x 1_back.dxf", key: "Full sheets/DO NOT CUT YET/Sheet 02 x 1_back.dxf", times: 1, panels: [{ mark: "P-2", count: 1 }], held: true, color: "Oak", over: [{ x: 0, y: 0, w: 500, h: 800 }], turned: false },
+    ],
+    sheets: 3, held: 1, unreleased: 0, panels: 2, left: [], notes: [],
+  };
+  expect(leftoversFrom(sheets)).toEqual([{ key: "Full sheets/Sheet 01 x 2_back.dxf@10.0,716.0", w: 2420, h: 494, times: 2 }]);
+});
+
+test("priorLeftovers consumes matching offcuts before full sheets and emits leftover DXFs", async () => {
+  const given = { gap: '1/4"', margin: '1/2"', waste: 0, turn: false };
+  const first = await listJob({ ...given, priorLeftovers: [{ key: "prev/Sheet 01@0,0", w: 5000, h: 5000, times: 2 }] });
+  // Held panels must never consume prior leftovers.
+  expect(Object.keys(unzipSync(first.cuts!.zip!)).filter((k) => k.includes("Prior leftover "))).toHaveLength(0);
+  const answered = first.done.items.map((q) => q.no);
+  const base = await listJob(given, { old: first.job, answered, release: "all" });
+  const withPrior = await listJob({ ...given, priorLeftovers: [{ key: "prev/Sheet 01@0,0", w: 5000, h: 5000, times: 2 }] }, { old: first.job, answered, release: "all" });
+  const files = unzipSync(withPrior.cuts!.zip!);
+  const priorDxfs = Object.keys(files).filter((k) => k.includes("Prior leftover "));
+  expect(priorDxfs).toHaveLength(2);
+  expect(withPrior.cuts!.sheets!.panels).toBe(base.cuts!.sheets!.panels);
+  expect(withPrior.cuts!.sheets!.notes.some((n) => n.includes("Reused 2 leftover pieces from prior jobs"))).toBe(true);
 });

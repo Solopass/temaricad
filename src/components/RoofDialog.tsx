@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { host } from "../api/host";
 import { execute } from "../api/registry";
-import type { RoofForm } from "../kernel/roof";
+import type { RoofForm, RoofSide } from "../kernel/roof";
 import { isImperial, sizeText } from "../kernel/panels";
 import { parseLength } from "../kernel/units";
 import { roofsOf, usualRoof } from "../state/roof";
@@ -14,6 +14,7 @@ import { useEscape } from "./useEscape";
 const FORMS: { id: RoofForm; name: string; tip: string }[] = [
   { id: "gable", name: "Gable", tip: "Two slopes with a ridge along the house. Wings run into it." },
   { id: "hip", name: "Hip", tip: "Slopes down to every side." },
+  { id: "shed", name: "Shed", tip: "One single slope across the building." },
   { id: "flat", name: "Flat", tip: "No slope. Water still needs a way off, which the plan has to show." },
 ];
 const SIZES = [
@@ -35,6 +36,7 @@ export function RoofDialog({ onClose }: { onClose(): void }) {
   const [form, setForm] = useState<RoofForm>(old?.form ?? "gable");
   const [slope, setSlope] = useState(String(+(feet ? start.slope * 12 : (Math.atan(start.slope) * 180) / Math.PI).toFixed(2)));
   const [ridge, setRidge] = useState<string>(old?.ridge ?? "");
+  const [high, setHigh] = useState<RoofSide>(old?.high ?? "top");
   const [sizes, setSizes] = useState<Record<Size, string>>({ plate: show(start.plate), heel: show(start.heel), eave: show(start.eave), rake: show(start.rake) });
   const [fault, setFault] = useState("");
   const [shed, setShed] = useState(false);
@@ -54,6 +56,7 @@ export function RoofDialog({ onClose }: { onClose(): void }) {
       form,
       ...(form === "flat" ? {} : feet ? { rise: steep } : { degrees: steep }),
       ...(ridge && form === "gable" ? { ridge } : {}),
+      ...(form === "shed" ? { high } : {}),
       ...Object.fromEntries(SIZES.map(([k]) => [k, length(sizes[k])])),
       ...(porches.length ? { extras: porches.map((b) => ({ from: [b.minX, b.minY], to: [b.maxX, b.maxY], form: shed ? "shed" : "gable" })) } : {}),
     });
@@ -89,6 +92,17 @@ export function RoofDialog({ onClose }: { onClose(): void }) {
                 {!old?.ridge && <option value="">along the longer side</option>}
                 <option value="x">left to right</option>
                 <option value="y">up and down the page</option>
+              </select>
+            </label>
+          )}
+          {form === "shed" && (
+            <label className="flex items-center gap-2">
+              <span className="w-[170px]">High side</span>
+              <select className="mac-field" aria-label="High side" value={high} onChange={(e) => setHigh(e.target.value as RoofSide)}>
+                <option value="top">Top (back)</option>
+                <option value="bottom">Bottom (front)</option>
+                <option value="left">Left</option>
+                <option value="right">Right</option>
               </select>
             </label>
           )}

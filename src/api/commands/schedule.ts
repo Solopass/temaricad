@@ -16,7 +16,7 @@ register({
   args: {
     type: "object",
     properties: {
-      doors: { enum: ["each", "type"], description: "each (default): one number and one row for every door. type: doors of the same size, type and hand share a number." },
+      doors: { enum: ["each", "type", "room"], description: "each (default): one number and one row for every door. type: doors of the same size, type and hand share a number. room: number doors after their room (101A, 101B, ...)." },
       doorHeight: { ...LENGTH, description: "Height of the doors that have none yet." },
       windowHeight: { ...LENGTH, description: "Height of the windows that have none yet." },
       windowSill: { ...LENGTH, description: "Height above the floor of the lower edge of the windows that have none yet." },

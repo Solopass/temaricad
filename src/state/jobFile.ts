@@ -55,6 +55,12 @@ export interface JobFile extends Typed, TypedHoles {
   released?: Record<string, Released[]>;
   /** Panels that were cut again (state/recut), and the pieces left over that they were cut from. They change no number and no count. */
   recuts?: { no: number; date: string; panels: { color: string; panel: string; count: number }[]; from?: string[] }[];
+  /** Sheet file keys marked as already cut so reruns flag them instead of silently treating them as uncut. */
+  lockedSheets?: string[];
+  /** Minimum [short, long] size (mm) for leftover pieces to keep. */
+  minLeftover?: [short: number, long: number];
+  /** Leftover pieces from a prior job (from `leftoversFrom`) to consume before cutting new full sheets. */
+  priorLeftovers?: { key: string; w: number; h: number; times: number }[];
   last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string };
 }
 
@@ -267,7 +273,7 @@ export async function countJob(i: JobInput, { last, job, answered, read, fixes: 
   const cut = (l: JobDone["lists"][number]) => {
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
     const used = rulesFor(rules, colorsOf({ colors }, pages).find((c) => wordsOf(c.color) === l.color)?.of ?? {});
-    return jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(fixes ? { fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
+    return jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(job.minLeftover === undefined ? {} : { minLeftover: job.minLeftover }), ...(job.lockedSheets === undefined ? {} : { lockedSheets: job.lockedSheets }), ...(job.priorLeftovers === undefined ? {} : { priorLeftovers: job.priorLeftovers }), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(fixes ? { fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
   };
   return { done, cut };
 }
@@ -410,7 +416,14 @@ export function readJobFiles(packed: Record<string, Uint8Array>, name: string): 
   if (bytes && !isPdf(bytes)) throw new Error(`"${called}" in "${name}" is not a PDF.`);
   if (bytes && job.last && pdfPrint(bytes) !== job.last.print) throw new Error(`"${called}" in "${name}" is not the PDF that this job was made from.`);
   const kept = files[folder + FIXES_FILE];
-  const fixes = kept && bytes ? fixesOf(parseDocument(strFromU8(kept)).doc.cutFixes, { bytes: bytes.length, print: pdfPrint(bytes) }) : undefined;
+  let fixes: CutFixes | undefined;
+  if (kept && bytes) {
+    try {
+      fixes = fixesOf(parseDocument(strFromU8(kept)).doc.cutFixes, { bytes: bytes.length, print: pdfPrint(bytes) });
+    } catch (e) {
+      throw new Error(`${FIXES_FILE} in "${name}" can't be read: ${(e as Error).message}.`);
+    }
+  }
   const [cutting, drawing] = [files[folder + CUTS_FILE], files[folder + DRAWING_FILE]];
   return { job, pdf: bytes ? { name: called, bytes } : null, ...(fixes ? { fixes } : {}), ...(cutting ? { cutting } : {}), ...(drawing ? { drawing } : {}) };
 }

@@ -2,7 +2,7 @@
 // told. Which edges get a profile, and where fasteners sit, only whoever gave the job knows: what is missing is named, and no
 // number stands in for it. People order by these, so what is only assumed is said too.
 import { SIDES, type Side } from "../kernel/cutFixes";
-import { type PanelEdge, edgesOf, placesOn, plainEdges, sticksFor } from "../kernel/edgeParts";
+import { type PanelEdge, type PlacedBox, cornerPieces, edgesOf, placesOn, plainEdges, sharedSeams, sticksFor } from "../kernel/edgeParts";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
 import type { CutList, CutSize } from "./cutList";
@@ -21,13 +21,16 @@ export interface EdgeCount {
   fasteners: number | null;
   /** What of them runs along notches and slanted edges. */
   odd: SizeEdges;
+  /** Outside and inside (notch) corner pieces across all panels. */
+  corners: { outside: number; inside: number };
   /** Lengths of the profile to buy, when somebody said how long they are. */
   sticks: number | null;
   /** What nobody said about the fasteners yet, in words that follow "I still need to know". */
   missing: string[];
   notes: { edge: string; profile: string; fasteners: string };
 }
-type Counted = Pick<CutList, "units" | "hardware"> & { sizes: Pick<CutSize, "id" | "width" | "height" | "count" | "rect">[]; pieces: Pick<CutList["pieces"][number], "id" | "out" | "shape">[] };
+type CountedPiece = Pick<CutList["pieces"][number], "id" | "out" | "shape"> & Partial<Pick<PlacedBox, "page" | "box" | "width" | "height">>;
+type Counted = Pick<CutList, "units" | "hardware"> & { sizes: Pick<CutSize, "id" | "width" | "height" | "count" | "rect">[]; pieces: CountedPiece[] };
 
 /** In feet, or in meters. */
 export const inRun = (mm: number, units: SheetUnits) => mm / (units === "in" ? 304.8 : 1000);
@@ -51,11 +54,12 @@ function count({ units, hardware: h, sizes, pieces }: Counted): EdgeCount {
   const say = (mm: number) => lengthText(mm, units);
   const run = (mm: number) => runText(mm, units);
   const on = Array.isArray(h.profile) ? h.profile : null;
+  const skipOdd = h.noNotches === true;
   const missing = h.fasteners?.length === 0 ? [] : [...(h.fasteners ? [] : ["on which edges they sit"]), ...(h.spacing === undefined ? ["how far apart they are at most"] : []), ...(h.end === undefined ? ["how far the first one is from a corner"] : [])];
-  const places = (e: PanelEdge) => (h.fasteners!.includes(e.side) ? placesOn(e.length, h.spacing!, h.end!) : 0);
+  const places = (e: PanelEdge) => (!skipOdd || !e.odd) && h.fasteners!.includes(e.side) ? placesOn(e.length, h.spacing!, h.end!) : 0;
   const of = (edges: PanelEdge[]): SizeEdges => ({
     edge: edges.reduce((s, e) => s + e.length, 0),
-    profile: on && edges.reduce((s, e) => s + (on.includes(e.side) ? e.length : 0), 0),
+    profile: on && edges.reduce((s, e) => s + ((!skipOdd || !e.odd) && on.includes(e.side) ? e.length : 0), 0),
     fasteners: missing.length ? null : h.fasteners!.length ? edges.reduce((s, e) => s + places(e), 0) : 0,
   });
   const all = sizes.map((s) => ({ id: s.id, count: s.count, edges: s.rect ? plainEdges(s.width, s.height) : edgesOf(pieces.find((p) => !p.out && p.id === s.id)!.shape) }));
@@ -67,20 +71,33 @@ function count({ units, hardware: h, sizes, pieces }: Counted): EdgeCount {
   };
   const sum = total((s) => each.get(s.id)!);
   const odd = total((s) => of(s.edges.filter((e) => e.odd)));
-  const bars = on?.length && h.stick !== undefined ? sticksFor(all.flatMap((s) => s.edges.filter((e) => on.includes(e.side)).map((e) => ({ length: e.length, count: s.count }))), h.stick, usualSaw(units)) : null;
-  const also = (k: number, text: string) => (k ? ` ${text}: check that this is meant.` : "");
+  const placedPieces = pieces.filter((p): p is CountedPiece & PlacedBox => p.page !== undefined && p.box !== undefined && p.width !== undefined && p.height !== undefined);
+  const shared = h.profile === "shared" && placedPieces.length > 0 ? sharedSeams(placedPieces) : null;
+  const sharedProfile = shared ? Math.max(sum.edge / 2, (skipOdd ? sum.edge - odd.edge : sum.edge) - shared.sharedMm) : null;
+  const profileTotal = shared ? sharedProfile : sum.profile;
+  const bars = on?.length && h.stick !== undefined ? sticksFor(all.flatMap((s) => s.edges.filter((e) => (!skipOdd || !e.odd) && on.includes(e.side)).map((e) => ({ length: e.length, count: s.count }))), h.stick, usualSaw(units)) : null;
+  const also = (k: number, text: string) => (!skipOdd && k ? ` ${text}: check that this is meant.` : "");
+  const oddNote = skipOdd ? " Notches and slanted edges are left out." : "";
   const profile =
     h.profile === undefined ? "NOT GIVEN, so none is counted."
-    : h.profile === "shared" ? `One in each joint, shared by two panels, as given. NOT COUNTED: it is less than the ${run(sum.edge)} of all edges and at least half of it.`
-    : !h.profile.length ? "None, as given."
-    : `${run(sum.profile!)} on ${sidesText(h.profile)} of every panel, as given, measured along the visible face.${also(odd.profile!, `${run(odd.profile!)} of it runs along notches and slanted edges`)} ${
-        bars ? `That takes ${n(bars.sticks, "length")} of ${say(h.stick!)}, with ${say(usualSaw(units))} for each saw cut (assumed) and no spares.${bars.joined ? ` ${n(bars.joined, "edge")} ${bars.joined === 1 ? "is" : "are"} longer than one length, so the profile has a joint there.` : ""}` : "Offcuts are not in it: nobody said how long the profiles are that you buy, so how many to order is still open."
-      }`;
+    : h.profile === "shared"
+      ? shared
+        ? `${run(sharedProfile!)} with one profile in each joint, shared by two panels (${n(shared.joints, "shared joint")} counted once from the panel layout).${oddNote}`
+        : `One in each joint, shared by two panels, as given. NOT COUNTED: it is less than the ${run(sum.edge)} of all edges and at least half of it.`
+      : !h.profile.length ? "None, as given."
+      : `${run(sum.profile!)} on ${sidesText(h.profile)} of every panel, as given, measured along the visible face.${oddNote}${also(odd.profile!, `${run(odd.profile!)} of it runs along notches and slanted edges`)} ${
+          bars ? `That takes ${n(bars.sticks, "length")} of ${say(h.stick!)}, with ${say(usualSaw(units))} for each saw cut (assumed) and no spares.${bars.joined ? ` ${n(bars.joined, "edge")} ${bars.joined === 1 ? "is" : "are"} longer than one length, so the profile has a joint there.` : ""}` : "Offcuts are not in it: nobody said how long the profiles are that you buy, so how many to order is still open."
+        }`;
   const fasteners =
     missing.length ? `${h.fasteners || h.spacing !== undefined || h.end !== undefined ? "NOT COUNTED YET" : "NOT GIVEN, so none are counted"}. Still open: ${joined(missing)}.`
     : !h.fasteners!.length ? "None, as given."
-    : `${sum.fasteners!.toLocaleString("en-US")} places on ${sidesText(h.fasteners!)} of every panel, at most ${say(h.spacing!)} apart and ${say(h.end!)} from the corners, as given.${also(odd.fasteners!, `${odd.fasteners!.toLocaleString("en-US")} of them ${odd.fasteners === 1 ? "is" : "are"} along notches and slanted edges`)} One place can take more than one part, such as a clip with two screws. No spares are in it.`;
-  return { sizes: each, edge: sum.edge, profile: sum.profile, fasteners: sum.fasteners, odd, sticks: bars?.sticks ?? null, missing, notes: { edge: `${run(sum.edge)} around all panels${odd.edge ? `, ${run(odd.edge)} of it along notches and slanted edges` : ""}.`, profile, fasteners } };
+    : `${sum.fasteners!.toLocaleString("en-US")} places on ${sidesText(h.fasteners!)} of every panel, at most ${say(h.spacing!)} apart and ${say(h.end!)} from the corners, as given.${oddNote}${also(odd.fasteners!, `${odd.fasteners!.toLocaleString("en-US")} of them ${odd.fasteners === 1 ? "is" : "are"} along notches and slanted edges`)} One place can take more than one part, such as a clip with two screws. No spares are in it.`;
+  const corners = sizes.reduce((acc, s) => {
+    const c = s.rect ? { outside: 4, inside: 0 } : cornerPieces(pieces.find((p) => !p.out && p.id === s.id)!.shape);
+    return { outside: acc.outside + c.outside * s.count, inside: acc.inside + c.inside * s.count };
+  }, { outside: 0, inside: 0 });
+  const cornerNote = corners.inside ? `, ${n(corners.outside, "outside corner")} and ${n(corners.inside, "inside corner")}` : "";
+  return { sizes: each, edge: sum.edge, profile: profileTotal, fasteners: sum.fasteners, odd, corners, sticks: bars?.sticks ?? null, missing, notes: { edge: `${run(sum.edge)} around all panels${odd.edge ? `, ${run(odd.edge)} of it along notches and slanted edges` : ""}${cornerNote}.`, profile, fasteners } };
 }
 /** The three lines about edges, as every list says them. */
 export const edgeLines = (list: Counted) => { const { notes } = edgeCount(list); return [`Edges: ${notes.edge}`, `Profile: ${notes.profile}`, `Fasteners: ${notes.fasteners}`]; };

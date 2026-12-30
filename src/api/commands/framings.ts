@@ -45,7 +45,7 @@ register({
     if (!set.outers.every(squareCorners)) throw new CommandError("no_result", "This building has slanted outside walls or is turned on the drawing. draw.framing only does buildings with level and upright walls.");
 
     const { form } = roof.spec;
-    if (a.frame === "trusses" && form === "hip") throw bad('For a hip roof the truss maker lays out the trusses. Leave out "frame": this plan then shows rafters.', "frame");
+    if (a.frame === "trusses" && (form === "hip" || form === "shed")) throw bad(`For a ${form} roof the truss maker lays out the trusses. Leave out "frame": this plan then shows rafters.`, "frame");
     if (a.frame !== undefined && form === "flat") throw bad('A flat roof gets joists. Leave out "frame".', "frame");
     const spacing = a.spacing === undefined ? undefined : lengthArg(a.spacing, units, "spacing");
     if (spacing !== undefined && !(spacing >= 200 && spacing <= 1500)) throw bad(`"spacing" must be from ${formatLength(200, units)} to ${formatLength(1500, units)}.`, "spacing");

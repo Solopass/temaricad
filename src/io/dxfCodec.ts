@@ -797,7 +797,8 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
         return text(e, layer, e.position, e.text, e.height * s, e.rotation, e.align, [...(inBlock && s !== 1 ? [`textScale=${fmt(s)}`] : []), ...(arrow ? ["parts=1"] : [])], e.widthFactor);
       }
       case "symbol": {
-        const name = blockNames.get(e.symbolId);
+        const fk = flippedKey(e, false);
+        const name = fk ? flippedBlocks.get(fk)!.name : blockNames.get(e.symbolId);
         if (!name) return;
         g(0, "INSERT");
         common(e, layer);
@@ -1024,6 +1025,30 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
   if (!part) for (const e of sheetEntities(doc)) if (e.kind === "dimension") ensureDim(e);
   onSheet = false;
 
+  const flippedBlocks = new Map<string, { sym: SymbolDef; name: string; rot: number; sx: number; sy: number; scale: number }>();
+  const flippedKey = (e: Extract<Entity, { kind: "symbol" }>, register: boolean): string | null => {
+    const sym = doc.symbols.find((s) => s.id === e.symbolId);
+    if (!sym || !wanted(sym) || !sym.id.startsWith("builtin:") || e.scaleX * e.scaleY <= 0) return null;
+    const scale = symbolScale.get(sym.id) ?? activeScale;
+    const cr = Math.cos(e.rotation);
+    const sr = Math.sin(e.rotation);
+    const needsFlip = sym.entities.some((c) => {
+      if (c.kind !== "text" || c.align !== "center") return false;
+      const cx = e.scaleX * Math.cos(c.rotation);
+      const cy = e.scaleY * Math.sin(c.rotation);
+      const a = normAngle(Math.atan2(cx * sr + cy * cr, cx * cr - cy * sr));
+      return a > Math.PI / 2 + 1e-9 && a <= (3 * Math.PI) / 2 + 1e-9;
+    });
+    if (!needsFlip) return null;
+    const deg = Math.round((normAngle(e.rotation) * 180) / Math.PI);
+    const key = `${sym.id}@${deg}@${e.scaleX > 0 ? 1 : -1}@${e.scaleY > 0 ? 1 : -1}`;
+    if (register && !flippedBlocks.has(key)) {
+      flippedBlocks.set(key, { sym, name: blockName(`${blockNames.get(sym.id)!}_U${deg}`), rot: e.rotation, sx: e.scaleX, sy: e.scaleY, scale });
+    }
+    return flippedBlocks.has(key) ? key : null;
+  };
+  for (const e of [...doc.entities, ...(!part ? sheetEntities(doc) : [])]) if (e.kind === "symbol") flippedKey(e, true);
+
   // Blocks (symbols), with their own origin as the base point.
   g(0, "SECTION");
   g(2, "BLOCKS");
@@ -1042,6 +1067,39 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
     inBlock = true;
     grouping = false;
     for (const c of s.entities) emit(c, (s.layered && layerNames.get(c.layerId)) || "0");
+    grouping = true;
+    inBlock = false;
+    blockScale = 1;
+    g(0, "ENDBLK");
+    g(8, "0");
+  }
+  for (const { sym, name, rot, sx, sy, scale } of flippedBlocks.values()) {
+    g(0, "BLOCK");
+    g(8, "0");
+    g(2, name);
+    g(70, 0);
+    g(10, X(sym.origin.x));
+    g(20, X(sym.origin.y));
+    g(30, 0);
+    g(3, name);
+    blockScale = scale;
+    inBlock = true;
+    grouping = false;
+    const cr = Math.cos(rot);
+    const sr = Math.sin(rot);
+    for (const c of sym.entities) {
+      let outEntity = c;
+      if (c.kind === "text" && c.align === "center") {
+        const cx = sx * Math.cos(c.rotation);
+        const cy = sy * Math.sin(c.rotation);
+        const a = normAngle(Math.atan2(cx * sr + cy * cr, cx * cr - cy * sr));
+        if (a > Math.PI / 2 + 1e-9 && a <= (3 * Math.PI) / 2 + 1e-9) {
+          const up = 0.72 * c.height * scale;
+          outEntity = { ...c, position: { x: c.position.x - Math.sin(c.rotation) * up, y: c.position.y + Math.cos(c.rotation) * up }, rotation: normAngle(c.rotation - Math.PI) };
+        }
+      }
+      emit(outEntity, (sym.layered && layerNames.get(c.layerId)) || "0");
+    }
     grouping = true;
     inBlock = false;
     blockScale = 1;

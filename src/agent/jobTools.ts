@@ -173,7 +173,7 @@ const again = (folder: string, tool: string) => `After an answer from the user c
 
 export const JOB_HANDLERS: Record<string, Handler> = {
   async run_cut_list_job(a, host) {
-    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", "folder", "answered", ...OWN], "run_cut_list_job");
+    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", ...HARDWARE_KEYS, "measured", "take", "folder", "answered", ...OWN], "run_cut_list_job");
     const bytes = bytesOf(a);
     const was = beforeOf(a, bytes);
     if (isHoleJob(was.job)) fail(`The folder "${String(a.folder)}" has a job that adds holes. Leave folder out, or give a new name.`);
@@ -181,6 +181,10 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     if (a.cuts !== undefined && typeof a.cuts !== "boolean") fail("'cuts' must be true or false");
     if (a.turn !== undefined && typeof a.turn !== "boolean") fail("'turn' must be true or false");
     if (a.waste !== undefined && !(typeof a.waste === "number" && a.waste >= 0 && a.waste <= 100)) fail("'waste' must be a number from 0 to 100");
+    if (a.profile !== undefined && (typeof a.profile !== "string" || !a.profile.trim())) fail("'profile' must be text such as \"all\", \"none\", \"sides\", \"shared\", or \"left, right\"");
+    if (a.fasteners !== undefined && (typeof a.fasteners !== "string" || !a.fasteners.trim())) fail("'fasteners' must be text such as \"all\", \"none\", \"sides\", or \"left, right\"");
+    if (a.measured !== undefined && (typeof a.measured !== "string" || !a.measured.trim())) fail("'measured' must be text such as \"S-1 = 225 1/2\\\"\"");
+    if (a.take !== undefined && (typeof a.take !== "string" || !a.take.trim())) fail("'take' must be text such as \"S-1 = right\"");
     const { asked, refuse, size, pair } = wordsOf(a, was.job);
     if (a.waste !== undefined && !percentSaid(a.waste as number, asked)) refuse("waste", a.waste);
     if (a.turn !== undefined && !/\b(?:turn|rotat|flip|direction|grain|either way|any way|same way|sideways)/i.test(asked)) refuse("turn", a.turn);
@@ -199,12 +203,15 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     const cuts = (a.cuts as boolean | undefined) ?? was.job?.cuts;
     if (all && cuts) fail("cuts is for one color, as panel numbers start again for each. Run the job for each color.");
     const answered = wholes(a, "answered");
+    const site = a.measured !== undefined || a.take !== undefined ? { ...(a.measured !== undefined ? { measured: (a.measured as string).trim() } : {}), ...(a.take !== undefined ? { take: (a.take as string).trim() } : {}) } : undefined;
     const set: JobInput["set"] = {
       asked,
       colors: all ? [] : [{ ...was.job?.colors?.find((c) => c.color.toLowerCase() === color.toLowerCase()), color, ...(name ? { name } : {}) }],
       ...(pages ? { pages } : {}),
       ...(cuts === undefined ? {} : { cuts }),
-      ...Object.fromEntries(([...FOLD_KEYS, "bend", "gap", "margin"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
+      ...Object.fromEntries(([...FOLD_KEYS, "bend", "gap", "margin", "profileLength", "fastenerSpacing", "fastenerEnd"] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, size(k, a[k])]]))),
+      ...(a.profile === undefined ? {} : { profile: (a.profile as string).trim() }),
+      ...(a.fasteners === undefined ? {} : { fasteners: (a.fasteners as string).trim() }),
       ...(a.sheet === undefined ? {} : { sheet: pair("sheet", a.sheet) }),
       ...(a.first === undefined ? {} : { first: pair("first", a.first) }),
       ...(a.waste === undefined ? {} : { waste: a.waste }),
@@ -216,7 +223,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       const mine = fixesOf(store().doc.cutFixes, sheets.pdf);
       const fixes = bothFixes(was.fixes, mine);
       const { version, loadSeq } = store();
-      const run = (await runListJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, page: sheets.page, ...(answered ? { answered } : {}), ...(fixes ? { fixes } : {}) }))!;
+      const run = (await runListJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, page: sheets.page, ...(answered ? { answered } : {}), ...(site ? { site } : {}), ...(fixes ? { fixes } : {}) }))!;
       if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was written. Try again.");
       const read = run.job.pages ?? Array.from({ length: file.pages }, (_, i) => i + 1);
       sheets.counted([...new Set(read)].sort((p, q) => p - q), all ? "all" : color);

@@ -5,6 +5,7 @@ import { dxfFills } from "../src/io/dxfFills";
 import { primsOf } from "../src/kernel/prims";
 import type { CadDocument, Entity, Layer } from "../src/kernel/types";
 import { newDocument } from "../src/api/session";
+import { BUILTIN_SYMBOLS } from "../src/kernel/builtinSymbols";
 
 const L = "layer-a";
 const make = (entities: unknown[], layer: Partial<Layer> = {}, more: Partial<CadDocument> = {}): CadDocument => ({ ...newDocument(), units: "mm", layers: [{ id: L, name: "A", visible: true, locked: false, scale: 1, ...layer }], activeLayerId: L, entities: entities.map((e, i) => ({ id: `e${i}`, layerId: L, ...(e as object) }) as Entity), ...more });
@@ -172,5 +173,25 @@ describe("text, groups and what only TemariCad knows", () => {
     const moved = dxf.replace("\r\n14\r\n40.0\r\n", "\r\n14\r\n75.0\r\n");
     expect(moved).not.toBe(dxf);
     expect((importDxf(moved).doc.entities[0] as Extract<Entity, { kind: "dimension" }>).points[1].x).toBe(75);
+  });
+  test("a built-in symbol turned upside down exports upright text in a derived DXF block", () => {
+    const gfci = BUILTIN_SYMBOLS.find((b) => b.id === "builtin:outlet-gfci")!;
+    const doc = make([{ kind: "symbol", symbolId: gfci.id, position: { x: 0, y: 0 }, rotation: Math.PI, scaleX: 1, scaleY: 1 }], {}, { symbols: [gfci] });
+    const dxf = exportDxf(doc, {});
+    const ins = records(dxf).find((r) => r.type === "INSERT")!;
+    const blockName = vals(ins, 2)[0];
+    expect(blockName).toContain("_U180");
+    expect(dxf).toContain(`\r\n2\r\n${blockName}\r\n`);
+    const lines = dxf.split("\r\n");
+    const blkStart = lines.findIndex((v, i) => v === blockName && lines[i - 1] === "2" && i > 0 && lines.slice(Math.max(0, i - 16), i).includes("BLOCK"));
+    expect(blkStart).toBeGreaterThan(-1);
+    const blkEnd = lines.indexOf("ENDBLK", blkStart);
+    const blkSlice = lines.slice(blkStart, blkEnd);
+    const textIdx = blkSlice.findIndex((v, i) => v === "TEXT" && blkSlice[i - 1] === "0");
+    expect(textIdx).toBeGreaterThan(-1);
+    const rotIdx = blkSlice.findIndex((v, i) => i > textIdx && v === "50" && (i - textIdx) % 2 === 1);
+    const blockTextRot = rotIdx > -1 ? Number(blkSlice[rotIdx + 1]) : 0;
+    const insertRot = Number(vals(ins, 50)[0] ?? 0);
+    expect(((blockTextRot + insertRot) % 360 + 360) % 360).toBeCloseTo(0, 6);
   });
 });

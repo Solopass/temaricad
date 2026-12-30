@@ -83,3 +83,20 @@ test("a length is typed, its difference shared out, taken back and saved", async
   await act(async () => void useDocumentStore.getState().undo());
   await until(() => sizes().includes('31 1/2"24"'));
 }, 90_000);
+
+test("site measurement inputs are disabled and ignore submit while busy", async () => {
+  const { SiteSizes } = await import("../src/components/SiteSizes");
+  const bytes = pdfOf(cutSheet());
+  const run = (await runJob({ open: await openPdfHere(bytes.slice()), bytes, name: "wall.pdf", set: { colors: [{ color: "oak", name: "Oak" }], fold: '1"', waste: 0 } }))!;
+  const lists = run.kind === "list" ? run.done.lists.map((l) => l.list) : [];
+  let calls = 0;
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  close = () => act(async () => { root.unmount(); el.remove(); });
+  await act(async () => root.render(createElement(SiteSizes, { lists, known: [], sites: [], panel: null, pdf: "wall.pdf", busy: true, onSites: () => { calls++; return true; }, onLook() {}, onProblem() {}, onSave() {} })));
+  expect(el.querySelector<HTMLInputElement>('[aria-label="Measured length"]')!.disabled).toBe(true);
+  expect(el.querySelector<HTMLInputElement>('[aria-label="What the drawing says there"]')!.disabled).toBe(true);
+  await act(async () => el.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(calls).toBe(0);
+});

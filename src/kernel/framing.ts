@@ -16,7 +16,7 @@ export interface Member {
   b: Vec2;
 }
 export interface FramingSpec {
-  form: "gable" | "hip" | "flat";
+  form: "gable" | "hip" | "flat" | "shed";
   frame: Frame;
   spacing: number;
   /** The building's own roof, and that of every porch. */
@@ -207,10 +207,11 @@ export function framingPlan(s: FramingSpec): FramingPlan {
       for (const f of s.faces.filter((g) => s.main.some((p) => facesOf(p).includes(g)) && (run === "x" ? Math.abs(g.plane.a) > 1e-9 : Math.abs(g.plane.b) > 1e-9)))
         for (const y of placesAlong(Math.min(...v), Math.max(...v), s.spacing)) for (const span of throughFace(f, run, y)) add("rafter", run, y, span);
     }
+    const shedRun = s.form === "shed" && s.main.length ? (s.main[0].sides.left === "slope" || s.main[0].sides.right === "slope" ? "x" : "y") : null;
     for (const r of tiles(s.rings)) {
       // A wing is a piece of a longer rectangle, which says which way its ridge runs.
       const q = rectanglesIn(s.rings).find((x) => x.minX < r.minX + 1 && x.maxX > r.maxX - 1 && x.minY < r.minY + 1 && x.maxY > r.maxY - 1) ?? r;
-      const run = q.maxX - q.minX <= q.maxY - q.minY ? "x" : "y";
+      const run = shedRun ?? (q.maxX - q.minX <= q.maxY - q.minY ? "x" : "y");
       bays.push({ rect: r, run, span: run === "x" ? r.maxX - r.minX : r.maxY - r.minY });
     }
   }

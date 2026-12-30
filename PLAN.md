@@ -62,15 +62,15 @@ Wall panels:
 - Copying holes: panels standing at an angle, holes inside symbols, and rails or studs behind the panels, which the program doesn't know. Holes copied to the panels of a layout don't go into its cutting files.
 
 Damaged panels cut again:
-- Not for jobs that add holes. No DXF of the leftover piece with the panel on it, and pieces smaller than 12" x 24" are not listed. The app knows what its layouts leave over, not what lies in the shop. No shop has used it yet.
+- Hole-job recuts copy the panel DXF from `Cutting files.zip` preserving its hold/release state. Leftover-piece DXFs are emitted when a recut fits on a known or user-provided leftover; pieces smaller than 12" x 24" are not listed by default (`minLeftover` is configurable in `FullSheetOptions`). No shop has used it yet.
 
 Labels and lists per wall:
 - No barcodes, no labels for a roll printer or other label sheets, none for jobs that add holes to a sheet, and nothing about weight or crates. The labels have not been tried on a real label sheet.
 
 Cut lists:
-- Two types with nearly the same color count as one; boards and much larger panels are pointed out, with the areas of each. Panels that a band covers by more than about 1 1/2" count with the part that shows, and are marked. What lies under labels is only read exactly where the PDF paints the walls as shapes, not where a picture colors them. An area drawn on two sheets is not found by itself, only pointed out in general. Folded edges and waste count only as far as they are given: bends, folded edges inside notches and spare panels are not worked out. Full sheets are laid out in rows from edge to edge, one sheet size at a time, without leftovers from other jobs and without a check of the order of cuts; the layouts can't be changed by hand. The cutting files of full sheets list what is left over but don't use it in the next job, have no tabs or order of cuts, and are laid out again by every run, also when some sheets are cut already. Panel layouts made in the app have no files for full sheets. Cutting files fold edges once or twice, by 90 degrees and always inward; an edge in a notch or a window folds only once, and other ways to make a corner are only in layouts, and what a fold takes off can be given in the window, by command, or by the local AI. One drawing holds one color, or several with other prefixes, and several pages have no PDF behind them. Numbers follow the pages that were counted, so count the same ones again. Panel numbers start again for every color. The tools of the local agent were not tried with a model yet.
-- Edge profile and fasteners: a profile shared by two panels is not counted, notches can't be left out of the count, corner pieces are not counted, jobs with holes and the local agent's tools don't take these amounts.
-- Sheets to buy: one amount for the trimmed edge, the same on all four sides. The job asks for it and names the numbers of sheets, tried in steps of 1/8" up to 1" (5 mm up to 25 mm), with the other rules as they are. The cut list window alone says that it is open and how much room the layouts have.
+- Two types with nearly the same color count as one; boards and much larger panels are pointed out, with the areas of each. Panels that a band covers by more than about 1 1/2" count with the part that shows, and are marked. What lies under labels is only read exactly where the PDF paints the walls as shapes, not where a picture colors them. An area drawn on two sheets is not found by itself, only pointed out in general. Folded edges and waste count only as far as they are given: bends, folded edges inside notches and spare panels are not worked out. Full sheets are laid out in rows from edge to edge, one sheet size at a time, without a check of the order of cuts; the layouts can't be changed by hand. Prior job leftovers can be fed into `priorLeftovers` (exported via `leftoversFrom`) so matching non-held panels cut from offcuts first (`Prior leftover N_*.dxf`), and `lockedSheets` marks already-cut sheet keys; cutting files still have no tabs or cut-order checks. Panel layouts made in the app have no files for full sheets. Cutting files fold edges once or twice, by 90 degrees and always inward; an edge in a notch or a window folds only once, and other ways to make a corner are only in layouts, and what a fold takes off can be given in the window, by command, or by the local AI. One drawing holds one color, or several with other prefixes, and several pages have no PDF behind them. Numbers follow the pages that were counted, so count the same ones again. Panel numbers start again for every color. The tools of the local agent were not tried with a model yet.
+- Edge profile and fasteners: shared profiles (`profile: "shared"`) count shared joints once from panel layout geometry, `noNotches` excludes notch/slanted edges, and `cornerPieces` reports corner trim counts. Hole-job hardware parity is not built yet. The local agent's `run_cut_list_job` accepts hardware rules and site measurements.
+- Sheets to buy: supports a uniform `margin` or per-side `margins` (`{ left, right, top, bottom }`). The job asks for it and names the numbers of sheets, tried in steps of 1/8" up to 1" (5 mm up to 25 mm), with the other rules as they are. The cut list window alone says that it is open and how much room the layouts have.
 
 Comparing versions:
 
@@ -85,12 +85,12 @@ CNC parts:
 Floor plans:
 
 - Automatic dimensions cover the outside only: not inner doors and walls that don't reach an outside wall, courtyards, slanted walls or buildings turned on the sheet.
-- Sliding, pocket, bifold and garage doors get no hand in the door schedule.
-- The door and window schedules don't change by themselves when the plan does: `check` says so, and the window brings them up to date. Doors aren't numbered after room numbers (101A), as in large buildings. No columns for rough openings, frames, hardware, fire rating or glass values; remarks take them. Doors and windows from another program's DXF are plain blocks, so they aren't listed. The hand of double and sliding doors is left empty.
+- Sliding, bifold and garage doors get no hand in the door schedule. Double swing doors report `LH/RH` (or `LHR/RHR` when swinging outward) and pocket doors report `PKT L` / `PKT R`.
+- The door and window schedules don't change by themselves when the plan does: `check` says so, and the window brings them up to date. No columns for rough openings, frames, hardware, fire rating or glass values; remarks take them. Doors and windows from another program's DXF are plain blocks, so they aren't listed. Room-based door numbering (`doors: "room"`) numbers doors as `101A`, `101B`, ... from room numbers or sequential 101+ room IDs.
 
 Roof plans:
 
-- Only over buildings with level and upright walls that aren't turned on the drawing. One slope and one wall height for the whole house; porches can have their own. No dormers, no mixed gable and hip ends, no shed roof over the house itself.
+- Only over buildings with level and upright walls that aren't turned on the drawing. One slope and one wall height for the whole house (gable, hip, flat, or shed with configurable `high` side); porches can have their own. No dormers and no mixed gable and hip ends.
 - Gutters, downspouts, vents and skylights are drawn by hand, and so are notes such as the kind of shingles.
 
 Outside views:
@@ -166,7 +166,7 @@ Titles and marks:
 House plans. One invented house was drawn as a set of 15 sheets on December 25. These parts still have to be drawn by hand, line by line:
 
 - Details of window jambs and wet rooms.
-- In a DXF opened in another program, the letters of a symbol that was turned upside down stay upside down.
+- Built-in symbols with centered text rotated upside down export upright text via a derived DXF block; custom/non-centered symbol text still rotates with its block.
 
 Sheets, text and revisions:
 
@@ -175,7 +175,7 @@ Sheets, text and revisions:
 - Only words can be typed on a sheet: no lines, tables or clouds.
 - Notes for the AI lie on the drawing, not on a sheet, in the cut list window or on several PDF pages at once. No test with a real model so far.
 - Revision clouds don't follow objects that move later, and can't be reshaped.
-- Changing the paper or the scale doesn't check again whether the full title block has room.
+- Changing the paper or the scale re-checks whether the full title block has room and posts a warning when it overlaps the drawing.
 - Turning or cropping the page behind the drawing.
 - A PDF page imported as a drawing has its dimensions as lines and texts, not live dimensions, and no hatch patterns, pictures or original fonts. Scans can't be imported.
 - Reading panels from a scan, panels that stand at an angle to the page, and several pages of a PDF into one drawing.
@@ -187,13 +187,13 @@ Files:
 - From a DXF, not shown: multilines, 3D solids and meshes, arc dimensions, PDF underlays that aren't clipped. They stay in the kept file.
 - Linked drawings (xrefs), and comparing two versions in the program.
 
-Local agent (Agent Bridge). Wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, find and replace, and adjusting an existing underlay are now exposed as Agent Bridge tools. Uploading a brand-new base64 picture or PDF underlay remains CLI/app-only (but `read_panels` puts the page it reads behind the drawing), as does saving onto a copy of the PDF. So does wrapping text.
+Local agent (Agent Bridge). Wall sections, fastening layouts, cutting files, Excel lists, revisions, words on sheets, model-space text wrapping (`add_shapes` `text.width`), find and replace, and placing/adjusting a base64 picture underlay (`edit_underlay`) are now exposed as Agent Bridge tools. Uploading a brand-new PDF underlay file by path remains CLI/app-only (but `read_panels` puts the page it reads behind the drawing), as does saving onto a copy of the PDF.
 A sheet whose middle lies away from the middle of the drawing, at a scale that can't show all of it, counts as meant for a part: it only gets a warning. So does a scale set with `edit_viewports`.
 
 Drafting:
 
 - The room check goes by English room names.
-- Letters in a symbol turn with it, so GFCI on an outlet turned half around stands on its head.
+- Built-in symbol text rotates upright in DXF export when a symbol is turned upside down; custom DXF blocks still turn as drawn.
 - Symbols with labels to fill in or sizes to adjust; hiding or isolating objects; saved layer states.
 - One-shot modifier keys in the middle of a command.
 

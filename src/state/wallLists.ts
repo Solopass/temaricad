@@ -156,7 +156,7 @@ function look(ring: Vec2[], x: number, y: number, w: number, h: number): Mark[] 
   const arrow = 7;
   const b = boxOf(ring);
   const [long, high] = [b.maxX - b.minX, b.maxY - b.minY];
-  const k = Math.min((w - arrow - 2) / long, h / high);
+  const k = long > 0 && high > 0 ? Math.min((w - arrow - 2) / long, h / high) : 0;
   const mid = { x: x + (w - arrow - 2) / 2, y: y + h / 2 };
   const pts = ring.map((p) => ({ x: mid.x + (p.x - (b.minX + b.maxX) / 2) * k, y: mid.y + (p.y - (b.minY + b.maxY) / 2) * k }));
   const c = x + w - arrow / 2;

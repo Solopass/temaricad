@@ -293,9 +293,27 @@ function flushWith(p: RoofPart, to: RoofPart, side: RoofSide): RoofPart[] {
 }
 
 /** The parts of a roof over a building with square corners. Gables: the largest rectangle carries the main ridge, along its longer side, and the wings run into it. */
-export function partsOver(rings: Vec2[][], form: "gable" | "hip" | "flat", look: RoofLook, ridge?: "x" | "y"): RoofPart[] {
+export function partsOver(rings: Vec2[][], form: RoofForm, look: RoofLook, ridge?: "x" | "y", high?: RoofSide): RoofPart[] {
   if (form === "hip") return rectanglesIn(rings).map((r) => ({ ...r, ...look, sides: all("slope") }));
   if (form === "flat") return rectanglesIn(rings).map((r) => ({ ...r, ...look, slope: 0, eave: look.rake, sides: all("gable") }));
+  if (form === "shed") {
+    const rects = rectanglesIn(rings);
+    if (!rects.length) return [];
+    const opp: Record<RoofSide, RoofSide> = { top: "bottom", bottom: "top", left: "right", right: "left" };
+    const low = opp[high ?? "top"];
+    const x0 = Math.min(...rects.map((r) => r.minX));
+    const x1 = Math.max(...rects.map((r) => r.maxX));
+    const y0 = Math.min(...rects.map((r) => r.minY));
+    const y1 = Math.max(...rects.map((r) => r.maxY));
+    return rects.map((r): RoofPart => {
+      const rise =
+        low === "bottom" ? r.minY - y0
+        : low === "top" ? y1 - r.maxY
+        : low === "left" ? r.minX - x0
+        : x1 - r.maxX;
+      return { ...r, ...look, height: look.height + look.slope * rise, sides: { ...all("gable"), [low]: "slope" } };
+    });
+  }
   const parts: RoofPart[] = [];
   const drawn: RoofPart[] = [];
   let rest = rings;
@@ -317,8 +335,8 @@ export function partsOver(rings: Vec2[][], form: "gable" | "hip" | "flat", look:
 
 // What a roof plan is made from, as the drawing keeps it.
 
-export type RoofForm = "gable" | "hip" | "flat";
-export type ExtraForm = RoofForm | "shed";
+export type RoofForm = "gable" | "hip" | "flat" | "shed";
+export type ExtraForm = RoofForm;
 /** A porch, a wing or a dormer that the outline of the walls doesn't show: the rectangle around its posts or walls. */
 export interface RoofExtra extends Rect {
   name?: string;
@@ -335,6 +353,8 @@ export interface RoofExtra extends Rect {
 export interface RoofSpec {
   form: RoofForm;
   ridge?: "x" | "y";
+  /** shed: the side that is highest (default top). */
+  high?: RoofSide;
   slope: number;
   /** Top of the walls above the floor. */
   plate: number;
@@ -355,7 +375,7 @@ const BELOW = 100;
 
 export function roofParts(spec: RoofSpec): RoofPart[] {
   const look = { slope: spec.form === "flat" ? 0 : spec.slope, height: spec.plate + (spec.form === "flat" ? spec.fascia : spec.heel), eave: spec.eave, rake: spec.rake };
-  const main = spec.rings.flatMap((r) => partsOver([r], spec.form, look, spec.ridge));
+  const main = spec.rings.flatMap((r) => partsOver([r], spec.form, look, spec.ridge, spec.high));
   const extras = (spec.extras ?? []).map((x): RoofPart => {
     const rect = { minX: x.minX, minY: x.minY, maxX: x.maxX, maxY: x.maxY };
     const slope = x.form === "flat" ? 0 : (x.slope ?? (spec.slope || 0.5));
@@ -384,13 +404,13 @@ export function readRoof(raw: unknown): RoofSpec | null {
   const r = raw as RoofSpec | null;
   const num = (v: unknown, least = 0): v is number => typeof v === "number" && Number.isFinite(v) && v >= least && v < 1e7;
   const pt = (p: unknown) => !!p && Number.isFinite((p as Vec2).x) && Number.isFinite((p as Vec2).y);
-  if (!r || typeof r !== "object" || !["gable", "hip", "flat"].includes(r.form)) return null;
+  if (!r || typeof r !== "object" || !["gable", "hip", "flat", "shed"].includes(r.form)) return null;
   if (![r.slope, r.plate, r.heel, r.eave, r.rake, r.fascia].every((v) => num(v)) || r.slope > 10) return null;
   if (!Array.isArray(r.rings) || r.rings.length > 50 || !r.rings.every((l) => Array.isArray(l) && l.length >= 3 && l.length <= 500 && l.every(pt))) return null;
   const extras = r.extras ?? [];
   const okExtra = (x: RoofExtra) =>
     !!x && ["gable", "hip", "flat", "shed"].includes(x.form) && [x.minX, x.minY, x.maxX, x.maxY].every(Number.isFinite) && x.maxX > x.minX && x.maxY > x.minY && [x.slope, x.plate, x.eave, x.rake].every((v) => v === undefined || num(v)) && (x.slope ?? 0) <= 10 && (x.high === undefined || ROOF_SIDES.includes(x.high)) && (x.ridge === undefined || x.ridge === "x" || x.ridge === "y") && (x.name === undefined || typeof x.name === "string");
   if (!Array.isArray(extras) || extras.length > 50 || !extras.every(okExtra)) return null;
-  const { form, ridge, slope, plate, heel, eave, rake, fascia, rings } = r;
-  return { form, ...(ridge === "x" || ridge === "y" ? { ridge } : {}), slope, plate, heel, eave, rake, fascia, ...(extras.length ? { extras } : {}), rings, walls: r.walls === true };
+  const { form, ridge, high, slope, plate, heel, eave, rake, fascia, rings } = r;
+  return { form, ...(ridge === "x" || ridge === "y" ? { ridge } : {}), ...(high && ROOF_SIDES.includes(high) ? { high } : {}), slope, plate, heel, eave, rake, fascia, ...(extras.length ? { extras } : {}), rings, walls: r.walls === true };
 }

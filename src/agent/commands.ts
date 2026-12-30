@@ -387,7 +387,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   },
 
   draw_roof(a) {
-    onlyKeys(a, ["form", "rise", "degrees", "ridge", "plate", "heel", "eave", "rake", "extras", "walls", "at"], "draw_roof");
+    onlyKeys(a, ["form", "rise", "degrees", "ridge", "high", "plate", "heel", "eave", "rake", "extras", "walls", "at"], "draw_roof");
     const walls = a.walls === undefined ? {} : { walls: idsArg({ ids: a.walls }).flatMap(idsFor) };
     const { created, group: _group, notes, ...made } = oneStep("roof plan", (run) => run("draw.roof", { ...a, ...walls })) as { created: string[]; group: string; notes?: string[] };
     return { added: created.length, ...made, ...(notes ? { tellUser: notes.join(" ") } : {}), ...drawingWarnings(true) };
@@ -973,7 +973,7 @@ export const COMMAND_HANDLERS: Record<string, Handler> = {
   },
 
   async edit_underlay(a, host) {
-    onlyKeys(a, ["at", "width", "scale", "printed", "fade", "snap", "hidden", "remove"], "edit_underlay");
+    onlyKeys(a, ["image", "at", "width", "scale", "printed", "fade", "snap", "hidden", "remove"], "edit_underlay");
     if (!Object.keys(a).length) {
       const r = execute(agentSession, "underlay.info", {});
       if (!r.ok) return fail(toolWords(r.error.message));

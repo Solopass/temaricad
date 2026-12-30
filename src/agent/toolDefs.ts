@@ -149,7 +149,7 @@ const SHAPE_SCHEMAS = [
   shape(
     "text",
     [["text", { type: "string" }], ["position", point], ["size", mm("letter height")]],
-    [NAME, ON_LAYER, ["align", { type: "string", enum: ["left", "center", "right"] }], ["rotation", deg("rotation")], PEN[0]],
+    [NAME, ON_LAYER, ["align", { type: "string", enum: ["left", "center", "right"] }], ["rotation", deg("rotation")], ["width", mm("wrap width for a paragraph")], PEN[0]],
   ),
 ];
 
@@ -566,6 +566,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         margin: { type: "string", description: "What is trimmed off each edge of a full sheet, or stays free there, only as the user gives it. Never 0 unless the user says so." },
         turn: { type: "boolean", description: "Whether pieces may lie turned by a quarter, only as the user says." },
         first: { type: "string", description: 'The size of the panel that the user wants as number 1: "93 1/2 x 23 1/2 in".' },
+        profile: { type: "string", description: 'Edges with an edge profile: "all", "none", "sides", "shared", or a list such as "left, right, top". Only as the user gives it.' },
+        profileLength: { type: "string", description: 'Bought length of the edge profile with its unit: "12 ft". Only as the user gives it.' },
+        fasteners: { type: "string", description: 'Edges with clips, screws or rivets: "all", "none", "sides", or a list such as "left, right". Only as the user gives it.' },
+        fastenerSpacing: { type: "string", description: 'Maximum spacing between fasteners along an edge, with its unit: "16 in". Only as the user gives it.' },
+        fastenerEnd: { type: "string", description: 'Distance from a corner to the first fastener, with its unit: "2 in". Only as the user gives it.' },
+        measured: { type: "string", description: 'Lengths measured on site, by their number in What to measure on site.pdf: "S-1 = 225 1/2\\"". Only as the user gives it.' },
+        take: { type: "string", description: 'Which panels take up a site measurement difference, only when the user decides it: "S-1 = right" or "S-1 = joints".' },
         folder: FOLDER,
         answered: ANSWERED,
       },
@@ -931,9 +938,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
   {
     name: "edit_underlay",
-    description: "Inspect, reposition, scale, fade, hide, toggle snapping, or remove the background picture/PDF underlay behind the drawing. With no arguments, returns its placement and size.",
+    description: "Inspect, place (from a base64 PNG/JPEG data URL), reposition, scale, fade, hide, toggle snapping, or remove the background picture/PDF underlay behind the drawing. With no arguments, returns its placement and size.",
     inputSchema: obj(
       {
+        image: { type: "string", description: "PNG or JPEG data URL (data:image/png;base64,...) to place a new picture behind the drawing." },
         at: { ...point, description: "Lower left corner of the underlay." },
         width: { ...size, description: "Total width on the drawing." },
         scale: obj(
@@ -1086,14 +1094,14 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     description:
       "Number the doors and windows of a floor plan and draw the door schedule and the window schedule, the tables that list them with their sizes. The app finds every door and window, numbers them (doors 1, 2, 3 in circles, windows of one kind A, B, C in hexagons), reads widths, rooms and door hands from the plan and places everything, so never build this from texts, circles or add_table. " +
       "Call it after all doors and windows are in, and again after a change: it brings all of it up to date and the numbers stay the same. A plan doesn't show heights: give doorHeight, windowHeight and windowSill (lower edge above the floor) for all that have none yet, and set for single ones. " +
-      "set: each with mark (the number on the plan, from an earlier call) or at (a point at one door or window), and what to change: height, sill, type (such as CASEMENT or SLIDING), remarks, newMark. doors: each (default, every door its own number) or type (equal doors share one).",
+      "set: each with mark (the number on the plan, from an earlier call) or at (a point at one door or window), and what to change: height, sill, type (such as CASEMENT or SLIDING), remarks, newMark. doors: each (default, every door its own number), type (equal doors share one), or room (number doors after their room, 101A, 101B, ...).",
     inputSchema: obj(
       {
         doorHeight: size,
         windowHeight: size,
         windowSill: len,
         set: { type: "array", minItems: 1, maxItems: 100, items: obj({ mark: { type: "string" }, at: point, height: size, sill: len, type: { type: "string" }, remarks: { type: "string" }, newMark: { type: "string" } }, []) },
-        doors: { type: "string", enum: ["each", "type"] },
+        doors: { type: "string", enum: ["each", "type", "room"] },
       },
       [],
     ),
@@ -1132,14 +1140,15 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "draw_roof",
     description:
       "Draw the roof plan of a building from its walls: the app works out eaves, ridges, hips and valleys and draws them with slope arrows beside the floor plan, so never draw these from lines. " +
-      "Call it after all walls are in; {} gives a gable roof with usual sizes. form: gable, hip or flat. rise: how far it rises in 12 (6 for 6:12), or degrees. plate: top of the walls above the floor. eave and rake: how far the roof goes past the walls at its low edges and at the gables. ridge: x or y, which way it runs. " +
+      "Call it after all walls are in; {} gives a gable roof with usual sizes. form: gable, hip, shed or flat. rise: how far it rises in 12 (6 for 6:12), or degrees. plate: top of the walls above the floor. eave and rake: how far the roof goes past the walls at its low edges and at the gables. ridge: x or y (for gable). high: top, bottom, left or right (for shed, default top). " +
       "extras: roofs over porches and other parts without walls: from and to (opposite corners of the rectangle around the posts, touching the house) and form (gable, hip, shed, flat). Called again it changes the roof that is there: give only what is different. Returns the bbox it takes, surfaces and lengths, and which usual sizes it assumed.",
     inputSchema: obj(
       {
-        form: { type: "string", enum: ["gable", "hip", "flat"] },
+        form: { type: "string", enum: ["gable", "hip", "flat", "shed"] },
         rise: { ...positive, maximum: 48 },
         degrees: { ...positive, maximum: 75 },
         ridge: { type: "string", enum: ["x", "y"] },
+        high: { type: "string", enum: ["bottom", "right", "top", "left"] },
         plate: size,
         heel: len,
         eave: len,

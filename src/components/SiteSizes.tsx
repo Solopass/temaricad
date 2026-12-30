@@ -44,6 +44,7 @@ export function SiteSizes({ lists, known, sites, panel, pdf, busy, onSites, onLo
     }
   };
   const add = () => {
+    if (busy) return;
     if (!chosen) return onProblem("Choose first which length was measured. Click a panel on the page to see only those that go over it.");
     if (!measured.trim()) return onProblem("Type what was measured.");
     if (!keep({ measured: `${siteName(chosen.no)} = ${measured}${instead.trim() ? ` for ${instead}` : ""}` })) return;
@@ -70,8 +71,8 @@ export function SiteSizes({ lists, known, sites, panel, pdf, busy, onSites, onLo
             <option value="">{panel ? `Lengths over ${panel.id || "this panel"} (${offered.length})` : `Which length (${offered.length})`}</option>
             {offered.map((s) => <option key={s.no} value={s.no}>{siteName(s.no)}: {say(s.drawn)}, {spanWords(s, call)}, page {s.page}</option>)}
           </select>
-          <label className="flex items-center gap-1">Measured <input className="mac-field w-[84px]" aria-label="Measured length" value={measured} onChange={(e) => setMeasured(e.target.value)} /></label>
-          <label className="flex items-center gap-1" title="Only when you measured between other points than the ends of the panels: what the drawing says between those two points">where the drawing says <input className="mac-field w-[84px]" aria-label="What the drawing says there" value={instead} placeholder={chosen ? say(chosen.drawn) : ""} onChange={(e) => setInstead(e.target.value)} /></label>
+          <label className="flex items-center gap-1">Measured <input className="mac-field w-[84px]" aria-label="Measured length" disabled={busy} value={measured} onChange={(e) => setMeasured(e.target.value)} /></label>
+          <label className="flex items-center gap-1" title="Only when you measured between other points than the ends of the panels: what the drawing says between those two points">where the drawing says <input className="mac-field w-[84px]" aria-label="What the drawing says there" disabled={busy} value={instead} placeholder={chosen ? say(chosen.drawn) : ""} onChange={(e) => setInstead(e.target.value)} /></label>
           <button type="submit" className="mac-btn px-2" disabled={busy}>Add</button>
         </form>
         {old && <span className="flex items-center gap-2 text-[#b00020]" role="status">Panels were corrected since. <button className="mac-btn px-2" disabled={busy} onClick={() => onSites(now.sites)}>Work Out Again</button></span>}
