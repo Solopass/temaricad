@@ -3,6 +3,7 @@
 //
 // Both go by the numbers and states of the job. A panel that waits for an answer has a label that says not to cut it, on sheets
 // apart from the others, so that nobody has to print those.
+import { materialOf, sizeKilos, weightText } from "../kernel/panelWeight";
 import { type PaperSheet, plotSheets } from "../io/pdfPlotter";
 import { pdfBytes } from "../io/pdfWriter";
 import { type Mark, PAPER_SIZES } from "../io/plot";
@@ -183,6 +184,9 @@ function labelMarks(l: Label, name: string, pdf: string, list: CutList, x: numbe
     line(name, left, at(39), 3 * k, words),
     ...look(l.piece.ring, x + w - pad - right, at(38.5), right, 35 * k),
   ];
+  const material = materialOf(name, list.said);
+  // Under the picture, for whoever lifts it.
+  if (material) out.push(text(`About ${weightText(sizeKilos(l.size, material), list.units).slice(6)}`, x + w - pad - 9, at(41), 2.8 * k, { align: "right" }));
   const foot = at(47.2);
   if (l.state === "waiting") {
     const said = `DO NOT CUT. Waits for ${l.waits.length ? `no. ${l.waits.length > 8 ? `${l.waits.slice(0, 8).join(", ")} and more` : l.waits.join(", ")}` : "an answer"}`;

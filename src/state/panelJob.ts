@@ -4,12 +4,13 @@
 // Counting, checking and laying out are done elsewhere (cutList, firstCheck, cutStock). Here they are put together: every
 // question once, with the number it has on the marked page, and in words what was given, what is assumed, and what is not known.
 import { type CutFixes, type CutFold, type CutHardware, type CutStock, SIDES, firstOf, noFixes, secondOf } from "../kernel/cutFixes";
+import { materialOf, weightText } from "../kernel/panelWeight";
 import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
 import type { Cell, Sheet } from "../io/xlsx";
 import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, NO_KEY, type SheetColor, areaText, colorKey, colorNamed, foldText, hexOf, isCode, isHatched, makeCutList, nameOf, namedColors, reasonOf, sheetColors, shownName, togetherLists, wordsOf } from "./cutList";
-import { CUT_WARNING, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem } from "./cutListFiles";
+import { CUT_WARNING, NO_MATERIAL, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, listWeight } from "./cutListFiles";
 import { type Shift, type StockCount, gapShift, sheetText, stockSoon, trimShift } from "./cutStock";
 import { stockPdf } from "./cutStockFiles";
 import { edgeCount, inRun, runText, runUnit } from "./edgeParts";
@@ -661,6 +662,11 @@ function summaryOf({ job, made, empty, sheets, items, units, others, opens, labe
     const walls = wallsOf([{ name, list }]);
     if (walls.length > 1) for (const w of walls) out.push(`    ${w.name}: ${n(w.panels, "panel")}, ${areaText(w.face, units)}`);
     if (stock) out.push(`  To buy: ${n(stock.sheets, "full sheet")} of ${sheetText(stock.asked, units)}.${sheets[i].hatched !== null && sheets[i].hatched !== stock.sheets ? ` ${sheets[i].hatched} if the hatched pieces belong to the job too.` : ""}${sheets[i].outlined !== null && sheets[i].outlined !== stock.sheets ? ` ${sheets[i].outlined} if the outlined panels without color do.` : ""}${sheets[i].once !== null && sheets[i].once !== stock.sheets ? ` ${sheets[i].once} if what seems to be drawn twice counts once.` : ""}${stock.sheets && stock.asked.margin === undefined ? ` NOT FINAL: nobody said how much is trimmed off the edges of a sheet. ${sheets[i].trim?.short ?? ""}`.trimEnd() : ""}`);
+    const material = materialOf(name, list.said);
+    if (material) {
+      const { all, heaviest } = listWeight(list, material);
+      out.push(`  Weight, an estimate: ${weightText(all, units)} in all, the heaviest panel ${weightText(heaviest, units)}. Taken as ${material.words}, sheet only.${list.fold ? "" : " Folded edges are not in it."}`);
+    } else out.push(`  ${NO_MATERIAL}`);
     out.push(`  Folded edges: ${list.fold ? `${foldText(list.fold, units)}, as given` : "NOT GIVEN, so the cut size is only the visible face"}.`, `  Waste: ${list.waste === null ? "NOT GIVEN, none added" : `${list.waste}%, as given`}.`);
     const edges = edgeCount(list);
     const [waiting, notch] = [totalOf(opens[i].sizes).waiting, items.some((q) => q.text.includes(NOTCH_ASK) && (!q.about || q.about === name))];

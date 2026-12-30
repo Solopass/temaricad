@@ -993,7 +993,7 @@ export function panelNotes(p: PanelLayout, units: UnitSystem, pic?: PanelPicture
     ...(p.levels ? [p.elevation === undefined ? "HEIGHTS OF THE FLOORS COUNT FROM THE BOTTOM OF THE WALL." : `BOTTOM OF THE WALL: EL. ${formatLength(p.elevation, units)}.`] : []),
     ...(p.marks ? [p.detailSheet ? `CIRCLES: THE LETTER OF A DETAIL OVER THE NUMBER OF ITS SHEET, ${p.detailSheet}.` : "LETTERS IN CIRCLES: SEE THE PANEL DETAILS."] : []),
     ...(p.cuts ? ["TRIANGLES WITH A LINE: WHERE THE WALL IS CUT FOR A SECTION, WITH THE NUMBER OF THE SECTION" + (p.cuts.some((c) => c.sheet) ? " OVER THE NUMBER OF ITS SHEET." : ".")] : []),
-    ...(p.weight ? ["WEIGHTS ARE OF THE SHEET ONLY, WITHOUT FRAMES AND CLIPS."] : []),
+    ...(p.weight ? ["WEIGHTS ARE ESTIMATES, OF THE SHEET ONLY, WITHOUT FRAMES AND CLIPS."] : []),
     ...(order?.sheets.length ? [`ORDER ${order.sheets.length} ${order.sheets.length === 1 ? "SHEET" : "SHEETS"} OF ${t(order.sheet[0])} x ${t(order.sheet[1])}, ${Math.round(order.used * 100)}% USED${order.tooLarge.length ? `, WITHOUT PANELS ${order.tooLarge.slice(0, 6).join(", ")}${order.tooLarge.length > 6 ? " AND MORE" : ""}, WHICH ARE TOO LARGE` : ""}, PLUS SPARES.`] : []),
     p.face ? "FASTENERS, CLIPS, STIFFENERS AND WIND LOADS: BY THE PROJECT ENGINEER. THE PANELS HANG, SO THEIR FASTENERS CARRY THE WEIGHT AS WELL AS THE WIND." : "FASTENERS, CLIPS, STIFFENERS AND WIND LOADS: BY THE PROJECT ENGINEER.",
     p.verified ? `SIZES OF THE ${wall} AND OPENINGS WERE MEASURED ON SITE.` : `DO NOT FABRICATE: MEASURE THE ${wall} AND OPENINGS ON SITE FIRST.`,

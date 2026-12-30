@@ -171,6 +171,8 @@ export interface CutDiffer {
 }
 export interface CutList {
   units: SheetUnits;
+  /** What the color key calls it, which may name the material. */
+  said?: string;
   sizes: CutSize[];
   pieces: CutPiece[];
   areas: CutArea[];
@@ -1253,7 +1255,7 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
   const sheet = total((s) => s.cutWidth * s.cutHeight * s.count);
   // Measured, so no closer than a sixteenth.
   const told = units === "in" ? Math.round(joint / 1.5875) * 1.5875 : Math.round(joint * 2) / 2;
-  return { units, sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own, r: _r, row: _w, fix: _f, board: _b, ...p }) => (own.frame.angle ? { ...p, angle: own.frame.angle } : p)), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, differ, outlined, repeats, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, stock, hardware, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
+  return { units, said: nameOf(color), sizes, pieces: pieces.map(({ drawn: _d, dims: _m, own, r: _r, row: _w, fix: _f, board: _b, ...p }) => (own.frame.angle ? { ...p, angle: own.frame.angle } : p)), areas, unused: unused.map((f) => f.panel), joint: told, scales: reads.map((r) => ({ page: r.page.page, scale: r.scale })), checks, differ, outlined, repeats, count: used.length, face: total((s) => s.face * s.count), cover: total((s) => s.cover), fold, waste, stock, hardware, sheet, order: sheet * (1 + (waste ?? 0) / 100) };
 }
 
 /**

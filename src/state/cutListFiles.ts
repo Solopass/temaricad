@@ -1,4 +1,5 @@
 // The two files of a cut list: a spreadsheet to order from, and the PDF with every counted panel colored and numbered the same.
+import { type PanelMaterial, inWeight, materialOf, sizeKilos, weightUnit } from "../kernel/panelWeight";
 import { openPage } from "../io/pdfStamp";
 import { plotOver } from "../io/pdfPlotter";
 import { n } from "../io/pdfWriter";
@@ -30,6 +31,11 @@ export function sizePaint(list: CutList, id: string): string {
 const sum = (i: number, rows: Cell[][], digits = 2): Cell => (rows.length ? { sum: [2, rows.length + 1], value: +rows.reduce((s, r) => s + (r[i] as number), 0).toFixed(digits) } : 0);
 const unitOf = (list: CutList) => (list.units === "in" ? "sq ft" : "m²");
 
+function weightCell(list: CutList, name: string): Cell {
+  const material = materialOf(name, list.said);
+  return material ? +inWeight(listWeight(list, material).all, list.units).toFixed(1) : null;
+}
+
 /** The rows of one type and color, for every tab. */
 function rowsOf(list: CutList, name: string) {
   const say = (mm: number) => lengthText(mm, list.units);
@@ -48,7 +54,18 @@ function rowsOf(list: CutList, name: string) {
   const stock = stockOf(list);
   const sheets: Cell[][] = stock ? [...stock.layouts.map((l, i): Cell[] => [i + 1, l.times, l.places.length, +(100 * usedOf(stock, l)).toFixed(1), onSheet(stock, l)]), ...stock.notes.map((s): Cell[] => [null, null, null, null, s])] : [];
   const edges: Cell[][] = list.sizes.map((s) => [s.id, s.count, ...edgeCells(list, s.id), ...edgeCells(list, s.id, s.count)]);
+  const material = materialOf(name, list.said);
+  // Two cells at the end of every size's row: one panel, and all of that size.
+  if (material) for (const [i, s] of list.sizes.entries()) sizes[i].push(...[1, s.count].map((k) => +inWeight(sizeKilos(s, material) * k, list.units).toFixed(1)));
+  else for (const row of sizes) row.push(null, null);
+  checks.push([null, material ? `Weights are estimates for handling: ${material.words} at ${+inWeight(list.units === "in" ? material.kgm2 * 0.09290304 : material.kgm2, list.units).toFixed(2)} ${weightUnit(list.units)} per ${unitOf(list)}, from the cut sizes, without frames, clips or fasteners.${list.fold ? "" : " Folded edges were not given, so they are not in the weight."}` : NO_MATERIAL]);
   return { sizes, unsure, differ, hand, areas, checks, stock, sheets, edges };
+}
+export const NO_MATERIAL = 'Weights were not estimated: the name of this color does not say what the panels are made of. Put ACM or phenolic in the name.';
+/** All panels of a list, and the heaviest one, kg. */
+export function listWeight(list: CutList, material: PanelMaterial) {
+  const each = list.sizes.map((s) => sizeKilos(s, material));
+  return { all: list.sizes.reduce((t, s, i) => t + each[i] * s.count, 0), heaviest: Math.max(0, ...each) };
 }
 function sizeTab(tab: string, list: CutList, rows: Cell[][]): Sheet {
   const [unit, area] = [list.units === "in" ? "in" : "mm", unitOf(list)];
@@ -56,7 +73,10 @@ function sizeTab(tab: string, list: CutList, rows: Cell[][]): Sheet {
   const cut = list.fold ? "" : ", no folds given";
   const totals: Cell[][] = [["Total", null, sum(2, rows, 0), null, null, null, null, null, null, null, null, null, sum(12, rows), sum(13, rows), sum(14, rows)]];
   if (list.waste !== null) totals.push([`Material with ${list.waste}% waste`, null, null, null, null, null, null, null, null, null, null, null, null, null, +inArea(list.order, list.units).toFixed(2)]);
-  return { name: tab, widths: [12, 26, 10, 14, 14, 14, 14, 11, 11, 11, 11, 11, 12, 16, 14, 44, 26, 30, 10], total: totals.length, rows: [["Panel #", "Type and color", "Quantity", "Face width", "Face height", `Cut width${cut}`, `Cut height${cut}`, `Face width, ${unit}`, `Face height, ${unit}`, `Cut width, ${unit}`, `Cut height, ${unit}`, `Face, ${area} each`, `Face, ${area} total`, `Wall covered with joints, ${area}`, `Material before waste, ${area}`, "Shape", "Face size from", "Areas", "Not sure"], ...rows, ...totals] };
+  const heavy = weightUnit(list.units);
+  const weighed = rows.some((r) => r[19] !== null);
+  totals[0].push(null, null, null, null, null, weighed ? sum(20, rows, 1) : null);
+  return { name: tab, widths: [12, 26, 10, 14, 14, 14, 14, 11, 11, 11, 11, 11, 12, 16, 14, 44, 26, 30, 10, 20, 20], total: totals.length, rows: [["Panel #", "Type and color", "Quantity", "Face width", "Face height", `Cut width${cut}`, `Cut height${cut}`, `Face width, ${unit}`, `Face height, ${unit}`, `Cut width, ${unit}`, `Cut height, ${unit}`, `Face, ${area} each`, `Face, ${area} total`, `Wall covered with joints, ${area}`, `Material before waste, ${area}`, "Shape", "Face size from", "Areas", "Not sure", `Weight each, ${heavy} (estimate)`, `Weight total, ${heavy} (estimate)`], ...rows, ...totals] };
 }
 const DIFFER = ["Panel #", "Panels", "Page", "Area", "Side", "Written", "Drawn", "In the list", "Why"];
 const SHEETS = ["Layout", "Sheets cut like it", "Pieces on each", "Used, %", "What is on it"];
@@ -94,10 +114,11 @@ export function allWorkbook(all: CutLists, more: Sheet[] = []): Uint8Array {
   const round = (mm2: number) => +inArea(mm2, all.units).toFixed(2);
   const each = (k: "areas" | "sheets" | "unsure" | "differ" | "hand" | "checks") => lists.flatMap(({ name, r }) => r[k].map((row): Cell[] => [name, ...row]));
   const bought = lists.some(({ r }) => r.stock);
-  const rows: Cell[][] = lists.map(({ name, list, r }) => [name, list.count, list.sizes.length, round(list.face), round(list.cover), list.fold ? foldText(list.fold, list.units) : "not given", round(list.sheet), list.waste === null ? "not given" : `${list.waste}%`, round(list.order), list.sizes.reduce((s, q) => s + q.unsure, 0), ...(bought ? [r.stock ? r.stock.sheets : "no sheet size given", r.stock ? sheetText(r.stock.asked, list.units) : null] : [])]);
+  const rows: Cell[][] = lists.map(({ name, list, r }) => [name, list.count, list.sizes.length, round(list.face), round(list.cover), list.fold ? foldText(list.fold, list.units) : "not given", round(list.sheet), list.waste === null ? "not given" : `${list.waste}%`, round(list.order), list.sizes.reduce((s, q) => s + q.unsure, 0), ...(bought ? [r.stock ? r.stock.sheets : "no sheet size given", r.stock ? sheetText(r.stock.asked, list.units) : null] : []), weightCell(list, name)]);
+  const weightAt = bought ? 12 : 10;
   const [areas, unsure, differ, hand] = [each("areas"), each("unsure"), each("differ"), each("hand")];
   return writeXlsx([
-    { name: "Summary", widths: [34, 10, 10, 12, 16, 26, 16, 12, 16, 10, 20, 18], total: 1, rows: [["Type and color", "Panels", "Sizes", `Face, ${area}`, `Wall covered with joints, ${area}`, "Folded edges", `Material before waste, ${area}`, "Waste", `Material with waste, ${area}`, "Not sure", ...(bought ? ["Full sheets to buy", "Size of a sheet"] : [])], ...rows, ["Total", sum(1, rows, 0), sum(2, rows, 0), sum(3, rows), sum(4, rows), null, sum(6, rows), null, sum(8, rows), sum(9, rows, 0)]] },
+    { name: "Summary", widths: [34, 10, 10, 12, 16, 26, 16, 12, 16, 10, ...(bought ? [20, 18] : []), 22], total: 1, rows: [["Type and color", "Panels", "Sizes", `Face, ${area}`, `Wall covered with joints, ${area}`, "Folded edges", `Material before waste, ${area}`, "Waste", `Material with waste, ${area}`, "Not sure", ...(bought ? ["Full sheets to buy", "Size of a sheet"] : []), `Weight, ${weightUnit(all.units)} (estimate)`], ...rows, ["Total", sum(1, rows, 0), sum(2, rows, 0), sum(3, rows), sum(4, rows), null, sum(6, rows), null, sum(8, rows), sum(9, rows, 0), ...(bought ? [null, null] : []), rows.some((r) => r[weightAt] !== null) ? sum(weightAt, rows, 1) : null]] },
     ...lists.map(({ name, list, r }) => sizeTab(name.replace(/[":]/g, " ").replace(/\s+/g, " "), list, r.sizes)),
     ...more,
     { name: "Areas", widths: [30, 8, 8, 12, 10, 12, 34, 60], rows: [["Type and color", "Area", "Page", "Counted", "Panels", area, "Wall, by the title below it", "Note"], ...areas] },
