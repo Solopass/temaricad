@@ -252,7 +252,7 @@ export const CUT_HANDLERS: Record<string, Handler> = {
   },
 
   async correct_cut_list(a) {
-    onlyKeys(a, ["action", "panel", "area", "width", "height", "page", "at"], "correct_cut_list");
+    onlyKeys(a, ["action", "panel", "area", "width", "height", "page", "at", "type"], "correct_cut_list");
     const what = before();
     const { version, loadSeq } = store();
     const c = await count(what);
@@ -284,6 +284,12 @@ export const CUT_HANDLERS: Record<string, Handler> = {
       grown = row;
       run = ["cutlist.set", { panel: found.map((p) => p.key), ...size, color: name }];
       did = `Size given by hand for ${n(found.length, "panel")} that ${found.length === 1 ? "was" : "were"} ${found[0].id}.`;
+    } else if (a.action === "set_type") {
+      if (Object.keys(size).length || a.area !== undefined || a.page !== undefined || a.at !== undefined) fail("set_type takes panel and type.");
+      if (typeof a.type !== "string" || !a.type.trim()) fail("Give 'type': the code of the panel type the user named, such as M5.");
+      const found = meant();
+      run = ["cutlist.set", { panel: found.map((p) => p.key), type: (a.type as string).trim() }];
+      did = `Type ${(a.type as string).trim()} given for ${n(found.length, "panel")}.`;
     } else if (a.action === "leave_out") {
       if (Object.keys(size).length || a.page !== undefined || a.at !== undefined) fail("leave_out takes panel or area.");
       if (a.area !== undefined) {
@@ -307,7 +313,7 @@ export const CUT_HANDLERS: Record<string, Handler> = {
       if ((at.x as number) < 0 || (at.y as number) < 0 || (at.x as number) > sheet.width || (at.y as number) > sheet.height) fail(`'at' lies off the page, which is ${Math.round(sheet.width)} by ${Math.round(sheet.height)} points.`);
       run = ["cutlist.add", { page: a.page, at: [at.x, at.y], ...size, color: name }];
       did = "One panel added by hand.";
-    } else return fail("'action' must be set_size, leave_out or add. A doubt can't be settled here: the user looks at the panel in Arrange > Cut List from PDF.");
+    } else return fail("'action' must be set_size, set_type, leave_out or add. A doubt can't be settled here: the user looks at the panel in Arrange > Cut List from PDF.");
     if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was done. Try again.");
     oneStep("correct cut list", (go) => go(run[0], { ...run[1], pdf }));
     const now = await count(what);
