@@ -13,6 +13,7 @@ import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
 import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo, approvalSet } from "./approvalSet";
+import { DETAILS_FILE, type DetailPage } from "./approvalDetails";
 import { type Approval, SIGNED_FILE, wantsSet, withSet } from "./approval";
 import { type CutNumber, type CutPage, hexOf, readCutPage, wordsOf } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
@@ -191,6 +192,10 @@ export interface JobInput {
   numbers?: (color: string) => CutNumber[];
   /** Panels that changed since the last run: answers about them count no more. */
   reopen?: Place[];
+  /** The user's own PDF of attachment details, with its chosen pages drawn (state/approvalDetails). */
+  details?: { data: Uint8Array; pages: DetailPage[] };
+  /** Where the user's own pages can't be drawn (the AI's tools): the set is not made again, rather than made without them. */
+  withoutOwnPages?: boolean;
   /** For the set to approve, as 2026-12-30. Default: today. */
   date?: string;
   /** Pages that were read already. */
@@ -312,7 +317,7 @@ export async function countJob(i: JobInput, { last, job, answered, read, fixes: 
   };
   const approval = (info: ApprovalInfo, date: string, numberOf?: NumberOf) => {
     const shown = colorsOf({ colors }, pages);
-    return approvalSet({ ...(job.approval?.sets ? { sets: job.approval.sets } : {}), ...(job.approval?.answers ? { answers: job.approval.answers } : {}), pdf: i.name, colors: done.lists.map((l) => ({ name: l.name, list: l.list, paint: hexOf(shown.find((c) => wordsOf(c.color) === l.color)!.color.rgb) })), pages, items: done.items, info, date, measured: done.site.results.flatMap((r) => (r.span ? [{ page: r.span.page, box: spanPlace(r.span).box }] : [])), ...(numberOf ? { numberOf } : {}) });
+    return approvalSet({ ...(job.approval?.sets ? { sets: job.approval.sets } : {}), ...(job.approval?.answers ? { answers: job.approval.answers } : {}), pdf: i.name, colors: done.lists.map((l) => ({ name: l.name, list: l.list, paint: hexOf(shown.find((c) => wordsOf(c.color) === l.color)!.color.rgb) })), pages, items: done.items, info, date, ...(i.details ? { own: i.details.pages } : {}), measured: done.site.results.flatMap((r) => (r.span ? [{ page: r.span.page, box: spanPlace(r.span).box }] : [])), ...(numberOf ? { numberOf } : {}) });
   };
   return { done, cut, approval };
 }
@@ -335,9 +340,15 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
   }
   // With the changes that were made now.
   let approval = done.approval?.record ?? job.approval;
-  if (wantsSet(job.approval)) {
+  const cantDraw = i.withoutOwnPages && !i.details && !!job.approval?.info?.own;
+  if (cantDraw && wantsSet(job.approval)) {
+    done.summary += `\nNo approval set was made: it takes the pages of "${job.approval!.info!.own!.name}". Make it in the Panel Job window or with tcad job.\n`;
+    done.files.find((f) => f.name === SUMMARY_FILE)!.data = done.summary;
+  }
+  if (!cantDraw && wantsSet(job.approval)) {
     const set = counted.approval(job.approval!.info ?? {}, i.date ?? new Date().toLocaleDateString("en-CA"), made?.renamed.length ? (p) => made!.numbers.get(p.key) ?? p.id : undefined);
     done.files.push({ name: APPROVAL_FILE, data: set.pdf }, { name: APPROVAL_MESSAGE, data: set.message });
+    if (job.approval!.info?.own && i.details) done.files.push({ name: DETAILS_FILE, data: i.details.data });
     approval = withSet(approval, set.record);
   }
   const drawing = made && serializeDocument(made.doc);
@@ -441,6 +452,8 @@ export interface SavedJob {
   drawing?: Uint8Array;
   /** Signed copies of approval sets. */
   signed?: { name: string; data: Uint8Array }[];
+  /** The user's own PDF of attachment details. */
+  details?: Uint8Array;
 }
 /** Reads what jobZip made, or a folder of `tcad job` that somebody packed. Throws with what is wrong. */
 export function readJobZip(zip: Uint8Array, name: string): SavedJob {
@@ -473,7 +486,7 @@ export function readJobFiles(packed: Record<string, Uint8Array>, name: string): 
       throw new Error(`${FIXES_FILE} in "${name}" can't be read: ${(e as Error).message}.`);
     }
   }
-  const [cutting, drawing] = [files[folder + CUTS_FILE], files[folder + DRAWING_FILE]];
+  const [cutting, drawing, details] = [files[folder + CUTS_FILE], files[folder + DRAWING_FILE], files[folder + DETAILS_FILE]];
   const signed = Object.entries(files).flatMap(([k, data]) => (k.startsWith(folder) && SIGNED_FILE.test(k.slice(folder.length)) ? [{ name: k.slice(folder.length), data }] : []));
-  return { job, pdf: bytes ? { name: called, bytes } : null, ...(signed.length ? { signed } : {}), ...(fixes ? { fixes } : {}), ...(cutting ? { cutting } : {}), ...(drawing ? { drawing } : {}) };
+  return { job, pdf: bytes ? { name: called, bytes } : null, ...(signed.length ? { signed } : {}), ...(fixes ? { fixes } : {}), ...(cutting ? { cutting } : {}), ...(drawing ? { drawing } : {}), ...(details ? { details } : {}) };
 }

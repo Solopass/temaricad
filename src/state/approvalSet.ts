@@ -7,6 +7,7 @@ import { plotSheets } from "../io/pdfPlotter";
 import { flattenOutline } from "../kernel/outline";
 import { arcFor, cloudAlong, triangleAt } from "../kernel/revisionCloud";
 import { pdfBytes } from "../io/pdfWriter";
+import { pdfPrint } from "../io/pdfStamp";
 import type { Mark } from "../io/plot";
 import { inWeight, materialOf, sizeKilos, weightUnit } from "../kernel/panelWeight";
 import { foldedPattern } from "../kernel/flatPattern";
@@ -18,6 +19,7 @@ import { wrapText } from "../kernel/textMetrics";
 import type { Vec2 } from "../kernel/vec";
 import { BLUE, GRAY, INK, RED, SMALL, type Strip, fill, fit, frame, line, para, paperOf, rect, roomOf, rowHeight, sheetOf, signatureBox, stroke, table, text, viewTitle, widthOf } from "./approvalPaper";
 import { type ApprovalAnswer, type ApprovalRecord, newIn, sameSent, sentRows } from "./approval";
+import { type Attach, type DetailPage, kindsOf, systemsOf, typicalSheets } from "./approvalDetails";
 import { DIMS, SCALES, type View, background, drawView, mmPerPoint, scaleFor, scaleWords, viewsOf, wallPieces } from "./approvalWalls";
 import { type CutList, type CutPage, type CutPiece, type CutSize, areaText, foldText } from "./cutList";
 import { NO_MATERIAL } from "./cutListFiles";
@@ -44,6 +46,12 @@ export interface ApprovalInfo {
   drawnBy?: string;
   material?: string;
   thickness?: string;
+  /** General attachment details to add, marked as typical. Missing: none. */
+  attach?: Attach;
+  /** Which of them. Missing: joints, bottom, top, corner and window. */
+  attachKinds?: string[];
+  /** Pages of the user's own PDF of details: its name, and which pages (all when missing). The PDF is kept with the job. */
+  own?: { name: string; pages?: number[] };
 }
 
 /** One type and color with the color it is painted in on the sheets, "#rrggbb". */
@@ -65,6 +73,8 @@ export interface ApprovalInput {
   /** Where something was measured on site, by page. */
   measured?: { page: number; box: Box }[];
   numberOf?: NumberOf;
+  /** The pages of `info.own`, drawn. */
+  own?: DetailPage[];
 }
 export interface ApprovalSet {
   pdf: Uint8Array;
@@ -110,7 +120,14 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
   const before = i.sets ?? [];
   const last = before[before.length - 1];
   const panels = sent.map((r) => r.sent);
-  const again = !!last && last.file === i.pdf && JSON.stringify(last.questions) === JSON.stringify(questions) && last.panels.length === panels.length && panels.every((p, k) => sameSent(p, last.panels[k]) && p.panel === last.panels[k].panel && p.count === last.panels[k].count);
+  if (info.own && !i.own?.length) throw new Error(`The set is to have pages of "${info.own.name}", and that PDF is not with the job. Add it again, or take it off.`);
+  const own = info.own ? i.own! : [];
+  // What the D sheets say about attaching. Another choice makes another set.
+  const attach = [
+    ...(systemsOf(info.attach).length ? [`typical ${info.attach}: ${kindsOf(info.attachKinds).join(" ")}`] : []),
+    ...(own.length ? [`own pages ${own.map((p) => p.page).join(" ")}: ${pdfPrint(new TextEncoder().encode(own.map((p) => p.image).join("")))}`] : []),
+  ].join("; ") || undefined;
+  const again = !!last && last.details === attach && last.file === i.pdf && JSON.stringify(last.questions) === JSON.stringify(questions) && last.panels.length === panels.length && panels.every((p, k) => sameSent(p, last.panels[k]) && p.panel === last.panels[k].panel && p.count === last.panels[k].count);
   const no = again ? last.no : (last?.no ?? 0) + 1;
   const date = again ? last.date : i.date;
   // Changes are shown against what the approver saw last: the latest set that has an answer, else the one before.
@@ -174,13 +191,14 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
   }
 
   drafts.push(...listSheets(i, all, material, room, units, changedNumbers, base?.no));
-  drafts.push(...detailSheets(i, all, room, units));
+  const typical = typicalSheets({ attach: info.attach, kinds: info.attachKinds, units, fold: i.colors.find((c) => c.list.fold)?.list.fold ?? undefined, room: { ...room, y0: room.y0 + 22, y1: room.y1 - 18 } });
+  drafts.push(...detailSheets(i, all, room, units, typical, own));
   drafts.push(...questionSheets(asks, i.pdf, room));
 
   // ---- The cover, which names all sheets ----
   const cover: Draft = { number: "C-1", title: "COVER", scale: "NONE", marks: [] };
   const sheets = ["C-1", ...drafts.map((d) => d.number)];
-  coverSheet(cover.marks, i, all, material, [{ number: "C-1", title: "Cover" }, ...drafts.map((d) => ({ number: d.number, title: d.title }))], room, units, total, asks.length, no, date, base ? changeLines(base, [...fresh], gone, i.colors.length > 1) : []);
+  coverSheet(cover.marks, i, all, material, [{ number: "C-1", title: "Cover" }, ...drafts.map((d) => ({ number: d.number, title: d.title }))], room, units, total, asks.length, no, date, base ? [...changeLines(base, [...fresh], gone, i.colors.length > 1), ...(base.details !== attach ? [`The attachment details are not the same as in set ${base.no}.`] : [])] : []);
   drafts.unshift(cover);
 
   const strip = (d: Draft): Strip => ({
@@ -191,12 +209,13 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
   });
   const pdf = pdfBytes(plotSheets(drafts.map((d) => sheetOf(paper, [...d.marks, ...frame(paper, strip(d))])), { paper: { id: "set", label: "set", w: paper.w, h: paper.h }, landscape: false, scale: 1, title: `${info.job || i.pdf} approval set`, compress: true }).pdf);
 
-  const record: ApprovalRecord = { no, date, file: i.pdf, sheets, panels, questions };
+  const record: ApprovalRecord = { no, date, file: i.pdf, sheets, panels, questions, ...(attach ? { details: attach } : {}) };
   const message = [
     `Please find attached the panel drawings for approval: ${info.job || i.pdf} (${n(total, "panel")}, set ${no}, ${date}).`,
     ...(base ? [`What changed since set ${base.no} is clouded on the walls and listed on the cover.`] : []),
     "Please check the sizes, colors and counts, mark any change on the sheets, tick one box on the cover and sign it. Nothing is made until it is signed.",
     ...(asks.length ? [`There ${asks.length === 1 ? "is 1 open question" : `are ${asks.length} open questions`} on sheet Q-1. Please answer ${asks.length === 1 ? "it" : "them"} with your answer.`] : []),
+    ...(typical.length ? ["The attachment details are typical ones, not yet those of a chosen system. Please confirm them, or say what is to be used."] : []),
     ...(info.company ? [`\n${info.company}${info.phone ? `\n${info.phone}` : ""}`] : []),
   ].join("\n\n").replace("\n\n\n", "\n\n");
   return { pdf, sheets, message, record };
@@ -421,7 +440,7 @@ function edgeSection(marks: Mark[], x: number, y: number, fold: CutFold, side: (
   if (second) marks.push(text(say(second), c.x - (second * k) / 2, c.y - 5, SMALL, { align: "center", color: BLUE }));
 }
 
-function detailSheets(i: ApprovalInput, all: Row[], room: Room, units: SheetUnits): Draft[] {
+function detailSheets(i: ApprovalInput, all: Row[], room: Room, units: SheetUnits, typical: ReturnType<typeof typicalSheets>, own: DetailPage[]): Draft[] {
   const say = (mm: number) => lengthText(mm, units);
   const marks: Mark[] = [];
   const drafts: Draft[] = [{ number: "D-1", title: "DETAILS", scale: "AS NOTED", marks }];
@@ -501,8 +520,28 @@ function detailSheets(i: ApprovalInput, all: Row[], room: Room, units: SheetUnit
       }
     }
   });
-  marks.push(text("HOW THE PANELS ARE ATTACHED: not given in this set. By others unless shown.", room.x0, room.y0, 3.6, { bold: true, color: RED }));
+  const sheetsOfOwn = own.map((_, k) => `D-${2 + typical.length + k}`);
+  const attached = [
+    ...(typical.length ? [`typical details on ${typical.map((_, k) => `D-${2 + k}`).join(", ")}, to be confirmed`] : []),
+    ...(own.length ? [`as given on ${sheetsOfOwn.join(", ")}`] : []),
+  ].join("; ");
+  marks.push(text(`HOW THE PANELS ARE ATTACHED: ${attached || "not given in this set. By others unless shown"}.`, room.x0, room.y0, 3.6, { bold: true, color: RED }));
   if (i.colors.length > 3) marks.push(text(`Details of the other colors follow the same folds as listed on the panel list.`, room.x0, room.y0 + 7, 3.4, { color: GRAY }));
+  for (const t of typical) {
+    const m: Mark[] = [...t.marks];
+    para(m, `TYPICAL, TO BE CONFIRMED: ${t.system.toUpperCase()} PANELS`, room.x0, room.y1, 8, room.x1 - room.x0, { bold: true, color: RED });
+    para(m, `These are general details, not those of a chosen product, and no engineer has checked them. Sizes on them are typical, not measured from this job. ${t.assumed}`, room.x0, room.y0 + 16, 3.6, room.x1 - room.x0, { color: RED });
+    drafts.push({ number: `D-${drafts.length + 1}`, title: "TYPICAL DETAILS", scale: "AS NOTED", marks: m });
+  }
+  for (const p of own) {
+    const m: Mark[] = [];
+    const k = Math.min((room.x1 - room.x0) / p.w, (room.y1 - room.y0 - 12) / p.h);
+    const [w, h] = [p.w * k, p.h * k];
+    const [x, y] = [room.x0 + (room.x1 - room.x0 - w) / 2, room.y0 + 10];
+    m.push({ t: "image", href: p.image, at: [{ x, y }, { x: x + w, y }, { x, y: y + h }], rings: [rect(x, y, w, h)], opacity: 1 }, stroke(rect(x, y, w, h), 0.25));
+    m.push(text(fit(`ATTACHMENT DETAILS AS GIVEN: ${i.info.own!.name}, page ${p.page}`, 4.5, room.x1 - room.x0, true).str, room.x0, room.y0, 4.5, { bold: true }));
+    drafts.push({ number: `D-${drafts.length + 1}`, title: "ATTACHMENT DETAILS", scale: "NOT TO SCALE", marks: m });
+  }
   return drafts;
 }
 

@@ -45,6 +45,7 @@ import { addReport } from "../state/carryJob";
 import { drawArgs, numbersOn } from "../state/cutPanels";
 import { saveNew } from "../state/fileCommands";
 import { APPROVAL_FILE, type ApprovalInfo } from "../state/approvalSet";
+import { detailPages } from "../state/approvalDetails";
 import { postNotice } from "../state/notices";
 import { viewportRef } from "../canvas/controller";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
@@ -253,6 +254,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   /** Whether panels wait for approval, the sets that were made and the answers, and the signed copies that came back. */
   const [appr, setAppr] = useState<Approval>();
   const [signed, setSigned] = useState<SignedCopy[]>([]);
+  /** The user's own PDF of attachment details, which goes with the job. */
+  const [ownPdf, setOwnPdf] = useState<Uint8Array | null>(null);
   /** What the last ZIP has. */
   const [zipped, setZipped] = useState<{ name: string; cuts: boolean; released: number; left: number; stock: string[] } | null>(null);
   const viewSize = (): [number, number] => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))];
@@ -357,7 +360,10 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
       setApproval(!!(going?.approval?.info || going?.approval?.sets));
       // A new job in the Panel Job window waits for approval until somebody says it needs none.
       setAppr(going ? going.approval : guided ? { needed: true } : undefined);
-      if (!saved?.version) setSigned(saved?.signed ?? []);
+      if (!saved?.version) {
+        setSigned(saved?.signed ?? []);
+        setOwnPdf(saved?.details ?? null);
+      }
       setSendWith("");
       setStep(going ? "questions" : "pdf");
       setFirst(null);
@@ -803,6 +809,19 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     setJob({ ...going, file: { ...rest, ...(Object.keys(left).length ? { released: left } : {}) } });
   };
 
+  /** The chosen pages of the user's own details, drawn, for a run that makes the set. */
+  const detailsNow = async (): Promise<Pick<JobInput, "details">> => {
+    const own = approvalNow?.info?.own;
+    if (!own || !ownPdf) return {};
+    // Reading a PDF takes its bytes away.
+    const pdf = await openPdf(ownPdf.slice());
+    try {
+      return { details: { data: ownPdf, pages: await detailPages(pdf, own.pages) } };
+    } finally {
+      pdf.close();
+    }
+  };
+
   /** Lists, marked pages, sheet layouts and the questions to send, all of one run, with what the next run needs. */
   const saveJob = async () => {
     if (!file || !(list || all)) return;
@@ -811,7 +830,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     setBusy("Putting the whole job together\u2026");
     await breathe();
     try {
-      const done = (await runJob({ ...input(mine), ...goOn(true) })) as ListRun | undefined;
+      const done = (await runJob({ ...input(mine), ...goOn(true), ...(await detailsNow()) })) as ListRun | undefined;
       if (!done) return;
       if (going && version) addReport(done, version.added);
       done.files.push(...signed);
@@ -844,7 +863,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     setBusy("Drawing the approval set\u2026");
     await breathe();
     try {
-      const counted = await countJob({ ...input(mine), ...goOn(false) });
+      const counted = await countJob({ ...input(mine), ...goOn(false), ...(await detailsNow()) });
       if (!counted || run.current !== mine) return;
       // Panels that are not cut alike have numbers of their own on the labels, so the set has them too.
       const made = cuts && !every && !!color ? await counted.cut(counted.done.lists[0]) : undefined;
@@ -905,6 +924,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
         ...(fixes ? { fixes } : {}),
         old: { open: open.current, bytes: file.bytes, name: file.name },
         now: f,
+        ...(await detailsNow()),
         numbers: (c) => numbersOf(on(c), going.file.last?.numbers[c]),
         on: async (step) => { if (run.current === mine) setBusy(`New version: ${step[0].toLowerCase()}${step.slice(1)}`); await breathe(); },
         stop: () => run.current !== mine,
@@ -1076,7 +1096,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
               )}
               {now && on("questions", "files") && guided && <StateLegend rows={now.rows} />}
               {guided && step === "questions" && fresh && <JobQuestions items={look!.done.items} settled={look!.done.settled} ticked={ticked} pdf={file!.name} busy={!!busy} onTicked={setTicked} onSame={(leave, color) => apply("cutlist.omit", { panel: leave, color })} onShow={(p) => lookAt(p.page, p.box)} onStep={goTo} />}
-              {guided && step === "approval" && (list || all) && <ApprovalStep info={info} onInfo={setInfo} items={fresh ? unsettled(look!.done.items, ticked) : null} busy={!!busy || laying} message={sendWith} onMake={() => void makeSet()} onProblem={setProblem} />}
+              {guided && step === "approval" && (list || all) && <ApprovalStep info={info} onInfo={setInfo} items={fresh ? unsettled(look!.done.items, ticked) : null} busy={!!busy || laying} message={sendWith} onMake={() => void makeSet()} onOwn={(f) => { setOwnPdf(f?.bytes ?? null); setApproval(true); setInfo((i) => { const { own: _o, ...rest } = i; return f ? { ...rest, own: { name: f.name } } : rest; }); }} onProblem={setProblem} />}
               {guided && step === "approval" && (list || all) && <ApprovalAnswers approval={appr} status={fresh ? (look!.done.approval ?? null) : null} busy={!!busy || laying} onApproval={setAppr} onSigned={(copy) => setSigned((all) => [...all.filter((q) => q.name !== copy.name), copy])} onProblem={setProblem} />}
               {guided && (step === "questions" || step === "approval" || step === "files") && failed === key && !busy && <span><button className="mac-btn px-2" onClick={() => setFailed("")}>Try Again</button></span>}
               {guided && step === "files" && now && (

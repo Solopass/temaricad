@@ -4,6 +4,7 @@ import { inflateSync } from "node:zlib";
 import { strFromU8, unzipSync } from "fflate";
 import { APPROVAL_FILE, APPROVAL_MESSAGE, forApprover } from "../src/state/approvalSet";
 import { type ListRun, jobZip, readJobZip, runJob } from "../src/state/jobFile";
+import { detailPages } from "../src/state/approvalDetails";
 import { cutSheet } from "./cutSheets";
 import { openPdfHere, pdfOf } from "./sheets";
 
@@ -12,7 +13,7 @@ setDefaultTimeout(60_000);
 /** All words of a PDF, also from its packed pages. */
 function wordsIn(pdf: Uint8Array): string {
   const all = Buffer.from(pdf).toString("latin1");
-  const streams = [...all.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].map((m) => {
+  const streams = [...all.matchAll(/stream\r?\n([\s\S]*?)\nendstream/g)].map((m) => {
     try {
       return inflateSync(Buffer.from(m[1], "latin1")).toString("latin1");
     } catch {
@@ -65,4 +66,32 @@ test("the panels on the walls and in the record add up to the list, and what was
   expect(set.sheets[0]).toBe("C-1");
   expect(set.sheets).toEqual(expect.arrayContaining(["E-1", "L-1", "D-1", "Q-1"]));
   expect(set.record.questions).toHaveLength(counted.done.items.filter(forApprover).length);
+});
+
+test("general details are added only when chosen, marked typical; the next set says they changed", async () => {
+  const plain = (await run({ fold: '1"', approval: { info: {} } })).done;
+  const words = wordsIn(plain.files.find((f) => f.name === APPROVAL_FILE)!.data as Uint8Array);
+  expect(words).toContain("not given in this set");
+  expect(words).not.toContain("TYPICAL");
+  const { done } = await run({ fold: '1"', approval: { info: { attach: "both" }, sets: plain.job.approval!.sets } });
+  const typical = wordsIn(done.files.find((f) => f.name === APPROVAL_FILE)!.data as Uint8Array);
+  for (const want of ["TYPICAL, TO BE CONFIRMED: COMPOSITE PANELS", "TYPICAL, TO BE CONFIRMED: PHENOLIC PANELS", "HORIZONTAL JOINT", "typical details on D-2", "not the same as in set 1"]) expect(typical).toContain(want);
+  expect(typical).not.toContain("TOP OF DOOR");
+  expect(done.job.approval!.sets!.map((s) => s.no)).toEqual([1, 2]);
+});
+
+test("pages of the user's own PDF get a sheet each and go with the job; without the PDF no set is made", async () => {
+  const theirs = pdfOf(cutSheet(), cutSheet());
+  const pages = await detailPages(await openPdfHere(theirs.slice()), [2]);
+  const bytes = pdfOf(cutSheet());
+  const given = { open: await openPdfHere(bytes.slice()), bytes, name: "wall.pdf", set: { colors: [{ color: "oak" }], approval: { info: { own: { name: "ours.pdf", pages: [2] } } } } };
+  const done = (await runJob({ ...given, details: { data: theirs, pages } })) as ListRun;
+  const words = wordsIn(done.files.find((f) => f.name === APPROVAL_FILE)!.data as Uint8Array);
+  expect(words).toContain("ATTACHMENT DETAILS AS GIVEN: ours.pdf, page 2");
+  expect(words).toContain("as given on D-2");
+  expect(readJobZip(jobZip(done, { name: "wall.pdf", bytes }), "x.zip").details).toEqual(theirs);
+  await expect(runJob({ ...given, open: await openPdfHere(bytes.slice()) })).rejects.toThrow("not with the job");
+  const without = (await runJob({ ...given, open: await openPdfHere(bytes.slice()), withoutOwnPages: true })) as ListRun;
+  expect(without.files.map((f) => f.name)).not.toContain(APPROVAL_FILE);
+  await expect(detailPages(await openPdfHere(theirs.slice()), [3])).rejects.toThrow("There is no page 3");
 });

@@ -15,6 +15,7 @@ import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { pdfPrint } from "../io/pdfStamp";
 import { areaText } from "../state/cutList";
 import { type AnswerTyped, approvalLines, changesMade, recordAnswer } from "../state/approval";
+import { type Attach, DETAILS_FILE, detailPages } from "../state/approvalDetails";
 import { carryJob } from "../state/carryJob";
 import { toldSheets } from "../state/fullSheets";
 import { totalOf } from "../state/openQuestions";
@@ -50,6 +51,11 @@ export interface JobAsk {
   name?: string;
   /** Also the set to send out for approval, with what job.json says under "approval". */
   approvalSet?: boolean;
+  /** General attachment details for the set: composite, phenolic, both or none. */
+  attach?: string;
+  /** The user's own PDF of details for the set, or "none" to take it off, and which of its pages. */
+  details?: string;
+  detailPages?: number[];
   /** The approver's answer to a set, as the user gives it. */
   answer?: Omit<AnswerTyped, "date" | "file">;
   /** Changes of recorded answers that are made now, by their numbers. */
@@ -123,6 +129,27 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   let approval = typed.approval ?? old?.approval;
   if (ask.approvalSet && !approval?.info && !approval?.sets) approval = { ...approval, info: {} };
   if (ask.waitApproval !== undefined) approval = { ...approval, needed: ask.waitApproval };
+  if (ask.attach !== undefined || ask.details !== undefined || ask.detailPages !== undefined) {
+    const info = { ...approval?.info };
+    if (ask.attach === "none") delete info.attach;
+    else if (ask.attach !== undefined) info.attach = ask.attach as Attach;
+    if (ask.details === "none") delete info.own;
+    else if (ask.details !== undefined) info.own = { name: basename(ask.details), ...(ask.detailPages ? { pages: ask.detailPages } : {}) };
+    else if (ask.detailPages) {
+      if (!info.own) throw new Error("--detail-pages goes with --details, the PDF of your own details.");
+      info.own = { ...info.own, pages: ask.detailPages };
+    }
+    approval = { ...approval, info };
+  }
+  let details: { data: Uint8Array; pages: Awaited<ReturnType<typeof detailPages>> } | undefined;
+  const mine = approval?.info?.own;
+  if (mine) {
+    const from = ask.details && ask.details !== "none" ? resolve(ask.details) : join(folder, DETAILS_FILE);
+    if (!existsSync(from)) throw new Error(`The set is to have pages of "${mine.name}", and there is no ${from}. Give the PDF with --details, or take it off with --details none.`);
+    const open = await openHere(from);
+    details = { data: new Uint8Array(readFileSync(from)), pages: await detailPages(open, mine.pages) };
+    open.close();
+  }
   let signed: { name: string; data: Uint8Array } | undefined;
   if (ask.answer) {
     const ext = ask.signed && /\.(pdf|png|jpe?g)$/i.exec(ask.signed)?.[1].toLowerCase();
@@ -131,7 +158,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     approval = recordAnswer(approval, { ...ask.answer, date: today(), ...(signed ? { file: signed.name } : {}) });
   }
   if (ask.changeMade) approval = changesMade(approval, ask.changeMade);
-  const given = { set: approval ? { ...typed, approval } : typed, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.same ? { same: ask.same } : {}), ...(ask.site ? { site: ask.site } : {}), ...(ask.alreadyCut === undefined ? {} : { alreadyCut: ask.alreadyCut }), ...(fixes ? { fixes } : {}) };
+  const given = { set: approval ? { ...typed, approval } : typed, ...(ask.answered ? { answered: ask.answered } : {}), ...(ask.same ? { same: ask.same } : {}), ...(ask.site ? { site: ask.site } : {}), ...(ask.alreadyCut === undefined ? {} : { alreadyCut: ask.alreadyCut }), ...(fixes ? { fixes } : {}), ...(details ? { details } : {}) };
   const called = /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : pdf;
   const carried = ask.pdf ? (await carryJob({ ...given, job: old!, old: { open: await openHere(was), bytes: oldBytes, name: basename(was) }, now: { open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called } }))! : null;
   const run = carried?.run ?? (await runJob({ ...given, ...(ask.release === undefined ? {} : { release: ask.release }), open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, pdf: called, old }))!;
