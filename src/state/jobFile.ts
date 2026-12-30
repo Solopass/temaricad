@@ -12,8 +12,10 @@ import { type CutFixes, FOLD_KEYS, HARDWARE_KEYS, fixesOf, isEmpty, noFixes, sam
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
+import { isImperial } from "../kernel/panels";
 import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo, approvalSet } from "./approvalSet";
 import { DETAILS_FILE, type DetailPage } from "./approvalDetails";
+import { holeApprovalSet } from "./approvalHoles";
 import { type Approval, SIGNED_FILE, wantsSet, withSet } from "./approval";
 import { type CutNumber, type CutPage, hexOf, readCutPage, wordsOf } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
@@ -382,15 +384,21 @@ function cutsText(c: JobCuts): string {
   ].join("\n")}\n`;
 }
 
+/** Adds a line to the page to read first. */
+function note(done: HoleJobDone, line: string) {
+  done.summary += `\n${line}\n`;
+  done.files.find((f) => f.name === SUMMARY_FILE)!.data = done.summary;
+}
+
 /** A page with its panels and holes as a drawing of its own, for holeJob and to look at. */
-export async function holesOnPage(i: Pick<JobInput, "open" | "bytes" | "name" | "path">, page: number, holes?: number | Record<string, number>): Promise<{ s: Session; read: HolesRead; panels: number }> {
+export async function holesOnPage(i: Pick<JobInput, "open" | "bytes" | "name" | "path">, page: number, holes?: number | Record<string, number>): Promise<{ s: Session; read: HolesRead; panels: number; units: "in" | "mm" }> {
   const s = new Session(newDocument());
   const { sheet, scales } = await i.open.sheet(page);
   const { image, paper, lines } = await i.open.read(page);
   const r = execute(s, "panels.read", { sheet, scales, ...(holes === undefined ? {} : { holes }), picture: { image, paper, ...(lines ? { lines } : {}), pdf: pdfSource(i.bytes, i.name, i.path ?? null, page) } });
   if (!r.ok) throw new Error(r.error.message);
   const d = r.data as { holes: HolesRead["kinds"]; panels: { id: string; says?: string }[]; doubts: { type: string; message: string }[] };
-  return { s, panels: d.panels.length, read: { kinds: d.holes, none: Object.fromEntries(d.panels.flatMap((p) => (p.says ? [[p.id, p.says]] : []))), doubts: d.doubts.map((q) => ({ type: q.type, text: q.message })) } };
+  return { s, units: isImperial(s.doc.units) ? "in" : "mm", panels: d.panels.length, read: { kinds: d.holes, none: Object.fromEntries(d.panels.flatMap((p) => (p.says ? [[p.id, p.says]] : []))), doubts: d.doubts.map((q) => ({ type: q.type, text: q.message })) } };
 }
 
 /** Panels of one page get their holes. */
@@ -398,7 +406,6 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   const { print, last, job, answered, stale, read } = begin(i);
   if (i.site) throw new Error("Sizes measured on site are for a cut list. The panels of a job with holes have their sizes on the sheet: ask for a changed one.");
   if (i.release) throw new Error("A job with holes can't release panels yet: an engineer has to agree before anyone drills.");
-  if (job.approval) throw new Error("A job with holes can't make an approval set yet: that is for cut lists.");
   if (job.colors?.length) throw new Error("Holes and a cut list by color are two jobs. Make each a job of its own.");
   const total = i.open.pages;
   if (total > 1 && job.pages?.length !== 1) throw new Error(`The PDF has ${total} pages. Say on which one the panels get holes, with pages.`);
@@ -418,7 +425,17 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   };
   const kept = job.kept && pattern(rules) === pattern(holeRules(i.old ?? {})) ? job.kept : undefined;
   if (!kept) delete job.kept;
-  const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(job.asked ? { asked: job.asked } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { kept } : {}), ...(last?.holes ? { before: last.holes } : {}) }, newId);
+  const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(job.asked ? { asked: job.asked } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { kept } : {}), ...(last?.holes ? { before: last.holes } : {}), ...(job.approval ? { approval: job.approval } : {}) }, newId);
+  // With the changes that were made now.
+  let approval = done.approval?.record ?? job.approval;
+  const cantDraw = i.withoutOwnPages && !i.details && !!job.approval?.info?.own;
+  if (cantDraw && wantsSet(job.approval)) note(done, `No approval set was made: it takes the pages of "${job.approval!.info!.own!.name}". Make it in the window of the hole job or with tcad job.`);
+  if (!cantDraw && wantsSet(job.approval)) {
+    const set = holeApprovalSet({ pdf: i.name, sheet: done.sheet, page: cut, units: on.units, items: done.items, info: job.approval!.info ?? {}, date: i.date ?? new Date().toLocaleDateString("en-CA"), ...(job.approval!.sets ? { sets: job.approval!.sets } : {}), ...(job.approval!.answers ? { answers: job.approval!.answers } : {}), ...(i.details ? { own: i.details.pages } : {}) });
+    done.files.push({ name: APPROVAL_FILE, data: set.pdf }, { name: APPROVAL_MESSAGE, data: set.message });
+    if (job.approval!.info?.own && i.details) done.files.push({ name: DETAILS_FILE, data: i.details.data });
+    approval = withSet(approval, set.record);
+  }
   const drawing = serializeDocument(done.doc);
   const names = done.files.map((f) => f.name);
   return {
@@ -426,9 +443,9 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
     done,
     drawing,
     files: done.files,
-    job: { ...job, ...(answered.length ? { answered } : {}), last: { print, ...leftOpen(done.items), numbers: {}, result: { colors: [] }, files: names, holes: done.result, drawing: pdfPrint(strToU8(drawing)) } },
-    stale: stale(names, /^Cutting files\.zip$| with holes\.pdf$/),
-    changes: done.changes,
+    job: { ...job, ...(approval ? { approval } : {}), ...(answered.length ? { answered } : {}), last: { print, ...leftOpen(done.items), numbers: {}, result: { colors: [] }, files: names, holes: done.result, drawing: pdfPrint(strToU8(drawing)) } },
+    stale: stale(names, /^Cutting files\.zip$| with holes\.pdf$|^Approval (?:set\.pdf|message\.txt)$/),
+    changes: done.changes && [...(done.approval?.stops ?? []).map((l) => `STOP. ${l}`), ...done.changes],
   };
 }
 

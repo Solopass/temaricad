@@ -16,6 +16,8 @@ import type { BBox, CadDocument, Id } from "../kernel/types";
 import { underlayBox } from "../kernel/underlay";
 import { MM_PER } from "../kernel/units";
 import { type Cell, type Sheet, writeXlsx } from "../io/xlsx";
+import { type Approval, type ApprovalState, approvalLines, judge } from "./approval";
+import { type DrawnPanel, type HoleSheet, holeRows, holeWalls } from "./approvalHoles";
 import type { CutPage } from "./cutList";
 import { CHECK_WARNING, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
@@ -54,6 +56,8 @@ export interface HoleJob {
   /** Panels that keep the holes they had with an older version of the PDF, where the pattern would give them others now. */
   kept?: HoleJobResult["panels"];
   before?: HoleJobResult;
+  /** What was sent for approval and what came back (state/approval). */
+  approval?: Approval;
 }
 export interface HoleJobResult {
   panels: { mark: string; size: string; holes: [number, number, 0 | 1][] }[];
@@ -71,6 +75,10 @@ export interface HoleJobDone {
   message: string;
   summary: string;
   result: HoleJobResult;
+  /** What the set to approve is drawn from. */
+  sheet: HoleSheet;
+  /** Of a job with something about approval. */
+  approval?: ApprovalState;
   changes: string[] | null;
   panels: { panel: string; size: string; holes: number; columns: number; rows: number; across: string; down: string }[];
 }
@@ -368,6 +376,26 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   for (const q of read.doubts) if ((q.type === "scale" || (q.type === "hole-size" && !/Give the size/.test(q.text)))) know.push({ ask: false, text: q.text, places: [], holds: everyOne });
   const { open: still, settled } = stillOpen([...asks, ...know], job);
   const items: JobItem[] = still.map((q, i) => ({ no: i + 1, ...q }));
+
+  // ---- Approval ----
+  const toPage = (v: { x: number; y: number }) => ({ x: (v.x - under.minX) / k / POINT_MM, y: page.sheet.height - (under.maxY - v.y) / k / POINT_MM });
+  const drawn = panelsWithNumbers(f).map((p): DrawnPanel => {
+    const d = ids.get(p.e.id);
+    const frame = frameOf(p);
+    const local = frame ? frame.to : (v: { x: number; y: number }) => ({ x: v.x - p.box.minX, y: v.y - p.box.minY });
+    return {
+      id: p.e.id, mark: p.mark ?? "", isNew: !!d, ring: p.rings[0].map(toPage), box: spot(p).box,
+      holes: p.holes.map((h) => ({ at: toPage(h.c), d: h.d, fixed: h.fixed })),
+      width: frame?.width ?? wide(p.box), height: frame?.height ?? high(p.box), outline: p.rings[0].map(local),
+      spots: p.holes.map((h) => ({ ...local(h.c), d: h.d, fixed: h.fixed })), across: d?.across ?? "", down: d?.down ?? "",
+    };
+  });
+  const sheet: HoleSheet = { page: page.page, mm: k * POINT_MM, panels: drawn, bare: [], distances: [] };
+  const approval = job.approval ? judge(job.approval, holeRows(holeWalls(sheet, page)), imperial ? "in" : "mm") : undefined;
+  if (job.approval?.needed && approval) {
+    const holds = everyOne.filter((id) => !approval.approved.has(id));
+    if (holds.length) items.push({ no: items.length + 1, ask: false, approval: true, text: "Not approved yet. These panels wait until an approver's answer for them is recorded.", places: [], holds });
+  }
   const states = statesOf(items, everyOne);
   const byName = new Map<string, HolePanel[]>();
   for (const { p } of made) (byName.get(p.name) ?? byName.set(p.name, []).get(p.name)!).push(p);
@@ -396,6 +424,8 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     { name: "Distances", widths: [40, 14, 60], rows: [["Edge at", "Distance", "From"], ...distances()] },
     { name: "Questions", widths: [8, 120], rows: [["No.", "Question, with its number on the marked PDF"], ...items.filter((q) => q.ask).map((q): Cell[] => [q.no, q.text])] },
   ];
+  sheet.bare = bare.filter((b) => b.why !== "has").map(({ panel, why, text }) => ({ mark: panel.name, width: wide(size(panel)), height: high(size(panel)), why: text ?? WHY[why] }));
+  sheet.distances = distances().map((d) => d.map(String) as [string, string, string]);
   function distances(): Cell[][] {
     const out = [...used].map(([key, ps]): Cell[] => { const u = usual.get(key); return [wordsOf(key), say(edgeOf(flat(ps[0]), key.split(" ")[0] as Edge)), u ? `${u.count} of ${n(u.of, "panel")} on the sheet with that kind of edge` : "not shown on the sheet"]; });
     for (const r of job.rules ?? []) for (const e of EDGES) if (r.edges[e] !== undefined) out.push([`${e} edge${r.for ? ` of ${listed(r.for)}` : ""}`, say(r.edges[e]!), "as given"]);
@@ -406,7 +436,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     { name: `${stem} with holes.pdf`, data: onto.pdf },
     { name: "Hole list.xlsx", data: writeXlsx(tabs.filter((t) => t.rows.length > 1)) },
     ...(cut.files.length ? [{ name: "Cutting files.zip", data: cut.zip }] : []),
-    ...(items.some((q) => q.places.length) ? [{ name: MARKED_FILE, data: firstCheckPdf(bytes, items.map(({ no, text, ask: a, places }) => ({ no, kind: "asked" as const, text, places, ...(a ? { ask: text } : {}) }))).pdf }] : []),
+    ...(items.some((q) => q.places.length) ? [{ name: MARKED_FILE, data: firstCheckPdf(bytes, items.filter((q) => !q.approval).map(({ no, text, ask: a, places }) => ({ no, kind: "asked" as const, text, places, ...(a ? { ask: text } : {}) }))).pdf }] : []),
     ...(message ? [{ name: QUESTIONS_FILE, data: message }] : []),
   ];
   const count = made.reduce((k, { p, d }) => k + p.holes.length - d.kept, 0);
@@ -420,9 +450,10 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     `  Rows and columns follow ${given ? names(from) : "the drilled panels that are most alike in size"}${job.spacing ? `, with at most ${say(job.spacing)} between holes, as given` : ""}.`, "",
     ...(cut.left.length || cut.check.length ? ["CUTTING FILES", ...cut.left.map((l) => `  No file for ${listed(l.panels)}: ${l.why}`), ...cut.check.map((c) => `  ${c}`), ""] : []),
     ...(changes ? ["CHANGED SINCE THE LAST RUN", ...(changes.length ? changes.map((c) => `  ${c}`) : ["  Nothing in the holes."]), ""] : []),
+    ...(approval && (job.approval!.needed || job.approval!.answers?.length) ? ["APPROVAL", ...approvalLines(approval, true).map((l) => `  ${l}`), ""] : []),
     "WHAT WAITS FOR AN ANSWER", `  ${countText(totalOf(opened))}`, ...holdLines(items, made.map(({ p }) => ({ key: p.e.id, name: p.name }))).map((l) => `    ${l}`), `  ${NOT_RIGHT.replace(", then release it yourself", "")} An engineer has to agree too.`, "",
     items.some((q) => q.ask) ? `TO ASK: ${n(items.filter((q) => q.ask).length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.", "",
-    "LOOK AT THIS YOURSELF", ...items.filter((q) => !q.ask).map((q) => `  ${q.no}. ${q.text}`),
+    "LOOK AT THIS YOURSELF", ...items.filter((q) => !q.ask && !q.approval).map((q) => `  ${q.no}. ${q.text}`),
     ...(dims.angled.length ? [`  ${listed(uniq(dims.angled.map((p) => p.name)).sort(byMark))} ${dims.angled.length === 1 ? "stands" : "stand"} at an angle. ${dims.angled.length === 1 ? "Its" : "Their"} dimensions run along ${dims.angled.length === 1 ? "its" : "their"} own edges, as the hole list measures: along the lower sloped edge, and square to it.`] : []),
     ...(dims.crowded.length ? [`  Some dimensions of ${listed(uniq(dims.crowded.map((c) => c.panel.name)))} had no free place and lie over something.`] : []),
     ...(onto.covered.length ? ["  Some new holes lie on words of the sheet. Look at the PDF."] : []),
@@ -430,7 +461,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   ];
   const summary = `${lines.join("\n")}\n`;
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, doc: s.doc, items, settled, states, open: opened, message, summary, result, changes, panels: made.map(({ p, d }) => ({ panel: p.name, size: sizeOf(p), holes: p.holes.length, columns: d.columns, rows: d.rows, across: d.across, down: d.down })) };
+  return { files, doc: s.doc, items, settled, states, open: opened, message, summary, result, sheet, ...(approval ? { approval } : {}), changes, panels: made.map(({ p, d }) => ({ panel: p.name, size: sizeOf(p), holes: p.holes.length, columns: d.columns, rows: d.rows, across: d.across, down: d.down })) };
 }
 const WHY = { strip: "too narrow for two lines of holes, asked", none: "the sheet says no holes", left: "left out, as given", has: "has its holes on the sheet already", other: "no hole fits" };
 

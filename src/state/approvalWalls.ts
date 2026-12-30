@@ -24,7 +24,7 @@ const SHORTEST = 0.5;
 const LIGHT = "#b4b4b4";
 
 export interface Piece {
-  p: CutPiece;
+  p: Pick<CutPiece, "key" | "ring" | "box" | "drawnSize">;
   /** Of its list. */
   id: string;
   width: number;
@@ -79,7 +79,7 @@ const widthPt = (b: Box) => b.maxX - b.minX;
 const boxOfAll = (ps: Piece[]): Box => ({ minX: Math.min(...ps.map((q) => q.p.box.minX)), minY: Math.min(...ps.map((q) => q.p.box.minY)), maxX: Math.max(...ps.map((q) => q.p.box.maxX)), maxY: Math.max(...ps.map((q) => q.p.box.maxY)) });
 
 /** Model mm per point of a page. */
-export const mmPerPoint = (list: CutList, page: number) => POINT_MM * (list.scales.find((s) => s.page === page)?.scale ?? list.scales[0]?.scale ?? 96);
+export const mmPerPoint = (list: Pick<CutList, "scales">, page: number) => POINT_MM * (list.scales.find((s) => s.page === page)?.scale ?? list.scales[0]?.scale ?? 96);
 
 /** Panels of one wall that stand near each other. */
 function groups(pieces: Piece[], gapPt: number): Piece[][] {
@@ -121,7 +121,7 @@ function parts(all: Piece[], room: number): Piece[][] {
  * The views of all walls. `room` is what of a sheet a view may take, paper mm. One scale for all, where every wall fits
  * its height at it.
  */
-export function viewsOf(walls: { wall: Wall; pieces: Piece[] }[], units: SheetUnits, lists: CutList[], room: { w: number; h: number }, measured: { page: number; box: Box }[], at?: number): View[] {
+export function viewsOf(walls: { wall: Wall; pieces: Piece[] }[], units: SheetUnits, lists: Pick<CutList, "scales">[], room: { w: number; h: number }, measured: { page: number; box: Box }[], at?: number): View[] {
   const list = lists[0];
   const scale = at ?? scaleFor(walls.flatMap((w) => w.pieces), units);
   const views: View[] = [];

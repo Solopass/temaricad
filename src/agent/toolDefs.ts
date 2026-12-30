@@ -229,6 +229,10 @@ const SECOND_FOLDS = {
 const ASKED = { type: "string", description: "What the user wrote about this job, word for word, with every size. Amounts that are not in it are refused." };
 const FOLDER = { type: "string", description: "Folder of the job in the agent folder. Leave it out for a new job; to go on with one, the folder that the last answer named." };
 const ANSWERED = { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Numbers of the questions, or of what was to look at, of the last run that the user has settled now. The panels they held are free then." };
+const APPROVAL_SET = {
+  ...obj(Object.fromEntries(["company", "address", "phone", "job", "jobAddress", "sentTo", "ref", "drawnBy"].map((k) => [k, { type: "string" }])), []),
+  description: "Also make the one PDF to send out for approval, only when the user asks for it. {} is enough; give the words for its cover only as the user wrote them. Only the user records the answer.",
+};
 const HOLE_EDGES = {
   sides: { type: "string", description: 'From the holes to the left and right edge, with the unit: "2 in".' },
   left: { type: "string" },
@@ -574,6 +578,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         notches: { type: "string", enum: ["in", "out"], description: "out: profile and fasteners leave out notches and slanted edges. Only as the user says." },
         measured: { type: "string", description: 'Lengths measured on site, by their number in What to measure on site.pdf: "S-1 = 225 1/2\\"". Only as the user gives it.' },
         take: { type: "string", description: 'Which panels take up a site measurement difference, only when the user decides it: "S-1 = right" or "S-1 = joints".' },
+        approvalSet: APPROVAL_SET,
         folder: FOLDER,
         answered: ANSWERED,
       },
@@ -599,6 +604,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         spacing: { type: "string", description: "The most from one hole to the next, only as the user gives it." },
         thickness: { type: "string", description: "Of the panels, only as the user gives it." },
         holeSize: { type: "string", description: 'Width of the holes, only when the user gives it: "5/16 in", or by the color of the dots: "black=5/16 in, blue=7/32 in".' },
+        approvalSet: APPROVAL_SET,
         folder: FOLDER,
         answered: ANSWERED,
       },

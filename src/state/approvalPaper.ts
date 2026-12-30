@@ -204,11 +204,11 @@ export function table(marks: Mark[], x: number, y: number, widths: number[], row
 }
 
 /** The box to answer in. */
-export function signatureBox(marks: Mark[], x: number, y: number, wide: number): number {
+export function signatureBox(marks: Mark[], x: number, y: number, wide: number, check = "Nothing is made until this is signed. Check the sizes, colors and counts, mark any change on the sheets, and tick one box."): number {
   const top = y;
   let at = top - 6;
   at = para(marks, "ANSWER OF THE APPROVER", x + 4, at, 4.5, wide - 8, { bold: true });
-  at = para(marks, "Nothing is made until this is signed. Check the sizes, colors and counts, mark any change on the sheets, and tick one box.", x + 4, at - 1, 3.2, wide - 8);
+  at = para(marks, check, x + 4, at - 1, 3.2, wide - 8);
   at -= 3;
   for (const answer of ["APPROVED", "APPROVED WITH THE CHANGES MARKED", "NOT APPROVED, CHANGE AND SEND AGAIN"]) {
     marks.push(stroke(rect(x + 4, at - 5, 5, 5), 0.35), text(answer, x + 12, at - 4, 3.6, { bold: true }));

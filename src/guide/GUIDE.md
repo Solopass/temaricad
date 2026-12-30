@@ -273,7 +273,7 @@ A whole job in one window, from the PDF of a panel sheet to the files for the sh
 
 - **Saving**: The job is only kept when you press **Save Whole Job…**. The window asks before it closes a job that is not saved. In a browser the ZIP goes to your downloads.
 - **On a Mac**: Safari may unpack a downloaded ZIP by itself, so you find a folder instead. **Open Job Folder…** goes on with that folder. Nothing in it needs to be packed again.
-- **Only holes to add**: The first step has a button to the window for that.
+- **Only holes to add**: The first step has a button to the window for that. There, after **Make Holes**, **Send it out for approval** works the same way: **Make Approval Set…** gives a cover with a box for the approver and one for an engineer, the walls with the new holes, the hole list, each kind of panel with the distances of its holes, and the open questions. A new job waits until the answer is recorded: the cutting files of panels that aren't approved are kept apart. An approval is for the holes as they were sent, so a moved hole needs approval again. An engineer has to agree before anyone drills, whatever the answer.
 - Each part is explained in more detail below, under **Cut List from a PDF**. That window has the same parts without the steps.
 
 ### Cut List from a PDF (`Arrange ▸ Cut List from PDF…`)

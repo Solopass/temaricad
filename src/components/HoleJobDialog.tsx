@@ -3,6 +3,11 @@
 // window opens again after an answer.
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { viewportRef } from "../canvas/controller";
+import { type Approval, type ApprovalState, tidy } from "../state/approval";
+import { detailPages } from "../state/approvalDetails";
+import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo } from "../state/approvalSet";
+import { ApprovalAnswers, type SignedCopy } from "./ApprovalAnswers";
+import { ApprovalStep, filledIn, rememberCompany, rememberedCompany } from "./ApprovalStep";
 import { type PdfPicture, isPdf } from "../io/pdfPage";
 import { isTauri, openFile, readChosen } from "../io/platform";
 import { pdfPrint } from "../io/pdfStamp";
@@ -20,7 +25,7 @@ import { openMadeDrawing, saveNew } from "../state/fileCommands";
 import { addReport } from "../state/carryJob";
 import type { Place } from "../state/firstCheck";
 import { marksIn } from "../state/holeJob";
-import { type HolesRun, type JobFile, edgesArg, holeRules, holeSizes, holesOnPage, jobZip, runJob } from "../state/jobFile";
+import { type HolesRun, type JobFile, type JobInput, edgesArg, holeRules, holeSizes, holesOnPage, jobZip, runJob } from "../state/jobFile";
 import { type HolePanel, MAX_HOLE, findHoles, panelSize, panelsWithNumbers } from "../state/panelHoles";
 import { SUMMARY_FILE } from "../state/panelJob";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
@@ -81,6 +86,14 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
   const [from, setFrom] = useState("");
   const [done, setDone] = useState<HolesRun | null>(null);
   const [saved, setSaved] = useState(false);
+  /** Whether panels wait for approval, the sets that were made and the answers. A new job waits until somebody says it needs none. */
+  const [appr, setAppr] = useState<Approval | undefined>({ needed: true });
+  /** What the cover of the set says, whether one goes with this job, and the message to send with it. */
+  const [info, setInfo] = useState<ApprovalInfo>(rememberedCompany);
+  const [wanted, setWanted] = useState(false);
+  const [signed, setSigned] = useState<SignedCopy[]>([]);
+  const [ownPdf, setOwnPdf] = useState<Uint8Array | null>(null);
+  const [sendWith, setSendWith] = useState("");
   /** What a new version of the PDF changed goes into the ZIP as well. */
   const [version, setVersion] = useState<OpenedJob["version"] | null>(null);
   const [cam, setCam] = useState({ k: 1, x: 0, y: 0 });
@@ -174,6 +187,14 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       setFrom("");
       setAsked("");
       setSaved(false);
+      setAppr(going ? going.job.approval : { needed: true });
+      setInfo(going?.job.approval?.info ?? rememberedCompany());
+      setWanted(!!(going?.job.approval?.info || going?.job.approval?.sets));
+      if (!going?.version) {
+        setSigned(going?.signed ?? []);
+        setOwnPdf(going?.details ?? null);
+      }
+      setSendWith("");
       const s = await see(f, Math.min(going?.job.pages?.[0] ?? 1, pdf.pages), mine);
       if (!s) return;
       if (going) {
@@ -201,6 +222,9 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       if (!file) return;
       // Another page is another job.
       setJob(null);
+      setAppr({ needed: true });
+      setSigned([]);
+      setSendWith("");
       setVersion(null);
       setRows([{ marks: "", edges: {} }]);
       setSpacing(null);
@@ -237,8 +261,9 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
     }
   };
 
+  const approvalNow = tidy(appr || wanted ? { ...appr, ...(wanted ? { info: filledIn(info) } : {}) } : undefined);
   /** What the fields say, as the job keeps it. */
-  const rulesNow = (seen: Seen): Partial<JobFile> => {
+  const rulesNow = (seen: Seen, approval = approvalNow): Partial<JobFile> => {
     const wrong = badSize();
     if (wrong) throw new Error(wrong);
     const lost = rows.findIndex((r, i) => i > 0 && !r.marks.trim() && Object.keys(r.edges).length);
@@ -253,24 +278,64 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       holes: chosen, leave: undefined, pages: file!.open.pages > 1 ? [seen.page] : undefined, asked: asked.trim() ? asked : undefined,
       edges: edges.length ? edges : undefined, spacing: spacing === null ? undefined : mm(spacing), thickness: thickness === null ? undefined : mm(thickness), from: from.trim() || undefined,
       holeSize: Object.keys(sizes).length ? Object.entries(sizes).map(([c, v]) => `${c}=${v === null ? "unknown" : mm(v)}`).join(", ") : undefined,
+      ...(approval ? { approval } : {}),
     };
   };
-  const make = () =>
+  /** One run of the job as the fields stand, or null when it was stopped. */
+  const build = async (mine: number, approval: Approval | undefined): Promise<HolesRun | null> => {
+    if (!file || !seen) return null;
+    const set = rulesNow(seen, approval);
+    let details: Pick<JobInput, "details"> = {};
+    const own = approval?.info?.own;
+    if (own && ownPdf) {
+      // Reading a PDF takes its bytes away.
+      const pdf = await openPdf(ownPdf.slice());
+      try {
+        details = { details: { data: ownPdf, pages: await detailPages(pdf, own.pages) } };
+      } finally {
+        pdf.close();
+      }
+    }
+    await breathe();
+    const made = await runJob({
+      open: file.open, bytes: file.bytes, name: file.name, path: file.path,
+      ...(job ? goingOn(job) : {}),
+      set, ...details,
+      page: (k) => (cut.current?.page === k ? cut.current : (cut.current = { page: k, read: readCutPage(file.open, k) })).read,
+      stop: () => run.current !== mine,
+    });
+    if (made?.kind !== "holes" || run.current !== mine) return null;
+    if (job && version) addReport(made, version.added);
+    return made;
+  };
+  const make = (approval = approvalNow) =>
     work(async (mine) => {
-      if (!file || !seen) return;
-      const set = rulesNow(seen);
       setBusy("Placing the holes\u2026");
-      await breathe();
-      const made = await runJob({
-        open: file.open, bytes: file.bytes, name: file.name, path: file.path,
-        ...(job ? goingOn(job) : {}),
-        set,
-        page: (k) => (cut.current?.page === k ? cut.current : (cut.current = { page: k, read: readCutPage(file.open, k) })).read,
-        stop: () => run.current !== mine,
-      });
-      if (made?.kind !== "holes" || run.current !== mine) return;
-      if (job && version) addReport(made, version.added);
+      const made = await build(mine, approval);
+      if (made) setDone(made);
+    });
+  /** An answer or another choice about waiting changes what may be drilled, so the holes are placed again. */
+  const approve = (next: Approval) => {
+    setAppr(next);
+    setSaved(false);
+    void make(tidy({ ...next, ...(wanted ? { info: filledIn(info) } : {}) }));
+  };
+  /** The one PDF to send out before anything is drilled. */
+  const makeSet = () =>
+    work(async (mine) => {
+      if (!file) return;
+      setBusy("Drawing the approval set\u2026");
+      const made = await build(mine, { ...appr, info: filledIn(info) });
+      const pdf = made?.files.find((f) => f.name === APPROVAL_FILE);
+      if (!made || !pdf) return;
+      const ok = await saveNew({ suggestedName: `${fileStem(file.name.replace(/\.pdf$/i, ""))} holes ${APPROVAL_FILE.toLowerCase()}`, filters: [{ name: "PDF", extensions: ["pdf"] }], data: pdf.data as Uint8Array }, "The approval set is saved. Look through it before you send it. Save Whole Job keeps a copy.");
+      if (!ok || run.current !== mine) return;
+      rememberCompany(info);
+      setWanted(true);
+      setAppr(made.job.approval);
       setDone(made);
+      setSaved(false);
+      setSendWith(String(made.files.find((f) => f.name === APPROVAL_MESSAGE)!.data));
     });
   /** Changed sheets for this job: the panels that are as before keep their holes, and the window shows the new page. */
   const renew = (f: { name: string; bytes: Uint8Array }) =>
@@ -286,12 +351,17 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
     work(async (mine) => {
       if (!file || !done) return;
       setBusy("Saving\u2026");
-      await breathe();
-      const asks = done.done.items.filter((q) => q.ask).length;
-      const r = await saveNew({ suggestedName: `${fileStem(file.name.replace(/\.pdf$/i, ""))} holes job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(done, file) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
+      // Made again: what the cover says may have changed since.
+      const made = await build(mine, approvalNow);
+      if (!made) return;
+      made.files.push(...signed);
+      const asks = made.done.items.filter((q) => q.ask).length;
+      const r = await saveNew({ suggestedName: `${fileStem(file.name.replace(/\.pdf$/i, ""))} holes job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(made, file) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
       if (!r || run.current !== mine) return;
+      setDone(made);
+      setAppr(made.job.approval);
       setSaved(true);
-      setJob(inHand(done.job, version && !done.changes?.length ? version.lines : done.changes, done.done.message));
+      setJob(inHand(made.job, version && !made.changes?.length ? version.lines : made.changes, made.done.message));
     });
   const toDrawing = async () => {
     if (file && done && (await openMadeDrawing(done.done.doc, `${fileStem(file.name.replace(/\.pdf$/i, ""))} with holes`))) {
@@ -340,7 +410,8 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
   const bare = seen?.panels.filter((q) => !q.p.mark && !q.p.holes.length).length ?? 0;
   const fieldUnits = seen?.units ?? "in";
   const asks = done?.done.items.filter((q) => q.ask) ?? [];
-  const own = done?.done.items.filter((q) => !q.ask) ?? [];
+  const own = done?.done.items.filter((q) => !q.ask && !q.approval) ?? [];
+  const judged: ApprovalState | null = done?.done.approval ?? null;
   const added = done?.done.panels.reduce((s, p) => s + p.holes, 0) ?? 0;
   const list = (items: typeof asks) => (
     <ul className="flex flex-col gap-1">
@@ -450,6 +521,13 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
                       {!saved && asks.length > 0 && <div><b>To ask the job giver</b>{list(asks)}</div>}
                       {own.length > 0 && <details><summary className="cursor-pointer"><b>Look at this yourself ({own.length})</b></summary>{list(own)}</details>}
                       <span className="font-bold">Not checked by a professional. An engineer has to agree before anyone drills.</span>
+                    </div>
+                  )}
+                  {done && (
+                    <div className="flex flex-col gap-2 border border-black p-2" role="group" aria-label="Approval">
+                      <b>Send it out for approval</b>
+                      <ApprovalStep info={info} onInfo={(next) => { setInfo(next); setSaved(false); }} items={done.done.items} busy={!!busy} message={sendWith} onMake={() => void makeSet()} onOwn={(f) => { setOwnPdf(f?.bytes ?? null); setWanted(true); setSaved(false); setInfo((i) => { const { own: _o, ...rest } = i; return f ? { ...rest, own: { name: f.name } } : rest; }); }} onProblem={setProblem} />
+                      <ApprovalAnswers approval={appr} status={judged} busy={!!busy} onApproval={approve} onSigned={(copy) => setSigned((all) => [...all.filter((q) => q.name !== copy.name), copy])} onProblem={setProblem} />
                     </div>
                   )}
                 </>

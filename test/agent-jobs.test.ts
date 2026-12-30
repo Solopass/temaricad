@@ -265,3 +265,15 @@ test("a measurement and edges that the user didn't give are refused", async () =
   for (const more of [{ measured: 'S-1 = 225 1/2"' }, { take: "S-1 = right" }, { profile: "all" }, { fasteners: "left, right" }]) await expect(call("run_cut_list_job", { ...args, ...more })).rejects.toThrow(/does not stand in asked/);
   expect(existsSync(join(dir, "not said"))).toBe(false);
 });
+
+test("the set to send out for approval, with the cover only in the user's words", async () => {
+  const args = { path: "holes.pdf", panels: ["all"], asked: "Holes please, and the approval set for Invented Hall", folder: "approval" };
+  await expect(call("run_hole_job", { ...args, approvalSet: { company: "Acme" } })).rejects.toThrow(/does not stand in asked/);
+  await expect(call("run_hole_job", { ...args, approvalSet: { result: "approved" } })).rejects.toThrow(/result/);
+  const r = await call("run_hole_job", { ...args, approvalSet: { job: "Invented Hall" } });
+  expect(r.files).toEqual(expect.arrayContaining(["Approval set.pdf", "Approval message.txt"]));
+  expect(r.tellUser).toContain("only the user records the approver's answer");
+  expect(JSON.parse(read("approval", "job.json").toString()).approval.sets).toHaveLength(1);
+  const cut = await call("run_cut_list_job", { path: "wall.pdf", color: "oak", asked: "The oak panels and the approval set", approvalSet: {}, folder: "oak approval" });
+  expect(cut.files).toContain("Approval set.pdf");
+});

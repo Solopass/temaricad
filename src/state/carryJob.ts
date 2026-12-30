@@ -716,6 +716,7 @@ async function carryHoles(i: CarryInput): Promise<CarriedJob | undefined> {
     if (had && (!q || o.mark !== q.mark || !has || moved || o.size !== q.size || !sameOutline(o, q))) retired.push(`${o.mark} (${o.size})`);
   }
   for (const q of b.panels) if (!seen.has(q)) { const h = holesOf(result, q); panels.push({ what: "new", now: q.mark, page: q.page, ring: q.ring, text: `${q.mark}, ${q.size}${h ? `, which got ${n(h.holes.length, "hole")}` : result.bare.some((m) => plainMark(m) === plainMark(q.mark)) ? ", without holes" : ""}` }); }
+  notes.push(...(run.done.approval?.stops ?? []).map((t) => `STOP. ${t}`));
   const { settled } = run.done;
   const had = uniq([...(job.answered ?? []), ...(i.answered ?? []).flatMap((k) => openOf(last).find((q) => q.no === k)?.text ?? [])]);
   const asked = run.done.items.filter((q) => q.ask || q.holds.length).map((q) => q.text);
