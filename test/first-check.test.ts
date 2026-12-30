@@ -86,6 +86,20 @@ test("a size written differently than it is drawn is asked about, one that says 
   expect(r.map((f) => f.text)).toEqual(['E-1: 90" is written, but it is drawn about 92" wide.']);
 });
 
+test("a size along a slope is checked against what is drawn as well", async () => {
+  // A panel 92" along a slope of 1 in 5, with the dimension turned as it is.
+  const wall = async (text: string) => {
+    const s = named(cutSheet(), "E-1");
+    const [a, b] = [[300, 0], [300 + 92 / Math.hypot(1, 0.2), (92 * 0.2) / Math.hypot(1, 0.2)]] as [number, number][];
+    s.poly([a, b, [b[0], b[1] + 40], [a[0], a[1] + 40]]).slopeDim(a, b, -14, text);
+    return of(await check([s]), "size-differs");
+  };
+  expect(await wall('92"')).toEqual([]);
+  const r = await wall('90"');
+  expect(r.map((f) => f.text)).toEqual(['E-1: 90" is written, but it is drawn about 92" along the slope.']);
+  expect(r[0].places).toHaveLength(1);
+});
+
 test("one number on panels of different sizes", async () => {
   const s = named(new Sheet(), "E-1").text([200, -40], `SCALE: 1/4" = 1'-0"`);
   for (let i = 0; i < 12; i++) s.rect(i * 40.5, 0, 40, 30).text([i * 40.5 + 20, 15], `M-${i === 11 ? 3 : i + 1}`).dim(i * 40.5, i * 40.5 + 40, -14, '40"');

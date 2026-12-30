@@ -8,7 +8,7 @@ import { type Box, boxOf, outlinesOn, textBox } from "../kernel/colorFaces";
 import { SheetProblem, lengthText, readPanels, unreadable } from "../kernel/readPanels";
 import { depthIn } from "../kernel/panelShape";
 import { ringArea } from "../kernel/regionOps";
-import { type SheetDim, type SheetUnits, type Stretch, joinTexts, lengthIn, readDims, stretches, unitsOf } from "../kernel/sheetDims";
+import { type SheetDim, type SheetUnits, type Stretch, SAME_SLOPE, joinTexts, lengthIn, readDims, slopeOf, spin, stretches, turnedPage, unitsOf } from "../kernel/sheetDims";
 import { POINT_MM, type SheetText } from "../kernel/sheetPage";
 import type { Vec2 } from "../kernel/vec";
 import { type CutPage, colorKey, pageScale } from "./cutList";
@@ -344,43 +344,66 @@ function colorNames(all: Known[], say: Say) {
 }
 
 const span = (d: SheetDim) => d.b - d.a;
+/** No more slopes than this are looked at on one page: words turned every which way are no dimensions. */
+const MOST_SLOPES = 8;
+/** The page as it is, and turned once for every slope that sizes are written along. */
+function ways(k: Known, units: SheetUnits): { angle: number; page: CutPage["sheet"]; texts: SheetText[] }[] {
+  const slopes: { angle: number; at: SheetText[] }[] = [];
+  for (const t of k.texts) {
+    const angle = slopeOf(t.angle);
+    if (Math.abs(angle) < 4 * SAME_SLOPE || lengthIn(t.text, units) === null) continue;
+    const known = slopes.find((s) => Math.abs(s.angle - angle) < SAME_SLOPE);
+    if (known) known.at.push(t);
+    else slopes.push({ angle, at: [t] });
+  }
+  // A dimension line is seldom longer than this from its text, in points.
+  const reach = 600;
+  return [
+    { angle: 0, page: k.p.sheet, texts: k.texts },
+    ...slopes.sort((a, b) => b.at.length - a.at.length).slice(0, MOST_SLOPES).map(({ angle, at }) => ({ angle, ...turnedPage(k.p.sheet, k.texts, angle, (p) => at.some((t) => Math.abs(p.x - t.c.x) < reach && Math.abs(p.y - t.c.y) < reach)) })),
+  ];
+}
 /** Written sizes that are clearly another length than the line they stand on, and that nothing else near them fits. */
 function writtenAgainstDrawn(all: Known[], units: SheetUnits, say: Say) {
   const step = units === "in" ? 25.4 / 8 : 1;
   for (const k of all) {
     if (!k.K) continue;
-    const { K, texts } = k;
-    const { dims } = readDims(k.p.sheet, texts, k.scale!.scale, units);
-    let lines: Stretch[] | null = null;
-    const found = dims.filter((d) => {
-      const drawn = span(d) * K;
-      const by = Math.abs(drawn - d.value);
-      // More than a tenth off it is mostly the wrong pair of ends.
-      if (!d.inside || by < Math.max(units === "in" ? 0.75 * 25.4 : 20, 0.75 * K, 0.01 * d.value) || by > 0.1 * d.value) return false;
-      const here = d.up ? { x: d.at, y: (d.a + d.b) / 2 } : { x: (d.a + d.b) / 2, y: d.at };
-      const t = texts.find((q) => q.text === d.text && Math.hypot(q.c.x - here.x, q.c.y - here.y) < 1.5 * q.h);
-      // It says itself that it isn't exact.
-      if (!t || /[±~+]|V\.?I\.?F|N\.?T\.?S/i.test(t.text)) return false;
-      if (Math.abs((d.up ? t.c.y : t.c.x) - (d.a + d.b) / 2) > 0.05 * span(d)) return false;
-      const box = textBox(t);
-      // Words over words: one of them was read with the other's line.
-      if (texts.some((q) => { const b = textBox(q); return q !== t && b.minX < box.maxX && b.maxX > box.minX && b.minY < box.maxY && b.maxY > box.minY; })) return false;
-      if (dims.some((q) => q !== d && q.up === d.up && Math.abs(q.at - d.at) < 1 && Math.abs(span(q) * K - q.value) < 0.5 * by && q.a < d.b - 1 && q.b > d.a + 1)) return false;
-      // Two lines across, one on each side of the text, that are as far apart as it says.
-      lines ??= stretches(k.p.sheet, (s) => isDark(s.stroke));
-      const [lo, hi]: number[][] = [[], []];
-      const [c, along] = d.up ? [t.c.x, t.c.y] : [t.c.y, t.c.x];
-      for (const l of lines) if (l.up !== d.up && l.b - l.a > 3 && l.a < c + 1.5 * t.h && l.b > c - 1.5 * t.h && Math.abs(l.at - along) * K < 0.75 * d.value) (l.at < along ? lo : hi).push(l.at);
-      return !lo.some((a) => hi.some((b) => Math.abs((b - a) * K - d.value) < 0.3 * by && Math.abs((a + b) / 2 - along) < 0.1 * span(d)));
-    });
-    // Where many are off, it is the reading that is.
-    if (found.length > Math.max(6, 0.1 * dims.length)) continue;
-    for (const d of found) {
-      const drawn = lengthText(Math.round((span(d) * K) / step) * step, units);
-      const pad = 8;
-      const box = d.up ? { minX: d.at - pad, maxX: d.at + pad, minY: d.a, maxY: d.b } : { minX: d.a, maxX: d.b, minY: d.at - pad, maxY: d.at + pad };
-      const way = d.up ? "high" : "wide";
-      say({ kind: "size-differs", holds: d.up ? "high" : "wide", places: at(k, box), text: `${k.name}: ${lengthText(d.value, units)} is written, but it is drawn about ${drawn} ${way}.`, ask: `On ${k.name} a size says ${lengthText(d.value, units)}, but it is drawn about ${drawn} ${way}. Which one is right?` });
+    const { K } = k;
+    for (const { angle, page, texts } of ways(k, units)) {
+      const { dims } = readDims(page, texts, k.scale!.scale, units);
+      let lines: Stretch[] | null = null;
+      const found = dims.filter((d) => {
+        const drawn = span(d) * K;
+        const by = Math.abs(drawn - d.value);
+        // More than a tenth off it is mostly the wrong pair of ends.
+        if (!d.inside || by < Math.max(units === "in" ? 0.75 * 25.4 : 20, 0.75 * K, 0.01 * d.value) || by > 0.1 * d.value) return false;
+        const here = d.up ? { x: d.at, y: (d.a + d.b) / 2 } : { x: (d.a + d.b) / 2, y: d.at };
+        const t = texts.find((q) => q.text === d.text && Math.hypot(q.c.x - here.x, q.c.y - here.y) < 1.5 * q.h);
+        // It says itself that it isn't exact.
+        if (!t || /[±~+]|V\.?I\.?F|N\.?T\.?S/i.test(t.text)) return false;
+        if (Math.abs((d.up ? t.c.y : t.c.x) - (d.a + d.b) / 2) > 0.05 * span(d)) return false;
+        const box = textBox(t);
+        // Words over words: one of them was read with the other's line.
+        if (texts.some((q) => { const b = textBox(q); return q !== t && b.minX < box.maxX && b.maxX > box.minX && b.minY < box.maxY && b.maxY > box.minY; })) return false;
+        if (dims.some((q) => q !== d && q.up === d.up && Math.abs(q.at - d.at) < 1 && Math.abs(span(q) * K - q.value) < 0.5 * by && q.a < d.b - 1 && q.b > d.a + 1)) return false;
+        // Two lines across, one on each side of the text, that are as far apart as it says.
+        lines ??= stretches(page, (s) => isDark(s.stroke));
+        const [lo, hi]: number[][] = [[], []];
+        const [c, along] = d.up ? [t.c.x, t.c.y] : [t.c.y, t.c.x];
+        for (const l of lines) if (l.up !== d.up && l.b - l.a > 3 && l.a < c + 1.5 * t.h && l.b > c - 1.5 * t.h && Math.abs(l.at - along) * K < 0.75 * d.value) (l.at < along ? lo : hi).push(l.at);
+        return !lo.some((a) => hi.some((b) => Math.abs((b - a) * K - d.value) < 0.3 * by && Math.abs((a + b) / 2 - along) < 0.1 * span(d)));
+      });
+      // Where many are off, it is the reading that is.
+      if (found.length > Math.max(6, 0.1 * dims.length)) continue;
+      for (const d of found) {
+        const drawn = lengthText(Math.round((span(d) * K) / step) * step, units);
+        const pad = 8;
+        const box = d.up ? { minX: d.at - pad, maxX: d.at + pad, minY: d.a, maxY: d.b } : { minX: d.a, maxX: d.b, minY: d.at - pad, maxY: d.at + pad };
+        // Along a slope it is neither a width nor a height as the sheet lies.
+        const way = angle ? "along the slope" : d.up ? "high" : "wide";
+        const place = angle ? around([[box.minX, box.minY], [box.maxX, box.minY], [box.maxX, box.maxY], [box.minX, box.maxY]].map(([x, y]) => { const q = spin({ x, y }, angle); return { minX: q.x, maxX: q.x, minY: q.y, maxY: q.y }; })) : box;
+        say({ kind: "size-differs", holds: d.up ? "high" : "wide", places: at(k, place), text: `${k.name}: ${lengthText(d.value, units)} is written, but it is drawn about ${drawn} ${way}.`, ask: `On ${k.name} a size says ${lengthText(d.value, units)}, but it is drawn about ${drawn} ${way}. Which one is right?` });
+      }
     }
   }
 }

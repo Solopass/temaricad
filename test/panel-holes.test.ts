@@ -191,12 +191,18 @@ describe("holes.copy", () => {
     panel(s, "M-3", [6000, 0, 1500, 1400]);
     run(s, "draw.text", { text: "NO HOLES", at: [6500, 900], height: 3 });
     panel(s, "M-4", [8000, 0, 1500, 1400], { xs: [700], ys: [700] });
+    // Turned: a rectangle gets its holes along its own edges, another shape does not.
     panel(s, "M-5", [11000, 0, 1500, 1400], undefined, [[300, 0], [1500, 900], [1200, 1300], [0, 400]]);
-    const r = run(s, "holes.copy", { from: ["M-1"], to: ["M-1", "M-2", "M-3", "M-4", "M-5"] });
-    expect(r.panels.map((p: any) => p.panel)).toEqual(["M-2"]);
+    panel(s, "M-6", [14000, 0, 1500, 1400], undefined, [[300, 0], [1500, 900], [1000, 1300], [0, 400]]);
+    const r = run(s, "holes.copy", { from: ["M-1"], to: ["M-1", "M-2", "M-3", "M-4", "M-5", "M-6"] });
+    expect(r.panels.map((p: any) => p.panel)).toEqual(["M-2", "M-5"]);
     expect(xsOf(on(s, "M-2"))).toEqual([70]);
     expect(words(r)).toContain("only 140 mm wide");
-    expect(r.skipped.join(" | ")).toMatch(/M-1: the holes come from.*M-3: it says "NO HOLES".*M-4: it has a hole already.*M-5: it stands at an angle/);
+    expect(r.skipped.join(" | ")).toMatch(/M-1: the holes come from.*M-3: it says "NO HOLES".*M-4: it has a hole already.*M-6: it stands at an angle/);
+    const along = on(s, "M-5").map((h) => ({ x: (h.x - 300) * 0.8 + h.y * 0.6, y: h.y * 0.8 - (h.x - 300) * 0.6 }));
+    expect(Math.min(...along.map((q) => q.x))).toBeCloseTo(Math.min(...xsOf(on(s, "M-1"))), 3);
+    expect(Math.max(...along.map((q) => q.y))).toBeLessThan(500);
+    expect(Math.min(...along.map((q) => q.y))).toBeGreaterThan(20);
     expect(() => run(s, "holes.copy", { from: ["M-1"], to: ["M-4"] })).toThrow(/replace to true/);
   });
 

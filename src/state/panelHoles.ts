@@ -185,7 +185,8 @@ function numbered(f: FoundHoles): HolePanel[] {
 }
 
 /** Do two panels have the same size and area? */
-const sameShape = (p: HolePanel, q: HolePanel) =>
+const sameShape = (a: HolePanel, b: HolePanel) => sameSize(straightened(a, []).panel, straightened(b, []).panel);
+const sameSize = (p: HolePanel, q: HolePanel) =>
   Math.abs(p.box.maxX - p.box.minX - (q.box.maxX - q.box.minX)) < 0.5 && Math.abs(p.box.maxY - p.box.minY - (q.box.maxY - q.box.minY)) < 0.5 &&
   Math.abs(Math.abs(ringArea(p.rings[0])) - Math.abs(ringArea(q.rings[0]))) < p.box.maxX - p.box.minX + p.box.maxY - p.box.minY;
 
@@ -264,13 +265,76 @@ export function edgeOf(p: HolePanel, e: Edge): number {
 }
 export { numbered as panelsWithNumbers };
 
+/** A shape that was turned: rows and columns along the drawing's axes would not run along its edges. */
+const corners = (p: HolePanel) => p.rings[0].filter((v, i, r) => Math.hypot(v.x - r[(i + 1) % r.length].x, v.y - r[(i + 1) % r.length].y) > 0.5);
+const turned = (p: HolePanel) => { const r = corners(p); return !r.some((a, i) => Math.abs(a.x - r[(i + 1) % r.length].x) < 1e-3) || !r.some((a, i) => Math.abs(a.y - r[(i + 1) % r.length].y) < 1e-3); };
+
+/** A panel's own axes, in which its holes are laid out. */
+export interface PanelFrame {
+  width: number;
+  height: number;
+  /** It stands at an angle. */
+  angled: boolean;
+  /** From the drawing to the panel's lower left, and back. */
+  to(v: Vec2): Vec2;
+  at(v: Vec2): Vec2;
+}
+/**
+ * Along the drawing's axes for an upright panel. For one at an angle, x runs along its lower sloped edge and y square to it;
+ * the ends may be square to it or lean, as plumb ends on a slope do, and are then measured along x like straight ones.
+ * Null for a shape at an angle that is neither a rectangle nor a parallelogram.
+ */
+export function frameOf(p: HolePanel): PanelFrame | null {
+  const { box: b } = p;
+  if (!turned(p)) return { width: widthOf(b), height: heightOf(b), angled: false, to: (v) => ({ x: v.x - b.minX, y: v.y - b.minY }), at: (v) => ({ x: b.minX + v.x, y: b.minY + v.y }) };
+  // Points in the middle of an edge are no corners.
+  const ring = corners(p).filter((v, i, r) => {
+    const [a, c] = [r[(i + r.length - 1) % r.length], r[(i + 1) % r.length]];
+    return Math.abs((v.x - a.x) * (c.y - v.y) - (v.y - a.y) * (c.x - v.x)) > 0.5 * Math.hypot(c.x - a.x, c.y - a.y);
+  });
+  if (p.rings.length !== 1 || ring.length !== 4 || Math.hypot(ring[0].x + ring[2].x - ring[1].x - ring[3].x, ring[0].y + ring[2].y - ring[1].y - ring[3].y) > 2) return null;
+  const ccw = ringArea(ring) > 0 ? ring : [...ring].reverse();
+  // Going around counterclockwise, the bottom is the edge that runs to the right and is nearest to level.
+  const run = (i: number) => ({ x: ccw[(i + 1) % 4].x - ccw[i].x, y: ccw[(i + 1) % 4].y - ccw[i].y });
+  const lean = (i: number) => Math.atan2(Math.abs(run(i).y), run(i).x);
+  const i = [0, 1, 2, 3].reduce((best, k) => (lean(k) < lean(best) ? k : best), 0);
+  const origin = ccw[i];
+  const width = Math.hypot(run(i).x, run(i).y);
+  const u = { x: run(i).x / width, y: run(i).y / width };
+  const end = { x: ccw[(i + 3) % 4].x - origin.x, y: ccw[(i + 3) % 4].y - origin.y };
+  const height = u.x * end.y - u.y * end.x;
+  return {
+    width,
+    height,
+    angled: true,
+    at: (v) => ({ x: origin.x + u.x * v.x + (end.x * v.y) / height, y: origin.y + u.y * v.x + (end.y * v.y) / height }),
+    to: (v) => {
+      const [dx, dy] = [v.x - origin.x, v.y - origin.y];
+      const y = u.x * dy - u.y * dx;
+      return { x: u.x * (dx - (end.x * y) / height) + u.y * (dy - (end.y * y) / height), y };
+    },
+  };
+}
+/**
+ * A panel and the wall around it as seen from the panel: upright, its lower left at 0,0. An upright one is as it is. So
+ * everything that asks about edges, neighbors, rows and columns works the same for a panel on a slope.
+ */
+export function straightened(p: HolePanel, all: HolePanel[]): { panel: HolePanel; wall: HolePanel[] } {
+  const f = frameOf(p);
+  if (!f?.angled) return { panel: p, wall: all };
+  const rings = p.rings.map((r) => r.map(f.to));
+  const panel: HolePanel = { ...p, rings, box: { minX: 0, minY: 0, maxX: f.width, maxY: f.height }, holes: p.holes.map((h) => ({ ...h, c: f.to(h.c) })) };
+  const wall = all.map((q) => {
+    if (q.e.id === p.e.id) return panel;
+    const seen = q.rings.map((r) => r.map(f.to));
+    return { ...q, rings: seen, box: boxOf(seen[0]) };
+  });
+  return { panel, wall: wall.includes(panel) ? wall : [...wall, panel] };
+}
 const local = (p: HolePanel) => (v: Vec2): Vec2 => ({ x: v.x - p.box.minX, y: v.y - p.box.minY });
 const patternPanel = (p: HolePanel, all: HolePanel[]): PatternPanel => ({ rings: p.rings.map((r) => r.map(local(p))), width: widthOf(p.box), height: heightOf(p.box), beside: besideOf(p, all) });
-const sizeWords = (p: HolePanel, doc: CadDocument) => `${sizeText(widthOf(p.box), doc.units)} x ${sizeText(heightOf(p.box), doc.units)}${isImperial(doc.units) ? "" : " mm"}`;
+const sizeWords = (p: HolePanel, doc: CadDocument) => { const { box } = straightened(p, []).panel; return `${sizeText(widthOf(box), doc.units)} x ${sizeText(heightOf(box), doc.units)}${isImperial(doc.units) ? "" : " mm"}`; };
 export { sizeWords as panelSize };
-/** A shape that was turned: its rows and columns would not run along its edges. */
-const turned = (p: HolePanel) => !p.rings[0].some((a, i, r) => Math.abs(a.x - r[(i + 1) % r.length].x) < 1e-3 || Math.abs(a.y - r[(i + 1) % r.length].y) < 1e-3);
-
 export interface CopyOptions extends PatternOptions {
   /** Take away the holes that a panel has already. Otherwise such a panel is left alone. */
   replace?: boolean;
@@ -311,7 +375,7 @@ export function holeCircles(like: CircleEntity[], panel: HolePanel, at: Vec2, fi
 export function copyHoles(doc: CadDocument, f: FoundHoles, from: HolePanel[], to: HolePanel[], o: CopyOptions, newId: () => Id): CopyPlan {
   const say = (mm: number) => sizeText(mm, doc.units) + (isImperial(doc.units) ? "" : " mm");
   const wall = [...new Set([...numbered(f), ...from, ...to])];
-  const sources = from.map((p): PatternSource => ({ ...patternPanel(p, wall), name: p.name, holes: p.holes.map((h) => ({ at: local(p)(h.c), fixed: h.fixed })) }));
+  const sources = from.map((q): PatternSource => { const { panel: p, wall: around } = straightened(q, wall); return { ...patternPanel(p, around), name: p.name, holes: p.holes.map((h) => ({ at: local(p)(h.c), fixed: h.fixed })) }; });
   const skipped: CopyPlan["skipped"] = [];
   const done: CopiedPanel[] = [];
   const added: Entity[] = [];
@@ -334,15 +398,17 @@ export function copyHoles(doc: CadDocument, f: FoundHoles, from: HolePanel[], to
     else if (panel.none) skip(`it says ${JSON.stringify(panel.none.slice(0, 60))}`);
     else if (panel.holes.length && !o.replace) skip(`it has ${panel.holes.length === 1 ? "a hole" : `${panel.holes.length} holes`} already`);
     else if (panel.holes.some((h) => h.circles.some((c) => c.locked || layers.get(c.layerId)?.locked))) skip("its holes are locked");
-    else if (turned(panel)) skip("it stands at an angle. Turn it straight first");
+    else if (!frameOf(panel)) skip("it stands at an angle and is neither a rectangle nor a parallelogram. Turn it straight first");
     else {
-      const plan = planHoles(sources, patternPanel(panel, wall), doc.units, o);
+      const frame = frameOf(panel)!;
+      const { panel: flat, wall: around } = straightened(panel, wall);
+      const plan = planHoles(sources, patternPanel(flat, around), doc.units, o);
       if (!plan.holes.length) {
         skip("no hole fits on it at these distances from its edges");
         continue;
       }
       for (const h of panel.holes) for (const c of h.circles) gone.add(c.id);
-      const beside = besideOf(panel, wall);
+      const beside = besideOf(flat, around);
       for (const kind of ["free", "joint"] as const) {
         const list = plan.unlikeSides.filter((e) => beside[e] === (kind === "joint"));
         if (list.length) sides[kind].push(`${panel.name} (${list.join(", ")})`);
@@ -353,7 +419,7 @@ export function copyHoles(doc: CadDocument, f: FoundHoles, from: HolePanel[], to
       const groups = layout ? undefined : panel.e.groups;
       const doubtful = new Set(plan.doubts.flatMap((d) => d.holes));
       const holes = plan.holes.map((h, n) => {
-        const at = { x: panel.box.minX + h.at.x, y: panel.box.minY + h.at.y };
+        const at = frame.at(h.at);
         const ids = from[h.from.source].holes[h.from.hole].circles.map((c) => {
           const { id: _i, groups: _g, locked: _l, tags: _t, center: _c, ...look } = c;
           const id = newId();
@@ -362,8 +428,8 @@ export function copyHoles(doc: CadDocument, f: FoundHoles, from: HolePanel[], to
         });
         return { id: ids[0], at, fixed: h.fixed, ...(h.doubt || doubtful.has(n) ? { doubt: true as const } : {}) };
       });
-      const height = heightOf(panel.box);
-      done.push({ panel, holes, rows: plan.ys.length, columns: plan.xs.length, across: rowText(plan.xs, widthOf(panel.box), doc.units), down: rowText(plan.ys.map((y) => height - y).reverse(), height, doc.units) });
+      const height = frame.height;
+      done.push({ panel, holes, rows: plan.ys.length, columns: plan.xs.length, across: rowText(plan.xs, frame.width, doc.units), down: rowText(plan.ys.map((y) => height - y).reverse(), height, doc.units) });
       plan.doubts.forEach((d: Doubt) => doubt(panel.name, { text: d.text, holes: d.holes.map((n) => holes[n].id) }));
       for (const h of holes) {
         const depth = depthIn(panel.rings, h.at);
@@ -436,8 +502,9 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
   for (const ps of marks.values()) {
     if (ps.length < 2 || !ps.some((p) => list.includes(p))) continue;
     const ids = ps.map((p) => p.e.id);
-    const key = (p: HolePanel) => `${Math.round(widthOf(p.box))} ${Math.round(heightOf(p.box))} ${p.holes.length}`;
-    const spread = ps.some((p) => Math.abs(widthOf(p.box) - widthOf(ps[0].box)) > 1 || Math.abs(heightOf(p.box) - heightOf(ps[0].box)) > 1);
+    const size = (p: HolePanel) => straightened(p, []).panel.box;
+    const key = (p: HolePanel) => `${Math.round(widthOf(size(p)))} ${Math.round(heightOf(size(p)))} ${p.holes.length}`;
+    const spread = ps.some((p) => Math.abs(widthOf(size(p)) - widthOf(size(ps[0]))) > 1 || Math.abs(heightOf(size(p)) - heightOf(size(ps[0]))) > 1);
     if (spread) problem("double-number", ps[0], `${ps.length} panels of different sizes are marked ${ps[0].mark}: ${ps.map((p) => sizeWords(p, doc)).join(" and ")}. Each needs its own number, or the shop can't tell them apart.`, ids, centre(ps[1].box));
     else if (new Set(ps.map(key)).size > 1) problem("double-number", ps[0], `${ps.length} panels are marked ${ps[0].mark} and have the same size, but not the same holes (${ps.map((p) => p.holes.length).join(" and ")}).`, ids, centre(ps[1].box));
     else notes.push({ message: `${ps.length} equal panels are marked ${ps[0].mark}. That is right when a number stands for a kind of panel, and wrong when every panel has its own.`, ids });
@@ -481,11 +548,13 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
     const reach = MOST_EDGE * thick;
     // Boards of 10 mm are sold as 3/8", which is a little less.
     const limit = [...MOST_APART].reverse().find((r) => r.thick <= thick + 0.5);
-    for (const p of drilled) {
+    for (const q of drilled) {
+      // Along its own edges. What is reported stays where it is on the drawing.
+      const p = straightened(q, []).panel;
       const cs = p.holes.map((h) => h.c);
       const away: Record<Edge, number> = { left: Math.min(...cs.map((c) => c.x)) - p.box.minX, right: p.box.maxX - Math.max(...cs.map((c) => c.x)), top: p.box.maxY - Math.max(...cs.map((c) => c.y)), bottom: Math.min(...cs.map((c) => c.y)) - p.box.minY };
       const far = EDGES.filter((e) => away[e] > reach + 0.5);
-      if (far.length) problem("far-from-edge", p, `The holes of ${p.name} stay ${say(Math.max(...far.map((e) => away[e])))} away from its ${far.join(", ")} edge${far.length > 1 ? "s" : ""}. Trespa allows ${MOST_EDGE} times the thickness, ${say(reach)}, or the edge can bend.`, [p.e.id], centre(p.box));
+      if (far.length) problem("far-from-edge", p, `The holes of ${p.name} stay ${say(Math.max(...far.map((e) => away[e])))} away from its ${far.join(", ")} edge${far.length > 1 ? "s" : ""}. Trespa allows ${MOST_EDGE} times the thickness, ${say(reach)}, or the edge can bend.`, [p.e.id], centre(q.box));
       if (!limit) continue;
       let worst: { d: number; most: number; a: PanelHole; b: PanelHole } | null = null;
       for (const up of [false, true]) {
@@ -505,7 +574,7 @@ export function checkHoles(doc: CadDocument, f: FoundHoles, o: CheckOptions = {}
         }
       }
       const w = worst as { d: number; most: number; a: PanelHole; b: PanelHole } | null;
-      if (w) problem("far-apart", p, `Holes of ${p.name} are ${say(w.d)} apart. For boards of ${say(thick)} Trespa allows ${say(w.most)}, and less where the wind is strong.`, [w.a.circles[0].id, w.b.circles[0].id], { x: (w.a.c.x + w.b.c.x) / 2, y: (w.a.c.y + w.b.c.y) / 2 });
+      if (w) problem("far-apart", p, `Holes of ${p.name} are ${say(w.d)} apart. For boards of ${say(thick)} Trespa allows ${say(w.most)}, and less where the wind is strong.`, [w.a.circles[0].id, w.b.circles[0].id], { x: (w.a.circles[0].center.x + w.b.circles[0].center.x) / 2, y: (w.a.circles[0].center.y + w.b.circles[0].center.y) / 2 });
     }
     if (!limit && drilled.length) notes.push({ message: `Trespa gives no distances between holes for boards thinner than ${say(MOST_APART[0].thick)}, so those weren't checked.`, ids: [] });
   } else if (drilled.length) notes.push({ message: "How far apart holes may be, and how far from the edges at most, depends on the thickness of the panels. Give it to check that too.", ids: [] });
