@@ -4,13 +4,14 @@ import type { JobDone, JobItem } from "./panelJob";
 import { wordingOf } from "./panelJob";
 import { type PanelState, statesOf } from "./openQuestions";
 
-export type StepId = "pdf" | "color" | "panels" | "folds" | "questions" | "files" | "changes";
+export type StepId = "pdf" | "color" | "panels" | "folds" | "questions" | "approval" | "files" | "changes";
 export const STEPS: { id: StepId; name: string; todo: string }[] = [
   { id: "pdf", name: "PDF", todo: "Choose the PDF with the panel sheets, or go on with a job that you saved." },
   { id: "color", name: "Color", todo: "Paste the instructions, if there are any, then choose the panel type and color of this job." },
   { id: "panels", name: "Panels", todo: "Compare the panels with the sheet. Click one to correct its size or to leave it out." },
   { id: "folds", name: "Folds and sheets", todo: "Type what you know. Leave empty what you don't know: it becomes a question, and panels wait for it." },
   { id: "questions", name: "Questions", todo: "Settle what the app can't know. If an answer changes a panel, click that panel on the page and correct it first. Then tick the question." },
+  { id: "approval", name: "Approval", todo: "Make one PDF to send out before anything is cut, for somebody to sign. Leave empty what you don't want on it." },
   { id: "files", name: "Files", todo: "Release the panels that you have compared with the sheets, then save everything for the shop." },
   { id: "changes", name: "Changes", todo: "For later: sizes measured on site, changed sheets, or a damaged panel." },
 ];
@@ -32,6 +33,8 @@ export interface JobNow {
   bend: boolean;
   /** Questions and things to look at that are not settled. Null: not looked up since the last change. */
   left: number | null;
+  /** A set to approve was made. */
+  approval?: boolean;
   /** The job is saved as it is now. */
   saved: boolean;
 }
@@ -52,6 +55,7 @@ export function stepsNow(j: JobNow): StepNow[] {
     panels: !j.panels ? "" : j.unsure ? `${j.unsure} not sure` : null,
     folds: !j.panels ? "" : missing.length ? `not given: ${missing.join(", ")}` : null,
     questions: !j.panels ? "" : j.left === null ? "not looked up yet" : j.left ? `${j.left} open` : null,
+    approval: !j.panels ? "" : j.approval ? null : "no set made yet",
     files: !j.panels ? "" : j.saved ? null : "not saved yet",
     changes: "",
   };
