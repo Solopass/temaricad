@@ -510,7 +510,67 @@ export function colorFaces(page: SheetPage, look: PageLook, color: { rgb: Rgb; s
     if ((["minX", "maxX", "minY", "maxY"] as const).some((e) => Math.abs(f.box[e] - was[e]) > 0.4)) inLines.set(f, was);
   }
   const faces: Face[] = [...own.map((f) => ({ ring: f.ring, box: f.box, own: true, seen: f.seen, ...(boards.has(f) ? { board: true as const } : {}), ...((inLines.get(f) ?? ends(f)) ? { colorEnd: (inLines.get(f) ?? ends(f))! } : {}), ...(cutOff.has(f) ? { whole: cutOff.get(f)! } : {}) })), ...found];
-  for (const f of faces) if (ribbing.boxes.some((b) => overlap(b, f.box) > 0.5 * boxArea(f.box))) f.ribbed = true;
+  const squared: { box: Box; deep: number }[] = [];
+  for (const f of faces) {
+    const rib = ribbing.boxes.find((b) => overlap(b, f.box) > 0.5 * boxArea(f.box));
+    if (!rib) continue;
+    f.ribbed = true;
+    // Seen from the side, the end of a corrugated sheet is as wavy as its profile. The sheet is cut straight there, at the crests.
+    const [lo, hi, at] = rib.up ? (["minY", "maxY", "y"] as const) : (["minX", "maxX", "x"] as const);
+    const deep = 0.55 * rib.pitch;
+    if (f.ring.length > 4 && f.box[hi] - f.box[lo] > 2 * rib.pitch && f.ring.every((p) => p[at] - f.box[lo] < deep || f.box[hi] - p[at] < deep)) {
+      const { minX, minY, maxX, maxY } = f.box;
+      f.ring = [{ x: minX, y: minY }, { x: maxX, y: minY }, { x: maxX, y: maxY }, { x: minX, y: maxY }];
+      squared.push({ box: f.box, deep });
+    }
+  }
+  // Where programs paint one ribbed sheet as several shapes, with no line of another color than the paint between them,
+  // it is one sheet. Upright on level ribs, such a line is a joint if it runs from side to side, as the dashes of a section
+  // mark don't; white ones show what is hidden behind.
+  const jointAt = (up: boolean, edge: number, from: number, to: number) => segs.search(up ? { minX: edge - 0.6, maxX: edge + 0.6, minY: from, maxY: to } : { minX: from, maxX: to, minY: edge - 0.6, maxY: edge + 0.6 }).some((g) => {
+    const { stroke, fill } = page.shapes[g.no];
+    return g.up === up && g.joint && stroke !== fill && stroke !== "#ffffff" && (up ? Math.min(to, g.maxY) - Math.max(from, g.minY) : Math.min(to, g.maxX) - Math.max(from, g.minX)) > 0.9 * (to - from);
+  });
+  for (const rib of ribbing.boxes) {
+    // Along the ribs, and across them.
+    const [lo, hi, from, to] = rib.up ? (["minY", "maxY", "minX", "maxX"] as const) : (["minX", "maxX", "minY", "maxY"] as const);
+    const mine = faces.filter((f) => f.ribbed && f.ring.length === 4 && overlap(rib, f.box) > 0.5 * boxArea(f.box)).sort((a, b) => a.box[from] - b.box[from] || a.box[lo] - b.box[lo]);
+    const gone = new Set<Face>();
+    for (const f of mine) {
+      if (gone.has(f)) continue;
+      for (;;) {
+        const g = mine.find((g) => g !== f && !gone.has(g) && Math.abs(g.box[from] - f.box[from]) < 0.6 && Math.abs(g.box[to] - f.box[to]) < 0.6 && Math.abs(g.box[lo] - f.box[hi]) < 0.6);
+        if (!g || jointAt(!rib.up, f.box[hi], f.box[from], f.box[to])) break;
+        const { minX, minY } = f.box;
+        const [maxX, maxY] = [Math.max(f.box.maxX, g.box.maxX), Math.max(f.box.maxY, g.box.maxY)];
+        f.box = { minX, minY, maxX, maxY };
+        f.ring = [{ x: minX, y: minY }, { x: maxX, y: minY }, { x: maxX, y: maxY }, { x: minX, y: maxY }];
+        delete f.colorEnd;
+        delete f.whole;
+        gone.add(g);
+      }
+    }
+    for (let i = faces.length - 1; i >= 0; i--) if (gone.has(faces[i])) faces.splice(i, 1);
+  }
+  // Where the paint stops in the troughs of such an end, the sheet goes on to the crests, as far as its ribs do.
+  for (const f of faces) {
+    if (!f.ribbed || f.ring.length !== 4) continue;
+    const rib = ribbing.boxes.find((b) => overlap(b, f.box) > 0.5 * boxArea(f.box))!;
+    const [lo, hi] = rib.up ? (["minY", "maxY"] as const) : (["minX", "maxX"] as const);
+    const deep = 0.55 * rib.pitch;
+    const box = { ...f.box };
+    if (box[lo] - rib[lo] > 0.3 && box[lo] - rib[lo] < deep) box[lo] = rib[lo];
+    if (rib[hi] - box[hi] > 0.3 && rib[hi] - box[hi] < deep) box[hi] = rib[hi];
+    if (box[lo] === f.box[lo] && box[hi] === f.box[hi]) continue;
+    f.box = box;
+    f.ring = [{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY }, { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }];
+    delete f.colorEnd;
+  }
+  // The crests of such an end are part of its sheet, not pieces of their own.
+  for (let i = faces.length - 1; i >= 0; i--) {
+    const f = faces[i];
+    if (squared.some(({ box, deep }) => box !== f.box && Math.min(wide(f.box), high(f.box)) < deep && overlap(box, f.box) > 0.5 * boxArea(f.box))) faces.splice(i, 1);
+  }
   if (paint) {
     const only = faces.filter((f, i) => (i < own.length ? bare.has(own[i]) : onlyLines(f.ring, f.box)));
     // Where most of a sheet is hatched, that is how it shows this color.
@@ -1037,9 +1097,9 @@ function straight(shapes: SheetShape[], joints: Set<string> | null): (Box & Seg)
  * pattern and no joints. Only hairlines are taken for ribs, and only where lines with a width of their own, the joints,
  * run beside them: where all lines look the same, none can be told from a joint.
  */
-function ribs(shapes: SheetShape[], sides: (Box & Seg)[]): { lines: Set<Box & Seg>; boxes: Box[] } {
+function ribs(shapes: SheetShape[], sides: (Box & Seg)[]): { lines: Set<Box & Seg>; boxes: (Box & { up: boolean; pitch: number })[] } {
   const lines = new Set<Box & Seg>();
-  const boxes: Box[] = [];
+  const boxes: (Box & { up: boolean; pitch: number })[] = [];
   const hair = (s: Seg) => !shapes[s.no].width;
   for (const up of [false, true]) {
     const [lo, hi, at] = up ? (["minY", "maxY", "minX"] as const) : (["minX", "maxX", "minY"] as const);
@@ -1069,7 +1129,10 @@ function ribs(shapes: SheetShape[], sides: (Box & Seg)[]): { lines: Set<Box & Se
       if (gaps.filter((g) => Math.abs(g - usual) < 0.2 * usual).length < 0.6 * gaps.length) continue;
       for (const b of tight) for (const s of b) if (hair(s)) lines.add(s);
       const [from, to] = [tight[0][0][at] - usual / 2, tight[tight.length - 1][0][at] + usual / 2];
-      boxes.push(up ? { minX: from, maxX: to, minY: run[0][lo], maxY: run[0][hi] } : { minX: run[0][lo], maxX: run[0][hi], minY: from, maxY: to });
+      // The ribs run from crest to crest: the whole length of the sheets.
+      const ends = tight.flat().filter(hair);
+      const [start, stop] = [Math.min(...ends.map((s) => s[lo])), Math.max(...ends.map((s) => s[hi]))];
+      boxes.push({ up, pitch: usual, ...(up ? { minX: from, maxX: to, minY: start, maxY: stop } : { minX: start, maxX: stop, minY: from, maxY: to }) });
     }
   }
   return { lines, boxes };
@@ -1098,7 +1161,8 @@ function withoutDashes(all: (Box & Seg)[]): (Box & Seg)[] {
         run.push(b); // drawn twice
         continue;
       }
-      if (gap > 0.25 * l && gap < 0.8 * l && Math.max(a[hi] - a[lo], b[hi] - b[lo]) < 1.3 * l) run.push(b);
+      // Dashes of a few points can be as far apart as they are long.
+      if (gap > 0.25 * l && gap < (l < 4 ? 1.2 : 0.8) * l && Math.max(a[hi] - a[lo], b[hi] - b[lo]) < 1.3 * l) run.push(b);
       else {
         end();
         run = [b];
