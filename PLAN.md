@@ -55,7 +55,7 @@ Wall panels:
 
 - Stiffeners, tolerances, the makers' own profiles, and changing a single panel by hand.
 - Wall sections and close-up details of soffits and leaning walls; curved outlines; panels folded from a wall onto the soffit below it.
-- Holes for the clips of folded panels are supported in the cutting files when `clipHole` and a fastening layout are provided (`CLIP_HOLE` layer, drill before folding). The side and the size of the inside-corner hole can be chosen in Folded Panel Drawing (`What the shop may tell you`) as well as on the command line. Clip holes are not offered in that window: a drawn panel has no fastening layout.
+- Holes for the clips of folded panels are supported in the cutting files when `clipHole` and a fastening layout are provided (`CLIP_HOLE` layer, drill before folding). The side and the size of the inside-corner hole can be chosen in Folded Panel Drawing (`What the shop may tell you`) as well as on the command line. Panels drawn as flat pieces get clip holes from that window too: give their width, and the holes go in the middle of each outer folded edge, at most 24" (600 mm) apart and 2" (50 mm) from each end unless typed otherwise. That is a typed rule, not an engineered fastening.
 
 - Hole dimensions: sloped panels group `y` views by slope angle (within 1°); `x` views stay per-panel so differing plumb skews never project across frames. Curved edges get no point to hold on to.
 - Words under new holes on the copy of a PDF: only panel numbers move, and only when a spot on their panel is free of lines, holes and words; sizes and notes stay and are named. Drawings whose panels were read before this need them read again.

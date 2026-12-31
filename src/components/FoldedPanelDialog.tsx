@@ -8,10 +8,12 @@ import { viewportRef } from "../canvas/controller";
 import { CLASSIC, drawEntities } from "../canvas/render";
 import { MAX_FOLD, SECOND, SIDES } from "../kernel/cutFixes";
 import { dimStyleOf } from "../kernel/dimensions";
-import { isImperial } from "../kernel/panels";
+import { fixingDefaults } from "../kernel/fixings";
+import { isImperial, sizeText } from "../kernel/panels";
 import { entityBBox } from "../kernel/prims";
 import type { CadDocument, Entity, Id } from "../kernel/types";
 import type { Side } from "../io/cutFiles";
+import { MM_PER } from "../kernel/units";
 import { exportCuttingFiles } from "../state/fileCommands";
 import { flatPieces } from "../state/flatPiece";
 import { postNotice } from "../state/notices";
@@ -63,6 +65,10 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
   const [clearance, setClearance] = useState<Size>(null);
   const [cutSide, setCutSide] = useState<"auto" | Side>("auto");
   const [cornerHole, setCornerHole] = useState<Size>(null);
+  const [clipHole, setClipHole] = useState<Size>(null);
+  const [clipSpacing, setClipSpacing] = useState<Size>(null);
+  const [clipCorner, setClipCorner] = useState<Size>(null);
+  const clipDefaults = { spacing: fixingDefaults(doc.units).spacing, corner: units === "in" ? 2 * MM_PER.in : 50 };
   const [problem, setProblem] = useState("");
   const typed = source === "typed";
   const again = !!mark.trim() && flats.has(plain(mark));
@@ -140,7 +146,7 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
     const d = r.data as { created: Id[]; notGiven?: string[] };
     onClose();
     viewportRef.current?.showPlace(d.created);
-    if (files) return void exportCuttingFiles({ ...(cutSide === "auto" ? {} : { side: cutSide }), ...(cornerHole !== null ? { hole: cornerHole } : {}) });
+    if (files) return void exportCuttingFiles({ ...(cutSide === "auto" ? {} : { side: cutSide }), ...(cornerHole !== null ? { hole: cornerHole } : {}), ...(clipHole !== null ? { clips: { d: clipHole, spacing: clipSpacing ?? clipDefaults.spacing, corner: clipCorner ?? clipDefaults.corner } } : {}) });
     postNotice(`The drawing is made.${d.notGiven?.length ? ` Nobody gave: ${d.notGiven.join(", ")}. It stands in red on the drawing.` : ""} File \u25b8 Export Panel Cutting Files makes the file for the shop.`);
   };
   const size = (label: string, value: Size, onChange: (v: Size) => void, more: Partial<Parameters<typeof SizeField>[0]> = {}) => <SizeField label={label} value={value} units={units} onChange={onChange} width={60} {...more} />;
@@ -235,6 +241,14 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
                     </select>
                   </label>
                   {size("Inside-corner hole diameter", cornerHole, setCornerHole, { max: 50, min: 0.5, empty: units === "in" ? '1/4"' : "6 mm", hint: "Drilled in inside corners when cutting files are exported" })}
+                  {size("Clip hole diameter", clipHole, setClipHole, { max: 50, min: 0.5, empty: "none", hint: "Holes for mounting clips in the folded edges, in the cutting file" })}
+                  {clipHole !== null && (
+                    <>
+                      {size("Clip holes at most this far apart", clipSpacing, setClipSpacing, { min: 25, max: 3000, empty: sizeText(clipDefaults.spacing, doc.units) })}
+                      {size("Clip holes from each end of an edge", clipCorner, setClipCorner, { min: 5, max: 1000, empty: sizeText(clipDefaults.corner, doc.units) })}
+                      <span className="text-[11px] text-[#444]">A starting rule, not an engineered fastening: an engineer has to agree before anyone drills.</span>
+                    </>
+                  )}
                 </span>
               </details>
             </div>

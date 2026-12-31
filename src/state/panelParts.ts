@@ -13,6 +13,7 @@ import { MM_PER } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
 import { foldText, foldsTwice, framed, shownName } from "./cutList";
 import { foldsOf, originOf } from "./cutPanels";
+import { type ClipRule, clipSpots } from "./flatClips";
 import { type FlatPiece, MISSING_COUNT, flatPieces } from "./flatPiece";
 import { type PanelState, STATES, type StateName, stateName } from "./openQuestions";
 import type { SheetPiece } from "./fullSheets";
@@ -177,6 +178,8 @@ export interface PartOptions {
   hole?: number;
   /** What a type and color is called, where the drawing only knows its value. */
   call?: (color: string) => string;
+  /** Holes for mounting clips in the folded edges of the panels that are drawn as they are cut. */
+  clips?: ClipRule;
 }
 export interface PartFile {
   name: string;
@@ -257,6 +260,8 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   const notched: PanelPart[] = [];
   const folds = all.some(foldOf) || d.flats.some((f) => f.folded.length);
   const off: { mark: string; by: number }[] = [];
+  let clipped = false;
+  const unclipped: string[] = [];
   const doubtOf = (p: PanelPart) => originOf(p.panel.e)?.doubt;
   const unsureHoles = (p: PanelPart) => p.panel.holes.some((h) => h.circles.some((c) => c.tags?.includes(DOUBT_TAG)));
   // Where other panels have their holes, one without them is most likely not finished, and its file has to say so by itself.
@@ -271,7 +276,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     name += ".dxf";
     const dxf = strToU8(cutDxf(part, unit, color ? [...(mark ? [mark] : []), color] : []));
     for (const where of folders ?? [""]) zip[`${where}${name}`] = dxf;
-    for (const [i, x] of [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide].entries()) if (x.length) on.add(LAYERS[i].name);
+    for (const [i, x] of [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide, part.clips ?? []].entries()) if (x.length) on.add(LAYERS[i].name);
     round ||= part.cut.some((q) => q.some((v) => v.bulge));
     return name;
   };
@@ -363,6 +368,10 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     const dots = (fixed: boolean) => f.holes.filter((h) => h.fixed === fixed).map((h) => ({ c: mirror(h.c), r: h.d / 2 }));
     const cut = f.rings.map((q) => (side === "back" ? q.map(mirror).reverse() : q));
     const part: CutPart = { width: f.width, height: f.height, cut: f.folded.length ? cut : cut.map((q) => rounded(q, r)), slits: mirrored(f.slits), grooves: mirrored(f.folded), drill: [...f.reliefs.map((c) => ({ c: mirror(c.c), r: o.hole ? relief : c.r })), ...(known ? [] : dots(false))], fixed: dots(true), slide: known ? dots(false) : [] };
+    const clips = o.clips && f.folded.length ? clipSpots(f, o.clips) : null;
+    if (clips?.spots.length) part.clips = clips.spots.map((c) => ({ c: mirror(c), r: o.clips!.d / 2 }));
+    clipped ||= !!clips?.spots.length;
+    if (clips?.missed) unclipped.push(mark);
     const fixed = f.holes.filter((h) => h.fixed).length;
     // Nothing says what a flat piece waits for.
     const name = why ? "NO FILE" : save(f.mark, part, unfinished(f), o.state && [`${STATES[2].words}/`]);
@@ -384,6 +393,9 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   // ---- What to look at ----
   const check: string[] = [];
   if (off.length) check.push(`The holes are drawn a little differently on panels with the same number, by up to ${sizeText(Math.max(...off.map((q) => q.by)), doc.units)}. The files have the most common or most even way: ${names(off.map((q) => q.mark))}.`);
+  if (clipped) check.push(`Holes for clips are in the folded edges, ${sizeText(o.clips!.d, doc.units)} wide, at most ${sizeText(o.clips!.spacing, doc.units)} apart, the first ${sizeText(o.clips!.corner, doc.units)} from each end of an edge. That is the rule that was typed, not an engineered fastening: an engineer has to agree before anyone drills. Notches and windows get none.`);
+  if (unclipped.length) check.push(`NOT ALL FOLDED EDGES HAVE CLIP HOLES: ${names(unclipped)}. An edge there is too narrow for the holes, or too short, or its fold line was not found.`);
+  if (o.clips && all.length) check.push(`Clip holes go into panels that are drawn as flat pieces only, not into: ${names(all.map((p) => p.mark))}.`);
   const by = (what: string, ps: PanelPart[]) => ps.length && check.push(`${what}: ${names(ps.map((p) => p.mark))}.`);
   if (d.unnumbered.length) check.push(`${d.unnumbered.length} outline${d.unnumbered.length === 1 ? "" : "s"} read from the PDF ${d.unnumbered.length === 1 ? "has" : "have"} no number, so ${d.unnumbered.length === 1 ? "it is" : "they are"} not in the files or the list.`);
   if ([...said.values()].includes(null)) check.push("Nobody has said whether edges fold back. The files show the visible face, with nothing added for folds: ask before anyone cuts.");

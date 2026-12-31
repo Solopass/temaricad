@@ -13,7 +13,7 @@ import type { Mark } from "../io/plot";
 import { type ApprovalAnswer, type ApprovalRecord, HOLES_SHAPE, type NowRow } from "./approval";
 import { type DetailPage, typicalSheets } from "./approvalDetails";
 import { BLUE, GRAY, INK, RED, SMALL, fill, line, paperOf, para, rect, roomOf, rowHeight, stroke, table, text, viewTitle, widthOf } from "./approvalPaper";
-import { type ApprovalInfo, type ApprovalSet, type Draft, type Room, arrange, attachKey, attachedSheets, bindSet, changeLines, clouds, coverSheet, forApprover, ownPages, questionSheets, setNumber, sheetsOf } from "./approvalSet";
+import { type ApprovalInfo, type ApprovalSet, type Draft, type Room, arrange, attachKey, attachNote, attachedSheets, bindSet, changeLines, clouds, coverSheet, forApprover, ownPages, questionSheets, setNumber, sheetsOf } from "./approvalSet";
 import { DIMS, type Piece, SCALES, background, drawView, scaleFor, scaleWords, viewsOf } from "./approvalWalls";
 import { type CutList, type CutPage, nameWalls } from "./cutList";
 import { type JobItem, wordingOf } from "./panelJob";
@@ -216,7 +216,7 @@ export function holeApprovalSet(i: HoleSetInput): ApprovalSet {
   const typical = typicalSheets({ attach: info.attach, kinds: info.attachKinds, units, fold: undefined, room: { ...room, y0: room.y0 + 22, y1: room.y1 - 18 } });
   const first = drafts.filter((d) => d.number.startsWith("D-")).length + 1;
   const attached = attachedSheets(first, info, typical, own, room);
-  drafts.find((d) => d.number === "D-1")?.marks.push(text(`HOW THE PANELS ARE ATTACHED: ${attached.said || "not given in this set. By others unless shown"}.`, room.x0, room.y0, 3.6, { bold: true, color: RED }));
+  drafts.find((d) => d.number === "D-1")?.marks.push(text(`HOW THE PANELS ARE ATTACHED: ${attached.said || "not given in this set. By others unless shown"}.`, room.x0, room.y0, 3.6, { bold: true, color: RED }), ...attachNote(info, room));
   drafts.push(...attached.drafts);
   drafts.push(...questionSheets(asks, i.pdf, room));
 
@@ -243,6 +243,7 @@ export function holeApprovalSet(i: HoleSetInput): ApprovalSet {
       "Distances from the edges follow the panels that have holes on the drawings, or what was given.",
       "How far apart holes may stand, and the fasteners, depend on the wind and on what is behind the panels.",
       "Attachment and engineering are by others unless shown.",
+      ...(info.attachmentDetails?.trim() ? [`How the panels are attached: ${info.attachmentDetails.trim()}`] : []),
     ],
     check: "Nothing is drilled until this is signed. Check where the holes stand, mark any change on the sheets, and tick one box.",
     signed: engineerBox,

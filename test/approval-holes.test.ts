@@ -7,6 +7,7 @@ import { APPROVAL_FILE, APPROVAL_MESSAGE } from "../src/state/approvalSet";
 import { type HolesRun, type JobFile, jobZip, readJobZip, runJob } from "../src/state/jobFile";
 import { wall } from "./holeSheets";
 import { openPdfHere } from "./sheets";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 setDefaultTimeout(60_000);
 
@@ -69,4 +70,19 @@ test("a hole job that says nothing about approval has no set and nothing waits f
   expect(done.job.approval).toBeUndefined();
   expect(summary(done)).not.toContain("APPROVAL");
   expect(waiting(done)).toBe(waiting(await run({ holes: "all", approval: { needed: false } })));
+});
+
+test("a note on how the panels attach is printed, stays with the job, and another note is another set", async () => {
+  const approval = { needed: true, info: { attachmentDetails: "On aluminum rails, by others" } };
+  const one = await run({ holes: "all", thickness: "3/8", approval });
+  const set = one.files.find((f) => f.name === "Approval set.pdf")!;
+  const task = getDocument({ data: set.data.slice(), verbosity: 0 });
+  const pdf = await task.promise;
+  let words = "";
+  for (let p = 1; p <= pdf.numPages; p++) words += (await (await pdf.getPage(p)).getTextContent()).items.map((i) => ("str" in i ? i.str : "")).join(" ") + "\n";
+  void task.destroy();
+  expect(words).toContain("How the panels are attached: On aluminum rails");
+  expect(one.job.approval!.info!.attachmentDetails).toBe("On aluminum rails, by others");
+  const two = await run({ approval: { ...one.job.approval!, info: { attachmentDetails: "Direct to studs" } } }, one.job);
+  expect(two.job.approval!.sets!.map((s) => s.no)).toEqual([1, 2]);
 });

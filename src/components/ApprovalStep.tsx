@@ -113,6 +113,9 @@ export function ApprovalStep({ info, onInfo, items, busy, message, onMake, onOwn
             <option value="both">Both</option>
           </select>
         </label>
+        <label className="flex items-center gap-2">Note
+          <input className="mac-field min-w-0 flex-1" aria-label="Note on how the panels attach" value={info.attachmentDetails ?? ""} maxLength={160} placeholder="such as: on aluminum rails, by others" onChange={(e) => onInfo({ ...info, attachmentDetails: e.target.value })} />
+        </label>
         {info.attach && (
           <>
             <span className="text-[11px] text-[#444]">They are marked "Typical, to be confirmed": they are not your system, and no engineer has checked them.</span>

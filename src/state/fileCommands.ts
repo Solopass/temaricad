@@ -14,6 +14,7 @@ import { writeXlsx } from "../io/xlsx";
 import { layoutPanels } from "../kernel/panels";
 import { panelWorkbook } from "../kernel/panelList";
 import { fullSheetsSoon, sheetsText } from "./fullSheets";
+import type { ClipRule } from "./flatClips";
 import { drawnParts, partFiles, renumber } from "./panelParts";
 import { copiedHolesOf, fixingFor } from "./panelViews";
 import { selectedPanels } from "./panels";
@@ -462,7 +463,7 @@ async function cutDrawnPanels(opts?: { side?: Side; hole?: number }) {
 }
 
 /** A full-size DXF of every panel for the shop that cuts them, in one zip. */
-export const exportCuttingFiles = (opts?: { side?: Side; hole?: number; clipHole?: number }) =>
+export const exportCuttingFiles = (opts?: { side?: Side; hole?: number; clips?: ClipRule }) =>
   reported("Cutting files", async () => {
     const drawn = store().doc.entities.some((e) => e.kind === "polyline" && e.panels) ? null : drawnParts(store().doc, store().index.ctx);
     if (drawn && (drawn.groups.length || drawn.flats.length)) return cutDrawnPanels(opts);
