@@ -21,6 +21,7 @@ afterAll(() => void (pdfOpener.open = open));
 
 let saved: { name: string; data: Uint8Array } | null = null;
 beforeEach(() => {
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; // an earlier test file may leave the desktop app switched on
   saved = null;
   localStorage.setItem("temaricad.askWhere", "1");
   (window as unknown as Record<string, unknown>).showSaveFilePicker = async (o: { suggestedName: string }) => ({
