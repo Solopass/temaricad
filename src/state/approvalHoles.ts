@@ -13,7 +13,7 @@ import type { Mark } from "../io/plot";
 import { type ApprovalAnswer, type ApprovalRecord, HOLES_SHAPE, type NowRow } from "./approval";
 import { type DetailPage, typicalSheets } from "./approvalDetails";
 import { BLUE, GRAY, INK, RED, SMALL, fill, line, paperOf, para, rect, roomOf, rowHeight, stroke, table, text, viewTitle, widthOf } from "./approvalPaper";
-import { type ApprovalInfo, type ApprovalSet, type Draft, type Room, arrange, attachKey, attachedSheets, bindSet, changeLines, clouds, coverSheet, forApprover, ownPages, questionSheets, setNumber, sheetsOf } from "./approvalSet";
+import { type ApprovalInfo, type ApprovalSet, type Draft, type Room, arrange, attachKey, attachNote, attachedSheets, bindSet, changeLines, clouds, coverSheet, forApprover, ownPages, questionSheets, setNumber, sheetsOf } from "./approvalSet";
 import { DIMS, type Piece, SCALES, background, drawView, scaleFor, scaleWords, viewsOf } from "./approvalWalls";
 import { type CutList, type CutPage, nameWalls } from "./cutList";
 import { type JobItem, wordingOf } from "./panelJob";
@@ -45,6 +45,8 @@ export interface DrawnPanel {
   spots: Spot[];
   across: string;
   down: string;
+  /** Holes across and up, of the pattern that was given to it. */
+  grid: string;
 }
 /** What holeJob made of the page, for the set. */
 export interface HoleSheet {
@@ -214,7 +216,7 @@ export function holeApprovalSet(i: HoleSetInput): ApprovalSet {
   const typical = typicalSheets({ attach: info.attach, kinds: info.attachKinds, units, fold: undefined, room: { ...room, y0: room.y0 + 22, y1: room.y1 - 18 } });
   const first = drafts.filter((d) => d.number.startsWith("D-")).length + 1;
   const attached = attachedSheets(first, info, typical, own, room);
-  drafts.find((d) => d.number === "D-1")?.marks.push(text(`HOW THE PANELS ARE ATTACHED: ${attached.said || "not given in this set. By others unless shown"}.`, room.x0, room.y0, 3.6, { bold: true, color: RED }));
+  drafts.find((d) => d.number === "D-1")?.marks.push(text(`HOW THE PANELS ARE ATTACHED: ${attached.said || "not given in this set. By others unless shown"}.`, room.x0, room.y0, 3.6, { bold: true, color: RED }), ...attachNote(info, room));
   drafts.push(...attached.drafts);
   drafts.push(...questionSheets(asks, i.pdf, room));
 
@@ -241,6 +243,7 @@ export function holeApprovalSet(i: HoleSetInput): ApprovalSet {
       "Distances from the edges follow the panels that have holes on the drawings, or what was given.",
       "How far apart holes may stand, and the fasteners, depend on the wind and on what is behind the panels.",
       "Attachment and engineering are by others unless shown.",
+      ...(info.attachmentDetails?.trim() ? [`How the panels are attached: ${info.attachmentDetails.trim()}`] : []),
     ],
     check: "Nothing is drilled until this is signed. Check where the holes stand, mark any change on the sheets, and tick one box.",
     signed: engineerBox,
@@ -300,8 +303,8 @@ function listSheets(sheet: HoleSheet, all: Kind[], say: (mm: number) => string, 
   };
   const lines = (s: string, w: number) => wrapText(s, 3.2, w - 2).join("\n");
   const fixedAt = (p: DrawnPanel) => { const h = p.spots.find((q) => q.fixed); return h ? `${say(h.x)} from the left, ${say(p.height - h.y)} from the top` : "none"; };
-  block("PANELS THAT GET HOLES, sizes of the face", [24, 12, 46, 20, 128, 128, 80, 110], ["NUMBER", "QTY", "SIZE (W x H)", "HOLES", "ACROSS, FROM THE LEFT EDGE", "DOWN, FROM THE TOP EDGE", "FIXED HOLE", "WALLS"],
-    all.map((k) => [k.mark, String(k.count), `${say(k.p.width)} x ${say(k.p.height)}`, String(k.p.spots.length), lines(k.p.across, 128), lines(k.p.down, 128), lines(fixedAt(k.p), 80), lines([...k.walls].map(([w, c]) => (k.walls.size > 1 || c !== k.count ? `${w} (${c})` : w)).join(", "), 110)]), [1, 3]);
+  block("PANELS THAT GET HOLES, sizes of the face", [24, 12, 46, 20, 22, 128, 128, 80, 110], ["NUMBER", "QTY", "SIZE (W x H)", "HOLES", "GRID", "ACROSS, FROM THE LEFT EDGE", "DOWN, FROM THE TOP EDGE", "FIXED HOLE", "WALLS"],
+    all.map((k) => [k.mark, String(k.count), `${say(k.p.width)} x ${say(k.p.height)}`, String(k.p.spots.length), k.p.grid, lines(k.p.across, 128), lines(k.p.down, 128), lines(fixedAt(k.p), 80), lines([...k.walls].map(([w, c]) => (k.walls.size > 1 || c !== k.count ? `${w} (${c})` : w)).join(", "), 110)]), [1, 3]);
   block("PANELS THAT STAY WITHOUT NEW HOLES", [24, 46, 300], ["NUMBER", "SIZE (W x H)", "WHY"], sheet.bare.map((b) => [b.mark, `${say(b.width)} x ${say(b.height)}`, lines(b.why, 300)]));
   block("DISTANCES FROM THE EDGES", [120, 40, 250], ["EDGE AT", "DISTANCE", "FROM"], sheet.distances.map((d) => [lines(d[0], 120), d[1], lines(d[2], 250)]));
   return drafts;

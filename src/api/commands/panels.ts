@@ -11,7 +11,7 @@ import { toBase64 } from "../../io/base64";
 import { toldSheets, withFullSheets } from "../../state/fullSheets";
 import type { CutStock } from "../../kernel/cutFixes";
 import { stockArg } from "./cutList";
-import { fixingFor } from "../../state/panelViews";
+import { copiedHolesOf, fixingFor } from "../../state/panelViews";
 import { SIDES, type Side, cuttingFiles } from "../../io/cutFiles";
 import { writeXlsx } from "../../io/xlsx";
 import { CommandError, assertLayerWritable, editableEntities, entityById, layerByRef, lengthArg, pointArg, register } from "../registry";
@@ -227,6 +227,7 @@ register({
       side: { enum: [...SIDES], description: "Which side the files show. Default: back for panels with folded edges, face for flat ones." },
       units: { enum: ["in", "mm"], description: "Units of the files. Default: inches in a drawing in feet or inches, else mm." },
       hole: L("Width of the hole drilled in inside corners of folded panels; flat panels get inside corners as round as this hole. Default 1/4\" or 6 mm for folded, 1/2\" or 10 mm for flat panels."),
+      clipHole: L("Optional diameter of clip mounting holes drilled in folded edges (up to 50 mm) when a fastening layout exists (CLIP_HOLE layer)."),
       sheet: { description: 'Without id: also a file for every full sheet, with the panels laid out on it. The size of a sheet with its unit, like 48" x 96". Default: what cutlist.extra gave for the color of the panels.' },
       gap: { description: "Room for the cutter between two pieces on a sheet, with its unit. Without it the sheets are marked as not to be cut yet." },
       margin: { description: 'What is trimmed off each edge of a full sheet, or stays free there, with its unit; 0 for nothing; edges that differ like 1/4", top=1/2". Without it the sheets are marked as not to be cut yet.' },
@@ -237,17 +238,22 @@ register({
   run(s, a) {
     const hole = a.hole === undefined ? undefined : lengthArg(a.hole, s.doc.units, "hole");
     if (hole !== undefined && !(hole > 0 && hole <= 50)) throw new CommandError("bad_args", '"hole" must be greater than zero and at most 50 mm.');
+    const clipHole = a.clipHole === undefined ? undefined : lengthArg(a.clipHole, s.doc.units, "clipHole");
+    if (clipHole !== undefined && !(clipHole > 0 && clipHole <= 50)) throw new CommandError("bad_args", '"clipHole" must be greater than zero and at most 50 mm.');
     if (a.id === undefined) return drawnCut(s, { ...(a.side ? { side: a.side as Side } : {}), ...(a.units ? { unit: a.units as "in" | "mm" } : {}), ...(hole ? { hole } : {}) }, stockArg(a));
     if (["sheet", "gap", "margin", "turn"].some((k) => a[k] !== undefined)) throw new CommandError("bad_args", "Full sheets are for panels drawn with a number. Leave out id, or sheet, gap, margin and turn.", { argument: "sheet" });
     const v = panelsArg(s, a.id);
-    const r = cuttingFiles(v.layout, layoutPanels(v.layout, s.doc.units), s.doc.units, { ...(a.side ? { side: a.side as Side } : {}), ...(a.units ? { unit: a.units as "in" | "mm" } : {}), ...(hole ? { hole } : {}), fixing: fixingFor(s.doc, groupOf(v), v.layout) });
+    const pic = layoutPanels(v.layout, s.doc.units);
+    const copiedHoles = copiedHolesOf(s.doc, s.index.ctx, v.carrier, pic);
+    const r = cuttingFiles(v.layout, pic, s.doc.units, { ...(copiedHoles.size ? { copiedHoles } : {}), ...(a.side ? { side: a.side as Side } : {}), ...(a.units ? { unit: a.units as "in" | "mm" } : {}), ...(hole ? { hole } : {}), ...(clipHole ? { clipHole } : {}), fixing: fixingFor(s.doc, groupOf(v), v.layout) });
     const warnings = [
       ...(r.left.length ? [`Left out, because their folded edges run into each other: ${r.left.join(", ")}. Make the edges shallower or move a joint.`] : []),
+      ...(r.unlike.length ? [`Left out, because the panels with this number have different holes: ${r.unlike.join(", ")}. Number every panel on its own.`] : []),
       ...(r.tooLarge.length ? [`Larger than the sheet: ${r.tooLarge.join(", ")}.`] : []),
-      ...(v.layout.system === "phenolic" ? [r.fasteners] : []),
+      ...(v.layout.system === "phenolic" || r.clips ? [r.fasteners] : []),
       ...(v.layout.verified ? [] : [`The ${v.layout.face ?? "wall"} is not marked as measured on site, so the instructions say not to cut yet.`]),
     ];
     if (!r.files.length) throw new CommandError("bad_args", `There is nothing to cut. ${warnings[0]}`);
-    return { format: "zip", side: r.side, ...(r.rivets ? { rivetHoles: r.rivets } : {}), layers: r.layers, files: r.files.map((f) => ({ ...f, width: +f.width.toFixed(2), height: +f.height.toFixed(2) })), ...(warnings.length ? { warnings } : {}), bytes: r.zip.length, base64: toBase64(r.zip) };
+    return { format: "zip", side: r.side, ...(r.rivets ? { rivetHoles: r.rivets } : {}), ...(r.clips ? { clipHoles: r.clips } : {}), layers: r.layers, files: r.files.map((f) => ({ ...f, width: +f.width.toFixed(2), height: +f.height.toFixed(2) })), ...(warnings.length ? { warnings } : {}), bytes: r.zip.length, base64: toBase64(r.zip) };
   },
 });

@@ -94,7 +94,7 @@ export function ApprovalAnswers({ approval, status, busy, onApproval, onSigned, 
               </div>
             )}
             <span className="flex items-center gap-2"><button type="button" className="mac-btn px-2" disabled={busy} onClick={() => void choose()}>Add Signed Copy{"\u2026"}</button>{signed && <span>{signed.from}</span>}</span>
-            <span><button type="button" className="mac-btn px-2" disabled={busy || !result || !by.trim()} onClick={record}><b>Record Answer</b></button></span>
+            <span><button type="button" className="mac-btn px-2" disabled={busy || !result || !by.trim() || !date.trim()} onClick={record}><b>Record Answer</b></button></span>
           </div>
         </details>
       )}

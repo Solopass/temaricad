@@ -25,7 +25,7 @@ export const usualMargin = (unit: "in" | "mm", cutter: number) => (unit === "in"
 export interface CutSheets extends NestChoice {
   unit: "in" | "mm";
   /** What is cut from each sheet, at its place on the sheet. */
-  sheets: { paths: CutPath[]; parts: number }[];
+  sheets: { paths: CutPath[]; parts: number; nested?: number }[];
   parts: number;
   /** Part of the material that ends up in parts, 0 to 1. */
   used: number;
@@ -128,11 +128,14 @@ export function cutSheets(r: CutCheck, o: SheetChoice): CutSheets {
     stray,
     parts: parts.length * o.copies,
     used: (material.reduce((s, a) => s + a, 0) * o.copies) / (nest.sheets.length * o.width * o.height),
-    sheets: nest.sheets.map((placed) => ({ parts: placed.length, paths: laid(parts, placed) })),
+    sheets: nest.sheets.map((placed) => {
+      const res = laid(parts, placed);
+      return { parts: placed.length, paths: res.paths, ...(res.nested ? { nested: res.nested } : {}) };
+    }),
   };
 }
 
-function laid(parts: Whole[], placed: Placed[]): CutPath[] {
+function laid(parts: Whole[], placed: Placed[]): { paths: CutPath[]; nested: number } {
   const all = placed.map((at) => {
     const move = <P extends Vec2>(p: P): P => {
       const t = turned(p, at.turn);
@@ -143,12 +146,15 @@ function laid(parts: Whole[], placed: Placed[]): CutPath[] {
   });
   // A part in the hole of another is cut before that hole, while everything still holds together.
   const outer = all.map(([p]) => ({ flat: flatOf(p), box: boxOf(p) }));
-  return all.flatMap((paths, i) => {
+  let nested = 0;
+  const paths = all.flatMap((paths, i) => {
     const q = interiorPoint(outer[i].flat);
     const [w, h] = [outer[i].box.maxX - outer[i].box.minX, outer[i].box.maxY - outer[i].box.minY];
     const around = outer.filter((x, k) => k !== i && x.box.maxX - x.box.minX > w && x.box.maxY - x.box.minY > h && pointInRing(q, x.flat)).length;
+    if (around > 0) nested++;
     return paths.map((p) => (p.depth === undefined ? p : { ...p, depth: p.depth + 2 * around }));
   });
+  return { paths, nested };
 }
 
 const sheetName = (s: CutSheets, i: number) => `Sheet ${i + 1} of ${s.sheets.length}`;
@@ -187,6 +193,7 @@ export function cutSheetFiles(doc: CadDocument, r: CutCheck, s: CutSheets, plain
       `At least ${u(s.gap)} ${s.unit} is free between two parts, and ${u(s.margin)} ${s.unit} along the edge of the sheet. Clamps and screws must stay clear of the parts.`,
       s.turn === "any" ? "Parts may be turned by a quarter, so the grain does not run the same way in all of them." : s.turn === "half" ? "Parts may be turned end for end, never by a quarter: the grain runs as in the drawing. Lay the sheets as the files show them." : "No part was turned. Lay the sheets as the files show them.",
       "The lines are the true edges of the parts. Set the cutter, the side of the line, the depths and the tabs in the machine's own program. Cut a part that lies in the hole of another one before that hole.",
+      ...s.sheets.flatMap((sh, i) => (sh.nested ? [`Cut order check — ${sheetName(s, i)}: ${sh.nested} ${sh.nested === 1 ? "part lies" : "parts lie"} inside another part's hole. Cut nested inner parts before the hole and outer contour around them.`] : [])),
       ...(deep ? ["Not everything is cut through. See the layers of the files, and check every depth."] : []),
       "All parts must be of the same material and thickness.",
     ].join("\r\n\r\n")}\r\n`,

@@ -42,4 +42,7 @@ export const weightText = (kg: number, units: SheetUnits) => {
   return `about ${v < 10 ? +v.toFixed(1) : Math.round(v).toLocaleString("en-US")} ${weightUnit(units)}`;
 };
 /** One panel of a size, kg: its visible face, grown by as much as folded edges make the cut size bigger. */
-export const sizeKilos = (s: { face: number; width: number; height: number; cutWidth: number; cutHeight: number }, m: PanelMaterial) => (m.kgm2 * s.face * ((s.cutWidth * s.cutHeight) / (s.width * s.height))) / 1e6;
+export const sizeKilos = (s: { face: number; width: number; height: number; cutWidth: number; cutHeight: number }, m: PanelMaterial) => {
+  const area = s.width * s.height;
+  return area > 0 ? (m.kgm2 * s.face * ((s.cutWidth * s.cutHeight) / area)) / 1e6 : 0;
+};

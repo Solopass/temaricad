@@ -7,6 +7,7 @@ import { EntityIndex } from "../kernel/spatialIndex";
 import { type Patch } from "./ops";
 import { NEVER_SAVED, buildIndex, commitPatch, initialSessionState, isDirtyState, loadDocument, newDocument, newId, redoPatch, undoPatch } from "../api/session";
 import { host } from "../api/host";
+import { refreshSchedulesOps } from "./openingSchedule";
 
 // The document, index, undo rules and id generator live in src/api/session.ts
 // so they run without React; they are re-exported here for existing imports.
@@ -77,8 +78,20 @@ export const useDocumentStore = create<DocumentState>((set, get) => {
     },
 
     commit(p) {
+      const touchesWall = p.ops.some((op) =>
+        (op.op === "add" || op.op === "remove") ? op.entity.kind === "wall" : op.op === "replace" ? op.before.kind === "wall" || op.after.kind === "wall" : false,
+      );
       const c = commitPatch(get(), p);
-      if (c.doc) set(c);
+      if (!c.doc) return;
+      set(c);
+      if (!touchesWall) return;
+      const extra = refreshSchedulesOps(get().doc, get().index.ctx, newId);
+      if (!extra.length) return;
+      const more = commitPatch(get(), { label: p.label, ops: extra });
+      if (!more.doc || !more.undoStack) return;
+      // One step to undo: what was done, and what followed from it.
+      const [done, followed] = more.undoStack.slice(-2);
+      set({ ...more, undoStack: [...more.undoStack.slice(0, -2), { label: p.label, ops: [...done.ops, ...followed.ops] }] });
     },
 
     undo() {

@@ -17,11 +17,11 @@ export const isPlanNote = (e: Entity): boolean => isOpeningNumber(e) || isViewMa
 /** Longest mark, and longest type or remark, in letters. */
 export const MARK_LENGTH = 8;
 export const WORDS_LENGTH = 200;
-type ScheduleFields = Pick<WallOpening, "mark" | "height" | "sill" | "type" | "remarks">;
+type ScheduleFields = Pick<WallOpening, "mark" | "height" | "sill" | "type" | "roughOpening" | "hardware" | "remarks">;
 /** What a file says about a door or window for the schedule, without what can't be right. */
 export function scheduleFields(raw: Partial<Record<keyof ScheduleFields, unknown>>): ScheduleFields {
   const words = (v: unknown, most: number) => (typeof v === "string" && v.trim() && v.length <= most ? v : undefined);
   const size = (v: unknown, zero: boolean) => (typeof v === "number" && Number.isFinite(v) && (zero ? v >= 0 : v > 0) ? v : undefined);
-  const all = { mark: words(raw.mark, MARK_LENGTH), height: size(raw.height, false), sill: size(raw.sill, true), type: words(raw.type, WORDS_LENGTH), remarks: words(raw.remarks, WORDS_LENGTH) };
+  const all = { mark: words(raw.mark, MARK_LENGTH), height: size(raw.height, false), sill: size(raw.sill, true), type: words(raw.type, WORDS_LENGTH), roughOpening: words(raw.roughOpening, WORDS_LENGTH), hardware: words(raw.hardware, WORDS_LENGTH), remarks: words(raw.remarks, WORDS_LENGTH) };
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined)) as ScheduleFields;
 }

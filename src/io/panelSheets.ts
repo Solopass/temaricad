@@ -35,17 +35,17 @@ export function laidPart({ part, x, y, turned }: PlacedPart): CutPart {
   const lines = (all: [Vec2, Vec2][]) => all.map(([a, b]): [Vec2, Vec2] => [at(a), at(b)]);
   const dots = (all: { c: Vec2; r: number }[]) => all.map((h) => ({ c: at(h.c), r: h.r }));
   const [width, height] = turned ? [part.height, part.width] : [part.width, part.height];
-  return { width, height, cut: part.cut.map((r) => r.map(at)), slits: lines(part.slits), grooves: lines(part.grooves), drill: dots(part.drill), fixed: dots(part.fixed), slide: dots(part.slide) };
+  return { width, height, cut: part.cut.map((r) => r.map(at)), slits: lines(part.slits), grooves: lines(part.grooves), drill: dots(part.drill), fixed: dots(part.fixed), slide: dots(part.slide), ...(part.clips ? { clips: dots(part.clips) } : {}) };
 }
 
 /** One sheet as a file, with 0,0 at the corner of the sheet. Its own outline is left out, or it would be cut. */
 export function sheetDxf(placed: PlacedPart[], unit: "in" | "mm"): string {
   const parts = placed.map(laidPart);
-  const lists = (p: CutPart) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide];
+  const lists = (p: CutPart) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide, p.clips ?? []];
   const used = LAYERS.filter((_, i) => parts.some((p) => lists(p)[i].length));
   return plainDxf(unit, [...used, NOTE_LAYER], (pen) => {
     // As in the file of one panel, but over the whole sheet: every piece stays held until all its other work is done.
-    for (const [layer, of] of [["DRILL", "drill"], ["RIVET_FIXED", "fixed"], ["RIVET_SLIDE", "slide"]] as const) for (const p of parts) for (const { c, r } of p[of]) pen.circle(layer, c, r);
+    for (const [layer, of] of [["DRILL", "drill"], ["RIVET_FIXED", "fixed"], ["RIVET_SLIDE", "slide"], ["CLIP_HOLE", "clips"]] as const) for (const p of parts) for (const { c, r } of p[of] ?? []) pen.circle(layer, c, r);
     for (const p of parts) for (const [a, b] of p.grooves) pen.line("VGROOVE", a, b);
     for (const p of parts) for (const [a, b] of p.slits) pen.line("SLIT", a, b);
     for (const p of parts) for (const ring of p.cut.slice(1)) pen.outline("CUT", ring, true);
@@ -61,7 +61,7 @@ const LOOSE = 0.02;
 export function sheetFault(placed: PlacedPart[], o: SheetRoom): string | null {
   const parts = placed.map(laidPart);
   const outer = parts.map((p) => boxOf(p.cut[0]));
-  const all = parts.map((p) => boxOf([...p.cut.flat(), ...[...p.slits, ...p.grooves].flat(), ...[...p.drill, ...p.fixed, ...p.slide].flatMap(({ c, r }) => [{ x: c.x - r, y: c.y - r }, { x: c.x + r, y: c.y + r }])]));
+  const all = parts.map((p) => boxOf([...p.cut.flat(), ...[...p.slits, ...p.grooves].flat(), ...[...p.drill, ...p.fixed, ...p.slide, ...(p.clips ?? [])].flatMap(({ c, r }) => [{ x: c.x - r, y: c.y - r }, { x: c.x + r, y: c.y + r }])]));
   const apart = (a: (typeof all)[number], b: (typeof all)[number], by: number) => a.x1 + by <= b.x0 + LOOSE || b.x1 + by <= a.x0 + LOOSE || a.y1 + by <= b.y0 + LOOSE || b.y1 + by <= a.y0 + LOOSE;
   for (const [i, b] of outer.entries()) {
     const m = o.margin - LOOSE;

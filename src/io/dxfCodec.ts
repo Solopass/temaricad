@@ -993,7 +993,7 @@ export function exportDxf(doc: CadDocument, ctx: PrimContext, opts: DxfExportOpt
           b: [X(e.b.x), X(e.b.y)],
           t: X(e.thickness),
           j: e.justify,
-          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId ? (builtinRef(o.symbolId) ? o.symbolId : blockNames.get(o.symbolId)) : undefined, ...(o.symbolId && openingWidth(o.symbolId) !== undefined ? { ow: X(openingWidth(o.symbolId)!) } : {}), h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0, ...(o.mark ? { m: o.mark } : {}), ...(o.height ? { ht: X(o.height) } : {}), ...(o.sill !== undefined ? { sl: X(o.sill) } : {}), ...(o.type ? { ty: o.type } : {}), ...(o.remarks ? { re: o.remarks } : {}) })),
+          o: (e.openings ?? []).map((o) => ({ at: X(o.at), w: X(o.width), s: o.symbolId ? (builtinRef(o.symbolId) ? o.symbolId : blockNames.get(o.symbolId)) : undefined, ...(o.symbolId && openingWidth(o.symbolId) !== undefined ? { ow: X(openingWidth(o.symbolId)!) } : {}), h: o.hingeFlip ? 1 : 0, f: o.swingFlip ? 1 : 0, ...(o.mark ? { m: o.mark } : {}), ...(o.height ? { ht: X(o.height) } : {}), ...(o.sill !== undefined ? { sl: X(o.sill) } : {}), ...(o.type ? { ty: o.type } : {}), ...(o.roughOpening ? { ro: o.roughOpening } : {}), ...(o.hardware ? { hw: o.hardware } : {}), ...(o.remarks ? { re: o.remarks } : {}) })),
           ...(e.style ? { st: e.style } : {}),
           ...(e.assembly ? { as: { ...e.assembly, layers: e.assembly.layers.map((l) => ({ ...l, thickness: X(l.thickness) })) } } : {}),
         });
@@ -2108,7 +2108,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
       const n = Number(tags.find((t) => t.startsWith("n="))?.slice(2));
       const json = tags.filter((t) => t.startsWith("wall=")).map((t) => t.slice(5)).join("");
       try {
-        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; ow?: number; h: number; f: number; m?: unknown; ht?: unknown; sl?: unknown; ty?: unknown; re?: unknown }[]; st?: unknown; as?: { name: string; layers: unknown[] } };
+        const w = JSON.parse(json) as { a: number[]; b: number[]; t: number; j: string; o: { at: number; w: number; s?: string; ow?: number; h: number; f: number; m?: unknown; ht?: unknown; sl?: unknown; ty?: unknown; ro?: unknown; hw?: unknown; re?: unknown }[]; st?: unknown; as?: { name: string; layers: unknown[] } };
         const pt = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x));
         const fin = (v: unknown) => typeof v === "number" && Number.isFinite(v);
         const openings = Array.isArray(w.o) ? w.o : [];
@@ -2129,7 +2129,7 @@ export function importDxf(text: string, opts: DxfImportOptions = {}): DxfImportR
             b: P(w.b[0], w.b[1]),
             thickness: w.t * k,
             justify: w.j as "center" | "left" | "right",
-            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") && BUILTIN_SYMBOLS.some((b) => b.id === o.s) ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: openingBlock(o.s, o.ow) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}), ...scheduleFields({ mark: o.m, height: fin(o.ht) ? (o.ht as number) * k : undefined, sill: fin(o.sl) ? (o.sl as number) * k : undefined, type: o.ty, remarks: o.re }) })) } : {}),
+            ...(w.o.length ? { openings: w.o.map((o) => ({ id: `op${(nid++).toString(36)}`, at: o.at * k, width: o.w * k, ...(typeof o.s === "string" && o.s.startsWith("builtin:") && BUILTIN_SYMBOLS.some((b) => b.id === o.s) ? { symbolId: o.s } : typeof o.s === "string" && blocks.has(o.s.toUpperCase()) ? { symbolId: openingBlock(o.s, o.ow) } : {}), ...(o.h ? { hingeFlip: true } : {}), ...(o.f ? { swingFlip: true } : {}), ...scheduleFields({ mark: o.m, height: fin(o.ht) ? (o.ht as number) * k : undefined, sill: fin(o.sl) ? (o.sl as number) * k : undefined, type: o.ty, roughOpening: o.ro, hardware: o.hw, remarks: o.re }) })) } : {}),
             ...(wallStyle(w.st) ? { style: wallStyle(w.st) } : {}),
             ...(w.as && asOk ? { assembly: { ...w.as, layers: (w.as.layers as { thickness: number }[]).map((l) => ({ ...l, thickness: l.thickness * k })) } as unknown as WallEntity["assembly"] } : {}),
           });

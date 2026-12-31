@@ -144,17 +144,35 @@ export function frame(paper: Paper, s: Strip): Mark[] {
 export function logoSize(href: string): { w: number; h: number } | null {
   const m = /^data:image\/(png|jpe?g);base64,(.*)$/s.exec(href);
   if (!m) return null;
-  const bytes = Uint8Array.from(atob(m[2].slice(0, 200000)), (c) => c.charCodeAt(0));
-  if (m[1] === "png") {
-    if (bytes.length < 24) return null;
-    const view = new DataView(bytes.buffer);
-    return { w: view.getUint32(16), h: view.getUint32(20) };
+  let raw: string;
+  try {
+    raw = atob(m[2].slice(0, 200000));
+  } catch {
+    return null;
   }
-  for (let i = 2; i + 9 < bytes.length; ) {
+  const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  if (m[1] === "png") {
+    if (bytes.length < 24 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return null;
+    const view = new DataView(bytes.buffer);
+    const [w, h] = [view.getUint32(16), view.getUint32(20)];
+    return w > 0 && h > 0 ? { w, h } : null;
+  }
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  for (let i = 2; i + 1 < bytes.length; ) {
     if (bytes[i] !== 0xff) { i++; continue; }
+    while (i + 1 < bytes.length && bytes[i + 1] === 0xff) i++;
+    if (i + 1 >= bytes.length) break;
     const k = bytes[i + 1];
-    if (k >= 0xc0 && k <= 0xcf && k !== 0xc4 && k !== 0xc8 && k !== 0xcc) return { w: (bytes[i + 7] << 8) | bytes[i + 8], h: (bytes[i + 5] << 8) | bytes[i + 6] };
-    i += 2 + ((bytes[i + 2] << 8) | bytes[i + 3]);
+    if (k === 0xd8 || k === 0xd9 || k === 0x00 || k === 0x01 || (k >= 0xd0 && k <= 0xd7)) { i += 2; continue; }
+    if (i + 3 >= bytes.length) break;
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (len < 2) break;
+    if (k >= 0xc0 && k <= 0xcf && k !== 0xc4 && k !== 0xc8 && k !== 0xcc) {
+      if (i + 8 >= bytes.length) break;
+      const [w, h] = [(bytes[i + 7] << 8) | bytes[i + 8], (bytes[i + 5] << 8) | bytes[i + 6]];
+      return w > 0 && h > 0 ? { w, h } : null;
+    }
+    i += 2 + len;
   }
   return null;
 }

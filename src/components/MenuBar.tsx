@@ -1,12 +1,12 @@
 // Classic menu bar. Click a title to open; hover moves between open menus.
 import { insertSheetIndex, updateSheetRefs } from "../state/sheetCommands";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import type { UnitSystem } from "../kernel/types";
 import { redoCount, useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { viewportRef } from "../canvas/controller";
 import { Dialog, type DialogField } from "./Dialog";
-import { PlotDialog } from "./PlotDialog";
+const PlotDialog = lazy(() => import("./PlotDialog").then((m) => ({ default: m.PlotDialog })));
 import { FIND_PICTURES, findPictures } from "../state/pictureLoad";
 import { drawFlatPatterns, drawPanelView } from "../state/flatCommands";
 import { saveOntoPdf } from "../state/originalPdf";
@@ -529,7 +529,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
 
   return (
     <>
-    {plotOpen && <PlotDialog onClose={() => setPlotOpen(false)} />}
+    {plotOpen && <Suspense fallback={null}><PlotDialog onClose={() => setPlotOpen(false)} /></Suspense>}
     {templateOpen && <TemplateDialog onClose={() => setTemplateOpen(false)} />}
     {sheetOpen && <SheetDialog onClose={() => setSheetOpen(false)} />}
     {dimStyleOpen && <DimStyleDialog onClose={() => setDimStyleOpen(false)} />}

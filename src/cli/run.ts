@@ -308,7 +308,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     if (f.release !== undefined && !again) return bad("Panels are released from a job that ran before: tcad job <folder> --release \"P-1, P-7\".");
     if (["approval", "by", "ofSet", "walls", "panels", "change", "changeMade", "signed"].some((k) => f[k] !== undefined) && !again) return bad("An approver's answer goes into a job that ran before, with its set: tcad job <folder> --approval approved --by \"name\".");
     if (["by", "ofSet", "walls", "panels", "change", "signed"].some((k) => f[k] !== undefined) && f.approval === undefined) return bad("--by, --of-set, --walls, --change and --signed go with --approval, the answer.");
-    for (const k of ["approval", "by", "walls", "change", "signed"]) if (f[k] === true || f[k] === "") return bad(`"${k}" needs a value.`);
+    for (const k of ["approval", "by", "walls", "panels", "change", "signed"]) if (f[k] === true || f[k] === "") return bad(`"${k}" needs a value.`);
     if (f.ofSet !== undefined && !(typeof f.ofSet === "number" && Number.isInteger(f.ofSet) && f.ofSet > 0)) return bad('"of-set" must be the number of a set.');
     if (f.changeMade !== undefined && !whole(f.changeMade)) return bad('"change-made" must be numbers of changes, like 1,2.');
     if (f.waitApproval !== undefined && !/^(yes|no)$/i.test(String(f.waitApproval))) return bad("--wait-approval takes yes or no.");
@@ -349,7 +349,8 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       const forHoles = Object.fromEntries(HOLE_FLAGS.flatMap((k) => (f[k] === undefined ? [] : [[k, f[k]]])));
       if (Object.keys(forHoles).length) {
         if (!again && f.holes === undefined) return bad('Say which panels get holes with --holes: "M-12 to M-20A", or all.');
-        if (Object.keys(typed).length || f.color !== undefined || f.cuts) return bad("Folds, sheets, waste and colors are for cut lists. Holes are a job of their own.");
+        const nonHardware = Object.keys(typed).filter((k) => !(HARDWARE_KEYS as readonly string[]).includes(k));
+        if (nonHardware.length || f.color !== undefined || f.cuts) return bad("Folds, sheets, waste and colors are for cut lists. Holes are a job of their own.");
         holeRules(forHoles);
         if (f.holeSize !== undefined) holeSizes(f.holeSize);
       }

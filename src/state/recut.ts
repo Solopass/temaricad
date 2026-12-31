@@ -312,7 +312,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
   files.push(...fromFiles);
   for (const l of cutsOf.keys()) {
     const labels = picked.filter((p) => p.l === l).flatMap((p) => Array.from({ length: p.count }, (_, k): Label => ({ id: p.mark, piece: p.among[0], size: p.size, wall: p.walls.length > 2 ? "Wall: ________________" : p.walls.join(" or "), no: k + 1, of: p.count, state: p.state, waits: p.waits, says: `RECUT ${no}, ${k + 1} of ${p.count}: takes the place of a damaged one` })));
-    files.push({ name: cutsOf.size > 1 ? `${fileSafe(l.name).slice(0, 60)} ${LABELS_FILE.toLowerCase()}` : LABELS_FILE, data: printLabels(labels, l, i.name).pdf });
+    files.push({ name: cutsOf.size > 1 ? `${fileSafe(l.name).slice(0, 60)} ${LABELS_FILE.toLowerCase()}` : LABELS_FILE, data: printLabels(labels, l, i.name, i.job.labelPreset).pdf });
   }
   const text = textOf();
   files.unshift({ name: SUMMARY_FILE, data: text });
@@ -329,7 +329,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     const open = picked.filter((p) => p.state === "open");
     const sides = uniq(picked.map((p) => p.cuts.side));
     const parts = picked.map((p) => p.piece.part);
-    const layers = LAYERS.filter((_, k) => parts.some((p) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide][k].length));
+    const layers = LAYERS.filter((_, k) => parts.some((p) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide, p.clips ?? []][k].length));
     const turn = [...cutsOf.keys()].every((l) => l.list.stock?.turn);
     const list = (all: { panel: string; count: number }[]) => all.map((q) => `${q.panel} x ${q.count}`).join(", ");
     return `${[
@@ -348,7 +348,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
       ...(notes.length ? [`LOOK AT\r\n${uniq(notes).map((q) => `  - ${q}`).join("\r\n")}`] : []),
       `Every DXF is one panel at full size (1:1), with its lower left corner at 0,0. "x 2" in the name means: cut 2. One drawing unit is one ${units === "in" ? "inch" : "millimeter"}. ${sides[0] === "back" ? "The files show the BACK, as the sheet lies with its finished face down. They are already mirrored: do not mirror them again." : "The files show the FINISHED FACE. Mirror them if you cut with the finished face down."}`,
       `Layers:\r\n${[...layers, NOTE_LAYER].map((l) => `  ${l.name.padEnd(16)} ${l.name === "DRILL" ? "Holes, at the size drawn. Drill them first." : l.what}`).join("\r\n")}`,
-      `Labels: print at actual size on ${labelSheet(units)}. They say RECUT. Mark the damaged panel, so that it isn't hung by mistake.`,
+      `Labels: print at actual size on ${labelSheet(units, i.job.labelPreset)}. They say RECUT. Mark the damaged panel, so that it isn't hung by mistake.`,
       "The job stays as it is: its numbers, its counts and the sheets to buy don't change.",
       "No professional has checked these files.",
     ].join("\r\n\r\n")}\r\n`;

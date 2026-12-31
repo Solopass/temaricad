@@ -79,6 +79,7 @@ export function layoutPdf(o: { title: string; first: string; lines: string[]; un
   };
   const say = (str: string, height: number, bold = false) => {
     for (const line of wrap(str, height, room.w)) {
+      if (y - 1.4 * height < MARGIN) page();
       y -= 1.4 * height;
       marks.push(text(line, { x: MARGIN, y: y + 0.3 * height }, height, { bold }));
     }

@@ -5,6 +5,8 @@ import { strFromU8, unzipSync } from "fflate";
 import "../src/api/commands";
 import { execute } from "../src/api/registry";
 import { Session } from "../src/api/session";
+import { entityBBox } from "../src/kernel/prims";
+import { addPatch } from "../src/state/ops";
 import { cutPart, cuttingFiles } from "../src/io/cutFiles";
 import { pairs } from "../src/io/dxfCodec";
 import { fixings } from "../src/kernel/fixings";
@@ -192,4 +194,53 @@ test("panels.cut finds the fastening layout of the drawing by itself", () => {
   const [shape] = s.doc.entities.filter((e) => e.kind === "polyline" && e.panelView);
   expect(run("move", { ids: [s.doc.entities.filter((e) => e.groups?.at(-1) === shape.groups!.at(-1) && e !== shape && e.kind === "polyline")[0].id], by: [50, 0] }).ok).toBe(true);
   expect(String((run("panels.cut", { id: "p" }).data!.warnings as string[])[0])).toContain("changed by hand");
+});
+
+test("folded panels emit CLIP_HOLE circles in folded flanges when clipHole and fixing are provided", () => {
+  const p = folded();
+  const r = make(p, { fixing: { spacing: 600 }, clipHole: 5 });
+  const clipShapes = shapes(r.text("1_back.dxf")).filter((e) => e.layer === "CLIP_HOLE");
+  expect(r.clips).toBeGreaterThan(0);
+  expect(clipShapes.length).toBe(r.clips!);
+  expect(clipShapes.every((e) => e.r === 2.5)).toBe(true);
+  expect(r.layers).toContain("CLIP_HOLE");
+  expect(r.text("READ ME FIRST.txt")).toContain("clip holes");
+});
+
+test("copiedHoles are included on layout cutting file drill layers", () => {
+  const p = folded();
+  const copiedHoles = new Map([[0, [{ at: { x: 200, y: 300 }, fixed: true as const, r: 4 }, { at: { x: 800, y: 300 }, r: 5 }]]]);
+  const r = make(p, { copiedHoles });
+  const all = shapes(r.text("1_back.dxf"));
+  expect(all.filter((e) => e.layer === "RIVET_FIXED")).toHaveLength(1);
+  expect(all.filter((e) => e.layer === "RIVET_SLIDE")).toHaveLength(1);
+  expect(r.rivets).toBe(2);
+});
+
+test("equal panels under one number: copied holes only go in when all of them have the same", () => {
+  const p = readPanels({ width: 2000, height: 1000, panelWidth: 1000, panelHeight: 1000, joint: 0, returns: [22], fold: 2, numbers: "same" });
+  const pic = layoutPanels(p, "mm");
+  expect(pic.panels.map((q) => q.mark)).toEqual(["1", "1"]);
+  const hole = (i: number, x: number) => ({ at: { x: pic.panels[i].x + x, y: 100 }, r: 4 });
+  // Drilled alike: one file with the holes of one panel, not of both.
+  const alike = make(p, { copiedHoles: new Map([[0, [hole(0, 200)]], [1, [hole(1, 200)]]]) });
+  expect(alike.unlike).toEqual([]);
+  expect(shapes(alike.text("1_back.dxf")).filter((e) => e.layer === "RIVET_SLIDE")).toHaveLength(1);
+  for (const differ of [new Map([[0, [hole(0, 200)]], [1, [hole(1, 300)]]]), new Map([[0, [hole(0, 200)]]])]) {
+    const r = make(p, { copiedHoles: differ });
+    expect(r.unlike).toEqual(["1"]);
+    expect(r.files).toEqual([]);
+  }
+});
+
+test("panels.cut takes the holes that were copied onto a layout's panels, as the menu does", () => {
+  const s = new Session();
+  const run = (name: string, args: Record<string, unknown>) => execute(s, name, args);
+  expect(run("draw.panels", { group: "p", width: 1000, height: 2000, panelWidth: 1000, panelHeight: 2000, joint: 0, returns: [22], fold: 2 }).ok).toBe(true);
+  const carrier = s.doc.entities.find((e) => e.kind === "polyline" && e.panels)!;
+  const at = entityBBox(carrier, s.index.ctx ?? {})!;
+  s.commit(addPatch(s.doc, "hole", [{ id: "h1", kind: "circle", layerId: carrier.layerId, center: { x: at.minX + 200, y: at.minY + 300 }, r: 4, tags: ["panel hole"] }]));
+  const r = run("panels.cut", { id: "p" });
+  expect(r.ok).toBe(true);
+  expect((r as { data: Record<string, unknown> }).data.rivetHoles).toBe(1);
 });

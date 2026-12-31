@@ -170,3 +170,16 @@ test("notches left out, or said to count, are not asked about again", async () =
     expect(edgeCount(d.lists[0].list).fasteners).toBe(noNotches ? 89 : 91);
   }
 });
+
+test("shared profile with noNotches clamps to half of non-odd edges, not total edges", () => {
+  // A diamond has 4 slanted (odd) edges; with noNotches, non-odd edge length is 0.
+  const diamond = [{ x: 500, y: 0 }, { x: 1000, y: 500 }, { x: 500, y: 1000 }, { x: 0, y: 500 }];
+  const c = edgeCount({
+    units: "mm",
+    hardware: { profile: "shared", noNotches: true },
+    sizes: [{ id: "P-1", width: 1000, height: 1000, count: 1, rect: false }],
+    pieces: [{ id: "P-1", out: false, shape: diamond, page: 1, box: { minX: 0, minY: 0, maxX: 100, maxY: 100 }, width: 1000, height: 1000 }],
+  });
+  expect(c.odd.edge).toBeCloseTo(c.edge, 4);
+  expect(c.profile).toBe(0);
+});

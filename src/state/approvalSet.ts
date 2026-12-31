@@ -52,6 +52,8 @@ export interface ApprovalInfo {
   attachKinds?: string[];
   /** Pages of the user's own PDF of details: its name, and which pages (all when missing). The PDF is kept with the job. */
   own?: { name: string; pages?: number[] };
+  /** A note in the user's own words on how the panels are attached. */
+  attachmentDetails?: string;
 }
 
 /** One type and color with the color it is painted in on the sheets, "#rrggbb". */
@@ -194,6 +196,7 @@ export function approvalSet(i: ApprovalInput): ApprovalSet {
       "Joints are as drawn. Colors are to be confirmed against a sample.",
       "Weights are estimates for handling, of the panel only.",
       "Attachment and engineering are by others unless shown.",
+      ...(i.info.attachmentDetails?.trim() ? [`How the panels are attached: ${i.info.attachmentDetails.trim()}`] : []),
     ],
   }, room);
   drafts.unshift(cover);
@@ -221,6 +224,7 @@ export function ownPages(info: ApprovalInfo, pages: DetailPage[] | undefined): D
 export const attachKey = (info: ApprovalInfo, own: DetailPage[]) => [
   ...(systemsOf(info.attach).length ? [`typical ${info.attach}: ${kindsOf(info.attachKinds).join(" ")}`] : []),
   ...(own.length ? [`own pages ${own.map((p) => p.page).join(" ")}: ${pdfPrint(new TextEncoder().encode(own.map((p) => p.image).join("")))}`] : []),
+  ...(info.attachmentDetails?.trim() ? [`note: ${info.attachmentDetails.trim()}`] : []),
 ].join("; ") || undefined;
 
 /** Which set this is, and what changed since the one that the approver saw. */
@@ -417,12 +421,14 @@ function listSheets(i: ApprovalInput, all: Row[], material: MaterialOf, room: Ro
     const sum = ["TOTAL", String(count), "", "", areaText(mine.reduce((s, r) => s + r.face, 0), units), "", "", ...(weighed ? [m ? `${Math.round(inWeight(mine.reduce((s, r) => s + sizeKilos(r.size, m) * r.count, 0), units)).toLocaleString("en-US")} ${unit} all` : "-"] : [])];
     let from = 0;
     while (from < rowsOf.length || from === 0) {
-      if (y - (14 + rowHeight(head) + 20) < room.y0) open();
+      const need = 8 + rowHeight(head) + (from < rowsOf.length ? rowHeight(rowsOf[from]) + 8 : 20);
+      if (y < room.y1 && y - need < room.y0) open();
       marks.push(text(fit(from ? `${heading}, continued` : heading, 5, tableW, true).str, x, y - 5, 5, { bold: true }));
       y -= 8;
       let left = y - rowHeight(head);
       let to = from;
       while (to < rowsOf.length && left - rowHeight(rowsOf[to]) >= room.y0 + 8) left -= rowHeight(rowsOf[to++]);
+      if (to === from && from < rowsOf.length) to = from + 1;
       const last = to >= rowsOf.length;
       y = table(marks, x, y, widths, [head, ...rowsOf.slice(from, to), ...(last ? [sum] : [])], { right: [1, 4], bold: last ? [to - from + 1] : [] }) - 8;
       from = to;
@@ -453,7 +459,9 @@ function listSheets(i: ApprovalInput, all: Row[], material: MaterialOf, room: Ro
 
 function outline(marks: Mark[], x: number, y: number, w: number, h: number, r: Row, several: boolean, say: (mm: number) => string) {
   const pts = r.pieces[0].shape;
+  if (!pts.length) return;
   const [mx, my] = [Math.max(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.y))];
+  if (!(mx > 0 && my > 0)) return;
   const k = Math.min((w - 24) / mx, (h - 24) / my);
   const to = (p: Vec2): Vec2 => ({ x: x + (w - mx * k) / 2 + p.x * k, y: y + 10 + p.y * k });
   marks.push(stroke(pts.map(to), 0.35), text(`${r.id}${several ? ` ${r.color}` : ""}, ${n(r.count, "panel")}`, x + w / 2, y, 3.4, { bold: true, align: "center" }));
@@ -566,9 +574,16 @@ function detailSheets(i: ApprovalInput, all: Row[], room: Room, units: SheetUnit
   });
   const attached = attachedSheets(drafts.length + 1, i.info, typical, own, room);
   marks.push(text(`HOW THE PANELS ARE ATTACHED: ${attached.said || "not given in this set. By others unless shown"}.`, room.x0, room.y0, 3.6, { bold: true, color: RED }));
+  marks.push(...attachNote(i.info, room));
   if (i.colors.length > 3) marks.push(text(`Details of the other colors follow the same folds as listed on the panel list.`, room.x0, room.y0 + 7, 3.4, { color: GRAY }));
   drafts.push(...attached.drafts);
   return drafts;
+}
+
+/** The user's note on attaching, below the line that says how the panels are attached. */
+export function attachNote(info: ApprovalInfo, room: Room): Mark[] {
+  const note = info.attachmentDetails?.trim();
+  return note ? [text(fit(`ON ATTACHING: ${note}`, 3.4, room.x1 - room.x0).str, room.x0, room.y0 - 5, 3.4)] : [];
 }
 
 /** The sheets about attaching, from D-`from` on, and what the first D sheet says about them. */
@@ -577,6 +592,7 @@ export function attachedSheets(from: number, info: ApprovalInfo, typical: Return
   const said = [
     ...(typical.length ? [`typical details on ${typical.map((_, k) => `D-${from + k}`).join(", ")}, to be confirmed`] : []),
     ...(own.length ? [`as given on ${own.map((_, k) => `D-${from + typical.length + k}`).join(", ")}`] : []),
+    ...(info.attachmentDetails?.trim() ? ["as noted below"] : []),
   ].join("; ");
   for (const t of typical) {
     const m: Mark[] = [...t.marks];

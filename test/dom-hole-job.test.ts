@@ -198,3 +198,18 @@ test("the set to send out for approval is made in the window, and goes into the 
   expect(Object.keys(zip)).toContain("Approval set.pdf");
   expect(strFromU8(zip["job.json"])).toContain('"needed": true');
 });
+
+test("ticking the box before making holes puts the approval set into the saved job", async () => {
+  const w = await show(null);
+  Object.defineProperty(w.field("PDF"), "files", { configurable: true, value: [{ name: "wall.pdf", arrayBuffer: async () => wall().slice().buffer }] });
+  await act(async () => void w.field("PDF").dispatchEvent(new Event("change", { bubbles: true })));
+  await w.until(() => w.el.textContent!.includes("Panels that get holes"));
+  const box = [...w.el.querySelectorAll("label")].find((l) => l.textContent!.startsWith("Include approval set"))!.querySelector("input")!;
+  expect(box.checked).toBe(false);
+  await act(async () => box.click());
+  expect(box.checked).toBe(true);
+  await w.make();
+  const zip = await w.save();
+  expect(Object.keys(zip)).toContain("Approval set.pdf");
+  await w.close();
+}, 120_000);

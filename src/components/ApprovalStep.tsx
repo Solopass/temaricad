@@ -56,7 +56,11 @@ export function ApprovalStep({ info, onInfo, items, busy, message, onMake, onOwn
       if (!f) return;
       if (f.bytes.length > MOST_LOGO) return onProblem(`The logo has to be smaller than ${MOST_LOGO / 1024} KB.`);
       const bytes = new Uint8Array(f.bytes);
-      const type = bytes[0] === 0x89 ? "png" : bytes[0] === 0xff ? "jpeg" : null;
+      const type = bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+        ? "png"
+        : bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+          ? "jpeg"
+          : null;
       if (!type) return onProblem("The logo has to be a PNG or a JPEG picture.");
       let binary = "";
       for (let k = 0; k < bytes.length; k += 0x8000) binary += String.fromCharCode(...bytes.subarray(k, k + 0x8000));
@@ -108,6 +112,9 @@ export function ApprovalStep({ info, onInfo, items, busy, message, onMake, onOwn
             <option value="phenolic">Phenolic panels</option>
             <option value="both">Both</option>
           </select>
+        </label>
+        <label className="flex items-center gap-2">Note
+          <input className="mac-field min-w-0 flex-1" aria-label="Note on how the panels attach" value={info.attachmentDetails ?? ""} maxLength={160} placeholder="such as: on aluminum rails, by others" onChange={(e) => onInfo({ ...info, attachmentDetails: e.target.value })} />
         </label>
         {info.attach && (
           <>

@@ -7,15 +7,16 @@ import { askDxfUnits } from "./dialogs";
 import { mergeDxfPatch } from "./dxfMerge";
 import { editingSymbol } from "./symbolEditOps";
 import { buildDisplayList } from "../io/plot";
-import { cuttingFiles, fileSafe } from "../io/cutFiles";
+import { type Side, cuttingFiles, fileSafe } from "../io/cutFiles";
 import { type CutCheck, cutShapesDxf } from "../io/cutShapes";
 import { type CutSheets, cutSheetFiles } from "../io/cutSheets";
 import { writeXlsx } from "../io/xlsx";
 import { layoutPanels } from "../kernel/panels";
 import { panelWorkbook } from "../kernel/panelList";
 import { fullSheetsSoon, sheetsText } from "./fullSheets";
+import type { ClipRule } from "./flatClips";
 import { drawnParts, partFiles, renumber } from "./panelParts";
-import { fixingFor } from "./panelViews";
+import { copiedHolesOf, fixingFor } from "./panelViews";
 import { selectedPanels } from "./panels";
 import { exportSvg, type PlotStyle } from "../io/svgExporter";
 import { layoutDisplayList } from "../io/layoutPlot";
@@ -448,11 +449,11 @@ export const exportPanelList = () =>
   });
 
 /** The same for panels that were read from a PDF or drawn by hand, with their holes. Those with one number and other holes get a letter first. */
-async function cutDrawnPanels() {
+async function cutDrawnPanels(opts?: { side?: Side; hole?: number }) {
   const first = renumber(store().doc, drawnParts(store().doc, store().index.ctx));
   if (first.ops.length) store().commit({ label: "Number Panels", ops: first.ops });
   const { doc, index, fileName } = store();
-  const set = partFiles(doc, drawnParts(doc, index.ctx));
+  const set = partFiles(doc, drawnParts(doc, index.ctx), opts);
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
   const left = set.left.map((l) => ` No file for ${l.panels.slice(0, 8).join(", ")}${l.panels.length > 8 ? ` and ${l.panels.length - 8} more` : ""}: ${l.why}`).join("");
   if (!set.files.length) return postNotice(`There is nothing to cut.${left}`);
@@ -462,19 +463,22 @@ async function cutDrawnPanels() {
 }
 
 /** A full-size DXF of every panel for the shop that cuts them, in one zip. */
-export const exportCuttingFiles = () =>
+export const exportCuttingFiles = (opts?: { side?: Side; hole?: number; clips?: ClipRule }) =>
   reported("Cutting files", async () => {
     const drawn = store().doc.entities.some((e) => e.kind === "polyline" && e.panels) ? null : drawnParts(store().doc, store().index.ctx);
-    if (drawn && (drawn.groups.length || drawn.flats.length)) return cutDrawnPanels();
+    if (drawn && (drawn.groups.length || drawn.flats.length)) return cutDrawnPanels(opts);
     const found = chosenPanels();
     if (!found) return;
-    const { layout } = found;
-    const { doc, fileName } = store();
-    const set = cuttingFiles(layout, layoutPanels(layout, doc.units), doc.units, { fixing: fixingFor(doc, found.carrier.groups!.at(-1)!, layout) });
+    const { layout, carrier } = found;
+    const { doc, fileName, index } = store();
+    const pic = layoutPanels(layout, doc.units);
+    const copiedHoles = copiedHolesOf(doc, index.ctx, carrier, pic);
+    const set = cuttingFiles(layout, pic, doc.units, { ...opts, ...(copiedHoles.size ? { copiedHoles } : {}), fixing: fixingFor(doc, carrier.groups!.at(-1)!, layout) });
     const left = set.left.length ? ` Left out, because their folded edges run into each other: ${set.left.join(", ")}.` : "";
-    if (!set.files.length) return postNotice(`There is nothing to cut.${left}`);
+    const unlike = set.unlike.length ? ` No file for ${set.unlike.join(", ")}: the panels with that number have different holes.` : "";
+    if (!set.files.length) return postNotice(`There is nothing to cut.${left}${unlike}`);
     const large = set.tooLarge.length ? ` Larger than the sheet: ${set.tooLarge.join(", ")}.` : "";
-    const note = `${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${large}${layout.system === "phenolic" ? ` ${set.fasteners}` : ""}${layout.verified ? "" : ` The ${layout.face ?? "wall"} is not marked as measured on site, so the files say not to cut yet.`}`;
+    const note = `${set.files.length} cutting ${set.files.length === 1 ? "file" : "files"} saved, seen from the ${set.side === "back" ? "back" : "finished face"}.${left}${unlike}${large}${layout.system === "phenolic" ? ` ${set.fasteners}` : ""}${layout.verified ? "" : ` The ${layout.face ?? "wall"} is not marked as measured on site, so the files say not to cut yet.`}`;
     await saveNew({
       suggestedName: `${layout.name ? fileSafe(layout.name) : stem(fileName)} cutting files.zip`,
       filters: [{ name: "Zip", extensions: ["zip"] }],

@@ -4,9 +4,9 @@ import { dimStyleOf } from "../kernel/dimensions";
 import { transformEntity } from "../kernel/edit";
 import { type FixingSettings, clipLong, clipRows, drillRows, fixingDefaults, fixingNotes, fixings } from "../kernel/fixings";
 import { type PanelDetails, detailDefaults } from "../kernel/panelDetails";
-import { type PanelLayout, layoutPanels } from "../kernel/panels";
+import { type PanelLayout, type PanelPicture, layoutPanels } from "../kernel/panels";
 import { outlineSpans } from "../kernel/panelShape";
-import type { PrimContext } from "../kernel/prims";
+import { type PrimContext, entityBBox } from "../kernel/prims";
 import { layoutTable } from "../kernel/table";
 import { LINE_HEIGHT, textWidth, wrapText } from "../kernel/textMetrics";
 import { type Transform2D, apply } from "../kernel/transform";
@@ -15,6 +15,7 @@ import { formatDimension, formatLength } from "../kernel/units";
 import { type Vec2, dist } from "../kernel/vec";
 import { type SectionSettings, sectionDefaults, sectionNotes, sectionTitle, wallSection } from "../kernel/wallSection";
 import type { Op } from "./ops";
+import { FIXED_TAG, HOLE_TAG } from "./panelHoles";
 import { LOOKS } from "./looks";
 import { type DetailsLook, ENGINEER, type PlacedDetails, detailScale, detailsFor, placeSet, setAgain, wordColumn } from "./panelDetails";
 import { fine, readable } from "./panelDims";
@@ -358,4 +359,19 @@ export function placeView(doc: CadDocument, ctx: PrimContext | undefined, set: P
   const tab = set.kind === "sections" ? "Wall Sections" : "Fastening Layout";
   const counts = columns ? [columns] : set.kind === "sections" ? [4, 3, 2, 1].filter((n) => n <= Math.max(1, set.of.cuts?.length ?? 1)) : [1];
   return placeSet(doc, ctx, { label: tab, tab, counts, draw: (n, k, to) => viewShapes(doc, { ...set, columns: n }, { ...ZERO, e: to.x, f: to.y }, { ...look, k }) }, at, look, before);
+}
+
+/** The holes that were copied onto the panels of a layout, by the panel's place in the picture, as `cuttingFiles` takes them. */
+export function copiedHolesOf(doc: CadDocument, ctx: PrimContext | undefined, carrier: Entity, pic: PanelPicture) {
+  const found = new Map<number, { at: { x: number; y: number }; fixed?: true; r: number }[]>();
+  const origin = entityBBox(carrier, ctx ?? {});
+  if (!origin) return found;
+  for (const e of doc.entities) {
+    if (e.kind !== "circle" || e.bufferOf || !e.tags?.includes(HOLE_TAG)) continue;
+    const at = { x: e.center.x - origin.minX, y: e.center.y - origin.minY };
+    const i = pic.panels.findIndex((q) => at.x >= q.x && at.x <= q.x + q.width && at.y >= q.y && at.y <= q.y + q.height);
+    if (i < 0) continue;
+    found.set(i, [...(found.get(i) ?? []), { at, ...(e.tags.includes(FIXED_TAG) ? { fixed: true as const } : {}), r: e.r }]);
+  }
+  return found;
 }

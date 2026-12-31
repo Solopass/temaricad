@@ -153,7 +153,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   let signed: { name: string; data: Uint8Array } | undefined;
   if (ask.answer) {
     const ext = ask.signed && /\.(pdf|png|jpe?g)$/i.exec(ask.signed)?.[1].toLowerCase();
-    if (ask.signed && (!ext || !existsSync(ask.signed))) throw new Error(`The signed copy has to be a PDF or a picture that is there. "${ask.signed}" is not.`);
+    if (ask.signed && (!ext || !existsSync(ask.signed) || !statSync(ask.signed).isFile())) throw new Error(`The signed copy has to be a PDF or a picture that is there. "${ask.signed}" is not.`);
     if (ext) signed = { name: `Signed approval ${(approval?.answers?.length ?? 0) + 1}.${ext}`, data: new Uint8Array(readFileSync(ask.signed!)) };
     approval = recordAnswer(approval, { ...ask.answer, date: today(), ...(signed ? { file: signed.name } : {}) });
   }

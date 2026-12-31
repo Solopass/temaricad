@@ -154,4 +154,7 @@ export function onSheet(s: StockCount, layout: StockCount["layouts"][number]): s
   return [...many].sort(([a], [b]) => a - b).map(([i, k]) => `${s.pieces[i].id} x ${k}`).join(", ");
 }
 /** Part of a sheet that ends up in pieces, 0 to 1. */
-export const usedOf = (s: StockCount, layout: StockCount["layouts"][number]) => layout.places.reduce((a, p) => a + p.w * p.h, 0) / (s.width * s.height);
+export const usedOf = (s: StockCount, layout: StockCount["layouts"][number]) => {
+  const area = s.width * s.height;
+  return area > 0 ? layout.places.reduce((a, p) => a + p.w * p.h, 0) / area : 0;
+};

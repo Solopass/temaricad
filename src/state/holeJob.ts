@@ -27,6 +27,8 @@ import { type EdgeKind, type HolePanel, checkHoles, copyHoles, edgeKinds, edgeOf
 import { drawnParts, partFiles } from "./panelParts";
 import { drawingOntoPdf } from "./ontoPdf";
 import { type ColorState, NOT_RIGHT, type PanelState, countText, holdLines, reachOf, statesOf, totalOf } from "./openQuestions";
+import { edgeCount, edgeLines } from "./edgeParts";
+import type { CutHardware } from "../kernel/cutFixes";
 import type { Patch } from "./ops";
 
 /** Distances from the holes to the edges that somebody gave, for all panels or only for some, mm. */
@@ -56,6 +58,8 @@ export interface HoleJob {
   /** Panels that keep the holes they had with an older version of the PDF, where the pattern would give them others now. */
   kept?: HoleJobResult["panels"];
   before?: HoleJobResult;
+  /** Optional profile/fastener/notch rules so hole jobs report edge hardware like cut lists. */
+  hardware?: CutHardware;
   /** What was sent for approval and what came back (state/approval). */
   approval?: Approval;
 }
@@ -81,6 +85,7 @@ export interface HoleJobDone {
   approval?: ApprovalState;
   changes: string[] | null;
   panels: { panel: string; size: string; holes: number; columns: number; rows: number; across: string; down: string }[];
+  edges?: ReturnType<typeof edgeCount>;
 }
 export class HoleJobProblem extends Error {}
 
@@ -135,7 +140,8 @@ export function marksIn(words: string[], on: string[], hint = ""): string[] {
 
 /** Rows and columns with a hole at every crossing, and one fixed hole at most: a panel to learn from. */
 function regular(p: HolePanel): boolean {
-  if (p.holes.length < 4 || Math.abs(Math.abs(ringArea(p.rings[0])) / (wide(p.box) * high(p.box)) - 1) > 0.01) return false;
+  const area = wide(p.box) * high(p.box);
+  if (p.holes.length < 4 || area <= 0 || Math.abs(Math.abs(ringArea(p.rings[0])) / area - 1) > 0.01) return false;
   const lines = (v: number[]) => v.sort((a, b) => a - b).filter((x, i) => !i || x - v[i - 1] > 3).length;
   return lines(p.holes.map((h) => h.c.x)) * lines(p.holes.map((h) => h.c.y)) === p.holes.length && p.holes.filter((h) => h.fixed).length < 2;
 }
@@ -387,7 +393,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
       id: p.e.id, mark: p.mark ?? "", isNew: !!d, ring: p.rings[0].map(toPage), box: spot(p).box,
       holes: p.holes.map((h) => ({ at: toPage(h.c), d: h.d, fixed: h.fixed })),
       width: frame?.width ?? wide(p.box), height: frame?.height ?? high(p.box), outline: p.rings[0].map(local),
-      spots: p.holes.map((h) => ({ ...local(h.c), d: h.d, fixed: h.fixed })), across: d?.across ?? "", down: d?.down ?? "",
+      spots: p.holes.map((h) => ({ ...local(h.c), d: h.d, fixed: h.fixed })), across: d?.across ?? "", down: d?.down ?? "", grid: d ? `${d.columns} x ${d.rows}` : "",
     };
   });
   const sheet: HoleSheet = { page: page.page, mm: k * POINT_MM, panels: drawn, bare: [], distances: [] };
@@ -440,6 +446,15 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     ...(message ? [{ name: QUESTIONS_FILE, data: message }] : []),
   ];
   const count = made.reduce((k, { p, d }) => k + p.holes.length - d.kept, 0);
+  const edgeList = job.hardware ? {
+    units: (imperial ? "in" : "mm") as "in" | "mm",
+    hardware: job.hardware,
+    sizes: made.map(({ p }) => {
+      const b = size(p);
+      return { id: p.name, width: wide(b), height: high(b), count: 1, rect: Math.abs(Math.abs(ringArea(p.rings[0])) / Math.max(1, wide(b) * high(b)) - 1) <= 0.01 };
+    }),
+    pieces: made.map(({ p }) => ({ id: p.name, out: false, shape: flat(p).rings[0] ?? [], page: page.page, box: size(p), width: wide(size(p)), height: high(size(p)) })),
+  } : null;
   const lines = [
     `Hole job: ${job.pdf}, page ${page.page}`, "",
     "NOT CHECKED BY A PROFESSIONAL. Spacing and fasteners depend on the wind and on what is behind the panels, so an engineer has to agree before anyone drills.", "",
@@ -448,6 +463,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     ...(bare.length ? ["WITHOUT HOLES", ...Object.entries(WHY).flatMap(([why, words]) => { const ps = bare.filter((b) => b.why === why).map((b) => b.panel); return ps.length ? [`  ${names(ps)}: ${words}.`] : []; }), ""] : []),
     "DISTANCES FROM THE EDGES", ...distances().map(([a, b, c]) => `  ${a}: ${b} (${c}).`),
     `  Rows and columns follow ${given ? names(from) : "the drilled panels that are most alike in size"}${job.spacing ? `, with at most ${say(job.spacing)} between holes, as given` : ""}.`, "",
+    ...(edgeList ? ["EDGES AND HARDWARE", ...edgeLines(edgeList).map((l) => `  ${l}`), ...(job.hardware?.noNotches ? ["  Notches left out of edge/profile counts (--notches out)."] : []), ""] : []),
     ...(cut.left.length || cut.check.length ? ["CUTTING FILES", ...cut.left.map((l) => `  No file for ${listed(l.panels)}: ${l.why}`), ...cut.check.map((c) => `  ${c}`), ""] : []),
     ...(changes ? ["CHANGED SINCE THE LAST RUN", ...(changes.length ? changes.map((c) => `  ${c}`) : ["  Nothing in the holes."]), ""] : []),
     ...(approval && (job.approval!.needed || job.approval!.answers?.length) ? ["APPROVAL", ...approvalLines(approval, true).map((l) => `  ${l}`), ""] : []),
@@ -461,7 +477,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
   ];
   const summary = `${lines.join("\n")}\n`;
   files.unshift({ name: SUMMARY_FILE, data: summary });
-  return { files, doc: s.doc, items, settled, states, open: opened, message, summary, result, sheet, ...(approval ? { approval } : {}), changes, panels: made.map(({ p, d }) => ({ panel: p.name, size: sizeOf(p), holes: p.holes.length, columns: d.columns, rows: d.rows, across: d.across, down: d.down })) };
+  return { files, doc: s.doc, items, settled, states, open: opened, message, summary, result, sheet, ...(approval ? { approval } : {}), changes, panels: made.map(({ p, d }) => ({ panel: p.name, size: sizeOf(p), holes: p.holes.length, columns: d.columns, rows: d.rows, across: d.across, down: d.down })), ...(edgeList ? { edges: edgeCount(edgeList) } : {}) };
 }
 const WHY = { strip: "too narrow for two lines of holes, asked", none: "the sheet says no holes", left: "left out, as given", has: "has its holes on the sheet already", other: "no hole fits" };
 

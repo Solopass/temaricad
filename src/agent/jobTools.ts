@@ -10,7 +10,7 @@ import { pdfPrint } from "../io/pdfStamp";
 import { type Approval, approvalLines } from "../state/approval";
 import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo } from "../state/approvalSet";
 import { areaText } from "../state/cutList";
-import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type JobInput, type ListRun, isHoleJob, jobFileText, readJobFile, runHoleJob, runListJob } from "../state/jobFile";
+import { DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type JobInput, type ListRun, isHoleJob, jobFileText, leftoversArg, readJobFile, runHoleJob, runListJob } from "../state/jobFile";
 import { carryJob } from "../state/carryJob";
 import { type JobItem, SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
 import { sheetsText } from "../state/fullSheets";
@@ -200,9 +200,17 @@ async function handOver(run: ListRun | HolesRun, a: Args, was: Before, host: Age
 const ASK = (k: number) => (k ? `the ${n(k, "question")} for whoever gave the job, which are in "Questions to send.txt"; ` : "");
 const again = (folder: string, tool: string) => `After an answer from the user call ${tool} again with folder ${JSON.stringify(folder)}, the user's new words in asked, and the numbers of the answered questions in answered. What was given before stays.`;
 
+/** The numbers of the sheets and pieces that are marked were said, one by one, as a range, or as "all". */
+function sheetsSaid(typed: string, asked: string): boolean {
+  if (/\ball\b/i.test(asked)) return true;
+  const said = new Set([...asked.matchAll(/\d+/g)].map((m) => Number(m[0])));
+  for (const [, from, to] of asked.matchAll(/(\d+)\s*(?:to|through|-)\s*(?:L\s*)?(\d+)/gi)) for (let k = Number(from); k <= Math.min(Number(to), Number(from) + 500); k++) said.add(k);
+  return typed.split(/[,;]/).every((part) => { const no = /\d+/.exec(part); return !no || said.has(Number(no[0])); });
+}
+
 export const JOB_HANDLERS: Record<string, Handler> = {
   async run_cut_list_job(a, host) {
-    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", ...HARDWARE_KEYS, "measured", "take", "approvalSet", "folder", "answered", ...OWN], "run_cut_list_job");
+    onlyKeys(a, ["path", "asked", "color", "pages", "cuts", ...FOLD_KEYS, "bend", "waste", "sheet", "gap", "margin", "turn", "first", ...HARDWARE_KEYS, "measured", "take", "leftovers", "alreadyCut", "approvalSet", "folder", "answered", ...OWN], "run_cut_list_job");
     const bytes = bytesOf(a);
     const was = beforeOf(a, bytes);
     if (isHoleJob(was.job)) fail(`The folder "${String(a.folder)}" has a job that adds holes. Leave folder out, or give a new name.`);
@@ -225,6 +233,17 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     if (a.take !== undefined && !takeSaid(a.take as string, asked)) refuse("take", a.take);
     if (a.notches !== undefined && (typeof a.notches !== "string" || !/^\s*(in|out)\s*$/i.test(a.notches))) fail("'notches' must be \"out\" or \"in\"");
     if (a.notches !== undefined && !/\b(?:notch\w*|slant\w*|angled)\b/i.test(asked) && a.answered === undefined) refuse("notches", a.notches);
+    if (a.leftovers !== undefined) {
+      if (typeof a.leftovers !== "string" || !a.leftovers.trim()) fail('"leftovers" must be text such as "30x60; 24x48 x 3"');
+      let parsed: ReturnType<typeof leftoversArg>;
+      try { parsed = leftoversArg(a.leftovers as string); } catch (e) { return fail((e as Error).message); }
+      for (const p of parsed) if (!sizeSaid(p.w, asked) || !sizeSaid(p.h, asked)) refuse("leftovers", a.leftovers);
+    }
+    if (a.alreadyCut !== undefined) {
+      if (typeof a.alreadyCut !== "string" || !a.alreadyCut.trim()) fail('"alreadyCut" must be text such as "1, 2, 4 x 3" or "L1"');
+      // Every cut list request has the word "cut" in it: something has to say that it is done, and which.
+      if (!/\b(?:already|done|(?:is|are|was|were|been|got|have|has|we|i)\s+(?:all\s+)?cut)\b/i.test(asked) || !sheetsSaid(a.alreadyCut as string, asked)) refuse("alreadyCut", a.alreadyCut);
+    }
     /** Every amount of the trim was said, also where the edges differ. */
     const trimSaid = (v: unknown): string => {
       if (typeof v !== "string" || !v.includes("=")) return size("margin", v);
@@ -259,6 +278,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       ...(a.first === undefined ? {} : { first: pair("first", a.first) }),
       ...(a.waste === undefined ? {} : { waste: a.waste }),
       ...(a.turn === undefined ? {} : { turn: a.turn }),
+      ...(a.leftovers === undefined ? {} : { leftovers: (a.leftovers as string).trim() }),
     };
     return pdfsOpen(bytes, async (file) => {
       tooManyPages(file.pages, pages ?? was.job?.pages);
@@ -266,7 +286,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       const mine = fixesOf(store().doc.cutFixes, sheets.pdf);
       const fixes = bothFixes(was.fixes, mine);
       const { version, loadSeq } = store();
-      const run = (await runListJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, withoutOwnPages: true, page: sheets.page, ...(answered ? { answered } : {}), ...(site ? { site } : {}), ...(fixes ? { fixes } : {}) }))!;
+      const run = (await runListJob({ open: file, bytes, name: sheets.pdf.name, path: sheets.pdf.path ?? null, old: was.job, set, withoutOwnPages: true, page: sheets.page, ...(answered ? { answered } : {}), ...(a.alreadyCut !== undefined ? { alreadyCut: (a.alreadyCut as string).trim() } : {}), ...(site ? { site } : {}), ...(fixes ? { fixes } : {}) }))!;
       if (store().version !== version || store().loadSeq !== loadSeq) fail("The drawing changed meanwhile, so nothing was written. Try again.");
       const read = run.job.pages ?? Array.from({ length: file.pages }, (_, i) => i + 1);
       sheets.counted([...new Set(read)].sort((p, q) => p - q), all ? "all" : color);

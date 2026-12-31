@@ -30,7 +30,7 @@ import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf,
 import { host } from "../api/host";
 import { JobAnswers } from "./JobAnswers";
 import { CutSheets, LeftoverPieces } from "./ShopStock";
-import type { CutSheet } from "../state/fullSheets";
+import type { CutSheet, Leftover } from "../state/fullSheets";
 import { ApprovalAnswers, type SignedCopy } from "./ApprovalAnswers";
 import { type Approval, tidy, withSet } from "../state/approval";
 import { ApprovalStep, filledIn, rememberCompany, rememberedCompany } from "./ApprovalStep";
@@ -86,10 +86,31 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
   const show = () => ({ ...Object.fromEntries(SIDES.map((k) => [k, fold ? small(firstOf(fold, k)) : ""])), ...Object.fromEntries(SIDES.map((k) => [SECOND[k], small(secondOf(fold, k) || undefined)])), bend: small(bend), waste: waste === null ? "" : String(waste), wide: stock ? lengthText(stock.width, units) : "", long: stock ? lengthText(stock.height, units) : "", gap: small(stock?.gap), margin: stock?.margins ? SIDES.map((k) => `${k}=${small(stock.margins![k])}`).join(", ") : small(stock?.margin), profile: edgesWord(hardware.profile), fasteners: edgesWord(hardware.fasteners), stick: small(hardware.stick), spacing: small(hardware.spacing), end: small(hardware.end), notches: hardware.noNotches === undefined ? "" : hardware.noNotches ? "out" : "in" }) as Record<(typeof SIDES)[number] | (typeof SECOND)[(typeof SIDES)[number]] | "bend" | "waste" | "wide" | "long" | "gap" | "margin" | "profile" | "fasteners" | "stick" | "spacing" | "end" | "notches", string>;
   const [typed, setTyped] = useState(show);
   const [turn, setTurn] = useState(stock?.turn);
+  const [trimBySide, setTrimBySide] = useState(() => !!stock?.margins);
   useEffect(() => {
     setTyped(show());
     setTurn(stock?.turn);
+    setTrimBySide(!!stock?.margins);
   }, [fold && JSON.stringify(fold), bend, waste, stock && JSON.stringify(stock), JSON.stringify(hardware), units]); // eslint-disable-line react-hooks/exhaustive-deps
+  const trimSides = (): Record<Side, string> => {
+    const out = { left: "", right: "", top: "", bottom: "" } as Record<Side, string>;
+    if (!typed.margin.includes("=")) {
+      const v = typed.margin.trim();
+      return { left: v, right: v, top: v, bottom: v };
+    }
+    for (const part of typed.margin.split(/[,;]/).map((s) => s.trim()).filter(Boolean)) {
+      const at = part.indexOf("=");
+      if (at < 0) continue;
+      const k = part.slice(0, at).trim().toLowerCase() as Side;
+      if (SIDES.includes(k)) out[k] = part.slice(at + 1).trim();
+    }
+    return out;
+  };
+  const setTrimSide = (side: Side, value: string) => {
+    const next = { ...trimSides(), [side]: value };
+    const filled = SIDES.filter((k) => next[k].trim());
+    setTyped({ ...typed, margin: filled.length ? filled.map((k) => `${k}=${next[k].trim()}`).join(", ") : "" });
+  };
   /** A second fold is only asked about where something folds. */
   const again = SIDES.some((k) => /[1-9]/.test(typed[k]));
   const wrong = (text: string) => {
@@ -158,9 +179,28 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
         <label className="flex items-center gap-1">Full sheet <input className="mac-field w-[50px]" aria-label="Full sheet width" value={typed.wide} onChange={(e) => setTyped({ ...typed, wide: e.target.value })} /></label>
         <label className="flex items-center gap-1">x <input className="mac-field w-[50px]" aria-label="Full sheet height" value={typed.long} onChange={(e) => setTyped({ ...typed, long: e.target.value })} /></label>
         <label className="flex items-center gap-1" title="Room for the cutter between two pieces">Cutter <input className="mac-field w-[42px]" aria-label="Room for the cutter" value={typed.gap} placeholder={units === "in" ? '1/4"' : "6"} onChange={(e) => setTyped({ ...typed, gap: e.target.value })} /></label>
-        <label className="flex items-center gap-1" title={'What is trimmed off each edge of a full sheet, or kept free there. Edges that differ: type them like 1/4", top=1/2". Left and right are the short ends of the sheet, top and bottom the long edges. Type 0 only when the job giver says nothing is trimmed.'}>Trim each edge <input className={`mac-field ${typed.margin.includes("=") ? "w-[220px]" : "w-[42px]"}`} aria-label="Trimmed off each edge of the sheet" value={typed.margin} placeholder="ask" onChange={(e) => setTyped({ ...typed, margin: e.target.value })} /></label>
+        {!trimBySide && <label className="flex items-center gap-1" title={'What is trimmed off each edge of a full sheet, or kept free there. Edges that differ: type them like 1/4", top=1/2". Left and right are the short ends of the sheet, top and bottom the long edges. Type 0 only when the job giver says nothing is trimmed.'}>Trim each edge <input className={`mac-field ${typed.margin.includes("=") ? "w-[220px]" : "w-[42px]"}`} aria-label="Trimmed off each edge of the sheet" value={typed.margin} placeholder="ask" onChange={(e) => setTyped({ ...typed, margin: e.target.value })} /></label>}
+        <button type="button" className="mac-btn px-2" aria-pressed={trimBySide} onClick={() => {
+          const next = !trimBySide;
+          if (next) {
+            const s = trimSides();
+            const filled = SIDES.filter((k) => s[k].trim());
+            if (filled.length) setTyped({ ...typed, margin: filled.map((k) => `${k}=${s[k].trim()}`).join(", ") });
+          } else {
+            const s = trimSides();
+            setTyped({ ...typed, margin: s.left || s.right || s.top || s.bottom || "" });
+          }
+          setTrimBySide(next);
+        }}>{trimBySide ? "One trim" : "Trim by side"}</button>
         <label className="flex items-center gap-1" title="Only when the finish has no direction"><input type="checkbox" checked={!!turn} onChange={(e) => setTurn(e.target.checked)} />Pieces may be turned</label>
       </span>
+      {trimBySide && (
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1" title="Left and right are the short ends of the sheet, top and bottom the long edges.">
+          <span>Trim by side:</span>
+          {SIDES.map((k) => <label key={k} className="flex items-center gap-1 capitalize">{k} <input className="mac-field w-[46px]" aria-label={`Trim ${k}`} value={trimSides()[k]} placeholder="0" onChange={(e) => setTrimSide(k, e.target.value)} /></label>)}
+          <span className="text-[11px] text-[#444]">(left/right: short ends; top/bottom: long edges)</span>
+        </span>
+      )}
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1" title="A metal profile along the edges, measured on the visible face">
         {along("profile", "Profile")}
         {typed.profile !== "none" && typed.profile && <label className="flex items-center gap-1">Bought in lengths of <input className="mac-field w-[50px]" aria-label="Length of a profile" value={typed.stick} placeholder="ask" onChange={(e) => setTyped({ ...typed, stick: e.target.value })} /></label>}
@@ -226,8 +266,10 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const [savedAs, setSavedAs] = useState<SavedJob | null>(null);
   /** The job also gets the drawing and the cutting files. */
   const [cuts, setCuts] = useState(false);
-  /** Leftover pieces in the shop, as typed, and the full sheets that are cut. */
+  /** Leftover pieces in the shop, as typed, carried from earlier saved jobs, and the full sheets that are cut. */
   const [spares, setSpares] = useState("");
+  const [priorLeftovers, setPriorLeftovers] = useState<Leftover[]>(() => opened?.job.priorLeftovers ?? []);
+  const [labelPreset, setLabelPreset] = useState<"sheet" | "thermal">(() => opened?.job.labelPreset ?? "sheet");
   const [cutSheets, setCutSheets] = useState<CutSheet[]>([]);
   /** What a new version of the PDF changed goes into the ZIP as well. */
   const [version, setVersion] = useState<OpenedJob["version"] | null>(null);
@@ -349,6 +391,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
       setAsked(going?.asked ?? "");
       setCuts(going ? !!going.cuts : guided);
       setSpares(going?.leftovers ?? "");
+      setPriorLeftovers(going?.priorLeftovers ?? []);
+      setLabelPreset(going?.labelPreset ?? "sheet");
       setCutSheets(going?.cutSheets ?? []);
       setLook(null);
       setFailed("");
@@ -427,7 +471,10 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const choose = (c: SheetColor) => {
     // An answer about one color says nothing about another.
     if (!same(color, c)) setLoose([]);
-    if (color && !same(color, c)) setSpares("");
+    if (color && !same(color, c)) {
+      setSpares("");
+      setPriorLeftovers([]);
+    }
     setEvery(false);
     setAll(null);
     setColor(c);
@@ -721,7 +768,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     const colors = every || !color ? (going?.file.colors ?? []) : [{ ...own, color: wordsOf(color), name: title, ...(first ? { first: first.map((v) => `${+v.toFixed(4)}mm`).join(" x ") } : {}) }];
     return {
       open: open.current!, bytes: file!.bytes, name: file!.name,
-      set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file!.pages ? undefined : wanted, leftovers: spares.trim() || undefined, cutSheets: going && cutSheets.length ? cutSheets : undefined, ...(approvalNow ? { approval: approvalNow } : {}) },
+      set: { asked: asked.trim() ? asked : undefined, colors, scale: scale || undefined, cuts: (cuts && !!color && !every) || undefined, pages: wanted.length === file!.pages ? undefined : wanted, leftovers: spares.trim() || undefined, priorLeftovers: priorLeftovers.length ? priorLeftovers : undefined, labelPreset: labelPreset === "thermal" ? "thermal" : undefined, cutSheets: going && cutSheets.length ? cutSheets : undefined, ...(approvalNow ? { approval: approvalNow } : {}) },
       ...(fixes ? { fixes } : {}),
       numbers: (c) => numbersOf(numbersOn(doc, file!.pdf.print, c, index.ctx), going?.file.last?.numbers[c]),
       page: async (k) => pages.find((p) => p.page === k) ?? readCutPage(open.current!, k),
@@ -742,7 +789,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
   const now = useMemo(() => (fresh ? rowsNow(look!.done, ticked, toCut, (c, id) => !!going?.file.released?.[c]?.some((q) => q.panel === id)) : null), [fresh, look, ticked, toCut, going?.file.released]);
   const releasing = now ? releaseText(now.rows, toCut) : "";
   const sorted = (all: string[]) => JSON.stringify([...all].sort());
-  const saved = !!savedKey && savedKey === key && !!going && !toCut.size && sorted(ticked) === sorted(going.file.answered ?? []) && JSON.stringify(going.file.released) === JSON.stringify(savedAs?.job.released) && spares.trim() === (going.file.leftovers ?? "") && JSON.stringify(cutSheets) === JSON.stringify(going.file.cutSheets ?? []) && JSON.stringify(approvalNow) === JSON.stringify(tidy(going.file.approval));
+  const saved = !!savedKey && savedKey === key && !!going && !toCut.size && sorted(ticked) === sorted(going.file.answered ?? []) && JSON.stringify(going.file.released) === JSON.stringify(savedAs?.job.released) && spares.trim() === (going.file.leftovers ?? "") && JSON.stringify(priorLeftovers) === JSON.stringify(going.file.priorLeftovers ?? []) && labelPreset === (going.file.labelPreset ?? "sheet") && JSON.stringify(cutSheets) === JSON.stringify(going.file.cutSheets ?? []) && JSON.stringify(approvalNow) === JSON.stringify(tidy(going.file.approval));
   const ready = !!(list?.count || counted.length);
   /** An older job that nobody has touched yet has nothing to lose. */
   const unsaved = guided && !!file && (color !== null || every) && !saved && !(savedAs && savedKey === null);
@@ -1105,7 +1152,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                   <ReleasePanels approvalNo={look!.done.items.find((q) => q.approval)?.no} rows={now.rows} units={(all ?? list!).units} busy={!!busy} picked={toCut} onRelease={(keys) => setPicks({ key, rows: new Set([...toCut, ...keys]) })} onBack={takeBack} onShow={(q) => { if (list) return showSize(q.id); const c = counted.find((k) => wordsOf(k.color) === q.color); const p = c?.list.pieces.find((k) => !k.out && k.id === q.id); if (p) lookAt(p.page, p.box); }} />
                   <p className="text-[11px] text-[#444]">{CUT_WARNING} Where the wall stands already, measure it first: <button className="underline" onClick={() => goTo("changes")}>Changes</button> has the list. Let the shop cut one panel from scrap before any real one.</p>
                   {every ? <span className="text-[11px] text-[#444]">With all colors there are no cutting files. Choose a single color for those.</span> : <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" aria-label="Also the cutting files" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
-                  {cuts && !every && !!color && <LeftoverPieces value={spares} busy={!!busy} onChange={setSpares} />}
+                  <label className="flex items-center gap-1">Labels <select className="mac-field" aria-label="Label format" disabled={!!busy} value={labelPreset} onChange={(e) => setLabelPreset(e.target.value === "thermal" ? "thermal" : "sheet")}><option value="sheet">Avery sheets</option><option value="thermal">4" x 2" thermal roll</option></select></label>
+                  {cuts && !every && !!color && <LeftoverPieces value={spares} busy={!!busy} priorCount={priorLeftovers.length} onChange={setSpares} onLoadPrior={(pieces) => setPriorLeftovers((prev) => { const seen = new Set(prev.map((p) => p.key)); return [...prev, ...pieces.filter((p) => !seen.has(p.key))]; })} onClearPrior={() => setPriorLeftovers([])} />}
                   <span className="flex items-center gap-2"><button className="mac-btn px-2" disabled={!!busy || laying || !ready} title="Cut list, marked PDF, sheet layouts, labels, questions and cutting files, together in a ZIP" onClick={() => void saveJob()}><b>Save Whole Job{"\u2026"}</b></button>{saved && <span role="status">Saved as it is now.</span>}</span>
                   {zipped && saved && (
                     <div className="border border-black p-1" aria-label="What to do now">
@@ -1130,7 +1178,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
                     {going && savedAs?.job.last && <RecutPanels busy={!!busy} several={savedAs.job.last.result.colors.length > 1} onRecut={recut} />}
                     <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste what the job giver wrote. Sizes and panel numbers in it are looked up on the sheets." onChange={(e) => setAsked(e.target.value)} />
                     {list && !every && <label className="flex items-start gap-1" title="The panels at true size as a drawing, and a DXF for every panel number"><input type="checkbox" className="mt-[3px]" checked={cuts} onChange={(e) => setCuts(e.target.checked)} /> Also the drawing and the cutting files</label>}
-                    {list && !every && cuts && <LeftoverPieces value={spares} busy={!!busy} onChange={setSpares} />}
+                    <label className="flex items-center gap-1">Labels <select className="mac-field" aria-label="Label format" disabled={!!busy} value={labelPreset} onChange={(e) => setLabelPreset(e.target.value === "thermal" ? "thermal" : "sheet")}><option value="sheet">Avery sheets</option><option value="thermal">4" x 2" thermal roll</option></select></label>
+                    {list && !every && cuts && <LeftoverPieces value={spares} busy={!!busy} priorCount={priorLeftovers.length} onChange={setSpares} onLoadPrior={(pieces) => setPriorLeftovers((prev) => { const seen = new Set(prev.map((p) => p.key)); return [...prev, ...pieces.filter((p) => !seen.has(p.key))]; })} onClearPrior={() => setPriorLeftovers([])} />}
                     {list && !every && going?.file.last && <CutSheets last={going.file.last.sheets ?? []} cut={cutSheets} busy={!!busy} onCut={setCutSheets} />}
                     {zipped?.stock.map((t) => <span key={t} className="text-[11px]">{t}</span>)}
                     <span className="flex flex-wrap items-center gap-2">

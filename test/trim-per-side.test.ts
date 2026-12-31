@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { hardwareArg, stockArg, trimArg } from "../src/api/commands/cutList";
+import { type StockCount, usedOf } from "../src/state/cutStock";
 
 describe("trim by side", () => {
   test("one amount, or one for all and those that differ", () => {
@@ -23,5 +24,10 @@ describe("trim by side", () => {
     expect(hardwareArg({ notches: "out" })).toEqual({ noNotches: true });
     expect(hardwareArg({ notches: "in" })).toEqual({ noNotches: false });
     expect(() => hardwareArg({ notches: "maybe" })).toThrow();
+  });
+  test("usedOf returns 0 instead of NaN or Infinity for zero-area stock", () => {
+    const stock = { width: 0, height: 1000 } as StockCount;
+    expect(usedOf(stock, { times: 1, places: [{ piece: 0, x: 0, y: 0, w: 100, h: 100, turned: false }] })).toBe(0);
+    expect(usedOf({ width: 1000, height: 0 } as StockCount, { times: 1, places: [] })).toBe(0);
   });
 });

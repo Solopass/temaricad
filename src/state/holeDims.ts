@@ -247,14 +247,25 @@ export function holeDims(doc: CadDocument, ctx: PrimContext | undefined, f: Foun
 
   const upright = panels.filter((p) => !angled.includes(p));
   const views: View[] = upright.length ? [{ panels: upright, axes: ["x", "y"], turned: false, to: same, at: same }] : [];
+  // Group angled panels that share the same slope angle (within 1 degree) for shared y views; keep x views per panel so differing plumb skews never project through another panel's frame.
+  const angleGroups: { angle: number; panels: HolePanel[] }[] = [];
   for (const p of angled) {
     const frame = frameOf(p)!;
     const origin = frame.at({ x: 0, y: 0 });
     const along = frame.at({ x: 1, y: 0 });
-    const u = { x: along.x - origin.x, y: along.y - origin.y };
+    const angle = Math.atan2(along.y - origin.y, along.x - origin.x);
+    const sameAngle = angleGroups.find((g) => Math.abs(Math.atan2(Math.sin(g.angle - angle), Math.cos(g.angle - angle))) < (Math.PI / 180));
+    if (sameAngle) sameAngle.panels.push(p);
+    else angleGroups.push({ angle, panels: [p] });
     views.push({ panels: [p], axes: ["x"], turned: true, to: frame.to, at: frame.at });
+  }
+  for (const g of angleGroups) {
+    const frame = frameOf(g.panels[0])!;
+    const origin = frame.at({ x: 0, y: 0 });
+    const along = frame.at({ x: 1, y: 0 });
+    const u = { x: along.x - origin.x, y: along.y - origin.y };
     views.push({
-      panels: [p], axes: ["y"], turned: true,
+      panels: g.panels, axes: ["y"], turned: true,
       to: (v) => ({ x: u.x * (v.x - origin.x) + u.y * (v.y - origin.y), y: u.x * (v.y - origin.y) - u.y * (v.x - origin.x) }),
       at: (v) => ({ x: origin.x + u.x * v.x - u.y * v.y, y: origin.y + u.y * v.x + u.x * v.y }),
     });

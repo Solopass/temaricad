@@ -21,7 +21,7 @@ import { pdfPrint } from "../io/pdfStamp";
 import { type ColorState, type Holding, NOT_RIGHT, type PanelState, type Released, STATES, countText, holdLines, reachOf, release, statesOf, totalOf, withReleased } from "./openQuestions";
 import { MEASURE_MARKED, SITE_TAB, measureMarked, measurePdf, siteTab, spanPlace } from "./siteFiles";
 import { AGAIN_ASK, MEASURE_FILE, type SiteSettled, type SiteTyped, type SpanNumber, TAKE_ASK, resultWords, siteItems, siteName, sitesOf, spanNumbers } from "./siteSizes";
-import { type NumberOf, WALLS_FILE, labelPdf, labelSheet, wallPdf, wallTab, wallWords, wallsOf } from "./wallLists";
+import { type LabelPreset, type NumberOf, WALLS_FILE, labelPdf, labelSheet, wallPdf, wallTab, wallWords, wallsOf } from "./wallLists";
 
 /** What was said about cutting. What is missing was not said, and is a question. */
 export interface JobRules {
@@ -76,6 +76,8 @@ export interface PanelJob extends JobRules {
   /** The numbers that lengths to measure on site have on paper already, and what is typed about them now. */
   spans?: SpanNumber[];
   site?: SiteTyped;
+  /** Label output format: Avery sheet pages (default) or single 4" x 2" thermal labels. */
+  labelPreset?: LabelPreset;
 }
 /** What one run came to, to say at the next one what is different. */
 export interface JobResult {
@@ -329,7 +331,7 @@ export async function panelJob(pages: CutPage[], bytes: Uint8Array, job: PanelJo
     notes.push(...marked.notes);
     if (m.stock?.sheets) put(`${fileStem(m.name)} sheet layouts.pdf`, stockPdf(m.list, m.name, m.stock));
   }
-  const paper = wallFiles(made, states, job.pdf);
+  const paper = wallFiles(made, states, job.pdf, undefined, job.labelPreset);
   for (const f of paper.files) put(f.name, f.data);
   if (site.spans.length) {
     put(MEASURE_FILE, measurePdf(site.spans, units, job.pdf, call));
@@ -356,8 +358,8 @@ export interface PaperLists {
   labels: { name: string; labels: number; sheets: number }[];
 }
 /** Labels for the panels of each color, and the lists per wall for all of them. */
-export function wallFiles(colors: { name: string; list: CutList }[], states: Map<string, PanelState>, pdf: string, numberOf?: NumberOf): PaperLists {
-  const made = colors.map((c) => ({ name: c.name, ...labelPdf(c, colors, states, pdf, numberOf) }));
+export function wallFiles(colors: { name: string; list: CutList }[], states: Map<string, PanelState>, pdf: string, numberOf?: NumberOf, labelPreset?: LabelPreset): PaperLists {
+  const made = colors.map((c) => ({ name: c.name, ...labelPdf(c, colors, states, pdf, numberOf, labelPreset) }));
   return {
     files: [...made.map((m) => ({ name: labelsFile(m.name), data: m.pdf })), { name: WALLS_FILE, data: wallPdf(colors, states, pdf, CUT_WARNING, numberOf) }],
     labels: made.map(({ name, labels, sheets }) => ({ name, labels, sheets })),
@@ -708,7 +710,7 @@ function summaryOf({ job, made, empty, sheets, items, units, others, opens, labe
   out.push(asks.length ? `TO ASK: ${n(asks.length, "question")}, in "${QUESTIONS_FILE}".` : "TO ASK: nothing was found.");
   if (job.answered?.length) out.push(`  ${n(job.answered.length, "question")} marked as answered ${job.answered.length === 1 ? "is" : "are"} left out.`);
   if (site.length) out.push("", "MEASURED ON SITE", ...site.map((l) => `  ${l}`));
-  out.push("", "LABELS AND LISTS PER WALL", ...labels.map((l) => `  "${labelsFile(l.name)}": ${n(l.labels, "label")}, one for every panel, on ${n(l.sheets, "sheet")}. Print at actual size (100%) on ${labelSheet(units)}. Every state starts on a sheet of its own, so you can print only the released ones.`), "  Stick a label on with its arrow to the top of the panel as it hangs. Its small picture shows the panel from the front.", `  "${WALLS_FILE}": every wall with its panels, to write in how many are cut, packed and hung.`);
+  out.push("", "LABELS AND LISTS PER WALL", ...labels.map((l) => `  "${labelsFile(l.name)}": ${n(l.labels, "label")}, one for every panel, on ${n(l.sheets, "sheet")}. Print at actual size (100%) on ${labelSheet(units, job.labelPreset)}. Every state starts on a sheet of its own, so you can print only the released ones.`), "  Stick a label on with its arrow to the top of the panel as it hangs. Its small picture shows the panel from the front.", `  "${WALLS_FILE}": every wall with its panels, to write in how many are cut, packed and hung.`);
   out.push("", "LOOK AT THIS YOURSELF", ...(know.length ? linesOf(know).map((l) => (l ? `  ${l}` : l)) : ["  Nothing was found."]), `  ${CHECK_WARNING}`, "", "FILES", ...files.map((f) => `  ${f}`), ...(notes.length ? ["", ...notes] : []));
   return `${out.join("\n")}\n`;
 }

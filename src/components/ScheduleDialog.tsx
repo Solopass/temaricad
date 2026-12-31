@@ -11,9 +11,9 @@ import { storeSession } from "../state/storeSession";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useEscape } from "./useEscape";
 
-type Field = "newMark" | "height" | "sill" | "type" | "remarks";
+type Field = "newMark" | "height" | "sill" | "type" | "roughOpening" | "hardware" | "remarks";
 type Edits = Record<string, Partial<Record<Field, string>>>;
-const NAMES: Record<Field, string> = { newMark: "Number", height: "Height", sill: "Sill height", type: "Type", remarks: "Remarks" };
+const NAMES: Record<Field, string> = { newMark: "Number", height: "Height", sill: "Sill height", type: "Type", roughOpening: "Rough opening", hardware: "Hardware", remarks: "Remarks" };
 
 export function ScheduleDialog({ onClose }: { onClose(): void }) {
   useEscape(onClose);
@@ -90,7 +90,7 @@ export function ScheduleDialog({ onClose }: { onClose(): void }) {
       <table className="w-full">
         <thead>
           <tr className="text-left">
-            {["Number", each ? "Location" : "Quantity", "Width", "Height", ...(kind === "window" ? ["Sill height"] : ["Hand"]), "Type", "Remarks"].map((h) => (
+            {["Number", each ? "Location" : "Quantity", "Width", "Height", ...(kind === "window" ? ["Sill height"] : ["Hand"]), "Type", "Rough opening", "Hardware", "Remarks"].map((h) => (
               <th key={h} className="px-[2px]">
                 {h}
               </th>
@@ -105,8 +105,10 @@ export function ScheduleDialog({ onClose }: { onClose(): void }) {
               <td className="whitespace-nowrap px-[2px]">{size(r.width)}</td>
               {field(kind, r, "height", 72)}
               {kind === "window" ? field(kind, r, "sill", 72) : <td className="px-[2px]">{r.hand}</td>}
-              {field(kind, r, "type", 120)}
-              {field(kind, r, "remarks", 170)}
+              {field(kind, r, "type", 100)}
+              {field(kind, r, "roughOpening", 90)}
+              {field(kind, r, "hardware", 95)}
+              {field(kind, r, "remarks", 130)}
             </tr>
           ))}
         </tbody>
@@ -116,7 +118,7 @@ export function ScheduleDialog({ onClose }: { onClose(): void }) {
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-6" onPointerDown={onClose}>
       <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Door and Window Schedule" style={{ outline: "1px solid #000", outlineOffset: -4 }} onPointerDown={(e) => e.stopPropagation()}>
-        <div className="flex w-[720px] flex-col gap-2 p-4 text-[12px]">
+        <div className="flex w-[880px] max-w-[96vw] flex-col gap-2 p-4 text-[12px]">
           <b>Door and Window Schedule</b>
           {all.length ? (
             <>
