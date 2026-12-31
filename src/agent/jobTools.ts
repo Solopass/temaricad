@@ -15,11 +15,12 @@ import { carryJob } from "../state/carryJob";
 import { type JobItem, SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
 import { sheetsText } from "../state/fullSheets";
 import { countText, totalOf } from "../state/openQuestions";
+import { doubtfulHoles, drawnParts } from "../state/panelParts";
 import { openPdf } from "../state/pdfFile";
 import { edgesSaid, measuredSaid, numbersIn, percentSaid, sizeSaid, takeSaid, typedSize } from "./askedAmounts";
 import { recutJob, recutLines } from "../state/recut";
 import { today } from "../state/savedJob";
-import { SHEETS_TOO, boughtOf, bytesOf, jobSheets, n, short, statusOf, tellUser, tooManyPages } from "./cutTools";
+import { SHEETS_TOO, boughtOf, brief, bytesOf, jobSheets, n, short, statusOf, tellUser, tooManyPages } from "./cutTools";
 import { type AgentHost, type Args, type Handler, fail, obj, onlyKeys, store } from "./common";
 import { fromBase64, openMade, toBase64 } from "./fileTools";
 
@@ -158,8 +159,15 @@ function approvalTold(run: ListRun | HolesRun, holes: boolean) {
   };
 }
 
-/** Questions and things to look at: all of them where they fit, else the first and where the rest stands. */
-const lines = (items: JobItem[], most: number) => short(items.map((q) => `${q.no}. ${wordingOf(q)}`), most);
+// A local model has little memory, and its tools take most of it: a long answer here and it can say nothing any more.
+// So each line is cut short. The files in the folder have everything in full.
+/** Questions and things to look at: the first of them, each in short, and how many more stand in the files. */
+const lines = (items: JobItem[], most: number, width: number) => short(items.map((q) => brief(`${q.no}. ${wordingOf(q)}`, width)), most);
+/** Holes to compare with the sheet, among all panels of the drawing or those named. */
+function doubtfulIn(run: HolesRun, only: string[]): string[] {
+  const d = drawnParts(run.done.doc);
+  return doubtfulHoles(d.groups.flatMap((g) => g.parts)).filter((m) => !only.length || only.includes(m));
+}
 
 /** Everything both answers have, and the files for the bridge. */
 async function handOver(run: ListRun | HolesRun, a: Args, was: Before, host: AgentHost, corrections: Uint8Array | null) {
@@ -188,9 +196,9 @@ async function handOver(run: ListRun | HolesRun, a: Args, was: Before, host: Age
       files: files.map((f) => f.name).filter((f) => f !== JOB_FILE && f !== FIXES_FILE),
       ...(opened ? ("token" in opened ? { openNow: `${DRAWING_FILE} is the open drawing now.` } : { notOpened: `${opened.why} The drawing of the job is written, as "${path}": open_drawing opens it.` }) : {}),
       rules: rulesIn(run.job),
-      questions: lines(asks, 25),
-      lookAt: lines(look, 15),
-      ...(run.changes ? { changes: run.changes.length ? short(run.changes, 25) : run.kind === "holes" ? "Nothing in the holes." : "Nothing in the counts, sizes and folds." } : {}),
+      questions: lines(asks, 20, 120),
+      lookAt: lines(look, 6, 120),
+      ...(run.changes ? { changes: run.changes.length ? short(run.changes.map((c) => brief(c)), 15) : run.kind === "holes" ? "Nothing in the holes." : "Nothing in the counts, sizes and folds." } : {}),
       ...(kept ? { kept: `Somebody had changed the drawing since the last run. That one is now "${kept}".` } : {}),
     },
     asks: asks.length,
@@ -305,10 +313,10 @@ export const JOB_HANDLERS: Record<string, Handler> = {
         ...set_.told,
         status: statusOf(unsure, count),
         colors: lists.map((l) => ({ color: l.name, panels: l.list.count, sizes: l.list.sizes.length, faceArea: areaText(l.list.face, l.list.units), ...(l.list.fold ? { cutArea: areaText(l.list.order, l.list.units) } : {}), ...(l.stock ? { fullSheets: boughtOf(l.list, l.stock) } : {}), doubtful: unsureIn(l) })),
-        waiting: short(waitingIn(run.done), 25),
-        ...(shaped.length ? { notRectangles: short(shaped.map((s) => `${s.id}: ${s.count} x ${lengthText(s.width, s.units)} x ${lengthText(s.height, s.units)}${s.words ? `, ${s.words}` : ""}`), 12) } : {}),
+        waiting: short(waitingIn(run.done).map((w) => brief(w, 100)), 3),
+        ...(shaped.length ? { notRectangles: short(shaped.map((s) => s.id), 15) } : {}),
         ...(others.length ? { notInThisJob: short(others, 12) } : {}),
-        ...(c ? { cuttingFiles: { files: c.files, forPanels: c.inFiles, of: c.panels, ...(c.sheets ? { onFullSheets: short(sheetsText(c.sheets), 8) } : {}), ...(c.left.length ? { withoutFile: c.left.map((l) => ({ panels: l.panels.slice(0, 20).join(", "), why: l.why })) } : {}), ...(c.renamed.length ? { newNumbers: short(c.renamed.map((r) => `${r.from} is ${r.to}`), 20) } : {}), check: short(c.check, 8) } } : {}),
+        ...(c ? { cuttingFiles: { files: c.files, forPanels: c.inFiles, of: c.panels, ...(c.sheets ? { onFullSheets: short(sheetsText(c.sheets), 8) } : {}), ...(c.left.length ? { withoutFile: c.left.map((l) => ({ panels: l.panels.slice(0, 20).join(", "), why: brief(l.why) })) } : {}), ...(c.renamed.length ? { newNumbers: short(c.renamed.map((r) => `${r.from} is ${r.to}`), 20) } : {}), check: short(c.check.map((t) => brief(t)), 6) } } : {}),
         ...told,
         tellUser: `${tellUser(unsure, lists.every((l) => l.list.fold), lists.every((l) => l.list.waste !== null), lists.reduce((s, l) => s + l.list.pieces.filter((p) => p.hand === "size" && !p.out).length, 0), shaped.reduce((s, q) => s + q.count, 0))} Also say: ${ASK(asks)}${c ? `that nobody has checked the cutting files, and every point of their check${c.sheets ? " and of onFullSheets" : ""}; ` : ""}how many panels wait for an answer, as in waiting; ${set_.say}the folder. Never call panels ready to cut, also those without an open question: only the user releases panels.${lists.some((l) => l.stock) ? SHEETS_TOO : ""}`,
         next: `The job is done, so don't count, read or draw these panels again. ${c ? 'If the user gave the drawing or the cutting files a name of their own: save_drawing with it, and export_panel_cuts without panels. ' : ""}correct_cut_list and export_cut_list go on from this list. ${again(told.folder, "run_cut_list_job")}`,
@@ -374,14 +382,15 @@ export const JOB_HANDLERS: Record<string, Handler> = {
       const holes = made.reduce((s, p) => s + p.holes, 0);
       const cut = told.files.includes("Cutting files.zip");
       const set_ = approvalTold(run, true);
+      const doubtful = doubtfulIn(run, []);
       return {
         ...set_.told,
-        status: `NOT CHECKED: ${n(holes, "hole")} on ${n(made.length, "panel")}.`,
+        status: `NOT CHECKED: ${n(holes, "hole")} on ${n(made.length, "panel")}.${doubtful.length ? ` DOUBTFUL holes on ${doubtful.slice(0, 20).join(", ")}.` : ""}`,
         waiting: countText(totalOf(run.done.open)),
-        panels: short(made.map((p) => `${p.panel}, ${p.size}: ${n(p.holes, "hole")}, ${p.across} across, ${p.down} down`), 40),
+        panels: made.length > 8 ? made.map((p) => `${p.panel} (${p.holes})`).join(", ") + ": holes on each panel, the places are in the files" : made.map((p) => `${p.panel}, ${p.size}: ${n(p.holes, "hole")}, ${p.across} across, ${p.down} down`),
         ...(result.bare.length ? { stayWithoutHoles: result.bare } : {}),
         ...told,
-        tellUser: `Say in your answer: which panels got holes${result.bare.length ? ` and that ${result.bare.slice(0, 20).join(", ")} stay without` : ""}; ${ASK(asks)}${cut ? "that the cutting files are only for the panels that got holes; " : "that there are no cutting files yet and why; "}that nobody has checked the holes, and an engineer has to agree before anyone drills; ${set_.say}the folder. Never call it ready to cut or drill.`,
+        tellUser: `Say in your answer: which panels got holes${result.bare.length ? ` and that ${result.bare.slice(0, 20).join(", ")} stay without` : ""}; ${doubtful.length ? `by their numbers, that the holes of ${doubtful.slice(0, 20).join(", ")} are doubtful and have to be compared with the sheet; ` : ""}${ASK(asks)}${cut ? "that the cutting files are only for the panels that got holes; " : "that there are no cutting files yet and why; "}that nobody has checked the holes, and an engineer has to agree before anyone drills; ${set_.say}the folder. Never call it ready to cut or drill.`,
         next: `The job is done, with the dimensions from the edges, so don't read these panels or copy holes again. If the user gave the drawing a name of its own: save_drawing with it. For cutting files of all panels of the sheet, or under a name of its own: export_panel_cuts without panels. ${again(told.folder, "run_hole_job")}`,
         ...sent,
       };
@@ -476,7 +485,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
           new: count("new"),
           gone: count("gone"),
           ...(report.retired.length ? { retired: short(report.retired, 30) } : {}),
-          changes: short(report.lines, 25),
+          changes: short(report.lines.map((c) => brief(c)), 15),
           ...told,
           tellUser: `Say what changed (${n(report.same, "panel")} unchanged, ${n(count("changed"), "changed")}, ${n(count("new"), "new")}, ${n(count("gone"), "gone")})${report.retired.length ? `; that the retired panel numbers (${report.retired.slice(0, 20).join(", ")}) must not be cut any more` : ""}; ${ASK(asks)}that "What changed.txt" and "What changed marked.pdf" are in the folder; and that nobody has checked the updated job yet.`,
           next: `The job is now updated for the new PDF in folder ${JSON.stringify(told.folder)}. Don't rerun the old PDF. ${again(told.folder, carried.run.kind === "holes" ? "run_hole_job" : "run_cut_list_job")}`,
