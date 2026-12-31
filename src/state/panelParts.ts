@@ -43,6 +43,29 @@ export interface PanelPart {
   rings: Vec2[][];
   holes: PartHole[];
 }
+/** Holes that the program itself could not place for certain. */
+const unsureHoles = (p: PanelPart) => p.panel.holes.some((h) => h.circles.some((c) => c.tags?.includes(DOUBT_TAG)));
+
+/**
+ * Panels whose whole pattern sits to one side: a little further from one edge than from the other, where the rest of the
+ * sheet is the same from both. Sheets are drawn like that by mistake, and then every hole of the panel is off.
+ */
+function asideHoles(all: PanelPart[]): PanelPart[] {
+  const lean = all.flatMap((p) => {
+    const x = p.holes.map((h) => h.c.x);
+    if (p.rings[0].length !== 4 || x.length < 4 || Math.max(...x) - Math.min(...x) < 100) return [];
+    return [{ p, by: Math.abs(Math.min(...x) - (p.width - Math.max(...x))) }];
+  });
+  // Where many panels differ from side to side, that is how this job is laid out.
+  if (lean.filter((q) => q.by <= 1.6).length < 0.8 * lean.length) return [];
+  return lean.filter((q) => q.by > 6.4 && q.by < 12.7).map((q) => q.p);
+}
+
+/** Numbers of the panels whose holes have to be compared with the sheet before anyone drills. */
+export function doubtfulHoles(all: PanelPart[]): string[] {
+  return [...new Set([...all.filter(unsureHoles), ...asideHoles(all)].map((p) => p.mark))];
+}
+
 /** Panels that are cut alike. */
 export interface PartGroup {
   mark: string;
@@ -263,7 +286,6 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   let clipped = false;
   const unclipped: string[] = [];
   const doubtOf = (p: PanelPart) => originOf(p.panel.e)?.doubt;
-  const unsureHoles = (p: PanelPart) => p.panel.holes.some((h) => h.circles.some((c) => c.tags?.includes(DOUBT_TAG)));
   // Where other panels have their holes, one without them is most likely not finished, and its file has to say so by itself.
   const most = Math.max(0, ...all.map((p) => p.holes.length), ...d.flats.map((f) => f.holes.length));
   /** Holes are still to come: none, or a single one on a panel large enough for more. */
@@ -421,6 +443,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
   for (const [why, ps] of doubtful.slice(0, 12)) by(`Not sure. ${why.replace(/\.$/, "")}`, ps);
   if (doubtful.length > 12) by("Not sure, for other reasons, in the last column of the list", doubtful.slice(12).flatMap(([, ps]) => ps));
   by("Holes in places that are not certain", all.filter(unsureHoles));
+  by("Holes stand further from one side edge than from the other, unlike on the other panels", asideHoles(all));
   const noneNeeded = all.filter((p) => !p.holes.length && p.panel.none).map((p) => p.mark);
   const bare = [...all.filter((p) => !p.holes.length).map((p) => p.mark), ...d.flats.filter((f) => !f.holes.length).map((f) => f.mark ?? "a panel without a number")];
   if (bare.length < all.length + d.flats.length) { if (bare.length) check.push(`WITHOUT HOLES: ${names(bare)}. Their files hold only the outline and have NO HOLES in the name. Don't cut them before somebody has said that they need none${noneNeeded.length ? ` (the drawing says so for ${names(noneNeeded)})` : ""}.`); }

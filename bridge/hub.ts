@@ -8,7 +8,7 @@ import { AGENT_TOOLS } from "../src/agent/toolDefs";
 export const DEFAULT_ORIGINS = ["http://127.0.0.1:5183", "http://localhost:5183", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 const PATH = "/temaricad";
 /** Files travel base64 in messages: allow a 20 MB drawing plus overhead. */
-const MAX_MESSAGE = 64 * 1024 * 1024;
+const MAX_MESSAGE = 512 * 1024 * 1024;
 
 export interface HubOptions {
   port: number;
@@ -19,6 +19,8 @@ export interface HubOptions {
   confirmTimeoutMs?: number;
   /** For tools that read a sheet set. */
   slowTimeoutMs?: number;
+  /** Seconds of silence after which the app's connection is taken for dead. */
+  idleSeconds?: number;
   /** How long a call waits for the app to connect first. */
   connectWaitMs?: number;
   log?(msg: string): void;
@@ -121,6 +123,9 @@ export function startHub(opts: HubOptions): Hub {
     },
     websocket: {
       maxPayloadLength: MAX_MESSAGE,
+      // A long job keeps the app too busy to answer pings. Bun's own 120 s cut such a job off before its answer;
+      // 960 s is the most it takes, and well over the wait for a slow tool.
+      idleTimeout: opts.idleSeconds ?? 960,
       open(ws) {
         if (app) {
           ws.close(1013, "already connected");

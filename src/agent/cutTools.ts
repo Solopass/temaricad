@@ -97,6 +97,8 @@ async function read(a: Args): Promise<{ of: OpenSheets; pages: number[] }> {
 
 export const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
 export const short = <T,>(list: T[], most: number) => (list.length > most ? { first: list.slice(0, most), more: list.length - most } : list);
+/** A long sentence cut at a word, for answers that a small model has to hold in its memory. */
+export const brief = (s: string, most = 140) => (s.length > most ? `${s.slice(0, s.lastIndexOf(" ", most) || most).replace(/[,;:]$/, "")} …` : s);
 const checksIn = (checks: CutCheck[], most: number) => short(checks.map((c) => (c.page ? `Page ${c.page}: ${c.text}` : c.text)), most);
 const unsureIn = (l: CutList) => l.sizes.reduce((s, q) => s + q.unsure, 0);
 /** Panels that aren't plain rectangles: notched ones, and ones cut at an angle. */
