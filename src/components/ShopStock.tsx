@@ -1,22 +1,67 @@
 // What the shop has already: pieces left over from earlier jobs, and the full sheets and pieces of this job that are cut. All
 // go into the next Save Whole Job: released panels are cut from the pieces first, and what is cut is not laid out again.
-import { leftoversArg } from "../state/jobFile";
-import type { CutSheet } from "../state/fullSheets";
+import { useState } from "react";
+import { isTauri, openFile, readChosen } from "../io/platform";
+import { leftoversArg, readJobZip } from "../state/jobFile";
+import type { CutSheet, Leftover } from "../state/fullSheets";
 
-export function LeftoverPieces({ value, busy, onChange }: { value: string; busy: boolean; onChange(value: string): void }) {
+export function LeftoverPieces({ value, busy, priorCount = 0, onChange, onLoadPrior, onClearPrior }: { value: string; busy: boolean; priorCount?: number; onChange(value: string): void; onLoadPrior?(pieces: Leftover[], from: string): void; onClearPrior?(): void }) {
+  const [loadError, setLoadError] = useState("");
   let wrong = "";
   try {
     leftoversArg(value);
   } catch (e) {
     wrong = (e as Error).message;
   }
+  const readZip = (bytes: Uint8Array, name: string) => {
+    if (!onLoadPrior) return;
+    setLoadError("");
+    try {
+      const saved = readJobZip(bytes, name);
+      const pieces = saved.job.last?.leftovers ?? [];
+      if (!pieces.length) {
+        setLoadError(`"${name}" has no leftover pieces from its last run.`);
+        return;
+      }
+      onLoadPrior(pieces, name);
+    } catch (e) {
+      setLoadError((e as Error).message);
+    }
+  };
+  const loadFromJob = async () => {
+    if (!onLoadPrior) return;
+    setLoadError("");
+    try {
+      const f = await openFile([{ name: "Saved job", extensions: ["zip"] }]);
+      if (f) readZip(new Uint8Array(f.bytes), f.name);
+    } catch (e) {
+      setLoadError((e as Error).message);
+    }
+  };
   return (
-    <label className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2">
-      <b>Leftover pieces you have from earlier jobs</b>
-      <input className="mac-field" aria-label="Leftover pieces" disabled={busy} value={value} placeholder="30x60; 24x48 x 3" onChange={(e) => onChange(e.target.value)} />
+    <div className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2" role="group" aria-label="Leftover pieces from earlier jobs">
+      <label className="flex flex-col gap-1">
+        <b>Leftover pieces you have from earlier jobs</b>
+        <input className="mac-field" aria-label="Leftover pieces" disabled={busy} value={value} placeholder="30x60; 24x48 x 3" onChange={(e) => onChange(e.target.value)} />
+      </label>
+      {onLoadPrior && (
+        <span className="flex flex-wrap items-center gap-2 text-[11px]">
+          <label className="mac-btn cursor-pointer px-2" onClick={(e) => { if (isTauri()) { e.preventDefault(); if (!busy) void loadFromJob(); } }}>
+            Load from Saved Job{"\u2026"}
+            <input type="file" accept=".zip" aria-label="Load leftovers from saved job ZIP" disabled={busy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void readChosen(f).then((b) => readZip(b, f.name)).catch((x: Error) => setLoadError(x.message)); e.target.value = ""; }} />
+          </label>
+          {priorCount > 0 && (
+            <>
+              <span>{priorCount} carried from earlier job{priorCount === 1 ? "" : "s"}.</span>
+              {onClearPrior && <button type="button" className="underline" disabled={busy} onClick={onClearPrior}>Clear</button>}
+            </>
+          )}
+        </span>
+      )}
       <span className="text-[11px] text-[#444]">Can stay empty. Width x height in inches (the width as the panel hangs), and "x 3" for three alike. Only pieces of this color. Released panels are cut from them first, when you save the whole job. It needs the size of a full sheet. Keep a piece here after the shop has cut it, and mark it at Changes.</span>
       {wrong && <span className="text-[11px] text-[#b00018]">{wrong}</span>}
-    </label>
+      {loadError && <span className="text-[11px] text-[#b00018]">{loadError}</span>}
+    </div>
   );
 }
 
@@ -43,7 +88,10 @@ export function CutSheets({ last, cut, busy, onCut }: { /** The sheets of the la
           <p className="text-[11px] text-[#444]">Mark what the shop has cut, by the numbers of the last saved files. Then save the whole job again: the new files leave those panels out.</p>
           <ul className="flex max-h-[130px] flex-col gap-1 overflow-auto">
             {earlier.map((c) => row(c, c.times, c.times))}
-            {last.map((s) => row(s, s.times, cut.find((c) => c.name === s.name)?.times ?? 0))}
+            {last.map((s) => {
+              const now = cut.find((c) => c.name === s.name)?.times ?? 0;
+              return row(s, Math.max(s.times, now), now);
+            })}
           </ul>
           {last.length > 1 && <button className="mac-btn mt-1 px-2" disabled={busy} onClick={() => onCut([...earlier, ...last])}>All of these are cut</button>}
         </>

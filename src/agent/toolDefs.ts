@@ -578,6 +578,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         notches: { type: "string", enum: ["in", "out"], description: "out: profile and fasteners leave out notches and slanted edges. Only as the user says." },
         measured: { type: "string", description: 'Lengths measured on site, by their number in What to measure on site.pdf: "S-1 = 225 1/2\\"". Only as the user gives it.' },
         take: { type: "string", description: 'Which panels take up a site measurement difference, only when the user decides it: "S-1 = right" or "S-1 = joints".' },
+        leftovers: { type: "string", description: 'Leftover pieces already in the shop, width x height in inches, separated by ";": "30x60; 24x48 x 3". Only as the user gives it.' },
+        alreadyCut: { type: "string", description: 'Full sheets or leftover pieces of the last run already cut: "1, 2, 4 x 3" or "L1". Only as the user says.' },
         approvalSet: APPROVAL_SET,
         folder: FOLDER,
         answered: ANSWERED,

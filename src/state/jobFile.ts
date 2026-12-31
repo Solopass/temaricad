@@ -20,11 +20,11 @@ import { type Approval, SIGNED_FILE, wantsSet, withSet } from "./approval";
 import { type CutNumber, type CutPage, hexOf, readCutPage, wordsOf } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import type { Place } from "./firstCheck";
-import { type CutSheet, type Leftover, sheetsText, cutSheetOf, markCut } from "./fullSheets";
+import { type CutSheet, type Leftover, leftoversFrom, sheetsText, cutSheetOf, markCut } from "./fullSheets";
 import { pdfSource } from "./ontoPdf";
 import type { SiteTyped, SpanNumber } from "./siteSizes";
 import { type Holding, type Released } from "./openQuestions";
-import type { NumberOf } from "./wallLists";
+import type { LabelPreset, NumberOf } from "./wallLists";
 import { spanPlace } from "./siteFiles";
 import { type JobColor, type JobItem, colorsOf, type JobDone, type SameAnswer, type JobResult, type JobRules, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, changesOf, needsAmount, panelJob, recalledIn, rulesFor, wallFiles, wordingOf } from "./panelJob";
 import type { OpenPdf } from "./pdfFile";
@@ -72,7 +72,9 @@ export interface JobFile extends Typed, TypedHoles {
   minLeftover?: [short: number, long: number];
   /** Leftover pieces from a prior job (from `leftoversFrom`) to consume before cutting new full sheets. */
   priorLeftovers?: Leftover[];
-  last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string; /** The full sheets that may be cut. */ sheets?: CutSheet[] };
+  /** Label output format: Avery sheet pages (default) or single 4" x 2" thermal labels. */
+  labelPreset?: LabelPreset;
+  last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string; /** The full sheets that may be cut. */ sheets?: CutSheet[]; /** Portable leftover pieces exported from full sheets for reuse in later jobs. */ leftovers?: Leftover[] };
 }
 
 /** `93 1/2x23 1/2` or a list of them, in inches unless they say another unit. */
@@ -308,7 +310,7 @@ export async function countJob(i: JobInput, { last, job, answered, read, fixes: 
     if (i.stop?.()) return undefined;
     pages.push(await read(k));
   }
-  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { fixes: kept } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.approval ? { approval: job.approval } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last?.spans ? { spans: last.spans } : {}), ...(i.site ? { site: i.site } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
+  const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { fixes: kept } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.approval ? { approval: job.approval } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last?.spans ? { spans: last.spans } : {}), ...(i.site ? { site: i.site } : {}), ...(job.labelPreset ? { labelPreset: job.labelPreset } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
   if (!done) return undefined;
   const fixes = done.fixes ?? kept;
   const cut = (l: JobDone["lists"][number]) => {
@@ -336,7 +338,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     if (i.stop?.()) return undefined;
     if (made.zip) done.files.push({ name: CUTS_FILE, data: made.zip });
     // The label on a panel has the number of the file it was cut from.
-    if (made.renamed.length) for (const f of wallFiles(done.lists, done.states, i.name, (p) => made!.numbers.get(p.key) ?? p.id).files) done.files.find((q) => q.name === f.name)!.data = f.data;
+    if (made.renamed.length) for (const f of wallFiles(done.lists, done.states, i.name, (p) => made!.numbers.get(p.key) ?? p.id, job.labelPreset).files) done.files.find((q) => q.name === f.name)!.data = f.data;
     done.summary += cutsText(made);
     done.files.find((f) => f.name === SUMMARY_FILE)!.data = done.summary;
   }
@@ -363,7 +365,7 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     ...(done.fixes ?? (i.same?.length ? begun.fixes : undefined) ? { fixes: done.fixes ?? begun.fixes } : {}),
     ...(made ? { cuts: made, drawing } : {}),
     files: done.files,
-    job: { ...without(job, "released"), ...(approval ? { approval } : {}), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}), ...(made?.sheets ? { sheets: [...made.sheets.files.filter((f) => !f.held && !f.unreleased).map(cutSheetOf), ...made.sheets.pieces] } : {}) } },
+    job: { ...without(job, "released"), ...(approval ? { approval } : {}), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}), ...(made?.sheets ? { sheets: [...made.sheets.files.filter((f) => !f.held && !f.unreleased).map(cutSheetOf), ...made.sheets.pieces], leftovers: leftoversFrom(made.sheets) } : {}) } },
     stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$|^What to measure (?:on site|marked)\.pdf$|^Approval (?:set\.pdf|message\.txt)$/),
     changes: last ? [...(done.approval?.stops ?? []).map((l) => `STOP. ${l}`), ...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
   };
@@ -425,7 +427,8 @@ export async function runHoleJob(i: JobInput): Promise<HolesRun | undefined> {
   };
   const kept = job.kept && pattern(rules) === pattern(holeRules(i.old ?? {})) ? job.kept : undefined;
   if (!kept) delete job.kept;
-  const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(job.asked ? { asked: job.asked } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { kept } : {}), ...(last?.holes ? { before: last.holes } : {}), ...(job.approval ? { approval: job.approval } : {}) }, newId);
+  const hw = rulesOf(job).hardware;
+  const done = holeJob(on.s, cut, i.bytes, on.read, { pdf: i.name, ...rules, ...(hw && Object.keys(hw).length ? { hardware: hw } : {}), ...(job.asked ? { asked: job.asked } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { kept } : {}), ...(last?.holes ? { before: last.holes } : {}), ...(job.approval ? { approval: job.approval } : {}) }, newId);
   // With the changes that were made now.
   let approval = done.approval?.record ?? job.approval;
   const cantDraw = i.withoutOwnPages && !i.details && !!job.approval?.info?.own;

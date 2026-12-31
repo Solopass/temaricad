@@ -14,3 +14,9 @@ test("rough panel weights: by the material that a name says, or none", () => {
   expect(weightText(sizeKilos(size, m), "in")).toBe("about 55 lb");
   expect(weightText(24.8, "mm")).toBe("about 25 kg");
 });
+
+test("sizeKilos returns 0 instead of NaN or Infinity for zero-area panels", () => {
+  const m = materialOf("ACM")!;
+  expect(sizeKilos({ face: 0, width: 0, height: 2000, cutWidth: 0, cutHeight: 2000 }, m)).toBe(0);
+  expect(sizeKilos({ face: 1000, width: 1000, height: 0, cutWidth: 1000, cutHeight: 0 }, m)).toBe(0);
+});

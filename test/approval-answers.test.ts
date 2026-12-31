@@ -100,3 +100,51 @@ test("the command line records an answer", () => {
   expect(cli(out, "--change-made", "1").stdout).toContain("panels are approved");
   expect(JSON.parse(readFileSync(join(out, "job.json"), "utf8")).approval.answers[0].changes[0].done).toBe(true);
 });
+
+test("recordAnswer rejects a blank date and deduplicates walls and panels", () => {
+  expect(() => recordAnswer(base, { result: "approved", by: "J. Doe", date: "   " })).toThrow("date");
+  const a = recordAnswer(base, {
+    result: "approved",
+    by: "J. Doe",
+    date: " 2026-03-10 ",
+    walls: ["north", "North"],
+    panels: ["P-1", "p-1"],
+  });
+  expect(a.answers![0].date).toBe("2026-03-10");
+  expect(a.answers![0].walls).toEqual(["North"]);
+  expect(a.answers![0].panels).toEqual(["P-1"]);
+});
+
+test("a completed change on a later answer captures resized panels even if a superseded earlier answer had an open change", () => {
+  const first = recordAnswer(base, {
+    result: "changes",
+    by: "J. Doe",
+    date: "2026-03-05",
+    walls: ["North"],
+    changes: [{ text: "old un-done change", touches: ["P-2"] }],
+  });
+  const second = recordAnswer(first, {
+    result: "changes",
+    by: "J. Doe",
+    date: "2026-03-06",
+    walls: ["North"],
+    changes: [{ text: "new change", touches: ["P-2"] }],
+  });
+  const made = changesMade(second, [2]);
+  const now = rows(sent[0], panel("North", "P-2", 750), sent[2]);
+  const judged = judge(made, now, "in");
+  expect([...judged.approved].sort()).toEqual(["North P-1 0", "North P-1 1", "North P-1 2", "North P-2 0"]);
+  expect(judged.record.answers![1].changes![0].became).toHaveLength(1);
+  expect(judged.record.answers![1].changes![0].became![0].width).toBe(750);
+});
+
+test("the command line takes no --panels without a value and no folder as the signed copy", () => {
+  const dir = mkdtempSync(join(tmpdir(), "answers-"));
+  const pdf = join(dir, "wall.pdf");
+  writeFileSync(pdf, pdfOf(cutSheet()));
+  const out = join(dir, "job");
+  const cli = (...a: string[]) => tcad(["job", ...a]);
+  expect(cli(pdf, "--out", out, "--color", "oak", "--approval-set").stderr).toBe("");
+  expect(cli(out, "--approval", "approved", "--by", "J. Doe", "--panels").stderr).toContain("needs a value");
+  expect(cli(out, "--approval", "approved", "--by", "J. Doe", "--signed", dir).stderr).toContain("signed copy");
+});

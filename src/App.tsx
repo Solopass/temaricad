@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { MenuBar } from "./components/MenuBar";
 import { AgentBridgePanel } from "./components/AgentBridgePanel";
 import { AgentPanel } from "./components/AgentPanel";
@@ -24,14 +24,14 @@ import { NotesPalette } from "./components/NotesPalette";
 import { CutDialog } from "./components/CutDialog";
 import { CornersDialog } from "./components/CornersDialog";
 import { HolesDialog } from "./components/HolesDialog";
-import { CompareDialog } from "./components/CompareDialog";
-import { FirstCheckDialog } from "./components/FirstCheckDialog";
-import { CutListDialog } from "./components/CutListDialog";
+const CompareDialog = lazy(() => import("./components/CompareDialog").then((m) => ({ default: m.CompareDialog })));
+const FirstCheckDialog = lazy(() => import("./components/FirstCheckDialog").then((m) => ({ default: m.FirstCheckDialog })));
+const CutListDialog = lazy(() => import("./components/CutListDialog").then((m) => ({ default: m.CutListDialog })));
 import { FoldedPanelDialog } from "./components/FoldedPanelDialog";
-import { HoleJobDialog } from "./components/HoleJobDialog";
+const HoleJobDialog = lazy(() => import("./components/HoleJobDialog").then((m) => ({ default: m.HoleJobDialog })));
 import { type OpenedJob, takeJob } from "./state/savedJob";
-import { PdfImportDialog } from "./components/PdfImportDialog";
-import { PdfPanelsDialog } from "./components/PdfPanelsDialog";
+const PdfImportDialog = lazy(() => import("./components/PdfImportDialog").then((m) => ({ default: m.PdfImportDialog })));
+const PdfPanelsDialog = lazy(() => import("./components/PdfPanelsDialog").then((m) => ({ default: m.PdfPanelsDialog })));
 import { RevisionsDialog } from "./components/RevisionsDialog";
 import { ElevationsDialog } from "./components/ElevationsDialog";
 import { FoundationDialog } from "./components/FoundationDialog";
@@ -299,13 +299,13 @@ export default function App() {
       {cutting && <CutDialog onClose={() => setCutting(false)} />}
       {corners && <CornersDialog onClose={() => setCorners(false)} />}
       {holes && <HolesDialog onClose={() => setHoles(false)} />}
-      {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}
-      {pdfImport && <PdfImportDialog onClose={() => setPdfImport(false)} />}
-      {firstCheck && <FirstCheckDialog onClose={() => setFirstCheck(false)} />}
-      {cutList && <CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} onClose={() => setCutList(null)} />}
-      {holeJob && <HoleJobDialog key={holeJob.no} opened={holeJob.job} onClose={() => setHoleJob(null)} />}
+      {pdfPanels && <Suspense fallback={null}><PdfPanelsDialog onClose={() => setPdfPanels(false)} /></Suspense>}
+      {pdfImport && <Suspense fallback={null}><PdfImportDialog onClose={() => setPdfImport(false)} /></Suspense>}
+      {firstCheck && <Suspense fallback={null}><FirstCheckDialog onClose={() => setFirstCheck(false)} /></Suspense>}
+      {cutList && <Suspense fallback={null}><CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} onClose={() => setCutList(null)} /></Suspense>}
+      {holeJob && <Suspense fallback={null}><HoleJobDialog key={holeJob.no} opened={holeJob.job} onClose={() => setHoleJob(null)} /></Suspense>}
       {folded && <FoldedPanelDialog onClose={() => setFolded(false)} />}
-      {comparing && <CompareDialog onClose={() => setComparing(false)} />}
+      {comparing && <Suspense fallback={null}><CompareDialog onClose={() => setComparing(false)} /></Suspense>}
       {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>

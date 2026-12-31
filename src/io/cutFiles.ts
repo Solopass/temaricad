@@ -28,6 +28,10 @@ export interface CutOptions {
   hole?: number;
   /** The fastening layout in the drawing, for the rivet holes of boards. "changed": it was altered by hand, so it can't be read. Null or missing: there is none. */
   fixing?: FixingSettings | "changed" | null;
+  /** mm: diameter of holes drilled in the folded edges for mounting clips when `fixing` is given. Omitted: no clip holes. */
+  clipHole?: number;
+  /** Extra holes copied onto layout panels, keyed by the panel's place in the picture (coordinates on the layout wall/soffit). */
+  copiedHoles?: Map<number, { at: Vec2; fixed?: true; r: number }[]>;
 }
 /** A point of a closed outline. `bulge`: the edge that starts here is an arc, as DXF has it. */
 export interface CutPoint extends Vec2 {
@@ -45,6 +49,8 @@ export interface CutPart {
   /** Rivet holes of boards. */
   fixed: { c: Vec2; r: number }[];
   slide: { c: Vec2; r: number }[];
+  /** Clip mounting holes in folded edges. */
+  clips?: { c: Vec2; r: number }[];
   clash?: true;
 }
 
@@ -55,6 +61,7 @@ export const LAYERS = [
   { name: "DRILL", color: 3, what: "Holes in the inside corners. Drill them first." },
   { name: "RIVET_FIXED", color: 4, what: "Hole for the one rivet that keeps the board in place. Drill through, at the size drawn." },
   { name: "RIVET_SLIDE", color: 30, what: "Holes for the other rivets. They are wider, so that the board can move. Drill through, at the size drawn." },
+  { name: "CLIP_HOLE", color: 2, what: "Holes in the folded edges for mounting clips. Drill before folding." },
 ] as const;
 
 /** For what a panel is called. Cutting programs are given every layer, so the name itself says what it is not for. */
@@ -101,14 +108,39 @@ export function foldedPart(f: FlatPattern, back: boolean, r: number): { part: Cu
   };
 }
 
-/** `rivets`: where the board is held, on the drawing of the wall or soffit, with the radius of each hole. */
-export function cutPart(p: PanelLayout, q: Panel, o: CutOptions, rivets: { at: Vec2; fixed?: true; r: number }[] = []): CutPart {
+/** `rivets`: where the board is held, on the drawing of the wall or soffit, with the radius of each hole. `clipHolds`: clip positions on folded panel edges. */
+export function cutPart(
+  p: PanelLayout,
+  q: Panel,
+  o: CutOptions,
+  rivets: { at: Vec2; fixed?: true; r: number }[] = [],
+  clipHolds: Hold[] = [],
+): CutPart {
   const r = (o.hole ?? defaultHole(p, o.unit)) / 2;
   const { part, at } = foldedPart(flatPattern(p, q), (o.side ?? defaultSide(p)) === "back", r);
+  const toBlank = (v: Vec2) => at({ x: p.face ? q.x + q.width - v.x : v.x - q.x, y: v.y - q.y });
   // A soffit is drawn as a mirror on the floor shows it; the flat pattern is already turned over.
-  const held = rivets.map(({ at: v, fixed, r }) => ({ c: at({ x: p.face ? q.x + q.width - v.x : v.x - q.x, y: v.y - q.y }), r, fixed }));
+  const held = rivets.map(({ at: v, fixed, r }) => ({ c: toBlank(v), r, fixed }));
   const holes = (fixed: boolean) => held.filter((h) => !!h.fixed === fixed).map(({ c, r }) => ({ c, r }));
-  return { ...part, ...(p.returns ? {} : { cut: part.cut.map((ring) => rounded(ring, r)), drill: [] }), fixed: holes(true), slide: holes(false) };
+  const flange = p.returns?.length && o.clipHole ? Math.max(0, (p.returns[0] - (p.fold ?? 0)) / 2) : 0;
+  const clipR = (o.clipHole ?? 0) / 2;
+  const clips =
+    flange > 0 && clipR > 0
+      ? clipHolds.flatMap((h) => {
+          if (h.dir || h.beyond) return [];
+          const dx = Math.abs(h.at.x - q.x) < 1 ? -flange : Math.abs(h.at.x - (q.x + q.width)) < 1 ? flange : 0;
+          const dy = Math.abs(h.at.y - q.y) < 1 ? -flange : Math.abs(h.at.y - (q.y + q.height)) < 1 ? flange : 0;
+          if (!dx && !dy) return [];
+          return [{ c: toBlank({ x: h.at.x + dx, y: h.at.y + dy }), r: clipR }];
+        })
+      : [];
+  return {
+    ...part,
+    ...(p.returns ? {} : { cut: part.cut.map((ring) => rounded(ring, r)), drill: [] }),
+    fixed: holes(true),
+    slide: holes(false),
+    ...(clips.length ? { clips } : {}),
+  };
 }
 
 interface CutPen {
@@ -160,10 +192,10 @@ export function plainDxf(unit: "in" | "mm", layers: { name: string; color: numbe
 
 /** One part as a file. `notes`: what it is called, on the layer that isn't cut. */
 export function cutDxf(part: CutPart, unit: "in" | "mm", notes: string[] = []): string {
-  const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide][i].length);
+  const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide, part.clips ?? []][i].length);
   return plainDxf(unit, [...used, ...(notes.length ? [NOTE_LAYER] : [])], (pen) => {
     // In the order the shop works: the piece comes loose last.
-    for (const [layer, list] of [["DRILL", part.drill], ["RIVET_FIXED", part.fixed], ["RIVET_SLIDE", part.slide]] as const) for (const { c, r } of list) pen.circle(layer, c, r);
+    for (const [layer, list] of [["DRILL", part.drill], ["RIVET_FIXED", part.fixed], ["RIVET_SLIDE", part.slide], ["CLIP_HOLE", part.clips ?? []]] as const) for (const { c, r } of list) pen.circle(layer, c, r);
     for (const [a, b] of part.grooves) pen.line("VGROOVE", a, b);
     for (const [a, b] of part.slits) pen.line("SLIT", a, b);
     for (const ring of [...part.cut.slice(1), part.cut[0]]) pen.outline("CUT", ring, true);
@@ -210,6 +242,10 @@ export interface CutSet {
   tooLarge: string[];
   /** Rivet holes in one of every file, all together. */
   rivets: number;
+  /** Numbers left out because the panels that share them have different holes. */
+  unlike: string[];
+  /** Clip mounting holes in folded edges across one of every file. */
+  clips?: number;
   /** What to know about the holes for fasteners, in a sentence or more. */
   fasteners: string;
 }
@@ -222,10 +258,12 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
   // Every number gets its own file. Panels that share a number are one part, cut several times.
   const parts = p.numbers === "same" ? pic.types.map((t) => ({ q: t.panel, mark: t.mark, count: t.count })) : pic.panels.map((q) => ({ q, mark: q.mark, count: 1 }));
   const boards = p.system === "phenolic";
-  const plan = boards && o.fixing && o.fixing !== "changed" ? fixings(p, o.fixing, units) : null;
+  const wantClips = !boards && !!p.returns && !!o.clipHole && o.clipHole > 0;
+  const plan = (boards || wantClips) && o.fixing && o.fixing !== "changed" ? fixings(p, o.fixing, units) : null;
   // The same panels in the same order as in the picture.
   const holds = new Map<Panel, Hold[]>(plan?.panels.map((h, i) => [pic.panels[i], h.holds]));
   let rivets = 0;
+  let clips = 0;
   const zip: Record<string, Uint8Array> = {};
   const taken = new Set<string>();
   const files: CutFile[] = [];
@@ -236,8 +274,19 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
   let grooves = false;
   let slits = false;
   let round = false;
+  const unlike: string[] = [];
+  /** The holes on one panel as measured from its own corner, to see whether two are drilled alike. */
+  const drilled = (i: number) => (o.copiedHoles?.get(i) ?? []).map((h) => [h.at.x - pic.panels[i].x, h.at.y - pic.panels[i].y, h.r].map(Math.round).join() + (h.fixed ? "f" : "")).sort().join(";");
   for (const { q, mark, count } of parts) {
-    const part = cutPart(p, q, { ...o, side, hole }, holds.get(q)?.map((h) => ({ at: h.at, fixed: h.fixed, r: rivetHole(q, !!h.fixed, units) / 2 })));
+    const baseRivets = boards ? (holds.get(q)?.map((h) => ({ at: h.at, fixed: h.fixed, r: rivetHole(q, !!h.fixed, units) / 2 })) ?? []) : [];
+    const at = pic.panels.indexOf(q);
+    if (p.numbers === "same" && pic.panels.some((other, i) => other.mark === q.mark && drilled(i) !== drilled(at))) {
+      unlike.push(mark);
+      continue;
+    }
+    const extraHoles = o.copiedHoles?.get(at) ?? [];
+    const clipHolds = wantClips ? (holds.get(q) ?? []) : [];
+    const part = cutPart(p, q, { ...o, side, hole }, [...baseRivets, ...extraHoles], clipHolds);
     if (part.clash) {
       left.push(mark);
       continue;
@@ -252,22 +301,28 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
     const like = firsts.find((f) => samePanel(f.q, q));
     if (!like) firsts.push({ q, mark });
     rivets += part.fixed.length + part.slide.length;
+    clips += part.clips?.length ?? 0;
     grooves ||= part.grooves.length > 0;
     slits ||= part.slits.length > 0;
     holes ||= part.drill.length > 0;
     round ||= part.cut.some((r) => r.some((v) => v.bulge));
-    rows.push([name, mark, count, size(part.width), size(part.height), size(q.width), size(q.height), part.cut.length - 1, like?.mark ?? null, ...(plan ? [part.fixed.length, part.slide.length] : []), ...(p.direction ? [p.direction === "up" ? "Up and down (Y)" : "Left to right (X)"] : []), ...(p.finish ? [p.finish] : [])]);
+    rows.push([name, mark, count, size(part.width), size(part.height), size(q.width), size(q.height), part.cut.length - 1, like?.mark ?? null, ...(plan && boards ? [part.fixed.length, part.slide.length] : []), ...(wantClips && plan ? [part.clips?.length ?? 0] : []), ...(p.direction ? [p.direction === "up" ? "Up and down (Y)" : "Left to right (X)"] : []), ...(p.finish ? [p.finish] : [])]);
   }
   const tooLarge = sheetOrder(p, pic)?.tooLarge ?? [];
+  const copied = files.length > 0 && !!o.copiedHoles?.size;
   const fasteners = !boards
-    ? "Holes for clips, corner angles and other fasteners are not in the files."
+    ? copied
+      ? "The holes on the RIVET layers are those copied onto the panels in the drawing. Do not drill until the project engineer has approved them."
+      : clips > 0
+      ? `The clip holes (${size(o.clipHole!)} ${o.unit}) come from the fastening layout, which is a proposal. Do not drill until the project engineer has approved it.${plan?.warnings.length ? ` ${plan.warnings.join(" ")}` : ""}`
+      : "Holes for clips, corner angles and other fasteners are not in the files."
     : plan
       ? `The rivet holes come from the fastening layout, which is a proposal. Do not drill until the project engineer has approved it.${plan.warnings.length ? ` ${plan.warnings.join(" ")}` : ""}`
       : `The files have NO RIVET HOLES, because ${o.fixing === "changed" ? "the fastening layout in the drawing was changed by hand" : "the drawing has no fastening layout"}. The boards still have to be drilled.`;
-  const on: Record<string, boolean> = { CUT: true, SLIT: slits, VGROOVE: grooves, DRILL: holes, RIVET_FIXED: rivets > 0, RIVET_SLIDE: rivets > 0 };
+  const on: Record<string, boolean> = { CUT: true, SLIT: slits, VGROOVE: grooves, DRILL: holes, RIVET_FIXED: rivets > 0, RIVET_SLIDE: rivets > 0, CLIP_HOLE: clips > 0 };
   const layers = LAYERS.map((l) => l.name).filter((l) => on[l]);
   if (files.length) {
-    const heads = ["File", "Panel", "Quantity", `Blank width (${o.unit})`, `Blank height (${o.unit})`, `Face width (${o.unit})`, `Face height (${o.unit})`, "Windows cut out", "Same shape as panel", ...(plan ? ["Fixed rivet holes", "Sliding rivet holes"] : []), ...(p.direction ? ["Finish runs"] : []), ...(p.finish ? ["Finish"] : [])];
+    const heads = ["File", "Panel", "Quantity", `Blank width (${o.unit})`, `Blank height (${o.unit})`, `Face width (${o.unit})`, `Face height (${o.unit})`, "Windows cut out", "Same shape as panel", ...(plan && boards ? ["Fixed rivet holes", "Sliding rivet holes"] : []), ...(wantClips && plan ? ["Clip holes"] : []), ...(p.direction ? ["Finish runs"] : []), ...(p.finish ? ["Finish"] : [])];
     const total: Cell[] = heads.map((_, i) => (i === 0 ? `Total: ${files.length} files` : i === 2 ? { sum: [2, rows.length + 1], value: files.reduce((s, f) => s + f.count, 0) } : null));
     zip["Cutting list.xlsx"] = writeXlsx([{ name: "Cutting list", rows: [heads, ...rows, total], widths: heads.map((h, i) => (i === 0 || h === "Finish" ? 24 : 16)), total: 1 }]);
     const text = [
@@ -289,5 +344,5 @@ export function cuttingFiles(p: PanelLayout, pic: PanelPicture, units: UnitSyste
     ];
     zip["READ ME FIRST.txt"] = strToU8(`${text.join("\r\n\r\n")}\r\n`);
   }
-  return { zip: zipSync(zip), files, layers, side, hole, left, tooLarge, rivets, fasteners };
+  return { zip: zipSync(zip), files, layers, side, hole, left, unlike, tooLarge, rivets, ...(clips ? { clips } : {}), fasteners };
 }

@@ -128,7 +128,10 @@ const LABELS = {
   in: { w: 101.6, h: 50.8, rows: 5, left: 3.97, top: 12.7, across: 106.375, buy: 'Avery 5163, or any Letter sheet with 10 labels of 4" x 2"' },
   mm: { w: 99.1, h: 38.1, rows: 7, left: 4.65, top: 15.15, across: 101.6, buy: "Avery L7163, or any A4 sheet with 14 labels of 99.1 x 38.1 mm" },
 };
-export const labelSheet = (units: SheetUnits) => LABELS[units].buy;
+/** Thermal roll-printer preset: one 4" x 2" label per page. */
+export const THERMAL_LABEL = { w: 101.6, h: 50.8, buy: '4" x 2" thermal roll (one label per page)' };
+export type LabelPreset = "sheet" | "thermal";
+export const labelSheet = (units: SheetUnits, preset: LabelPreset = "sheet") => (preset === "thermal" ? THERMAL_LABEL.buy : LABELS[units].buy);
 
 export interface Label {
   id: string;
@@ -199,11 +202,20 @@ function labelMarks(l: Label, name: string, pdf: string, list: CutList, x: numbe
   return out;
 }
 /** Stickers for the panels of one color. */
-export function labelPdf(color: WallColor, all: WallColor[], states: Map<string, PanelState>, pdf: string, numberOf?: NumberOf): { pdf: Uint8Array; labels: number; sheets: number } {
-  return printLabels(labelsOf(color, all, states, numberOf), color, pdf);
+export function labelPdf(color: WallColor, all: WallColor[], states: Map<string, PanelState>, pdf: string, numberOf?: NumberOf, preset: LabelPreset = "sheet"): { pdf: Uint8Array; labels: number; sheets: number } {
+  return printLabels(labelsOf(color, all, states, numberOf), color, pdf, preset);
 }
 /** To print at true size. Every state starts on a sheet of its own. */
-export function printLabels(labels: Label[], { list, name }: WallColor, pdf: string): { pdf: Uint8Array; labels: number; sheets: number } {
+export function printLabels(labels: Label[], { list, name }: WallColor, pdf: string, preset: LabelPreset = "sheet"): { pdf: Uint8Array; labels: number; sheets: number } {
+  if (preset === "thermal") {
+    const pages: PaperSheet[] = [];
+    for (const state of STATES) {
+      for (const l of labels.filter((q) => q.state === state.name)) {
+        pages.push({ dl: { marks: labelMarks(l, name, pdf, list, 0, 0, THERMAL_LABEL.w, THERMAL_LABEL.h), bbox: null }, paper: { w: THERMAL_LABEL.w, h: THERMAL_LABEL.h } });
+      }
+    }
+    return { pdf: pdfBytes(plotSheets(pages, { paper: { id: "thermal", label: '4" x 2" thermal', w: THERMAL_LABEL.w, h: THERMAL_LABEL.h }, landscape: false, scale: 1, title: `${name} labels`, compress: true }).pdf), labels: labels.length, sheets: pages.length };
+  }
   const size = paperOf(list.units);
   const s = LABELS[list.units];
   const pages: PaperSheet[] = [];

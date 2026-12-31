@@ -33,6 +33,8 @@ register({
             height: { type: ["number", "string", "null"] },
             sill: { type: ["number", "string", "null"], description: "Lower edge above the floor." },
             type: NULLABLE("Such as CASEMENT, SLIDING, POCKET."),
+            roughOpening: NULLABLE('Rough opening size, such as 38" x 82".'),
+            hardware: NULLABLE("Hardware set or note, such as LEVER, CLOSER."),
             remarks: NULLABLE("Such as TEMPERED GLASS or 20 MIN. FIRE RATED."),
             newMark: { type: ["string", "number"], description: "Another number for it." },
           },
@@ -61,7 +63,7 @@ register({
     const set = ((a.set ?? []) as Record<string, unknown>[]).map((c, i): ScheduleChange => {
       const name = (k: string) => `set[${i}].${k}`;
       if ((c.mark === undefined) === (c.at === undefined)) throw new CommandError("bad_args", `set[${i}] needs either "mark" or "at", to say which door or window it is about.`, { argument: "set" });
-      if (["height", "sill", "type", "remarks", "newMark"].every((k) => c[k] === undefined)) throw new CommandError("bad_args", `set[${i}] says nothing to change. Give height, sill, type, remarks or newMark.`, { argument: "set" });
+      if (["height", "sill", "type", "roughOpening", "hardware", "remarks", "newMark"].every((k) => c[k] === undefined)) throw new CommandError("bad_args", `set[${i}] says nothing to change. Give height, sill, type, roughOpening, hardware, remarks or newMark.`, { argument: "set" });
       for (const k of ["mark", "newMark"]) if (c[k] !== undefined && typeof c[k] !== "string" && typeof c[k] !== "number") throw new CommandError("bad_args", `"${name(k)}" must be a number or letter as on the plan, got ${JSON.stringify(c[k])}.`, { argument: "set" });
       const mark = c.newMark === undefined ? undefined : words(String(c.newMark), name("newMark"), MARK_LENGTH);
       if (mark === "") throw new CommandError("bad_args", `"${name("newMark")}" is empty.`, { argument: "set" });
@@ -71,6 +73,8 @@ register({
         ...(c.height === undefined ? {} : { height: c.height === null ? null : length(c.height, name("height")) }),
         ...(c.sill === undefined ? {} : { sill: c.sill === null ? null : length(c.sill, name("sill"), true) }),
         ...(c.type === undefined ? {} : { type: c.type === null ? null : words(c.type, name("type"), WORDS_LENGTH) }),
+        ...(c.roughOpening === undefined ? {} : { roughOpening: c.roughOpening === null ? null : words(c.roughOpening, name("roughOpening"), WORDS_LENGTH) }),
+        ...(c.hardware === undefined ? {} : { hardware: c.hardware === null ? null : words(c.hardware, name("hardware"), WORDS_LENGTH) }),
         ...(c.remarks === undefined ? {} : { remarks: c.remarks === null ? null : words(c.remarks, name("remarks"), WORDS_LENGTH) }),
       };
     });
@@ -97,7 +101,7 @@ register({
     if (!made.plan.list.length && !made.ops.length) throw new CommandError("no_result", "There are no doors or windows in walls to number. Put them in with opening.add; a door drawn with lines doesn't count.");
     s.commit({ label: "Door and Window Schedule", ops: made.ops });
     const size = (mm: number | undefined) => (mm === undefined ? null : openingSize(mm, s.doc.units));
-    const row = (r: ScheduleRow) => ({ mark: r.mark, count: r.count, width: size(r.width), height: size(r.height), ...(r.sill === undefined ? {} : { sill: size(r.sill) }), ...(r.type ? { type: r.type } : {}), ...(r.hand ? { hand: r.hand } : {}), ...(r.location ? { location: r.location } : {}), ...(r.remarks ? { remarks: r.remarks } : {}) });
+    const row = (r: ScheduleRow) => ({ mark: r.mark, count: r.count, width: size(r.width), height: size(r.height), ...(r.sill === undefined ? {} : { sill: size(r.sill) }), ...(r.type ? { type: r.type } : {}), ...(r.hand ? { hand: r.hand } : {}), ...(r.location ? { location: r.location } : {}), ...(r.roughOpening ? { roughOpening: r.roughOpening } : {}), ...(r.hardware ? { hardware: r.hardware } : {}), ...(r.remarks ? { remarks: r.remarks } : {}) });
     const notes = scheduleNotes(made);
     const usual = usualHeights(s.doc.units);
     const blank = (rows: ScheduleRow[]) => rows.some((r) => r.height === undefined);

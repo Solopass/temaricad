@@ -417,12 +417,14 @@ function listSheets(i: ApprovalInput, all: Row[], material: MaterialOf, room: Ro
     const sum = ["TOTAL", String(count), "", "", areaText(mine.reduce((s, r) => s + r.face, 0), units), "", "", ...(weighed ? [m ? `${Math.round(inWeight(mine.reduce((s, r) => s + sizeKilos(r.size, m) * r.count, 0), units)).toLocaleString("en-US")} ${unit} all` : "-"] : [])];
     let from = 0;
     while (from < rowsOf.length || from === 0) {
-      if (y - (14 + rowHeight(head) + 20) < room.y0) open();
+      const need = 8 + rowHeight(head) + (from < rowsOf.length ? rowHeight(rowsOf[from]) + 8 : 20);
+      if (y < room.y1 && y - need < room.y0) open();
       marks.push(text(fit(from ? `${heading}, continued` : heading, 5, tableW, true).str, x, y - 5, 5, { bold: true }));
       y -= 8;
       let left = y - rowHeight(head);
       let to = from;
       while (to < rowsOf.length && left - rowHeight(rowsOf[to]) >= room.y0 + 8) left -= rowHeight(rowsOf[to++]);
+      if (to === from && from < rowsOf.length) to = from + 1;
       const last = to >= rowsOf.length;
       y = table(marks, x, y, widths, [head, ...rowsOf.slice(from, to), ...(last ? [sum] : [])], { right: [1, 4], bold: last ? [to - from + 1] : [] }) - 8;
       from = to;
@@ -453,7 +455,9 @@ function listSheets(i: ApprovalInput, all: Row[], material: MaterialOf, room: Ro
 
 function outline(marks: Mark[], x: number, y: number, w: number, h: number, r: Row, several: boolean, say: (mm: number) => string) {
   const pts = r.pieces[0].shape;
+  if (!pts.length) return;
   const [mx, my] = [Math.max(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.y))];
+  if (!(mx > 0 && my > 0)) return;
   const k = Math.min((w - 24) / mx, (h - 24) / my);
   const to = (p: Vec2): Vec2 => ({ x: x + (w - mx * k) / 2 + p.x * k, y: y + 10 + p.y * k });
   marks.push(stroke(pts.map(to), 0.35), text(`${r.id}${several ? ` ${r.color}` : ""}, ${n(r.count, "panel")}`, x + w / 2, y, 3.4, { bold: true, align: "center" }));

@@ -9,6 +9,7 @@ import { DOOR_NUMBERS, WINDOW_NUMBERS } from "../src/kernel/openingTags";
 import type { TextEntity, WallEntity } from "../src/kernel/types";
 import { schedulesOf } from "../src/state/openingSchedule";
 import { newDocument as openDoc, useDocumentStore } from "../src/state/useDocumentStore";
+import { storeSession } from "../src/state/storeSession";
 
 const FT = 304.8;
 const run = (s: Session, name: string, args: object = {}) => {
@@ -242,4 +243,48 @@ describe("in the app", () => {
     expect(marks("Living", "Office 101")).toEqual(["101A", "102A"]);
     expect(marks("Office 101", "Living")).toEqual(["101A", "102A"]);
   });
+});
+
+describe("schedules follow the plan in the app", () => {
+  beforeEach(() => useDocumentStore.getState().load({ ...openDoc(), units: "architectural" } as any));
+  const app = storeSession as unknown as Session;
+
+  test("a new door gets its number and its row in the same undo step, and undo takes all of it back", () => {
+    run(app, "draw.wall", { id: "south", from: [0, 0], to: [24 * FT, 0], thickness: 152.4 });
+    door(app, "south", 16);
+    run(app, "draw.schedule", {});
+    const before = useDocumentStore.getState().undoStack.length;
+    door(app, "south", 6, "door-single", { swingFlip: true });
+    expect(useDocumentStore.getState().undoStack.length).toBe(before + 1);
+    expect(numbers(app, DOOR_NUMBERS).map((t) => t.text).sort()).toEqual(["1", "2"]);
+    expect(wallOf(app, "south").openings!.map((o) => o.mark).sort()).toEqual(["1", "2"]);
+    expect(rows(app, "door")!.length).toBe(3);
+    expect(problems(app)).toEqual([]);
+    useDocumentStore.getState().undo();
+    expect(wallOf(app, "south").openings).toHaveLength(1);
+    expect(numbers(app, DOOR_NUMBERS).map((t) => t.text)).toEqual(["1"]);
+    expect(rows(app, "door")!.length).toBe(2);
+  });
+
+  test("a locked schedule doesn't stop the edit of a wall, and check says it is behind", () => {
+    run(app, "draw.wall", { id: "south", from: [0, 0], to: [24 * FT, 0], thickness: 152.4 });
+    door(app, "south", 16);
+    run(app, "draw.schedule", {});
+    const s = useDocumentStore.getState();
+    const table = schedulesOf(s.doc)[0];
+    s.commit({ label: "lock", ops: table.members.map((e) => ({ op: "replace" as const, before: e, after: { ...e, locked: true } })) });
+    door(app, "south", 6);
+    expect(wallOf(app, "south").openings).toHaveLength(2);
+    expect(problems(app).length).toBeGreaterThan(0);
+  });
+});
+
+test("a new door without hardware of its own joins the type that has it", () => {
+  const s = house();
+  run(s, "draw.schedule", { doors: "type" });
+  run(s, "draw.schedule", { set: [{ mark: "1", hardware: "LEVER", roughOpening: '38" x 82"' }] });
+  door(s, "inner", 3, "door-single", { hingeFlip: false });
+  const doors = run(s, "draw.schedule").doors;
+  expect(doors).toHaveLength(1);
+  expect(doors[0]).toMatchObject({ count: 3, hardware: "LEVER" });
 });

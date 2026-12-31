@@ -277,3 +277,12 @@ test("the set to send out for approval, with the cover only in the user's words"
   const cut = await call("run_cut_list_job", { path: "wall.pdf", color: "oak", asked: "The oak panels and the approval set", approvalSet: {}, folder: "oak approval" });
   expect(cut.files).toContain("Approval set.pdf");
 });
+
+test("sheets count as cut only when the user says so, and says which", async () => {
+  const args = { path: "wall.pdf", color: "oak", folder: "uncut", alreadyCut: "1, 2" };
+  await expect(call("run_cut_list_job", { ...args, asked: "Cut list for oak sheets 1 and 2" })).rejects.toThrow(/does not stand in asked/);
+  await expect(call("run_cut_list_job", { ...args, asked: "Sheet 1 is already cut" })).rejects.toThrow(/does not stand in asked/);
+  // Said: the guard lets it through, and the job then finds no such sheet from an earlier run.
+  await expect(call("run_cut_list_job", { ...args, asked: "Sheets 1 to 2 are cut" })).rejects.toThrow(/no sheet 1/);
+  expect(existsSync(join(dir, "uncut"))).toBe(false);
+});

@@ -73,7 +73,8 @@ function count({ units, hardware: h, sizes, pieces }: Counted): EdgeCount {
   const odd = total((s) => of(s.edges.filter((e) => e.odd)));
   const placedPieces = pieces.filter((p): p is CountedPiece & PlacedBox => p.page !== undefined && p.box !== undefined && p.width !== undefined && p.height !== undefined);
   const shared = h.profile === "shared" && placedPieces.length > 0 ? sharedSeams(placedPieces) : null;
-  const sharedProfile = shared ? Math.max(sum.edge / 2, (skipOdd ? sum.edge - odd.edge : sum.edge) - shared.sharedMm) : null;
+  const baseEdge = skipOdd ? sum.edge - odd.edge : sum.edge;
+  const sharedProfile = shared ? Math.max(baseEdge / 2, baseEdge - shared.sharedMm) : null;
   const profileTotal = shared ? sharedProfile : sum.profile;
   const runs = (on?.length ? all.flatMap((s) => s.edges.filter((e) => (!skipOdd || !e.odd) && on.includes(e.side)).map((e) => ({ length: e.length, count: s.count }))) : []);
   // Shared: one piece for every edge, less what the panel beside it has a profile for already.

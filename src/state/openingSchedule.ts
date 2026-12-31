@@ -79,6 +79,8 @@ export interface ScheduleRow {
   type: string;
   hand: string;
   location: string;
+  roughOpening: string;
+  hardware: string;
   remarks: string;
 }
 
@@ -90,6 +92,8 @@ export interface ScheduleChange {
   height?: number | null;
   sill?: number | null;
   type?: string | null;
+  roughOpening?: string | null;
+  hardware?: string | null;
   remarks?: string | null;
 }
 export interface ScheduleOptions {
@@ -212,7 +216,7 @@ type Marks = Map<ScheduledOpening, WallOpening>;
 const near = (a: number | undefined, b: number | undefined) => (a === undefined || b === undefined ? a === b : Math.abs(a - b) < 0.5);
 /** Two openings that can share a row. */
 const alike = (a: ScheduledOpening, p: WallOpening, b: ScheduledOpening, q: WallOpening) =>
-  near(p.width, q.width) && near(p.height, q.height) && near(p.sill, q.sill) && (p.type ?? a.type) === (q.type ?? b.type) && (p.remarks ?? "") === (q.remarks ?? "") && (a.kind === "window" || a.hand === b.hand);
+  near(p.width, q.width) && near(p.height, q.height) && near(p.sill, q.sill) && (p.type ?? a.type) === (q.type ?? b.type) && (p.roughOpening ?? "") === (q.roughOpening ?? "") && (p.hardware ?? "") === (q.hardware ?? "") && (p.remarks ?? "") === (q.remarks ?? "") && (a.kind === "window" || a.hand === b.hand);
 
 /** The order that new numbers go in: outside doors first, from the front (the foot of the plan), then from the top, left to right. */
 function inOrder(list: ScheduledOpening[]): ScheduledOpening[] {
@@ -307,19 +311,19 @@ function numberKinds(list: ScheduledOpening[], now: Marks, name: (n: number) => 
     const [mark, kind] = [...kinds].find(([, x]) => {
       const q = now.get(x)!;
       // A new one that doesn't say more than its width takes the rest from its kind.
-      const like = o.mark ? o : { ...o, height: o.height ?? q.height, sill: o.sill ?? q.sill, type: o.type ?? q.type, remarks: o.remarks ?? q.remarks };
+      const like = o.mark ? o : { ...o, height: o.height ?? q.height, sill: o.sill ?? q.sill, type: o.type ?? q.type, roughOpening: o.roughOpening ?? q.roughOpening, hardware: o.hardware ?? q.hardware, remarks: o.remarks ?? q.remarks };
       return alike(x, q, s, like);
     }) ?? [name(++next), s];
     const q = now.get(kind)!;
-    const { height, sill, type, remarks } = q;
-    now.set(s, { ...o, ...Object.fromEntries(Object.entries({ height, sill, type, remarks }).filter(([, v]) => v !== undefined)), mark });
+    const { height, sill, type, roughOpening, hardware, remarks } = q;
+    now.set(s, { ...o, ...Object.fromEntries(Object.entries({ height, sill, type, roughOpening, hardware, remarks }).filter(([, v]) => v !== undefined)), mark });
     if (!kinds.has(mark)) kinds.set(mark, s);
   }
 }
 
 function change(o: WallOpening, c: ScheduleChange): WallOpening {
   const next = { ...o } as Record<string, unknown>;
-  for (const k of ["height", "sill", "type", "remarks"] as const) {
+  for (const k of ["height", "sill", "type", "roughOpening", "hardware", "remarks"] as const) {
     if (c[k] === undefined) continue;
     if (c[k] === null || c[k] === "") delete next[k];
     else next[k] = c[k];
@@ -396,7 +400,7 @@ function rowsOf(list: ScheduledOpening[], now: Marks): ScheduleRow[] {
   return [...rows].sort(([a], [b]) => byMark(a, b)).map(([mark, all]) => {
     const [s] = all;
     const o = now.get(s)!;
-    return { mark, count: all.length, width: o.width, height: o.height, sill: o.sill, type: o.type ?? s.type, hand: s.hand, location: [...new Set(all.map((x) => x.location))].join(", "), remarks: o.remarks ?? "" };
+    return { mark, count: all.length, width: o.width, height: o.height, sill: o.sill, type: o.type ?? s.type, hand: s.hand, location: [...new Set(all.map((x) => x.location))].join(", "), roughOpening: o.roughOpening ?? "", hardware: o.hardware ?? "", remarks: o.remarks ?? "" };
   });
 }
 
@@ -440,6 +444,8 @@ export function scheduleTable(rows: ScheduleRow[], kind: NonNullable<TableSpec["
     { head: `HEIGHT${unit}`, cell: (r) => size(r.height), align: "right", always: true },
     ...(kind === "window" ? [{ head: `SILL HEIGHT${unit}`, cell: (r: ScheduleRow) => size(r.sill), align: "right" as const }] : [{ head: "HAND", cell: (r: ScheduleRow) => r.hand, align: "center" as const }]),
     { head: "TYPE", cell: (r) => r.type, align: "left", width: 40 },
+    { head: "ROUGH OPENING", cell: (r) => r.roughOpening, align: "left", width: 40 },
+    { head: "HARDWARE", cell: (r) => r.hardware, align: "left", width: 45 },
     { head: "REMARKS", cell: (r) => r.remarks, align: "left", width: 60 },
   ];
   return columnTable(rows, columns, { title: kind === "window" ? "WINDOW SCHEDULE" : "DOOR SCHEDULE", openings: kind }, look);
@@ -750,4 +756,19 @@ export function scheduleNotes(r: SchedulePatch): string[] {
     ...(r.byHand ? [`${r.byHand === 1 ? "A schedule was" : `${r.byHand} schedules were`} changed by hand (things added to or removed from the group), so ${r.byHand === 1 ? "it was" : "they were"} left as ${r.byHand === 1 ? "it is" : "they are"}. Delete ${r.byHand === 1 ? "it" : "them"} to get a new one.`] : []),
     ...(r.plan.plain ? [`${r.plan.plain} plain opening${r.plan.plain === 1 ? "" : "s"} without a door or window ${r.plan.plain === 1 ? "is" : "are"} not listed.`] : []),
   ];
+}
+
+/**
+ * What brings the numbers and schedules along after a wall or its openings changed, as draw.schedule would. Only for a
+ * drawing that has a schedule. Where that can't be done, as with locked walls, nothing changes and check says so.
+ */
+export function refreshSchedulesOps(doc: CadDocument, ctx: PrimContext | undefined, newId: () => Id): Op[] {
+  const [first] = schedulesOf(doc);
+  const layer = first && doc.layers.find((l) => l.id === first.carrier.layerId);
+  if (!layer) return [];
+  try {
+    return drawSchedule(doc, ctx, {}, { layer, newId, tables: false }).ops;
+  } catch {
+    return [];
+  }
 }

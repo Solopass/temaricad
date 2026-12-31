@@ -221,6 +221,8 @@ export interface WallOpening {
   sill?: number;
   /** For the schedule: how it is made or opens, such as CASEMENT. Without it a door goes by its symbol. */
   type?: string;
+  roughOpening?: string;
+  hardware?: string;
   remarks?: string;
 }
 

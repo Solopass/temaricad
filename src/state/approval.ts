@@ -141,7 +141,6 @@ export interface ApprovalState {
 export function judge(a: Approval, now: NowRow[], units: SheetUnits): ApprovalState {
   const answers = structuredClone(a.answers ?? []);
   let grants: SentPanel[] = [];
-  const openChanges = answers.flatMap((q) => (q.changes ?? []).filter((c) => !c.done));
   for (const answer of answers) {
     const set = a.sets?.find((s) => s.no === answer.set);
     if (!set) continue;
@@ -162,7 +161,7 @@ export function judge(a: Approval, now: NowRow[], units: SheetUnits): ApprovalSt
           if (!walls.has(p.wall) || !touched.some((t) => t.color === p.color)) return false;
           if (named(c.walls, p.wall) || (whole && !c.walls?.length) || named(c.panels, p.panel, idOf(p))) return true;
           // A changed size has a new number. It goes with this change unless another one on the wall is still open.
-          return !set.panels.some((q) => sameSent(q, p)) && !openChanges.some((o) => chosen(o, p));
+          return !set.panels.some((q) => sameSent(q, p)) && !changes.some((o) => !o.done && chosen(o, p));
         });
       }
       // What another change that is still open touches keeps waiting.
@@ -232,14 +231,15 @@ export function recordAnswer(a: Approval | undefined, t: AnswerTyped): Approval 
   if (!set) throw new Error(`This job has no set ${no}. It has ${sets.map((s) => s.no).join(", ")}.`);
   if (!Object.keys(RESULT_WORDS).includes(t.result)) throw new Error('Say what the answer is: "approved", "changes" (approved with the changes marked) or "no".');
   if (!t.by.trim()) throw new Error("Say who answered.");
+  if (!t.date.trim()) throw new Error("Say the date of the answer.");
   const walls = [...new Set(set.panels.map((p) => p.wall))];
   const wallNamed = (s: string) => walls.find((w) => word(w) === word(s));
   const panelNamed = (s: string) => set.panels.find((p) => word(p.panel) === word(s) || word(idOf(p)) === word(s))?.panel;
-  const known = (all: string[] | undefined, find: (s: string) => string | undefined, what: string) => (all ?? []).filter((s) => s.trim()).map((s) => {
+  const known = (all: string[] | undefined, find: (s: string) => string | undefined, what: string) => [...new Set((all ?? []).filter((s) => s.trim()).map((s) => {
     const found = find(s);
     if (!found) throw new Error(`Set ${no} has no ${what} "${s.trim()}".${what === "wall" ? ` Its walls: ${walls.join("; ")}.` : ""}`);
     return found;
-  });
+  }))];
   const [onWalls, onPanels] = [known(t.walls, wallNamed, "wall"), known(t.panels, panelNamed, "panel")];
   let next = Math.max(0, ...(a?.answers ?? []).flatMap((q) => (q.changes ?? []).map((c) => c.no)));
   const changes = t.result !== "changes" ? [] : (t.changes ?? []).filter((c) => c.text.trim()).map((c): ApprovalChange => {
@@ -249,10 +249,11 @@ export function recordAnswer(a: Approval | undefined, t: AnswerTyped): Approval 
       if (wallNamed(s)) w.push(wallNamed(s)!);
       else p.push(...known([s], panelNamed, "wall or panel"));
     }
-    return { no: ++next, text: c.text.trim(), ...(w.length ? { walls: w } : {}), ...(p.length ? { panels: p } : {}) };
+    const [uw, up] = [[...new Set(w)], [...new Set(p)]];
+    return { no: ++next, text: c.text.trim(), ...(uw.length ? { walls: uw } : {}), ...(up.length ? { panels: up } : {}) };
   });
   if (t.result === "changes" && !changes.length) throw new Error("Approved with changes needs the changes: what is to change, and which walls or panels it touches.");
-  const answer: ApprovalAnswer = { set: no, date: t.date, by: t.by.trim(), result: t.result, ...(onWalls.length ? { walls: onWalls } : {}), ...(onPanels.length ? { panels: onPanels } : {}), ...(changes.length ? { changes } : {}), ...(t.file ? { file: t.file } : {}) };
+  const answer: ApprovalAnswer = { set: no, date: t.date.trim(), by: t.by.trim(), result: t.result, ...(onWalls.length ? { walls: onWalls } : {}), ...(onPanels.length ? { panels: onPanels } : {}), ...(changes.length ? { changes } : {}), ...(t.file ? { file: t.file } : {}) };
   return { ...a, needed: true, answers: [...(a?.answers ?? []), answer] };
 }
 

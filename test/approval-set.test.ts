@@ -68,6 +68,31 @@ test("the panels on the walls and in the record add up to the list, and what was
   expect(set.record.questions).toHaveLength(counted.done.items.filter(forApprover).length);
 });
 
+test("logoSize rejects corrupt base64, bad headers, and zero dimensions without crashing", async () => {
+  const { logoSize } = await import("../src/state/approvalPaper");
+  expect(logoSize("data:image/png;base64,!!!not-base64!!!")).toBeNull();
+  // Valid base64 but not PNG magic bytes
+  expect(logoSize(`data:image/png;base64,${btoa("012345678901234567890123456789")}`)).toBeNull();
+  // PNG header with 0x0 dimensions
+  const zeroPng = new Uint8Array(24);
+  zeroPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  expect(logoSize(`data:image/png;base64,${Buffer.from(zeroPng).toString("base64")}`)).toBeNull();
+  // Corrupt JPEG with segment length < 2
+  const badJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x00, 0xff, 0xd9]);
+  expect(logoSize(`data:image/jpeg;base64,${Buffer.from(badJpg).toString("base64")}`)).toBeNull();
+});
+
+test("viewsOf steps down to the next smaller scale when a tall wall does not fit at 1/4\"", async () => {
+  const { viewsOf } = await import("../src/state/approvalWalls");
+  // Scale 48: 1 pt = 0.352778 * 96 = 33.8667 mm. A 26,000 mm tall wall + 2*914 mm around = 27,828 mm:
+  // at 1:48 -> 579.7 mm (> 500 mm), at 1:64 -> 434.8 mm (<= 500 mm), at 1:96 -> 289.9 mm.
+  const ptH = 26000 / (0.3527777778 * 96);
+  const piece: any = { p: { box: { minX: 0, minY: 0, maxX: 100, maxY: ptH }, drawnSize: false }, id: "P-1", width: 1000, height: 26000, fill: "#cccccc", joint: 10 };
+  const views = viewsOf([{ wall: { name: "North", page: 1, rows: [] } as any, pieces: [piece] }], "in", [{ scales: [{ page: 1, scale: 96 }] } as any], { w: 800, h: 550 }, [], 48);
+  expect(views).toHaveLength(1);
+  expect(views[0].scale).toBe(64);
+});
+
 test("general details are added only when chosen, marked typical; the next set says they changed", async () => {
   const plain = (await run({ fold: '1"', approval: { info: {} } })).done;
   const words = wordsIn(plain.files.find((f) => f.name === APPROVAL_FILE)!.data as Uint8Array);

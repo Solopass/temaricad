@@ -141,3 +141,13 @@ test("a panel on a slope gets its holes along its own edges", () => {
   // Run again, nothing moves.
   expect(job([out]).changes).toEqual([]);
 });
+
+test("hole job forwards hardware and notches out into summary edge counts", () => {
+  const pdf = join(dir, "hw.pdf");
+  const out = join(dir, "hw");
+  writeFileSync(pdf, wall("FIXED HOLE"));
+  job([pdf, "--out", out, "--holes", "K-12", "--hole-size", "black=5/16, blue=7/32", "--thickness", "3/8", "--profile", "left,right", "--notches", "out"]);
+  const read = readFileSync(join(out, "Read this first.txt"), "utf8");
+  expect(read).toContain("EDGES AND HARDWARE");
+  expect(read).toContain("Notches left out of edge/profile counts (--notches out).");
+});

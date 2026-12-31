@@ -168,3 +168,21 @@ test("a zero-size panel ring on a label does not produce NaN or Infinity coordin
   expect(pdf).not.toContain("NaN");
   expect(pdf).not.toContain("Infinity");
 });
+
+test("thermal roll-printer preset emits one 4x2 label per page", async () => {
+  const { labelSheet, printLabels } = await import("../src/state/wallLists");
+  expect(labelSheet("in", "thermal")).toContain('4" x 2" thermal');
+  const d = await jobOf([wall("WEST ELEVATION")], { colors: [{ color: "oak", name: "Oak" }] });
+  const labels = labelsOf(d.lists[0], d.lists, d.states);
+  const out = printLabels(labels, d.lists[0], "wall.pdf", "thermal");
+  expect(out.labels).toBe(labels.length);
+  expect(out.sheets).toBe(labels.length);
+  expect(out.pdf.byteLength).toBeGreaterThan(500);
+});
+
+test("a job with thermal labels says so in its summary, not sheets of ten", async () => {
+  const d = await jobOf([wall("WEST ELEVATION")], { colors: [{ color: "oak", name: "Oak" }], labelPreset: "thermal" });
+  const read = d.files.find((f) => f.name === "Read this first.txt")!.data as string;
+  expect(read).toContain('4" x 2" thermal roll');
+  expect(read).not.toContain("Avery");
+});

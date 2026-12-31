@@ -109,7 +109,7 @@ test("a color is chosen, counted, and corrected by clicking, and the drawing kee
 
   // Folded edges and waste for this color, then every color at once.
   expect(el.textContent).toContain("Folded edges are not given");
-  const set = () => click(el.querySelector('form[aria-label="Folded edges, waste and sheets"] button')!);
+  const set = () => click(el.querySelector('form[aria-label="Folded edges, waste and sheets"] button[type="submit"]')!);
   await set();
   expect(el.querySelector('[role="alert"]')!.textContent).toContain("Only whoever gave the job knows them");
   for (const k of ["left", "right"]) await type(`Folded edge ${k}`, "1");

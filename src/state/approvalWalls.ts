@@ -132,7 +132,7 @@ export function viewsOf(walls: { wall: Wall; pieces: Piece[] }[], units: SheetUn
     for (const [n, g] of groups(pieces, GAP / mm).entries()) {
       const b = boxOfAll(g);
       const fits = (s: number) => ((b.maxY - b.minY + 2 * around) * mm) / s <= room.h - DIMS.top - DIMS.bottom;
-      const s = [scale, ...SCALES[units].filter((q) => q < scale).reverse()].find(fits) ?? SCALES[units][0];
+      const s = [scale, ...SCALES[units].filter((q) => q > scale).reverse()].find(fits) ?? SCALES[units][0];
       const k = mm / s;
       for (const part of parts(g, (room.w - DIMS.left - DIMS.right) / k - 2 * around)) split.push({ all: part, scale: s, group: n });
     }

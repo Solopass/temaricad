@@ -11,6 +11,7 @@ import { dimStyleOf } from "../kernel/dimensions";
 import { isImperial } from "../kernel/panels";
 import { entityBBox } from "../kernel/prims";
 import type { CadDocument, Entity, Id } from "../kernel/types";
+import type { Side } from "../io/cutFiles";
 import { exportCuttingFiles } from "../state/fileCommands";
 import { flatPieces } from "../state/flatPiece";
 import { postNotice } from "../state/notices";
@@ -60,6 +61,9 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
   const [notchFold, setNotchFold] = useState<Size>(null);
   const [bend, setBend] = useState<Size>(null);
   const [clearance, setClearance] = useState<Size>(null);
+  const [cutSide, setCutSide] = useState<"auto" | Side>("auto");
+  const [cornerHole, setCornerHole] = useState<Size>(null);
+  const [clipHole, setClipHole] = useState<Size>(null);
   const [problem, setProblem] = useState("");
   const typed = source === "typed";
   const again = !!mark.trim() && flats.has(plain(mark));
@@ -137,7 +141,7 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
     const d = r.data as { created: Id[]; notGiven?: string[] };
     onClose();
     viewportRef.current?.showPlace(d.created);
-    if (files) return void exportCuttingFiles();
+    if (files) return void exportCuttingFiles({ ...(cutSide === "auto" ? {} : { side: cutSide }), ...(cornerHole !== null ? { hole: cornerHole } : {}), ...(clipHole !== null ? { clipHole } : {}) });
     postNotice(`The drawing is made.${d.notGiven?.length ? ` Nobody gave: ${d.notGiven.join(", ")}. It stands in red on the drawing.` : ""} File \u25b8 Export Panel Cutting Files makes the file for the shop.`);
   };
   const size = (label: string, value: Size, onChange: (v: Size) => void, more: Partial<Parameters<typeof SizeField>[0]> = {}) => <SizeField label={label} value={value} units={units} onChange={onChange} width={60} {...more} />;
@@ -223,6 +227,16 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
                   {(notches.length > 0 || openings.length > 0 || !typed) && size("Folded edge inside notches and windows", notchFold, setNotchFold, { max: MAX_FOLD })}
                   {size("What one fold takes off", bend, setBend, { max: 50, hint: "Moves the fold lines inside by half of it" })}
                   {size("Gap of the folded edges at the corners", clearance, setClearance, { max: 50, empty: units === "in" ? '5/32"' : "4 mm", hint: "0: plain square corners" })}
+                  <label className="flex items-center gap-1">
+                    Cut from side
+                    <select className="mac-field" aria-label="Cut from side" value={cutSide} onChange={(e) => setCutSide(e.target.value as "auto" | Side)}>
+                      <option value="auto">Automatic (back if folded)</option>
+                      <option value="back">Back</option>
+                      <option value="face">Finished face</option>
+                    </select>
+                  </label>
+                  {size("Inside-corner hole diameter", cornerHole, setCornerHole, { max: 50, min: 0.5, empty: units === "in" ? '1/4"' : "6 mm", hint: "Drilled in inside corners when cutting files are exported" })}
+                  {size("Clip hole diameter", clipHole, setClipHole, { max: 50, min: 0.5, empty: "none", hint: "Drilled in folded edges on CLIP_HOLE when a fastening layout exists" })}
                 </span>
               </details>
             </div>
