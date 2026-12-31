@@ -45,6 +45,8 @@ export interface DrawnPanel {
   spots: Spot[];
   across: string;
   down: string;
+  /** Holes across and up, of the pattern that was given to it. */
+  grid: string;
 }
 /** What holeJob made of the page, for the set. */
 export interface HoleSheet {
@@ -300,8 +302,8 @@ function listSheets(sheet: HoleSheet, all: Kind[], say: (mm: number) => string, 
   };
   const lines = (s: string, w: number) => wrapText(s, 3.2, w - 2).join("\n");
   const fixedAt = (p: DrawnPanel) => { const h = p.spots.find((q) => q.fixed); return h ? `${say(h.x)} from the left, ${say(p.height - h.y)} from the top` : "none"; };
-  block("PANELS THAT GET HOLES, sizes of the face", [24, 12, 46, 20, 128, 128, 80, 110], ["NUMBER", "QTY", "SIZE (W x H)", "HOLES", "ACROSS, FROM THE LEFT EDGE", "DOWN, FROM THE TOP EDGE", "FIXED HOLE", "WALLS"],
-    all.map((k) => [k.mark, String(k.count), `${say(k.p.width)} x ${say(k.p.height)}`, String(k.p.spots.length), lines(k.p.across, 128), lines(k.p.down, 128), lines(fixedAt(k.p), 80), lines([...k.walls].map(([w, c]) => (k.walls.size > 1 || c !== k.count ? `${w} (${c})` : w)).join(", "), 110)]), [1, 3]);
+  block("PANELS THAT GET HOLES, sizes of the face", [24, 12, 46, 20, 22, 128, 128, 80, 110], ["NUMBER", "QTY", "SIZE (W x H)", "HOLES", "GRID", "ACROSS, FROM THE LEFT EDGE", "DOWN, FROM THE TOP EDGE", "FIXED HOLE", "WALLS"],
+    all.map((k) => [k.mark, String(k.count), `${say(k.p.width)} x ${say(k.p.height)}`, String(k.p.spots.length), k.p.grid, lines(k.p.across, 128), lines(k.p.down, 128), lines(fixedAt(k.p), 80), lines([...k.walls].map(([w, c]) => (k.walls.size > 1 || c !== k.count ? `${w} (${c})` : w)).join(", "), 110)]), [1, 3]);
   block("PANELS THAT STAY WITHOUT NEW HOLES", [24, 46, 300], ["NUMBER", "SIZE (W x H)", "WHY"], sheet.bare.map((b) => [b.mark, `${say(b.width)} x ${say(b.height)}`, lines(b.why, 300)]));
   block("DISTANCES FROM THE EDGES", [120, 40, 250], ["EDGE AT", "DISTANCE", "FROM"], sheet.distances.map((d) => [lines(d[0], 120), d[1], lines(d[2], 250)]));
   return drafts;

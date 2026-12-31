@@ -393,7 +393,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
       id: p.e.id, mark: p.mark ?? "", isNew: !!d, ring: p.rings[0].map(toPage), box: spot(p).box,
       holes: p.holes.map((h) => ({ at: toPage(h.c), d: h.d, fixed: h.fixed })),
       width: frame?.width ?? wide(p.box), height: frame?.height ?? high(p.box), outline: p.rings[0].map(local),
-      spots: p.holes.map((h) => ({ ...local(h.c), d: h.d, fixed: h.fixed })), across: d?.across ?? "", down: d?.down ?? "",
+      spots: p.holes.map((h) => ({ ...local(h.c), d: h.d, fixed: h.fixed })), across: d?.across ?? "", down: d?.down ?? "", grid: d ? `${d.columns} x ${d.rows}` : "",
     };
   });
   const sheet: HoleSheet = { page: page.page, mm: k * POINT_MM, panels: drawn, bare: [], distances: [] };

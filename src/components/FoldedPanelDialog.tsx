@@ -63,7 +63,6 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
   const [clearance, setClearance] = useState<Size>(null);
   const [cutSide, setCutSide] = useState<"auto" | Side>("auto");
   const [cornerHole, setCornerHole] = useState<Size>(null);
-  const [clipHole, setClipHole] = useState<Size>(null);
   const [problem, setProblem] = useState("");
   const typed = source === "typed";
   const again = !!mark.trim() && flats.has(plain(mark));
@@ -141,7 +140,7 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
     const d = r.data as { created: Id[]; notGiven?: string[] };
     onClose();
     viewportRef.current?.showPlace(d.created);
-    if (files) return void exportCuttingFiles({ ...(cutSide === "auto" ? {} : { side: cutSide }), ...(cornerHole !== null ? { hole: cornerHole } : {}), ...(clipHole !== null ? { clipHole } : {}) });
+    if (files) return void exportCuttingFiles({ ...(cutSide === "auto" ? {} : { side: cutSide }), ...(cornerHole !== null ? { hole: cornerHole } : {}) });
     postNotice(`The drawing is made.${d.notGiven?.length ? ` Nobody gave: ${d.notGiven.join(", ")}. It stands in red on the drawing.` : ""} File \u25b8 Export Panel Cutting Files makes the file for the shop.`);
   };
   const size = (label: string, value: Size, onChange: (v: Size) => void, more: Partial<Parameters<typeof SizeField>[0]> = {}) => <SizeField label={label} value={value} units={units} onChange={onChange} width={60} {...more} />;
@@ -236,7 +235,6 @@ export function FoldedPanelDialog({ onClose }: { onClose(): void }) {
                     </select>
                   </label>
                   {size("Inside-corner hole diameter", cornerHole, setCornerHole, { max: 50, min: 0.5, empty: units === "in" ? '1/4"' : "6 mm", hint: "Drilled in inside corners when cutting files are exported" })}
-                  {size("Clip hole diameter", clipHole, setClipHole, { max: 50, min: 0.5, empty: "none", hint: "Drilled in folded edges on CLIP_HOLE when a fastening layout exists" })}
                 </span>
               </details>
             </div>

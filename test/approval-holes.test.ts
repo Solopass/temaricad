@@ -29,6 +29,9 @@ const summary = (r: HolesRun) => String(r.files.find((f) => f.name === "Read thi
 test("a hole job that wants it gets the set, with boxes for the approver and an engineer, and keeps it", async () => {
   const done = await run({ holes: "all", thickness: "3/8", approval: { needed: true, info: { company: "Acme Panels", job: "Invented Hall" } } });
   const words = wordsIn(done.files.find((f) => f.name === APPROVAL_FILE)!.data as Uint8Array);
+  // The hole list says how many there are across and up.
+  expect(words).toContain("GRID");
+  expect(words).toMatch(/\d x \d/);
   for (const want of ["Acme Panels", "Invented Hall", "HOLES IN PANELS, FOR APPROVAL", "AGREEMENT OF THE ENGINEER", "HOLE LIST", "PANELS THAT STAY WITHOUT NEW HOLES", "HOLE DISTANCES", "NOT MEASURED ON SITE"]) expect(words).toContain(want);
   expect(words).not.toContain("Nothing is made until");
   expect(String(done.files.find((f) => f.name === APPROVAL_MESSAGE)!.data)).toContain("Nothing is drilled until both are signed");
