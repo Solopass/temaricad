@@ -10,7 +10,7 @@ import { type SheetDim, type SheetUnits, SAME_SLOPE, joinTexts, lengthIn, readDi
 import { POINT_MM, type SheetPage, type SheetText } from "../kernel/sheetPage";
 import { type Vec2, dist } from "../kernel/vec";
 import { EVERY_LINE } from "../io/pdfSheet";
-import { evened, linesEndPast, linesRunOn, unevenStacks } from "./cutEnds";
+import { cornerCut, evened, linesEndPast, linesRunDown, linesRunOn, unevenStacks } from "./cutEnds";
 import { edgeLines } from "./edgeParts";
 import { type OutlinedPanel, outlinedPanels } from "./outlined";
 import { codesIn, colorWord, panelTypes, typeMarks } from "./panelTypes";
@@ -1111,10 +1111,16 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     for (const p of mine) {
       // Only of panels laid like boards: long ones, level.
       if (p.doubt || p.drawn[0] < 1.4 * p.drawn[1]) continue;
-      const on = p.board ? linesRunOn(r.page.sheet, p, color.rgb, r.K) : null;
-      if (on !== null) p.doubt = `Its lines run on ${lengthText(Math.round(on / step) * step, units)} past where its color ends. The color's end is in the list. Measure it on site.`;
+      const say = (v: number) => lengthText(Math.round(v / step) * step, units);
+      // A panel cut out at a corner can end short of its lines like any board.
+      const on = p.board || p.ring.length > 4 ? linesRunOn(r.page.sheet, p, color.rgb, r.K) : null;
+      if (on !== null) p.doubt = `Its lines run on ${say(on)} past where its color ends. The color's end is in the list. Measure it on site.`;
       const past = on === null ? linesEndPast(r.page.sheet, p, r.K) : null;
-      if (past !== null) p.doubt = `Its lines end ${lengthText(Math.round(past / step) * step, units)} past where it is counted to. Measure it on site.`;
+      if (past !== null) p.doubt = `Its lines end ${say(past)} past where it is counted to. Measure it on site.`;
+      const down = p.doubt || p.ring.length !== 4 ? null : linesRunDown(r.page.sheet, p, r.K);
+      if (down !== null) p.doubt = `Its lines run on ${say(down)} above or below where its color ends. The color's end is in the list. Measure it on site.`;
+      const corner = p.doubt ? null : cornerCut(r.page.sheet, p, mine, r.K);
+      if (corner) p.doubt = `A window or the like seems to cut a corner out of it, ${say(corner[0])} x ${say(corner[1])}, as out of the panel beside it. It is listed whole. Check whether it needs the notch.`;
     }
     for (const [p, other] of unevenStacks(mine, r.K)) p.doubt ??= `It is drawn ${lengthText(Math.round(p.drawn[0] / step) * step, units)} wide, and one right above or below it ${lengthText(Math.round(other / step) * step, units)}, between about the same ends. Measure it on site.`;
   }
