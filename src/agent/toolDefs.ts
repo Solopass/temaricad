@@ -1641,17 +1641,32 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   list_files: "files",
 };
 
+/**
+ * TEMARICAD_TOOL_GROUPS=job: only what a cut list or hole job from a PDF needs. All the other tools together fill most of
+ * a small model's memory, and the job's answers then don't fit.
+ */
+export const JOB_TOOLS: ReadonlySet<string> = new Set([
+  "run_cut_list_job", "run_hole_job", "carry_job", "recut_panels", "check_pdf",
+  "read_panels", "read_cut_list", "correct_cut_list", "place_cut_list", "set_cut_extras", "export_cut_list",
+  "copy_holes", "dimension_holes", "check_holes", "export_panel_list", "export_panel_cuts",
+  "get_drawing_info", "list_entities", "view_drawing", "zoom_fit", "undo", "new_drawing",
+  "open_drawing", "save_drawing", "export", "list_files", "delete_file",
+]);
+
 const VALID_GROUPS = new Set<ToolGroup>(["core", "part", "building", "panels", "solids", "sheet", "files"]);
 
 /**
  * Filter tools by comma-separated domain groups (e.g. "part,sheet").
- * Unset or empty returns every tool unchanged; otherwise "core" and "files" are always kept.
+ * Unset or empty returns every tool unchanged; "job" alone returns JOB_TOOLS; otherwise "core" and "files" are always
+ * kept. "job" next to other groups counts as "panels".
  */
 export function filterToolsByGroups(tools: AgentToolDef[], raw?: string): AgentToolDef[] {
   if (!raw?.trim()) return tools;
+  if (raw.trim().toLowerCase() === "job") return tools.filter((t) => JOB_TOOLS.has(t.name));
   const chosen = new Set<ToolGroup>(["core", "files"]);
   for (const part of raw.split(",")) {
-    const g = part.trim().toLowerCase() as ToolGroup;
+    const name = part.trim().toLowerCase();
+    const g = (name === "job" ? "panels" : name) as ToolGroup;
     if (VALID_GROUPS.has(g)) chosen.add(g);
   }
   return tools.filter((t) => chosen.has(TOOL_GROUPS[t.name] ?? "core"));
