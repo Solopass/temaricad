@@ -2,7 +2,6 @@
 // so the key and the menu item share one implementation.
 import { alignSelection, booleanSelection, duplicate, flipSelection, reorder, selectionCenter } from "../state/arrange";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
-
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
 import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";

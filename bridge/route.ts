@@ -9,7 +9,7 @@ const DEFS = new Map(AGENT_TOOLS.map((t) => [t.name, t]));
 const EXPORT_FORMATS = ["dxf", "svg", "png", "pdf"];
 /** Hard cap on serialized tool-result text (~8–10k tokens) so no single call overflows a 65k-token local model context. */
 export const MAX_TOOL_RESULT_CHARS = 32_000;
-const TRUNCATED_NOTE = "Result trimmed to fit model context; full details are in the saved files.";
+const TRUNCATED_NOTE = "Shortened to fit the model's context: '…' marks what was left out. Ask for less at a time (a lower limit, a smaller bbox, one color, fewer pages), or use the saved files if the answer names any.";
 const KEEP_KEYS = new Set(["status", "tellUser", "next", "folder", "file", "files", "markedPdf", "copyKept", "movedTo", "error", "warnings", "questions", "waiting", "changed", "changes"]);
 
 export interface RouteResult {
@@ -20,7 +20,7 @@ export interface RouteResult {
 function shrinkValue(v: unknown, maxItems: number, maxStr: number, depth = 0): unknown {
   if (typeof v === "string") return v.length > maxStr ? `${v.slice(0, Math.max(1, maxStr - 1))}…` : v;
   if (v === null || typeof v !== "object") return v;
-  if (depth >= 4) return Array.isArray(v) ? `… (${v.length} items)` : "…";
+  if (depth >= 6) return Array.isArray(v) ? `… (${v.length} items)` : "…";
   if (Array.isArray(v)) {
     const items = v.slice(0, maxItems).map((x) => shrinkValue(x, maxItems, maxStr, depth + 1));
     return v.length > maxItems ? [...items, `… (${v.length - maxItems} more)`] : items;
@@ -39,7 +39,7 @@ export function capToolResult(text: string, maxChars?: number): string {
     const parsed = JSON.parse(text);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const obj = parsed as Record<string, unknown>;
-      for (const [maxItems, maxStr] of [[20, 400], [8, 200], [3, 120]] as const) {
+      for (const [maxItems, maxStr] of [[100, 2000], [50, 800], [20, 400], [8, 200], [3, 120]] as const) {
         const trimmed: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(obj)) {
           trimmed[k] = KEEP_KEYS.has(k) ? shrinkValue(v, maxItems * 2, maxStr * 2) : shrinkValue(v, maxItems, maxStr);

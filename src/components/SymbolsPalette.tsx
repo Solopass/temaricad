@@ -11,7 +11,6 @@ import { tracePrim } from "../canvas/render";
 import { Palette } from "./Palette";
 import { askText, showMessage } from "../state/dialogs";
 
-
 function Preview({ def, symbols }: { def: SymbolDef; symbols: Map<string, SymbolDef> }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {

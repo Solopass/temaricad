@@ -1,7 +1,6 @@
 // Right-click canvas context menu (shown when no multi-point command is finishing).
 import { openPanelDetails } from "../state/panelDetails";
 import { drawFlatPatterns } from "../state/flatCommands";
-
 import { openPanels } from "../state/panels";
 import { noteOnSelection } from "../state/noteCommands";
 import { cloudSelection } from "../state/revisionCommands";

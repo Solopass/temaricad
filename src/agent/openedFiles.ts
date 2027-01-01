@@ -1,7 +1,6 @@
 // Drawings opened from outside the window, e.g. by double-clicking a .tcad file (see src-tauri/src/opened.rs).
 import { isTauri, readPath } from "../io/platform";
 import { askConfirm } from "../state/dialogs";
-
 import { postNotice } from "../state/notices";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { agentWorking } from "./working";

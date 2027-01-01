@@ -115,7 +115,8 @@ describe("bridge hub", () => {
     });
     await until(() => hub!.connected());
     expect(await hub.call("run_cut_list_job", {})).toEqual({ ok: "run_cut_list_job" });
-    await expect(hub.call("get_drawing_info", {})).rejects.toThrow(/did not answer in time/);
+    const late = await hub.call("get_drawing_info", {}).catch((e: Error) => e.message);
+    expect(late).toMatch(/did not answer in time/);
   });
 });
 

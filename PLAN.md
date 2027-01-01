@@ -217,6 +217,7 @@ Drafting:
 
 - llama.cpp keeps a tool schema's property order in its grammar, so `add_shapes` has one schema per kind with the required
   fields right after `kind`. A test guards it.
+- Windows load when they are opened (`components/lazyWindow.tsx`), and `loadAhead` fetches them shortly after the start, so a tab that is still open after an update can save. Import `state/fileCommands` and `agent/tools` with `import()` in code that runs at the start.
 - `bun test` can wait on a question when it has a terminal: run it with `</dev/null` in scripts.
 - `bun run tauri build` makes installers for the system it runs on; on Windows they are unsigned. There are no plans to publish a Windows installer.
 - Soffits are drawn as a reflected plan, while their flat patterns and cutting files show the finished face. So those are

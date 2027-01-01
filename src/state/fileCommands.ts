@@ -50,8 +50,6 @@ const DXF = { name: "DXF (AutoCAD R12)", extensions: ["dxf"] };
 
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
-
-
 const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, "");
 
 /** Save an export or another new file without asking where, unless the user wants to be asked. Says where it went. */

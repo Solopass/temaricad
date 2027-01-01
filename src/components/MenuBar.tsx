@@ -1,16 +1,14 @@
 // Classic menu bar. Click a title to open; hover moves between open menus.
 import { insertSheetIndex, updateSheetRefs } from "../state/sheetCommands";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { UnitSystem } from "../kernel/types";
 import { redoCount, useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { viewportRef } from "../canvas/controller";
 import { Dialog, type DialogField } from "./Dialog";
-import { LazyBoundary } from "./LazyBoundary";
-const PlotDialog = lazy(() => import("./PlotDialog").then((m) => ({ default: m.PlotDialog })));
+import { lazyWindow } from "./lazyWindow";
 import { FIND_PICTURES, findPictures } from "../state/pictureLoad";
 import { drawFlatPatterns, drawPanelView } from "../state/flatCommands";
-
 import { asksWhere, setAsksWhere } from "../state/askWhere";
 import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
@@ -45,11 +43,6 @@ import { openPanels } from "../state/panels";
 import { openRevisions } from "../state/revisions";
 import { openTable } from "../state/tables";
 import { openSolidView, openWallView, selectedView } from "../state/solidViewEdit";
-const SheetDialog = lazy(() => import("./SheetDialog").then((m) => ({ default: m.SheetDialog })));
-const DimStyleDialog = lazy(() => import("./DimStyleDialog").then((m) => ({ default: m.DimStyleDialog })));
-const TitleBlockDialog = lazy(() => import("./TitleBlockDialog").then((m) => ({ default: m.TitleBlockDialog })));
-const GuideDialog = lazy(() => import("./GuideDialog").then((m) => ({ default: m.GuideDialog })));
-const TemplateDialog = lazy(() => import("./TemplateDialog").then((m) => ({ default: m.TemplateDialog })));
 import { browserRecent, type RecentFile } from "../state/recentFiles";
 import { shortcutText } from "../input/keymap";
 import { addLayout, removeLayout, useLayoutStore } from "../state/layouts";
@@ -59,7 +52,15 @@ import { postNotice } from "../state/notices";
 import { useEscape } from "./useEscape";
 import { useAgentBridge } from "../agent/bridgeClient";
 import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
-const GUIDE_TITLES = [
+
+const PlotDialog = lazyWindow(() => import("./PlotDialog").then((m) => m.PlotDialog), false);
+const SheetDialog = lazyWindow(() => import("./SheetDialog").then((m) => m.SheetDialog));
+const DimStyleDialog = lazyWindow(() => import("./DimStyleDialog").then((m) => m.DimStyleDialog));
+const TitleBlockDialog = lazyWindow(() => import("./TitleBlockDialog").then((m) => m.TitleBlockDialog));
+const GuideDialog = lazyWindow(() => import("./GuideDialog").then((m) => m.GuideDialog));
+const TemplateDialog = lazyWindow(() => import("./TemplateDialog").then((m) => m.TemplateDialog));
+/** The guide's chapters, written out so the menu doesn't load the guide. test/lazy-window.test.ts compares them. */
+export const GUIDE_TITLES = [
   "Start Here",
   "Getting Started",
   "Drawing Tools",
@@ -552,16 +553,12 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
 
   return (
     <>
-    <LazyBoundary resetKey={`${plotOpen}:${templateOpen}:${sheetOpen}:${dimStyleOpen}:${titleOpen}:${guideTab ?? ""}`}>
-      <Suspense fallback={null}>
-        {plotOpen && <PlotDialog onClose={() => setPlotOpen(false)} />}
-        {templateOpen && <TemplateDialog onClose={() => setTemplateOpen(false)} />}
-        {sheetOpen && <SheetDialog onClose={() => setSheetOpen(false)} />}
-        {dimStyleOpen && <DimStyleDialog onClose={() => setDimStyleOpen(false)} />}
-        {titleOpen && <TitleBlockDialog onClose={() => setTitleOpen(false)} />}
-        {guideTab !== null && <GuideDialog initialTab={guideTab} onClose={() => setGuideTab(null)} />}
-      </Suspense>
-    </LazyBoundary>
+    {plotOpen && <PlotDialog onClose={() => setPlotOpen(false)} />}
+    {templateOpen && <TemplateDialog onClose={() => setTemplateOpen(false)} />}
+    {sheetOpen && <SheetDialog onClose={() => setSheetOpen(false)} />}
+    {dimStyleOpen && <DimStyleDialog onClose={() => setDimStyleOpen(false)} />}
+    {titleOpen && <TitleBlockDialog onClose={() => setTitleOpen(false)} />}
+    {guideTab !== null && <GuideDialog initialTab={guideTab} onClose={() => setGuideTab(null)} />}
     {dialog && (
       <Dialog
         key={dialog.title}
