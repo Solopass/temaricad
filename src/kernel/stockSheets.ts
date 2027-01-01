@@ -383,7 +383,9 @@ export function* stockSteps(pieces: StockPiece[], o: StockChoice, time = 5000, {
       let along = 0;
       for (const [i, k] of [...row.r].sort((a, b) => items[b[0]].high - items[a[0]].high || items[b[0]].long - items[a[0]].long)) for (let q = 0; q < k; q++) {
         const it = items[i];
-        const piece = use[it.size].of.find((p) => left[p] > 0)!;
+        // Both ways of a turned piece can be in the rows, so that a row may hold more than are wanted.
+        const piece = use[it.size].of.find((p) => left[p] > 0);
+        if (piece === undefined) break;
         left[piece]--;
         const [x, y, w, h] = way.standing ? [across, along, it.high, it.long] : [along, across, it.long, it.high];
         places.push({ piece, x: o.margin + x, y: o.margin + y, w, h, turned: it.turned });
@@ -392,7 +394,7 @@ export function* stockSteps(pieces: StockPiece[], o: StockChoice, time = 5000, {
       across += row.high + o.gap;
     }
     return places;
-  });
+  }).filter((places) => places.length);
   // Sheets that are cut alike are one layout.
   const alike = new Map<string, StockLayout>();
   for (const places of sheets) {

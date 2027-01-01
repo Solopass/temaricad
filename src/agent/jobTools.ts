@@ -40,7 +40,7 @@ interface Before {
   drawing: Uint8Array | null;
   drawings?: Record<string, Uint8Array>;
 }
-function beforeOf(a: Args, bytes: Uint8Array): Before {
+export function beforeOf(a: Args, bytes: Uint8Array): Before {
   const j = obj(a._job, "folder of the job (the bridge didn't send it)");
   const file = (k: string) => (typeof j[k] === "string" ? fromBase64(j[k] as string) : null);
   const text = (b: Uint8Array) => new TextDecoder("utf-8").decode(b);
@@ -74,7 +74,7 @@ function wholes(a: Args, key: string): number[] | undefined {
 }
 
 /** The user's words, and a check that each amount stands in them. */
-function wordsOf(a: Args, old: JobFile | null) {
+export function wordsOf(a: Args, old: JobFile | null) {
   if (typeof a.asked !== "string" || a.asked.trim().length < 3 || a.asked.length > 20_000) fail("'asked' must be what the user wrote about this job, word for word");
   const now = (a.asked as string).trim();
   const asked = !old?.asked || now.includes(old.asked) ? now : old.asked.includes(now) ? old.asked : `${old.asked}\n${now}`;

@@ -55,7 +55,7 @@ export interface Hub {
 const DESTRUCTIVE = new Set(AGENT_TOOLS.filter((t) => t.destructive || t.file === "read" || t.file === "write" || t.name === "new_drawing").map((t) => t.name));
 
 /** Reading the pages of a sheet set takes seconds for each page and color. */
-const SLOW = new Set(["run_cut_list_job", "run_hole_job", "carry_job", "recut_panels", "compare_versions", "read_cut_list", "correct_cut_list", "set_cut_extras", "export_cut_list", "check_pdf"]);
+const SLOW = new Set(["run_cut_list_job", "run_hole_job", "run_trim_job", "carry_job", "recut_panels", "compare_versions", "read_cut_list", "correct_cut_list", "set_cut_extras", "export_cut_list", "check_pdf"]);
 
 const BUSY = "TemariCAD's own agent is working in the drawing now. Try again when it has finished.";
 
