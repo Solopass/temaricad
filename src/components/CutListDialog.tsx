@@ -8,7 +8,7 @@ import { type MutableRefObject, type PointerEvent as ReactPointerEvent, memo, us
 import { type PdfPicture, isPdf } from "../io/pdfPage";
 import { isTauri, openFile, readChosen } from "../io/platform";
 import type { Box } from "../kernel/colorFaces";
-import { lengthText } from "../kernel/readPanels";
+import { lengthText, unreadable } from "../kernel/readPanels";
 import type { Vec2 } from "../kernel/vec";
 import { execute } from "../api/commands";
 import { type CutFixes, type CutFold, type CutHardware, type CutStock, type Side, type SiteSize, SECOND, SIDES, firstOf, fixesOf, middleOf, panelAt, samePanel, secondOf, trimOf } from "../kernel/cutFixes";
@@ -453,6 +453,8 @@ export function CutListDialog({ onClose, opened, guided = false, pdf: handed }: 
   const used = useMemo(() => pages.filter((p) => wanted.includes(p.page)), [pages, wanted]);
   const reading = /^(?:Opening|Reading)/.test(busy);
   const colors = useMemo(() => (reading ? [] : sheetColors(used)), [used, reading]);
+  /** A scan or a photo has nothing to count, and is said so before anyone looks for a color on it. */
+  const scanned = !reading && used.length && used.every((p) => unreadable(p.sheet)) ? unreadable(used[0].sheet) : null;
   const same = (a: SheetColor | null, b: SheetColor) => !!a && a.name === b.name && hexOf(a.rgb) === hexOf(b.rgb);
   const choices = [...colors, ...pointed.filter((p) => !colors.some((c) => same(p, c)))];
   /** The colors of the job when it has some but not all, or some with rules of their own. */
@@ -1056,7 +1058,7 @@ export function CutListDialog({ onClose, opened, guided = false, pdf: handed }: 
             )}
           </div>
           {!file && <p>Counts the panels of one type and color on a panel sheet and makes a list to cut or order from: one number for each size, how many, and their area. Works with PDFs from a drawing program. A scan has no lines to measure.</p>}
-          {problem && <p role="alert" className="text-[#b00018]">{problem}</p>}
+          {(problem || scanned) && <p role="alert" className="text-[#b00018]">{problem || scanned}</p>}
           <div className="flex gap-3">
             <svg ref={svg} width={W} height={H} aria-label="The page" className="shrink-0 border border-black" style={{ background: "#ddd", touchAction: "none", cursor: color && !adding ? "grab" : "crosshair" }} onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, from: cam, moved: false }; if (adding) setBox({ a: spot(e), b: spot(e) }); }} onPointerUp={addBox} onPointerMove={onMove} onClick={pointAt} onWheel={onWheel}>
               <g transform={`translate(${cam.x} ${cam.y}) scale(${cam.k})`}>

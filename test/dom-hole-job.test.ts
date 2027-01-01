@@ -133,6 +133,8 @@ test("the panels without holes are chosen, and every file of the job comes in on
   expect(back.field("Panels of row 2").value).toBe("K-9");
   await back.go("Files");
   await back.until(() => back.button("Open as Drawing"));
+  // Nothing was changed, so it is still the job in the ZIP.
+  expect(back.button("Saved")?.disabled).toBe(true);
   await back.press("Open as Drawing");
   await back.until(back.closed);
   expect(useDocumentStore.getState().doc.entities.filter((e) => e.kind === "circle").length).toBeGreaterThan(24);

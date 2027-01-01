@@ -198,7 +198,8 @@ export function HoleJobDialog({ onClose, opened, pdf: handed }: { onClose(): voi
       setSizes({});
       setFrom("");
       setAsked("");
-      setSaved(false);
+      // A job that was just opened is the one in the ZIP, until something is changed.
+      setSaved(!!going && !going.version);
       setLoose([]);
       setOnce([]);
       setFailed(false);
