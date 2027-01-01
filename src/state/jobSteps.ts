@@ -150,7 +150,7 @@ export function releaseText(rows: CutRow[], picked: ReadonlySet<string>): string
 /** The steps of the same window for an estimate of folded trim. */
 export const TRIM_STEPS: typeof STEPS = [
   { id: "profile", name: "Profile", todo: "Draw each kind of trim in numbers: its pieces from top to bottom, and how much of each is seen." },
-  { id: "lengths", name: "Lengths", todo: "Type every length of roof edge, and how it ends on the left and on the right." },
+  { id: "lengths", name: "Lengths", todo: "Type every length of roof edge, or measure it on the drawings, and say how it ends on the left and on the right." },
   { id: "sheets", name: "Sheets", todo: "Type what you know. Leave empty what you don't know: it becomes a question." },
   { id: "questions", name: "Questions", todo: "Settle what the app can't know. Where an answer changes a size, type it in first. Then tick the question." },
   { id: "files", name: "Files", todo: "Look at the numbers, then save the job." },

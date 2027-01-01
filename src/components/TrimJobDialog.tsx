@@ -1,10 +1,15 @@
 // The Panel Job window for an estimate of folded trim: a profile, the lengths of the runs and the sheets are typed in, and the
 // numbers count along. There is no PDF. The whole job is saved as a ZIP, which this window opens again (state/trimJob).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { host } from "../api/host";
-import { isTauri } from "../io/platform";
+import { isPdf } from "../io/pdfPage";
+import { pdfPrint } from "../io/pdfStamp";
+import { isTauri, openFile } from "../io/platform";
 import { roomOn, trimOf } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
+import { measured, measuredText } from "../kernel/trimMeasure";
+import { type OpenPdf, openPdf } from "../state/pdfFile";
+import { TrimMeasure } from "./TrimMeasure";
 import type { SheetUnits } from "../kernel/sheetDims";
 import { ENDS, SIDES_OF_SOFFIT, trimLength, faceOf, type TrimEnd, type TrimPieceTyped, type TrimProfileTyped, type TrimRunTyped, type TrimSoffitTyped, type TrimTyped } from "../kernel/trim";
 import { stockSoon, type StockCount } from "../state/cutStock";
@@ -78,7 +83,6 @@ function ProfilePicture({ p, units, joint }: { p: TrimProfileTyped; units: Sheet
 }
 
 export function TrimJobDialog({ onClose, opened }: { onClose(): void; opened?: OpenedJob | null }) {
-  useEscape(() => void close());
   const [job, setJob] = useState<TrimJobFile>(() => (opened?.job.trim ? (opened.job as TrimJobFile) : empty("in")));
   const [step, setStep] = useState<StepId>(opened ? "questions" : "profile");
   const [dirty, setDirty] = useState(false);
@@ -88,7 +92,31 @@ export function TrimJobDialog({ onClose, opened }: { onClose(): void; opened?: O
   const [copied, setCopied] = useState("");
   const [sheets, setSheets] = useState<{ of: string; sheets: TrimSheets } | null>(null);
   const [sheet, setSheet] = useState<[number | null, number | null] | null>(null);
+  const [pdf, setPdf] = useState<{ name: string; bytes: Uint8Array; open: OpenPdf } | null>(null);
+  /** Measuring: the run that was asked for, or null for the next one. */
+  const [measuring, setMeasuring] = useState<{ run: number | null } | null>(null);
+  const live = useRef<OpenPdf | null>(null);
+  const gone = useRef(false);
   const t = job.trim;
+  const takePdf = async (bytes: Uint8Array, name: string) => {
+    if (!isPdf(bytes)) throw new Error(`"${name}" is not a PDF.`);
+    // Reading a PDF takes its bytes away.
+    const open = await openPdf(bytes.slice());
+    if (gone.current) return open.close();
+    live.current?.close();
+    live.current = open;
+    setPdf({ name, bytes, open });
+  };
+  useEffect(() => {
+    gone.current = false;
+    if (opened?.pdf) void takePdf(opened.pdf.bytes, opened.pdf.name).catch((x: Error) => setProblem(x.message));
+    else if (opened?.job.pdf) setProblem(`The PDF of this job is not in "${opened.name}". Choose "${opened.job.pdf}" at Lengths to measure on it.`);
+    return () => {
+      gone.current = true;
+      live.current?.close();
+      live.current = null;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const units: SheetUnits = t.units === "mm" ? "mm" : "in";
 
   const counted = useMemo((): { e: Estimate | null; why: string } => {
@@ -156,7 +184,24 @@ export function TrimJobDialog({ onClose, opened }: { onClose(): void; opened?: O
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
-  const fill = (next: TrimJobFile) => void leaveFor(() => { setSheet(null); change(next); });
+  useEscape(() => void (measuring ? setMeasuring(null) : close()));
+  const fill = (next: TrimJobFile) => void leaveFor(() => { setSheet(null); live.current?.close(); live.current = null; setPdf(null); change(next); });
+  const choosePdf = async () => {
+    try {
+      const f = await openFile([{ name: "PDF", extensions: ["pdf"] }]);
+      if (!f) return;
+      const bytes = new Uint8Array(f.bytes);
+      if (!isPdf(bytes)) throw new Error(`"${f.name}" is not a PDF.`);
+      const print = pdfPrint(bytes);
+      const marked = t.runs.filter((r) => r.at).length;
+      const other = !!t.print && t.print !== print;
+      if (other && marked && !(await host().confirm(`This is another PDF, or another version of it. The lengths stay, and the measured points of ${marked} runs are taken off. Go on?`))) return;
+      await takePdf(bytes, f.name);
+      change({ ...job, pdf: f.name, trim: { ...t, print, ...(other ? { runs: t.runs.map(({ at: _at, ...r }) => r) } : {}) } });
+    } catch (x) {
+      setProblem((x as Error).message);
+    }
+  };
 
   const save = async () => {
     const wrong = badSize();
@@ -166,8 +211,9 @@ export function TrimJobDialog({ onClose, opened }: { onClose(): void; opened?: O
     setProblem("");
     try {
       const s = e.rules.stock ? (fresh ?? (await count(e, () => false))!) : null;
-      const run = trimFiles(job, e, s);
-      const r = await saveNew({ suggestedName: `${fileStem(jobName(job))} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: trimZip(run) }, `The whole job is saved. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Open Saved Job.`);
+      if (job.pdf && !pdf) throw new Error(`Choose "${job.pdf}" at Lengths first, so that it is saved with the job.`);
+      const run = trimFiles(job, e, s, pdf?.bytes);
+      const r = await saveNew({ suggestedName: `${fileStem(jobName(job))} job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: trimZip(run, pdf ?? undefined) }, `The whole job is saved. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Open Saved Job.`);
       if (r) {
         setSaved(true);
         setDirty(false);
@@ -293,8 +339,22 @@ export function TrimJobDialog({ onClose, opened }: { onClose(): void; opened?: O
       <tbody>{e.result.buildings.map((b) => <tr key={b.name}><td>{b.name}</td><td className="text-right">{b.totals.panels}</td><td className="text-right">{b.totals.coverage.toFixed(2)} {units === "in" ? "sq ft" : "m²"}</td><td className="text-right">{b.totals.edges.toFixed(2)} {units === "in" ? "ft" : "m"}</td><td className="text-right">{b.totals.outside.toFixed(2)} {units === "in" ? "ft" : "m"}</td></tr>)}</tbody>
     </table>
   );
-  const lengthsStep = (
+  const measuredOn = (r: TrimRunTyped) => {
+    try {
+      return `measured on page ${r.at!.page}: ${measuredText(measured(r.at!).length, units)}`;
+    } catch {
+      return `measured on page ${r.at!.page}`;
+    }
+  };
+  const lengthsStep = measuring && pdf ? (
+    <TrimMeasure pdf={pdf.open} trim={t} units={units} start={measuring.run} onRuns={(runs) => set({ runs })} onClose={() => setMeasuring(null)} />
+  ) : (
     <div className="flex flex-col gap-2">
+      <span className="flex flex-wrap items-center gap-2">
+        <button className="mac-btn px-2" onClick={() => void choosePdf()}>{pdf ? "Another PDF\u2026" : "Open the Drawings (PDF)\u2026"}</button>
+        {pdf && <button className="mac-btn px-2" onClick={() => setMeasuring({ run: null })}>Measure on the PDF</button>}
+        <span className="text-[11px] text-[#444]">{pdf ? `${pdf.name}. It is saved with the job.` : "Not needed: lengths can be typed. With the drawings they can be measured by clicking."}</span>
+      </span>
       <span className="flex flex-wrap items-center gap-3">
         {size("Joint between panels", t.joint, (joint) => set({ joint }))}
         {size("Longest panel", t.longest, (longest) => set({ longest }), 1, "Empty: the longest that fits the sheet")}
@@ -321,14 +381,15 @@ export function TrimJobDialog({ onClose, opened }: { onClose(): void; opened?: O
               <td><Typed label={`Name of run ${i + 1}`} width={90} value={r.name} onChange={(name) => run(i, { name })} /></td>
               <td><Typed label={`Detail of run ${i + 1}`} width={64} value={r.ref ?? ""} onChange={(ref) => run(i, { ref })} /></td>
               <td><select className="mac-field" aria-label={`Profile of run ${i + 1}`} value={r.profile} onChange={(x) => run(i, { profile: x.target.value })}>{t.profiles.map((p) => <option key={p.name}>{p.name}</option>)}</select></td>
-              <td><Typed label={`Length of run ${i + 1}`} width={70} value={r.length} bad={!readable(r.length, units)} placeholder={units === "in" ? "20'" : "6000"} onChange={(length) => run(i, { length })} /></td>
+              <td><Typed label={`Length of run ${i + 1}`} width={70} value={r.length} bad={!readable(r.length, units)} placeholder={units === "in" ? "20'" : "6000"} onChange={(length) => run(i, { length, ...(r.at ? { at: { ...r.at, typed: true } } : {}) })} />{r.at && <div className="whitespace-nowrap text-[10px] text-[#444]">{measuredOn(r)}</div>}</td>
               {[0, 1].map((side) => (
                 <td key={side}><select className="mac-field" aria-label={`${side ? "Right" : "Left"} end of run ${i + 1}`} value={r.ends?.[side] ?? ""} onChange={(x) => run(i, { ends: [0, 1].map((k) => (k === side ? (x.target.value as TrimEnd | "") : (r.ends?.[k] ?? ""))) })}><option value="">not said</option>{ENDS.map((end) => <option key={end} value={end}>{end}</option>)}</select></td>
               ))}
               <td><Typed label={`Drawn panels of run ${i + 1}`} width={120} value={r.pieces ?? ""} placeholder="even" onChange={(pieces) => run(i, { pieces })} /></td>
               <td>{times(`Times of run ${i + 1}`, r.times, (v) => run(i, { times: v }))}</td>
               <td className="whitespace-nowrap">
-                <button className="mac-btn px-1" aria-label={`Copy run ${i + 1}`} onClick={() => set({ runs: [...t.runs.slice(0, i + 1), { ...r, ends: [...(r.ends ?? ["", ""])], name: another("Run", t.runs.map((q) => q.name)) }, ...t.runs.slice(i + 1)] })}>Copy</button>
+                {pdf && <button className="mac-btn px-1" aria-label={`Measure run ${i + 1}`} onClick={() => setMeasuring({ run: i })}>Measure</button>}
+                <button className="mac-btn px-1" aria-label={`Copy run ${i + 1}`} onClick={() => set({ runs: [...t.runs.slice(0, i + 1), { ...r, at: undefined, ends: [...(r.ends ?? ["", ""])], name: another("Run", t.runs.map((q) => q.name)) }, ...t.runs.slice(i + 1)] })}>Copy</button>
                 <button className="mac-btn px-1" aria-label={`Remove run ${i + 1}`} onClick={() => set({ runs: t.runs.filter((_, k) => k !== i) })}>{"\u00d7"}</button>
               </td>
             </tr>
@@ -423,12 +484,12 @@ export function TrimJobDialog({ onClose, opened }: { onClose(): void; opened?: O
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-6">
       <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Panel Job" style={{ outline: "1px solid #000", outlineOffset: -4 }}>
-        <div className="flex flex-col gap-2 p-4 text-[12px]" style={{ width: "min(1060px, calc(100vw - 32px))" }}>
+        <div className="flex flex-col gap-2 p-4 text-[12px]" style={{ width: measuring && step === "lengths" ? "calc(100vw - 32px)" : "min(1060px, calc(100vw - 32px))" }}>
           <b>Panel Job: estimate folded trim</b>
           <JobSteps steps={steps} step={step} onStep={goTo} />
           <p className="text-[13px]">{stepTodo(step, TRIM_STEPS)}</p>
           {problem && <p role="alert" className="text-[#b00018]">{problem}</p>}
-          <div className="overflow-auto pr-1" style={{ height: "min(620px, calc(100vh - 240px))" }}>
+          <div className="overflow-auto pr-1" style={{ height: measuring && step === "lengths" ? "calc(100vh - 210px)" : "min(620px, calc(100vh - 240px))" }}>
             {step === "profile" && profileStep}
             {step === "lengths" && lengthsStep}
             {step === "sheets" && sheetsStep}

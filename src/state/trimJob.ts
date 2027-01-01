@@ -3,8 +3,11 @@
 import { strToU8, zipSync } from "fflate";
 import { writeXlsx, type Cell, type Sheet } from "../io/xlsx";
 import { lengthText } from "../kernel/readPanels";
-import { addTotals, computeTrim, fitsSheet, type TrimResult, type TrimRules, type TrimTotals, type TrimTyped, type TrimSize } from "../kernel/trim";
+import { addTotals, computeTrim, fitsSheet, trimLength, type TrimResult, type TrimRules, type TrimTotals, type TrimTyped, type TrimSize } from "../kernel/trim";
 import { trimOf } from "../kernel/cutFixes";
+import { measured, measuredText } from "../kernel/trimMeasure";
+import { isPdf } from "../io/pdfPage";
+import { MARKED_RUNS_FILE, markedRunsPdf, scaleName } from "./trimMarks";
 import { sizePaint, CUT_WARNING } from "./cutListFiles";
 import { sheetText, usedOf, usualGap, type StockCount, type StockList } from "./cutStock";
 import { layoutPdf, type DrawnSheet } from "./cutStockFiles";
@@ -132,6 +135,27 @@ export function trimQuestions(job: TrimJobFile, e: Estimate, sheets: TrimSheets 
       looks.push(`${result.buildings[i].name} ${p.id} (${say(p.width)} x ${say(p.height)}) fits on no sheet${big.turned ? " unless it is turned" : ""}, and is not in the number of sheets.`);
     }
   });
+  const pages = new Map<string, number>();
+  for (const r of t.runs) {
+    if (!r.at || !r.length.trim()) continue;
+    const key = `page ${r.at.page} at ${scaleName(r.at.scale)}`;
+    pages.set(key, (pages.get(key) ?? 0) + 1);
+    let was: number;
+    try {
+      was = measured(r.at).length;
+    } catch {
+      continue;
+    }
+    let typed = 0;
+    try {
+      typed = trimLength(r.length, result.units, "");
+    } catch {
+      continue;
+    }
+    if (was > 0 && Math.abs(typed - was) / was > 0.01) looks.push(`${r.building} ${r.name}: the length says ${say(typed)}, but ${measuredText(was, result.units)} was measured on page ${r.at.page}.`);
+  }
+  for (const [key, k] of pages) looks.push(`${n(k, "length")} measured on ${key}: check one written dimension on that page.`);
+  looks.push(...(t.unread ?? []).filter((s) => s.trim()).map((s) => `Not read from the drawings: ${s.trim()}`));
   looks.push(...result.looks, ...result.problems.map((p) => `Not counted: ${p}`));
   return [
     ...asks.map(([text, step]) => ({ text, ask: true, ...(step ? { step } : {}) })),
@@ -187,8 +211,8 @@ export interface TrimRun {
   job: TrimJobFile;
   items: TrimItem[];
 }
-/** The files of an estimate. Throws while a row can't be counted: a number with rows missing must not go out. */
-export function trimFiles(job: TrimJobFile, e: Estimate, sheets: TrimSheets | null): TrimRun {
+/** The files of an estimate. `pdf`: the drawings the runs were measured on. Throws while a row can't be counted: a number with rows missing must not go out. */
+export function trimFiles(job: TrimJobFile, e: Estimate, sheets: TrimSheets | null, pdf?: Uint8Array): TrimRun {
   const { result } = e;
   if (result.problems.length) throw new Error(result.problems.join("\n"));
   if (!result.buildings.some((b) => b.totals.panels)) throw new Error("There is no panel yet: type a profile and at least one run.");
@@ -233,6 +257,13 @@ export function trimFiles(job: TrimJobFile, e: Estimate, sheets: TrimSheets | nu
     { name: QUESTIONS_FILE, data: questionsOf(open, `the trim estimate "${name}"`) },
   ];
   if (sheets?.each.some((s) => s.sheets)) files.push({ name: LAYOUTS_FILE, data: layouts(name, e, sheets) });
+  if (pdf && isPdf(pdf) && job.trim.runs.some((r) => r.at)) {
+    try {
+      files.push({ name: MARKED_RUNS_FILE, data: markedRunsPdf(pdf, job.trim) });
+    } catch (x) {
+      files[0].data = `${files[0].data}\nNo "${MARKED_RUNS_FILE}": ${(x as Error).message}\n`;
+    }
+  }
   return { files, job, items };
 }
 
@@ -263,9 +294,11 @@ function layouts(name: string, e: Estimate, sheets: TrimSheets): Uint8Array {
 }
 
 /** A whole estimate as one file, opened again with Open Saved Job. */
-export function trimZip(run: TrimRun): Uint8Array {
+export function trimZip(run: TrimRun, pdf?: { name: string; bytes: Uint8Array }): Uint8Array {
   const own = run.files.map((f): [string, Uint8Array] => [f.name, typeof f.data === "string" ? strToU8(f.data) : f.data]);
-  return zipSync({ ...Object.fromEntries(own), [JOB_FILE]: strToU8(jobFileText(run.job)) });
+  const job = pdf ? { ...run.job, pdf: pdf.name } : run.job;
+  // A PDF is packed already.
+  return zipSync({ ...Object.fromEntries(own), [JOB_FILE]: strToU8(jobFileText(job)), ...(pdf ? { [pdf.name]: [pdf.bytes, { level: 0 }] as [Uint8Array, { level: 0 }] } : {}) });
 }
 
 /** An estimate that shows how it works. */

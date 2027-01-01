@@ -2,6 +2,7 @@
 // joint, edge and corner they have. Nothing here reads a drawing. All lengths inside are mm, as typed they are inches or mm.
 import { roomOn, type CutFold, type CutStock } from "./cutFixes";
 import type { SheetUnits } from "./sheetDims";
+import type { TrimMark } from "./trimMeasure";
 import { parseLength } from "./units";
 
 export const ENDS = ["outside", "inside", "straight", "butt", "end"] as const;
@@ -9,7 +10,7 @@ export type TrimEnd = (typeof ENDS)[number];
 export const SIDES_OF_SOFFIT = ["front", "back", "left", "right"] as const;
 export interface TrimPieceTyped { name?: string; /** Visible legs, added up: "4+8+2". */ face: string; back?: string; deep?: string }
 export interface TrimProfileTyped { name: string; height?: string; pieces: TrimPieceTyped[]; between?: ("joint" | "open" | "")[]; below?: "free" | "soffit" }
-export interface TrimRunTyped { building: string; name: string; ref?: string; profile: string; length: string; ends?: (TrimEnd | "")[]; /** As drawn: "3'-5; 8' x 7; rest". Empty: split evenly. */ pieces?: string; times?: number }
+export interface TrimRunTyped { building: string; name: string; ref?: string; profile: string; length: string; ends?: (TrimEnd | "")[]; /** As drawn: "3'-5; 8' x 7; rest". Empty: split evenly. */ pieces?: string; times?: number; /** Where it was measured on the PDF (kernel/trimMeasure). */ at?: TrimMark }
 export interface TrimSoffitTyped { building: string; name: string; across: string; deep: string; joined?: (typeof SIDES_OF_SOFFIT)[number][]; times?: number }
 export interface TrimBuildingTyped { name: string; prefix?: string; round?: string }
 /** What job.json holds under "trim". */
@@ -22,6 +23,10 @@ export interface TrimTyped {
   profiles: TrimProfileTyped[];
   runs: TrimRunTyped[];
   soffits?: TrimSoffitTyped[];
+  /** Of the PDF the runs were measured on, so that their points never go onto another file. */
+  print?: string;
+  /** What an AI could not read from the drawings, in words. */
+  unread?: string[];
 }
 
 /** One panel size of one building, with its number. */

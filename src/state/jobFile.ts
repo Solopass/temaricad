@@ -14,6 +14,7 @@ import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
 import { isImperial } from "../kernel/panels";
 import type { TrimTyped } from "../kernel/trim";
+import { checkMark } from "../kernel/trimMeasure";
 import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo, approvalSet } from "./approvalSet";
 import { DETAILS_FILE, type DetailPage } from "./approvalDetails";
 import { holeApprovalSet } from "./approvalHoles";
@@ -164,6 +165,7 @@ export function readJobFile(text: string, where = JOB_FILE): JobFile {
     const t = j.trim;
     const lists = (...all: unknown[]) => all.every((l) => Array.isArray(l) && l.every((q) => q && typeof q === "object"));
     if (t !== undefined && !(t && lists(t.buildings, t.profiles, t.runs, t.soffits ?? []) && t.profiles.every((p) => lists(p.pieces)))) throw new Error('"trim" needs "buildings", "profiles" with their "pieces", and "runs"');
+    for (const r of t?.runs ?? []) if (r.at !== undefined) checkMark(r.at, `run "${r.name}"`);
     return j;
   } catch (e) {
     throw new Error(`${where} can't be read: ${(e as Error).message}.`);
@@ -559,9 +561,10 @@ export function readJobFiles(packed: Record<string, Uint8Array>, name: string): 
   const folder = at.slice(0, -JOB_FILE.length);
   const job = readJobFile(strFromU8(files[at]), `${JOB_FILE} in "${name}"`);
   const called = job.pdf.split(/[\\/]/).pop()!;
-  const bytes = files[(folder + called).normalize("NFC")];
+  const bytes = called ? files[(folder + called).normalize("NFC")] : undefined;
   if (bytes && !isPdf(bytes)) throw new Error(`"${called}" in "${name}" is not a PDF.`);
   if (bytes && job.last && pdfPrint(bytes) !== job.last.print) throw new Error(`"${called}" in "${name}" is not the PDF that this job was made from.`);
+  if (bytes && job.trim?.print && pdfPrint(bytes) !== job.trim.print) throw new Error(`"${called}" in "${name}" is not the PDF that its runs were measured on.`);
   const kept = files[folder + FIXES_FILE];
   let fixes: CutFixes | undefined;
   if (kept && bytes) {
