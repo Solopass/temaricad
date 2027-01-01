@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { isTauri } from "../io/platform";
 import { WAITING_FOR_MODEL, describeStep } from "./agentStatus";
 import { describeDrawing, useAgentPlan } from "./agentPlan";
-import { cleanInstructions, localPrompt, runPrompt, toolGroupsFor } from "./instructions";
+import { cleanInstructions, localPrompt, followUpGroups, runPrompt, toolGroupsFor } from "./instructions";
 import { noteRun } from "./agentHistory";
 import { useAgentBridge } from "./bridgeClient";
 import { useDocumentStore } from "../state/useDocumentStore";
@@ -47,6 +47,8 @@ export const EMPTY_RUN: RunView = { entries: [], phase: "idle", doing: "", turn:
 
 const MAX_ENTRIES = 600;
 let seq = 0;
+/** The tool groups of the last run, for the next message of the same chat. */
+let chatGroups: string | undefined;
 
 function add(v: RunView, e: Omit<TextEntry, "id"> | Omit<StepEntry, "id">): RunView {
   return { ...v, entries: [...v.entries, { ...e, id: ++seq } as Entry].slice(-MAX_ENTRIES) };
@@ -303,7 +305,8 @@ export const useAgentRun = create<AgentRunState>((set, get) => ({
         });
         if (planText !== null) useAgentPlan.getState().show({ task: text, text: planText, from: "local" });
       };
-      const toolGroups = !full && !get().canResume ? toolGroupsFor(text, useDocumentStore.getState().doc) : groups;
+      const toolGroups = full ? groups : get().canResume ? followUpGroups(text, chatGroups) : toolGroupsFor(text, useDocumentStore.getState().doc);
+      chatGroups = toolGroups;
       await invoke("agent_start", { prompt: full ?? text, think: get().think, resume: !full && get().canResume, mode, run: get().runToken, toolGroups, onEvent });
     } catch (e) {
       finish();

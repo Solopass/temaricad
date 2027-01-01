@@ -120,15 +120,30 @@ function drawingDomains(doc?: OpenDrawing) {
   };
 }
 
+/** Work that a panel job's tools can't do: drawing by hand, layouts and paper, buildings and 3D. */
+const beyondJob = (task: string) =>
+  /\b(rooms?|floor\s*plans?|3-?d|isometric|furniture|shelf|shelves|viewports?|layouts?|lay\s+out|title\s*blocks?|paper|print\w*|revisions?|clouds?|notes?|text|tables?|arrows?|callouts?|draw\s+(a|an|the|one)|add\s+(a\s+|the\s+|some\s+)?dimensions?|move|rotate|delete|remove)\b/i.test(task);
+
+/** A cut list or holes for the panels of a PDF that the user has, or going on with such a job. */
+function isPanelJob(task: string) {
+  if (beyondJob(task)) return false;
+  if (/\bpanels?\b/i.test(task) && /\b(damaged|recut|cut\s+wrong)\b/i.test(task)) return true;
+  return /\.pdf\b/i.test(task) && /\b(cut\s*-?\s*lists?|take\s*-?\s*offs?|holes?|panel\s+sizes?|cutting\s+files?|(new|newer|revised|changed)\s+(version|pdf|drawings?))\b/i.test(task);
+}
+
+/** The tools for a further message of a chat: a panel job stays one until something else is asked; otherwise all. */
+export const followUpGroups = (task: string, before: string | undefined) => (before === "job" && !beyondJob(task) ? "job" : undefined);
+
 /**
  * Comma-separated TEMARICAD_TOOL_GROUPS value for a fresh task, or undefined to
  * keep all tool groups enabled (when no specific domain matches). What is in the open
- * drawing always keeps the tools that change it.
+ * drawing always keeps the tools that change it. A panel job from a PDF is "job": its own short list of tools.
  */
 export function toolGroupsFor(task: string, doc?: OpenDrawing): string | undefined {
   const { wantBuilding, wantPanels, wantSolids, wantSheet } = taskDomains(task);
-  if (!wantBuilding && !wantPanels && !wantSolids) return undefined;
   const { hasBuilding, hasPanels, hasSolids, hasSheet } = drawingDomains(doc);
+  if (!hasBuilding && !hasPanels && !hasSolids && !hasSheet && isPanelJob(task)) return "job";
+  if (!wantBuilding && !wantPanels && !wantSolids) return undefined;
   const also = alsoNeeds(task);
   const groups: string[] = [];
   if (wantBuilding || also.building || hasBuilding) groups.push("building");
