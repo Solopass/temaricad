@@ -22,7 +22,7 @@ import type { CutPage } from "./cutList";
 import { CHECK_WARNING, type Place, firstCheck } from "./firstCheck";
 import { firstCheckPdf } from "./firstCheckFiles";
 import { holeDims } from "./holeDims";
-import { type JobItem, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, THICK_ASK, questionsOf, stillOpen } from "./panelJob";
+import { type JobItem, MARKED_FILE, QUESTIONS_FILE, SUMMARY_FILE, THICK_ASK, WIDTH_ASK, questionsOf, stillOpen } from "./panelJob";
 import { type EdgeKind, type HolePanel, checkHoles, copyHoles, edgeKinds, edgeOf, findHoles, frameOf, holeCircles, panelSize, panelsWithNumbers, straightened } from "./panelHoles";
 import { drawnParts, partFiles } from "./panelParts";
 import { drawingOntoPdf } from "./ontoPdf";
@@ -375,7 +375,7 @@ export function holeJob(s: HoleDrawing, page: CutPage, bytes: Uint8Array, read: 
     know.push({ ask: false, text: p.message, places: those.map(spot), holds: idsOf(those) });
   }
   const sizeless = read.kinds.filter((q) => q.size === null && q.dots);
-  if (sizeless.length) asks.push({ ask: true, text: `The sheet doesn't say how wide the holes are that its ${sizeless.map((q) => q.dots).join(" and ")} dots stand for. How wide are they? Until then there are no cutting files.`, places: [], holds: everyOne });
+  if (sizeless.length) asks.push({ ask: true, text: `The sheet doesn't say how wide the holes are that its ${sizeless.map((q) => q.dots).join(" and ")} dots stand for. ${WIDTH_ASK}`, places: [], holds: everyOne });
   if (!job.thickness) asks.push({ ask: true, text: `${THICK_ASK} With that I can check that holes don't stand too far apart or too far from the edges.`, places: [], holds: everyOne });
   const placed = made.map(({ p }) => ({ key: p.e.id, ...spot(p) }));
   for (const q of first.findings) (q.ask ? asks : know).push({ ask: !!q.ask, text: q.ask ?? q.text, places: q.places, holds: reachOf(q, placed).map((p) => p.key), ...(q.once ? { same: { once: q.once } } : {}) });

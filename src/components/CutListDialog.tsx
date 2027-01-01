@@ -26,7 +26,7 @@ import { type PanelState, STATES } from "../state/openQuestions";
 import { STEPS, type StepId, releaseText, rowKey, rowsNow, stepsNow, unsettled } from "../state/jobSteps";
 import { type JobFile, CUTS_FILE, type JobInput, type ListRun, type SavedJob, countJob, jobZip, readJobZip, rulesOf, runJob } from "../state/jobFile";
 import { type Recut, recutJob, recutZip } from "../state/recut";
-import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, openHoleJob, openJobFolder, openSavedJob, rulesToFixes, today } from "../state/savedJob";
+import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, numbersOf, type HandedPdf, openJobFolder, openSavedJob, rulesToFixes, switchJob, today } from "../state/savedJob";
 import { host } from "../api/host";
 import { JobAnswers } from "./JobAnswers";
 import { CutSheets, LeftoverPieces } from "./ShopStock";
@@ -34,7 +34,7 @@ import type { CutSheet, Leftover } from "../state/fullSheets";
 import { ApprovalAnswers, type SignedCopy } from "./ApprovalAnswers";
 import { type Approval, tidy, withSet } from "../state/approval";
 import { ApprovalStep, filledIn, rememberCompany, rememberedCompany } from "./ApprovalStep";
-import { JobQuestions, JobSteps, ReleasePanels, StateLegend, statePaint, stepTodo } from "./JobGuide";
+import { JobKind, JobQuestions, JobSteps, ReleasePanels, StateLegend, statePaint, stepTodo } from "./JobGuide";
 import { RecutPanels } from "./RecutPanels";
 import { PdfButton } from "./PdfButton";
 import { SiteSizes } from "./SiteSizes";
@@ -221,7 +221,7 @@ function Extras({ fold, bend, waste, stock, hardware, units, all, busy, onSet, o
   );
 }
 
-export function CutListDialog({ onClose, opened, guided = false }: { onClose(): void; /** As the Panel Job window: one step after the other. */ guided?: boolean; /** A job that was saved before, to go on with. */ opened?: OpenedJob | null }) {
+export function CutListDialog({ onClose, opened, guided = false, pdf: handed }: { onClose(): void; /** Chosen already, in the window of the other kind of job. */ pdf?: HandedPdf | null; /** As the Panel Job window: one step after the other. */ guided?: boolean; /** A job that was saved before, to go on with. */ opened?: OpenedJob | null }) {
   useEscape(() => void close());
   const [file, setFile] = useState<{ name: string; bytes: Uint8Array; pages: number; pdf: CutFixes["pdf"] } | null>(null);
   const [pages, setPages] = useState<CutPage[]>([]);
@@ -437,6 +437,7 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
     }
   };
   useEffect(() => {
+    if (!opened && handed) void take(handed.bytes.slice(), handed.name, handed.path);
     if (!opened) return;
     if (opened.pdf) void take(opened.pdf.bytes.slice(), opened.pdf.name, null, opened);
     else setProblem(`The PDF of this job is not in "${opened.name}". Choose "${opened.job.pdf.split(/[\\/]/).pop()}" to go on.`);
@@ -1028,7 +1029,6 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
             <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void leaveFor(() => openSavedJob(!guided))}>Open Saved Job{"\u2026"}</button>
             </>}
             {guided && step === "pdf" && !isTauri() && <button className="mac-btn shrink-0" disabled={!!busy} title="If Safari has unpacked the ZIP by itself, choose the folder it made." onClick={() => void leaveFor(openJobFolder)}>Open Job Folder{"\u2026"}</button>}
-            {guided && step === "pdf" && !file && <button className="mac-btn shrink-0" title="For a sheet where some panels show their holes and others have none yet" onClick={openHoleJob}>Only Add Holes to Panels{"\u2026"}</button>}
             {on("changes") && going?.file.last && file && <PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} />}
             <span className="max-w-[320px] truncate" title={file?.name}>{file?.name ?? "not chosen"}</span>
             {file && file.pages > 1 && (
@@ -1071,7 +1071,8 @@ export function CutListDialog({ onClose, opened, guided = false }: { onClose(): 
             <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden pr-1" style={{ height: H }}>
               {guided && step === "pdf" && (
                 <div className="flex shrink-0 flex-col gap-2">
-                  {!file && <ul className="flex list-disc flex-col gap-1 pl-4"><li><b>New job:</b> Choose PDF. It has to come from a drawing program. A scan has no lines to measure.</li><li><b>Go on with a job:</b> Open Saved Job, and choose the ZIP that Save Whole Job made.{isTauri() ? "" : " Safari on a Mac may unpack it by itself after the download: then press Open Job Folder and choose that folder."}</li><li><b>Panels that only need holes</b> have a window of their own.</li></ul>}
+                  <JobKind holes={false} busy={!!busy} onOther={() => void leaveFor(() => switchJob(true, file && { name: file.name, path: file.pdf.path ?? null, bytes: file.bytes.slice() }))} />
+                  {!file && <ul className="flex list-disc flex-col gap-1 pl-4"><li><b>New job:</b> Choose PDF. It has to come from a drawing program. A scan has no lines to measure.</li><li><b>Go on with a job:</b> Open Saved Job, and choose the ZIP that Save Whole Job made.{isTauri() ? "" : " Safari on a Mac may unpack it by itself after the download: then press Open Job Folder and choose that folder."}</li></ul>}
                   {file && file.pages === 1 && !reading && <span>The PDF has one page, and it is read.</span>}
                   {file && file.pages > 1 && (
                     <fieldset className="flex flex-col gap-1" disabled={!!busy}>

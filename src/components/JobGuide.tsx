@@ -24,10 +24,27 @@ export function JobSteps({ steps, step, onStep }: { steps: StepNow[]; step: Step
     </nav>
   );
 }
-export const stepTodo = (step: StepId) => STEPS.find((s) => s.id === step)!.todo;
+export const stepTodo = (step: StepId, steps = STEPS) => steps.find((s) => s.id === step)!.todo;
+
+/** At the start of a job: which of the two kinds it is. */
+export function JobKind({ holes, busy, onOther }: { holes: boolean; busy: boolean; onOther(): void }) {
+  const kind = (mine: boolean, name: string, what: string) => (
+    <label className="flex items-start gap-1">
+      <input type="radio" name="job-kind" className="mt-[3px]" aria-label={name} disabled={busy} checked={holes === mine} onChange={onOther} />
+      <span><b>{name}.</b> {what}</span>
+    </label>
+  );
+  return (
+    <fieldset className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2">
+      <b>What is this job?</b>
+      {kind(false, "Cut panels", "Counts the panels on the sheets and makes the cut list and the cutting files.")}
+      {kind(true, "Add holes to panels", "For a sheet where some panels show their holes and others have none yet.")}
+    </fieldset>
+  );
+}
 
 /** Every question of the job, to go to its place, to settle, and to send to somebody else. */
-export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSame, onShow, onStep }: { items: JobItem[]; /** Answered before, so the last look did not bring them. */ settled: string[]; ticked: string[]; pdf: string; busy: boolean; onTicked(all: string[]): void; /** Leaves the second drawing of something out. */ onSame(leave: string[], color: string): void; onShow(p: Place): void; onStep(to: StepId): void }) {
+export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSame, onShow, onStep, onOnce, steps = STEPS, what = "list" }: { items: JobItem[]; /** Answered before, so the last look did not bring them. */ settled: string[]; ticked: string[]; pdf: string; busy: boolean; onTicked(all: string[]): void; /** Leaves the second drawing of something out. */ onSame(leave: string[], color: string): void; onShow(p: Place): void; onStep(to: StepId): void; /** For a job with holes: the numbers that count once. */ onOnce?(once: string[]): void; steps?: typeof STEPS; what?: "list" | "holes" }) {
   const [at, setAt] = useState<{ no: number; place: number } | null>(null);
   const [copied, setCopied] = useState("");
   // The wait for approval has its own step.
@@ -62,10 +79,15 @@ export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSa
               <button className="mac-btn px-2" disabled={busy} title="The second place is left out of the list. Click a panel there to count it again." onClick={() => onSame((q.same as { leave: string[] }).leave, (q.same as { color: string }).color)}>Same: Count Once</button>
               <button className="mac-btn px-2" disabled={busy} title="Both stay in the list" onClick={() => tick(text, true)}>Different: Keep Both</button>
             </>
+          ) : q.same && "once" in q.same && onOnce && !done ? (
+            <>
+              <button className="mac-btn px-2" disabled={busy} title="The second drawing gets no holes of its own" onClick={() => onOnce((q.same as { once: string[] }).once)}>Same: Count Once</button>
+              <button className="mac-btn px-2" disabled={busy} title="Both get holes" onClick={() => tick(text, true)}>Different: Keep Both</button>
+            </>
           ) : step ? (
-            <button className="mac-btn px-2" disabled={busy} onClick={() => onStep(step)}>Fill It In: {STEPS.find((s) => s.id === step)!.name}</button>
+            <button className="mac-btn px-2" disabled={busy} onClick={() => onStep(step)}>Fill It In: {steps.find((s) => s.id === step)?.name}</button>
           ) : (
-            <label className="flex items-center gap-1"><input type="checkbox" disabled={busy} checked={done} aria-label={`${q.ask ? "Answered" : "Looked at"}: ${q.no}`} onChange={(e) => tick(text, e.target.checked)} />{q.ask ? "Answered, and the list is right" : "I looked, and the list is right"}</label>
+            <label className="flex items-center gap-1"><input type="checkbox" disabled={busy} checked={done} aria-label={`${q.ask ? "Answered" : "Looked at"}: ${q.no}`} onChange={(e) => tick(text, e.target.checked)} />{q.ask ? "Answered" : "I looked"}, and the {what} {what === "list" ? "is" : "are"} right</label>
           )}
           {q.places.length > 0 && <button className="mac-btn px-2" onClick={() => show(q)}>Show{q.places.length > 1 ? ` ${at?.no === q.no ? at.place + 1 : 1} of ${q.places.length}` : ""}</button>}
         </span>

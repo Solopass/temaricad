@@ -4,7 +4,7 @@ import type { JobDone, JobItem } from "./panelJob";
 import { wordingOf } from "./panelJob";
 import { type PanelState, statesOf } from "./openQuestions";
 
-export type StepId = "pdf" | "color" | "panels" | "folds" | "questions" | "approval" | "files" | "changes";
+export type StepId = "pdf" | "color" | "panels" | "folds" | "holes" | "questions" | "approval" | "files" | "changes";
 export const STEPS: { id: StepId; name: string; todo: string }[] = [
   { id: "pdf", name: "PDF", todo: "Choose the PDF with the panel sheets, or go on with a job that you saved." },
   { id: "color", name: "Color", todo: "Paste the instructions, if there are any, then choose the panel type and color of this job." },
@@ -49,7 +49,7 @@ export interface StepNow {
 }
 export function stepsNow(j: JobNow): StepNow[] {
   const missing = [...(j.fold ? [] : ["folded edges"]), ...(j.needsBend && !j.bend ? ["what a fold takes off"] : []), ...(j.sheet ? (j.margin ? [] : ["trimmed edge"]) : ["full sheet"])];
-  const open: Record<StepId, string | null> = {
+  const open: Record<Exclude<StepId, "holes">, string | null> = {
     pdf: j.file ? null : "no PDF yet",
     color: j.panels ? null : "no panels counted yet",
     panels: !j.panels ? "" : j.unsure ? `${j.unsure} not sure` : null,
@@ -59,7 +59,46 @@ export function stepsNow(j: JobNow): StepNow[] {
     files: !j.panels ? "" : j.saved ? null : "not saved yet",
     changes: "",
   };
-  return STEPS.map(({ id, name }) => ({ id, name, state: open[id] === null ? "done" : id === "changes" ? "later" : "open", ...(open[id] ? { open: open[id]! } : {}), ready: id === "pdf" || (id === "color" ? j.file : j.panels > 0) }));
+  return STEPS.map(({ id, name }) => stepOf(id, name, open[id as Exclude<StepId, "holes">], id === "pdf" || (id === "color" ? j.file : j.panels > 0)));
+}
+const stepOf = (id: StepId, name: string, open: string | null, ready: boolean): StepNow => ({ id, name, state: open === null ? "done" : id === "changes" ? "later" : "open", ...(open ? { open } : {}), ready });
+
+/** The steps of the same window for a job that adds holes to panels. */
+export const HOLE_STEPS: typeof STEPS = [
+  { id: "pdf", name: "PDF", todo: "Choose the PDF with the panel sheet, or go on with a job that you saved." },
+  { id: "panels", name: "Panels", todo: "Paste the instructions, if there are any, then check which panels get holes." },
+  { id: "holes", name: "Holes", todo: "Type what you know. Leave empty what you don't know: it becomes a question." },
+  { id: "questions", name: "Questions", todo: "Settle what the app can't know. Where an answer changes a distance or a panel, change it at Holes or Panels first. Then tick the question." },
+  { id: "approval", name: "Approval", todo: "Make one PDF to send out before anything is drilled, for somebody to sign. Leave empty what you don't want on it." },
+  { id: "files", name: "Files", todo: "Look at the holes on the sheet, then save everything for the shop." },
+  { id: "changes", name: "Changes", todo: "For later: changed sheets." },
+];
+/** What the window knows about a job with holes by now. */
+export interface HoleNow {
+  file: boolean;
+  /** The page is read. */
+  read: boolean;
+  /** How many panels get holes. */
+  chosen: number;
+  /** What was not given that the holes or their files hang on. */
+  missing: string[];
+  /** Questions and things to look at that are not settled. Null: the holes are not placed since the last change. */
+  left: number | null;
+  approval: boolean;
+  saved: boolean;
+}
+export function holeStepsNow(j: HoleNow): StepNow[] {
+  const ready = j.read && j.chosen > 0;
+  const open: Partial<Record<StepId, string | null>> = {
+    pdf: j.file ? null : "no PDF yet",
+    panels: !j.read ? "" : j.chosen ? null : "none chosen",
+    holes: !ready ? "" : j.missing.length ? `not given: ${j.missing.join(", ")}` : null,
+    questions: !ready ? "" : j.left === null ? "not looked up yet" : j.left ? `${j.left} open` : null,
+    approval: !ready ? "" : j.approval ? null : "no set made yet",
+    files: !ready ? "" : j.saved ? null : "not saved yet",
+    changes: "",
+  };
+  return HOLE_STEPS.map(({ id, name }) => stepOf(id, name, open[id]!, id === "pdf" || (id === "panels" ? j.read : ready)));
 }
 
 /** What is not settled yet: `ticked` has the wordings of what is. */

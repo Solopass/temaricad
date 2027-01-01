@@ -257,6 +257,8 @@ Run this first when you get a new set of sheets. It says what to know before you
 ### Panel Job (`File ▸ Panel Job…`)
 A whole job in one window, from the PDF of a panel sheet to the files for the shop. Start here if you have never used TemariCad: nothing has to be drawn first. The row at the top shows the steps. A check mark means done, and otherwise it says what is still open. **Next** goes on, and you can go back to any step.
 
+At the first step you say what the job is: **Cut panels**, or **Add holes to panels** for a sheet where some panels have holes and others have none yet. The steps below are those of a job that cuts panels. For holes see **Add Holes to Panels**.
+
 1. **PDF**: Press **Choose PDF…** and tick the pages that have panels of this job. To go on with an earlier job, press **Open Saved Job…** instead.
 2. **Color**: Paste the instructions, if there are any, and choose the panel type and color. Or choose **All colors of the color key** to do them in one job: panel numbers start again at P-1 for each color, so always give the color with the number, and each color gets its own folder of cutting files.
 3. **Panels**: Compare the panels with the sheet. Click one to correct its size or leave it out, and go through those marked not sure.
@@ -313,16 +315,18 @@ Counts all panels of one type and color on a sheet and makes the list to cut or 
 - **Not possible**: A scan has no lines to measure. Types painted in one color are told apart only by callouts that point at a wall with an arrow ("# M5"), or by their code written on a panel. One pattern also counts: where the callouts put one type only on walls drawn with ribs, as corrugated sheet is, the other ribbed walls are of that type too; other hatch patterns are not read. The ribs themselves are not counted as joints, the wavy end of a sheet seen from the side counts straight across its crests, and a sheet painted in several parts with no line between them is one panel. Two lines close beside each other down a whole painted wall are a joint and divide the sheets they cross; where a ribbed sheet is crossed by such a pair drawn unlike the sheet's other joints, it is left whole and marked. A notched panel on a ribbed wall is marked, with the one beside it. Where none of this settles it, the panel is marked: click it and choose its type, which then holds for the rest of that wall.
 - **Before anyone orders or cuts**: Compare the list with the sheets. No professional has reviewed this reading. CLI: `tcad cutlist sheet.pdf --color "oak" --out oak.xlsx`.
 
-### Add Holes to a PDF Sheet (`Arrange ▸ Add Holes to PDF Sheet…`)
-For a sheet on which some panels show their holes and others have none yet. It does the whole job in one window, from the PDF to the files for the shop.
+### Add Holes to Panels (`File ▸ Panel Job…`, then **Add holes to panels**)
+For a sheet on which some panels show their holes and others have none yet. It does the whole job in the same window as a job that cuts panels, step by step, from the PDF to the files for the shop. `Arrange ▸ Add Holes to PDF Sheet…` opens it too.
 
-1. Choose the PDF and its page, and paste what the job giver wrote.
-2. Choose the panels that get holes: click them on the page, or type a range like `M-12 to M-20A` and press **Only These**. Orange panels get holes, green ones have them. At first all panels without holes are chosen.
-3. Fill in only what somebody told you: distances from the edges, for all panels or for some, the most between two holes, the panel thickness. What you leave empty is taken from the panels that have their holes, and what they don't show becomes a question.
-4. **Make Holes** shows the new holes on the page, with a list. **Show** beside a question goes to the place.
-5. **Save Whole Job** makes a ZIP: the sheet with holes and dimensions, a hole list, cutting files for these panels, the questions to send, and the drawing. **Open as Drawing** opens the sheet with the new holes, to look closer or to move a hole by hand.
+1. **PDF**: Choose **Add holes to panels**, then **Choose PDF…**, and the page if there are several.
+2. **Panels**: Paste the instructions, if there are any. Choose the panels that get holes: click them on the page, or type a range like `M-12 to M-20A` and press **Only These**. Orange panels get holes, green ones have them. At first all panels without holes are chosen.
+3. **Holes**: Fill in only what somebody told you: distances from the edges, for all panels or for some, the most between two holes, the panel thickness. What you leave empty is taken from the panels that have their holes, and what they don't show becomes a question. **Make Holes** shows the new holes on the page, with a list.
+4. **Questions**: Send them with **Copy Questions**. **Show** goes to the place. **Fill It In** goes to the field that an answer belongs in. Tick what has its answer.
+5. **Approval**: **Make Approval Set** makes one PDF to send out before anything is drilled. Record the answers here.
+6. **Files**: **Save Whole Job** makes a ZIP: the sheet with holes and dimensions, a hole list, cutting files for these panels, the questions to send, and the drawing. **Open as Drawing** opens the sheet with the new holes, to look closer or to move a hole by hand.
+7. **Changes**: For a changed PDF, press **New Version of the PDF…**. Panels that are as before keep their holes, and the window says which ones changed.
 
-After an answer, open the ZIP with `Arrange ▸ Open Saved Job…`, change the field, tick the question, make the holes and save again. For a changed PDF, open the saved job and press **New Version of the PDF…**: panels that are as before keep their holes, and the window says which ones changed. An engineer has to agree before anyone drills. CLI: `tcad job sheet.pdf --out holes --holes "M-12 to M-20A"`.
+After an answer, open the ZIP with **Open Saved Job…**, change the field at **Holes** or **Panels**, tick the question at **Questions**, and save again at **Files**. An engineer has to agree before anyone drills. CLI: `tcad job sheet.pdf --out holes --holes "M-12 to M-20A"`.
 
 ### Holes on Drawn Panels (`Arrange ▸ Panel Holes…`)
 For a sheet where some panels have their holes and the others should follow. A panel is a closed outline with its number written on it, and a hole is a circle inside it.

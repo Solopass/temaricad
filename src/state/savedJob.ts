@@ -31,6 +31,22 @@ export function showJob(job: OpenedJob, plain = false) {
 }
 export const openHoleJob = () => command("holeJob.open");
 export const openPanelJob = () => command("panelJob.open");
+/** A PDF that was chosen already, for the window of the other kind of job. */
+export interface HandedPdf {
+  name: string;
+  path: string | null;
+  bytes: Uint8Array;
+}
+let handed: HandedPdf | null = null;
+export function takePdf(): HandedPdf | null {
+  const pdf = handed;
+  handed = null;
+  return pdf;
+}
+export function switchJob(holes: boolean, pdf: HandedPdf | null): void {
+  handed = pdf;
+  command(holes ? "holeJob.open" : "panelJob.open");
+}
 /** Asks for the ZIP, then opens its window. */
 export async function openSavedJob(plain = false): Promise<void> {
   try {

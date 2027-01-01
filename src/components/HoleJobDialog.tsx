@@ -1,15 +1,19 @@
-// Arrange ▸ Add Holes to PDF Sheet: panels that a sheet shows without holes get them, by the pattern of the panels that have
-// theirs (state/holeJob). The panels are chosen on the page. Every file and question of the job goes into one ZIP, which this
-// window opens again after an answer.
+// The Panel Job window for a job that adds holes: panels that a sheet shows without holes get them, by the pattern of the
+// panels that have theirs (state/holeJob). It goes step by step like a job that cuts panels (CutListDialog): the panels are
+// chosen on the page, and every file and question of the job goes into one ZIP, which this window opens again after an
+// answer. Arrange ▸ Add Holes to PDF Sheet opens it too.
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { viewportRef } from "../canvas/controller";
 import { type Approval, type ApprovalState, tidy } from "../state/approval";
+import { HOLE_STEPS, type StepId, holeStepsNow, unsettled } from "../state/jobSteps";
+import { JobKind, JobQuestions, JobSteps, stepTodo } from "./JobGuide";
 import { detailPages } from "../state/approvalDetails";
 import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo } from "../state/approvalSet";
 import { ApprovalAnswers, type SignedCopy } from "./ApprovalAnswers";
 import { ApprovalStep, filledIn, rememberCompany, rememberedCompany } from "./ApprovalStep";
 import { type PdfPicture, isPdf } from "../io/pdfPage";
 import { isTauri, openFile, readChosen } from "../io/platform";
+import { host } from "../api/host";
 import { pdfPrint } from "../io/pdfStamp";
 import { EDGES, type Edge } from "../kernel/holePattern";
 import { isImperial } from "../kernel/panels";
@@ -29,8 +33,7 @@ import { type HolesRun, type JobFile, type JobInput, edgesArg, holeRules, holeSi
 import { type HolePanel, MAX_HOLE, findHoles, panelSize, panelsWithNumbers } from "../state/panelHoles";
 import { SUMMARY_FILE } from "../state/panelJob";
 import { type OpenPdf, openPdf } from "../state/pdfFile";
-import { type JobInHand, type OpenedJob, goingOn, inHand, newVersion, openPanelJob, openSavedJob } from "../state/savedJob";
-import { JobAnswers } from "./JobAnswers";
+import { type HandedPdf, type JobInHand, type OpenedJob, goingOn, inHand, newVersion, openJobFolder, openSavedJob, switchJob } from "../state/savedJob";
 import { PdfButton } from "./PdfButton";
 import { SizeField, badSize } from "./SizeField";
 import { useEscape } from "./useEscape";
@@ -69,8 +72,8 @@ interface Seen {
 }
 const seenIn = (doc: CadDocument, ctx: PrimContext | undefined) => panelsWithNumbers(findHoles(doc, ctx));
 
-export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job that was saved before, to go on with. */ opened?: OpenedJob | null }) {
-  useEscape(onClose);
+export function HoleJobDialog({ onClose, opened, pdf: handed }: { onClose(): void; /** A job that was saved before, to go on with. */ opened?: OpenedJob | null; /** Chosen already, in the window of the other kind of job. */ pdf?: HandedPdf | null }) {
+  useEscape(() => void close());
   const [file, setFile] = useState<{ name: string; path: string | null; bytes: Uint8Array; open: OpenPdf } | null>(null);
   const [seen, setSeen] = useState<Seen | null>(null);
   const [busy, setBusy] = useState("");
@@ -97,15 +100,24 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
   /** What a new version of the PDF changed goes into the ZIP as well. */
   const [version, setVersion] = useState<OpenedJob["version"] | null>(null);
   const [cam, setCam] = useState({ k: 1, x: 0, y: 0 });
+  const [step, setStep] = useState<StepId>("pdf");
+  /** Settled questions of a job that is not saved yet. */
+  const [loose, setLoose] = useState<string[]>([]);
+  /** Numbers whose second drawing was said in this window to be the same panel. */
+  const [once, setOnce] = useState<string[]>([]);
+  /** The holes could not be placed from this, so it isn't tried again before something changes. */
+  const [failed, setFailed] = useState(false);
+  /** Something was typed or chosen that no saved file has. */
+  const [dirty, setDirty] = useState(false);
   /** Counts up with every new page, so that reading an older one stops. */
   const run = useRef(0);
   const live = useRef<OpenPdf | null>(null);
   const cut = useRef<{ page: number; read: Promise<CutPage> } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ x: number; y: number; from: typeof cam; moved: boolean } | null>(null);
-  const [[W, H], setBox] = useState<[number, number]>(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 230))]);
+  const [[W, H], setBox] = useState<[number, number]>(() => [Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))]);
   useEffect(() => {
-    const onResize = () => setBox([Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 230))]);
+    const onResize = () => setBox([Math.max(360, Math.min(1000, window.innerWidth - 480)), Math.max(260, Math.min(760, window.innerHeight - 270))]);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -187,6 +199,11 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       setFrom("");
       setAsked("");
       setSaved(false);
+      setLoose([]);
+      setOnce([]);
+      setFailed(false);
+      setDirty(!!going?.version);
+      setStep(going ? "questions" : "pdf");
       setAppr(going ? going.job.approval : { needed: true });
       setInfo(going?.job.approval?.info ?? rememberedCompany());
       setWanted(!!(going?.job.approval?.info || going?.job.approval?.sets));
@@ -201,10 +218,15 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
         fill(going.job, s);
         if (going.version?.run.kind === "holes") setDone(going.version.run);
       }
-      else setChosen(marksOf(s, (q) => canGet(q) && !q.p.holes.length));
+      else {
+        setChosen(marksOf(s, (q) => canGet(q) && !q.p.holes.length));
+        // One page has nothing to choose.
+        if (pdf.pages === 1) setStep("panels");
+      }
     });
   const waitsFor = file ? undefined : (opened ?? undefined);
   useEffect(() => {
+    if (!opened && handed) void take(handed.bytes.slice(), handed.name, handed.path);
     if (!opened) return;
     if (opened.pdf) void take(opened.pdf.bytes.slice(), opened.pdf.name, null, opened);
     else setProblem(`The PDF of this job is not in "${opened.name}". Choose "${nameOf(opened.job.pdf)}" to go on.`);
@@ -233,6 +255,10 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       setFrom("");
       setAsked("");
       setSaved(false);
+      setLoose([]);
+      setOnce([]);
+      setFailed(false);
+      setDirty(false);
       cut.current = null;
       const s = await see(file, page, mine);
       if (s) setChosen(marksOf(s, (q) => canGet(q) && !q.p.holes.length));
@@ -243,6 +269,8 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
     set(v);
     setDone(null);
     setSaved(false);
+    setFailed(false);
+    setDirty(true);
     setProblem("");
   };
   const choose = change(setChosen);
@@ -279,6 +307,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       edges: edges.length ? edges : undefined, spacing: spacing === null ? undefined : mm(spacing), thickness: thickness === null ? undefined : mm(thickness), from: from.trim() || undefined,
       holeSize: Object.keys(sizes).length ? Object.entries(sizes).map(([c, v]) => `${c}=${v === null ? "unknown" : mm(v)}`).join(", ") : undefined,
       ...(approval ? { approval } : {}),
+      ...(once.length ? { once: uniq([...(job?.file.once ?? []), ...once]) } : {}),
     };
   };
   /** One run of the job as the fields stand, or null when it was stopped. */
@@ -299,7 +328,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
     await breathe();
     const made = await runJob({
       open: file.open, bytes: file.bytes, name: file.name, path: file.path,
-      ...(job ? goingOn(job) : {}),
+      ...(job ? goingOn(job) : loose.length ? { old: { pdf: file.name, answered: loose } } : {}),
       set, ...details,
       page: (k) => (cut.current?.page === k ? cut.current : (cut.current = { page: k, read: readCutPage(file.open, k) })).read,
       stop: () => run.current !== mine,
@@ -311,13 +340,19 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
   const make = (approval = approvalNow) =>
     work(async (mine) => {
       setBusy("Placing the holes\u2026");
-      const made = await build(mine, approval);
-      if (made) setDone(made);
+      try {
+        const made = await build(mine, approval);
+        if (made) setDone(made);
+      } catch (e) {
+        if (run.current === mine) setFailed(true);
+        throw e;
+      }
     });
   /** An answer or another choice about waiting changes what may be drilled, so the holes are placed again. */
   const approve = (next: Approval) => {
     setAppr(next);
     setSaved(false);
+    setDirty(true);
     void make(tidy({ ...next, ...(wanted ? { info: filledIn(info) } : {}) }));
   };
   /** The one PDF to send out before anything is drilled. */
@@ -335,6 +370,7 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       setAppr(made.job.approval);
       setDone(made);
       setSaved(false);
+      setDirty(true);
       setSendWith(String(made.files.find((f) => f.name === APPROVAL_MESSAGE)!.data));
     });
   /** Changed sheets for this job: the panels that are as before keep their holes, and the window shows the new page. */
@@ -356,11 +392,12 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
       if (!made) return;
       made.files.push(...signed);
       const asks = made.done.items.filter((q) => q.ask).length;
-      const r = await saveNew({ suggestedName: `${fileStem(file.name.replace(/\.pdf$/i, ""))} holes job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(made, file) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Arrange \u25b8 Open Saved Job.`);
+      const r = await saveNew({ suggestedName: `${fileStem(file.name.replace(/\.pdf$/i, ""))} holes job.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }], data: jobZip(made, file) }, `The whole job is saved, with ${asks ? n(asks, "question") : "no questions"} to send. Open "${SUMMARY_FILE}" in it first. To go on after an answer: Open Saved Job.`);
       if (!r || run.current !== mine) return;
       setDone(made);
       setAppr(made.job.approval);
       setSaved(true);
+      setDirty(false);
       setJob(inHand(made.job, version && !made.changes?.length ? version.lines : made.changes, made.done.message));
     });
   const toDrawing = async () => {
@@ -410,35 +447,82 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
   const bare = seen?.panels.filter((q) => !q.p.mark && !q.p.holes.length).length ?? 0;
   const fieldUnits = seen?.units ?? "in";
   const asks = done?.done.items.filter((q) => q.ask) ?? [];
-  const own = done?.done.items.filter((q) => !q.ask && !q.approval) ?? [];
   const judged: ApprovalState | null = done?.done.approval ?? null;
   const added = done?.done.panels.reduce((s, p) => s + p.holes, 0) ?? 0;
-  const list = (items: typeof asks) => (
-    <ul className="flex flex-col gap-1">
-      {items.map((q) => (
-        <li key={q.no} className="flex items-start gap-1">
-          <span className="flex-1">{q.no}. {q.text}</span>
-          {q.places.length > 0 && <button className="mac-btn px-1" onClick={() => look(q.places)}>Show</button>}
-        </li>
-      ))}
-    </ul>
+  const ticked = job?.ticked ?? loose;
+  const setTicked = (all: string[]) => {
+    if (job) setJob({ ...job, ticked: all });
+    else setLoose(all);
+    setSaved(false);
+    setDirty(true);
+  };
+  /** A job that was never saved has its holes to lose as soon as they are placed. */
+  const unsaved = !!file && (dirty || (!job && !!done));
+  const close = async () => {
+    if (unsaved && !(await host().confirm("This job is not saved as it is now. Close it anyway? Files > Save Whole Job keeps it."))) return;
+    onClose();
+  };
+  // Reloading the page, or a swipe back in a browser, would lose the job as well.
+  useEffect(() => {
+    if (!unsaved) return;
+    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [unsaved]);
+  const leaveFor = async (what: () => unknown) => {
+    if (!unsaved || (await host().confirm("This job is not saved as it is now. Leave it anyway?"))) await what();
+  };
+  const needsHoles = step === "questions" || step === "approval" || step === "files";
+  const wantsMake = needsHoles && !!seen && chosen.length > 0 && !busy && !done && !failed;
+  useEffect(() => {
+    if (!wantsMake) return;
+    const t = setTimeout(() => void make(), 60);
+    return () => clearTimeout(t);
+  }, [wantsMake]); // eslint-disable-line react-hooks/exhaustive-deps
+  const missing = [...(thickness === null ? ["thickness"] : []), ...(seen?.dots.some((d) => (d.color in sizes ? sizes[d.color] : d.size) === null) ? ["hole width"] : [])];
+  const steps = holeStepsNow({
+    file: !!file, read: !!seen, chosen: chosen.length, missing,
+    left: done ? unsettled(done.done.items, ticked).filter((q) => !q.approval && (q.ask || q.holds.length)).length : null, approval: wanted || !!appr?.sets?.length, saved,
+  });
+  const goTo = (to: StepId) => {
+    // What can't be read stays on its step.
+    const wrong = step === "holes" ? badSize() : null;
+    if (wrong) return setProblem(wrong);
+    setStep(to);
+  };
+  const at = HOLE_STEPS.findIndex((q) => q.id === step);
+  const nextStep = HOLE_STEPS[at + 1];
+  const result1 = done && (
+    <div className="flex flex-col gap-2 border border-black p-2" ref={result} role="group" aria-label="Result">
+      <b>{n(added, "hole")} on {n(done.done.panels.length, "panel")}</b>
+      <span><span style={{ color: "#d6001c" }}>Red</span>: a hole in which the panel can move. <span style={{ color: "#0057d9" }}>Blue</span>: the fixed one.</span>
+      <table className="text-left"><thead><tr><th>Panel</th><th>Holes</th><th>Across</th><th>Down</th></tr></thead>
+        <tbody>{done.done.panels.map((p, i) => <tr key={i} className="border-b border-[#ddd] align-top"><td><b>{p.panel}</b></td><td>{p.holes}</td><td>{p.across}</td><td>{p.down}</td></tr>)}</tbody>
+      </table>
+      {!done.files.some((f) => f.name === "Cutting files.zip") && <b style={{ color: "#d6001c" }}>No cutting files yet: the width of the holes is not known.</b>}
+      <span className="font-bold">Not checked by a professional. An engineer has to agree before anyone drills.</span>
+    </div>
   );
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-auto bg-black/10 pt-6">
-      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Add Holes to PDF Sheet" style={{ outline: "1px solid #000", outlineOffset: -4 }}>
+      <div className="mac-frame p-[3px]" role="dialog" aria-modal="true" aria-label="Panel Job" style={{ outline: "1px solid #000", outlineOffset: -4 }}>
         <div className="flex flex-col gap-2 p-4 text-[12px]" style={{ width: W + 432 }}>
-          <b>Add Holes to PDF Sheet</b>
+          <b>Panel Job: add holes to panels</b>
+          <JobSteps steps={steps} step={step} onStep={goTo} />
+          <p className="text-[13px]">{stepTodo(step, HOLE_STEPS)}</p>
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-            <label className="mac-btn shrink-0 cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); if (!busy) void pick(); } }}>
-              Choose PDF{"\u2026"}
-              <input type="file" accept=".pdf" aria-label="PDF" disabled={!!busy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void readChosen(f).then((b) => take(b, f.name, null, waitsFor)).catch((x: Error) => setProblem(x.message)); e.target.value = ""; }} />
-            </label>
-            <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void openSavedJob()}>Open Saved Job{"\u2026"}</button>
-            {job?.file.last && file && seen && <PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} />}
+            {step === "pdf" && <>
+              <label className="mac-btn shrink-0 cursor-pointer" onClick={(e) => { if (isTauri()) { e.preventDefault(); if (!busy) void pick(); } }}>
+                Choose PDF{"\u2026"}
+                <input type="file" accept=".pdf" aria-label="PDF" disabled={!!busy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void readChosen(f).then((b) => take(b, f.name, null, waitsFor)).catch((x: Error) => setProblem(x.message)); e.target.value = ""; }} />
+              </label>
+              <button className="mac-btn shrink-0" disabled={!!busy} title="Go on with a whole job that was saved as a ZIP, for example after an answer" onClick={() => void leaveFor(() => openSavedJob())}>Open Saved Job{"\u2026"}</button>
+              {!isTauri() && <button className="mac-btn shrink-0" disabled={!!busy} title="If Safari has unpacked the ZIP by itself, choose the folder it made." onClick={() => void leaveFor(openJobFolder)}>Open Job Folder{"\u2026"}</button>}
+            </>}
             <span className="max-w-[320px] truncate" title={file?.name}>{file?.name ?? "not chosen"}</span>
-            {file && file.open.pages > 1 && (
+            {file && file.open.pages > 1 && step === "pdf" && (
               <label className="flex items-center gap-1">
-                Page
+                Page with the panels
                 <select className="mac-field" aria-label="Page" disabled={!!busy} value={seen?.page ?? 1} onChange={(e) => void turnTo(Number(e.target.value))}>
                   {Array.from({ length: file.open.pages }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
                 </select>
@@ -446,7 +530,6 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
             )}
             <b role="status">{busy}</b>
           </div>
-          {!file && <p>For a sheet where some panels show their holes and others don't have them yet. The others get holes in the same way. You get the sheet with the new holes and their dimensions, a hole list, cutting files, and the questions to send to whoever gave the job. <button className="mac-btn px-2" disabled={!!busy} title="From the PDF to the cut list and the cutting files" onClick={openPanelJob}>Count and Cut Panels Instead</button></p>}
           {problem && <p role="alert" className="text-[#b00018]">{problem}</p>}
           <div className="flex gap-3">
             <svg ref={svg} width={W} height={H} aria-label="The page" className="shrink-0 border border-black" style={{ background: "#ddd", touchAction: "none", cursor: "grab" }} onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, from: cam, moved: false }; }} onPointerMove={onMove} onWheel={onWheel}>
@@ -463,15 +546,21 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
               )}
             </svg>
             <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden pr-1 [&>*]:shrink-0" style={{ height: H }}>
-              {seen && (
+              {step === "pdf" && (
                 <>
-                  {job && <JobAnswers job={job} busy={!!busy} hint="First change below what the answer changes, such as a distance or a panel. Then tick the question, press Make Holes and save the job again." onTicked={(ticked) => { setJob({ ...job, ticked }); setDone(null); setSaved(false); }} onSame={(same) => { setJob({ ...job, same }); setDone(null); setSaved(false); }} />}
+                  <JobKind holes busy={!!busy} onOther={() => void leaveFor(() => switchJob(false, file && { name: file.name, path: file.path, bytes: file.bytes.slice() }))} />
+                  {!file && <ul className="flex list-disc flex-col gap-1 pl-4"><li><b>New job:</b> Choose PDF. The others get holes in the same way as the panels that have them. You get the sheet with the new holes and their dimensions, a hole list, cutting files, and the questions to send to whoever gave the job.</li><li><b>Go on with a job:</b> Open Saved Job, and choose the ZIP that Save Whole Job made.{isTauri() ? "" : " Safari on a Mac may unpack it by itself after the download: then press Open Job Folder and choose that folder."}</li></ul>}
+                  {file && file.open.pages === 1 && seen && <span>The PDF has one page, and it is read.</span>}
+                </>
+              )}
+              {seen && step === "panels" && (
+                <>
                   <div className="flex flex-col gap-1">
-                    <b>1. What the job giver wrote</b>
-                    <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="What the job giver wrote" value={asked} placeholder="Paste it here. Sizes and panel numbers in it are looked up on the sheet." onChange={(e) => change(setAsked)(e.target.value)} />
+                    <b>Instructions</b>
+                    <textarea className="mac-field resize-none" style={{ height: 44 }} aria-label="Instructions" value={asked} placeholder="What was written about this job, such as an e-mail. Sizes and panel numbers in it are looked up on the sheet. Can stay empty." onChange={(e) => change(setAsked)(e.target.value)} />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <b>2. Panels that get holes: {chosen.length} of {able.length}</b>
+                    <b>Panels that get holes: {chosen.length} of {able.length}</b>
                     <span className="text-[11px] text-[#444]">Click them on the page. <span style={{ color: ORANGE }}>Orange</span> gets holes, <span style={{ color: GREEN }}>green</span> has them, gray stays without.{bare ? ` ${n(bare, "panel")} without a number can't be chosen.` : ""}</span>
                     <span className="flex flex-wrap items-center gap-2">
                       <button className="mac-btn px-2" disabled={!!busy} onClick={() => choose(able)}>All</button>
@@ -483,8 +572,12 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
                     </span>
                     {chosen.length > 0 && <span className="max-h-[48px] overflow-auto">{chosen.join(", ")}</span>}
                   </div>
+                </>
+              )}
+              {seen && step === "holes" && (
+                <>
                   <div className="flex flex-col gap-1">
-                    <b>3. What you were told</b>
+                    <b>What you were told</b>
                     <span className="text-[11px] text-[#444]">Leave a field empty when nobody gave it. Then the panels that have holes show the distance, and what they can't show becomes a question.</span>
                     <table aria-label="From the edges to the holes">
                       <thead><tr className="text-left"><th>Hole from the edge</th>{EDGES.map((e) => <th key={e} className="capitalize">{e}</th>)}<th /></tr></thead>
@@ -505,41 +598,66 @@ export function HoleJobDialog({ onClose, opened }: { onClose(): void; /** A job 
                       {seen.dots.map((d) => <SizeField key={d.color} label={`Width of ${d.color} holes${d.fixed ? " (fixed)" : ""}`} units={fieldUnits} value={d.color in sizes ? sizes[d.color] : d.size} empty="not known" needed min={1} max={MAX_HOLE} onChange={(v) => change(setSizes)(v === null && d.size === null ? Object.fromEntries(Object.entries(sizes).filter(([c]) => c !== d.color)) : { ...sizes, [d.color]: v })} hint="From the key of the sheet. Without it there are no cutting files." />)}
                     </span>
                     <label className="flex items-center gap-1" title="Panel numbers. Empty: the panels that are most alike in size.">Take the pattern from <input className="mac-field w-[150px]" aria-label="Take the pattern from" value={from} placeholder="panels most alike" onChange={(e) => change(setFrom)(e.target.value)} /></label>
-                    <label className="flex items-center gap-1" title="The PDF to send out for approval, saved with the job"><input type="checkbox" checked={wanted || !!(appr?.info || appr?.sets?.length)} disabled={!!appr?.sets?.length} onChange={(e) => { change(setWanted)(e.target.checked); if (!e.target.checked) setAppr((a) => { if (!a) return a; const { info: _info, ...rest } = a; return rest; }); }} />Include approval set (cover, hole schedule, questions)</label>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button className="mac-btn" disabled={!!busy || !chosen.length || !!done} style={done ? undefined : { boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" }} onClick={() => void make()}>Make Holes</button>
-                    <span className="text-[11px] text-[#444]">{done ? (saved ? "Saved." : "Look at them, then save the job.") : "They are shown on the page first. Nothing is saved yet."}</span>
+                    <button className="mac-btn" disabled={!!busy || !chosen.length || !!done} onClick={() => void make()}>Make Holes</button>
+                    <span className="text-[11px] text-[#444]">{done ? "They are shown on the page." : "Shows them on the page. Nothing is saved yet."}</span>
                   </div>
-                  {done && (
-                    <div className="flex flex-col gap-2 border border-black p-2" ref={result} role="group" aria-label="Result">
-                      <b>{n(added, "hole")} on {n(done.done.panels.length, "panel")}</b>
-                      <span><span style={{ color: "#d6001c" }}>Red</span>: a hole in which the panel can move. <span style={{ color: "#0057d9" }}>Blue</span>: the fixed one.</span>
-                      <table className="text-left"><thead><tr><th>Panel</th><th>Holes</th><th>Across</th><th>Down</th></tr></thead>
-                        <tbody>{done.done.panels.map((p, i) => <tr key={i} className="border-b border-[#ddd] align-top"><td><b>{p.panel}</b></td><td>{p.holes}</td><td>{p.across}</td><td>{p.down}</td></tr>)}</tbody>
-                      </table>
-                      {!done.files.some((f) => f.name === "Cutting files.zip") && <b style={{ color: "#d6001c" }}>No cutting files yet: the width of the holes is not known.</b>}
-                      {!saved && asks.length > 0 && <div><b>To ask the job giver</b>{list(asks)}</div>}
-                      {own.length > 0 && <details><summary className="cursor-pointer"><b>Look at this yourself ({own.length})</b></summary>{list(own)}</details>}
-                      <span className="font-bold">Not checked by a professional. An engineer has to agree before anyone drills.</span>
+                  {result1}
+                </>
+              )}
+              {step === "questions" && (
+                <>
+                  {job?.changes && (
+                    <div className="border border-black p-1" role="status" aria-label="What changed">
+                      <b>{job.changes.length ? "Changed since the last run" : "Nothing changed since the last run."}</b>
+                      <ul className="max-h-[110px] overflow-auto">{job.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
                     </div>
                   )}
-                  {done && (
-                    <div className="flex flex-col gap-2 border border-black p-2" role="group" aria-label="Approval">
-                      <b>Send it out for approval</b>
-                      <ApprovalStep info={info} onInfo={(next) => { setInfo(next); setSaved(false); }} items={done.done.items} busy={!!busy} message={sendWith} onMake={() => void makeSet()} onOwn={(f) => { setOwnPdf(f?.bytes ?? null); setWanted(true); setSaved(false); setInfo((i) => { const { own: _o, ...rest } = i; return f ? { ...rest, own: { name: f.name } } : rest; }); }} onProblem={setProblem} />
-                      <ApprovalAnswers approval={appr} status={judged} busy={!!busy} onApproval={approve} onSigned={(copy) => setSigned((all) => [...all.filter((q) => q.name !== copy.name), copy])} onProblem={setProblem} />
+                  {done && file && <JobQuestions items={done.done.items} settled={done.done.settled} ticked={ticked} pdf={file.name} busy={!!busy} what="holes" steps={HOLE_STEPS} onTicked={setTicked} onSame={() => {}} onOnce={(marks) => change(setOnce)(uniq([...once, ...marks]))} onShow={(p) => look([p])} onStep={goTo} />}
+                </>
+              )}
+              {step === "approval" && done && (
+                <>
+                    <label className="flex items-center gap-1" title="The PDF to send out for approval, saved with the job"><input type="checkbox" checked={wanted || !!(appr?.info || appr?.sets?.length)} disabled={!!appr?.sets?.length} onChange={(e) => { change(setWanted)(e.target.checked); if (!e.target.checked) setAppr((a) => { if (!a) return a; const { info: _info, ...rest } = a; return rest; }); }} />Save an approval set with the job (cover, hole schedule, questions)</label>
+                  <ApprovalStep info={info} onInfo={(next) => { setInfo(next); setSaved(false); setDirty(true); }} items={done.done.items} busy={!!busy} message={sendWith} onMake={() => void makeSet()} onOwn={(f) => { setOwnPdf(f?.bytes ?? null); setWanted(true); setSaved(false); setDirty(true); setInfo((i) => { const { own: _o, ...rest } = i; return f ? { ...rest, own: { name: f.name } } : rest; }); }} onProblem={setProblem} />
+                  <ApprovalAnswers approval={appr} status={judged} busy={!!busy} onApproval={approve} onSigned={(copy) => setSigned((all) => [...all.filter((q) => q.name !== copy.name), copy])} onProblem={setProblem} />
+                </>
+              )}
+              {needsHoles && failed && !busy && <span><button className="mac-btn px-2" onClick={() => setFailed(false)}>Try Again</button></span>}
+              {step === "files" && done && (
+                <>
+                  {result1}
+                  <span className="flex flex-wrap items-center gap-2">
+                    <button className="mac-btn px-2" disabled={!!busy || saved} title="The sheet with holes, hole list, cutting files and questions, together in a ZIP" onClick={() => void save()}><b>{saved ? "Saved" : <>Save Whole Job{"\u2026"}</>}</b></button>
+                    <button className="mac-btn px-2" disabled={!!busy} title="Opens the sheet with the new holes as a drawing, to look at it closely or change it by hand" onClick={() => void leaveFor(toDrawing)}>Open as Drawing</button>
+                  </span>
+                  {saved && (
+                    <div className="border border-black p-1" aria-label="What to do now">
+                      <b>What to do now</b>
+                      <ol className="list-decimal pl-5">
+                        <li>{isTauri() ? "" : "It is with your downloads. "}Unpack the ZIP and open "{SUMMARY_FILE}" in it.{isTauri() ? "" : " Safari may have unpacked it already."}</li>
+                        {asks.length > 0 && <li>Send the questions in "Questions to send.txt" to whoever gave the job.</li>}
+                        <li>An engineer has to agree before anyone drills.</li>
+                        <li>Keep {isTauri() ? "the ZIP. Open Saved Job goes on with it" : "the ZIP or its folder. Open Saved Job or Open Job Folder goes on with it"}, also on another computer.</li>
+                      </ol>
                     </div>
                   )}
                 </>
+              )}
+              {step === "changes" && (
+                <div className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2">
+                  <b>A changed PDF</b>
+                  {job?.file.last && file && seen ? <span><PdfButton label="New Version of the PDF" name="New version of the PDF" busy={!!busy} title="The job giver sent changed sheets: the job goes on with them. Panels that are as before keep their number, corrections and holes, and you see what changed." onFile={(f) => void renew(f)} onProblem={setProblem} /></span> : <p>Once the job is saved, it can go on with a new version of the PDF from here.</p>}
+                </div>
               )}
             </div>
           </div>
           <div className="flex justify-end gap-2">
             <button className="mac-btn" disabled={!seen} onClick={() => seen && fit(seen.under)}>Whole Page</button>
-            <button className="mac-btn" disabled={!!busy || !done} title="Opens the sheet with the new holes as a drawing, to look at it closely or change it by hand" onClick={() => void toDrawing()}>Open as Drawing</button>
-            <button className="mac-btn" disabled={!!busy || !done || saved} title="The sheet with holes, hole list, cutting files and questions, together in a ZIP" style={done && !saved ? { boxShadow: "0 0 0 2px #fff, 0 0 0 3px #000" } : undefined} onClick={() => void save()}>{saved ? "Saved" : <>Save Whole Job{"\u2026"}</>}</button>
-            <button className="mac-btn" onClick={onClose}>Close</button>
+            {at > 0 && <button className="mac-btn" onClick={() => goTo(HOLE_STEPS[at - 1].id)}>Back</button>}
+            {nextStep && <button className="mac-btn" disabled={!steps[at + 1].ready} onClick={() => goTo(nextStep.id)}><b>Next: {nextStep.name}</b></button>}
+            <button className="mac-btn" onClick={() => void close()}>Close</button>
           </div>
         </div>
       </div>
