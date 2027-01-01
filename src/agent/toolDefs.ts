@@ -615,6 +615,46 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     file: "job",
   },
   {
+    name: "run_trim_job",
+    description:
+      "Estimate folded trim (cornices, fascias, soffits) in ONE step from lengths and profiles that you read from the drawings: panels, coverage, full sheets, extrusion and joints per building, in a folder with a workbook, sheet layouts and the questions. There is no cutting file: it is an estimate. " +
+      "Use only sizes that stand on the drawings or that the user said, never guess one. Give each run in ref where you read it. What you can't read goes in unread, and ask the user. Folds and sheet sizes only as the user gave them. After an answer call it again with the same folder and only what changes.",
+    inputSchema: obj(
+      {
+        path: relPath(".pdf"),
+        asked: ASKED,
+        name: { type: "string", description: "Name of the job." },
+        units: { type: "string", enum: ["in", "mm"] },
+        joint: { type: "string", description: 'Width of the joint between panels: "3/4 in".' },
+        longest: { type: "string", description: 'Longest panel: "10 ft".' },
+        buildings: { type: "array", items: obj({ name: { type: "string" }, prefix: { type: "string" }, round: { type: "string", description: "Cut lengths are rounded up to this." } }, ["name"]) },
+        profiles: {
+          type: "array",
+          items: obj({ name: { type: "string" }, height: { type: "string" }, pieces: { type: "array", items: obj({ name: { type: "string" }, face: { type: "string", description: 'Visible legs from edge to edge, added up: "4+8+2" (inches).' }, back: { type: "string", description: "How far its front stands behind the front of the trim." }, deep: { type: "string", description: "The same for its rearmost part." } }, ["face"]) }, between: { type: "array", items: { type: "string", enum: ["joint", "open", ""] } }, below: { type: "string", enum: ["free", "soffit"] } }, ["name", "pieces"]),
+        },
+        runs: {
+          type: "array",
+          items: obj({ building: { type: "string" }, name: { type: "string" }, ref: { type: "string", description: "Where you read it: page, view or detail." }, profile: { type: "string" }, length: { type: "string", description: 'With its unit, as on the drawing: "38 ft 6 in" or "462 in".' }, ends: { type: "array", items: { type: "string", enum: ["outside", "inside", "straight", "butt", "end", ""] }, description: "Left end, right end. Empty where the drawing doesn't show it." }, pieces: { type: "string", description: 'Panels as drawn from the left, only when the drawing shows the joints: sizes with ; between them, the last one rest.' }, times: { type: "integer", minimum: 1 } }, ["building", "name", "ref", "profile", "length"]),
+        },
+        soffits: { type: "array", items: obj({ building: { type: "string" }, name: { type: "string" }, across: { type: "string" }, deep: { type: "string" }, joined: { type: "array", items: { type: "string", enum: ["front", "back", "left", "right"] } }, times: { type: "integer", minimum: 1 } }, ["building", "name", "across", "deep"]) },
+        unread: { type: "array", items: { type: "string" }, description: "What you could not read from the drawings, one thing per line." },
+        fold: { type: "string", description: 'What a folded edge adds on every side: "2 in". Only as the user gives it.' },
+        left: { type: "string" },
+        right: { type: "string" },
+        top: { type: "string" },
+        bottom: { type: "string" },
+        sheet: { type: "string", description: 'Full sheet, width x height: "62 x 196 in". Only as the user gives it.' },
+        gap: { type: "string", description: "Room for the cutter, only as the user gives it." },
+        margin: { type: "string", description: "Trimmed off each edge of a sheet, only as the user gives it." },
+        turn: { type: "boolean" },
+        folder: FOLDER,
+        answered: ANSWERED,
+      },
+      ["asked"],
+    ),
+    file: "job",
+  },
+  {
     name: "carry_job",
     description:
       "Continue a saved cut-list or hole job folder with a newer version of its PDF. Panels drawn the same keep their number, corrections, and holes; changed panels get new numbers and old numbers are retired so nothing wrong is cut. Writes the updated folder with What changed.txt and What changed marked.pdf. Use whenever the job giver sends a changed or revised PDF for a job that already exists.",
@@ -1596,6 +1636,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   read_panels: "panels",
   run_cut_list_job: "panels",
   run_hole_job: "panels",
+  run_trim_job: "panels",
   carry_job: "panels",
   recut_panels: "panels",
   read_cut_list: "panels",
@@ -1646,7 +1687,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
  * a small model's memory, and the job's answers then don't fit.
  */
 export const JOB_TOOLS: ReadonlySet<string> = new Set([
-  "run_cut_list_job", "run_hole_job", "carry_job", "recut_panels", "check_pdf",
+  "run_cut_list_job", "run_hole_job", "run_trim_job", "carry_job", "recut_panels", "check_pdf",
   "read_panels", "read_cut_list", "correct_cut_list", "place_cut_list", "set_cut_extras", "export_cut_list",
   "copy_holes", "dimension_holes", "check_holes", "export_panel_list", "export_panel_cuts",
   "get_drawing_info", "list_entities", "view_drawing", "zoom_fit", "undo", "new_drawing",

@@ -21,6 +21,7 @@ interface JobAnswer {
 const tidy = (s: string) => s.replace(/[<>:"|?*\\/\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60).trim();
 /** One folder for each PDF, color and kind of job, so that no two jobs mix. */
 function folderFor(name: string, args: Record<string, unknown>): string {
+  if (name === "run_trim_job") return `${tidy(typeof args.name === "string" ? args.name : "") || "Folded trim"} job`;
   const pdf = tidy(basename(String(args.path)).replace(/\.pdf$/i, "")).replace(/^\.+/, "") || "PDF";
   return name === "run_hole_job" ? `${pdf} holes${args.page === undefined ? "" : ` page ${tidy(String(args.page))}`}` : `${pdf} ${tidy(typeof args.color === "string" ? args.color : "")} job`.replace(/\s+/g, " ");
 }
@@ -68,9 +69,11 @@ async function runRecut(hub: Pick<Hub, "call">, dirs: AgentDirs, args: Record<st
 
 export async function runJobTool(hub: Pick<Hub, "call">, dirs: AgentDirs, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (name === "recut_panels") return runRecut(hub, dirs, args);
+  // A trim estimate needs no PDF. One that is given goes into its folder, so that the job opens whole.
+  const bare = name === "run_trim_job" && args.path === undefined;
   const from = args.path === undefined ? dirs.dir : dirOf(dirs, args.path);
-  const pdf = readAgentFile(from, args.path, ["pdf"]);
-  const full = resolveInAgentDir(from, args.path);
+  const pdf = bare ? undefined : readAgentFile(from, args.path, ["pdf"]);
+  const full = pdf ? resolveInAgentDir(from, args.path) : "";
   if (name === "carry_job" && (typeof args.folder !== "string" || !args.folder.trim())) throw new ToolCallError("'folder' must be the name of the saved job folder");
   if (args.folder !== undefined && (typeof args.folder !== "string" || !args.folder.trim())) throw new ToolCallError("'folder' must be the name of a folder in the agent folder");
   const folder = (typeof args.folder === "string" ? args.folder.trim().replace(/[\\/]+$/, "") : folderFor(name, args)).replace(/\\/g, "/");
@@ -80,7 +83,7 @@ export async function runJobTool(hub: Pick<Hub, "call">, dirs: AgentDirs, name: 
   if (name === "carry_job" && !there.includes(JOB)) throw new ToolCallError(`The folder "${folder}" has no saved job (${JOB}).`);
   if (there.length && !there.includes(JOB)) throw new ToolCallError(`The folder "${folder}" has other files in it. Give folder a name that is not used yet.`);
   // How `tcad job` names the PDF: in the folder or beside it, so that both can move together.
-  const near = relative(place, full).replace(/\\/g, "/");
+  const near = pdf ? relative(place, full).replace(/\\/g, "/") : "";
   const old = (file: string) => (there.includes(file) ? readFileSync(resolveInAgentDir(dirs.dir, `${folder}/${file}`, KINDS)).toString("base64") : undefined);
   let oldPdf: { name: string; base64: string } | undefined;
   if (name === "carry_job") {
@@ -90,11 +93,9 @@ export async function runJobTool(hub: Pick<Hub, "call">, dirs: AgentDirs, name: 
   const r = (await hub.call(name, {
     ...args,
     folder,
-    path: pdf.name,
-    _full: full,
-    _file: { base64: Buffer.from(pdf.bytes).toString("base64") },
+    ...(pdf ? { path: pdf.name, _full: full, _file: { base64: Buffer.from(pdf.bytes).toString("base64") } } : {}),
     _job: {
-      pdf: /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : full,
+      pdf: !pdf ? "" : /^(?:\.\.\/)?[^/:]+$/.test(near) ? near : full,
       there,
       job: old(JOB),
       corrections: old("corrections.tcad"),

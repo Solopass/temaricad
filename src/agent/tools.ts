@@ -43,6 +43,7 @@ import { CAD_HANDLERS, buildTransform } from "./cadTools";
 import { COMMAND_HANDLERS, oneStep } from "./commands";
 import { CUT_HANDLERS } from "./cutTools";
 import { JOB_HANDLERS } from "./jobTools";
+import { TRIM_HANDLERS } from "./trimTool";
 import { FILE_HANDLERS, keepUnsaved } from "./fileTools";
 import { lengthsAsDrawn, lengthsInMm } from "./lengths";
 import { READ_TAG } from "../state/panelsFromPdf";
@@ -96,7 +97,7 @@ const handlers: Record<string, Handler> = {
   ...COMMAND_HANDLERS,
   ...FILE_HANDLERS,
   ...CUT_HANDLERS,
-  ...JOB_HANDLERS,
+  ...JOB_HANDLERS, ...TRIM_HANDLERS,
   get_drawing_info() {
     const { doc, selection } = store();
     const byKind: Record<string, number> = {};
