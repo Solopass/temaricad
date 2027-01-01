@@ -120,6 +120,7 @@ export function TrimMeasure({ pdf, trim, units, start, onRuns, onClose }: Props)
   };
 
   const undo = () => {
+    setProblem("");
     if (scaling) return setScaling(scaling.length > 1 ? scaling.slice(0, 1) : null);
     if (pending) return setPending(null);
     if (!mark || current === null) return;

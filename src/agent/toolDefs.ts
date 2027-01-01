@@ -621,8 +621,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       "Use only sizes that stand on the drawings or that the user said, never guess one. Give each run in ref where you read it. What you can't read goes in unread, and ask the user. Folds and sheet sizes only as the user gave them. After an answer call it again with the same folder and only what changes.",
     inputSchema: obj(
       {
-        path: relPath(".pdf"),
         asked: ASKED,
+        path: relPath(".pdf"),
         name: { type: "string", description: "Name of the job." },
         units: { type: "string", enum: ["in", "mm"] },
         joint: { type: "string", description: 'Width of the joint between panels: "3/4 in".' },
@@ -630,7 +630,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         buildings: { type: "array", items: obj({ name: { type: "string" }, prefix: { type: "string" }, round: { type: "string", description: "Cut lengths are rounded up to this." } }, ["name"]) },
         profiles: {
           type: "array",
-          items: obj({ name: { type: "string" }, height: { type: "string" }, pieces: { type: "array", items: obj({ name: { type: "string" }, face: { type: "string", description: 'Visible legs from edge to edge, added up: "4+8+2" (inches).' }, back: { type: "string", description: "How far its front stands behind the front of the trim." }, deep: { type: "string", description: "The same for its rearmost part." } }, ["face"]) }, between: { type: "array", items: { type: "string", enum: ["joint", "open", ""] } }, below: { type: "string", enum: ["free", "soffit"] } }, ["name", "pieces"]),
+          items: obj({ name: { type: "string" }, pieces: { type: "array", items: obj({ face: { type: "string", description: 'Visible legs from edge to edge, added up: "4+8+2" (inches).' }, name: { type: "string" }, back: { type: "string", description: "How far its front stands behind the front of the trim." }, deep: { type: "string", description: "The same for its rearmost part." } }, ["face"]) }, height: { type: "string" }, between: { type: "array", items: { type: "string", enum: ["joint", "open", ""] } }, below: { type: "string", enum: ["free", "soffit"] } }, ["name", "pieces"]),
         },
         runs: {
           type: "array",
