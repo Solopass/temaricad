@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -50,7 +50,20 @@ jobs:
             value=$(jq -r --arg n "$name" '.[$n] // ""' <<<"$ALL_SECRETS")
             if [ -n "$value" ]; then printf '%s<<END_OF_VALUE\n%s\nEND_OF_VALUE\n' "$name" "$value" >> "$GITHUB_ENV"; fi
           done
-      - run: bun run tauri build --target universal-apple-darwin --bundles app,dmg
+      - run: bun run tauri build --target universal-apple-darwin --bundles app
+      # Tauri's own disk image step often fails on GitHub's Macs ("Resource busy"), so make it here.
+      - name: Disk image
+        run: |
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir -p image $bundle/dmg
+          ditto $bundle/macos/TemariCad.app image/TemariCad.app
+          ln -s /Applications image/Applications
+          for try in 1 2 3 4 5; do
+            hdiutil create -volname TemariCad -srcfolder image -ov -format UDZO "$bundle/dmg/TemariCad_${version}_universal.dmg" && exit 0
+            sleep 15
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: dmg
