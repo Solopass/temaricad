@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { WRITING_RULES, toolGroupsFor, writingRulesFor } from "../src/agent/instructions";
-import { AGENT_TOOLS, TOOL_GROUPS, filterToolsByGroups } from "../src/agent/toolDefs";
+import { WRITING_RULES, followUpGroups, toolGroupsFor, writingRulesFor } from "../src/agent/instructions";
+import { AGENT_TOOLS, JOB_TOOLS, TOOL_GROUPS, filterToolsByGroups } from "../src/agent/toolDefs";
 import { runAgentTool } from "../src/agent/tools";
 import { newDocument, useDocumentStore } from "../src/state/useDocumentStore";
 
@@ -129,5 +129,48 @@ describe("toolGroupsFor looks at the open drawing", () => {
   test("an empty drawing adds nothing", () => {
     expect(toolGroupsFor("Draw a chair", newDocument())).toBe("solids,part");
     expect(toolGroupsFor("Draw a logo", newDocument())).toBeUndefined();
+  });
+});
+
+describe("a panel job from a PDF loads only its own tools", () => {
+  const jobs = [
+    "Cut list for the M3 titanium ACM panels on Elevations Fox Hill.pdf, panel sizes and square feet. Excel and the marked up drawing.",
+    "How many full planks are there? I need a cut list of the Taurus Oak on Elevations Fox Hill.pdf.",
+    "Panels M-74 and M-76 on South Elevation E-1.1.pdf have no holes yet. Add them with dimensions from the panel edges, and save it as south holes.tcad.",
+    "E-1 Elevations.pdf is the sheet. Make the cutting files, basalt gray cutting.zip, and a PDF of how the pieces lie on the full sheets. How many sheets do I buy?",
+    "Panel P-7 got damaged on site, make it again.",
+  ];
+  for (const task of jobs)
+    test(task, () => {
+      expect(toolGroupsFor(task, newDocument())).toBe("job");
+    });
+
+  test("the tools of a job, and no drawing tools", () => {
+    const names = filterToolsByGroups(AGENT_TOOLS, "job").map((t) => t.name);
+    expect(names).toHaveLength(JOB_TOOLS.size);
+    for (const name of ["run_cut_list_job", "run_hole_job", "export_panel_cuts", "save_drawing"]) expect(names).toContain(name);
+    for (const name of ["add_shapes", "draw_panels", "add_layout"]) expect(names).not.toContain(name);
+    // About 4 characters a token: under 12,000 of the 65,536 that the local model holds.
+    expect(JSON.stringify(filterToolsByGroups(AGENT_TOOLS, "job")).length).toBeLessThan(45_000);
+  });
+
+  test("anything else in the request keeps the other tools", () => {
+    for (const task of [
+      "Cut list from Elevations.pdf, and put a title block on it",
+      "Make the cutting files from plate.pdf and add a note about the folds",
+      "Lay out panels on a 30 ft wall and save them as wall.pdf",
+      "Draw one panel with holes and save it as panel.tcad",
+      "Put holes in the bracket",
+    ])
+      expect(toolGroupsFor(task)).not.toBe("job");
+    expect(filterToolsByGroups(AGENT_TOOLS, "job,building").map((t) => t.name)).toContain("add_rooms");
+    expect(filterToolsByGroups(AGENT_TOOLS, "job,building").map((t) => t.name)).toContain("draw_panels");
+  });
+
+  test("the next message of the chat stays a job until it asks for something else", () => {
+    expect(followUpGroups("The folds are 2 in", "job")).toBe("job");
+    expect(followUpGroups("Now add a note to the drawing", "job")).toBeUndefined();
+    expect(followUpGroups("The folds are 2 in", "panels")).toBeUndefined();
+    expect(followUpGroups("The folds are 2 in", undefined)).toBeUndefined();
   });
 });
