@@ -1,0 +1,83 @@
+name: Try the Mac app (throwaway, never merge)
+
+on:
+  push:
+    branches: [try-mac-app]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: bun install --frozen-lockfile
+      - run: bun run tauri build --target universal-apple-darwin --bundles app,dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  open:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple silicon and Intel.
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dmg
+      - name: Install from the disk image, marked as downloaded
+        run: |
+          xattr -w com.apple.quarantine "0081;$(printf %x $(date +%s));Safari;" *.dmg
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg *.dmg
+          ditto /tmp/dmg/TemariCad.app /Applications/TemariCad.app
+          hdiutil detach /tmp/dmg
+          xattr -wr com.apple.quarantine "0081;$(printf %x $(date +%s));Safari;" /Applications/TemariCad.app
+      - name: Check the signature
+        run: |
+          uname -m
+          lipo -archs /Applications/TemariCad.app/Contents/MacOS/*
+          codesign --verify --deep --strict --verbose=2 /Applications/TemariCad.app
+          codesign -dv /Applications/TemariCad.app
+          spctl -a -vv /Applications/TemariCad.app || true
+      - name: First open, as downloaded
+        run: |
+          open /Applications/TemariCad.app || true
+          sleep 20
+          screencapture -x first.png
+          killall CoreServicesUIAgent || true
+          pkill -f /Applications/TemariCad.app || true
+      - name: Open once allowed
+        run: |
+          xattr -dr com.apple.quarantine /Applications/TemariCad.app
+          open /Applications/TemariCad.app
+          sleep 45
+          screencapture -x open.png
+          pgrep -f /Applications/TemariCad.app/Contents/MacOS/
+      # The pictures also go into the log, for where artifacts cannot be downloaded.
+      - name: Pictures
+        if: always()
+        run: |
+          for f in first open; do
+            [ -f $f.png ] || continue
+            sips -Z 1100 -s format jpeg -s formatOptions 45 $f.png --out $f.jpg >/dev/null
+            echo "PICTURE $f $(base64 -i $f.jpg | tr -d '\n')"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.runner }}
+          path: "*.png"
+
