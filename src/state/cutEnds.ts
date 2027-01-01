@@ -20,7 +20,36 @@ const FAR = 25.4;
 const boxes = new WeakMap<SheetShape, Box>();
 const boxIn = (s: SheetShape): Box => boxes.get(s) ?? boxes.set(s, { minX: Math.min(...s.pts.map((p) => p.x)), maxX: Math.max(...s.pts.map((p) => p.x)), minY: Math.min(...s.pts.map((p) => p.y)), maxY: Math.max(...s.pts.map((p) => p.y)) }).get(s)!;
 
-const rgbOf = (c: string | null) => (c && /^#[0-9a-f]{6}$/i.test(c) ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : null);
+// A page has tens of thousands of shapes, and every panel looks at them: what can be worked out once per page is.
+const colors = new Map<string, number[] | null>();
+const rgbOf = (c: string | null) => {
+  if (!c) return null;
+  let rgb = colors.get(c);
+  if (rgb === undefined) colors.set(c, (rgb = /^#[0-9a-f]{6}$/i.test(c) ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : null));
+  return rgb;
+};
+const perPage = <T>(make: (page: SheetPage) => T) => {
+  const made = new WeakMap<SheetPage, T>();
+  return (page: SheetPage): T => {
+    let t = made.get(page);
+    if (t === undefined) made.set(page, (t = make(page)));
+    return t;
+  };
+};
+/** The pieces of each shape's outline. */
+const sides = (l: SheetShape) => l.pts.flatMap((a, i) => {
+  const z = l.pts[i + 1] ?? (l.closed ? l.pts[0] : undefined);
+  return z ? [[a, z] as const] : [];
+});
+/** Painted shapes that aren't white: a white one is a label or a window. */
+const paintedShapes = perPage((page) => page.shapes.flatMap((s) => {
+  const fill = rgbOf(s.fill);
+  return !fill || fill.every((v) => v > 244) ? [] : [{ fill, box: boxIn(s) }];
+}));
+/** The level pieces of lines that aren't pale. */
+const levelLines = perPage((page) => page.shapes.filter((l) => l.stroke !== null && !rgbOf(l.stroke)?.every((v) => v > 120)).flatMap((l) => sides(l).flatMap(([a, z]) => (Math.abs(a.y - z.y) < 0.06 ? [{ y: a.y, minX: Math.min(a.x, z.x), maxX: Math.max(a.x, z.x) }] : []))));
+/** The level pieces of dark lines. */
+const darkLevel = perPage((page) => page.shapes.filter((l) => l.stroke !== null && rgbOf(l.stroke)?.every((v) => v < 90)).flatMap((l) => sides(l).flatMap(([a, z]) => (Math.abs(a.y - z.y) > 0.06 ? [] : [{ y: a.y, minX: Math.min(a.x, z.x), maxX: Math.max(a.x, z.x), long: Math.abs(a.x - z.x) }]))));
 
 /**
  * How far the lines of a level panel run on past the end of its color, up to where something else is painted, mm. Null when
@@ -31,18 +60,12 @@ export function linesRunOn(page: SheetPage, p: Ended, color: number[], K: number
   const mid = (box.minY + box.maxY) / 2;
   for (const way of [1, -1]) {
     const end = way > 0 ? box.maxX : box.minX;
-    for (const s of page.shapes) {
-      const fill = rgbOf(s.fill);
-      // White is a label or a window, and about the same color is the same panel type.
-      if (!fill || fill.every((v) => v > 244) || fill.every((v, i) => Math.abs(v - color[i]) <= 40)) continue;
-      const b = boxIn(s);
+    for (const { fill, box: b } of paintedShapes(page)) {
       const gap = (way > 0 ? b.minX - end : end - b.maxX) * K;
-      if (gap < HAIR || gap > FAR || b.minY > mid || b.maxY < mid) continue;
+      // About the same color is the same panel type.
+      if (gap < HAIR || gap > FAR || b.minY > mid || b.maxY < mid || fill.every((v, i) => Math.abs(v - color[i]) <= 40)) continue;
       const over = end + (way * (gap - 1)) / K;
-      const runs = page.shapes.some((l) => l.stroke !== null && !rgbOf(l.stroke)?.every((v) => v > 120) && l.pts.some((a, i) => {
-        const z = l.pts[i + 1] ?? (l.closed ? l.pts[0] : undefined);
-        return !!z && Math.abs(a.y - z.y) < 0.06 && [box.minY, box.maxY].some((y) => Math.abs(a.y - y) < 0.35) && Math.min(a.x, z.x) <= Math.min(over, end - way) && Math.max(a.x, z.x) >= Math.max(over, end - way);
-      }));
+      const runs = levelLines(page).some((g) => (Math.abs(g.y - box.minY) < 0.35 || Math.abs(g.y - box.maxY) < 0.35) && g.minX <= Math.min(over, end - way) && g.maxX >= Math.max(over, end - way));
       if (runs) return gap;
     }
   }
@@ -55,15 +78,10 @@ export function linesRunOn(page: SheetPage, p: Ended, color: number[], K: number
  */
 export function linesEndPast(page: SheetPage, p: Ended, K: number): number | null {
   const { box } = p;
-  const dark = page.shapes.filter((l) => l.stroke !== null && rgbOf(l.stroke)?.every((v) => v < 90));
   for (const way of [1, -1]) {
     const end = way > 0 ? box.maxX : box.minX;
     // Where lines along one long side stop, past the end.
-    const stops = (y: number) => dark.flatMap((l) => l.pts.flatMap((a, i) => {
-      const z = l.pts[i + 1] ?? (l.closed ? l.pts[0] : undefined);
-      if (!z || Math.abs(a.y - z.y) > 0.06 || Math.abs(a.y - y) > 0.12 || Math.abs(a.x - z.x) < 0.9 * (box.maxX - box.minX)) return [];
-      return [way * ((way > 0 ? Math.max(a.x, z.x) : Math.min(a.x, z.x)) - end)];
-    }));
+    const stops = (y: number) => darkLevel(page).flatMap((g) => (Math.abs(g.y - y) > 0.12 || g.long < 0.9 * (box.maxX - box.minX) ? [] : [way * ((way > 0 ? g.maxX : g.minX) - end)]));
     const [low, high] = [stops(box.minY), stops(box.maxY)];
     if ([low, high].some((side) => side.some((v) => Math.abs(v) < 0.06))) continue;
     // One side can be a line that goes on under the next panel.
@@ -74,15 +92,17 @@ export function linesEndPast(page: SheetPage, p: Ended, K: number): number | nul
 }
 
 /** The level and upright pieces of the lines on a sheet. */
-const strokes = (page: SheetPage) => page.shapes.filter((l) => l.stroke !== null).flatMap((l) => l.pts.flatMap((a, i) => {
-  const z = l.pts[i + 1] ?? (l.closed ? l.pts[0] : undefined);
-  return z ? [{ minX: Math.min(a.x, z.x), maxX: Math.max(a.x, z.x), minY: Math.min(a.y, z.y), maxY: Math.max(a.y, z.y), dark: !!rgbOf(l.stroke)?.every((v) => v < 90) }] : [];
+const strokes = perPage((page) => page.shapes.filter((l) => l.stroke !== null).flatMap((l) => {
+  const dark = !!rgbOf(l.stroke)?.every((v) => v < 90);
+  return sides(l).map(([a, z]) => ({ minX: Math.min(a.x, z.x), maxX: Math.max(a.x, z.x), minY: Math.min(a.y, z.y), maxY: Math.max(a.y, z.y), dark }));
 }));
+
+const uprights = perPage((page) => strokes(page).filter((g) => g.dark && g.maxX - g.minX < 0.06));
 
 /** How far the lines at both ends of a level panel run on above or below its color, mm. Null when they stop with it. */
 export function linesRunDown(page: SheetPage, p: Ended, K: number): number | null {
   const { box } = p;
-  const upright = strokes(page).filter((g) => g.dark && g.maxX - g.minX < 0.06);
+  const upright = uprights(page);
   for (const way of [1, -1]) {
     const edge = way > 0 ? box.maxY : box.minY;
     const [left, right] = [box.minX, box.maxX].map((x) => upright

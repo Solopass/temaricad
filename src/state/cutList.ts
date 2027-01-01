@@ -637,14 +637,20 @@ export function lineError(page: SheetPage): number {
   return steps.some((v) => v === null) ? COARSE : Math.min(COARSE, Math.max(0.02, 1.4 * Math.max(...(steps as number[]))));
 }
 
-/** What was read last from a page. Leaving an area or a panel out needs no new reading. */
-const lastRead = new WeakMap<CutPage, { key: string; got: Read | null; checks: CutCheck[] }>();
+/** What was read from a page, by color. Leaving an area or a panel out needs no new reading, also when all colors are counted. */
+const lastRead = new WeakMap<CutPage, Map<string, { got: Read | null; checks: CutCheck[] }>>();
+/** More than a color key has, so that a page never holds all that was ever pointed at. */
+const KEPT = 16;
 function read(p: CutPage, color: SheetColor, scale: number | undefined, units: SheetUnits, checks: CutCheck[], must: boolean): Read[] {
   const key = JSON.stringify([color.rgb, color.spread, scale, units, must]);
-  let last = lastRead.get(p);
-  if (last?.key !== key) {
+  const kept = lastRead.get(p) ?? new Map<string, { got: Read | null; checks: CutCheck[] }>();
+  lastRead.set(p, kept);
+  let last = kept.get(key);
+  if (!last) {
     const told: CutCheck[] = [];
-    lastRead.set(p, (last = { key, got: readAnew(p, color, scale, units, told, must), checks: told }));
+    last = { got: readAnew(p, color, scale, units, told, must), checks: told };
+    if (kept.size >= KEPT) kept.delete(kept.keys().next().value!);
+    kept.set(key, last);
   }
   // A page without this color, like a cover sheet, needs no word about its scale.
   if (!last.got) return [];
