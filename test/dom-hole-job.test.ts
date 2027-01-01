@@ -260,9 +260,11 @@ test("a question can be ticked before the job was ever saved, and closing asks f
   expect(JSON.parse(strFromU8(files["job.json"])).answered).toEqual([text]);
   await w.go("Holes");
   await w.type("Panel thickness", "3/8");
-  setHost({ ...host(), confirm: async (m: string) => (asks.push(m), false) });
+  const real = host();
+  setHost({ ...real, confirm: async (m: string) => (asks.push(m), false) });
   await w.press("Close");
   expect(asks[0]).toContain("not saved");
   expect(w.closed()).toBe(false);
+  setHost(real);
   await w.close();
 }, 120_000);
