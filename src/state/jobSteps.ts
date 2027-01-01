@@ -4,7 +4,7 @@ import type { JobDone, JobItem } from "./panelJob";
 import { wordingOf } from "./panelJob";
 import { type PanelState, statesOf } from "./openQuestions";
 
-export type StepId = "pdf" | "color" | "panels" | "folds" | "holes" | "questions" | "approval" | "files" | "changes";
+export type StepId = "pdf" | "color" | "panels" | "folds" | "holes" | "profile" | "lengths" | "sheets" | "questions" | "approval" | "files" | "changes";
 export const STEPS: { id: StepId; name: string; todo: string }[] = [
   { id: "pdf", name: "PDF", todo: "Choose the PDF with the panel sheets, or go on with a job that you saved." },
   { id: "color", name: "Color", todo: "Paste the instructions, if there are any, then choose the panel type and color of this job." },
@@ -49,7 +49,7 @@ export interface StepNow {
 }
 export function stepsNow(j: JobNow): StepNow[] {
   const missing = [...(j.fold ? [] : ["folded edges"]), ...(j.needsBend && !j.bend ? ["what a fold takes off"] : []), ...(j.sheet ? (j.margin ? [] : ["trimmed edge"]) : ["full sheet"])];
-  const open: Record<Exclude<StepId, "holes">, string | null> = {
+  const open: Record<Exclude<StepId, "holes" | "profile" | "lengths" | "sheets">, string | null> = {
     pdf: j.file ? null : "no PDF yet",
     color: j.panels ? null : "no panels counted yet",
     panels: !j.panels ? "" : j.unsure ? `${j.unsure} not sure` : null,
@@ -59,7 +59,7 @@ export function stepsNow(j: JobNow): StepNow[] {
     files: !j.panels ? "" : j.saved ? null : "not saved yet",
     changes: "",
   };
-  return STEPS.map(({ id, name }) => stepOf(id, name, open[id as Exclude<StepId, "holes">], id === "pdf" || (id === "color" ? j.file : j.panels > 0)));
+  return STEPS.map(({ id, name }) => stepOf(id, name, open[id as keyof typeof open], id === "pdf" || (id === "color" ? j.file : j.panels > 0)));
 }
 const stepOf = (id: StepId, name: string, open: string | null, ready: boolean): StepNow => ({ id, name, state: open === null ? "done" : id === "changes" ? "later" : "open", ...(open ? { open } : {}), ready });
 
@@ -145,4 +145,37 @@ export function releaseText(rows: CutRow[], picked: ReadonlySet<string>): string
   const by = new Map<string, string[]>();
   for (const r of rows) if (picked.has(r.key) && r.free) by.set(r.color, [...(by.get(r.color) ?? []), r.id]);
   return [...by].map(([color, ids]) => `${several ? `${color}: ` : ""}${ids.join(", ")}`).join("; ");
+}
+
+/** The steps of the same window for an estimate of folded trim. */
+export const TRIM_STEPS: typeof STEPS = [
+  { id: "profile", name: "Profile", todo: "Draw each kind of trim in numbers: its pieces from top to bottom, and how much of each is seen." },
+  { id: "lengths", name: "Lengths", todo: "Type every length of roof edge, and how it ends on the left and on the right." },
+  { id: "sheets", name: "Sheets", todo: "Type what you know. Leave empty what you don't know: it becomes a question." },
+  { id: "questions", name: "Questions", todo: "Settle what the app can't know. Where an answer changes a size, type it in first. Then tick the question." },
+  { id: "files", name: "Files", todo: "Look at the numbers, then save the job." },
+];
+/** What the window knows about an estimate by now. */
+export interface TrimNow {
+  /** How many panels are counted. */
+  panels: number;
+  /** A profile has pieces with their sizes. */
+  profile: boolean;
+  /** Rows that can't be counted. */
+  problems: number;
+  /** What was not given that the sheet count hangs on. */
+  missing: string[];
+  left: number;
+  saved: boolean;
+}
+export function trimStepsNow(j: TrimNow): StepNow[] {
+  const ready = j.panels > 0;
+  const open: Partial<Record<StepId, string | null>> = {
+    profile: j.profile ? null : "no profile yet",
+    lengths: j.problems ? `${j.problems} not right` : ready ? null : "no lengths yet",
+    sheets: !ready ? "" : j.missing.length ? `not given: ${j.missing.join(", ")}` : null,
+    questions: !ready ? "" : j.left ? `${j.left} open` : null,
+    files: !ready ? "" : j.saved ? null : "not saved yet",
+  };
+  return TRIM_STEPS.map(({ id, name }) => stepOf(id, name, open[id]!, id === "profile" || id === "lengths" || ready));
 }

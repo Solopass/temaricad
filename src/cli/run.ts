@@ -18,6 +18,7 @@ import { firstCheckCommand } from "./firstCheck";
 import { recutArg } from "../state/recut";
 import { HOLE_FLAGS, RULE_FLAGS, firstArg, holeRules, holeSizes, leftoversArg, rulesOf } from "../state/jobFile";
 import { type JobAsk, jobCommand, jobFolderOf } from "./job";
+import { trimCommand } from "./trim";
 import type { UnitSystem } from "../kernel/types";
 import { FileFormatError, parseDocument, serializeDocument } from "../io/nativeJson";
 import { Session, newDocument } from "../api/session";
@@ -215,7 +216,7 @@ function spill(env: Envelope, out: unknown): { env: Envelope; error?: CliResult 
 /** The `help` result for `tcad --help` (no command) or `tcad <cmd> --help`. */
 function helpResult(cmd: string | undefined, format: unknown): CliResult {
   const env = (data: unknown): Envelope => ({ ok: true, command: "help", data, changed: emptyChange(), warnings: [], doc: { revision: 0 } });
-  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "cutlist" || cmd === "firstcheck" || cmd === "job" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "job", "batch", "schema", "help"] }), format, 0);
+  if (!cmd || cmd === "help" || cmd === "schema" || cmd === "new" || cmd === "compare" || cmd === "cutlist" || cmd === "firstcheck" || cmd === "job" || cmd === "trim" || cmd === "batch" || cmd === "mcp") return render(env({ commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "job", "trim", "batch", "schema", "help"] }), format, 0);
   const c = describeCommands().find((x) => x.name === resolveName(cmd));
   if (!c) return fail("help", "unknown_command", `No command named "${cmd}".`, 2);
   return render(env(c), format, 0);
@@ -238,7 +239,7 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
     return render({ ok: true, command: "schema", data: { commands: one }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
   }
   if (name === "help") {
-    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "job", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    if (!rest[0]) return render({ ok: true, command: "help", data: { commands: describeCommands().map((c) => ({ name: c.name, summary: c.summary })), special: ["new", "compare", "cutlist", "firstcheck", "job", "trim", "batch", "schema", "help"] }, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     const c = describeCommands().find((x) => x.name === resolveName(rest[0]));
     if (!c) return fail("help", "unknown_command", `No command named "${rest[0]}".`, 2);
     return render({ ok: true, command: "help", data: c, changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
@@ -281,6 +282,15 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       return render({ ok: true, command: "firstcheck", data: firstCheckCommand({ pdf: file, ...(asked === undefined ? {} : { asked: String(asked) }), ...(pages ? { pages } : {}), ...(usual ? { usual } : {}), ...(out ? { out } : {}) }), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
     } catch (e) {
       return fail("firstcheck", "file_format", (e as Error).message, 3);
+    }
+  }
+
+  if (name === "trim") {
+    if (rest.length > 1 || Object.keys(p.flags).length || p.reserved.out !== undefined) return fail("trim", "bad_args", "Usage: tcad trim <folder or job.json>. It writes the files of the estimate beside job.json. Everything else stands in job.json.", 2);
+    try {
+      return render({ ok: true, command: "trim", data: trimCommand(file), changed: emptyChange(), warnings: [], doc: { revision: 0 } }, format, 0);
+    } catch (e) {
+      return fail("trim", "file_format", (e as Error).message, 3);
     }
   }
 

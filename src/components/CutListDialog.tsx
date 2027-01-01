@@ -1073,7 +1073,7 @@ export function CutListDialog({ onClose, opened, guided = false, pdf: handed }: 
             <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden pr-1" style={{ height: H }}>
               {guided && step === "pdf" && (
                 <div className="flex shrink-0 flex-col gap-2">
-                  <JobKind holes={false} busy={!!busy} onOther={() => void leaveFor(() => switchJob(true, file && { name: file.name, path: file.pdf.path ?? null, bytes: file.bytes.slice() }))} />
+                  <JobKind kind="list" busy={!!busy} onKind={(to) => void leaveFor(() => switchJob(to, file && { name: file.name, path: file.pdf.path ?? null, bytes: file.bytes.slice() }))} />
                   {!file && <ul className="flex list-disc flex-col gap-1 pl-4"><li><b>New job:</b> Choose PDF. It has to come from a drawing program. A scan has no lines to measure.</li><li><b>Go on with a job:</b> Open Saved Job, and choose the ZIP that Save Whole Job made.{isTauri() ? "" : " Safari on a Mac may unpack it by itself after the download: then press Open Job Folder and choose that folder."}</li></ul>}
                   {file && file.pages === 1 && !reading && <span>The PDF has one page, and it is read.</span>}
                   {file && file.pages > 1 && (

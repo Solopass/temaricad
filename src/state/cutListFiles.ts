@@ -5,6 +5,7 @@ import { plotOver } from "../io/pdfPlotter";
 import { n } from "../io/pdfWriter";
 import type { Mark } from "../io/plot";
 import { type Cell, type Sheet, writeXlsx } from "../io/xlsx";
+import type { StockList } from "./cutStock";
 import { depthIn } from "../kernel/panelShape";
 import { lengthText, spotIn } from "../kernel/readPanels";
 import { pointInRing, ringArea } from "../kernel/regionOps";
@@ -24,7 +25,7 @@ const TEXT = "#0b2e83";
 export const UNSURE = "#d6001c";
 
 /** The color a size has on the marked PDF. */
-export function sizePaint(list: CutList, id: string): string {
+export function sizePaint(list: Pick<StockList, "sizes">, id: string): string {
   return PAINTS[Math.max(0, list.sizes.findIndex((s) => s.id === id)) % PAINTS.length];
 }
 

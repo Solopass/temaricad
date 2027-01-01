@@ -549,7 +549,7 @@ export function HoleJobDialog({ onClose, opened, pdf: handed }: { onClose(): voi
             <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden pr-1 [&>*]:shrink-0" style={{ height: H }}>
               {step === "pdf" && (
                 <>
-                  <JobKind holes busy={!!busy} onOther={() => void leaveFor(() => switchJob(false, file && { name: file.name, path: file.path, bytes: file.bytes.slice() }))} />
+                  <JobKind kind="holes" busy={!!busy} onKind={(to) => void leaveFor(() => switchJob(to, file && { name: file.name, path: file.path, bytes: file.bytes.slice() }))} />
                   {!file && <ul className="flex list-disc flex-col gap-1 pl-4"><li><b>New job:</b> Choose PDF. The others get holes in the same way as the panels that have them. You get the sheet with the new holes and their dimensions, a hole list, cutting files, and the questions to send to whoever gave the job.</li><li><b>Go on with a job:</b> Open Saved Job, and choose the ZIP that Save Whole Job made.{isTauri() ? "" : " Safari on a Mac may unpack it by itself after the download: then press Open Job Folder and choose that folder."}</li></ul>}
                   {file && file.open.pages === 1 && seen && <span>The PDF has one page, and it is read.</span>}
                 </>
