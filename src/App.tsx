@@ -46,6 +46,7 @@ const FirstCheckDialog = lazyWindow(() => import("./components/FirstCheckDialog"
 const CutListDialog = lazyWindow(() => import("./components/CutListDialog").then((m) => m.CutListDialog), false);
 const FoldedPanelDialog = lazyWindow(() => import("./components/FoldedPanelDialog").then((m) => m.FoldedPanelDialog));
 const HoleJobDialog = lazyWindow(() => import("./components/HoleJobDialog").then((m) => m.HoleJobDialog), false);
+const TrimJobDialog = lazyWindow(() => import("./components/TrimJobDialog").then((m) => m.TrimJobDialog), false);
 const PdfImportDialog = lazyWindow(() => import("./components/PdfImportDialog").then((m) => m.PdfImportDialog), false);
 const PdfPanelsDialog = lazyWindow(() => import("./components/PdfPanelsDialog").then((m) => m.PdfPanelsDialog), false);
 const RevisionsDialog = lazyWindow(() => import("./components/RevisionsDialog").then((m) => m.RevisionsDialog));
@@ -131,6 +132,7 @@ export default function App() {
   const [firstCheck, setFirstCheck] = useState(false);
   const [cutList, setCutList] = useState<{ no: number; job: OpenedJob | null; guided: boolean; pdf: HandedPdf | null } | null>(null);
   const [holeJob, setHoleJob] = useState<{ no: number; job: OpenedJob | null; pdf: HandedPdf | null } | null>(null);
+  const [trimJob, setTrimJob] = useState<{ no: number; job: OpenedJob | null } | null>(null);
   const [folded, setFolded] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
@@ -185,14 +187,15 @@ export default function App() {
       if (id === "revisions.open") setRevisions(true);
       if (id === "compare.open") setComparing(true);
       if (id === "firstCheck.open") setFirstCheck(true);
-      if (id === "cutList.open" || id === "panelJob.open" || id === "holeJob.open") {
+      if (id === "cutList.open" || id === "panelJob.open" || id === "holeJob.open" || id === "trimJob.open") {
         // A saved job opens its window anew, and a window of the other kind makes room.
         const job = takeJob();
         const pdf = takePdf();
         const guided = id === "panelJob.open";
         const next = <T extends { no: number }>(was: T | null, stays: boolean, now: Omit<T, "no">) => (was && stays && !job ? was : ({ no: (was?.no ?? 0) + 1, ...now } as T));
-        setCutList((was) => (id === "holeJob.open" ? null : next(was, was?.guided === guided, { job, guided, pdf })));
+        setCutList((was) => (id === "holeJob.open" || id === "trimJob.open" ? null : next(was, was?.guided === guided, { job, guided, pdf })));
         setHoleJob((was) => (id === "holeJob.open" ? next(was, true, { job, pdf }) : null));
+        setTrimJob((was) => (id === "trimJob.open" ? next(was, true, { job }) : null));
       }
       if (id === "foldedPanel.open") setFolded(true);
       if (id === "schedule.open") setSchedule(true);
@@ -308,6 +311,7 @@ export default function App() {
       {firstCheck && <FirstCheckDialog onClose={() => setFirstCheck(false)} />}
       {cutList && <CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} pdf={cutList.pdf} onClose={() => setCutList(null)} />}
       {holeJob && <HoleJobDialog key={holeJob.no} opened={holeJob.job} pdf={holeJob.pdf} onClose={() => setHoleJob(null)} />}
+      {trimJob && <TrimJobDialog key={trimJob.no} opened={trimJob.job} onClose={() => setTrimJob(null)} />}
       {folded && <FoldedPanelDialog onClose={() => setFolded(false)} />}
       {comparing && <CompareDialog onClose={() => setComparing(false)} />}
       {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}

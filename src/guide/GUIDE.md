@@ -257,7 +257,7 @@ Run this first when you get a new set of sheets. It says what to know before you
 ### Panel Job (`File ▸ Panel Job…`)
 A whole job in one window, from the PDF of a panel sheet to the files for the shop. Start here if you have never used TemariCad: nothing has to be drawn first. The row at the top shows the steps. A check mark means done, and otherwise it says what is still open. **Next** goes on, and you can go back to any step.
 
-At the first step you say what the job is: **Cut panels**, or **Add holes to panels** for a sheet where some panels have holes and others have none yet. The steps below are those of a job that cuts panels. For holes see **Add Holes to Panels**.
+At the first step you say what the job is: **Cut panels**, **Add holes to panels** for a sheet where some panels have holes and others have none yet, or **Estimate folded trim** for cornices, fascias and soffits. The steps below are those of a job that cuts panels. For the others see **Add Holes to Panels** and **Estimate Folded Trim**.
 
 1. **PDF**: Press **Choose PDF…** and tick the pages that have panels of this job. To go on with an earlier job, press **Open Saved Job…** instead.
 2. **Color**: Paste the instructions, if there are any, and choose the panel type and color. Or choose **All colors of the color key** to do them in one job: panel numbers start again at P-1 for each color, so always give the color with the number, and each color gets its own folder of cutting files.
@@ -327,6 +327,17 @@ For a sheet on which some panels show their holes and others have none yet. It d
 7. **Changes**: For a changed PDF, press **New Version of the PDF…**. Panels that are as before keep their holes, and the window says which ones changed.
 
 After an answer, open the ZIP with **Open Saved Job…**, change the field at **Holes** or **Panels**, tick the question at **Questions**, and save again at **Files**. An engineer has to agree before anyone drills. CLI: `tcad job sheet.pdf --out holes --holes "M-12 to M-20A"`.
+
+### Estimate Folded Trim (`File ▸ Panel Job…`, then **Estimate folded trim**)
+For cornices, fascias, gable edges and soffits that are folded from composite panel. There is no PDF: you read the profile and the lengths from the drawings and type them in. You get how many panels and full sheets they take, the cut list, the coverage, the joints, the corners and the feet of extrusion. It is an **estimate**: there are no cutting files, and every length has to be measured on site before anything is cut. **Try an Example** fills in a small invented job that shows how it works.
+
+1. **Profile**: One for each kind of trim. A row for each piece, the top one first. **Seen** is every leg that shows, added up, such as `4+8+2`. **Set back** is how far the front of a piece stands behind the front of the trim. **Rearmost** is the same for its deepest part, and only matters at inside corners. Say whether pieces meet in a closed joint or leave an open gap, and whether a soffit joins underneath.
+2. **Lengths**: The joint and the longest panel, then one row for each length of roof edge, with how it ends on the left and on the right: outside corner, inside corner, mitred without a step (a ridge or a change of slope), goes on in the next run, or stops. Panels are split evenly, unless you type them as drawn: `3'-5; 8' x 7; rest`, from the middle of one joint to the middle of the next. Soffits have their panels across and from front to back. Names of several buildings keep their numbers apart.
+3. **Sheets**: The folded edge, the sheet, what is trimmed off it, the room for the cutter, and what cut lengths are rounded up to.
+4. **Questions**: What you left empty is a question, with what was used meanwhile. **Copy Questions** copies them for an e-mail.
+5. **Files**: The numbers, **Copy Numbers** to paste them in a message, and **Save Whole Job**, which makes a ZIP with `Read this first.txt`, a spreadsheet with a cut list for each building, the sheet layouts and the questions. **Open Saved Job** on the first step goes on with it.
+
+Mitred panels count as rectangles of their longest edge, so the coverage is a little high. Both figures for extrusion are given: every edge of every panel, and only the outside edges. CLI: `tcad trim <folder with job.json>`.
 
 ### Holes on Drawn Panels (`Arrange ▸ Panel Holes…`)
 For a sheet where some panels have their holes and the others should follow. A panel is a closed outline with its number written on it, and a hole is a circle inside it.

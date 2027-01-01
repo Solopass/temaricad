@@ -5,6 +5,7 @@ import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
 import { type CutRow, STEPS, type StepId, type StepNow, unsettled } from "../state/jobSteps";
 import type { Place } from "../state/firstCheck";
+import type { JobKindName } from "../state/savedJob";
 import { NOT_RIGHT, STATES, stateName } from "../state/openQuestions";
 import { type JobItem, amountStep, questionsOf, wordingOf } from "../state/panelJob";
 
@@ -26,25 +27,26 @@ export function JobSteps({ steps, step, onStep }: { steps: StepNow[]; step: Step
 }
 export const stepTodo = (step: StepId, steps = STEPS) => steps.find((s) => s.id === step)!.todo;
 
-/** At the start of a job: which of the two kinds it is. */
-export function JobKind({ holes, busy, onOther }: { holes: boolean; busy: boolean; onOther(): void }) {
-  const kind = (mine: boolean, name: string, what: string) => (
+/** At the start of a job: which of the three kinds it is. */
+export function JobKind({ kind: now, busy, onKind }: { kind: JobKindName; busy: boolean; onKind(to: JobKindName): void }) {
+  const kind = (mine: JobKindName, name: string, what: string) => (
     <label className="flex items-start gap-1">
-      <input type="radio" name="job-kind" className="mt-[3px]" aria-label={name} disabled={busy} checked={holes === mine} onChange={onOther} />
+      <input type="radio" name="job-kind" className="mt-[3px]" aria-label={name} disabled={busy} checked={now === mine} onChange={() => onKind(mine)} />
       <span><b>{name}.</b> {what}</span>
     </label>
   );
   return (
     <fieldset className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2">
       <b>What is this job?</b>
-      {kind(false, "Cut panels", "Counts the panels on the sheets and makes the cut list and the cutting files.")}
-      {kind(true, "Add holes to panels", "For a sheet where some panels show their holes and others have none yet.")}
+      {kind("list", "Cut panels", "Counts the panels on the sheets and makes the cut list and the cutting files.")}
+      {kind("holes", "Add holes to panels", "For a sheet where some panels show their holes and others have none yet.")}
+      {kind("trim", "Estimate folded trim", "For cornices, fascias and soffits: from lengths and a profile to panels, sheets and joints.")}
     </fieldset>
   );
 }
 
 /** Every question of the job, to go to its place, to settle, and to send to somebody else. */
-export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSame, onShow, onStep, onOnce, steps = STEPS, what = "list" }: { items: JobItem[]; /** Answered before, so the last look did not bring them. */ settled: string[]; ticked: string[]; pdf: string; busy: boolean; onTicked(all: string[]): void; /** Leaves the second drawing of something out. */ onSame(leave: string[], color: string): void; onShow(p: Place): void; onStep(to: StepId): void; /** For a job with holes: the numbers that count once. */ onOnce?(once: string[]): void; steps?: typeof STEPS; what?: "list" | "holes" }) {
+export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSame, onShow, onStep, onOnce, steps = STEPS, what = "list", noHolds = false }: { items: JobItem[]; /** Answered before, so the last look did not bring them. */ settled: string[]; ticked: string[]; pdf: string; busy: boolean; onTicked(all: string[]): void; /** Leaves the second drawing of something out. */ onSame(leave: string[], color: string): void; onShow(p: Place): void; onStep(to: StepId): void; /** For a job with holes: the numbers that count once. */ onOnce?(once: string[]): void; steps?: typeof STEPS; what?: "list" | "holes" | "estimate"; /** An estimate has no panels that could wait. */ noHolds?: boolean }) {
   const [at, setAt] = useState<{ no: number; place: number } | null>(null);
   const [copied, setCopied] = useState("");
   // The wait for approval has its own step.
@@ -67,12 +69,12 @@ export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSa
   };
   const row = (q: JobItem) => {
     const text = wordingOf(q);
-    const step = amountStep(q.text);
+    const step = (q as { step?: StepId }).step ?? amountStep(q.text);
     const done = ticked.includes(text);
     const holds = new Set(q.holds).size;
     return (
       <li key={q.no} className="flex flex-col gap-1 border-b border-[#ddd] py-1" style={done ? { color: "#666" } : undefined}>
-        <span><b>{q.no}.</b> {text} <i>{holds ? `Holds ${n(holds, "panel")}.` : "Holds no panel."}</i></span>
+        <span><b>{q.no}.</b> {text}{!noHolds && <i> {holds ? `Holds ${n(holds, "panel")}.` : "Holds no panel."}</i>}</span>
         <span className="flex flex-wrap items-center gap-2">
           {q.same && "leave" in q.same && !done ? (
             <>
@@ -87,7 +89,7 @@ export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSa
           ) : step ? (
             <button className="mac-btn px-2" disabled={busy} onClick={() => onStep(step)}>Fill It In: {steps.find((s) => s.id === step)?.name}</button>
           ) : (
-            <label className="flex items-center gap-1"><input type="checkbox" disabled={busy} checked={done} aria-label={`${q.ask ? "Answered" : "Looked at"}: ${q.no}`} onChange={(e) => tick(text, e.target.checked)} />{q.ask ? "Answered" : "I looked"}, and the {what} {what === "list" ? "is" : "are"} right</label>
+            <label className="flex items-center gap-1"><input type="checkbox" disabled={busy} checked={done} aria-label={`${q.ask ? "Answered" : "Looked at"}: ${q.no}`} onChange={(e) => tick(text, e.target.checked)} />{q.ask ? "Answered" : "I looked"}, and the {what} {what === "holes" ? "are" : "is"} right</label>
           )}
           {q.places.length > 0 && <button className="mac-btn px-2" onClick={() => show(q)}>Show{q.places.length > 1 ? ` ${at?.no === q.no ? at.place + 1 : 1} of ${q.places.length}` : ""}</button>}
         </span>
@@ -96,12 +98,12 @@ export function JobQuestions({ items, settled, ticked, pdf, busy, onTicked, onSa
   };
   const group = (title: string, all: JobItem[]) => all.length > 0 && <div><b>{title}</b><ul>{all.map(row)}</ul></div>;
   // Things to know that hold nothing would only stand in the way of what does.
-  const [asks, looks, know] = [shown.filter((q) => q.ask), shown.filter((q) => !q.ask && q.holds.length), shown.filter((q) => !q.ask && !q.holds.length)];
+  const [asks, looks, know] = [shown.filter((q) => q.ask), shown.filter((q) => !q.ask && (noHolds || q.holds.length)), shown.filter((q) => !noHolds && !q.ask && !q.holds.length)];
   const old = settled.filter((t) => ticked.includes(t));
   return (
     <div className="flex flex-col gap-2" role="group" aria-label="Questions of this job">
       <span className="flex items-center justify-between gap-2">
-        <b role="status">{left.some((q) => q.ask || q.holds.length) ? `${n(left.filter((q) => q.ask).length, "question")} open, ${n(left.filter((q) => !q.ask && q.holds.length).length, "thing")} to look at` : "Nothing is open."}</b>
+        <b role="status">{left.some((q) => q.ask || noHolds || q.holds.length) ? `${n(left.filter((q) => q.ask).length, "question")} open, ${n(left.filter((q) => !q.ask && (noHolds || q.holds.length)).length, "thing")} to look at` : "Nothing is open."}</b>
         {message && <button className="mac-btn px-2" title="The open questions as text, for whoever knows the answer" onClick={() => void copy()}>{copied === message ? "Copied" : "Copy Questions"}</button>}
       </span>
       {group("To answer", asks)}

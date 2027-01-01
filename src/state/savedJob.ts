@@ -4,7 +4,7 @@ import { openFile, openFolder } from "../io/platform";
 import { type CutExtra, type CutFixes, FOLD_KEYS, HARDWARE_KEYS, isEmpty, noFixes } from "../kernel/cutFixes";
 import { type ReportFiles, carryJob } from "./carryJob";
 import type { CutNumber } from "./cutList";
-import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, readJobFiles, readJobZip, rulesOf, type JobInput } from "./jobFile";
+import { type HolesRun, type JobFile, type ListRun, type SavedJob, isHoleJob, isTrimJob, readJobFiles, readJobZip, rulesOf, type JobInput } from "./jobFile";
 import { postNotice } from "./notices";
 import { type OpenPdf, openPdf } from "./pdfFile";
 
@@ -27,7 +27,7 @@ export function takeJob(): OpenedJob | null {
 /** Opens the Panel Job window with it, or the plain cut list window that asked for it. */
 export function showJob(job: OpenedJob, plain = false) {
   waiting = job;
-  command(isHoleJob(job.job) ? "holeJob.open" : plain ? "cutList.open" : "panelJob.open");
+  command(isTrimJob(job.job) ? "trimJob.open" : isHoleJob(job.job) ? "holeJob.open" : plain ? "cutList.open" : "panelJob.open");
 }
 export const openHoleJob = () => command("holeJob.open");
 export const openPanelJob = () => command("panelJob.open");
@@ -37,15 +37,17 @@ export interface HandedPdf {
   path: string | null;
   bytes: Uint8Array;
 }
+/** The three things that File ▸ Panel Job does. */
+export type JobKindName = "list" | "holes" | "trim";
 let handed: HandedPdf | null = null;
 export function takePdf(): HandedPdf | null {
   const pdf = handed;
   handed = null;
   return pdf;
 }
-export function switchJob(holes: boolean, pdf: HandedPdf | null): void {
-  handed = pdf;
-  command(holes ? "holeJob.open" : "panelJob.open");
+export function switchJob(to: JobKindName, pdf: HandedPdf | null): void {
+  handed = to === "trim" ? null : pdf;
+  command(`${to === "list" ? "panelJob" : to === "holes" ? "holeJob" : "trimJob"}.open`);
 }
 /** Asks for the ZIP, then opens its window. */
 export async function openSavedJob(plain = false): Promise<void> {

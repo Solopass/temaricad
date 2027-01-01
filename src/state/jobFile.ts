@@ -13,6 +13,7 @@ import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { isPdf } from "../io/pdfPage";
 import { pdfPrint } from "../io/pdfStamp";
 import { isImperial } from "../kernel/panels";
+import type { TrimTyped } from "../kernel/trim";
 import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo, approvalSet } from "./approvalSet";
 import { DETAILS_FILE, type DetailPage } from "./approvalDetails";
 import { holeApprovalSet } from "./approvalHoles";
@@ -45,6 +46,8 @@ interface TypedColor extends Typed {
 /** What job.json holds. People may change all of it but `last`. */
 export interface JobFile extends Typed, TypedHoles {
   pdf: string;
+  /** An estimate of folded trim, typed in (state/trimJob). It has no PDF, no panels of a sheet and no cutting files. */
+  trim?: TrimTyped;
   asked?: string;
   pages?: number[];
   /** Missing or empty: every color of the color key. */
@@ -158,6 +161,9 @@ export function readJobFile(text: string, where = JOB_FILE): JobFile {
   try {
     const j = JSON.parse(text) as JobFile;
     if (!j || typeof j.pdf !== "string" || (j.colors !== undefined && !(Array.isArray(j.colors) && j.colors.every((c) => c && typeof c.color === "string")))) throw new Error('it needs "pdf", and a "color" for each of its "colors"');
+    const t = j.trim;
+    const lists = (...all: unknown[]) => all.every((l) => Array.isArray(l) && l.every((q) => q && typeof q === "object"));
+    if (t !== undefined && !(t && lists(t.buildings, t.profiles, t.runs, t.soffits ?? []) && t.profiles.every((p) => lists(p.pieces)))) throw new Error('"trim" needs "buildings", "profiles" with their "pieces", and "runs"');
     return j;
   } catch (e) {
     throw new Error(`${where} can't be read: ${(e as Error).message}.`);
@@ -265,6 +271,7 @@ function leftOpen(items: JobItem[]) {
 
 /** Everything around a second run: the same PDF, rules that changed, and questions that have their answer. */
 function begin(i: JobInput) {
+  if (isTrimJob(i.old) || i.set?.trim) throw new Error("This job is an estimate of folded trim. It runs with tcad trim, or in the Panel Job window.");
   const print = pdfPrint(i.bytes);
   const { last, answered: had = [], ...was } = i.old ?? ({} as Partial<JobFile>);
   if (last && last.print !== print) throw new Error(`This job is for another PDF, or for an older version of ${i.name}. Make a new job for this one, so that its numbers and files don't mix. To go on with this job and a newer version of its PDF: New Version of the PDF in the window of the saved job, or tcad job with its folder and --pdf new.pdf.`);
@@ -292,6 +299,7 @@ function begin(i: JobInput) {
   if (job.leftovers) leftoversArg(job.leftovers);
   return { print, last, job, answered, stale, fixes, read: i.page ?? ((n: number) => readCutPage(i.open, n)) };
 }
+export const isTrimJob = (job: Pick<JobFile, "trim"> | null | undefined) => job?.trim !== undefined;
 export const isHoleJob = (job: Pick<JobFile, "holes"> | null | undefined) => job?.holes !== undefined;
 
 const without = <T extends object, K extends keyof T>(t: T, k: K): Omit<T, K> => { const { [k]: _gone, ...rest } = t; return rest; };

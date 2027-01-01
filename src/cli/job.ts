@@ -21,7 +21,7 @@ import { toldSheets } from "../state/fullSheets";
 import { totalOf } from "../state/openQuestions";
 import { today } from "../state/savedJob";
 import { recutJob, recutLines } from "../state/recut";
-import { CUTS_FILE, DRAWING_FILE, FIXES_FILE, type HolesRun, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
+import { CUTS_FILE, DRAWING_FILE, FIXES_FILE, type HolesRun, isTrimJob, JOB_FILE, type JobFile, type ListRun, jobFileText, readJobFile, runJob } from "../state/jobFile";
 import { SUMMARY_FILE, waitingIn, wordingOf } from "../state/panelJob";
 import { MEASURE_FILE, resultWords, siteName } from "../state/siteSizes";
 import { writeAtomic } from "./atomicWrite";
@@ -89,6 +89,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   const folder = resolve(again ? ask.from : ask.out!);
   const at = join(folder, JOB);
   const old = existsSync(at) ? readJobFile(readFileSync(at, "utf8"), at) : null;
+  if (isTrimJob(old)) throw new Error("This is an estimate of folded trim. It runs with tcad trim on its folder.");
   if (again && !old) throw new Error(`${ask.from} has no ${JOB}, so no job ran there. Start one with tcad job sheets.pdf --out folder.`);
   const was = again ? (ask.oldPdf ? resolve(ask.oldPdf) : isAbsolute(old!.pdf) ? old!.pdf : resolve(folder, old!.pdf)) : resolve(ask.from);
   if (!existsSync(was)) throw new Error(ask.pdf ? `The older PDF of this job is not at ${was} any more, and it takes both versions to see what changed. Say where it is with --old-pdf.` : `The PDF of this job is not at ${was} any more. Put its place in ${at}.`);

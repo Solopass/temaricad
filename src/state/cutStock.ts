@@ -3,7 +3,10 @@
 import { type CutStock, roomOn } from "../kernel/cutFixes";
 import { lengthText } from "../kernel/readPanels";
 import { type Stock, type StockChoice, type StockGoal, type StockPiece, stockSteps } from "../kernel/stockSheets";
-import type { CutList } from "./cutList";
+import type { CutList, CutSize } from "./cutList";
+
+/** As much of a cut list as sheets are counted from. An estimate of trim has no more (state/trimJob). */
+export type StockList = Pick<CutList, "units" | "count" | "fold" | "waste" | "stock"> & { sizes: Pick<CutSize, "id" | "cutWidth" | "cutHeight" | "count" | "unsure">[] };
 
 export interface StockCount extends Stock {
   asked: CutStock;
@@ -19,7 +22,7 @@ export const usualGap = (units: "in" | "mm") => (units === "in" ? 6.35 : 6);
 const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
 export const sheetText = (s: CutStock, units: "in" | "mm") => `${lengthText(s.width, units)} x ${lengthText(s.height, units)}`;
 
-function notesOf(list: CutList, s: Omit<StockCount, "notes">): string[] {
+function notesOf(list: StockList, s: Omit<StockCount, "notes">): string[] {
   const say = (mm: number) => lengthText(mm, list.units);
   const { asked, choice } = s;
   const large = s.tooLarge.reduce((k, t) => k + s.pieces[t.piece].count, 0);
@@ -50,7 +53,7 @@ function notesOf(list: CutList, s: Omit<StockCount, "notes">): string[] {
 
 /** The last ones, as every answer of the agent and every file asks again. */
 const known = new Map<string, Stock>();
-function* steps(list: CutList, goal: StockGoal = {}): Generator<undefined, StockCount | null, undefined> {
+function* steps(list: StockList, goal: StockGoal = {}): Generator<undefined, StockCount | null, undefined> {
   const asked = list.stock;
   if (!asked) return null;
   const m = asked.margins;
@@ -68,7 +71,7 @@ function* steps(list: CutList, goal: StockGoal = {}): Generator<undefined, Stock
 }
 
 /** Null when no sheet size was given. Can take seconds for a long list. */
-export function stockOf(list: CutList): StockCount | null {
+export function stockOf(list: StockList): StockCount | null {
   const work = steps(list);
   for (;;) {
     const s = work.next();
@@ -76,7 +79,7 @@ export function stockOf(list: CutList): StockCount | null {
   }
 }
 /** The same for a window, which stays usable meanwhile. Undefined when `stop` said so. `goal`: when a rougher answer will do. */
-export async function stockSoon(list: CutList, stop: () => boolean = () => false, goal: StockGoal = {}): Promise<StockCount | null | undefined> {
+export async function stockSoon(list: StockList, stop: () => boolean = () => false, goal: StockGoal = {}): Promise<StockCount | null | undefined> {
   const work = steps(list, goal);
   for (;;) {
     for (const from = Date.now(); Date.now() - from < 25; ) {
