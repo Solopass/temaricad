@@ -10,6 +10,7 @@ import { type SheetDim, type SheetUnits, SAME_SLOPE, joinTexts, lengthIn, readDi
 import { POINT_MM, type SheetPage, type SheetText } from "../kernel/sheetPage";
 import { type Vec2, dist } from "../kernel/vec";
 import { EVERY_LINE } from "../io/pdfSheet";
+import { evened, linesEndPast, linesRunOn, unevenStacks } from "./cutEnds";
 import { edgeLines } from "./edgeParts";
 import { type OutlinedPanel, outlinedPanels } from "./outlined";
 import { codesIn, colorWord, panelTypes, typeMarks } from "./panelTypes";
@@ -571,6 +572,11 @@ function specks(ps: Found[], all: Found[]) {
   for (const p of ps) {
     const [short, long] = [Math.min(...p.drawn), Math.max(...p.drawn)];
     if (!(long < 150 || short < 64) || p.board) continue;
+    // Both ways this small, it is no panel, in line with one or not.
+    if (short < 50 && long < 75) {
+      Object.assign(p, { out: true, doubt: p.r.units === "in" ? SLIVER_IN : SLIVER_MM });
+      continue;
+    }
     const reach = 2 * p.r.joint + 0.8;
     const beside = all.some((q) => {
       if (q === p || q.drawn[0] * q.drawn[1] < 2 * p.drawn[0] * p.drawn[1] || Math.max(...q.drawn) < 150) return false;
@@ -585,7 +591,7 @@ function specks(ps: Found[], all: Found[]) {
     });
     if (beside) continue;
     p.out = true;
-    p.doubt = "Very small, and not in line with a panel beside it. Not counted.";
+    p.doubt = SPECK;
   }
 }
 
@@ -920,6 +926,9 @@ function resize(p: Found, w: number, h: number) {
 }
 
 /** Drawn, but not in the way the panels of its color are. Someone has to say whether it belongs to them. */
+const SPECK = "Very small, and not in line with a panel beside it. Not counted.";
+const SLIVER_IN = 'Smaller than 2" by 3", so probably no panel but an edge of a trim or a corner. Not counted.';
+const SLIVER_MM = "Smaller than 50 by 75 mm, so probably no panel but an edge of a trim or a corner. Not counted.";
 const HATCHED = "Hatched with lines, not painted in the color as the other panels are. It may be flashing or something further back. Not counted.";
 /** Whether a piece was left out because it is hatched. */
 export const isHatched = (p: CutPiece) => p.out && p.doubt === HATCHED;
@@ -1004,6 +1013,11 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
       // One that a written size settles does so for the others of its row.
       const sure = wholes.filter(([p, ring]) => settled(p, ring)).map(([, ring]) => boxOf(ring));
       for (const [p, ring] of wholes) covered(p, ring, sure);
+      for (const [p, box] of evened(mine.filter((p) => p.board && !p.fix && p.doubt?.endsWith("What shows is counted.")), mine, r.K)) {
+        const ring = [{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY }, { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }];
+        const own = framed(ring);
+        Object.assign(p, { ring, box, own, dims: [written(r, box, own.frame, false, ring), written(r, box, own.frame, true, ring)], drawn: [own.frame.w * r.K, own.frame.h * r.K] });
+      }
       for (const p of overOneAnother(mine)) p.doubt ??= "Its outline and the one beside it lie partly over each other on the sheet. Ask where the joint is.";
       alongRows(mine);
       specks(mine.filter((p) => !p.out && !p.fix), mine);
@@ -1080,11 +1094,30 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
       // Its neighbor ends at nearly the same lines, and has a written size that is not what is drawn here.
       const [lo, hi] = i ? (["minY", "maxY"] as const) : (["minX", "maxX"] as const);
       const q = pieces.find((q) => q !== p && !q.out && q.area === p.area && q.written[i] && !q.own.frame.angle && Math.abs(q.box[lo] - p.box[lo]) < 0.5 && Math.abs(q.box[hi] - p.box[hi]) < 0.5 && Math.abs((i ? q.height : q.width) - p.drawn[i]) > 1.5 * Math.max(rounded(p.r), step));
+      // Boards of a row are as high as each other. A line's width off is how the sheet was drawn.
+      if (q && i === 1 && p.drawn[0] > p.drawn[1] && Math.abs(q.height - p.drawn[1]) <= 0.33 * p.r.K) {
+        p.height = q.height;
+        p.doubt = `Its own lines say ${say(Math.round(p.drawn[i] / step) * step)} ${i ? "high" : "wide"}, a line's width off the panel in line with it. That one's size is in the list.`;
+        continue;
+      }
       if (q) odds.push({ p, i, v: i ? q.height : q.width, why: "This is written for a panel in line with it." });
       if (q) p.doubt = `The sheet says ${say(i ? q.height : q.width)} ${i ? "high" : "wide"} for a panel in line with it, but its own lines ${lengthText(Math.round(p.drawn[i] / step) * step, units)}. Its lines are in the list.`;
     }
   }
   for (const p of pieces) if (!p.out && Math.min(...p.drawn) < 50) p.doubt ??= `Narrower than ${units === "in" ? '2"' : "50 mm"}. It may be a trim, a joint or a shadow.`;
+  // Where the color and the lines don't end a board at the same place, only the wall itself can tell.
+  for (const r of reads) {
+    const mine = pieces.filter((p) => p.r === r && !p.out && !p.own.frame.angle);
+    for (const p of mine) {
+      // Only of panels laid like boards: long ones, level.
+      if (p.doubt || p.drawn[0] < 1.4 * p.drawn[1]) continue;
+      const on = p.board ? linesRunOn(r.page.sheet, p, color.rgb, r.K) : null;
+      if (on !== null) p.doubt = `Its lines run on ${lengthText(Math.round(on / step) * step, units)} past where its color ends. The color's end is in the list. Measure it on site.`;
+      const past = on === null ? linesEndPast(r.page.sheet, p, r.K) : null;
+      if (past !== null) p.doubt = `Its lines end ${lengthText(Math.round(past / step) * step, units)} past where it is counted to. Measure it on site.`;
+    }
+    for (const [p, other] of unevenStacks(mine, r.K)) p.doubt ??= `It is drawn ${lengthText(Math.round(p.drawn[0] / step) * step, units)} wide, and one right above or below it ${lengthText(Math.round(other / step) * step, units)}, between about the same ends. Measure it on site.`;
+  }
   // All panels of one size that is another in truth, one correction after the other.
   for (const { color: c, from, to } of fixes?.sizes ?? []) if (isColor(color, c)) for (const p of pieces) if (!p.out && p.ring.length === 4 && !p.own.frame.angle && Math.abs(p.width - from[0]) < 0.5 && Math.abs(p.height - from[1]) < 0.5) {
     p.read ??= [p.width, p.height];
@@ -1114,6 +1147,16 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
 
   // ---- Types that share the color ----
   typesOf(pages, color, pieces, areas, checks);
+
+  // A short end of a long panel, drawn again on the next sheet past the match line, is that panel.
+  const shown = pieces.filter((p) => !p.out);
+  for (const q of repeatsOf(reads.map((r) => ({ p: r.page, K: r.K })), shown)) {
+    if (q.a.page === q.b.page) continue;
+    const ends = shown.filter((p) => q.b.keys.includes(p.key));
+    const long = shown.filter((p) => q.a.keys.includes(p.key));
+    if (!ends.every((p) => !p.fix && !p.hand && long.some((w) => w.width > 3 * p.width && Math.abs(w.height - p.height) < 3.3))) continue;
+    for (const p of ends) Object.assign(p, { out: true, doubt: `It is the short end of a panel that is counted on page ${q.a.page}, drawn again past the match line. Not counted.` });
+  }
 
   // Corrugated sheet is seldom notched, so a shape on such a wall that is no rectangle is likely a line read wrong, and the
   // panel beside it with it.
@@ -1185,9 +1228,9 @@ export function makeCutList(pages: CutPage[], color: SheetColor, o: CutListOptio
     (reasons.get(why) ?? reasons.set(why, []).get(why)!).push(p);
   }
   // Those far from any panel are not even drawn on the marked page.
-  const bits = [...reasons.values()].find((ps) => ps[0].out && ps[0].doubt !== HATCHED)?.length ?? 0;
+  const bits = [...reasons.values()].find((ps) => ps[0].doubt === SPECK)?.length ?? 0;
   if (tiny) checks.push({ text: `${n(tiny, bits ? "more small bit" : "small bit")} of this color, far from any panel, ${tiny === 1 ? "was" : "were"} not counted.` });
-  for (const [why, ps] of reasons) checks.push({ kind: ps[0].doubt === HATCHED ? "hatched" : "unsure", page: ps[0].page, box: ps[0].box, ids: ids(ps), text: ps[0].doubt === HATCHED ? `${n(ps.length, "piece")} of about this color ${ps.length === 1 ? "is" : "are"} hatched with lines, not painted as the other panels are: ${ps.slice(0, 6).map((p) => `${say(p.width)} x ${say(p.height)}`).join("; ")}${ps.length > 6 ? `; and ${ps.length - 6} more` : ""}. ${ps.length === 1 ? "It was" : "They were"} not counted. Ask whether they belong to this order, or are flashing or something further back.` : ps[0].out ? `${n(ps.length, "small bit")} of this color ${ps.length === 1 ? "was" : "were"} not counted: too small for a panel, and not in line with one.` : `Not sure about ${n(ps.length, "panel")} (${list(ps)}). ${why}` });
+  for (const [why, ps] of reasons) checks.push({ kind: ps[0].doubt === HATCHED ? "hatched" : "unsure", page: ps[0].page, box: ps[0].box, ids: ids(ps), text: ps[0].doubt === HATCHED ? `${n(ps.length, "piece")} of about this color ${ps.length === 1 ? "is" : "are"} hatched with lines, not painted as the other panels are: ${ps.slice(0, 6).map((p) => `${say(p.width)} x ${say(p.height)}`).join("; ")}${ps.length > 6 ? `; and ${ps.length - 6} more` : ""}. ${ps.length === 1 ? "It was" : "They were"} not counted. Ask whether they belong to this order, or are flashing or something further back.` : ps[0].out && ps[0].doubt !== SPECK ? `${n(ps.length, "piece")} (${ps.slice(0, 6).map((p) => `${say(p.width)} x ${say(p.height)} on page ${p.page}`).join("; ")}) ${ps.length === 1 ? "was" : "were"} not counted. ${why}` : ps[0].out ? `${n(ps.length, "small bit")} of this color ${ps.length === 1 ? "was" : "were"} not counted: too small for a panel, and not in line with one.` : `Not sure about ${n(ps.length, "panel")} (${list(ps)}). ${why}` });
   const thin = used.filter((p) => Math.min(p.width, p.height) < 100);
   if (thin.length) checks.push({ kind: "thin", page: thin[0].page, box: thin[0].box, ids: ids(thin), text: `${n(thin.length, "piece")} (${list(thin)}) ${thin.length === 1 ? "is" : "are"} narrower than ${units === "in" ? '4"' : "100 mm"}. Ask whether joints should move.` });
   const hair = nearly.filter((p) => !p.out && !p.hand);
