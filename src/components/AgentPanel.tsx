@@ -7,8 +7,9 @@ import { askAgent, sendNext, unqueue, useAgentQueue } from "../agent/agentQueue"
 import { AgentPlanCard } from "./AgentPlanCard";
 import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
 import { AgentStatusLine } from "./AgentBridgePanel";
-import { openAgentSettings } from "./AgentSettingsDialog";
 import { matchShortcut, shortcutText } from "../input/keymap";
+
+const openAgentSettings = () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "agent.settings" }));
 
 const HEIGHT_KEY = "temaricad.agentPanel.height";
 const MIN_H = 110;

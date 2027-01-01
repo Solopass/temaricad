@@ -10,7 +10,6 @@ import { BUILTIN_SYMBOLS, deleteSymbol, explodeSelection, exportLibrary, importL
 import { tracePrim } from "../canvas/render";
 import { Palette } from "./Palette";
 import { askText, showMessage } from "../state/dialogs";
-import { saveNew } from "../state/fileCommands";
 
 function Preview({ def, symbols }: { def: SymbolDef; symbols: Map<string, SymbolDef> }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -69,6 +68,7 @@ export function SymbolsPalette({ onClose }: { onClose(): void }) {
 
   const download = async () => {
     try {
+      const { saveNew } = await import("../state/fileCommands");
       await saveNew({ suggestedName: "symbols.tcsym", filters: [{ name: "TemariCad Symbol Library", extensions: ["tcsym"] }], data: exportLibrary(own) });
     } catch (err) {
       void showMessage(`Could not export symbols: ${(err as Error).message}`);

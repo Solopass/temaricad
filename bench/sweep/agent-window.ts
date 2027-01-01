@@ -121,7 +121,12 @@ async function until(what: string, ok: (s: Seen) => boolean, ms = 15_000): Promi
 const idle = () => until("the run ends", (s) => s.phase === "idle" && !s.line.length);
 
 async function press(label: string, where = ".agent-panel button") {
-  const at = await spot(where, label);
+  // A window loads its code when it is first opened.
+  let at = await spot(where, label);
+  for (let i = 0; i < 40 && !at; i++) {
+    await sleep(50);
+    at = await spot(where, label);
+  }
   if (!at) {
     await finding(`expected: a button "${label}"`, null);
     throw new Error("the chat can't go on");

@@ -2,7 +2,7 @@
 // there from a cut list, or drawn by hand. One number is one part: panels that share a number and differ get no file.
 // (Layouts made by draw.panels have their own way, as they know folds and rivets: io/cutFiles.)
 import { strToU8, zipSync } from "fflate";
-import { type CutPart, LAYERS, NOTE_LAYER, type Side, cutDxf, fileSafe, foldedPart, materialIn, rounded } from "../io/cutFiles";
+import { type CutPart, LAYERS, NOTE_LAYER, type Side, cutDxf, fileSafe, foldedPart, layerLists, materialIn, rounded } from "../io/cutFiles";
 import { type Cell, type Sheet, writeXlsx } from "../io/xlsx";
 import { foldedPattern } from "../kernel/flatPattern";
 import { isImperial, sizeText } from "../kernel/panels";
@@ -298,7 +298,7 @@ export function partFiles(doc: CadDocument, d: ReturnType<typeof drawnParts>, o:
     name += ".dxf";
     const dxf = strToU8(cutDxf(part, unit, color ? [...(mark ? [mark] : []), color] : []));
     for (const where of folders ?? [""]) zip[`${where}${name}`] = dxf;
-    for (const [i, x] of [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide, part.clips ?? []].entries()) if (x.length) on.add(LAYERS[i].name);
+    for (const [i, x] of layerLists(part).entries()) if (x.length) on.add(LAYERS[i].name);
     round ||= part.cut.some((q) => q.some((v) => v.bulge));
     return name;
   };

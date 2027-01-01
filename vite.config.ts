@@ -18,9 +18,13 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("node_modules/react/") || id.includes("node_modules/react-dom/")) return "react";
-          if (id.includes("node_modules/pdfjs-dist/")) return "pdf";
-          if (id.includes("node_modules/fflate/")) return "fflate";
+          const norm = id.replace(/\\/g, "/");
+          if (norm.includes("node_modules/react/") || norm.includes("node_modules/react-dom/")) return "react";
+          if (norm.includes("node_modules/pdfjs-dist/")) return "pdf";
+          if (norm.includes("node_modules/fflate/")) return "fflate";
+          if (norm.includes("/src/kernel/")) return "kernel";
+          if (norm.includes("/src/api/commands/")) return "commands";
+          if (norm.includes("/src/io/")) return "io";
         },
       },
     },

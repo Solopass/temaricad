@@ -6,7 +6,7 @@
 import { roomOn } from "../kernel/cutFixes";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { JobCuts } from "../api/jobCuts";
-import { LAYERS, NOTE_LAYER, cutDxf, fileSafe, materialIn, workOf } from "../io/cutFiles";
+import { LAYERS, NOTE_LAYER, cutDxf, fileSafe, layerLists, materialIn, workOf } from "../io/cutFiles";
 import { parseDocument } from "../io/nativeJson";
 import { type PlacedPart, type Rect, sheetDxf } from "../io/panelSheets";
 import { pdfPrint } from "../io/pdfStamp";
@@ -329,7 +329,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     const open = picked.filter((p) => p.state === "open");
     const sides = uniq(picked.map((p) => p.cuts.side));
     const parts = picked.map((p) => p.piece.part);
-    const layers = LAYERS.filter((_, k) => parts.some((p) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide, p.clips ?? []][k].length));
+    const layers = LAYERS.filter((_, k) => parts.some((p) => layerLists(p)[k].length));
     const turn = [...cutsOf.keys()].every((l) => l.list.stock?.turn);
     const list = (all: { panel: string; count: number }[]) => all.map((q) => `${q.panel} x ${q.count}`).join(", ");
     return `${[

@@ -1,7 +1,6 @@
 // Drawings opened from outside the window, e.g. by double-clicking a .tcad file (see src-tauri/src/opened.rs).
 import { isTauri, readPath } from "../io/platform";
 import { askConfirm } from "../state/dialogs";
-import { loadDrawing } from "../state/fileCommands";
 import { postNotice } from "../state/notices";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { agentWorking } from "./working";
@@ -32,6 +31,7 @@ export async function openFromDesktop(path: string): Promise<boolean> {
   }
   try {
     const f = await readPath(path);
+    const { loadDrawing } = await import("../state/fileCommands");
     return await loadDrawing(f, () => mayReplace(f.name));
   } catch (e) {
     postNotice(`Could not open ${path}: ${(e as Error)?.message ?? String(e)}`, "error");

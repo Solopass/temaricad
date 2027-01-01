@@ -64,6 +64,9 @@ export const LAYERS = [
   { name: "CLIP_HOLE", color: 2, what: "Holes in the folded edges for mounting clips. Drill before folding." },
 ] as const;
 
+/** Feature lists of a part in the exact order of `LAYERS`. */
+export const layerLists = (p: CutPart) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide, p.clips ?? []] as const;
+
 /** For what a panel is called. Cutting programs are given every layer, so the name itself says what it is not for. */
 export const NOTE_LAYER = { name: "NOTE_DO_NOT_CUT", color: 8, what: "Panel numbers and what the material is called, to know the pieces by. Nothing to cut: switch this layer off for the machine." } as const;
 
@@ -192,7 +195,8 @@ export function plainDxf(unit: "in" | "mm", layers: { name: string; color: numbe
 
 /** One part as a file. `notes`: what it is called, on the layer that isn't cut. */
 export function cutDxf(part: CutPart, unit: "in" | "mm", notes: string[] = []): string {
-  const used = LAYERS.filter((_, i) => [part.cut, part.slits, part.grooves, part.drill, part.fixed, part.slide, part.clips ?? []][i].length);
+  const lists = layerLists(part);
+  const used = LAYERS.filter((_, i) => lists[i].length);
   return plainDxf(unit, [...used, ...(notes.length ? [NOTE_LAYER] : [])], (pen) => {
     // In the order the shop works: the piece comes loose last.
     for (const [layer, list] of [["DRILL", part.drill], ["RIVET_FIXED", part.fixed], ["RIVET_SLIDE", part.slide], ["CLIP_HOLE", part.clips ?? []]] as const) for (const { c, r } of list) pen.circle(layer, c, r);

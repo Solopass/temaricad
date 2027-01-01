@@ -1,8 +1,7 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { MenuBar } from "./components/MenuBar";
 import { AgentBridgePanel } from "./components/AgentBridgePanel";
 import { AgentPanel } from "./components/AgentPanel";
-import { AgentSettingsDialog } from "./components/AgentSettingsDialog";
 import { MethodsBar } from "./components/MethodsBar";
 import { Viewport } from "./components/Viewport";
 import { ToolsPalette } from "./components/ToolsPalette";
@@ -15,35 +14,10 @@ import { CommandLine } from "./components/CommandLine";
 import { LayoutTabs } from "./components/LayoutTabs";
 import { ShortcutBar } from "./components/ShortcutBar";
 import { ContextMenu } from "./components/ContextMenu";
-import { SolidViewDialog } from "./components/SolidViewDialog";
-import { WallViewDialog } from "./components/WallViewDialog";
-import { PictureDialog } from "./components/PictureDialog";
 import { FindPalette } from "./components/FindPalette";
 import { useNotesView } from "./state/aiNotes";
 import { NotesPalette } from "./components/NotesPalette";
-import { CutDialog } from "./components/CutDialog";
-import { CornersDialog } from "./components/CornersDialog";
-import { HolesDialog } from "./components/HolesDialog";
-const CompareDialog = lazy(() => import("./components/CompareDialog").then((m) => ({ default: m.CompareDialog })));
-const FirstCheckDialog = lazy(() => import("./components/FirstCheckDialog").then((m) => ({ default: m.FirstCheckDialog })));
-const CutListDialog = lazy(() => import("./components/CutListDialog").then((m) => ({ default: m.CutListDialog })));
-import { FoldedPanelDialog } from "./components/FoldedPanelDialog";
-const HoleJobDialog = lazy(() => import("./components/HoleJobDialog").then((m) => ({ default: m.HoleJobDialog })));
 import { type OpenedJob, takeJob } from "./state/savedJob";
-const PdfImportDialog = lazy(() => import("./components/PdfImportDialog").then((m) => ({ default: m.PdfImportDialog })));
-const PdfPanelsDialog = lazy(() => import("./components/PdfPanelsDialog").then((m) => ({ default: m.PdfPanelsDialog })));
-import { RevisionsDialog } from "./components/RevisionsDialog";
-import { ElevationsDialog } from "./components/ElevationsDialog";
-import { FoundationDialog } from "./components/FoundationDialog";
-import { FramingDialog } from "./components/FramingDialog";
-import { WallSectionDialog } from "./components/WallSectionDialog";
-import { SectionDialog } from "./components/SectionDialog";
-import { RoofDialog } from "./components/RoofDialog";
-import { RoomScheduleDialog } from "./components/RoomScheduleDialog";
-import { ScheduleDialog } from "./components/ScheduleDialog";
-import { TableDialog } from "./components/TableDialog";
-import { PanelDetailsDialog } from "./components/PanelDetailsDialog";
-import { PanelsDialog } from "./components/PanelsDialog";
 import { type FoundDetails, detailsFor, selectedDetails } from "./state/panelDetails";
 import { uprightOnly } from "./kernel/panels";
 import { type FoundPanels, selectedPanels } from "./state/panels";
@@ -54,10 +28,38 @@ import { useDocumentStore } from "./state/useDocumentStore";
 import { selectedView } from "./state/solidViewEdit";
 import type { FoundView } from "./state/solidViews";
 import { AppDialogs } from "./components/AppDialogs";
+import { lazyWindow, loadAhead } from "./components/lazyWindow";
 import { NoticeBanner } from "./components/NoticeBanner";
 import { WelcomeCard } from "./components/WelcomeCard";
 import { useAgentPlan } from "./agent/agentPlan";
 import { useAppLifecycle } from "./components/useAppLifecycle";
+
+const AgentSettingsDialog = lazyWindow(() => import("./components/AgentSettingsDialog").then((m) => m.AgentSettingsDialog));
+const SolidViewDialog = lazyWindow(() => import("./components/SolidViewDialog").then((m) => m.SolidViewDialog));
+const WallViewDialog = lazyWindow(() => import("./components/WallViewDialog").then((m) => m.WallViewDialog));
+const PictureDialog = lazyWindow(() => import("./components/PictureDialog").then((m) => m.PictureDialog));
+const CutDialog = lazyWindow(() => import("./components/CutDialog").then((m) => m.CutDialog));
+const CornersDialog = lazyWindow(() => import("./components/CornersDialog").then((m) => m.CornersDialog));
+const HolesDialog = lazyWindow(() => import("./components/HolesDialog").then((m) => m.HolesDialog));
+const CompareDialog = lazyWindow(() => import("./components/CompareDialog").then((m) => m.CompareDialog), false);
+const FirstCheckDialog = lazyWindow(() => import("./components/FirstCheckDialog").then((m) => m.FirstCheckDialog), false);
+const CutListDialog = lazyWindow(() => import("./components/CutListDialog").then((m) => m.CutListDialog), false);
+const FoldedPanelDialog = lazyWindow(() => import("./components/FoldedPanelDialog").then((m) => m.FoldedPanelDialog));
+const HoleJobDialog = lazyWindow(() => import("./components/HoleJobDialog").then((m) => m.HoleJobDialog), false);
+const PdfImportDialog = lazyWindow(() => import("./components/PdfImportDialog").then((m) => m.PdfImportDialog), false);
+const PdfPanelsDialog = lazyWindow(() => import("./components/PdfPanelsDialog").then((m) => m.PdfPanelsDialog), false);
+const RevisionsDialog = lazyWindow(() => import("./components/RevisionsDialog").then((m) => m.RevisionsDialog));
+const ElevationsDialog = lazyWindow(() => import("./components/ElevationsDialog").then((m) => m.ElevationsDialog));
+const FoundationDialog = lazyWindow(() => import("./components/FoundationDialog").then((m) => m.FoundationDialog));
+const FramingDialog = lazyWindow(() => import("./components/FramingDialog").then((m) => m.FramingDialog));
+const WallSectionDialog = lazyWindow(() => import("./components/WallSectionDialog").then((m) => m.WallSectionDialog));
+const SectionDialog = lazyWindow(() => import("./components/SectionDialog").then((m) => m.SectionDialog));
+const RoofDialog = lazyWindow(() => import("./components/RoofDialog").then((m) => m.RoofDialog));
+const RoomScheduleDialog = lazyWindow(() => import("./components/RoomScheduleDialog").then((m) => m.RoomScheduleDialog));
+const ScheduleDialog = lazyWindow(() => import("./components/ScheduleDialog").then((m) => m.ScheduleDialog));
+const TableDialog = lazyWindow(() => import("./components/TableDialog").then((m) => m.TableDialog));
+const PanelDetailsDialog = lazyWindow(() => import("./components/PanelDetailsDialog").then((m) => m.PanelDetailsDialog));
+const PanelsDialog = lazyWindow(() => import("./components/PanelsDialog").then((m) => m.PanelsDialog));
 
 export type PaletteId = "modifiers" | "layers" | "attributes" | "symbols";
 export type PaletteState = Record<PaletteId, boolean>;
@@ -152,6 +154,7 @@ export default function App() {
       }
       return v;
     });
+  useEffect(() => (import.meta.env.PROD ? loadAhead() : undefined), []);
   // A connected AI sent instructions: show them.
   const offers = useAgentPlan((s) => s.offers);
   useEffect(() => {
@@ -299,13 +302,13 @@ export default function App() {
       {cutting && <CutDialog onClose={() => setCutting(false)} />}
       {corners && <CornersDialog onClose={() => setCorners(false)} />}
       {holes && <HolesDialog onClose={() => setHoles(false)} />}
-      {pdfPanels && <Suspense fallback={null}><PdfPanelsDialog onClose={() => setPdfPanels(false)} /></Suspense>}
-      {pdfImport && <Suspense fallback={null}><PdfImportDialog onClose={() => setPdfImport(false)} /></Suspense>}
-      {firstCheck && <Suspense fallback={null}><FirstCheckDialog onClose={() => setFirstCheck(false)} /></Suspense>}
-      {cutList && <Suspense fallback={null}><CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} onClose={() => setCutList(null)} /></Suspense>}
-      {holeJob && <Suspense fallback={null}><HoleJobDialog key={holeJob.no} opened={holeJob.job} onClose={() => setHoleJob(null)} /></Suspense>}
+      {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}
+      {pdfImport && <PdfImportDialog onClose={() => setPdfImport(false)} />}
+      {firstCheck && <FirstCheckDialog onClose={() => setFirstCheck(false)} />}
+      {cutList && <CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} onClose={() => setCutList(null)} />}
+      {holeJob && <HoleJobDialog key={holeJob.no} opened={holeJob.job} onClose={() => setHoleJob(null)} />}
       {folded && <FoldedPanelDialog onClose={() => setFolded(false)} />}
-      {comparing && <Suspense fallback={null}><CompareDialog onClose={() => setComparing(false)} /></Suspense>}
+      {comparing && <CompareDialog onClose={() => setComparing(false)} />}
       {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}
       {agentSettings && <AgentSettingsDialog onClose={() => setAgentSettings(false)} />}
     </div>

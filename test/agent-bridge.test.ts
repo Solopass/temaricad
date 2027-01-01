@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { type Hub, startHub } from "../bridge/hub";
+import { capToolResult } from "../bridge/route";
 import { AGENT_TOOLS } from "../src/agent/toolDefs";
 
 const ORIGIN = "http://127.0.0.1:5183";
@@ -100,6 +101,53 @@ describe("bridge hub", () => {
     expect(seen.length).toBe(0);
     await hub.call("get_drawing_info", {});
     expect(await hub.call("add_shapes", {})).toBe("add_shapes");
+  });
+
+  test("progress heartbeats keep a slow tool alive up to maxSlowTimeoutMs, but not non-slow tools", async () => {
+    hub = startHub({ port: 0, log: () => {}, slowTimeoutMs: 60, maxSlowTimeoutMs: 220, timeoutMs: 60 });
+    await fakeApp(hub.port, ORIGIN, (m, ws) => {
+      if (m.type !== "call") return;
+      const t = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress", id: m.id })); }, 20);
+      setTimeout(() => {
+        clearInterval(t);
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "result", id: m.id, ok: true, result: { ok: m.name } }));
+      }, 110);
+    });
+    await until(() => hub!.connected());
+    expect(await hub.call("run_cut_list_job", {})).toEqual({ ok: "run_cut_list_job" });
+    const late = await hub.call("get_drawing_info", {}).catch((e: Error) => e.message);
+    expect(late).toMatch(/did not answer in time/);
+  });
+});
+
+describe("tool result size guard", () => {
+  test("leaves normal results untouched and trims oversized JSON while preserving key fields", () => {
+    const small = JSON.stringify({ status: "ok", count: 3 });
+    expect(capToolResult(small, 500)).toBe(small);
+    const huge = JSON.stringify({
+      status: "NOT CHECKED: 500 panels",
+      folder: "job-1",
+      tellUser: "Check the summary file.",
+      items: Array.from({ length: 200 }, (_, i) => ({ id: `P-${i}`, detail: "x".repeat(120) })),
+    });
+    const capped = capToolResult(huge, 1200);
+    expect(capped.length).toBeLessThanOrEqual(1200);
+    const parsed = JSON.parse(capped) as Record<string, unknown>;
+    expect(parsed.status).toBe("NOT CHECKED: 500 panels");
+    expect(parsed.folder).toBe("job-1");
+    expect(parsed.tellUser).toBe("Check the summary file.");
+    expect(typeof parsed._truncated).toBe("string");
+
+    // Deeply nested arrays/objects and quote-heavy fallback still stay strictly within the cap.
+    const deep = JSON.stringify({ a: { b: { c: { d: Array.from({ length: 500 }, () => "quoted\"value\\here") } } } });
+    const deepCapped = capToolResult(deep, 300);
+    expect(deepCapped.length).toBeLessThanOrEqual(300);
+    expect(() => JSON.parse(deepCapped)).not.toThrow();
+
+    const quoteArray = JSON.stringify(Array.from({ length: 200 }, () => '""""\\\\""'));
+    const arrayCapped = capToolResult(quoteArray, 250);
+    expect(arrayCapped.length).toBeLessThanOrEqual(250);
+    expect(() => JSON.parse(arrayCapped)).not.toThrow();
   });
 });
 
