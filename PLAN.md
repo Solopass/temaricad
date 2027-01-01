@@ -47,8 +47,9 @@ guide (`src/guide/GUIDE.md`, `F1` in the program). Older plans and the notes of 
   and rooms on top of each other, floor plan checks, panel numbers, small or cut-off sheets). After a second night of tests,
   bathrooms behind bedrooms, doors that hit each other, wall labels and lights on panel joints were changed too. The agent has
   not drawn with those last changes yet.
-- The macOS app has only been built by the workflow. Without the owner's Apple Developer secrets (listed at the top of
-  `release-macos.yml`) it is unsigned.
+- The macOS app has only been built by the workflow and nobody has used it on a Mac. Without the owner's Apple Developer
+  secrets (listed at the top of `release-macos.yml`) it is signed ad hoc, so a downloaded copy has to be allowed once under
+  System Settings > Privacy & Security.
 
 ## Not built
 

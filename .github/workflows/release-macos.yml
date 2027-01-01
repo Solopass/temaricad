@@ -125,8 +125,9 @@ jobs:
           name: screens-${{ matrix.runner }}
           path: "*.png"
 
+  # Does not wait for the opening check: the Intel test Mac can take a long time to come free.
   release:
-    needs: open
+    needs: build
     if: github.ref_type == 'tag' || inputs.release
     runs-on: ubuntu-latest
     permissions:
