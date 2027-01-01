@@ -19,6 +19,8 @@ export interface HubOptions {
   confirmTimeoutMs?: number;
   /** For tools that read a sheet set. */
   slowTimeoutMs?: number;
+  /** Hard ceiling for a slow tool even when progress heartbeats keep arriving. */
+  maxSlowTimeoutMs?: number;
   /** Seconds of silence after which the app's connection is taken for dead. */
   idleSeconds?: number;
   /** How long a call waits for the app to connect first. */
@@ -36,6 +38,10 @@ interface Pending {
   resolve(v: unknown): void;
   reject(e: Error): void;
   timer: ReturnType<typeof setTimeout>;
+  slow: boolean;
+  wait: number;
+  deadline: number;
+  onTimeout(): void;
 }
 
 export interface Hub {
@@ -146,6 +152,17 @@ export function startHub(opts: HubOptions): Hub {
           return;
         }
         if (msg.type === "yield") return stepAside();
+        if (msg.type === "progress" && typeof msg.id === "string") {
+          const p = pending.get(msg.id);
+          if (p && p.slow) {
+            const left = p.deadline - Date.now();
+            if (left > 0) {
+              clearTimeout(p.timer);
+              p.timer = setTimeout(p.onTimeout, Math.min(p.wait, left));
+            }
+          }
+          return;
+        }
         if (msg.type !== "result" || typeof msg.id !== "string") return;
         const p = pending.get(msg.id);
         if (!p) return;
@@ -181,15 +198,18 @@ export function startHub(opts: HubOptions): Hub {
           throw new ToolCallError("TemariCAD was reloaded or reconnected, so the open drawing may have changed. This call was not run. Check with get_drawing_info before going on.");
       }
       const id = `c${++seq}`;
-      const wait = SLOW.has(name) ? (opts.slowTimeoutMs ?? 300_000) : DESTRUCTIVE.has(name) ? (opts.confirmTimeoutMs ?? 120_000) : (opts.timeoutMs ?? 30_000);
+      const slow = SLOW.has(name);
+      const wait = slow ? (opts.slowTimeoutMs ?? 300_000) : DESTRUCTIVE.has(name) ? (opts.confirmTimeoutMs ?? 120_000) : (opts.timeoutMs ?? 30_000);
+      const deadline = Date.now() + (slow ? Math.max(wait, opts.maxSlowTimeoutMs ?? 900_000) : wait);
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
+        const onTimeout = () => {
           pending.delete(id);
           // Close any Allow/Deny box for this call so nothing runs after we gave up.
           if (app === sock) sock.send(JSON.stringify({ type: "cancel", id }));
-          reject(new ToolCallError(SLOW.has(name) ? "TemariCAD is still reading the PDF. Wait a little, then call it again with fewer pages or one color." : DESTRUCTIVE.has(name) ? "The user did not answer in time, so nothing was done." : "TemariCAD did not answer in time."));
-        }, wait);
-        pending.set(id, { resolve, reject, timer });
+          reject(new ToolCallError(slow ? "TemariCAD is still reading the PDF. Wait a little, then call it again with fewer pages or one color." : DESTRUCTIVE.has(name) ? "The user did not answer in time, so nothing was done." : "TemariCAD did not answer in time."));
+        };
+        const timer = setTimeout(onTimeout, wait);
+        pending.set(id, { resolve, reject, timer, slow, wait, deadline, onTimeout });
         sock.send(JSON.stringify({ type: "call", id, name, args: args ?? {} }));
       });
     },

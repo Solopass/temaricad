@@ -782,7 +782,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     name: "export_panel_cuts",
     description:
-      "Export shop cutting files as one .zip inside the agent folder: a full-size DXF for every panel number (CUT, SLIT, VGROOVE, DRILL, RIVET_FIXED, RIVET_SLIDE layers), Excel cutting list, and instructions. With panels: a layout made by draw_panels, unfolded; run draw_panel_fixings first for phenolic rivet holes. Without panels: the numbered panels on the drawing from read_panels, place_cut_list or draw_folded_panel, with their holes. Tell the user which panels have no file and everything in check.",
+      "Export shop cutting files as one .zip inside the agent folder: a full-size DXF for every panel number (CUT, SLIT, VGROOVE, DRILL, RIVET_FIXED, RIVET_SLIDE, and optional CLIP_HOLE layers), Excel cutting list, and instructions. With panels: a layout made by draw_panels, unfolded; run draw_panel_fixings first for phenolic rivet holes. Without panels: the numbered panels on the drawing from read_panels, place_cut_list or draw_folded_panel, with their holes. Tell the user which panels have no file and everything in check.",
     inputSchema: obj(
       {
         path: relPath(".zip"),

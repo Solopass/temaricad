@@ -6,11 +6,11 @@ import { redoCount, useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { viewportRef } from "../canvas/controller";
 import { Dialog, type DialogField } from "./Dialog";
+import { LazyBoundary } from "./LazyBoundary";
 const PlotDialog = lazy(() => import("./PlotDialog").then((m) => ({ default: m.PlotDialog })));
 import { FIND_PICTURES, findPictures } from "../state/pictureLoad";
 import { drawFlatPatterns, drawPanelView } from "../state/flatCommands";
-import { saveOntoPdf } from "../state/originalPdf";
-import { exportCuttingFiles, exportDxfFile, exportPanelList, exportPngFile, importDxfIntoDrawing, newDrawing, openCutting, openDrawing, reopenRecent, saveDrawing, saveDrawingAs } from "../state/fileCommands";
+
 import { asksWhere, setAsksWhere } from "../state/askWhere";
 import type { PaletteId, PaletteState } from "../App";
 import type { DraftingStandard } from "../kernel/types";
@@ -45,20 +45,43 @@ import { openPanels } from "../state/panels";
 import { openRevisions } from "../state/revisions";
 import { openTable } from "../state/tables";
 import { openSolidView, openWallView, selectedView } from "../state/solidViewEdit";
-import { SheetDialog } from "./SheetDialog";
-import { DimStyleDialog } from "./DimStyleDialog";
-import { TitleBlockDialog } from "./TitleBlockDialog";
-import { GUIDE_SECTIONS, GuideDialog } from "./GuideDialog";
-import { TemplateDialog } from "./TemplateDialog";
+const SheetDialog = lazy(() => import("./SheetDialog").then((m) => ({ default: m.SheetDialog })));
+const DimStyleDialog = lazy(() => import("./DimStyleDialog").then((m) => ({ default: m.DimStyleDialog })));
+const TitleBlockDialog = lazy(() => import("./TitleBlockDialog").then((m) => ({ default: m.TitleBlockDialog })));
+const GuideDialog = lazy(() => import("./GuideDialog").then((m) => ({ default: m.GuideDialog })));
+const TemplateDialog = lazy(() => import("./TemplateDialog").then((m) => ({ default: m.TemplateDialog })));
 import { browserRecent, type RecentFile } from "../state/recentFiles";
 import { shortcutText } from "../input/keymap";
 import { addLayout, removeLayout, useLayoutStore } from "../state/layouts";
 import { runCommand } from "../input/runCommand";
 import { askText, showMessage } from "../state/dialogs";
+import { postNotice } from "../state/notices";
 import { useEscape } from "./useEscape";
 import { useAgentBridge } from "../agent/bridgeClient";
 import { undoAgentRun, useUndoableRun } from "../agent/undoRun";
-import { openAgentSettings } from "./AgentSettingsDialog";
+const GUIDE_TITLES = [
+  "Start Here",
+  "Getting Started",
+  "Drawing Tools",
+  "Editing & Booleans",
+  "Walls & Symbols",
+  "3D Views & Tables",
+  "House Plans & Blueprints",
+  "Wall Panel Shop Drawings",
+  "Panel Jobs from a PDF",
+  "Dimensions, Text & Measure",
+  "Layers, Hatches & Styles",
+  "Sheets, Sets & Revisions",
+  "Files, DXF & Tracing",
+  "Notes for the AI",
+  "Agent Bridge (Local AI)",
+  "Shortcuts & Pro Tips",
+  "Quick Tutorials"
+];
+const openAgentSettings = () => window.dispatchEvent(new CustomEvent("temaricad:command", { detail: "agent.settings" }));
+const reportErr = (e: unknown) => postNotice((e as Error)?.message ?? String(e), "error");
+const runFile = (fn: (m: typeof import("../state/fileCommands")) => unknown) => void import("../state/fileCommands").then(fn).catch(reportErr);
+const runPdf = (fn: (m: typeof import("../state/originalPdf")) => unknown) => void import("../state/originalPdf").then(fn).catch(reportErr);
 
 const STANDARD_LABELS: [DraftingStandard, string][] = [
   ["ANSI", "ANSI Y14.5"],
@@ -206,25 +229,25 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
     {
       title: "File",
       items: [
-        { label: "New", shortcut: sc("file.new"), run: newDrawing },
+        { label: "New", shortcut: sc("file.new"), run: () => runFile((m) => m.newDrawing()) },
         { label: "New from Template…", shortcut: sc("file.template"), run: () => setTemplateOpen(true) },
-        { label: "Open…", shortcut: sc("file.open"), run: () => void openDrawing() },
+        { label: "Open…", shortcut: sc("file.open"), run: () => runFile((m) => m.openDrawing()) },
         { label: "Panel Job…", run: openPanelJob },
-        ...(recent.length ? (["-", ...recent.map((r) => ({ label: `Recent: ${r.name}`, run: () => reopenRecent(r.name, r.text, r.path) }))] as (Item | "-")[]) : []),
+        ...(recent.length ? (["-", ...recent.map((r) => ({ label: `Recent: ${r.name}`, run: () => runFile((m) => m.reopenRecent(r.name, r.text, r.path)) }))] as (Item | "-")[]) : []),
         "-",
-        { label: "Save", shortcut: sc("file.save"), run: () => void saveDrawing() },
-        { label: "Save As…", shortcut: sc("file.saveAs"), run: () => void saveDrawingAs() },
+        { label: "Save", shortcut: sc("file.save"), run: () => runFile((m) => m.saveDrawing()) },
+        { label: "Save As…", shortcut: sc("file.saveAs"), run: () => runFile((m) => m.saveDrawingAs()) },
         { label: "Ask Where to Save Each Time", checked: asksWhere(), run: () => setAsksWhere(!asksWhere()) },
         "-",
-        { label: "Import DXF into Drawing…", run: () => void importDxfIntoDrawing() },
+        { label: "Import DXF into Drawing…", run: () => runFile((m) => m.importDxfIntoDrawing()) },
         { label: "Import PDF as Drawing…", run: openPdfImport },
         { label: FIND_PICTURES, run: () => void findPictures() },
-        { label: "Export DXF", shortcut: sc("file.dxf"), run: () => void exportDxfFile() },
-        { label: "Export for CNC Cutting…", run: openCutting },
-        { label: "Export Panel List (Excel)", run: () => void exportPanelList() },
-        { label: "Export Panel Cutting Files (DXF)", run: () => void exportCuttingFiles() },
-        { label: "Export PNG", shortcut: sc("file.png"), run: () => void exportPngFile() },
-        { label: "Save onto Copy of PDF", disabled: !ds.doc.underlay?.paper, run: () => void saveOntoPdf() },
+        { label: "Export DXF", shortcut: sc("file.dxf"), run: () => runFile((m) => m.exportDxfFile()) },
+        { label: "Export for CNC Cutting…", run: () => runFile((m) => m.openCutting()) },
+        { label: "Export Panel List (Excel)", run: () => runFile((m) => m.exportPanelList()) },
+        { label: "Export Panel Cutting Files (DXF)", run: () => runFile((m) => m.exportCuttingFiles()) },
+        { label: "Export PNG", shortcut: sc("file.png"), run: () => runFile((m) => m.exportPngFile()) },
+        { label: "Save onto Copy of PDF", disabled: !ds.doc.underlay?.paper, run: () => runPdf((m) => m.saveOntoPdf()) },
         { label: "Compare Versions…", run: openCompare },
         { label: "Plot (PDF / SVG)…", shortcut: sc("file.plot"), run: () => setPlotOpen(true) },
       ],
@@ -513,7 +536,7 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
       items: [
         { label: "Complete User Guide…", shortcut: sc("guide.open"), run: () => setGuideTab(0) },
         "-",
-        ...GUIDE_SECTIONS.map((s, idx) => ({ label: `${idx + 1}. ${s.title}`, run: () => setGuideTab(idx) })),
+        ...GUIDE_TITLES.map((title, idx) => ({ label: `${idx + 1}. ${title}`, run: () => setGuideTab(idx) })),
       ],
     },
   ];
@@ -529,12 +552,16 @@ export function MenuBar({ palettes, setPalette, keysOpen, agentOpen, notesOpen }
 
   return (
     <>
-    {plotOpen && <Suspense fallback={null}><PlotDialog onClose={() => setPlotOpen(false)} /></Suspense>}
-    {templateOpen && <TemplateDialog onClose={() => setTemplateOpen(false)} />}
-    {sheetOpen && <SheetDialog onClose={() => setSheetOpen(false)} />}
-    {dimStyleOpen && <DimStyleDialog onClose={() => setDimStyleOpen(false)} />}
-    {titleOpen && <TitleBlockDialog onClose={() => setTitleOpen(false)} />}
-    {guideTab !== null && <GuideDialog initialTab={guideTab} onClose={() => setGuideTab(null)} />}
+    <LazyBoundary resetKey={`${plotOpen}:${templateOpen}:${sheetOpen}:${dimStyleOpen}:${titleOpen}:${guideTab ?? ""}`}>
+      <Suspense fallback={null}>
+        {plotOpen && <PlotDialog onClose={() => setPlotOpen(false)} />}
+        {templateOpen && <TemplateDialog onClose={() => setTemplateOpen(false)} />}
+        {sheetOpen && <SheetDialog onClose={() => setSheetOpen(false)} />}
+        {dimStyleOpen && <DimStyleDialog onClose={() => setDimStyleOpen(false)} />}
+        {titleOpen && <TitleBlockDialog onClose={() => setTitleOpen(false)} />}
+        {guideTab !== null && <GuideDialog initialTab={guideTab} onClose={() => setGuideTab(null)} />}
+      </Suspense>
+    </LazyBoundary>
     {dialog && (
       <Dialog
         key={dialog.title}

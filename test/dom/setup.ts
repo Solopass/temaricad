@@ -69,5 +69,5 @@ export function uninstallDom() {
   if (!installed) return;
   installed = false;
   delete (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
-  void GlobalRegistrator.unregister();
+  return GlobalRegistrator.unregister();
 }

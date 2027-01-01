@@ -1,7 +1,7 @@
 // Right-click canvas context menu (shown when no multi-point command is finishing).
 import { openPanelDetails } from "../state/panelDetails";
 import { drawFlatPatterns } from "../state/flatCommands";
-import { exportCuttingFiles, exportPanelList, openCutting } from "../state/fileCommands";
+
 import { openPanels } from "../state/panels";
 import { noteOnSelection } from "../state/noteCommands";
 import { cloudSelection } from "../state/revisionCommands";
@@ -18,6 +18,10 @@ import { toggleSymbolEdit } from "../state/symbolEdit";
 import { useDocumentStore } from "../state/useDocumentStore";
 import { useToolStore } from "../state/useToolStore";
 import { flipDoorSwings } from "../state/wallEdit";
+import { postNotice } from "../state/notices";
+
+const runFile = (fn: (m: typeof import("../state/fileCommands")) => unknown) =>
+  void import("../state/fileCommands").then(fn).catch((e) => postNotice((e as Error)?.message ?? String(e), "error"));
 
 interface MenuItem {
   label: string;
@@ -76,13 +80,13 @@ export function ContextMenu() {
             ] as (MenuItem | "-")[]
           : []),
         ...(sel.some((e) => e.kind === "polyline" && e.view3d) ? [{ label: sel.some((e) => e.kind === "polyline" && e.view3d?.wall) ? "Change 3D Wall…" : "Change 3D View…", run: openSolidView }] : []),
-        ...(sel.some((e) => e.kind === "polyline" && e.panels) ? [{ label: "Change Panel Layout…", run: openPanels }, { label: "Panel Details…", run: openPanelDetails }, { label: "Panel Flat Patterns", run: drawFlatPatterns }, { label: "Export Panel List (Excel)", run: () => void exportPanelList() }, { label: "Export Cutting Files (DXF)", run: () => void exportCuttingFiles() }] : []),
+        ...(sel.some((e) => e.kind === "polyline" && e.panels) ? [{ label: "Change Panel Layout…", run: openPanels }, { label: "Panel Details…", run: openPanelDetails }, { label: "Panel Flat Patterns", run: drawFlatPatterns }, { label: "Export Panel List (Excel)", run: () => runFile((m) => m.exportPanelList()) }, { label: "Export Cutting Files (DXF)", run: () => runFile((m) => m.exportCuttingFiles()) }] : []),
         ...(sel.some((e) => e.kind === "polyline" && e.panelDetails) ? [{ label: "Change Panel Details…", run: openPanelDetails }] : []),
         ...(sel.some((e) => e.kind === "text" && e.table) ? [{ label: "Change Table…", run: openTable }] : []),
         ...(sel.some((e) => e.groups?.length) ? [{ label: "Ungroup", run: ungroupSelection }] : []),
         { label: "Note for the AI…", run: noteOnSelection },
         ...(sel.some((e) => e.revision === undefined) ? [{ label: "Revision Cloud Around This", run: cloudSelection }] : []),
-        ...(sel.length ? [{ label: "Export for CNC Cutting…", run: openCutting }] : []),
+        ...(sel.length ? [{ label: "Export for CNC Cutting…", run: () => runFile((m) => m.openCutting()) }] : []),
         { label: "Bring to Front", run: () => reorder("front") },
         { label: "Send to Back", run: () => reorder("back") },
         { label: "Flip Horizontal", run: () => flipSelection("horizontal", center()) },

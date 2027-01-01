@@ -2,7 +2,7 @@
 // so the key and the menu item share one implementation.
 import { alignSelection, booleanSelection, duplicate, flipSelection, reorder, selectionCenter } from "../state/arrange";
 import { copySelection, cutSelection, pasteSelection } from "../state/clipboard";
-import { exportDxfFile, exportPngFile, newDrawing, openDrawing, saveDrawing, saveDrawingAs } from "../state/fileCommands";
+
 import { groupSelection, lockSelection, ungroupSelection, unlockSelection } from "../state/groups";
 import { explodeSelection, makeSymbol } from "../state/symbols";
 import { editDimensionText, flipSelectedDimensions } from "../state/dimEdit";
@@ -15,6 +15,10 @@ import { useToolStore } from "../state/useToolStore";
 import { TOOLS } from "../tools/defs";
 import { copyOnSheet, openSheet, selectOnSheet, selectedOnSheet } from "../state/sheetText";
 import { askText } from "../state/dialogs";
+import { postNotice } from "../state/notices";
+
+const runFile = (fn: (m: typeof import("../state/fileCommands")) => unknown) =>
+  void import("../state/fileCommands").then(fn).catch((e) => postNotice((e as Error)?.message ?? String(e), "error"));
 
 export interface CommandHost {
   zoomBy(factor: number): void;
@@ -45,25 +49,25 @@ export function runCommand(id: string, host: CommandHost): boolean {
   const center = () => selectionCenter() ?? { x: 0, y: 0 };
   switch (id) {
     case "file.new":
-      newDrawing();
+      runFile((m) => m.newDrawing());
       return true;
     case "file.template":
       emit(id);
       return true;
     case "file.open":
-      void openDrawing();
+      runFile((m) => m.openDrawing());
       return true;
     case "file.save":
-      void saveDrawing();
+      runFile((m) => m.saveDrawing());
       return true;
     case "file.saveAs":
-      void saveDrawingAs();
+      runFile((m) => m.saveDrawingAs());
       return true;
     case "file.dxf":
-      void exportDxfFile();
+      runFile((m) => m.exportDxfFile());
       return true;
     case "file.png":
-      void exportPngFile();
+      runFile((m) => m.exportPngFile());
       return true;
     case "file.plot":
     case "edit.info":

@@ -6,7 +6,7 @@ import { roomOn } from "../kernel/cutFixes";
 // on a sheet with others, and their files say so in the folder, in the name and beside every panel. As long as nobody has said
 // how much the cutter needs and what is trimmed off a sheet, no place on a sheet is final, and all of them are marked.
 import { strToU8, zipSync } from "fflate";
-import { type CutPart, LAYERS, NOTE_LAYER, materialIn } from "../io/cutFiles";
+import { type CutPart, LAYERS, NOTE_LAYER, layerLists, materialIn } from "../io/cutFiles";
 import { type PlacedPart, type Rect, laidPart, leftOver, sheetDxf, sheetFault } from "../io/panelSheets";
 import { type Cell, writeXlsx } from "../io/xlsx";
 import type { CutStock } from "../kernel/cutFixes";
@@ -409,7 +409,7 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
       const title = `${b.color && b.color.length < 60 ? `${b.color}: ` : ""}full sheets${held ? ", DO NOT CUT YET" : ""}`;
       entries[`${folder}/Picture of the sheets${batches.length > 1 ? ` ${i + 1}` : ""}.pdf`] = layoutPdf({ title, first: `${n(stock.sheets, "full sheet")} of ${sheetText(b.stock, unit)}, seen from the ${side === "back" ? "back" : "finished face"}, as in the files.`, lines: ["Sizes are those that are cut, with folded edges where there are any. Gray pieces are left over and large enough to keep.", "Drawn to a scale: cut by the files and not by measuring here."], units: unit, width: stock.width, height: stock.height, sheets: drawn });
     }
-    const layers = LAYERS.filter((_, i) => all.some(({ placed }) => placed.some(({ part: p }) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide, p.clips ?? []][i].length)));
+    const layers = LAYERS.filter((_, i) => all.some(({ placed }) => placed.some(({ part: p }) => layerLists(p)[i].length)));
     const rooms = batches.map(({ b }) => `${colors.size > 1 ? `${b.color ?? "Panels without a color"}: ` : ""}${sheetText(b.stock, unit)}, ${say(b.stock.gap ?? usualGap(unit))} between two pieces${b.stock.gap === undefined ? " (ASSUMED)" : ""}, ${b.stock.margins ? `${say(b.stock.margins.left)} left, ${say(b.stock.margins.right)} right, ${say(b.stock.margins.top)} top and ${say(b.stock.margins.bottom)} bottom free along the edges` : b.stock.margin ? `${say(b.stock.margin)} free along each edge` : b.stock.margin === undefined ? "nothing free along the edges (NOT ASKED YET)" : "nothing free along the edges, as given"}`);
     entries[`${folder}/READ ME FIRST.txt`] = strToU8(`${[
       `${held ? "DO NOT CUT YET: " : ""}FULL SHEETS${of.length ? ` of ${of.join("; ")}` : ""}: ${n(sheets, "sheet")} in ${n(all.length, "file")}`,

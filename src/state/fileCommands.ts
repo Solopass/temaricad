@@ -1,5 +1,7 @@
 // File menu commands: New, Open, Save, Save As, DXF import/export, plotting.
 import { useDocumentStore, newDocument, NEVER_SAVED } from "./useDocumentStore";
+import { currentHandle, currentPlace, drawingPlace, forgetFileHandle, rememberPlace, setDocHandle } from "./fileHandle";
+export { drawingPlace, forgetFileHandle, rememberPlace };
 import { UNDO_LIMIT } from "../api/session";
 import { FILE_EXT, parseDocument, serializeDocument } from "../io/nativeJson";
 import { decodeDxf, exportDxf, importDxf, type DxfImportResult } from "../io/dxfCodec";
@@ -48,25 +50,7 @@ const DXF = { name: "DXF (AutoCAD R12)", extensions: ["dxf"] };
 
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
-/** Browser: the open drawing's own file handle (null for new, imported or restored drawings). */
-let docHandle: { handle: unknown; seq: number } | null = null;
-/** The handle, only while the drawing it was opened for is still the one loaded. */
-const currentHandle = () => (docHandle && docHandle.seq === store().loadSeq ? docHandle.handle : null);
-export const forgetFileHandle = () => {
-  docHandle = null;
-};
 
-/**
- * Desktop: the file of a drawing that came in another way than File > Open (recovered, from the recent list, or saved
- * by an agent), so Save goes back there instead of making a second copy. `path` null: it has a file, but not known where.
- */
-let place: { path: string | null; seq: number } | null = null;
-export const rememberPlace = (path: string | null) => {
-  place = { path, seq: store().loadSeq };
-};
-const currentPlace = () => (place && place.seq === store().loadSeq ? place : null);
-/** The file of the open drawing, if it has one. */
-export const drawingPlace = (): string | null => store().filePath ?? currentPlace()?.path ?? null;
 
 const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, "");
 
@@ -103,7 +87,7 @@ async function confirmDiscardCurrent(action: string): Promise<boolean> {
 export async function newDrawing() {
   if (!(await confirmDiscardCurrent("start a new drawing"))) return;
   store().load(newDocument());
-  docHandle = null;
+  forgetFileHandle();
   void clearRecovery();
 }
 
@@ -111,7 +95,7 @@ export async function newDrawing() {
 export async function openMadeDrawing(doc: Parameters<ReturnType<typeof store>["load"]>[0], name: string): Promise<boolean> {
   if (!(await confirmDiscardCurrent("open the new one"))) return false;
   store().load(doc, { name: `${name}.${FILE_EXT}`, path: null, dirty: true });
-  docHandle = null;
+  forgetFileHandle();
   void clearRecovery();
   return true;
 }
@@ -122,7 +106,7 @@ export async function startFromTemplate(id: string): Promise<boolean> {
   if (!t) return false;
   if (!(await confirmDiscardCurrent("start a new drawing"))) return false;
   store().load(t.create(), { name: t.fileName });
-  docHandle = null;
+  forgetFileHandle();
   void clearRecovery();
   postNotice(`Started “${t.label}”.`);
   return true;
@@ -141,7 +125,7 @@ export async function reopenRecent(name: string, text: string, path: string | nu
     if (file) return await loadDrawing(file, async () => true);
     const r = parseDocument(text);
     store().load(r.doc, { name });
-    docHandle = null;
+    forgetFileHandle();
     rememberPlace(path);
     void clearRecovery();
     rememberOpenFile(name, text, path);
@@ -208,7 +192,7 @@ export async function loadDrawing(f: OpenedFile, ok: () => Promise<boolean>): Pr
   const r = parseDocument(text);
   if (!(await ok())) return false;
   store().load(r.doc, { name: f.name, path: f.path });
-  docHandle = f.handle ? { handle: f.handle, seq: store().loadSeq } : null;
+  setDocHandle(f.handle, store().loadSeq);
   rememberOpenFile(f.name, text, f.path);
   if (r.warnings.length) postNotice(r.warnings.join(" "), "error");
   void clearRecovery();
@@ -240,7 +224,7 @@ export async function openDrawing() {
       if (!(await stillOk())) return;
       // An imported DXF is a new, unsaved drawing.
       store().load(r.doc, { name: `${stem(f.name)}.${FILE_EXT}`, path: null, dirty: true });
-      docHandle = null;
+      forgetFileHandle();
       const n = r.doc.entities.length;
       const note = missingNote(missingPictures(r.doc));
       if (note) r.warnings.push(note);
@@ -287,7 +271,7 @@ async function writeDrawing(how: "ask" | "new" | "back", path: string | null = s
   if (r.placed && r.path) postNotice(`Saved as "${r.name}" in ${folderOf(r.path)}. Use Save As to put it somewhere else.`);
   // Another drawing was loaded while the picker was open: the file was written, but it is not that drawing's file.
   if (store().loadSeq !== seq) return true;
-  if (r.handle) docHandle = { handle: r.handle, seq };
+  if (r.handle) setDocHandle(r.handle, seq);
   // Saved with an empty undo stack: that state is "undo everything". Over UNDO_LIMIT changes made while the
   // picker was open can push the first of them off the stack, and then undoing everything no longer gets back there.
   const evicted = savedTop === null && store().version - startVersion > UNDO_LIMIT;

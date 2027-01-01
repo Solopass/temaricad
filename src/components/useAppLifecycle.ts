@@ -2,7 +2,7 @@
 // protection, and the File shortcuts (Ctrl/⌘ N, O, S, Shift+S, P).
 import { useEffect, useRef } from "react";
 import { useDocumentStore } from "../state/useDocumentStore";
-import { drawingPlace, forgetFileHandle, rememberPlace } from "../state/fileCommands";
+import { drawingPlace, forgetFileHandle, rememberPlace } from "../state/fileHandle";
 import { parseDocument, serializeDocument } from "../io/nativeJson";
 import { clearRecovery, readRecovery, writeRecovery } from "../io/recovery";
 import { postNotice } from "../state/notices";

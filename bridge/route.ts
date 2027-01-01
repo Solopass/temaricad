@@ -7,10 +7,69 @@ import { agentFileExists, fileStamp, keepCopy, dirOf, listAllAgentFiles, type Ag
 
 const DEFS = new Map(AGENT_TOOLS.map((t) => [t.name, t]));
 const EXPORT_FORMATS = ["dxf", "svg", "png", "pdf"];
+/** Hard cap on serialized tool-result text (~8–10k tokens) so no single call overflows a 65k-token local model context. */
+export const MAX_TOOL_RESULT_CHARS = 32_000;
+const TRUNCATED_NOTE = "Result trimmed to fit model context; full details are in the saved files.";
+const KEEP_KEYS = new Set(["status", "tellUser", "next", "folder", "file", "files", "markedPdf", "copyKept", "movedTo", "error", "warnings", "questions", "waiting", "changed", "changes"]);
 
 export interface RouteResult {
   text: string;
   image?: { data: string; mimeType: string };
+}
+
+function shrinkValue(v: unknown, maxItems: number, maxStr: number, depth = 0): unknown {
+  if (typeof v === "string") return v.length > maxStr ? `${v.slice(0, Math.max(1, maxStr - 1))}…` : v;
+  if (v === null || typeof v !== "object") return v;
+  if (depth >= 4) return Array.isArray(v) ? `… (${v.length} items)` : "…";
+  if (Array.isArray(v)) {
+    const items = v.slice(0, maxItems).map((x) => shrinkValue(x, maxItems, maxStr, depth + 1));
+    return v.length > maxItems ? [...items, `… (${v.length - maxItems} more)`] : items;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(v)) out[k] = shrinkValue(val, maxItems, maxStr, depth + 1);
+  return out;
+}
+
+/** Ensures serialized tool text stays within `maxChars` while remaining valid JSON. */
+export function capToolResult(text: string, maxChars?: number): string {
+  const envCap = Number(process.env.TEMARICAD_MAX_TOOL_CHARS);
+  const limit = maxChars ?? (Number.isFinite(envCap) && envCap >= 256 ? envCap : MAX_TOOL_RESULT_CHARS);
+  if (text.length <= limit) return text;
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      for (const [maxItems, maxStr] of [[20, 400], [8, 200], [3, 120]] as const) {
+        const trimmed: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(obj)) {
+          trimmed[k] = KEEP_KEYS.has(k) ? shrinkValue(v, maxItems * 2, maxStr * 2) : shrinkValue(v, maxItems, maxStr);
+        }
+        trimmed._truncated = TRUNCATED_NOTE;
+        const s = JSON.stringify(trimmed);
+        if (s.length <= limit) return s;
+      }
+      const minimal: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) if (KEEP_KEYS.has(k)) minimal[k] = shrinkValue(v, 5, 160);
+      minimal._truncated = TRUNCATED_NOTE;
+      const s = JSON.stringify(minimal);
+      if (s.length <= limit) return s;
+    }
+  } catch {
+    /* fall through to JSON preview wrapper */
+  }
+  // Account for JSON escaping in `preview` (quotes/backslashes can double length) via binary search.
+  let lo = 0;
+  let hi = Math.min(text.length, limit);
+  let best = JSON.stringify({ _truncated: TRUNCATED_NOTE });
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const candidate = JSON.stringify({ _truncated: TRUNCATED_NOTE, preview: text.slice(0, mid) });
+    if (candidate.length <= limit) {
+      best = candidate;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return best;
 }
 
 const fromBase64 = (b64: string) => new Uint8Array(Buffer.from(b64, "base64"));
@@ -22,6 +81,11 @@ function kept({ __keep, ...rest }: Record<string, unknown>, root: string): Route
 }
 
 export async function routeCall(hub: Pick<Hub, "call">, where: string | AgentDirs, name: string, rawArgs: unknown): Promise<RouteResult> {
+  const res = await routeCallRaw(hub, where, name, rawArgs);
+  return { ...res, text: capToolResult(res.text) };
+}
+
+async function routeCallRaw(hub: Pick<Hub, "call">, where: string | AgentDirs, name: string, rawArgs: unknown): Promise<RouteResult> {
   const def = DEFS.get(name);
   if (!def) throw new ToolCallError(`Unknown tool '${name}'`);
   const args: Record<string, unknown> = {};

@@ -2,7 +2,6 @@
 // Starting a run with them is agentRun.ts's job.
 import { create } from "zustand";
 import { cleanInstructions, fitsRequest, runPrompt } from "./instructions";
-import { runAgentTool } from "./tools";
 
 export type PlanWriter = "web" | "local";
 
@@ -87,6 +86,7 @@ const quiet = { confirm: async () => false, zoomFit() {} };
 
 /** The open drawing in a few thousand characters, for an AI that can't see it. */
 export async function describeDrawing(): Promise<string> {
+  const { runAgentTool } = await import("./tools");
   const info = (await runAgentTool("get_drawing_info", {}, quiet)) as { entityCount: number };
   const { total, entities } = (await runAgentTool("list_entities", { limit: 200 }, quiet)) as { total: number; entities: unknown[] };
   const head = JSON.stringify(info).slice(0, MAX_DRAWING / 2);

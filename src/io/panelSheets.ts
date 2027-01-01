@@ -1,7 +1,7 @@
 // Panels at their places on full sheets of material: the DXF of a sheet, a check of the layout by the shapes themselves, and
 // what is left over. Where the panels lie is worked out in kernel/stockSheets; how each is cut comes from io/cutFiles.
 import type { Vec2 } from "../kernel/vec";
-import { type CutPart, LAYERS, NOTE_LAYER, notesOn, plainDxf } from "./cutFiles";
+import { type CutPart, LAYERS, NOTE_LAYER, layerLists, notesOn, plainDxf } from "./cutFiles";
 
 export interface PlacedPart {
   mark: string;
@@ -41,8 +41,7 @@ export function laidPart({ part, x, y, turned }: PlacedPart): CutPart {
 /** One sheet as a file, with 0,0 at the corner of the sheet. Its own outline is left out, or it would be cut. */
 export function sheetDxf(placed: PlacedPart[], unit: "in" | "mm"): string {
   const parts = placed.map(laidPart);
-  const lists = (p: CutPart) => [p.cut, p.slits, p.grooves, p.drill, p.fixed, p.slide, p.clips ?? []];
-  const used = LAYERS.filter((_, i) => parts.some((p) => lists(p)[i].length));
+  const used = LAYERS.filter((_, i) => parts.some((p) => layerLists(p)[i].length));
   return plainDxf(unit, [...used, NOTE_LAYER], (pen) => {
     // As in the file of one panel, but over the whole sheet: every piece stays held until all its other work is done.
     for (const [layer, of] of [["DRILL", "drill"], ["RIVET_FIXED", "fixed"], ["RIVET_SLIDE", "slide"], ["CLIP_HOLE", "clips"]] as const) for (const p of parts) for (const { c, r } of p[of] ?? []) pen.circle(layer, c, r);

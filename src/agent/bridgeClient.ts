@@ -6,6 +6,7 @@
 //   app → bridge  {type:"hello", app:"temaricad"}
 //   bridge → app  {type:"run", token}   (only a bridge started by the Agent panel)
 //   bridge → app  {type:"call", id, name, args}
+//   app → bridge  {type:"progress", id}   (periodic heartbeat while a long tool call is still running)
 //   app → bridge  {type:"result", id, ok:true, result} | {type:"result", id, ok:false, error}
 //   app → bridge  {type:"yield"}  (the panel's own agent needs the port: a bridge started elsewhere steps aside until it is done)
 //   bridge → app  {type:"cancel", id}   (the bridge gave up waiting: a pending Allow/Deny closes as Deny)
@@ -15,9 +16,14 @@ import { describeStep } from "./agentStatus";
 import { markSteps } from "./agentHistory";
 import { highlightSteps } from "./highlight";
 import { AGENT_TOOLS, BRIDGE_PORT } from "./toolDefs";
-import { AgentToolError, runAgentTool } from "./tools";
 import { useDocumentStore } from "../state/useDocumentStore";
-import { renderDrawingPng, renderLayoutPng } from "../state/fileCommands";
+
+let toolsMod: Promise<typeof import("./tools")> | null = null;
+const loadTools = () =>
+  (toolsMod ??= import("./tools").catch((e) => {
+    toolsMod = null;
+    throw e;
+  }));
 
 export type BridgeStatus = "off" | "connecting" | "connected" | "waiting";
 
@@ -200,7 +206,19 @@ async function handleCall(sock: WebSocket, run: string | null, id: string, name:
   // Compared by `at` too: ids start over when the agent restarts its bridge.
   const end = (state: "ok" | "failed", error = "") =>
     useAgentBridge.setState((s) => ({ steps: s.steps.map((x) => (x.id === id && x.at === step.at ? { ...x, state, error, endedAt: Date.now() } : x)) }));
+  const pulse = setInterval(() => {
+    if (sock.readyState === WebSocket.OPEN && useAgentBridge.getState().confirm?.id !== id) {
+      try {
+        sock.send(JSON.stringify({ type: "progress", id }));
+      } catch {
+        /* socket closing */
+      }
+    }
+  }, 15_000);
+  let toolErrorCtor: (new (message: string) => Error) | null = null;
   try {
+    const { runAgentTool, AgentToolError } = await loadTools();
+    toolErrorCtor = AgentToolError;
     const result = await runAgentTool(name, args, {
       unattended: run !== null && run === useAgentBridge.getState().unattendedRun,
       confirm: (message) =>
@@ -213,6 +231,7 @@ async function handleCall(sock: WebSocket, run: string | null, id: string, name:
       offerInstructions: run === null ? offerInstructions : undefined,
       zoomFit: () => window.dispatchEvent(new Event("temaricad:fit")),
       renderPng: async (maxPx, layout) => {
+        const { renderDrawingPng, renderLayoutPng } = await import("../state/fileCommands");
         const r = layout ? await renderLayoutPng(layout, maxPx).then((png) => png && { png, bbox: null }) : await renderDrawingPng(maxPx);
         if (!r) throw new Error("could not render the drawing");
         return r;
@@ -221,8 +240,10 @@ async function handleCall(sock: WebSocket, run: string | null, id: string, name:
     end("ok");
     reply({ ok: true, result });
   } catch (e) {
-    const error = e instanceof AgentToolError ? e.message : `Internal error: ${(e as Error)?.message ?? e}`;
+    const error = toolErrorCtor && e instanceof toolErrorCtor ? e.message : `Internal error: ${(e as Error)?.message ?? e}`;
     end("failed", error);
     reply({ ok: false, error });
+  } finally {
+    clearInterval(pulse);
   }
 }
