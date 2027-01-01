@@ -1,7 +1,7 @@
 // Where a panel ends when the lines of a sheet and its color differ a little (state/cutEnds). Invented shapes only.
 import { expect, test } from "bun:test";
 import type { SheetPage, SheetShape } from "../src/kernel/sheetPage";
-import { type Ended, evened, linesEndPast, linesRunOn, unevenStacks } from "../src/state/cutEnds";
+import { type Ended, cornerCut, evened, linesEndPast, linesRunDown, linesRunOn, unevenStacks } from "../src/state/cutEnds";
 
 /** 25 mm of the building for a point of paper, so that 0.3 points are about the width of a line. */
 const K = 25;
@@ -43,4 +43,24 @@ test("a covered board shows what its row shows, and ends where the one above it 
   const above = panel(140, 151, 2.8, 9);
   const got = evened([low], [...row, low, above], K).get(low)!;
   expect(got).toEqual({ minX: 100.3, maxX: 151, minY: 0, maxY: 2.5 });
+});
+
+test("lines at both ends that run on below the color are measured", () => {
+  const p = panel(0, 50, 3, 6);
+  const side = (x: number, y0: number, y1: number): SheetShape => ({ pts: [{ x, y: y0 }, { x, y: y1 }], closed: false, fill: null, stroke: "#000000" });
+  expect(linesRunDown(page(side(0, 2.28, 6), side(50, 0, 6)), p, K)).toBeCloseTo(18, 0);
+  // One end stops with the color, or only one end has a line.
+  expect(linesRunDown(page(side(0, 2.28, 6), side(50, 3, 6)), p, K)).toBeNull();
+  expect(linesRunDown(page(side(0, 2.28, 6)), p, K)).toBeNull();
+});
+
+test("a corner cut out of the panel beside it is pointed out on the one drawn whole", () => {
+  const p = panel(50.3, 100, 0, 6);
+  const q = panel(0, 50, 0, 6, { ring: [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 4 }, { x: 25, y: 4 }, { x: 25, y: 6 }, { x: 0, y: 6 }] });
+  const upright: SheetShape = { pts: [{ x: 74, y: 4 }, { x: 74, y: 40 }], closed: false, fill: null, stroke: "#999999" };
+  const [wide, high] = cornerCut(page(line(25, 74, 4), upright), p, [q, p], K)!;
+  expect(wide).toBeCloseTo((74 - 50.3) * K, 5);
+  expect(high).toBeCloseTo(2 * K, 5);
+  // The window's line stops at the joint.
+  expect(cornerCut(page(line(25, 50, 4), upright), p, [q, p], K)).toBeNull();
 });

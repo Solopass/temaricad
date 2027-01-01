@@ -73,6 +73,63 @@ export function linesEndPast(page: SheetPage, p: Ended, K: number): number | nul
   return null;
 }
 
+/** The level and upright pieces of the lines on a sheet. */
+const strokes = (page: SheetPage) => page.shapes.filter((l) => l.stroke !== null).flatMap((l) => l.pts.flatMap((a, i) => {
+  const z = l.pts[i + 1] ?? (l.closed ? l.pts[0] : undefined);
+  return z ? [{ minX: Math.min(a.x, z.x), maxX: Math.max(a.x, z.x), minY: Math.min(a.y, z.y), maxY: Math.max(a.y, z.y), dark: !!rgbOf(l.stroke)?.every((v) => v < 90) }] : [];
+}));
+
+/** How far the lines at both ends of a level panel run on above or below its color, mm. Null when they stop with it. */
+export function linesRunDown(page: SheetPage, p: Ended, K: number): number | null {
+  const { box } = p;
+  const upright = strokes(page).filter((g) => g.dark && g.maxX - g.minX < 0.06);
+  for (const way of [1, -1]) {
+    const edge = way > 0 ? box.maxY : box.minY;
+    const [left, right] = [box.minX, box.maxX].map((x) => upright
+      // A side of this panel: it runs along at least half of it.
+      .filter((g) => Math.abs(g.minX - x) < 0.35 && Math.min(g.maxY, box.maxY) - Math.max(g.minY, box.minY) > 0.5 * (box.maxY - box.minY))
+      .map((g) => way * ((way > 0 ? g.maxY : g.minY) - edge)));
+    // Lines that stop with the color at one end settle it.
+    if ([left, right].some((side) => !side.length || side.some((v) => Math.abs(v) * K < HAIR))) continue;
+    const on = Math.min(Math.max(...left), Math.max(...right)) * K;
+    if (on >= HAIR && on <= FAR) return on;
+  }
+  return null;
+}
+
+/**
+ * The corner that a window or the like seems to cut out of a panel drawn whole: the panel beside it is cut out there, and the
+ * lines of what does that run on into this one. Gives its width and height, mm.
+ */
+export function cornerCut(page: SheetPage, p: Ended, all: Ended[], K: number): [number, number] | null {
+  const { box } = p;
+  if (p.ring.length !== 4) return null;
+  let lines: ReturnType<typeof strokes> | undefined;
+  for (const q of all) {
+    if (q === p || q.out || q.page !== p.page || q.ring.length < 6 || Math.abs(q.box.minY - box.minY) > 0.12 || Math.abs(q.box.maxY - box.maxY) > 0.12) continue;
+    for (const [side, facing, way] of [[box.minX, q.box.maxX, 1], [box.maxX, q.box.minX, -1]] as const) {
+      if (Math.abs(side - facing) * K > FAR) continue;
+      // A step in the side of the neighbor that faces this one.
+      for (const step of q.ring) {
+        if (Math.abs(step.x - facing) > 0.06 || step.y - box.minY < HAIR / K || box.maxY - step.y < HAIR / K) continue;
+        lines ??= strokes(page);
+        for (const g of lines) {
+          if (g.maxY - g.minY > 0.06 || Math.abs(g.minY - step.y) > 0.06 || g.minX > side + 0.3 || g.maxX < side - 0.3) continue;
+          const end = way > 0 ? g.maxX : g.minX;
+          const wide = way * (end - side);
+          if (wide * K < FAR || end <= box.minX + HAIR / K || end >= box.maxX - HAIR / K) continue;
+          // It turns there, toward the edge of the panel.
+          for (const edge of [box.maxY, box.minY]) {
+            const high = Math.abs(edge - step.y);
+            if (lines.some((v) => v.maxX - v.minX < 0.06 && Math.abs(v.minX - end) < 0.12 && v.minY <= Math.min(edge, step.y) + 0.4 && v.maxY >= Math.max(edge, step.y) - 0.4) && q.ring.every((c) => Math.abs(c.x - facing) > 0.06 || Math.abs(c.y - edge) > 0.06)) return [wide * K, high * K];
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /** Boards right above each other that start and end at about the same places, and yet are not as long: the one at each end of a
  * true joint would be much shorter. Gives for each the width of the other. `K` as above. */
 export function unevenStacks<P extends Ended>(ps: P[], K: number): Map<P, number> {
