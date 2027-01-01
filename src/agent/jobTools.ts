@@ -38,6 +38,7 @@ interface Before {
   corrections: Uint8Array | null;
   fixes?: CutFixes;
   drawing: Uint8Array | null;
+  drawings?: Record<string, Uint8Array>;
 }
 function beforeOf(a: Args, bytes: Uint8Array): Before {
   const j = obj(a._job, "folder of the job (the bridge didn't send it)");
@@ -52,6 +53,7 @@ function beforeOf(a: Args, bytes: Uint8Array): Before {
       corrections,
       ...(corrections ? { fixes: fixesOf(parseDocument(text(corrections)).doc.cutFixes, { bytes: bytes.length, print: pdfPrint(bytes) }) } : {}),
       drawing: file("drawing"),
+      drawings: Object.fromEntries(Object.entries((j.drawings ?? {}) as Record<string, unknown>).flatMap(([k, v]) => (typeof v === "string" ? [[k, fromBase64(v)]] : []))),
     };
   } catch (e) {
     return fail(`The folder "${String(a.folder)}" has a job that can't be read: ${(e as Error).message} Give folder a new name to start again.`);
@@ -174,6 +176,17 @@ async function handOver(run: ListRun | HolesRun, a: Args, was: Before, host: Age
   const folder = String(a.folder);
   const files = run.files.map((f) => ({ name: f.name, base64: toBase64(typeof f.data === "string" ? strToU8(f.data) : f.data) }));
   let kept: string | undefined;
+  // The drawings of a job with several colors are among the files, and those changed by hand are kept as well.
+  const byHand: string[] = [];
+  for (const [name, print] of Object.entries(was.job?.last?.drawings ?? {})) {
+    const before = was.drawings?.[name];
+    if (!before || print === pdfPrint(before) || !(run.files.some((f) => f.name === name) || run.stale.includes(name))) continue;
+    const stem = name.replace(/\.tcad$/, " changed by hand");
+    let to = `${stem}.tcad`;
+    for (let k = 2; was.there.includes(to); k++) to = `${stem} ${k}.tcad`;
+    files.push({ name: to, base64: toBase64(before) });
+    byHand.push(`"${name}" is now "${to}"`);
+  }
   if (run.drawing !== undefined) {
     // Holes that somebody moved by hand are not lost with a new run.
     if (was.drawing && was.job?.last?.drawing !== pdfPrint(was.drawing)) {
@@ -185,7 +198,7 @@ async function handOver(run: ListRun | HolesRun, a: Args, was: Before, host: Age
   if (corrections) files.push({ name: FIXES_FILE, base64: toBase64(corrections) });
   files.push({ name: JOB_FILE, base64: toBase64(strToU8(jobFileText({ ...run.job, pdf: was.pdf }))) });
   const path = `${folder}/${DRAWING_FILE}`;
-  const doc = run.kind === "holes" ? run.done.doc : run.cuts?.doc;
+  const doc = run.kind === "holes" ? run.done.doc : run.drawing === undefined ? undefined : run.cuts?.doc;
   const opened = doc ? await openMade(doc, path, host) : null;
   if (opened && "token" in opened) host.zoomFit();
   const [asks, look] = [run.done.items.filter((q) => q.ask), run.done.items.filter((q) => !q.ask)];
@@ -199,7 +212,7 @@ async function handOver(run: ListRun | HolesRun, a: Args, was: Before, host: Age
       questions: lines(asks, 20, 120),
       lookAt: lines(look, 6, 120),
       ...(run.changes ? { changes: run.changes.length ? short(run.changes.map((c) => brief(c)), 15) : run.kind === "holes" ? "Nothing in the holes." : "Nothing in the counts, sizes and folds." } : {}),
-      ...(kept ? { kept: `Somebody had changed the drawing since the last run. That one is now "${kept}".` } : {}),
+      ...(kept || byHand.length ? { kept: [...(kept ? [`Somebody had changed the drawing since the last run. That one is now "${kept}".`] : []), ...(byHand.length ? [`Somebody had changed drawings since the last run: ${byHand.join(", ")}.`] : [])].join(" ") } : {}),
     },
     asks: asks.length,
     sent: { __files: files, ...(run.stale.length ? { __gone: run.stale } : {}), ...(opened && "token" in opened ? { __open: { name: DRAWING_FILE, token: opened.token } } : {}) },
@@ -268,7 +281,6 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     const name = /\p{L}{3}/u.test(around) && asked.toLowerCase().includes(around.toLowerCase()) ? around : undefined;
     const pages = wholes(a, "pages");
     const cuts = (a.cuts as boolean | undefined) ?? was.job?.cuts;
-    if (all && cuts) fail("cuts is for one color, as panel numbers start again for each. Run the job for each color.");
     const answered = wholes(a, "answered");
     const site = a.measured !== undefined || a.take !== undefined ? { ...(a.measured !== undefined ? { measured: (a.measured as string).trim() } : {}), ...(a.take !== undefined ? { take: (a.take as string).trim() } : {}) } : undefined;
     const set: JobInput["set"] = {
@@ -423,7 +435,7 @@ export const JOB_HANDLERS: Record<string, Handler> = {
     const pieces = a.pieces === undefined ? undefined : Array.isArray(a.pieces) && a.pieces.length ? a.pieces.map((p) => pair("pieces", p)).join("; ") : fail("'pieces' must be a list of sizes like [\"30 x 60 in\"]");
     return pdfsOpen(bytes, async (file) => {
       const j = obj(a._job, "folder of the job");
-      const r = (await recutJob({ open: file, bytes, name: String(a.path).split("/").pop()!, job, panels, date: today(), ...(was.fixes ? { fixes: was.fixes } : {}), ...(a.wall ? { wall: a.wall as string } : {}), ...(pieces ? { pieces } : {}), ...(typeof j.cutting === "string" ? { cutting: fromBase64(j.cutting) } : {}), ...(was.drawing ? { drawing: was.drawing } : {}) }))!;
+      const r = (await recutJob({ open: file, bytes, name: String(a.path).split("/").pop()!, job, panels, date: today(), ...(was.fixes ? { fixes: was.fixes } : {}), ...(a.wall ? { wall: a.wall as string } : {}), ...(pieces ? { pieces } : {}), ...(typeof j.cutting === "string" ? { cutting: fromBase64(j.cutting) } : {}), ...(was.drawing ? { drawing: was.drawing } : {}), ...(was.drawings ? { drawings: was.drawings } : {}) }))!;
       const held = r.panels.filter((p) => p.state !== "released");
       return {
         status: held.length ? `NOT TO BE CUT YET: ${held.map((p) => p.panel).join(", ")}.` : "NOT CHECKED: files for panels that the user has released.",

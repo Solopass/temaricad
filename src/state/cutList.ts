@@ -1605,6 +1605,13 @@ export function oneOfAll(pages: CutPage[], color: SheetColor, o: CutListOptions)
   }
 }
 
+/** Panels of two lists that lie at one place, so that one of them is counted twice. */
+export const samePlaces = (a: CutList, b: CutList): [CutPiece, CutPiece][] =>
+  a.pieces.flatMap((p): [CutPiece, CutPiece][] => {
+    const other = !p.out && b.pieces.find((q) => !q.out && q.page === p.page && Math.min(p.box.maxX, q.box.maxX) - Math.max(p.box.minX, q.box.minX) > 0.5 * Math.min(wide(p.box), wide(q.box)) && Math.min(p.box.maxY, q.box.maxY) - Math.max(p.box.minY, q.box.minY) > 0.5 * Math.min(high(p.box), high(q.box)));
+    return other ? [[p, other]] : [];
+  });
+
 /** Puts the lists of all colors together, with what only shows when they lie side by side. `chosen`: only these were asked for, so others are no gap. */
 export function togetherLists(pages: CutPage[], colors: ColorList[], fixes?: CutFixes, chosen = false): CutLists {
   const checks: CutCheck[] = [];
@@ -1613,7 +1620,7 @@ export function togetherLists(pages: CutPage[], colors: ColorList[], fixes?: Cut
   for (const c of colors) if (!c.list) checks.push({ text: `${c.name}: ${c.problem}` });
   // Two colors that are nearly the same, or a panel of two colors.
   for (const [i, a] of lists.entries()) for (const b of lists.slice(i + 1)) {
-    const twice = a.list.pieces.filter((p) => !p.out && b.list.pieces.some((q) => !q.out && q.page === p.page && Math.min(p.box.maxX, q.box.maxX) - Math.max(p.box.minX, q.box.minX) > 0.5 * Math.min(wide(p.box), wide(q.box)) && Math.min(p.box.maxY, q.box.maxY) - Math.max(p.box.minY, q.box.minY) > 0.5 * Math.min(high(p.box), high(q.box))));
+    const twice = samePlaces(a.list, b.list).map(([p]) => p);
     if (twice.length) checks.push({ page: twice[0].page, box: twice[0].box, ids: [...new Set(twice.map((p) => p.id))], text: `${n(twice.length, "panel")} of ${a.name} ${twice.length === 1 ? "lies" : "lie"} at the same place as panels of ${b.name}, so ${twice.length === 1 ? "it is" : "they are"} counted twice. Leave ${twice.length === 1 ? "it" : "them"} out of one of the two.` });
   }
   const nowhere = (fixes?.extras ?? []).filter((e) => e.color !== undefined && !colors.some((c) => isColor(c.color, e.color!)));

@@ -337,7 +337,6 @@ export function run(argv: string[], io: CliIo = {}): CliResult {
       }
     }
     if (f.cuts !== undefined && typeof f.cuts !== "boolean") return bad('"cuts" takes no value.');
-    if (f.cuts && !again && colors.length !== 1) return bad("--cuts makes the drawing and the cutting files of one color, so give that color with it.");
     const single = ["name", "skip", "keep", "scale"].find((k) => f[k] !== undefined);
     if (single && colors.length !== 1 && !(single === "name" && again && f.color === undefined && ["skip", "keep", "scale"].every((k) => f[k] === undefined))) return bad(`--${single} is for one color, so give that color with it. For several, write it at the color in job.json.`);
     try {

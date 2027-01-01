@@ -5,7 +5,7 @@ import { isTauri, openFile, readChosen } from "../io/platform";
 import { leftoversArg, readJobZip } from "../state/jobFile";
 import type { CutSheet, Leftover } from "../state/fullSheets";
 
-export function LeftoverPieces({ value, busy, priorCount = 0, onChange, onLoadPrior, onClearPrior }: { value: string; busy: boolean; priorCount?: number; onChange(value: string): void; onLoadPrior?(pieces: Leftover[], from: string): void; onClearPrior?(): void }) {
+export function LeftoverPieces({ value, busy, several = false, priorCount = 0, onChange, onLoadPrior, onClearPrior }: { value: string; busy: boolean; /** The job has several colors: a typed piece doesn't say which it is of. */ several?: boolean; priorCount?: number; onChange(value: string): void; onLoadPrior?(pieces: Leftover[], from: string): void; onClearPrior?(): void }) {
   const [loadError, setLoadError] = useState("");
   let wrong = "";
   try {
@@ -40,10 +40,12 @@ export function LeftoverPieces({ value, busy, priorCount = 0, onChange, onLoadPr
   };
   return (
     <div className="flex shrink-0 flex-col gap-1 border border-[#bbb] p-2" role="group" aria-label="Leftover pieces from earlier jobs">
-      <label className="flex flex-col gap-1">
-        <b>Leftover pieces you have from earlier jobs</b>
-        <input className="mac-field" aria-label="Leftover pieces" disabled={busy} value={value} placeholder="30x60; 24x48 x 3" onChange={(e) => onChange(e.target.value)} />
-      </label>
+      {several && !value.trim() ? <b>Leftover pieces you have from earlier jobs</b> : (
+        <label className="flex flex-col gap-1">
+          <b>Leftover pieces you have from earlier jobs</b>
+          <input className="mac-field" aria-label="Leftover pieces" disabled={busy} value={value} placeholder="30x60; 24x48 x 3" onChange={(e) => onChange(e.target.value)} />
+        </label>
+      )}
       {onLoadPrior && (
         <span className="flex flex-wrap items-center gap-2 text-[11px]">
           <label className="mac-btn cursor-pointer px-2" onClick={(e) => { if (isTauri()) { e.preventDefault(); if (!busy) void loadFromJob(); } }}>
@@ -58,7 +60,7 @@ export function LeftoverPieces({ value, busy, priorCount = 0, onChange, onLoadPr
           )}
         </span>
       )}
-      <span className="text-[11px] text-[#444]">Can stay empty. Width x height in inches (the width as the panel hangs), and "x 3" for three alike. Only pieces of this color. Released panels are cut from them first, when you save the whole job. It needs the size of a full sheet. Keep a piece here after the shop has cut it, and mark it at Changes.</span>
+      {several ? <span className="text-[11px] text-[#444]">Can stay empty. With several colors, load the pieces from a saved job, which knows the color of each.{value.trim() ? " Take out what is typed above." : ""}</span> : <span className="text-[11px] text-[#444]">Can stay empty. Width x height in inches (the width as the panel hangs), and "x 3" for three alike. Only pieces of this color. Released panels are cut from them first, when you save the whole job. It needs the size of a full sheet. Keep a piece here after the shop has cut it, and mark it at Changes.</span>}
       {wrong && <span className="text-[11px] text-[#b00018]">{wrong}</span>}
       {loadError && <span className="text-[11px] text-[#b00018]">{loadError}</span>}
     </div>
@@ -67,7 +69,7 @@ export function LeftoverPieces({ value, busy, priorCount = 0, onChange, onLoadPr
 
 const onIt = (s: CutSheet) => s.panels.map((p) => `${p.mark}${p.count > 1 ? ` x ${p.count}` : ""}`).join(", ");
 
-export function CutSheets({ last, cut, busy, onCut }: { /** The sheets of the last save that may be cut. */ last: CutSheet[]; /** Those marked as cut. */ cut: CutSheet[]; busy: boolean; onCut(cut: CutSheet[]): void }) {
+export function CutSheets({ last, cut, busy, several = false, onCut }: { /** The sheets of the last save that may be cut. */ last: CutSheet[]; /** Those marked as cut. */ cut: CutSheet[]; busy: boolean; /** Of several colors: each line says which it is. */ several?: boolean; onCut(cut: CutSheet[]): void }) {
   const earlier = cut.filter((c) => !last.some((s) => s.name === c.name));
   const mark = (sheet: CutSheet, times: number) => onCut([...cut.filter((c) => c.name !== sheet.name), ...(times ? [{ ...sheet, times }] : [])]);
   const row = (sheet: CutSheet, most: number, now: number) => (
@@ -75,7 +77,7 @@ export function CutSheets({ last, cut, busy, onCut }: { /** The sheets of the la
       <select className="mac-field" aria-label={`${sheet.piece ? "Leftover piece" : "Sheet"} ${sheet.no}, how many are cut`} disabled={busy} value={now} onChange={(e) => mark(sheet, Number(e.target.value))}>
         {Array.from({ length: most + 1 }, (_, k) => <option key={k} value={k}>{k}</option>)}
       </select>
-      <span className="min-w-0 truncate" title={`${sheet.name}\n${onIt(sheet)}`}>of {most} cut: <b>{sheet.piece ? sheet.name : `Sheet ${sheet.no}`}</b> with {onIt(sheet)}</span>
+      <span className="min-w-0 truncate" title={`${sheet.name}\n${onIt(sheet)}`}>of {most} cut: <b>{sheet.piece ? sheet.name : `Sheet ${sheet.no}`}</b>{several && sheet.color && !sheet.piece ? ` (${sheet.color})` : ""} with {onIt(sheet)}</span>
     </li>
   );
   return (

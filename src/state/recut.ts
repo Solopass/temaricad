@@ -5,7 +5,7 @@
 // saved. What waits for an answer still waits here, and a file that is not what it was says so in its name.
 import { roomOn } from "../kernel/cutFixes";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import type { JobCuts } from "../api/jobCuts";
+import { type JobCuts, colorDrawing } from "../api/jobCuts";
 import { LAYERS, NOTE_LAYER, cutDxf, fileSafe, layerLists, materialIn, workOf } from "../io/cutFiles";
 import { parseDocument } from "../io/nativeJson";
 import { type PlacedPart, type Rect, sheetDxf } from "../io/panelSheets";
@@ -15,7 +15,7 @@ import { stockSteps } from "../kernel/stockSheets";
 import type { CutPiece, CutSize } from "./cutList";
 import { usualGap } from "./cutStock";
 import { SHEETS_FOLDER, type SheetPiece, spotOn } from "./fullSheets";
-import { DRAWING_FILE, type JobFile, type JobInput, CUTS_FILE, countJob, firstArg, isHoleJob } from "./jobFile";
+import { type AllCuts, DRAWING_FILE, type JobFile, type JobInput, CUTS_FILE, countJob, firstArg, isHoleJob } from "./jobFile";
 import { type StateName, stateName } from "./openQuestions";
 import { type JobDone, SUMMARY_FILE } from "./panelJob";
 import { drawnParts, partFiles } from "./panelParts";
@@ -33,6 +33,8 @@ export interface RecutInput extends Pick<JobInput, "open" | "bytes" | "name" | "
   /** Cutting files.zip and Drawing.tcad of the job. */
   cutting?: Uint8Array;
   drawing?: Uint8Array;
+  /** The drawings of a job with several colors, by name. */
+  drawings?: Record<string, Uint8Array>;
   /** Today, 2026-12-29. */
   date: string;
 }
@@ -145,15 +147,22 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
   }
   /** By their names, as one file can be in the folders of two states. */
   const single = new Map(Object.entries(saved ?? {}).filter(([k]) => k.endsWith(".dxf") && !k.split("/").includes(SHEETS_FOLDER)).map(([k, v]) => [base(k), v]));
-  let byHand: ReturnType<typeof parseDocument>["doc"] | null = null;
-  if (i.drawing && pdfPrint(i.drawing) !== job.last.drawing) {
+  /** The panels of the drawing of a color, when somebody changed it by hand. */
+  const handOf = (name: string | null) => {
+    const file = name === null ? DRAWING_FILE : colorDrawing(name);
+    const bytes = name === null ? i.drawing : i.drawings?.[file];
+    if (!bytes || pdfPrint(bytes) === (name === null ? job.last!.drawing : job.last!.drawings?.[file])) return null;
+    let doc: ReturnType<typeof parseDocument>["doc"];
     try {
-      byHand = parseDocument(strFromU8(i.drawing)).doc;
+      doc = parseDocument(strFromU8(bytes)).doc;
     } catch (e) {
-      throw new Error(`"${DRAWING_FILE}" of this job can't be read: ${(e as Error).message}.`);
+      throw new Error(`"${file}" of this job can't be read: ${(e as Error).message}.`);
     }
-  }
-  const drawn = byHand && partFiles(byHand, drawnParts(byHand));
+    return { file, set: partFiles(doc, drawnParts(doc)) };
+  };
+  // With several colors, the files of one are numbered after those of the others, so all are made again.
+  let every: Promise<AllCuts> | undefined;
+  const cutFor = async (l: Listed) => (job.cuts && lists.length > 1 ? (await (every ??= counted.cutAll())).each[lists.indexOf(l)]! : counted.cut(l));
 
   // ---- Which panels ----
   const cutsOf = new Map<Listed, JobCuts>();
@@ -167,7 +176,7 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
     if (!near.length) throw new Error(`There is no panel ${panel} in this job${color ? ` in ${color}` : ""}.`);
     if (near.length > 1) throw new Error(`${panel} is a number of ${near.map((l) => l.name).join(" and ")}. Put the color before it, such as "${near[0].name}: ${panel}".`);
     const [l] = near;
-    if (!cutsOf.has(l)) cutsOf.set(l, await counted.cut(l));
+    if (!cutsOf.has(l)) cutsOf.set(l, await cutFor(l));
     if (i.stop?.()) return undefined;
     const cuts = cutsOf.get(l)!;
     const markOf = (p: CutPiece) => cuts.numbers.get(p.key) ?? p.id;
@@ -200,8 +209,9 @@ export async function recutJob(i: RecutInput): Promise<Recut | undefined> {
       if (!was) hold.push(`it has no file in "${CUTS_FILE}" of this job to compare with, so compare it with a panel that is right`);
       else if (!sameWork(was, dxf)) hold.push(`its file is not the same as the one in "${CUTS_FILE}" of this job, so run the job again and look at what changed`);
     }
-    const hand = drawn?.pieces.find((q) => same(q.mark, mark));
-    if (drawn && (!hand || !sameWork(strToU8(cutDxf(hand.part, l.list.units)), dxf))) hold.push(`somebody changed ${DRAWING_FILE} by hand, and there it has another outline or other holes. If panels were cut by that drawing, use its file`);
+    const drawn = handOf(job.last.drawings ? l.name : null);
+    const hand = drawn?.set.pieces.find((q) => same(q.mark, mark));
+    if (drawn && (!hand || !sameWork(strToU8(cutDxf(hand.part, l.list.units)), dxf))) hold.push(`somebody changed ${drawn.file} by hand, and there it has another outline or other holes. If panels were cut by that drawing, use its file`);
     if (!saved || !job.cuts) notes.push(`This job has no cutting files to compare ${mark} with. Compare the new file with a panel that is right before you cut.`);
     const waits = uniq(states.flatMap((s) => s?.waits ?? [])).sort((a, b) => a - b);
     const names = states.map(stateName);

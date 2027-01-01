@@ -119,7 +119,8 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
   if (ask.recut) {
     const kept = (name: string) => (existsSync(join(folder, name)) ? new Uint8Array(readFileSync(join(folder, name))) : undefined);
     const [cutting, tcad] = [kept(CUTS_FILE), kept(DRAWING)];
-    const r = (await recutJob({ open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, job: old!, ...(fixes ? { fixes } : {}), ...ask.recut, ...(cutting ? { cutting } : {}), ...(tcad ? { drawing: tcad } : {}), date: today() }))!;
+    const drawings = Object.fromEntries(Object.keys(old!.last?.drawings ?? {}).flatMap((name) => { const b = kept(basename(name)); return b ? [[name, b]] : []; }));
+    const r = (await recutJob({ drawings, open: await openHere(pdf), bytes, name: basename(pdf), path: pdf, job: old!, ...(fixes ? { fixes } : {}), ...ask.recut, ...(cutting ? { cutting } : {}), ...(tcad ? { drawing: tcad } : {}), date: today() }))!;
     for (const f of r.files) write(join(r.name, f.name), f.data);
     write(JOB, jobFileText(r.job));
     return { folder: join(folder, r.name), first: SUMMARY_FILE, recut: r.no, panels: r.panels.map(({ width, height, ...p }) => ({ ...p, cut: `${lengthText(width, r.units)} x ${lengthText(height, r.units)}` })), from: r.from, ...(r.rest.length ? { onNoPiece: r.rest, ...(r.sheets ? { newFullSheets: r.sheets } : {}) } : {}), notes: recutLines(r), files: r.files.map((f) => f.name), job: "The job itself did not change: same numbers, counts and sheets to buy." };
@@ -178,6 +179,18 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     for (let k = 1; !kept || existsSync(join(folder, kept)); k++) kept = `Drawing changed by hand${k > 1 ? ` ${k}` : ""}.tcad`;
     write(kept, readFileSync(made));
   }
+  // The same for the drawings of a job with several colors.
+  const byHand: string[] = [];
+  for (const [name, print] of Object.entries(old?.last?.drawings ?? {})) {
+    const file = join(folder, basename(name));
+    if (!existsSync(file) || print === pdfPrint(new Uint8Array(readFileSync(file)))) continue;
+    if (!run.files.some((f) => f.name === name) && !run.stale.includes(name)) continue;
+    const stem = name.replace(/\.tcad$/, " changed by hand");
+    let to = `${stem}.tcad`;
+    for (let k = 2; existsSync(join(folder, to)); k++) to = `${stem} ${k}.tcad`;
+    write(to, readFileSync(file));
+    byHand.push(`"${name}" is now "${to}"`);
+  }
   for (const f of run.files) write(f.name, f.data);
   if (signed) write(signed.name, signed.data);
   if (run.drawing) write(DRAWING, run.drawing);
@@ -193,7 +206,7 @@ async function make(ask: JobAsk): Promise<Record<string, unknown>> {
     files: [...run.files.map((f) => f.name), ...(run.drawing ? [DRAWING] : []), ...(run.kind === "list" ? [FIXES] : []), JOB],
     ...(run.stale.length ? { removed: run.stale } : {}),
     ...(older ? { older: `The files of the older version are in "${older}".` } : {}),
-    ...(kept ? { kept: `The drawing was changed by hand since the last run. That one is now "${kept}".` } : {}),
+    ...(kept || byHand.length ? { kept: [...(kept ? [`The drawing was changed by hand since the last run. That one is now "${kept}".`] : []), ...(byHand.length ? [`Drawings that were changed by hand are kept: ${byHand.join(", ")}.`] : [])].join(" ") } : {}),
   };
   const same = `"tcad job ${relative(process.cwd(), folder) || "."}"`;
   return run.kind === "list" ? listAnswer(run, folder, pdf, common, same) : holesAnswer(run, folder, common, same);
