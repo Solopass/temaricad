@@ -143,7 +143,9 @@ const FASTENER_ASK = "What holds the panels: clips, screws or rivets?";
 const NOTCH_ASK = "also run along those edges?";
 /** A name instead of an amount, but a tick gives none either. */
 const NAME_ASK = "What are this material and color called?";
-const AMOUNTS: { ask: string; at: string; /** Where the Panel Job window has the field. Missing for jobs with holes. */ step?: "color" | "folds" | "changes" }[] = [
+/** The end of the question about holes whose width the sheet leaves out: a tick gives none. */
+export const WIDTH_ASK = "How wide are they? Until then there are no cutting files.";
+const AMOUNTS: { ask: string; at: string; /** Where the Panel Job window has the field. */ step?: "color" | "folds" | "holes" | "changes" }[] = [
   { ask: NAME_ASK, step: "color", at: 'Type it at "Name" above and save the job again.' },
   { ask: FOLD_ASK, step: "folds", at: "Type what each edge adds above, or 0 when none folds, press Set and save the job again." },
   { ask: BEND_ASK, step: "folds", at: 'Type it at "One fold takes off" above, or 0 for nothing, press Set and save the job again.' },
@@ -153,7 +155,8 @@ const AMOUNTS: { ask: string; at: string; /** Where the Panel Job window has the
   { ask: FASTENER_ASK, step: "folds", at: 'Fill in "Fasteners" above, or choose none, press Set and save the job again.' },
   { ask: TAKE_ASK, step: "changes", at: 'Choose it at "Measured on site" and save the job again.' },
   { ask: AGAIN_ASK, step: "changes", at: 'Correct it at "Measured on site" and save the job again.' },
-  { ask: THICK_ASK, at: 'Type it at "Panel thickness", press Make Holes and save the job again.' },
+  { ask: THICK_ASK, step: "holes", at: 'Type it at "Panel thickness", press Make Holes and save the job again.' },
+  { ask: WIDTH_ASK, step: "holes", at: 'Type it at "Width of holes", press Make Holes and save the job again.' },
 ];
 /** What to do in the window about a question that needs an amount. */
 export const amountAt = (question: string): string | undefined => AMOUNTS.find((a) => question.includes(a.ask))?.at;

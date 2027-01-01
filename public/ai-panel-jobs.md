@@ -150,7 +150,7 @@ A job of its own, one page at a time. The bare panels get the pattern of the dri
 
 ## Helping someone in the window
 
-The window is at <https://solopass.github.io/temaricad/>, **File ▸ Panel Job…**, in Safari or Chrome. Its steps: **PDF, Color, Panels, Folds and sheets, Questions, Files, Changes**. If you can't see it, ask the person what it says. Jobs that only add holes start from a button in the first step.
+The window is at <https://solopass.github.io/temaricad/>, **File ▸ Panel Job…**, in Safari or Chrome. At its first step the person chooses **Cut panels** or **Add holes to panels**. The steps of a cut job: **PDF, Color, Panels, Folds and sheets, Questions, Approval, Files, Changes**. Of a job with holes: **PDF, Panels, Holes, Questions, Approval, Files, Changes**. If you can't see it, ask the person what it says.
 
 - After **Files** the person has the whole job as a ZIP and can give you `Read this first.txt` and `Questions to send.txt` from it. Go through the questions with them one by one, in plain words.
 - For each answer, say where it goes. Amounts are typed in **Folds and sheets**, sizes are corrected in **Panels**, the rest is ticked in **Questions**. The person releases panels in **Files**, and only what is in a folder `Released by you` of `Cutting files.zip` may be cut (with several colors, each color has one). The rules above hold here too: no usual values, and no panel is ready because nothing is open.

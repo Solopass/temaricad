@@ -17,7 +17,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { FindPalette } from "./components/FindPalette";
 import { useNotesView } from "./state/aiNotes";
 import { NotesPalette } from "./components/NotesPalette";
-import { type OpenedJob, takeJob } from "./state/savedJob";
+import { type HandedPdf, type OpenedJob, takeJob, takePdf } from "./state/savedJob";
 import { type FoundDetails, detailsFor, selectedDetails } from "./state/panelDetails";
 import { uprightOnly } from "./kernel/panels";
 import { type FoundPanels, selectedPanels } from "./state/panels";
@@ -129,8 +129,8 @@ export default function App() {
   const [pdfImport, setPdfImport] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [firstCheck, setFirstCheck] = useState(false);
-  const [cutList, setCutList] = useState<{ no: number; job: OpenedJob | null; guided: boolean } | null>(null);
-  const [holeJob, setHoleJob] = useState<{ no: number; job: OpenedJob | null } | null>(null);
+  const [cutList, setCutList] = useState<{ no: number; job: OpenedJob | null; guided: boolean; pdf: HandedPdf | null } | null>(null);
+  const [holeJob, setHoleJob] = useState<{ no: number; job: OpenedJob | null; pdf: HandedPdf | null } | null>(null);
   const [folded, setFolded] = useState(false);
   const [agentSettings, setAgentSettings] = useState(false);
   // Functional updates so several toggles in one tick each see the previous value.
@@ -188,10 +188,11 @@ export default function App() {
       if (id === "cutList.open" || id === "panelJob.open" || id === "holeJob.open") {
         // A saved job opens its window anew, and a window of the other kind makes room.
         const job = takeJob();
+        const pdf = takePdf();
         const guided = id === "panelJob.open";
         const next = <T extends { no: number }>(was: T | null, stays: boolean, now: Omit<T, "no">) => (was && stays && !job ? was : ({ no: (was?.no ?? 0) + 1, ...now } as T));
-        setCutList((was) => (id === "holeJob.open" ? null : next(was, was?.guided === guided, { job, guided })));
-        setHoleJob((was) => (id === "holeJob.open" ? next(was, true, { job }) : null));
+        setCutList((was) => (id === "holeJob.open" ? null : next(was, was?.guided === guided, { job, guided, pdf })));
+        setHoleJob((was) => (id === "holeJob.open" ? next(was, true, { job, pdf }) : null));
       }
       if (id === "foldedPanel.open") setFolded(true);
       if (id === "schedule.open") setSchedule(true);
@@ -305,8 +306,8 @@ export default function App() {
       {pdfPanels && <PdfPanelsDialog onClose={() => setPdfPanels(false)} />}
       {pdfImport && <PdfImportDialog onClose={() => setPdfImport(false)} />}
       {firstCheck && <FirstCheckDialog onClose={() => setFirstCheck(false)} />}
-      {cutList && <CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} onClose={() => setCutList(null)} />}
-      {holeJob && <HoleJobDialog key={holeJob.no} opened={holeJob.job} onClose={() => setHoleJob(null)} />}
+      {cutList && <CutListDialog key={cutList.no} guided={cutList.guided} opened={cutList.job} pdf={cutList.pdf} onClose={() => setCutList(null)} />}
+      {holeJob && <HoleJobDialog key={holeJob.no} opened={holeJob.job} pdf={holeJob.pdf} onClose={() => setHoleJob(null)} />}
       {folded && <FoldedPanelDialog onClose={() => setFolded(false)} />}
       {comparing && <CompareDialog onClose={() => setComparing(false)} />}
       {revisions && <RevisionsDialog onClose={() => setRevisions(false)} />}
