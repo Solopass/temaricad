@@ -227,3 +227,28 @@ test("leftover pieces and sheets that are cut go into the saved job", async () =
   expect(cut.last!.sheets).toEqual([]);
   await w.unmount();
 });
+
+test("every color at once gets cutting files, a folder for each", async () => {
+  const w = await show();
+  const input = w.el.querySelector<HTMLInputElement>('input[aria-label="PDF"]')!;
+  Object.defineProperty(input, "files", { configurable: true, value: [{ name: "wall.pdf", arrayBuffer: async () => pdf.slice().buffer }] });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  await w.until(() => w.el.querySelector<HTMLInputElement>('input[aria-label="All colors"]')?.disabled === false);
+  await act(async () => w.el.querySelector<HTMLInputElement>('input[aria-label="All colors"]')!.click());
+  await w.press("Next: Panels");
+  await w.press("Next: Folds");
+  await w.press("Next: Questions");
+  await w.press("Next: Approval");
+  await w.press("Next: Files");
+  await w.until(() => w.el.querySelector('input[aria-label="Also the cutting files"]'));
+  expect(w.el.querySelector<HTMLInputElement>('input[aria-label="Also the cutting files"]')!.checked).toBe(true);
+  expect(w.el.querySelector('[aria-label="Leftover pieces"]')).toBeNull();
+  await w.press("Save Whole Job");
+  await w.until(() => saved && w.el.querySelector('[aria-label="What to do now"]'));
+  expect(w.el.querySelector('[aria-label="What to do now"]')!.textContent).toContain("folder for each color");
+  const back = readJobZip(saved!.data, saved!.name);
+  expect(Object.keys(back.drawings!)).toHaveLength(2);
+  const folders = new Set(Object.keys(unzipSync(back.cutting!)).filter((f) => f.endsWith(".dxf")).map((f) => f.split("/")[0]));
+  expect(folders.size).toBe(2);
+  await w.unmount();
+});

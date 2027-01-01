@@ -132,7 +132,6 @@ test("what nobody said is refused, before anything is written", async () => {
   await expect(call("run_cut_list_job", { ...args, sheet: "48 x 96 in" })).rejects.toThrow(/does not stand in asked/);
   await expect(call("run_cut_list_job", { ...args, asked: "" })).rejects.toThrow(/word for word/);
   await expect(call("run_cut_list_job", { ...args, color: "panel color" })).rejects.toThrow(/fits 2 colors/);
-  await expect(call("run_cut_list_job", { ...args, color: "all", cuts: true })).rejects.toThrow(/one color/);
   await expect(call("run_cut_list_job", { ...args, folder: "../out" })).rejects.toThrow();
   expect(existsSync(join(dir, "refused"))).toBe(false);
   mkdirSync(join(dir, "photos"));

@@ -117,7 +117,7 @@ export interface FullSheetOptions {
   minLeftover?: [short: number, long: number];
   /** Sheets and leftover pieces already cut in the shop. Their panels are left off the new ones. */
   cut?: CutSheet[];
-  /** New sheets are numbered after this, so that none is taken for one of an earlier run. */
+  /** New sheets are numbered after this, so that none is taken for one of an earlier run or of another color. */
   from?: number;
   /** The same for leftover pieces. */
   piecesFrom?: number;
@@ -195,8 +195,8 @@ export function* fullSheetSteps(doc: CadDocument, set: PartSet, o: FullSheetOpti
   let panels = 0;
   const done = o.cut ?? [];
   const cutPieces = done.filter((c) => c.piece);
-  let count = done.length ? Math.max(o.from ?? 0, ...done.filter((c) => !c.piece).map((c) => c.no)) : 0;
-  const before = done.length ? Math.max(o.piecesFrom ?? 0, ...cutPieces.map((c) => c.no)) : 0;
+  let count = Math.max(o.from ?? 0, ...done.filter((c) => !c.piece).map((c) => c.no));
+  const before = Math.max(o.piecesFrom ?? 0, ...cutPieces.map((c) => c.no));
   /** Panels on the cut sheets that still have to be left off, by number and size. */
   const owed = done.flatMap((c) => c.panels.map((p) => ({ ...p, color: c.color, left: p.count * c.times })));
   let leftOff = 0;

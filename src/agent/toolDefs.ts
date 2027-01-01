@@ -556,7 +556,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
         asked: ASKED,
         color: { type: "string", description: "Words of the type or color as the user names it, such as Light Oak. all: every color of the color key." },
         pages: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, description: "Only these pages, when the user names pages or sheets. Leave it out for all." },
-        cuts: { type: "boolean", description: "true when the user wants the panels on a drawing, or cutting files. One color only." },
+        cuts: { type: "boolean", description: "true when the user wants the panels on a drawing, or cutting files. With all colors, each color gets its own folder and drawing." },
         fold: { type: "string", description: 'What a folded edge adds on every side: "2 in". left, right, top and bottom go before it. Only as the user gives it.' },
         left: { type: "string" },
         right: { type: "string" },

@@ -42,6 +42,9 @@ function pdfOfJob(dirs: AgentDirs, folder: string, job: string, given: unknown, 
   return readAgentFile(dirs.dir, rel, ["pdf"]);
 }
 
+/** The drawings of a job with several colors, by name. */
+const drawingsIn = (there: string[], read: (file: string) => string | undefined) => Object.fromEntries(there.filter((f) => /^Drawing - .*\.tcad$/.test(f) && !/ changed by hand(?: \d+)?\.tcad$/.test(f)).map((f) => [f, read(f)]));
+
 /** Damaged panels of a saved job. Its files go into a folder of their own inside that of the job, where nothing else changes but the note in job.json. */
 async function runRecut(hub: Pick<Hub, "call">, dirs: AgentDirs, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (typeof args.folder !== "string" || !args.folder.trim()) throw new ToolCallError("'folder' must be the name of the saved job folder");
@@ -50,7 +53,7 @@ async function runRecut(hub: Pick<Hub, "call">, dirs: AgentDirs, args: Record<st
   if (!existsSync(job)) throw new ToolCallError(`The folder "${folder}" has no saved job (${JOB}).`);
   const pdf = pdfOfJob(dirs, folder, job, args.path, "path", "PDF");
   const old = (file: string) => { const at = resolveInAgentDir(dirs.dir, `${folder}/${file}`, KINDS); return existsSync(at) ? readFileSync(at).toString("base64") : undefined; };
-  const r = (await hub.call("recut_panels", { ...args, folder, path: pdf.name, _file: { base64: Buffer.from(pdf.bytes).toString("base64") }, _job: { pdf: pdf.name, job: old(JOB), corrections: old("corrections.tcad"), drawing: old("Drawing.tcad"), cutting: old("Cutting files.zip") } })) as unknown as JobAnswer & { __into?: string };
+  const r = (await hub.call("recut_panels", { ...args, folder, path: pdf.name, _file: { base64: Buffer.from(pdf.bytes).toString("base64") }, _job: { pdf: pdf.name, job: old(JOB), corrections: old("corrections.tcad"), drawing: old("Drawing.tcad"), drawings: drawingsIn(existsSync(dirname(job)) ? readdirSync(dirname(job)) : [], old), cutting: old("Cutting files.zip") } })) as unknown as JobAnswer & { __into?: string };
   const { __files: files, __into: into, ...told } = r ?? {};
   if (!files?.length || !into) throw new ToolCallError("The app sent no files");
   if ([into, ...files.map((f) => f.name)].some((f) => f !== basename(f))) throw new ToolCallError("The app sent a file with a wrong name");
@@ -96,6 +99,7 @@ export async function runJobTool(hub: Pick<Hub, "call">, dirs: AgentDirs, name: 
       job: old(JOB),
       corrections: old("corrections.tcad"),
       drawing: old("Drawing.tcad"),
+      drawings: drawingsIn(there, old),
       ...(oldPdf ? { oldPdf } : {}),
     },
   })) as unknown as JobAnswer;

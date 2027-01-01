@@ -10,7 +10,7 @@ import type { Box } from "../kernel/colorFaces";
 import { lengthText } from "../kernel/readPanels";
 import type { SheetUnits } from "../kernel/sheetDims";
 import type { Cell, Sheet } from "../io/xlsx";
-import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, NO_KEY, type SheetColor, areaText, colorKey, colorNamed, foldText, hexOf, isCode, isHatched, makeCutList, nameOf, namedColors, reasonOf, sheetColors, shownName, togetherLists, wordsOf } from "./cutList";
+import { type CutDiffer, type CutList, type CutListOptions, type CutNumber, type CutPage, type CutPiece, CutListProblem, NO_KEY, type SheetColor, areaText, colorKey, colorNamed, foldText, hexOf, isCode, isHatched, makeCutList, nameOf, namedColors, reasonOf, samePlaces, sheetColors, shownName, togetherLists, wordsOf } from "./cutList";
 import { CUT_WARNING, NO_MATERIAL, allWorkbook, cutMarkedPdf, cutWorkbook, fileStem, listWeight } from "./cutListFiles";
 import { type Shift, type StockCount, gapShift, sheetText, stockSoon, trimShift } from "./cutStock";
 import { stockPdf } from "./cutStockFiles";
@@ -549,6 +549,13 @@ function itemsOf(first: FirstCheck, made: Made[], sheets: Else[], several: boole
   }
 
   for (const q of site) (q.ask ? asks : know).push(q);
+  // Two colors that count one panel would each cut it, so it waits.
+  if (job.cuts) {
+    for (const [i, a] of made.entries()) for (const b of made.slice(i + 1)) {
+      const twice = samePlaces(a.list, b.list);
+      if (twice.length) know.push({ ask: false, places: placesOf(twice.map(([p]) => p)), holds: keys(twice.flat()), text: `${n(twice.length, "panel")} of ${a.name} ${twice.length === 1 ? "lies" : "lie"} at the same place as panels of ${b.name}, so ${twice.length === 1 ? "it would be" : "they would be"} cut in both colors. Leave ${twice.length === 1 ? "it" : "them"} out of one of the two.` });
+    }
+  }
 
   // ---- Rules that nobody gave. What all colors lack is one question ----
   const lacking = (no: (l: CutList, m: Made) => boolean, say: string | ((those: Made[]) => string), holds: boolean | ((m: Made) => CutPiece[]) = true) => {

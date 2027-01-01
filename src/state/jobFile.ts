@@ -4,7 +4,7 @@
 // corrected by hand. So after an answer the job runs again, and panels keep their numbers.
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { execute, lengthArg } from "../api/registry";
-import { type JobCuts, jobCuts } from "../api/jobCuts";
+import { type JobCuts, colorDrawing, colorFolder, joinCuts, jobCuts } from "../api/jobCuts";
 import { Session, newDocument, newId } from "../api/session";
 import "../api/commands";
 import { bendArg, foldsArg, hardwareArg, stockArg, wasteArg } from "../api/commands/cutList";
@@ -17,7 +17,7 @@ import { APPROVAL_FILE, APPROVAL_MESSAGE, type ApprovalInfo, approvalSet } from 
 import { DETAILS_FILE, type DetailPage } from "./approvalDetails";
 import { holeApprovalSet } from "./approvalHoles";
 import { type Approval, SIGNED_FILE, wantsSet, withSet } from "./approval";
-import { type CutNumber, type CutPage, hexOf, readCutPage, wordsOf } from "./cutList";
+import { type CutNumber, type CutPage, type CutPiece, hexOf, readCutPage, wordsOf } from "./cutList";
 import { type EdgeRule, type HoleJobDone, type HoleJobResult, type HolesRead, holeJob } from "./holeJob";
 import type { Place } from "./firstCheck";
 import { type CutSheet, type Leftover, leftoversFrom, sheetsText, cutSheetOf, markCut } from "./fullSheets";
@@ -51,7 +51,7 @@ export interface JobFile extends Typed, TypedHoles {
   colors?: TypedColor[];
   /** For colors without a scale of their own. */
   scale?: number;
-  /** Also the drawing of the panels and a cutting file for every number. For one color. */
+  /** Also the drawing of the panels and a cutting file for every number. With several colors, each has its own. */
   cuts?: boolean;
   answered?: string[];
   /** Of a job with holes that went on with a new version of its PDF: panels that keep the holes they had, mm from their lower left corner. */
@@ -74,7 +74,7 @@ export interface JobFile extends Typed, TypedHoles {
   priorLeftovers?: Leftover[];
   /** Label output format: Avery sheet pages (default) or single 4" x 2" thermal labels. */
   labelPreset?: LabelPreset;
-  last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string; /** The full sheets that may be cut. */ sheets?: CutSheet[]; /** Portable leftover pieces exported from full sheets for reuse in later jobs. */ leftovers?: Leftover[] };
+  last?: { print: string; questions: string[]; /** Of the questions whether something is drawn twice: how "the same" is carried out. */ same?: ({ no: number } & SameAnswer)[]; /** How many panels each of them held. */ holds?: number[]; /** What had to be looked at and held panels: settled by its number, like a question. */ looks?: { no: number; text: string; holds: number }[]; numbers: Record<string, CutNumber[]>; result: JobResult; files: string[]; /** Numbers of the lengths to measure on site, as printed. */ spans?: SpanNumber[]; /** Of a job with holes. */ holes?: HoleJobResult; drawing?: string; /** With several colors, a drawing for each, by its name. */ drawings?: Record<string, string>; /** The full sheets that may be cut. */ sheets?: CutSheet[]; /** Portable leftover pieces exported from full sheets for reuse in later jobs. */ leftovers?: Leftover[] };
 }
 
 /** `93 1/2x23 1/2` or a list of them, in inches unless they say another unit. */
@@ -226,6 +226,16 @@ export interface ListRun extends JobRun {
   drawing?: string;
   cuts?: JobCuts;
 }
+/** The cutting files of a whole job. */
+export interface AllCuts {
+  all: JobCuts;
+  /** One for each list of the job, in its order. Missing for a list without panels. */
+  each: (JobCuts | undefined)[];
+  /** Of a job with several colors: their drawings. With one color it is `all.doc`. */
+  drawings: { name: string; data: string }[];
+  /** The number a panel has in the files, and so on its label. */
+  numberOf: NumberOf;
+}
 export interface HolesRun extends JobRun {
   kind: "holes";
   done: HoleJobDone;
@@ -289,10 +299,12 @@ const without = <T extends object, K extends keyof T>(t: T, k: K): Omit<T, K> =>
 /** The next run of a job, whichever kind it is. */
 export const runJob = (i: JobInput): Promise<ListRun | HolesRun | undefined> => (isHoleJob({ ...i.old, ...i.set }) ? runHoleJob(i) : runListJob(i));
 
-/** The panels of a job, counted and with what each waits for. `cut` makes the drawing and cutting files of one color. */
+/** The panels of a job, counted and with what each waits for. `cut` makes the drawing and cutting files of one color,
+ *  `cutAll` those of every color. */
 export interface CountedJob {
   done: JobDone;
   cut(l: JobDone["lists"][number]): Promise<JobCuts>;
+  cutAll(): Promise<AllCuts>;
   /** The set to send out for approval (state/approvalSet). `numberOf` where cutting files renamed panels. */
   approval(info: ApprovalInfo, date: string, numberOf?: NumberOf): ReturnType<typeof approvalSet>;
 }
@@ -300,7 +312,6 @@ export interface CountedJob {
 export async function countJob(i: JobInput, { last, job, answered, read, fixes: kept }: Pick<ReturnType<typeof begin>, "last" | "job" | "answered" | "read" | "fixes"> = begin(i)): Promise<CountedJob | undefined> {
   const colors = (job.colors ?? []).map(({ color, name, scale, skip, keep, ...t }): JobColor => ({ color, ...(name ? { name } : {}), ...(scale ? { scale } : {}), ...(skip ? { skip } : {}), ...(keep ? { keep } : {}), ...rulesOf(t) }));
   const rules = rulesOf(job);
-  if (job.cuts && colors.length !== 1) throw new Error("A drawing with cutting files is for one color, as numbers start again at P-1 for each. Name one color, and make each a job of its own.");
   const total = i.open.pages;
   const wanted = [...new Set(job.pages ?? Array.from({ length: total }, (_, k) => k + 1))].sort((a, b) => a - b);
   const none = wanted.find((k) => k > total);
@@ -313,17 +324,56 @@ export async function countJob(i: JobInput, { last, job, answered, read, fixes: 
   const done = await panelJob(pages, i.bytes, { ...rules, pdf: i.name, ...(job.asked ? { asked: job.asked } : {}), colors, ...(job.scale ? { scale: job.scale } : {}), ...(job.once ? { once: job.once } : {}), ...(answered.length ? { answered } : {}), ...(i.reopen ? { reopen: i.reopen } : {}), ...(kept ? { fixes: kept } : {}), numbers: i.numbers ?? ((c) => last?.numbers[c] ?? []), total, ...(job.cuts ? { cuts: true } : {}), ...(job.approval ? { approval: job.approval } : {}), ...(job.released ? { released: job.released } : {}), ...(i.release ? { release: i.release } : {}), ...(last?.spans ? { spans: last.spans } : {}), ...(i.site ? { site: i.site } : {}), ...(job.labelPreset ? { labelPreset: job.labelPreset } : {}), ...(last ? { before: last.result } : {}) }, i.stop);
   if (!done) return undefined;
   const fixes = done.fixes ?? kept;
-  const cut = (l: JobDone["lists"][number]) => {
+  /** The highest numbers of sheets and leftover pieces so far: no two of a job have the same. */
+  const given = (piece: boolean, sheets: CutSheet[]) => Math.max(0, ...sheets.filter((s) => !!s.piece === piece).map((s) => s.no));
+  const cut = (l: JobDone["lists"][number], from?: { sheets: number; pieces: number; cut: CutSheet[] }) => {
     const { page: _p, ...pdf } = pdfSource(i.bytes, i.name, i.path ?? null, 1);
     const spare = job.leftovers ? leftoversArg(job.leftovers) : [];
     const used = rulesFor(rules, colorsOf({ colors }, pages).find((c) => wordsOf(c.color) === l.color)?.of ?? {});
-    return jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(job.minLeftover === undefined ? {} : { minLeftover: job.minLeftover }), ...(job.cutSheets?.length ? { cutSheets: job.cutSheets, sheetsFrom: Math.max(0, ...(last?.sheets ?? []).filter((s) => !s.piece).map((s) => s.no)), piecesFrom: Math.max(0, ...(last?.sheets ?? []).filter((s) => s.piece).map((s) => s.no)) } : {}), ...(spare.length || job.priorLeftovers ? { priorLeftovers: [...(job.priorLeftovers ?? []), ...spare.map((q, k) => ({ ...q, key: `No. ${k + 1} of the leftover pieces you gave`, color: l.name }))] } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(fixes ? { fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
+    return jobCuts(l.list, { color: l.color, name: l.name, states: done.states, ...(l.stock ? { together: l.stock.sheets } : {}), ...(job.minLeftover === undefined ? {} : { minLeftover: job.minLeftover }), ...(from ? { ...(from.cut.length ? { cutSheets: from.cut } : {}), sheetsFrom: from.sheets, piecesFrom: from.pieces } : job.cutSheets?.length ? { cutSheets: job.cutSheets, sheetsFrom: given(false, last?.sheets ?? []), piecesFrom: given(true, last?.sheets ?? []) } : {}), ...(spare.length || job.priorLeftovers ? { priorLeftovers: [...(job.priorLeftovers ?? []), ...spare.map((q, k) => ({ ...q, key: `No. ${k + 1} of the leftover pieces you gave`, color: l.name }))] } : {}), ...(i.stop ? { stop: i.stop } : {}), pages, pdf, open: async () => i.open, ...(fixes ? { fixes } : {}), ...(used.fold ? { fold: used.fold } : {}), ...(used.bend === undefined ? {} : { bend: used.bend }), ...(used.waste === undefined ? {} : { waste: used.waste }), ...(used.stock ? { stock: used.stock } : {}), ...(used.hardware ? { hardware: used.hardware } : {}) });
+  };
+  const cutAll = async (): Promise<AllCuts> => {
+    const those = done.lists.filter((l) => l.list.count > 0);
+    const numbered = (each: (JobCuts | undefined)[]): NumberOf => {
+      const marks = new Map<CutPiece, string>(done.lists.flatMap((l, i) => l.list.pieces.flatMap((p): [CutPiece, string][] => { const mark = each[i]?.numbers.get(p.key); return mark ? [[p, mark]] : []; })));
+      return (p) => marks.get(p) ?? p.id;
+    };
+    if (done.lists.length === 1) {
+      const all = await cut(done.lists[0]);
+      return { all, each: [all], drawings: [], numberOf: numbered([all]) };
+    }
+    // Files and drawings are told apart by the names of the colors.
+    const names = those.map((l) => colorFolder(l.name).normalize("NFC").toLowerCase());
+    const twice = those.find((_, i) => names.indexOf(names[i]) !== i);
+    if (twice) throw new Error(`Two colors of this job are called "${twice.name}", so their cutting files can't be told apart. Give one of them another name.`);
+    if (job.leftovers?.trim()) throw new Error("Leftover pieces that are typed in don't say their color, and this job has several. Take them out, or load them from a saved job, which knows the color of each.");
+    // A sheet or piece that is cut is of one color: it takes no panel of another off the sheets.
+    const mine = (name: string) => (job.cutSheets ?? []).filter((s) => (s.color ?? "").trim().toLowerCase() === name.trim().toLowerCase());
+    const had = job.cutSheets ?? [];
+    const from = { sheets: had.length ? Math.max(given(false, had), given(false, last?.sheets ?? [])) : 0, pieces: had.length ? Math.max(given(true, had), given(true, last?.sheets ?? [])) : 0 };
+    const made: { name: string; cuts: JobCuts }[] = [];
+    for (const l of those) {
+      let c: JobCuts;
+      try {
+        c = await cut(l, { ...from, cut: mine(l.name) });
+      } catch (e) {
+        throw new Error(`${l.name}: ${(e as Error).message}`);
+      }
+      from.sheets = Math.max(from.sheets, ...(c.sheets?.files.map((q) => q.no) ?? []));
+      from.pieces = Math.max(from.pieces, given(true, c.sheets?.pieces ?? []));
+      made.push({ name: l.name, cuts: c });
+    }
+    const joined = joinCuts(made);
+    const unplaced = had.filter((s) => !those.some((l) => mine(l.name).includes(s)));
+    if (unplaced.length) joined.all.check.unshift(`STOP: ${unplaced.map((s) => s.name).join(", ")} ${unplaced.length === 1 ? "is" : "are"} marked as cut, and no color of this job is called as it was then. Its panels are on the new sheets again: do not cut them twice.`);
+    const each = done.lists.map((l) => joined.each[those.indexOf(l)]);
+    return { all: joined.all, each, drawings: those.map((l, i) => ({ name: colorDrawing(l.name), data: serializeDocument(joined.each[i].doc) })), numberOf: numbered(each) };
   };
   const approval = (info: ApprovalInfo, date: string, numberOf?: NumberOf) => {
     const shown = colorsOf({ colors }, pages);
     return approvalSet({ ...(job.approval?.sets ? { sets: job.approval.sets } : {}), ...(job.approval?.answers ? { answers: job.approval.answers } : {}), pdf: i.name, colors: done.lists.map((l) => ({ name: l.name, list: l.list, paint: hexOf(shown.find((c) => wordsOf(c.color) === l.color)!.color.rgb) })), pages, items: done.items, info, date, ...(i.details ? { own: i.details.pages } : {}), measured: done.site.results.flatMap((r) => (r.span ? [{ page: r.span.page, box: spanPlace(r.span).box }] : [])), ...(numberOf ? { numberOf } : {}) });
   };
-  return { done, cut, approval };
+  return { done, cut, cutAll, approval };
 }
 /** Cut lists, marked sheets, sheet layouts and questions. */
 export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
@@ -333,14 +383,17 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
   if (!counted) return undefined;
   const { done } = counted;
   let made: JobCuts | undefined;
+  let every: AllCuts | undefined;
   if (job.cuts) {
-    made = await counted.cut(done.lists[0]);
+    every = await counted.cutAll();
+    made = every.all;
     if (i.stop?.()) return undefined;
     if (made.zip) done.files.push({ name: CUTS_FILE, data: made.zip });
     // The label on a panel has the number of the file it was cut from.
-    if (made.renamed.length) for (const f of wallFiles(done.lists, done.states, i.name, (p) => made!.numbers.get(p.key) ?? p.id, job.labelPreset).files) done.files.find((q) => q.name === f.name)!.data = f.data;
-    done.summary += cutsText(made);
+    if (made.renamed.length) for (const f of wallFiles(done.lists, done.states, i.name, every.numberOf, job.labelPreset).files) done.files.find((q) => q.name === f.name)!.data = f.data;
+    done.summary += cutsText(made, every.drawings.map((d) => d.name));
     done.files.find((f) => f.name === SUMMARY_FILE)!.data = done.summary;
+    done.files.push(...every.drawings);
   }
   // With the changes that were made now.
   let approval = done.approval?.record ?? job.approval;
@@ -350,12 +403,14 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     done.files.find((f) => f.name === SUMMARY_FILE)!.data = done.summary;
   }
   if (!cantDraw && wantsSet(job.approval)) {
-    const set = counted.approval(job.approval!.info ?? {}, i.date ?? new Date().toLocaleDateString("en-CA"), made?.renamed.length ? (p) => made!.numbers.get(p.key) ?? p.id : undefined);
+    const set = counted.approval(job.approval!.info ?? {}, i.date ?? new Date().toLocaleDateString("en-CA"), made?.renamed.length ? every!.numberOf : undefined);
     done.files.push({ name: APPROVAL_FILE, data: set.pdf }, { name: APPROVAL_MESSAGE, data: set.message });
     if (job.approval!.info?.own && i.details) done.files.push({ name: DETAILS_FILE, data: i.details.data });
     approval = withSet(approval, set.record);
   }
-  const drawing = made && serializeDocument(made.doc);
+  const several = !!every?.drawings.length;
+  const drawing = made && !several ? serializeDocument(made.doc) : undefined;
+  const drawings = several ? Object.fromEntries(every!.drawings.map((d) => [d.name, pdfPrint(strToU8(d.data))])) : undefined;
   const names = done.files.map((f) => f.name);
   // A number that no panel has any more stays in there, so that no other size gets it. Lists with it may be out.
   const numbers = { ...last?.numbers, ...Object.fromEntries(done.lists.map((l) => [l.color, [...(last?.numbers[l.color] ?? []).filter((q) => !l.numbers.some((k) => k.id === q.id)), ...l.numbers]])) };
@@ -363,21 +418,21 @@ export async function runListJob(i: JobInput): Promise<ListRun | undefined> {
     kind: "list",
     done,
     ...(done.fixes ?? (i.same?.length ? begun.fixes : undefined) ? { fixes: done.fixes ?? begun.fixes } : {}),
-    ...(made ? { cuts: made, drawing } : {}),
+    ...(made ? { cuts: made, ...(drawing ? { drawing } : {}) } : {}),
     files: done.files,
-    job: { ...without(job, "released"), ...(approval ? { approval } : {}), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}), ...(made?.sheets ? { sheets: [...made.sheets.files.filter((f) => !f.held && !f.unreleased).map(cutSheetOf), ...made.sheets.pieces], leftovers: leftoversFrom(made.sheets) } : {}) } },
-    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$|^What to measure (?:on site|marked)\.pdf$|^Approval (?:set\.pdf|message\.txt)$/),
+    job: { ...without(job, "released"), ...(approval ? { approval } : {}), ...(answered.length ? { answered } : {}), ...(Object.keys(done.released).length ? { released: done.released } : {}), last: { print, ...leftOpen(done.items), numbers, result: done.result, files: names, ...(done.spans.length ? { spans: done.spans } : {}), ...(drawing ? { drawing: pdfPrint(strToU8(drawing)) } : {}), ...(drawings ? { drawings } : {}), ...(made?.sheets ? { sheets: [...made.sheets.files.filter((f) => !f.held && !f.unreleased).map(cutSheetOf), ...made.sheets.pieces], leftovers: leftoversFrom(made.sheets) } : {}) } },
+    stale: stale(names, /^Cutting files\.zip$| (?:cut list|marked up|open questions|sheet layouts|labels)(?: \d+)?\.(?:xlsx|pdf)$|^Lists per wall\.pdf$|^What to measure (?:on site|marked)\.pdf$|^Drawing - .*\.tcad$|^Approval (?:set\.pdf|message\.txt)$/),
     changes: last ? [...(done.approval?.stops ?? []).map((l) => `STOP. ${l}`), ...recalledIn(done).map((l) => `STOP, a released panel has changed. ${l}`), ...changesOf(last.result, done.result, done.lists[0].list.units)] : null,
   };
 }
 
 /** What the page to read first says about the drawing and the cutting files. */
-function cutsText(c: JobCuts): string {
+function cutsText(c: JobCuts, drawings: string[]): string {
   const few = (all: string[]) => (all.length > 30 ? `${all.slice(0, 30).join(", ")} and ${all.length - 30} more` : all.join(", "));
   return `\n${[
     "DRAWING AND CUTTING FILES",
-    `  ${DRAWING_FILE}: ${c.panels} panels at true size, with the numbers of the list.`,
-    c.zip ? `  ${CUTS_FILE}: ${c.files} files for ${c.inFiles} of ${c.panels} panels, in a folder for each state: what waits for an answer is apart from the rest.` : "  There are no cutting files.",
+    drawings.length ? `  ${drawings.join(", ")}: ${c.panels} panels at true size, a drawing for each color with the numbers of its list.` : `  ${DRAWING_FILE}: ${c.panels} panels at true size, with the numbers of the list.`,
+    c.zip ? `  ${CUTS_FILE}: ${c.files} files for ${c.inFiles} of ${c.panels} panels, ${drawings.length ? "in a folder for each color, and in it one" : "in a folder"} for each state: what waits for an answer is apart from the rest.` : "  There are no cutting files.",
     ...(c.sheets ? sheetsText(c.sheets).map((l) => `  ${l}`) : []),
     ...(c.sheets?.files.length ? ["  Cut by the files of the full sheets or by those of the single panels, never by both."] : []),
     ...c.left.map((l) => `  No file for ${few(l.panels)}: ${l.why}`),
@@ -470,6 +525,8 @@ export interface SavedJob {
   /** Cutting files.zip and Drawing.tcad as they were made or changed since. */
   cutting?: Uint8Array;
   drawing?: Uint8Array;
+  /** The same for a job with several colors, by name. */
+  drawings?: Record<string, Uint8Array>;
   /** Signed copies of approval sets. */
   signed?: { name: string; data: Uint8Array }[];
   /** The user's own PDF of attachment details. */
@@ -507,6 +564,7 @@ export function readJobFiles(packed: Record<string, Uint8Array>, name: string): 
     }
   }
   const [cutting, drawing, details] = [files[folder + CUTS_FILE], files[folder + DRAWING_FILE], files[folder + DETAILS_FILE]];
+  const drawings = Object.fromEntries(Object.entries(files).flatMap(([k, data]) => (k.startsWith(folder) && /^Drawing - [^/]*\.tcad$/.test(k.slice(folder.length)) ? [[k.slice(folder.length), data]] : [])));
   const signed = Object.entries(files).flatMap(([k, data]) => (k.startsWith(folder) && SIGNED_FILE.test(k.slice(folder.length)) ? [{ name: k.slice(folder.length), data }] : []));
-  return { job, pdf: bytes ? { name: called, bytes } : null, ...(signed.length ? { signed } : {}), ...(fixes ? { fixes } : {}), ...(cutting ? { cutting } : {}), ...(drawing ? { drawing } : {}), ...(details ? { details } : {}) };
+  return { job, pdf: bytes ? { name: called, bytes } : null, ...(signed.length ? { signed } : {}), ...(fixes ? { fixes } : {}), ...(cutting ? { cutting } : {}), ...(drawing ? { drawing } : {}), ...(Object.keys(drawings).length ? { drawings } : {}), ...(details ? { details } : {}) };
 }

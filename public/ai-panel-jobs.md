@@ -43,7 +43,7 @@ Below, `tcad` stands for `bun <temaricad folder>/src/cli/main.ts`. Every command
 
 ## Start a job
 
-1. Make a folder for the job, and put a copy of the PDF in it. One folder for each color that needs cutting files.
+1. Make a folder for the job, and put a copy of the PDF in it. One folder for each job.
 2. See which panel types and colors there are, and what to watch out for:
 
    ```sh
@@ -62,6 +62,8 @@ Below, `tcad` stands for `bun <temaricad folder>/src/cli/main.ts`. Every command
      "cuts": true
    }
    ```
+
+   For several colors, list each under `"colors"`, or leave `"colors"` out for every color of the color key. Give each color a different name. Panel numbers start again at P-1 for each color, so always say the color with the number, such as `Taurus Oak: P-7`. `Cutting files.zip` then has a folder for each color, and there is a `Drawing - <color>.tcad` for each. Never put files, sheets or panels of two colors together. Typed `"leftovers"` only work in a job with one color.
 
    Add only the lines that the person gave:
 
@@ -151,7 +153,7 @@ A job of its own, one page at a time. The bare panels get the pattern of the dri
 The window is at <https://solopass.github.io/temaricad/>, **File ▸ Panel Job…**, in Safari or Chrome. Its steps: **PDF, Color, Panels, Folds and sheets, Questions, Files, Changes**. If you can't see it, ask the person what it says. Jobs that only add holes start from a button in the first step.
 
 - After **Files** the person has the whole job as a ZIP and can give you `Read this first.txt` and `Questions to send.txt` from it. Go through the questions with them one by one, in plain words.
-- For each answer, say where it goes. Amounts are typed in **Folds and sheets**, sizes are corrected in **Panels**, the rest is ticked in **Questions**. The person releases panels in **Files**, and only what is in the folder `Released by you` of `Cutting files.zip` may be cut. The rules above hold here too: no usual values, and no panel is ready because nothing is open.
+- For each answer, say where it goes. Amounts are typed in **Folds and sheets**, sizes are corrected in **Panels**, the rest is ticked in **Questions**. The person releases panels in **Files**, and only what is in a folder `Released by you` of `Cutting files.zip` may be cut (with several colors, each color has one). The rules above hold here too: no usual values, and no panel is ready because nothing is open.
 - Save after every sitting. The saved job is the only copy: the browser keeps nothing. **Open Saved Job…** in the first step goes on with a ZIP. Safari may unpack a downloaded ZIP by itself; **Open Job Folder…** goes on with that folder. Always go on with the newest one.
 
 **You and the window can share a job.** Unpacked, a saved job is a folder for `tcad job`, and the window opens your job folder with **Open Job Folder…**, as long as the PDF is in it. The window never writes into that folder: it saves a new ZIP, so work in one place at a time and go on with the newest job.
